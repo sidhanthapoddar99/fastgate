@@ -108,13 +108,13 @@ pub trait Language: Sync {
 /// Where a target's build outputs go. One crate decides it for every target, because the build
 /// cache a run is admitted to is one per run.
 pub trait Builds: Sync {
-    /// The placement of the target's outputs. `cache` is the RAM build cache the run was admitted
-    /// to, or why it has none; `entry` makes one folder below it.
+    /// The placement of the target's outputs. `cache` is the RAM build cache or the lane the run
+    /// has, or why it has neither; `entry` makes one folder below a RAM cache.
     fn placement(
         &self,
         root: &Path,
         run: &Run,
-        cache: Result<&Path, &str>,
+        cache: &Placement,
         entry: &dyn Fn(&Path) -> Result<(), String>,
     ) -> Placement;
 }
@@ -198,7 +198,7 @@ impl<'a> Languages<'a> {
     }
 
     /// Where the target's build outputs go; on disk when no crate manages builds.
-    pub fn placement(&self, root: &Path, run: &Run, cache: Result<&Path, &str>) -> Placement {
+    pub fn placement(&self, root: &Path, run: &Run, cache: &Placement) -> Placement {
         match self.builds {
             Some(builds) => builds.placement(root, run, cache, &entry_dir),
             None => Placement::Disk("no managed build directory".into()),

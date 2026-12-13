@@ -21,6 +21,7 @@ const ALLOWED_KEYS: &[&str] = &[
     "rust.test.budget",
     "rust.test.build-once",
     "rust.test.one-target",
+    "rust.test.share-builds",
     "rust.test.profile.opt-level",
     "rust.test.profile.debug",
     "rust.test.profile.incremental",

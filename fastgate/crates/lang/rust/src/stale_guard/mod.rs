@@ -32,6 +32,7 @@ use std::sync::Arc;
 pub(crate) use deps::{MAX_CALLS, NextAction};
 pub(crate) use messages::output_dirs;
 pub(crate) use observed::{ObservedInputs, other_members};
+pub(crate) use state::forget_gone;
 
 /// One guarded Cargo build: its first call, the retries, and the records of what it compiled.
 pub(crate) struct Session {
@@ -306,21 +307,63 @@ impl Session {
     }
 
     fn observe_fresh_artifact(&mut self, msg: &FirstPartyMessage) -> Option<PathBuf> {
-        let loc = match self.locate(msg) {
-            Ok(loc) => loc,
+        let units = match self.locate(msg).and_then(|loc| self.possible(loc)) {
+            Ok(units) => units,
             Err(why) => {
                 self.unlocatable.push(why.clone());
                 self.flagged_files.insert(why);
                 return None;
             }
         };
-        let key = loc.unit_key.clone();
-        let prior = state::load_unit(&self.build_dir, &key);
-        if let Some(rec) = &prior {
-            self.prior_invoked.insert(key.clone(), rec.invoked);
+        let keys: Vec<_> = units.iter().map(|unit| unit.unit_key.clone()).collect();
+        for unit in units {
+            let prior = state::load_unit(&self.build_dir, &unit.unit_key);
+            if let Some(rec) = &prior {
+                let invoked = rec.invoked;
+                self.prior_invoked.insert(unit.unit_key.clone(), invoked);
+            }
+            self.check_fresh_unit(unit, prior.as_ref());
         }
-        self.check_fresh_unit(loc, prior.as_ref());
-        Some(key)
+        // Cargo builds only the right unit again, so the others must not pass for it later.
+        if keys.iter().any(|key| self.call_untrusted.contains_key(key)) {
+            for key in &keys {
+                self.call_trusted_inputs.remove(key);
+                self.memo_updates.remove(key);
+                let trusted = self.call_trusted.remove(key);
+                if let Some(unit) = trusted.or_else(|| self.call_compiled.remove(key)) {
+                    self.mark_untrusted(unit, Vec::new());
+                }
+            }
+        }
+        keys.into_iter().next()
+    }
+
+    /// Every unit that a file Cargo calls fresh may have come from. It is good only when each of
+    /// them is, because equal bytes do not say that the units would be equal again after an edit.
+    fn possible(&self, mut loc: UnitLocation) -> Result<Vec<UnitLocation>, String> {
+        let mut units = std::mem::take(&mut loc.equal);
+        if units.is_empty() {
+            return Ok(vec![loc]);
+        }
+        let label = loc.label.clone();
+        units.insert(0, loc);
+        let ours = |unit: &UnitLocation| {
+            let invoked = self.compiled_invoked.get(&unit.unit_key);
+            invoked.is_some() && state::read_mtime(&unit.invoked_path).as_ref() == invoked
+        };
+        if let Some(at) = units.iter().position(ours) {
+            return Ok(vec![units.swap_remove(at)]);
+        }
+        // Cargo never calls a unit fresh whose fingerprint was emptied.
+        units.retain_mut(|unit| {
+            let _ = unit.ensure_resolved();
+            let hash = unit.hash_file.as_deref();
+            hash.is_some_and(deps::hash_file_non_empty)
+        });
+        if units.is_empty() {
+            return Err(format!("no built unit fits the file of `{label}`"));
+        }
+        Ok(units)
     }
 
     fn check_fresh_unit(&mut self, mut loc: UnitLocation, prior: Option<&UnitRecord>) {

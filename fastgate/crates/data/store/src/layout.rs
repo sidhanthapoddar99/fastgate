@@ -131,10 +131,12 @@ pub enum CacheShare {
     Results,
     /// Path-trimmed Go build artifacts owned and keyed by Go.
     Go,
+    /// Cargo build folders that the project's checkouts take turns on.
+    Lanes,
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 3] = [Self::Lint, Self::Results, Self::Go];
+    pub const ALL: [CacheShare; 4] = [Self::Lint, Self::Results, Self::Go, Self::Lanes];
 
     /// The subfolder's name inside the project's cache folder.
     pub const fn name(self) -> &'static str {
@@ -142,6 +144,7 @@ impl CacheShare {
             Self::Lint => "lint",
             Self::Results => "results",
             Self::Go => "go",
+            Self::Lanes => "lanes",
         }
     }
 
@@ -151,6 +154,7 @@ impl CacheShare {
             Self::Lint => "fastgate-lint",
             Self::Results => "fastgate-cache",
             Self::Go => "fastgate-run",
+            Self::Lanes => "fastgate-lang-rust",
         }
     }
 }

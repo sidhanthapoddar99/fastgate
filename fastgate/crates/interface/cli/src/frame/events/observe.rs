@@ -201,6 +201,22 @@ impl Live {
         self.announce(&mut state, now);
     }
 
+    /// The run waits for a build lane, as `why` says, before it joins the queue.
+    pub(crate) fn lane(&self, why: &str) {
+        let now = Instant::now();
+        let mut state = self.lock();
+        self.announce(&mut state, now);
+        match self.mode {
+            Mode::Agent => {
+                let line = format!("fastgate run: waiting for a build lane: {why}");
+                self.enqueue(Line::Out(line));
+            }
+            Mode::Live => state.progress.phases.push(super::live::lane(why)),
+            _ => {}
+        }
+        self.log(now, format!("waiting for a build lane: {why}"));
+    }
+
     /// One observation from the runner, here or in a queue worker.
     pub(crate) fn observe(&self, run_id: Option<&str>, seen: Seen) {
         let now = Instant::now();

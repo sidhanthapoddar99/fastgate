@@ -47,27 +47,23 @@ pub(super) fn cargo_target_args(targets: &RustTargets) -> impl Iterator<Item = S
     )
 }
 
-/// Single hook for build-lane `build.build-dir` overrides: every Cargo call (`cargo metadata`,
-/// `cargo test`, `cargo test --doc`) and `stale_guard::output_dirs` read this one place.
+/// Cargo's build folder when fastgate chose one apart from the final outputs: every `cargo metadata`
+/// and `stale_guard::output_dirs` read it here, and the builds get it with the lane's other words.
 pub(crate) fn build_dir_override(
-    _ctx: &fastgate_run::contract::RunCtx<'_>,
-    _settings: &RustBuild,
+    ctx: &fastgate_run::contract::RunCtx<'_>,
 ) -> Option<std::path::PathBuf> {
-    None
+    match ctx.placement {
+        Some(fastgate_run::placement::Placement::Lane(lane)) => {
+            Some(crate::builds::lane::build_dir(&lane.dir))
+        }
+        _ => None,
+    }
 }
 
-/// `--config build.build-dir=…` words matching [`build_dir_override`] for `cargo metadata` and
-/// test builds.
-pub(super) fn build_dir_config_args(
-    ctx: &fastgate_run::contract::RunCtx<'_>,
-    settings: &RustBuild,
-) -> Vec<String> {
-    build_dir_override(ctx, settings)
-        .and_then(|dir| dir.to_str().map(str::to_owned))
-        .map(|dir| {
-            let escaped = dir.replace('\\', "\\\\").replace('"', "\\\"");
-            vec!["--config".into(), format!("build.build-dir=\"{escaped}\"")]
-        })
+/// `--config build.build-dir=…` words matching [`build_dir_override`] for `cargo metadata`.
+pub(super) fn build_dir_config_args(ctx: &fastgate_run::contract::RunCtx<'_>) -> Vec<String> {
+    build_dir_override(ctx)
+        .map(|dir| crate::builds::lane::config("build-dir", &dir).to_vec())
         .unwrap_or_default()
 }
 

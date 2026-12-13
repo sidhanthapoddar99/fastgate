@@ -244,6 +244,7 @@ fn last_reset_waits_for_cargo_lock_and_skips_if_busy_past_deadline() {
         label: "mathlib (lib)".into(),
         can_be_dep: true,
         is_build_script: false,
+        equal: Vec::new(),
         unit_dir: Some(unit_dir.clone()),
         invoked_path: invoked_path.clone(),
         hash_file: Some(hash_file.clone()),

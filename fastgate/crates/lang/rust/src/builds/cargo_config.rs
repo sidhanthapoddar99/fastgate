@@ -21,6 +21,18 @@ pub(super) struct Config {
     platform: bool,
     temporary: Option<Temporary>,
     pub(super) home: Option<PathBuf>,
+    /// Why each setting that keeps a build out of a shared folder does so, in words.
+    pub(super) unshared: BTreeMap<String, String>,
+    /// The variables `[env]` sets, and the folders outside crates come from.
+    pub(super) variables: BTreeMap<String, Variable>,
+    pub(super) sources: Vec<PathBuf>,
+}
+
+#[derive(Default)]
+pub(super) struct Variable {
+    pub value: String,
+    /// Whether it wins over a variable of the process.
+    pub force: bool,
 }
 
 struct Setting {
@@ -239,8 +251,50 @@ impl Config {
             Temporary::apply(&mut self.temporary, base, temp).map_err(|e| path_fault(path, e))?;
         }
         self.apply_build(path, base, &doc)?;
+        self.apply_sharing(base, &doc);
         stack.remove(&normalized);
         Ok(())
+    }
+
+    /// Reads what decides whether checkouts may share a build folder. A later file wins over an
+    /// earlier one, and an empty wrapper is none.
+    fn apply_sharing(&mut self, base: &Path, doc: &toml::Value) {
+        let table = |name: &str| doc.get(name).and_then(toml::Value::as_table).into_iter();
+        for (key, value) in table("build").flatten() {
+            if ["rustc", "rustc-wrapper", "rustc-workspace-wrapper"].contains(&key.as_str()) {
+                let why = format!("Cargo's config sets `build.{key}`");
+                self.refuse(key, value.as_str() != Some(""), why);
+            }
+        }
+        if doc.get("paths").is_some() {
+            let why = "Cargo's config replaces crates with `paths`".into();
+            self.refuse("paths", true, why);
+        }
+        for (name, value) in table("env").flatten() {
+            let flag = |key| value.get(key).and_then(toml::Value::as_bool);
+            let relative = flag("relative").or(value.is_str().then_some(false));
+            if let Some(relative) = relative {
+                let why = format!("`{name}` holds the checkout's path");
+                self.refuse(&format!("env.{name}"), relative, why);
+            }
+            let variable = self.variables.entry(name.clone()).or_default();
+            variable.force = flag("force").unwrap_or(variable.force && !value.is_str());
+            if let Some(value) = value.as_str().or_else(|| value.get("value")?.as_str()) {
+                value.clone_into(&mut variable.value);
+            }
+        }
+        for (_, source) in table("source").flatten() {
+            let folder = |kind: &&str| source.get(kind)?.as_str();
+            let folders = ["directory", "local-registry"].iter().filter_map(folder);
+            self.sources.extend(folders.map(|folder| base.join(folder)));
+        }
+    }
+
+    fn refuse(&mut self, key: &str, refused: bool, why: String) {
+        self.unshared.remove(key);
+        if refused {
+            self.unshared.insert(key.to_owned(), why);
+        }
     }
 
     fn apply_build(&mut self, path: &Path, base: &Path, doc: &toml::Value) -> Result<(), String> {

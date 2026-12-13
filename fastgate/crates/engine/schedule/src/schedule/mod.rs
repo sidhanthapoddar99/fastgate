@@ -166,6 +166,15 @@ pub enum Reason {
     Lock {
         name: String,
     },
+    /// Every build lane of its project is busy, so it has not joined the queue yet.
+    Lane {
+        /// The lane that has been busy longest, the run in it, and how long that run has had it.
+        lane: u32,
+        run: String,
+        held_ms: u64,
+        /// The longest this run waits for a lane in all.
+        longest_ms: u64,
+    },
     /// A run that asked earlier waits for the same lock in a mode that conflicts, and nothing
     /// passes it on that lock.
     BehindLock {

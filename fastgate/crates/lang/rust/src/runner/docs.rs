@@ -13,6 +13,7 @@ use fastgate_run::contract::{
     CompiledInputs, Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd,
 };
 use fastgate_run::judge::tool_error::ToolError;
+use fastgate_run::placement::Placement;
 use fastgate_workspace::config::{RustBuild, RustTest, project::RunIgnored};
 use std::collections::BTreeSet;
 use std::time::Instant;
@@ -138,6 +139,7 @@ fn run_package(
         ctx.invocation,
     );
 
+    let began = Instant::now();
     let mut captured = run_doc_once(ctx, package, &argv, &environment, step.deadline)?;
     let mut retirement = freeze_doctest(ctx, package, captured.end.killed);
     let mut retry_lock = None;
@@ -196,7 +198,12 @@ fn run_package(
         scan.line(line);
         ctx.launcher.note(line);
     }
-    let (rows, fault) = match scan.finish(end.exit, end.killed) {
+    let found = scan.finish(end.exit, end.killed);
+    if let Some(Placement::Lane(lane)) = ctx.placement {
+        let built = !end.killed && !matches!(found, scan::Evidence::BuildFailed);
+        crate::builds::lane::built(lane, began.elapsed(), built);
+    }
+    let (rows, fault) = match found {
         scan::Evidence::Cases(rows) => (rows, None),
         scan::Evidence::BuildFailed => (
             Vec::new(),

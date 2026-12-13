@@ -77,6 +77,13 @@ Accepted trade-offs:
 artifacts. Use `--json` for the structured output. `fastgate cache prune`
 previews which entries are beyond retention. Add `--apply` to perform the sweep.
 
+Both also show the project's build lanes (`[rust.test] share-builds`). A prune
+removes every lane that no run holds, and what is left of a removal that was
+stopped. The next run fills a new lane. Lanes stay when you turn the setting
+off, until you prune them. A lane heals itself: the next run removes what Cargo
+did not make there, what changed after Cargo made it, and the builds of
+checkouts that are gone.
+
 Set `max-pass-bytes` under `[retention]` in the fastgate home's
 `fastgate.toml`. Limits apply per project and prune older entries first.
 `max-trace-bytes` limits the notes kept beside the passes, such as why a target

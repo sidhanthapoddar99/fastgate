@@ -1,16 +1,33 @@
-//! Where a target's build outputs went: on disk, in a RAM directory the run was admitted to, or
-//! both across a target's parts. The language crate that manages builds decides it.
+//! Where a target's build outputs went: on disk, in a RAM directory the run was admitted to, in a
+//! build lane the run holds, or both across a target's parts. The language crate that manages
+//! builds decides it.
 
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Placement {
-    /// On disk, and why the outputs were not placed in RAM.
+    /// On disk where the tool puts them, and why fastgate chose no other folder.
     Disk(String),
     /// In this RAM directory.
     Ram(PathBuf),
+    /// In a build folder that the project's checkouts take turns on.
+    Lane(Lane),
     /// The parts of one target were placed differently.
     Mixed,
+}
+
+/// A build lane as the run that holds it uses it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Lane {
+    /// The lane's own folder, which holds Cargo's build folder.
+    pub dir: PathBuf,
+    /// The workspace's ID, which names its own crates' units apart from every other checkout's.
+    pub id: String,
+    /// Which lane it is, for the report.
+    pub name: String,
+    /// The device and inode of the lock file that the run holds.
+    pub lock: (u64, u64),
 }
 
 impl Placement {
@@ -18,6 +35,7 @@ impl Placement {
         match self {
             Self::Disk(_) => "disk",
             Self::Ram(_) => "ram",
+            Self::Lane(_) => "lane",
             Self::Mixed => "mixed",
         }
     }
@@ -25,6 +43,7 @@ impl Placement {
     pub fn reason(&self) -> Option<&str> {
         match self {
             Self::Disk(reason) => Some(reason),
+            Self::Lane(lane) => Some(&lane.name),
             Self::Ram(_) | Self::Mixed => None,
         }
     }

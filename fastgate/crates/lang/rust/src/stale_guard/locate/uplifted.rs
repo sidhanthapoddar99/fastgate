@@ -9,6 +9,7 @@ use super::{
     UnitLocation, extract_legacy_hash, legacy_dep_info, strip_base, unit_from_legacy_dir,
     unit_from_modern_dir_fast,
 };
+use crate::stale_guard::state::read_mtime;
 use fastgate_base::fs::file;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -61,6 +62,10 @@ pub(super) fn locate_uplifted(req: &UpliftedTarget<'_>) -> Result<UnitLocation, 
     let uplifted_size = uplifted_meta.len();
 
     if pkg_build_dir.is_dir() {
+        let found = |dir: &Path| {
+            let (root, name) = (req.pkg_root, req.target_name);
+            unit_from_modern_dir_fast(dir, root, name, req.label, req.build_dir)
+        };
         let mut size_matches = Vec::new();
         let stems = expected_fp_stems(req.target_kind, req.target_name, req.profile_test);
         let alt_name = file_name
@@ -88,41 +93,20 @@ pub(super) fn locate_uplifted(req: &UpliftedTarget<'_>) -> Result<UnitLocation, 
                 &mut size_matches,
                 &unit_dir,
             ) {
-                return unit_from_modern_dir_fast(
-                    &matched,
-                    req.pkg_root,
-                    req.target_name,
-                    req.label,
-                    req.build_dir,
-                );
+                return found(&matched);
             }
         }
-        if size_matches.len() == 1 {
-            return unit_from_modern_dir_fast(
-                &size_matches[0].0,
-                req.pkg_root,
-                req.target_name,
-                req.label,
-                req.build_dir,
-            );
+        if size_matches.len() > 1 {
+            let equal = hash_file_bytes(req.uplifted).ok();
+            size_matches.retain(|(_, file)| equal.is_some() && hash_file_bytes(file).ok() == equal);
         }
-        if size_matches.len() > 1
-            && let Ok(uplifted_hash) = hash_file_bytes(req.uplifted)
-        {
-            let mut exact: Vec<PathBuf> = size_matches
-                .into_iter()
-                .filter(|(_, cand)| hash_file_bytes(cand).ok().as_ref() == Some(&uplifted_hash))
-                .map(|(dir, _)| dir)
-                .collect();
-            if exact.len() == 1 {
-                return unit_from_modern_dir_fast(
-                    &exact.remove(0),
-                    req.pkg_root,
-                    req.target_name,
-                    req.label,
-                    req.build_dir,
-                );
-            }
+        let units = size_matches.iter().map(|(dir, _)| found(dir));
+        let mut units = units.collect::<Result<Vec<_>, _>>()?;
+        units.sort_by_key(|unit| std::cmp::Reverse(read_mtime(&unit.invoked_path)));
+        if !units.is_empty() {
+            let mut newest = units.remove(0);
+            newest.equal = units;
+            return Ok(newest);
         }
     }
 

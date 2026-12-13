@@ -6,7 +6,7 @@
 //! goes to a worker, which decides it again and keeps its own note. One the decision drew for a
 //! verification sample tells its worker so, and that worker runs it fresh to compare.
 
-use super::super::{Failure, fault, reports};
+use super::super::{Failure, Home, Work, fault, reports};
 use super::{Batch, Driver, Settled};
 use crate::commands::run::{leaf_evidence, max_output, timing_row, worst};
 use crate::frame::events::seen::{Ended, Seen};
@@ -20,6 +20,7 @@ use fastgate_run::session::{self, Report, TargetReport};
 use fastgate_run::verdict_cache::{self, Notes};
 use fastgate_workspace::config::{Config, JobId, RunKind};
 use std::collections::BTreeMap;
+use std::path::Path;
 
 type Asked = Vec<(String, BTreeMap<String, String>)>;
 
@@ -35,10 +36,41 @@ impl Driver<'_, '_> {
         if self.interrupt.requested() {
             return Ok(());
         }
+        let (home, shadow) = (self.home, crate::commands::run::reuse::shadow(args));
+        type Verdicts<'a> = verdict_cache::Run<'a>;
+        let decide =
+            |verdicts: Option<Verdicts<'_>>, planned: &_, languages: &Languages<'_>| match verdicts
+            {
+                Some(mut verdicts) if shadow => {
+                    let asked = self.asked(batch, planned, languages, &verdicts);
+                    if !asked.is_empty() {
+                        batch.snapshots = verdicts.snapshots(&asked);
+                    }
+                    Ok(())
+                }
+                Some(verdicts) => {
+                    let decided = (planned, languages, verdicts);
+                    self.settle_decided(batch, (dir, max_output(args)), decided)
+                }
+                None => Ok(()),
+            };
+        self.work.deciding(home, dir, (mode, args), decide)
+    }
+}
+
+impl Work<'_> {
+    /// Runs `decide` with the run's reuse decisions, or `None` where none can be made, over the
+    /// run's config with its Cargo plan.
+    fn deciding<T>(
+        &self,
+        home: &Home,
+        dir: &Folder,
+        (mode, args): (verdict_cache::Mode, &clap::ArgMatches),
+        decide: impl FnOnce(Option<verdict_cache::Run<'_>>, &Config, &Languages<'_>) -> T,
+    ) -> T {
         let shadow = crate::commands::run::reuse::shadow(args);
         let go_cache = || {
-            self.home
-                .cache_dir(fastgate_store::CacheShare::Go, self.work.project)
+            home.cache_dir(fastgate_store::CacheShare::Go, self.project)
                 .map(|(path, _)| path)
         };
         let go = fastgate_lang_go::Go::new(&go_cache, false);
@@ -46,15 +78,13 @@ impl Driver<'_, '_> {
         let languages = crate::languages::run(&go, &rust);
         // A reused pass is keyed by the run's Cargo plan, which a worker reads from the whole
         // selection too, so a pass built with a group and one built alone never share a key.
-        let planned = fastgate_lang_rust::builds::group::loaded_for_run(
-            self.work.loaded,
-            &self.work.picked.targets,
-        );
+        let planned =
+            fastgate_lang_rust::builds::group::loaded_for_run(self.loaded, &self.picked.targets);
         let scope = verdict_cache::Scope {
             loaded: &planned,
-            home: self.home,
-            project: self.work.project,
-            run_id: self.work.run_id,
+            home,
+            project: self.project,
+            run_id: self.run_id,
             dir,
             languages: &languages,
             mode,
@@ -65,22 +95,33 @@ impl Driver<'_, '_> {
                 .ok()
                 .map(|(options, _)| options)
         });
-        match verdict_cache::Run::new(scope, reload) {
-            Some(mut verdicts) if shadow => {
-                let asked = self.asked(batch, &planned.config, &languages, &verdicts);
-                if !asked.is_empty() {
-                    batch.snapshots = verdicts.snapshots(&asked);
-                }
-                Ok(())
-            }
-            Some(verdicts) => {
-                let decided = (&planned.config, &languages, verdicts);
-                self.settle_decided(batch, (dir, max_output(args)), decided)
-            }
-            None => Ok(()),
-        }
+        let verdicts = verdict_cache::Run::new(scope, reload);
+        decide(verdicts, &planned.config, &languages)
     }
 
+    /// Whether every target of a run that has no lease yet would reuse a verified pass, so that it
+    /// builds nothing. `dir` stands in for the run's folder, which no decision reads or writes.
+    pub(in crate::commands::run::machine) fn all_reused(&self, home: &Home, dir: &Path) -> bool {
+        let (Some((mode, args)), Ok(dir)) = (self.reuse, Folder::open_private(dir)) else {
+            return false;
+        };
+        let targets = &self.picked.targets;
+        self.deciding(home, &dir, (mode, args), |verdicts, planned, languages| {
+            !crate::commands::run::reuse::shadow(args)
+                && verdicts.is_some_and(|mut verdicts| {
+                    let plan = (planned, languages);
+                    let mut asked = self.asked(targets.iter(), Vec::new(), plan, &verdicts);
+                    for (_, env) in &mut asked {
+                        // The lease gives the run a folder of its own, which no key holds.
+                        env.remove("TMPDIR");
+                    }
+                    verdicts.decide_all(&asked).reused.len() == targets.len()
+                })
+        })
+    }
+}
+
+impl Driver<'_, '_> {
     /// Decides every ready target `verdicts` may reuse, then settles each that reuses its pass.
     /// `planned` is the run's config with its Cargo plan, which `verdicts` keys passes by.
     fn settle_decided(
@@ -116,9 +157,7 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
-    /// Each ready whole Rust target of the planned `config` that may reuse a pass, with the
-    /// environment its worker would key it by: the lease's variables and the target's own over
-    /// fastgate's.
+    /// Each ready target of the planned `config` that may reuse a pass.
     fn asked(
         &self,
         batch: &Batch,
@@ -126,20 +165,35 @@ impl Driver<'_, '_> {
         languages: &Languages<'_>,
         verdicts: &verdict_cache::Run<'_>,
     ) -> Asked {
-        if self.work.filter.is_some() {
-            return Vec::new();
-        }
-        let lease = self.lease.env();
         let ready = batch
             .graph
             .nodes()
             .filter(|id| batch.graph.state(id) == Some(State::Ready));
-        ready
-            .filter_map(|id| match id {
-                JobId::Target(name) => Some(name),
-                _ => None,
-            })
-            .filter(|name| !self.work.picked.rust_scopes.contains_key(*name))
+        let names = ready.filter_map(|id| match id {
+            JobId::Target(name) => Some(name),
+            _ => None,
+        });
+        let plan = (config, languages);
+        self.work.asked(names, self.lease.env(), plan, verdicts)
+    }
+}
+
+impl Work<'_> {
+    /// Each whole Rust target among `names` of the planned `config` that may reuse a pass, with
+    /// the environment its worker would key it by: the lease's variables and the target's own over
+    /// fastgate's.
+    fn asked<'n>(
+        &self,
+        names: impl Iterator<Item = &'n String>,
+        lease: Vec<(String, String)>,
+        (config, languages): (&Config, &Languages<'_>),
+        verdicts: &verdict_cache::Run<'_>,
+    ) -> Asked {
+        if self.filter.is_some() {
+            return Vec::new();
+        }
+        names
+            .filter(|name| !self.picked.rust_scopes.contains_key(*name))
             .filter_map(|name| {
                 let run = config.runs.get(name)?;
                 let rust = matches!(run.kind, RunKind::Rust(_));
@@ -148,13 +202,15 @@ impl Driver<'_, '_> {
                 }
                 let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
                 environment.extend(run.env.clone());
-                let root = &self.work.loaded.root;
+                let root = &self.loaded.root;
                 let env = session::keyed_environment(config, languages, root, run, environment)?;
                 Some((name.clone(), env))
             })
             .collect()
     }
+}
 
+impl Driver<'_, '_> {
     /// Settles `target`, which reused a verified pass, as its worker's report would have.
     fn settle(
         &self,

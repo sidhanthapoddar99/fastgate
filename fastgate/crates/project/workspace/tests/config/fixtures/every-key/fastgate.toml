@@ -44,6 +44,7 @@ threads = 4
 budget = "30s"
 build-once = true
 one-target = "alone"
+share-builds = true
 
 [rust.test.profile]
 opt-level = 0

@@ -94,7 +94,7 @@ impl Builds for Rust {
         &self,
         root: &Path,
         run: &Run,
-        cache: Result<&Path, &str>,
+        cache: &Placement,
         entry: &dyn Fn(&Path) -> Result<(), String>,
     ) -> Placement {
         builds::placement(root, run, cache, entry)

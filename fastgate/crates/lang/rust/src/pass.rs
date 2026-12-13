@@ -15,7 +15,8 @@ use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// The files rustup reads to pick a toolchain, in each folder from the target's folder up.
-const TOOLCHAIN_FILES: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
+/// The files that name a folder's toolchain, first the one that wins.
+pub(crate) const TOOLCHAIN_FILES: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
 
 /// The keys of a config's `build` table, also read from the environment, that name a program Cargo
 /// runs around the compiler or for doctests.

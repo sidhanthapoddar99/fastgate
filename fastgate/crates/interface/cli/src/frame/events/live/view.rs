@@ -25,6 +25,16 @@ pub(crate) fn selected(n: usize, took: Duration, header: &str) -> Said {
     }
 }
 
+/// `Waiting for a build lane`, and why.
+pub(crate) fn lane(why: &str) -> Said {
+    Said {
+        verb: "Waiting".into(),
+        tone: Tone::Warn,
+        words: vec![Fact::plain("for a build lane")],
+        details: vec![Fact::dim(single_line(why))],
+    }
+}
+
 /// `Waited 35s for the queue`.
 pub(crate) fn waited(took: Duration) -> Said {
     Said {

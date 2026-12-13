@@ -75,6 +75,12 @@ pub(super) fn remove_unit_record(output_dir: &Path, unit_key: &Path) {
     let _ = fs::remove_file(unit_file_path(output_dir, unit_key));
 }
 
+/// Removes every record of the checkout at `workspace_root`, which is gone.
+pub(crate) fn forget_gone(output_dir: &Path, workspace_root: &Path) {
+    let _ = fs::remove_file(extra_inputs_path(output_dir, workspace_root));
+    forget_checkout(output_dir, workspace_root, &BTreeSet::new());
+}
+
 fn extra_inputs_path(output_dir: &Path, workspace_root: &Path) -> PathBuf {
     let mut hash = Sha256::new();
     hash.update(b"fastgate-stale-guard-extra-v1\0");

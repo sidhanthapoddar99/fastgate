@@ -9,7 +9,9 @@ use rustix::fs::{
 };
 use rustix::io::Errno;
 use rustix::path::Arg;
+use std::ffi::{CStr, CString};
 use std::io;
+use std::path::Path;
 
 pub const DIRECTORY: OFlags = OFlags::RDONLY
     .union(OFlags::DIRECTORY)
@@ -42,17 +44,34 @@ pub fn clear(directory: &impl AsFd) -> io::Result<()> {
 fn remove_entry(parent: &impl AsFd, entry: &DirEntry) -> io::Result<()> {
     let name = entry.file_name();
     if matches!(entry.file_type(), FileType::Directory | FileType::Unknown) {
-        match open_to_clear(parent, name) {
-            Ok(directory) => {
-                clear(&directory)?;
-                return unlink(parent, name, AtFlags::REMOVEDIR);
-            }
-            Err(Errno::NOENT) => return Ok(()),
-            Err(Errno::NOTDIR | Errno::LOOP) => {}
-            Err(why) => return Err(why.into()),
-        }
+        return remove_in(parent, name);
     }
     unlink(parent, name, AtFlags::empty())
+}
+
+fn remove_in(parent: &impl AsFd, name: &CStr) -> io::Result<()> {
+    match open_to_clear(parent, name) {
+        Ok(directory) => {
+            clear(&directory)?;
+            unlink(parent, name, AtFlags::REMOVEDIR)
+        }
+        Err(Errno::NOENT) => Ok(()),
+        Err(Errno::NOTDIR | Errno::LOOP) => unlink(parent, name, AtFlags::empty()),
+        Err(why) => Err(why.into()),
+    }
+}
+
+/// Removes the file or folder at `path`. One that is gone already is no error.
+pub fn remove(path: &Path) -> io::Result<()> {
+    let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    let name = CString::new(name.as_encoded_bytes())?;
+    match open(parent, DIRECTORY - OFlags::NOFOLLOW, Mode::empty()) {
+        Ok(parent) => remove_in(&parent, &name),
+        Err(Errno::NOENT | Errno::NOTDIR) => Ok(()),
+        Err(why) => Err(why.into()),
+    }
 }
 
 /// Removes `name` from `parent`. One that is gone already is no error.

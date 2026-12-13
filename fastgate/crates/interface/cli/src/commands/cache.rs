@@ -1,4 +1,4 @@
-//! Inspect and maintain this fastgate home's reusable results and run artifacts.
+//! Inspect and maintain this fastgate home's reusable results, build lanes and run artifacts.
 
 mod inspect;
 
@@ -36,7 +36,7 @@ pub(crate) const SPEC: Spec = Spec {
             examples: &[
                 Example {
                     run: "fastgate cache status",
-                    does: "Show retained results and run artifacts",
+                    does: "Show retained results, build lanes and run artifacts",
                 },
                 Example {
                     run: "fastgate cache status --project example --json",
@@ -55,11 +55,11 @@ pub(crate) const SPEC: Spec = Spec {
             examples: &[
                 Example {
                     run: "fastgate cache prune",
-                    does: "Show what exceeds the home's retention limits",
+                    does: "Show what exceeds the retention limits, and the build lanes no run holds",
                 },
                 Example {
                     run: "fastgate cache prune --project example --apply",
-                    does: "Remove expired artifacts for one project",
+                    does: "Remove them for one project",
                 },
             ],
             failing: &[no_home("FASTGATE_HOME= fastgate cache prune")],

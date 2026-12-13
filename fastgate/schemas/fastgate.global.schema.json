@@ -249,6 +249,10 @@
           "description": "What a run that selects exactly one of those targets builds: `alone`, its own packages with\ntheir own features, or `group`, every target it agrees with, with the features they get\ntogether.",
           "default": "alone"
         },
+        "share-builds": {
+          "type": "boolean",
+          "description": "Let this project's checkouts take turns on Cargo build folders in fastgate's home, so a\nnew checkout compiles no outside crate again. A run that cannot share safely builds in its\ncheckout's own folder, and its report says why. Linux only."
+        },
         "profile": {
           "$ref": "#/$defs/ProfileSection",
           "description": "Override selected fields of Cargo's default test profile.",

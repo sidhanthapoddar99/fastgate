@@ -1,3 +1,4 @@
+mod build_lanes;
 mod fail_fast;
 mod fixtures;
 mod go;

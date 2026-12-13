@@ -383,6 +383,11 @@ pub struct RustTestSection {
     /// together.
     #[serde(default)]
     pub one_target: Sourced<OneTarget>,
+    /// Let this project's checkouts take turns on Cargo build folders in fastgate's home, so a
+    /// new checkout compiles no outside crate again. A run that cannot share safely builds in its
+    /// checkout's own folder, and its report says why. Linux only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub share_builds: Option<Sourced<bool>>,
     /// Override selected fields of Cargo's default test profile.
     #[serde(default)]
     pub profile: super::test_profile::ProfileSection,
@@ -395,6 +400,7 @@ impl Default for RustTestSection {
             budget: None,
             build_once: default_build_once(),
             one_target: Sourced::default(),
+            share_builds: None,
             profile: Default::default(),
         }
     }

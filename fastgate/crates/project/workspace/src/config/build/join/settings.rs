@@ -77,6 +77,11 @@ impl Resolver {
             .unwrap_or_default()
     }
 
+    pub fn rust_share_builds(&self) -> bool {
+        self.setting(None, &[&["rust", "test", "share-builds"]])
+            .unwrap_or_default()
+    }
+
     pub fn rust_test_profile(&self) -> TestProfile {
         let own = |field| ["rust", "test", "profile", field];
         let deps = |field| ["rust", "test", "profile", "dependencies", field];

@@ -112,6 +112,20 @@ impl Waits {
         }
     }
 
+    /// As [`Waits::observe`], for the wait for a build lane, before the run joins the queue. Its
+    /// own view hears of each run it waits for once.
+    pub(crate) fn observe_lane(&self, run: &RunId, target: &str, reason: Reason) {
+        let tickets = self.tickets.lock();
+        let tickets = tickets.unwrap_or_else(std::sync::PoisonError::into_inner);
+        let last = tickets.get(run.as_str()).map(|wait| &wait.last.reason);
+        let told = last.is_some_and(|last| same_check(last, &reason));
+        drop(tickets);
+        if let Some(live) = self.live.as_ref().filter(|_| !told) {
+            live.lane(&fastgate_schedule::reason::reason_text(&reason));
+        }
+        self.observe(run, target, &Verdict::Waits { reason, place: 0 });
+    }
+
     pub(crate) fn observe(&self, run: &RunId, target: &str, verdict: &Verdict) {
         if let Verdict::Waits { reason, place } = verdict {
             self.record(run.as_str(), target, reason, *place, Instant::now());
@@ -152,9 +166,13 @@ impl Waits {
             }
         } else if print && printed {
             let detail = detail.replace(['\n', '\r'], " ");
+            let place = match reason {
+                Reason::Lane { .. } => String::new(),
+                _ => format!(" (place {place})"),
+            };
             let _ = writeln!(
                 std::io::stderr().lock(),
-                "fastgate: run {run} waiting (place {place}): {detail}"
+                "fastgate: run {run} waiting{place}: {detail}"
             );
         }
     }
@@ -216,6 +234,7 @@ fn same_check(before: &Reason, current: &Reason) -> bool {
         (BehindLock { run: a, name: x }, BehindLock { run: b, name: y }) => a == b && x == y,
         (BehindStarved { run: a }, BehindStarved { run: b })
         | (BehindAlone { run: a }, BehindAlone { run: b }) => a == b,
+        (Lane { run: a, .. }, Lane { run: b, .. }) => a == b,
         (Lock { name: a }, Lock { name: b }) | (Slot { name: a, .. }, Slot { name: b, .. }) => {
             a == b
         }

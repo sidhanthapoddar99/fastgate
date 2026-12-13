@@ -4,8 +4,9 @@
 use super::super::queue::project;
 use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
-use crate::frame::worker::BuildFolder;
+use crate::frame::{TargetJob, WorkerPlan, worker::BuildFolder};
 use crate::runview::Picked;
+use fastgate_run::placement::Placement;
 pub(super) mod builds;
 mod forecast;
 mod jobs;
@@ -23,6 +24,7 @@ use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Loaded, RunKind};
 use std::fs::File;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 const FIRST_MEMORY: u64 = 4 << 30;
 const FIXTURE_MEMORY: &str = "FG_TEST_COLD_MEMORY_MIB";
@@ -164,17 +166,16 @@ impl Reserved {
     /// folder it claims itself for `targets`, whose bytes come out of a gate's memory.
     pub(super) fn place_builds(
         &mut self,
-        (job, worker): (Option<&crate::frame::TargetJob>, bool),
+        (job, plan): (Option<&TargetJob>, Option<&WorkerPlan>),
         home: &Path,
-        config: &fastgate_workspace::config::Config,
+        loaded: &Loaded,
         targets: &[String],
     ) {
         self.builds = match job {
             Some(job) => job.builds.clone(),
             None => {
-                let claim = builds::claim(&self.lease, worker, home, config, targets);
-                let folder = builds::folder(&claim);
-                self.claimed = claim.ok();
+                let (folder, claimed) = builds::place(&self.lease, plan, home, loaded, targets);
+                self.claimed = claimed;
                 folder
             }
         };
@@ -183,10 +184,11 @@ impl Reserved {
         }
     }
 
-    pub(super) fn build_cache(&self) -> Result<&Path, &str> {
-        match &self.builds {
-            BuildFolder::Ram { path, .. } => Ok(path),
-            BuildFolder::Disk(why) => Err(why),
+    pub(super) fn build_cache(&self) -> Placement {
+        match self.builds.clone() {
+            BuildFolder::Ram { path, .. } => Placement::Ram(path),
+            BuildFolder::Lane(lane) => Placement::Lane(lane),
+            BuildFolder::Disk(why) => Placement::Disk(why),
         }
     }
 
@@ -325,7 +327,7 @@ pub(super) struct Work<'a> {
     /// The project's Git checkout, opened once for the whole command.
     pub checkout: &'a project::Checkout,
     /// Which targets may reuse a verified pass, and the arguments the run's decisions reload its
-    /// config with; `None` when the run reuses nothing or its workers decide reuse alone.
+    /// config with; `None` when the run reuses nothing.
     pub reuse: Option<(fastgate_run::verdict_cache::Mode, &'a clap::ArgMatches)>,
 }
 
@@ -451,7 +453,7 @@ fn serial(
             .saturating_mul(jobs.min(u64::from(threads)).max(1))
             .min(memory);
     }
-    let (history, interrupt, mut lease) = {
+    let (history, interrupt, lane, mut lease) = {
         let _admit = fastgate_base::trace::span("queue_admission");
         let history = forecast::load(queue, work, &mut request)?;
         warnings.extend(
@@ -473,25 +475,46 @@ fn serial(
         let timeout =
             fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
         let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
-        let admitted = queue.admit_observed(
-            request,
-            Wait::Until(StartWait::deadline_after(timeout)?),
-            &interrupt,
-            &mut |verdict| ctx.admission.observe_in(queue, &run, target, verdict),
-        );
-        if interrupt.requested() {
+        // The target's timeout covers the wait for a lane and the one in the queue together.
+        let limit = StartWait::deadline_after(timeout)?;
+        // The run takes its lane first, because it must know where it builds before it asks for
+        // memory, and because cores that it held in a wait for a lane would be missing in the lane.
+        let shares = builds::shares(&work.loaded.config, &work.picked.targets);
+        let mut waits = |reason| {
+            ctx.admission.observe_lane(&run, target, reason);
+            !interrupt.requested()
+        };
+        let asks = (request.ask.threads_min, limit);
+        let lane = shares.then(|| builds::take_lane((home, queue), work, asks, &mut waits));
+        let cancelled = |mut warnings: Vec<Diagnostic>| {
             warnings.push(Diagnostic::error(
                 &code::CANCELLED,
                 "the run was interrupted before it started",
             ));
-            return Ok(Outcome::supervised(emit::failed(
-                ctx.json,
-                &ctx.path[0],
-                &warnings,
-                130,
-            )));
+            let failed = emit::failed(ctx.json, &ctx.path[0], &warnings, 130);
+            Ok(Outcome::supervised(failed))
+        };
+        // The wait for a lane ended, so the run must not join the queue either.
+        if interrupt.requested() {
+            return cancelled(warnings);
         }
-        (history, interrupt, admitted.map_err(queue_fault)?)
+        // The queue could only say that the time is over, not what took it.
+        if let Some(Err(why)) = &lane
+            && Instant::now() >= limit
+        {
+            return Err(fault(format!("the run could not start in time: {why}")));
+        }
+        let admitted =
+            queue.admit_observed(request, Wait::Until(limit), &interrupt, &mut |verdict| {
+                ctx.admission.observe_in(queue, &run, target, verdict)
+            });
+        if interrupt.requested() {
+            return cancelled(warnings);
+        }
+        if let Some(Err(why)) = &lane {
+            warnings.extend(builds::not_shared(why));
+        }
+        (history, interrupt, lane, admitted.map_err(queue_fault)?)
     };
     if let Some(live) = ctx.live {
         live.granted(lease.memory());
@@ -501,6 +524,11 @@ fn serial(
         let plan = crate::frame::WorkerPlan::Run {
             targets: work.picked.targets.clone(),
             coordinator: None,
+            lane: (lane.as_ref()).map(|lane| {
+                lane.as_ref()
+                    .map(|held| held.lane.clone())
+                    .map_err(Clone::clone)
+            }),
         };
         let output =
             crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
@@ -587,6 +615,7 @@ pub(super) fn gate_launch(
         coordinator: Some(crate::frame::worker::Coordinator::current(RunId::new(
             work.run_id,
         )?)?),
+        lane: None,
     };
     let report =
         crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)

@@ -62,7 +62,7 @@ pub struct Request<'a> {
     pub machine: &'a dyn Machine,
     pub case_key: &'a dyn Fn(&str) -> Option<String>,
     pub scratch: &'a fastgate_exec::scratch::Scratch,
-    pub build_cache: Result<&'a Path, &'a str>,
+    pub build_cache: &'a crate::placement::Placement,
     /// Whether each target's children must run in a guarded slice.
     pub guard: Guard,
     /// Stop admitting work after the first failure the runner can verify.

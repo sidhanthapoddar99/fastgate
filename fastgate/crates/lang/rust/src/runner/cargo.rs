@@ -14,6 +14,7 @@ use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_exec::process::drain::Watch;
 use fastgate_run::contract::{CompiledInputs, RunCtx, SharedBuild};
 use fastgate_run::judge::tool_error::ToolError;
+use fastgate_run::placement::Placement;
 use fastgate_run::process::Captured;
 use fastgate_workspace::config::RustBuild;
 use serde::Deserialize;
@@ -44,7 +45,7 @@ pub(super) fn metadata(
     let mut args = vec!["cargo".to_owned()];
     args.extend(query.words().into_iter().map(str::to_owned));
     args.push(build.manifest.clone());
-    args.extend(super::args::build_dir_config_args(ctx, build));
+    args.extend(super::args::build_dir_config_args(ctx));
     let result = super::shared::metadata(ctx, &args, deadline)?;
     log_lines(ctx, &result.stderr);
     if result.end.exit != Some(0) || result.end.killed {
@@ -1041,9 +1042,18 @@ fn capture_streamed_with_hook(
 ) -> fastgate_diag::Result<Captured> {
     let mut env = funded.env();
     env.extend_from_slice(extra_env);
+    let began = Instant::now();
+    let ended = |captured: &fastgate_diag::Result<Captured>| {
+        if let (Some(Placement::Lane(lane)), Some(_)) = (ctx.placement, on_cargo_exit) {
+            let passed = |done: &Captured| done.end.exit == Some(0) && !done.end.killed;
+            let passed = captured.as_ref().is_ok_and(passed);
+            crate::builds::lane::built(lane, began.elapsed(), passed);
+        }
+    };
     let Some(stream) = stream else {
         // `capture` ends in an error whenever Cargo's tree is not shown retired.
         let captured = capture(ctx, args, &env, deadline, bytes);
+        ended(&captured);
         match &captured {
             Ok(result) if !result.end.killed => {
                 if let Some(hook) = on_cargo_exit {
@@ -1065,6 +1075,7 @@ fn capture_streamed_with_hook(
             watch,
         )
     });
+    ended(&result);
     let result = match result {
         Ok(result) => result,
         Err(why) => {

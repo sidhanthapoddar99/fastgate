@@ -18,7 +18,8 @@
             "required": [
               "passes",
               "bytes",
-              "busy"
+              "busy",
+              "lanes"
             ],
             "properties": {
               "passes": {
@@ -31,6 +32,11 @@
               },
               "busy": {
                 "type": "boolean"
+              },
+              "lanes": {
+                "type": "array",
+                "description": "The build lanes that no run holds.",
+                "items": { "required": ["lane", "bytes", "last_used_unix_ms"] }
               }
             }
           }

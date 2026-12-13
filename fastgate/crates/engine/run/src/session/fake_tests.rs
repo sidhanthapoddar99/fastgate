@@ -129,7 +129,7 @@ fn run_in(
         machine: &Alone,
         case_key: &|_| None,
         scratch: &scratch,
-        build_cache: Err("a scenario keeps no build cache"),
+        build_cache: &crate::placement::Placement::Disk("a scenario keeps no build cache".into()),
         guard,
         fail_fast: false,
         close_on_failure: None,

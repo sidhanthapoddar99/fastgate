@@ -1,7 +1,7 @@
 //! Why a run waits, in words: the one line every command and view shows for a reason.
 
 use crate::schedule::Reason;
-use fastgate_base::format::bytes;
+use fastgate_base::format::{bytes, duration};
 
 fn threads(n: u32) -> String {
     format!("{n} thread{}", if n == 1 { "" } else { "s" })
@@ -76,6 +76,16 @@ pub fn reason_text(r: &Reason) -> String {
         Reason::Slot { name, need, free } => {
             format!("it needs {need} of `{name}` and {free} {} free", are(*free))
         }
+        Reason::Lane {
+            lane,
+            run,
+            held_ms,
+            longest_ms,
+        } => format!(
+            "every build lane is busy, lane {lane} with run {run} for {}. This run waits {} at most",
+            duration(*held_ms),
+            duration(*longest_ms)
+        ),
         Reason::Lock { name } => format!("another run holds the lock `{name}`"),
         Reason::BehindLock { .. } | Reason::BehindStarved { .. } | Reason::BehindAlone { .. } => {
             behind_text(r)

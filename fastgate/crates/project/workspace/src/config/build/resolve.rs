@@ -62,6 +62,8 @@ pub struct RustBuilds {
     pub build_once: bool,
     /// What a run that selects exactly one target of a group builds.
     pub one_target: project::OneTarget,
+    /// The project's checkouts take turns on Cargo build folders in fastgate's home.
+    pub share_builds: bool,
 }
 
 impl Default for RustBuilds {
@@ -69,6 +71,7 @@ impl Default for RustBuilds {
         Self {
             build_once: true,
             one_target: project::OneTarget::Alone,
+            share_builds: false,
         }
     }
 }
@@ -236,6 +239,7 @@ pub fn resolve(
             rust: RustBuilds {
                 build_once: resolver.rust_build_once(),
                 one_target: resolver.rust_one_target(),
+                share_builds: resolver.rust_share_builds(),
             },
         },
         setting_sources,

@@ -15,7 +15,9 @@
             "required": [
               "project",
               "pass_bytes",
-              "run_bytes"
+              "run_bytes",
+              "lanes",
+              "removed_lane_bytes"
             ],
             "properties": {
               "project": {
@@ -28,6 +30,16 @@
               "run_bytes": {
                 "type": "integer",
                 "minimum": 0
+              },
+              "lanes": {
+                "type": "array",
+                "description": "The project's build lanes.",
+                "items": { "required": ["lane", "bytes", "last_used_unix_ms", "busy"] }
+              },
+              "removed_lane_bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "What is left of build lanes whose removal did not end. A prune removes it."
               }
             }
           }

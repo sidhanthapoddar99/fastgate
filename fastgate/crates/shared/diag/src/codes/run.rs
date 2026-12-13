@@ -228,6 +228,16 @@ a reusable pass. Run again to test the current code.",
     next: Some("fastgate run"),
 };
 
+pub const BUILDS_NOT_SHARED: Code = Code {
+    id: "FG6035",
+    exit: ExitClass::CouldNotRun,
+    title: "the run built outside the project's build lanes",
+    explain: "`[rust.test] share-builds` asks for a Cargo build folder that the project's checkouts \
+take turns on. This run could not take one safely or in time, so it built in a folder of its own. \
+Its result is right. Only the time that sharing saves is lost.",
+    next: Some("fastgate config explain rust.test.share-builds"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -252,4 +262,5 @@ pub const ALL: &[&Code] = &[
     &NO_GUARD,
     &BAD_GUARD,
     &SHARED_BUILD_CHANGED,
+    &BUILDS_NOT_SHARED,
 ];

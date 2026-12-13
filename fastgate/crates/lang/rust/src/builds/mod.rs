@@ -1,9 +1,10 @@
-//! Placement of the native Cargo outputs of one run target: on disk where Cargo puts them, or in
-//! a RAM directory the run was admitted to.
+//! Placement of the native Cargo outputs of one run target: on disk where Cargo puts them, in a
+//! RAM directory the run was admitted to, or in a build lane the run holds.
 
 mod cargo_config;
 pub mod funded;
 pub mod group;
+pub mod lane;
 mod workspace;
 
 use fastgate_run::placement::Placement;
@@ -16,20 +17,19 @@ use cargo_config::{BUILD, Config, TARGET, TARGET_CONFIG};
 /// Makes one folder below the build cache, or says why it could not.
 pub type Entry<'a> = &'a dyn Fn(&Path) -> Result<(), String>;
 
-/// The command line with Cargo's CLI override for a RAM placement, before the harness's own
-/// arguments, so it affects this invocation without reaching the tests it runs.
+/// The command line with Cargo's CLI override for a RAM placement or a lane, before the harness's
+/// own arguments, so it affects this invocation without reaching the tests it runs.
 pub fn cargo_command(placement: &Placement, mut args: Vec<String>) -> Vec<String> {
-    let Placement::Ram(path) = placement else {
-        return args;
+    let chosen = match placement {
+        Placement::Ram(path) => vec!["--target-dir".into(), path.to_string_lossy().into_owned()],
+        Placement::Lane(lane) => lane::cargo_args(lane),
+        Placement::Disk(_) | Placement::Mixed => return args,
     };
     let before_harness = args
         .iter()
         .position(|arg| arg == "--")
         .unwrap_or(args.len());
-    args.splice(
-        before_harness..before_harness,
-        ["--target-dir".into(), path.to_string_lossy().into_owned()],
-    );
+    args.splice(before_harness..before_harness, chosen);
     args
 }
 
@@ -101,27 +101,33 @@ pub fn output_env(
         .collect()
 }
 
-/// Where the run's Cargo outputs go: the RAM build cache the run was admitted to, when Cargo's own
+/// Where the run's Cargo outputs go: the RAM build cache or the lane the run has, when Cargo's own
 /// settings leave the choice to fastgate, else disk with the reason. `entry` makes a folder below
-/// the cache the way the home makes its own entries.
-pub fn placement(root: &Path, run: &Run, cache: Result<&Path, &str>, entry: Entry) -> Placement {
-    let Some((manifest, output)) = native_settings(run) else {
+/// a RAM cache the way the home makes its own entries.
+pub fn placement(root: &Path, run: &Run, cache: &Placement, entry: Entry) -> Placement {
+    if !native(run) {
         return Placement::Disk("this runner has no managed native Cargo entry".into());
+    }
+    let placed = match cache {
+        Placement::Ram(cache) => free_choice(root, run).and_then(|(config, workspace)| {
+            let cwd = run.cwd.as_deref().unwrap_or(root);
+            let original = config
+                .paths(cwd, &workspace, None)?
+                .into_iter()
+                .next()
+                .ok_or("Cargo's target directory could not be resolved")?;
+            namespace(cache, &workspace, &original, entry).map(Placement::Ram)
+        }),
+        Placement::Lane(_) => free_choice(root, run).map(|_| cache.clone()),
+        Placement::Disk(_) | Placement::Mixed => Ok(cache.clone()),
     };
-    let result = cache
-        .map_err(str::to_owned)
-        .and_then(|cache| select(root, run, manifest, output, cache, entry));
-    result.unwrap_or_else(Placement::Disk)
+    placed.unwrap_or_else(Placement::Disk)
 }
 
-fn select(
-    root: &Path,
-    run: &Run,
-    manifest: &str,
-    output: Option<&str>,
-    cache: &Path,
-    entry: Entry,
-) -> Result<Placement, String> {
+/// Cargo's configuration and the workspace of a Cargo target whose settings leave its output
+/// folder to fastgate, or why they do not.
+fn free_choice(root: &Path, run: &Run) -> Result<(Config, PathBuf), String> {
+    let (manifest, output) = native_settings(run).ok_or("the target does not build with Cargo")?;
     if output.is_some() {
         return Err("the target declares its own Cargo target directory".into());
     }
@@ -138,12 +144,7 @@ fn select(
     if !workspace.starts_with(&checkout) {
         return Err("the Cargo workspace is outside its checkout".into());
     }
-    let original = config
-        .paths(cwd, &workspace, None)?
-        .into_iter()
-        .next()
-        .ok_or("Cargo's target directory could not be resolved")?;
-    namespace(cache, &workspace, &original, entry).map(Placement::Ram)
+    Ok((config, workspace))
 }
 
 /// Namespace by physical workspace and the output it had already selected.
@@ -276,7 +277,7 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
         let ram = root.join("ram");
         fs::create_dir(&ram).expect("RAM fixture");
         assert!(matches!(
-            placement(root, &run, Ok(&ram), &made),
+            placement(root, &run, &Placement::Ram(ram), &made),
             Placement::Disk(_)
         ));
     }
@@ -364,6 +365,7 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
         fs::write(root.join("Cargo.toml"), "[package]\nname = 'fixture'\n").expect("manifest");
         let cache = root.join("tmpfs-fixture");
         fs::create_dir(&cache).expect("cache");
+        let ram = Placement::Ram(cache.clone());
         let mut run = runner();
 
         let args = || {
@@ -375,21 +377,24 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
             ]
         };
         assert_eq!(
-            cargo_command(&placement(root, &run, Err("disabled"), &made), args()),
+            cargo_command(
+                &placement(root, &run, &Placement::Disk("disabled".into()), &made),
+                args()
+            ),
             args()
         );
-        let placed = placement(root, &run, Ok(&cache), &made);
+        let placed = placement(root, &run, &ram, &made);
         let command = cargo_command(&placed, args());
         assert_eq!(command[2], "--target-dir");
         assert!(Path::new(&command[3]).starts_with(&cache));
         assert_eq!(&command[4..], &["--", "--ignored"]);
-        assert_eq!(placed, placement(root, &run, Ok(&cache), &made));
+        assert_eq!(placed, placement(root, &run, &ram, &made));
         let RunKind::Rust(settings) = &mut run.kind else {
             unreachable!()
         };
         settings.build.target_dir = Some("final".into());
         assert_eq!(
-            cargo_command(&placement(root, &run, Ok(&cache), &made), args()),
+            cargo_command(&placement(root, &run, &ram, &made), args()),
             args()
         );
         let RunKind::Rust(settings) = &mut run.kind else {
@@ -398,7 +403,7 @@ build-dir = "{cargo-cache-home}/temporary/{workspace-path-hash}"
         settings.build.target_dir = None;
         run.env.insert(BUILD.into(), "/some/custom/target".into());
         assert_eq!(
-            cargo_command(&placement(root, &run, Ok(&cache), &made), args()),
+            cargo_command(&placement(root, &run, &ram, &made), args()),
             args()
         );
     }

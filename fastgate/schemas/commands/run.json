@@ -635,7 +635,7 @@
           "description": "Why the charge is unknown, or null when measured."
         },
         "build_placement": {
-          "enum": ["disk", "ram", "mixed", null],
+          "enum": ["disk", "ram", "lane", "mixed", null],
           "description": "Where the target kept its native build outputs."
         },
         "build_cache": { "type": "string", "description": "Build cache selection under --why." },
@@ -658,7 +658,7 @@
         },
         "build_placement_reason": {
           "type": ["string", "null"],
-          "description": "Why the outputs used disk or the split build directory."
+          "description": "Why the outputs used disk, or which build lane they used."
         },
         "log": {
           "type": ["string", "null"],

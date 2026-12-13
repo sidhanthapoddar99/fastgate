@@ -138,8 +138,8 @@ the oldest files until the directory has at most 256 MiB of logs and
 reports.
 
 `fastgate cache prune` removes the stored passes and cache history over their byte
-caps, and keeps refusal records. A byte cap of zero under `[retention]` drops every
-entry of its kind.
+caps, and the build lanes no run holds. It keeps refusal records. A byte cap of zero
+under `[retention]` drops every entry of its kind.
 
 ### Retry-aware JUnit reports
 

@@ -138,8 +138,8 @@ impl Driver<'_, '_> {
         };
         self.settle_reused(&mut batch, &dir)?;
         batch.least = self.least_times(&batch.graph);
-        let claim = self.claim_builds(&batch.graph);
-        batch.builds = builds::folder(&claim);
+        let (folder, claimed) = self.place_builds(&batch.graph);
+        batch.builds = folder;
         let driven = self.drive(&mut batch, logs);
         // Remove the coordinator's shared metadata file as soon as all workers have finished so
         // no keyed environment hashes remain in the run's log folder.
@@ -148,7 +148,7 @@ impl Driver<'_, '_> {
         }
         driven?;
         if !batch.interrupted
-            && let Ok(cache) = &claim
+            && let Some(cache) = &claimed
             && let Some(passed) = batch.built_in_ram()
         {
             batch.warnings.extend(builds::settle(cache, passed));
@@ -156,16 +156,16 @@ impl Driver<'_, '_> {
         report::render_selection(self, &dir, batch)
     }
 
-    /// Claims the run's one RAM folder for the targets that no reused pass settled.
-    fn claim_builds(&self, graph: &Graph<RunId>) -> Result<fastgate_queue::builds::Cache, String> {
+    /// Settles the one folder for the builds of the targets that no reused pass settled.
+    fn place_builds(&self, graph: &Graph<RunId>) -> builds::Placed {
         let left: Vec<String> = graph
             .nodes()
             .filter(|id| matches!(graph.state(id), Some(State::Ready | State::Waiting)))
             .filter_map(|id| leaf(id).ok())
             .map(|(target, _)| target.to_owned())
             .collect();
-        let home = self.home.root();
-        builds::claim(self.lease, true, home, &self.work.loaded.config, &left)
+        let (home, plan) = (self.home.root(), self.ctx.run_worker.as_ref());
+        builds::place(self.lease, plan, home, self.work.loaded, &left)
     }
 
     fn drive(&self, batch: &mut Batch, logs: LogDirectory) -> Result<(), Failure> {

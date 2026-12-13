@@ -527,15 +527,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     };
                     loaded.config.runs[target].kind.command_width()
                 });
-                let worker = ctx.run_worker.is_some();
+                let worker = ctx.run_worker.as_ref();
                 let lease = queue.retain_outputs(lease, &checkout)?;
-                let mut reserved = machine::Reserved::new(lease, guard, worker, width)?;
-                reserved.place_builds(
-                    (target_job, worker),
-                    home.root(),
-                    &loaded.config,
-                    &picked.targets,
-                );
+                let mut reserved = machine::Reserved::new(lease, guard, worker.is_some(), width)?;
+                reserved.place_builds((target_job, worker), home.root(), loaded, &picked.targets);
                 Some(reserved)
             }
             None if ctx.run_worker.is_some() => return Err(machine::unleased()),
@@ -558,7 +553,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     worker_command: None,
                     write_cap,
                     checkout: opened,
-                    reuse: None,
+                    reuse: reuse::mode(m, &loaded.config, &picked.targets).map(|mode| (mode, m)),
                 };
                 return machine::launch(ctx, home, &queue, warnings, work);
             }
@@ -938,7 +933,7 @@ fn targets(
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
-        build_cache: run.machine.build_cache(),
+        build_cache: &run.machine.build_cache(),
         shares_passes: run.job.is_some_and(|job| job.started_at.is_some()),
         queue_job: run.job.is_some(),
         guard,
@@ -999,7 +994,7 @@ fn targets(
             .and_then(|()| no_memory_kill(&report));
         verdicts.finish(&report, clear)
     });
-    let in_ram = |target: &session::TargetReport| target.build_placement.name() != "disk";
+    let in_ram = |target: &session::TargetReport| target.build_placement.name() == "ram";
     if let Some(cache) = run.machine.claimed_builds()
         && report.targets.iter().any(in_ram)
     {

@@ -41,6 +41,9 @@ pub(super) struct UnitLocation {
     /// (never for test harnesses, binaries, examples, or benches).
     pub can_be_dep: bool,
     pub is_build_script: bool,
+    /// The other units that built a file with the same bytes, when Cargo made a copy of it for the
+    /// message, so that nothing tells which unit it came from. This one was started last.
+    pub equal: Vec<UnitLocation>,
 }
 
 impl UnitLocation {
@@ -152,6 +155,9 @@ pub(super) fn locate_unit(
                 build_dir,
             )?;
             loc.can_be_dep = can_be_dep;
+            for unit in &mut loc.equal {
+                unit.can_be_dep = can_be_dep;
+            }
             Ok(loc)
         }
     }
@@ -204,6 +210,7 @@ fn locate_build_script(
             crate_name: "build_script_build".to_owned(),
             can_be_dep: true,
             is_build_script: true,
+            equal: Vec::new(),
         });
     }
 
@@ -238,6 +245,7 @@ fn locate_build_script(
         crate_name: "build_script_build".to_owned(),
         can_be_dep: true,
         is_build_script: true,
+        equal: Vec::new(),
     })
 }
 
@@ -273,6 +281,7 @@ fn locate_artifact(
                 crate_name: target_name.replace('-', "_"),
                 can_be_dep: false,
                 is_build_script: false,
+                equal: Vec::new(),
             });
         }
     }
@@ -359,6 +368,7 @@ pub(super) fn unit_from_modern_dir_fast(
         crate_name: target_name.replace('-', "_"),
         can_be_dep: false,
         is_build_script: false,
+        equal: Vec::new(),
     })
 }
 
@@ -389,6 +399,7 @@ pub(super) fn unit_from_legacy_dir(
         crate_name: target_name.replace('-', "_"),
         can_be_dep: false,
         is_build_script: false,
+        equal: Vec::new(),
     })
 }
 

@@ -263,7 +263,7 @@ pub(crate) fn output_dirs(
     } else {
         metadata.target_directory.clone()
     };
-    let build_dir = if let Some(lane) = crate::runner::args::build_dir_override(ctx, settings) {
+    let build_dir = if let Some(lane) = crate::runner::args::build_dir_override(ctx) {
         lane
     } else {
         match &metadata.build_directory {

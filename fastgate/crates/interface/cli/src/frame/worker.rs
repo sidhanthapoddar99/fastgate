@@ -20,6 +20,10 @@ pub(crate) enum WorkerPlan {
     Run {
         targets: Vec<String>,
         coordinator: Option<Coordinator>,
+        /// The build lane the run's starter took before it asked the queue, or why it took none.
+        /// `None` when it was not asked to.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lane: Option<Result<fastgate_run::placement::Lane, String>>,
     },
     Target(Box<TargetJob>),
 }
@@ -71,6 +75,8 @@ pub(crate) enum BuildFolder {
         path: std::path::PathBuf,
         growth: u64,
     },
+    /// In the build lane the run holds.
+    Lane(fastgate_run::placement::Lane),
     /// Where Cargo puts them on disk, and why.
     Disk(String),
 }
@@ -357,6 +363,7 @@ needs = ["prep"]
         let plan = WorkerPlan::Run {
             targets: current.clone(),
             coordinator: None,
+            lane: None,
         };
         let written = serde_json::to_string(&plan).unwrap();
         let decoded: WorkerPlan = serde_json::from_str(&written).unwrap();

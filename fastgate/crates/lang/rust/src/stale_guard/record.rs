@@ -26,10 +26,25 @@ impl Session {
         )
     }
 
+    /// The unit that Cargo compiled in this call. Of several with equal files it is the one that
+    /// Cargo started last, and an older one must not get the record of this build.
+    fn locate_compiled(
+        &self,
+        msg: &super::messages::FirstPartyMessage,
+    ) -> Result<locate::UnitLocation, String> {
+        let mut loc = self.locate(msg)?;
+        let several = !std::mem::take(&mut loc.equal).is_empty();
+        let started = state::read_mtime(&loc.invoked_path);
+        if several && (started.is_none() || started < self.call_mark) {
+            return Err(format!("Cargo did not start `{}` in this call", loc.label));
+        }
+        Ok(loc)
+    }
+
     pub(super) fn drain_compiled_msgs(&mut self) {
         let compiled_msgs = std::mem::take(&mut self.compiled_msgs);
         for msg in compiled_msgs {
-            match self.locate(&msg) {
+            match self.locate_compiled(&msg) {
                 Ok(loc) => {
                     self.note_prior(&loc);
                     self.call_compiled.insert(loc.unit_key.clone(), loc);
@@ -85,7 +100,7 @@ impl Session {
 
     /// The unit, when Cargo started it in this call and has written its fingerprint since.
     fn settled(&self, msg: &super::messages::FirstPartyMessage) -> Option<locate::UnitLocation> {
-        let mut loc = self.locate(msg).ok()?;
+        let mut loc = self.locate_compiled(msg).ok()?;
         loc.ensure_resolved().ok()?;
         let started = state::read_mtime(&loc.invoked_path)? >= self.call_mark?;
         (started && deps::hash_file_non_empty(loc.hash_file.as_deref()?)).then_some(loc)
