@@ -115,7 +115,7 @@ fn a_coordinator_is_the_parent_only_with_its_own_birth() {
 fn a_test_build_takes_the_link_its_switch_names() {
     // The switch is read from the environment, which a test must not change under its siblings,
     // so the choice is checked in a child of this test binary.
-    let test = "link::tests::a_test_build_takes_the_link_its_switch_names";
+    let test = "tests::a_test_build_takes_the_link_its_switch_names";
     if let Some(expected) = std::env::var_os("FG_TEST_LINK_EXPECT") {
         let got = format!("{:?}", Link::host());
         assert_eq!(got, expected.to_string_lossy());
@@ -135,10 +135,11 @@ fn a_test_build_takes_the_link_its_switch_names() {
             None => child.env_remove(super::SELECT_ENV),
         };
         let out = fastgate_base::launch::output(&mut child).unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        // A name that matches no test also ends with success, so the count proves the child ran it.
         assert!(
-            out.status.success(),
-            "{value:?}: {}",
-            String::from_utf8_lossy(&out.stdout)
+            out.status.success() && said.contains("1 passed"),
+            "{value:?}: {said}"
         );
     }
 }

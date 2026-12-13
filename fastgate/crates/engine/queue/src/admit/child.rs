@@ -500,15 +500,16 @@ mod tests {
                 let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
                     .args([
                         "--exact",
-                        "admit::child::tests::a_named_fastgate_ancestor_without_a_verified_grant_is_an_error",
+                        "admit::child::tests::cgroup_names::a_named_fastgate_ancestor_without_a_verified_grant_is_an_error",
                     ])
                     .env_remove(fastgate_base::env::PRIVATE_QUEUE_ENV)
                     .output()
                     .expect("run without the surrounding suite's private queue");
+                let said = String::from_utf8_lossy(&output.stdout);
+                // A name that matches no test also ends with success.
                 assert!(
-                    output.status.success(),
-                    "{}{}",
-                    String::from_utf8_lossy(&output.stdout),
+                    output.status.success() && said.contains("1 passed"),
+                    "{said}{}",
                     String::from_utf8_lossy(&output.stderr)
                 );
                 return;

@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 
 discover_source_manifests() {
+  # The program's workspace sits beside apps/. Its root manifest stands for every crate in it.
+  [[ ! -f $CTL_ROOT/fastgate/Cargo.toml ]] || printf '%s\0' "$CTL_ROOT/fastgate/Cargo.toml"
   [[ -d "$CTL_ROOT/apps" ]] || return 0
   find "$CTL_ROOT/apps" -maxdepth 12 \
     -type d \( -name node_modules -o -name target -o -name .venv -o -name venv \

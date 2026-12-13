@@ -9,11 +9,6 @@ use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use std::collections::BTreeMap;
 use std::path::Path;
 
-/// Whether `task` still runs something: a zombie whose other threads still run is not done.
-fn live(task: &Task) -> bool {
-    !task.zombie || task.threads > 1
-}
-
 /// The live processes of the tree a launcher, `leader` started at `start`, led, by process ID and
 /// start: the members of its process group born no earlier than the leader, while that group is
 /// bound to the launcher (see [`bound`]); the processes `known` names, still alive under the start
@@ -28,7 +23,7 @@ pub(crate) fn tree(
     let group = bound(leader, start, known, &tasks);
     let mut found: BTreeMap<u32, u64> = tasks
         .iter()
-        .filter(|(_, t)| live(t) && t.started >= start)
+        .filter(|(_, t)| t.runs() && t.started >= start)
         .filter(|&(pid, t)| {
             (group && t.group == leader as i32) || known.get(pid) == Some(&t.started)
         })
@@ -36,7 +31,7 @@ pub(crate) fn tree(
         .collect();
     let descended: Vec<(u32, u64)> = tasks
         .iter()
-        .filter(|&(pid, t)| live(t) && !found.contains_key(pid))
+        .filter(|&(pid, t)| t.runs() && !found.contains_key(pid))
         .filter(|&(_, t)| descends(t, &found, &tasks))
         .map(|(&pid, t)| (pid, t.started))
         .collect();
@@ -199,7 +194,7 @@ fn kill_known(pid: u32, born: u64) -> Result<(), String> {
         Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
     };
     match task_of(pid)? {
-        Some(task) if live(&task) && task.started == born => {
+        Some(task) if task.runs() && task.started == born => {
             match pidfd_send_signal(&fd, Signal::KILL) {
                 Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
                 Err(e) => Err(format!("process {pid} could not be killed: {e}")),

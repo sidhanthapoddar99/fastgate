@@ -20,7 +20,7 @@ pub fn leader_running(pid: u32, start: u64) -> Result<bool, String> {
 /// another start, or names a zombie with no other thread left running. A zombie leader whose
 /// other threads still run has not ended.
 pub fn ended(pid: u32, start: u64) -> Result<bool, String> {
-    task_of(pid).map(|task| task.is_none_or(|t| t.started != start || (t.zombie && t.threads <= 1)))
+    task_of(pid).map(|task| task.is_none_or(|t| t.started != start || !t.runs()))
 }
 
 /// Identifies a descendant by its live ancestor, even when it has a different group: whether this
@@ -61,26 +61,24 @@ pub fn members(direct: u32) -> Result<BTreeMap<u32, u64>, String> {
         if pid == me || !descends_from(task, me, &processes) {
             continue;
         }
-        if task.zombie {
-            if task.parent == me && pid != direct {
-                exited.push(pid);
-            }
-        } else {
+        if task.runs() {
             out.insert(pid, task.started);
+        } else if task.parent == me && pid != direct {
+            exited.push(pid);
         }
     }
     reap_adopted(exited);
     Ok(out)
 }
 
-/// The live processes below this one, zombies left out, with nothing reaped, so a direct child
+/// The live processes below this one, with nothing reaped, so a direct child
 /// keeps its exit status for its caller.
 pub fn descendants() -> Result<std::collections::BTreeSet<u32>, String> {
     let me = std::process::id();
     let processes = processes()?;
     Ok(processes
         .iter()
-        .filter(|&(&pid, task)| pid != me && !task.zombie && descends_from(task, me, &processes))
+        .filter(|&(&pid, task)| pid != me && task.runs() && descends_from(task, me, &processes))
         .map(|(&pid, _)| pid)
         .collect())
 }
@@ -109,12 +107,11 @@ pub fn in_group_tree(mut pid: u32, group: u32) -> Result<bool, String> {
     Ok(false)
 }
 
-/// A group containing only zombies has stopped working. A zombie thread leader may still
-/// have other threads, so only a single-threaded zombie can be ignored.
+/// A group whose every process has ended has stopped working.
 pub fn has_live_members(group: u32) -> Result<bool, String> {
     Ok(processes()?
         .values()
-        .any(|task| task.group == group as i32 && (!task.zombie || task.threads > 1)))
+        .any(|task| task.group == group as i32 && task.runs()))
 }
 
 fn descends_from(task: &Task, root: u32, tasks: &BTreeMap<u32, Task>) -> bool {
@@ -208,6 +205,14 @@ struct Task {
     started: u64,
     zombie: bool,
     threads: u32,
+}
+
+impl Task {
+    /// Whether it still runs something. A process whose first thread has ended shows as a zombie
+    /// while its other threads work on.
+    fn runs(&self) -> bool {
+        !self.zombie || self.threads > 1
+    }
 }
 
 fn processes() -> Result<BTreeMap<u32, Task>, String> {

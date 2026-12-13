@@ -1,4 +1,4 @@
-use super::{members, task_of};
+use super::{descendants, members, task_of};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -55,4 +55,29 @@ fn a_listing_reaps_an_exited_child_the_register_does_not_hold() {
         std::thread::sleep(Duration::from_millis(5));
     }
     drop(child);
+}
+
+/// A program whose first thread has ended while another still runs shows as a zombie, and works on.
+#[test]
+fn a_listing_keeps_a_program_whose_first_thread_has_ended() {
+    let mut child = fastgate_base::reaper::spawn(
+        Command::new("python3")
+            .args([
+                "-c",
+                "import ctypes, platform, threading, time\n\
+                 threading.Thread(target=time.sleep, args=(60,)).start()\n\
+                 ctypes.CDLL(None).syscall({'x86_64': 60, 'aarch64': 93}[platform.machine()], 0)",
+            ])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .expect("the child starts");
+    let pid = child.id();
+    until_exited(pid);
+    let listed = members(0).expect("the listing reads").contains_key(&pid);
+    let below = descendants().expect("the listing reads").contains(&pid);
+    child.kill().expect("the child is ended");
+    child.wait().expect("the child is reaped");
+    assert_eq!((listed, below), (true, true));
 }
