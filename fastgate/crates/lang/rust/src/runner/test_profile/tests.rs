@@ -15,44 +15,74 @@ fn debug_settings() -> TestProfile {
     }
 }
 
-fn own_graph() -> CrateGraph {
+/// A workspace crate at 0.1.0.
+fn own(name: &str) -> CrateInfo {
+    CrateInfo {
+        name: name.into(),
+        version: "0.1.0".into(),
+        is_own: true,
+        is_proc_macro: false,
+        is_target_dep: false,
+    }
+}
+
+/// A dependency the test build links.
+fn dep(name: &str, version: &str) -> CrateInfo {
+    CrateInfo {
+        version: version.into(),
+        is_own: false,
+        is_target_dep: true,
+        ..own(name)
+    }
+}
+
+/// A dependency only a build script uses.
+fn build_dep(name: &str, version: &str) -> CrateInfo {
+    CrateInfo {
+        is_target_dep: false,
+        ..dep(name, version)
+    }
+}
+
+fn graph(crates: impl Into<Vec<CrateInfo>>) -> CrateGraph {
     CrateGraph {
-        crates: vec![
-            CrateInfo {
-                id: "a#0.1.0".into(),
-                name: "a".into(),
-                version: "0.1.0".into(),
-                is_own: true,
-                is_proc_macro: false,
-                is_target_dep: false,
-            },
-            CrateInfo {
-                id: "b#0.1.0".into(),
-                name: "b".into(),
-                version: "0.1.0".into(),
-                is_own: true,
-                is_proc_macro: false,
-                is_target_dep: false,
-            },
-            CrateInfo {
-                id: "dep#1.0.0".into(),
-                name: "dep".into(),
-                version: "1.0.0".into(),
-                is_own: false,
-                is_proc_macro: false,
-                is_target_dep: true,
-            },
-            CrateInfo {
-                id: "bdep#0.5.0".into(),
-                name: "bdep".into(),
-                version: "0.5.0".into(),
-                is_own: false,
-                is_proc_macro: false,
-                is_target_dep: false,
-            },
-        ],
+        crates: crates.into(),
         has_full_graph: true,
     }
+}
+
+fn own_graph() -> CrateGraph {
+    graph([
+        own("a"),
+        own("b"),
+        dep("dep", "1.0.0"),
+        build_dep("bdep", "0.5.0"),
+    ])
+}
+
+/// The text fastgate writes for the project at `root`, with the debug level it sets by default.
+fn written(
+    root: &Path,
+    env: &Environment,
+    settings: &TestProfile,
+    graph: &CrateGraph,
+) -> Result<Option<String>, String> {
+    config(root, root, env, settings, false, graph)
+}
+
+/// The `[profile.test]` table fastgate writes for a project with this `Cargo.toml`, empty when it
+/// writes none.
+fn planned(manifest: &str, settings: &TestProfile, graph: &CrateGraph) -> Result<Table, String> {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    std::fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    let Some(text) = written(root, &environment(root), settings, graph)? else {
+        return Ok(Table::new());
+    };
+    let doc: Value = toml::from_str(&text).unwrap();
+    let test = doc["profile"]["test"].as_table().unwrap();
+    assert!(!test.is_empty(), "{text}");
+    Ok(test.clone())
 }
 
 #[test]
@@ -79,15 +109,9 @@ fn sources_follow_cargo_inheritance_and_preserve_exact_selectors() {
     ] {
         std::fs::write(root.join(path), body).unwrap();
     }
-    let text = config(
-        root,
-        root,
-        &environment(&home),
-        &debug_settings(),
-        &own_graph(),
-    )
-    .unwrap()
-    .expect("generates config");
+    let text = written(root, &environment(&home), &debug_settings(), &own_graph())
+        .unwrap()
+        .expect("generates config");
     let doc: Value = toml::from_str(&text).unwrap();
     let profile = doc["profile"]["test"].as_table().unwrap();
     let packages = profile["package"].as_table().unwrap();
@@ -106,22 +130,12 @@ fn sources_follow_cargo_inheritance_and_preserve_exact_selectors() {
 
 #[test]
 fn opt_level_targets_unnamed_own_crates_and_keeps_project_named_crates() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    std::fs::write(
-        root.join("Cargo.toml"),
-        "[profile.dev.package.'*']\nopt-level = 1\n[profile.dev.package.'b:0.1.0']\nopt-level = 1\n",
-    )
-    .unwrap();
     let settings = TestProfile {
         opt_level: Some(OptLevel::Level(0)),
         ..TestProfile::default()
     };
-    let text = config(root, root, &environment(root), &settings, &own_graph())
-        .unwrap()
-        .expect("generates config");
-    let doc: Value = toml::from_str(&text).unwrap();
-    let profile = doc["profile"]["test"].as_table().unwrap();
+    let manifest = "[profile.dev.package.'*']\nopt-level = 1\n[profile.dev.package.'b:0.1.0']\nopt-level = 1\n";
+    let profile = planned(manifest, &settings, &own_graph()).unwrap();
     assert!(
         !profile.contains_key("opt-level"),
         "base opt-level must not go to [profile.test]"
@@ -136,13 +150,6 @@ fn opt_level_targets_unnamed_own_crates_and_keeps_project_named_crates() {
 
 #[test]
 fn package_override_reuses_longer_project_selector_and_deps_skip_build_only() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    std::fs::write(
-        root.join("Cargo.toml"),
-        "[profile.dev.package.'b:0.1.0']\nopt-level = 1\n",
-    )
-    .unwrap();
     let mut settings = TestProfile {
         dependencies: PackageProfile {
             opt_level: Some(ProfileValue::Value(OptLevel::Level(2))),
@@ -158,11 +165,9 @@ fn package_override_reuses_longer_project_selector_and_deps_skip_build_only() {
             ..PackageProfile::default()
         },
     );
-    let text = config(root, root, &environment(root), &settings, &own_graph())
-        .unwrap()
-        .expect("generates config");
-    let doc: Value = toml::from_str(&text).unwrap();
-    let packages = doc["profile"]["test"]["package"].as_table().unwrap();
+    let manifest = "[profile.dev.package.'b:0.1.0']\nopt-level = 1\n";
+    let profile = planned(manifest, &settings, &own_graph()).unwrap();
+    let packages = profile["package"].as_table().unwrap();
     assert_eq!(packages["b:0.1.0"]["opt-level"].as_integer(), Some(0));
     assert!(!packages.contains_key("b"));
     assert_eq!(packages["dep"]["opt-level"].as_integer(), Some(2));
@@ -172,9 +177,6 @@ fn package_override_reuses_longer_project_selector_and_deps_skip_build_only() {
 
 #[test]
 fn debug_project_escape_on_dependencies_keeps_root_unset() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    std::fs::write(root.join("Cargo.toml"), "").unwrap();
     let settings = TestProfile {
         debug: Some(DebugInfo::Level(0)),
         dependencies: PackageProfile {
@@ -183,11 +185,7 @@ fn debug_project_escape_on_dependencies_keeps_root_unset() {
         },
         ..TestProfile::default()
     };
-    let text = config(root, root, &environment(root), &settings, &own_graph())
-        .unwrap()
-        .expect("generates config");
-    let doc: Value = toml::from_str(&text).unwrap();
-    let profile = doc["profile"]["test"].as_table().unwrap();
+    let profile = planned("", &settings, &own_graph()).unwrap();
     assert!(!profile.contains_key("debug"));
     let packages = profile["package"].as_table().unwrap();
     assert_eq!(packages["a"]["debug"].as_integer(), Some(0));
@@ -240,13 +238,13 @@ fn unreadable_sources_and_active_conflicting_package_env_stop_generation() {
     let mut env = environment(root);
     std::fs::write(root.join("Cargo.toml"), "").unwrap();
     std::fs::write(root.join("config.toml"), "[bad").unwrap();
-    let error = config(root, root, &env, &debug_settings(), &own_graph()).unwrap_err();
+    let error = written(root, &env, &debug_settings(), &own_graph()).unwrap_err();
     assert!(error.contains("config.toml"), "{error}");
 
     // Cargo ignores uppercase `CARGO_PROFILE_DEV_PACKAGE_DEP_OPT_LEVEL`, so fastgate does too.
     std::fs::write(root.join("config.toml"), "").unwrap();
     env.insert("CARGO_PROFILE_DEV_PACKAGE_DEP_OPT_LEVEL".into(), "3".into());
-    assert!(config(root, root, &env, &debug_settings(), &own_graph()).is_ok());
+    assert!(written(root, &env, &debug_settings(), &own_graph()).is_ok());
 
     // Cargo honors exact-case `CARGO_PROFILE_DEV_PACKAGE_<sel>_<FIELD>` only when config.toml
     // defines `[profile.dev.package.<sel>]`: allowed when no explicit key touches that crate+field,
@@ -254,10 +252,10 @@ fn unreadable_sources_and_active_conflicting_package_env_stop_generation() {
     std::fs::write(root.join("config.toml"), "[profile.dev.package.a]\n").unwrap();
     let active = "CARGO_PROFILE_DEV_PACKAGE_a_OPT_LEVEL";
     env.insert(active.into(), "3".into());
-    assert!(config(root, root, &env, &debug_settings(), &own_graph()).is_ok());
+    assert!(written(root, &env, &debug_settings(), &own_graph()).is_ok());
     let mut opt_settings = debug_settings();
     opt_settings.opt_level = Some(OptLevel::Level(1));
-    let error = config(root, root, &env, &opt_settings, &own_graph()).unwrap_err();
+    let error = written(root, &env, &opt_settings, &own_graph()).unwrap_err();
     assert!(error.contains(active), "{error}");
 }
 
@@ -295,7 +293,7 @@ fn concurrent_profile_preparations_publish_one_complete_file() {
     let path = Path::new(&paths[0]);
     assert_eq!(
         std::fs::read_to_string(path).unwrap(),
-        config(root, root, &env, &settings, &graph)
+        written(root, &env, &settings, &graph)
             .unwrap()
             .expect("generates config")
     );
@@ -339,14 +337,14 @@ fn empty_inherits_names_its_source() {
     let manifest = root.join("Cargo.toml");
     std::fs::write(&manifest, "[profile.test]\ninherits = ''").unwrap();
     let mut env = environment(root);
-    let error = config(root, root, &env, &debug_settings(), &own_graph()).unwrap_err();
+    let error = written(root, &env, &debug_settings(), &own_graph()).unwrap_err();
     assert!(
         error.contains("profile.test.inherits") && error.contains("Cargo.toml"),
         "{error}"
     );
     std::fs::write(&manifest, "").unwrap();
     env.insert("CARGO_PROFILE_TEST_INHERITS".into(), "".into());
-    let error = config(root, root, &env, &debug_settings(), &own_graph()).unwrap_err();
+    let error = written(root, &env, &debug_settings(), &own_graph()).unwrap_err();
     assert!(
         error.contains("CARGO_PROFILE_TEST_INHERITS") && error.contains("nonempty"),
         "{error}"
@@ -355,17 +353,10 @@ fn empty_inherits_names_its_source() {
 
 #[test]
 fn proc_macro_workspace_member_is_left_out_of_wide_opt_and_escaped_debug() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    std::fs::write(root.join("Cargo.toml"), "").unwrap();
     let mut graph = own_graph();
     graph.crates.push(CrateInfo {
-        id: "own-m#0.1.0".into(),
-        name: "own-m".into(),
-        version: "0.1.0".into(),
-        is_own: true,
         is_proc_macro: true,
-        is_target_dep: false,
+        ..own("own-m")
     });
     let settings = TestProfile {
         opt_level: Some(OptLevel::Level(0)),
@@ -376,45 +367,19 @@ fn proc_macro_workspace_member_is_left_out_of_wide_opt_and_escaped_debug() {
         },
         ..TestProfile::default()
     };
-    let text = config(root, root, &environment(root), &settings, &graph)
-        .unwrap()
-        .expect("generates config");
-    let doc: Value = toml::from_str(&text).unwrap();
-    let packages = doc["profile"]["test"]["package"].as_table().unwrap();
-    assert!(packages.contains_key("a"), "{text}");
+    let profile = planned("", &settings, &graph).unwrap();
+    let packages = profile["package"].as_table().unwrap();
+    assert!(packages.contains_key("a"), "{profile}");
     assert!(
         !packages.contains_key("own-m"),
-        "proc-macro member must stay on build-override: {text}"
+        "proc-macro member must stay on build-override: {profile}"
     );
 }
 
 #[test]
 fn versioned_and_bare_package_tables_join_field_by_field_and_refuse_conflicting_bare_project_table()
 {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    std::fs::write(root.join("Cargo.toml"), "").unwrap();
-    let dup_graph = CrateGraph {
-        crates: vec![
-            CrateInfo {
-                id: "path+file:///w/dup1#dup@0.1.0".into(),
-                name: "dup".into(),
-                version: "0.1.0".into(),
-                is_own: false,
-                is_proc_macro: false,
-                is_target_dep: true,
-            },
-            CrateInfo {
-                id: "path+file:///w/dup2#dup@0.2.0".into(),
-                name: "dup".into(),
-                version: "0.2.0".into(),
-                is_own: false,
-                is_proc_macro: false,
-                is_target_dep: true,
-            },
-        ],
-        has_full_graph: true,
-    };
+    let dup_graph = graph([dep("dup", "0.1.0"), dep("dup", "0.2.0")]);
 
     // Field-by-field join + keeping `"project"` over bare package.
     let mut settings = TestProfile::default();
@@ -433,22 +398,17 @@ fn versioned_and_bare_package_tables_join_field_by_field_and_refuse_conflicting_
             ..PackageProfile::default()
         },
     );
-    let text = config(root, root, &environment(root), &settings, &dup_graph)
-        .unwrap()
-        .expect("generates config");
-    let doc: Value = toml::from_str(&text).unwrap();
-    let packages = doc["profile"]["test"]["package"].as_table().unwrap();
+    let profile = planned("", &settings, &dup_graph).unwrap();
+    let packages = profile["package"].as_table().unwrap();
     assert_eq!(packages["dup@0.1.0"]["debug"].as_integer(), Some(0));
-    assert!(packages["dup@0.1.0"].get("opt-level").is_none(), "{text}");
+    assert!(
+        packages["dup@0.1.0"].get("opt-level").is_none(),
+        "{profile}"
+    );
     assert_eq!(packages["dup@0.2.0"]["debug"].as_integer(), Some(0));
     assert_eq!(packages["dup@0.2.0"]["opt-level"].as_integer(), Some(3));
 
     // Bare project selector covering versions that need different values -> error.
-    std::fs::write(
-        root.join("Cargo.toml"),
-        "[profile.dev.package.dup]\nopt-level = 1\n",
-    )
-    .unwrap();
     let mut conflict = TestProfile::default();
     conflict.package.insert(
         "dup@0.1.0".into(),
@@ -457,7 +417,12 @@ fn versioned_and_bare_package_tables_join_field_by_field_and_refuse_conflicting_
             ..PackageProfile::default()
         },
     );
-    let err = config(root, root, &environment(root), &conflict, &dup_graph).unwrap_err();
+    let err = planned(
+        "[profile.dev.package.dup]\nopt-level = 1\n",
+        &conflict,
+        &dup_graph,
+    )
+    .unwrap_err();
     assert!(
         err.contains("dup") && err.contains("opt-level") && err.contains("dup@0.1.0"),
         "{err}"
@@ -484,8 +449,6 @@ fn url_selectors_take_name_from_last_segment_and_refuse_unclear_tables() {
         "0.1.0"
     ));
 
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
     let settings = TestProfile {
         opt_level: Some(OptLevel::Level(1)),
         ..TestProfile::default()
@@ -495,22 +458,14 @@ fn url_selectors_take_name_from_last_segment_and_refuse_unclear_tables() {
         "file:///",
         "path+file:///tmp/123#0.1.0",
     ] {
-        std::fs::write(
-            root.join("Cargo.toml"),
-            format!("[profile.dev.package.'{unclear}']\nopt-level = 2\n"),
-        )
-        .unwrap();
-        let err = config(root, root, &environment(root), &settings, &own_graph()).unwrap_err();
+        let manifest = format!("[profile.dev.package.'{unclear}']\nopt-level = 2\n");
+        let err = planned(&manifest, &settings, &own_graph()).unwrap_err();
         assert!(err.contains(unclear), "expected table name in error: {err}");
     }
 }
 
 #[test]
 fn absent_project_escape_keeps_top_level_debug_and_split_debuginfo() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    std::fs::write(root.join("Cargo.toml"), "").unwrap();
-
     let mut settings = TestProfile {
         debug: Some(DebugInfo::Level(0)),
         split_debuginfo: Some(fastgate_workspace::config::SplitDebuginfo::Unpacked),
@@ -524,64 +479,21 @@ fn absent_project_escape_keeps_top_level_debug_and_split_debuginfo() {
             ..PackageProfile::default()
         },
     );
-    let text = config(root, root, &environment(root), &settings, &own_graph())
-        .unwrap()
-        .expect("generates config");
-    let doc: Value = toml::from_str(&text).unwrap();
-    assert_eq!(doc["profile"]["test"]["debug"].as_integer(), Some(0));
-    assert_eq!(
-        doc["profile"]["test"]["split-debuginfo"].as_str(),
-        Some("unpacked")
-    );
-    assert!(doc["profile"]["test"].get("package").is_none(), "{text}");
+    let profile = planned("", &settings, &own_graph()).unwrap();
+    assert_eq!(profile["debug"].as_integer(), Some(0));
+    assert_eq!(profile["split-debuginfo"].as_str(), Some("unpacked"));
+    assert!(profile.get("package").is_none(), "{profile}");
 }
 
 #[test]
 fn two_sided_duplicate_allows_debug_and_split_debuginfo_but_refuses_codegen_units() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    std::fs::write(
-        root.join("Cargo.toml"),
-        "[profile.dev.package.dup]\nopt-level = 2\n",
-    )
-    .unwrap();
-    let graph = CrateGraph {
-        crates: vec![
-            plan::CrateInfo {
-                id: "path+file:///own-a#0.1.0".into(),
-                name: "own-a".into(),
-                version: "0.1.0".into(),
-                is_own: true,
-                is_proc_macro: false,
-                is_target_dep: false,
-            },
-            plan::CrateInfo {
-                id: "path+file:///dep#0.1.0".into(),
-                name: "dep".into(),
-                version: "0.1.0".into(),
-                is_own: false,
-                is_proc_macro: false,
-                is_target_dep: true,
-            },
-            plan::CrateInfo {
-                id: "path+file:///dup1#dup@0.1.0".into(),
-                name: "dup".into(),
-                version: "0.1.0".into(),
-                is_own: false,
-                is_proc_macro: false,
-                is_target_dep: true,
-            },
-            plan::CrateInfo {
-                id: "path+file:///dup2#dup@0.2.0".into(),
-                name: "dup".into(),
-                version: "0.2.0".into(),
-                is_own: false,
-                is_proc_macro: false,
-                is_target_dep: false,
-            },
-        ],
-        has_full_graph: true,
-    };
+    let manifest = "[profile.dev.package.dup]\nopt-level = 2\n";
+    let graph = graph([
+        own("own-a"),
+        dep("dep", "0.1.0"),
+        dep("dup", "0.1.0"),
+        build_dep("dup", "0.2.0"),
+    ]);
 
     let deps_debug = TestProfile {
         debug: Some(DebugInfo::Level(0)),
@@ -593,9 +505,8 @@ fn two_sided_duplicate_allows_debug_and_split_debuginfo_but_refuses_codegen_unit
         },
         ..TestProfile::default()
     };
-    let text = config(root, root, &environment(root), &deps_debug, &graph)
-        .unwrap()
-        .expect("deps.debug succeeds");
+    let profile = planned(manifest, &deps_debug, &graph).expect("deps.debug succeeds");
+    let text = profile.to_string();
     assert!(text.contains("line-tables-only"), "{text}");
 
     let mut other_escape = debug_settings();
@@ -606,7 +517,7 @@ fn two_sided_duplicate_allows_debug_and_split_debuginfo_but_refuses_codegen_unit
             ..PackageProfile::default()
         },
     );
-    assert!(config(root, root, &environment(root), &other_escape, &graph).is_ok());
+    assert!(planned(manifest, &other_escape, &graph).is_ok());
 
     let deps_cgu = TestProfile {
         debug: Some(DebugInfo::Level(0)),
@@ -616,7 +527,7 @@ fn two_sided_duplicate_allows_debug_and_split_debuginfo_but_refuses_codegen_unit
         },
         ..TestProfile::default()
     };
-    let err = config(root, root, &environment(root), &deps_cgu, &graph).unwrap_err();
+    let err = planned(manifest, &deps_cgu, &graph).unwrap_err();
     assert!(
         err.contains("codegen-units") && err.contains("dup"),
         "{err}"
@@ -625,43 +536,9 @@ fn two_sided_duplicate_allows_debug_and_split_debuginfo_but_refuses_codegen_unit
 
 #[test]
 fn git_pkgid_short_form_and_mismatched_folder_url_are_accepted() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    std::fs::write(
-        root.join("Cargo.toml"),
-        "[profile.dev.package.'git+file:///repos/gdep#1.0.0']\nopt-level = 2\n\
-         [profile.dev.package.'path+file:///odd-dir#0.1.0']\nopt-level = 2\n",
-    )
-    .unwrap();
-    let graph = CrateGraph {
-        crates: vec![
-            plan::CrateInfo {
-                id: "path+file:///odd-dir#own-b@0.1.0".into(),
-                name: "own-b".into(),
-                version: "0.1.0".into(),
-                is_own: true,
-                is_proc_macro: false,
-                is_target_dep: false,
-            },
-            plan::CrateInfo {
-                id: "git+file:///repos/gdep#1.0.0".into(),
-                name: "gdep".into(),
-                version: "1.0.0".into(),
-                is_own: false,
-                is_proc_macro: false,
-                is_target_dep: true,
-            },
-            plan::CrateInfo {
-                id: "git+file:///repos/gdep#helper@1.0.0".into(),
-                name: "helper".into(),
-                version: "1.0.0".into(),
-                is_own: false,
-                is_proc_macro: false,
-                is_target_dep: true,
-            },
-        ],
-        has_full_graph: true,
-    };
+    let manifest = "[profile.dev.package.'git+file:///repos/gdep#1.0.0']\nopt-level = 2\n\
+                    [profile.dev.package.'path+file:///odd-dir#0.1.0']\nopt-level = 2\n";
+    let graph = graph([own("own-b"), dep("gdep", "1.0.0"), dep("helper", "1.0.0")]);
     let settings = TestProfile {
         debug: Some(DebugInfo::Level(0)),
         dependencies: PackageProfile {
@@ -670,41 +547,18 @@ fn git_pkgid_short_form_and_mismatched_folder_url_are_accepted() {
         },
         ..TestProfile::default()
     };
-    let text = config(root, root, &environment(root), &settings, &graph)
-        .unwrap()
-        .expect("generates config");
-    let doc: Value = toml::from_str(&text).unwrap();
-    let pkgs = doc["profile"]["test"]["package"].as_table().unwrap();
+    let profile = planned(manifest, &settings, &graph).unwrap();
+    let pkgs = profile["package"].as_table().unwrap();
     assert_eq!(pkgs["helper"]["opt-level"].as_integer(), Some(1));
-    assert!(pkgs.get("gdep").is_none(), "gdep keeps project O2: {text}");
+    assert!(
+        pkgs.get("gdep").is_none(),
+        "gdep keeps project O2: {profile}"
+    );
 }
 
 #[test]
 fn more_specific_versioned_project_beats_shorter_version_prefix() {
-    let temp = tempfile::tempdir().unwrap();
-    let root = temp.path();
-    std::fs::write(root.join("Cargo.toml"), "").unwrap();
-    let graph = CrateGraph {
-        crates: vec![
-            plan::CrateInfo {
-                id: "path+file:///dup1#dup@0.1.0".into(),
-                name: "dup".into(),
-                version: "0.1.0".into(),
-                is_own: false,
-                is_proc_macro: false,
-                is_target_dep: true,
-            },
-            plan::CrateInfo {
-                id: "path+file:///dup2#dup@0.2.0".into(),
-                name: "dup".into(),
-                version: "0.2.0".into(),
-                is_own: false,
-                is_proc_macro: false,
-                is_target_dep: true,
-            },
-        ],
-        has_full_graph: true,
-    };
+    let graph = graph([dep("dup", "0.1.0"), dep("dup", "0.2.0")]);
     let mut settings = TestProfile::default();
     settings.package.insert(
         "dup@0.2".into(),
@@ -720,9 +574,86 @@ fn more_specific_versioned_project_beats_shorter_version_prefix() {
             ..PackageProfile::default()
         },
     );
-    assert!(
-        config(root, root, &environment(root), &settings, &graph)
+    assert!(planned("", &settings, &graph).unwrap().is_empty());
+}
+
+/// The text names its file through a hash, so it never moves by one byte.
+#[test]
+fn every_value_is_written_as_cargo_spells_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    std::fs::write(
+        root.join("Cargo.toml"),
+        "[profile.dev.package.'*']\ndebug = 1\n",
+    )
+    .unwrap();
+    let written = |settings: &TestProfile| {
+        written(root, &environment(root), settings, &own_graph())
             .unwrap()
-            .is_none()
-    );
+            .expect("generates config")
+    };
+    use fastgate_workspace::config::{DebugName, SizeMode};
+    for (debug, spelled) in [
+        (DebugInfo::Level(0), "0"),
+        (DebugInfo::Level(1), "1"),
+        (DebugInfo::Level(2), "2"),
+        (DebugInfo::Flag(false), "false"),
+        (DebugInfo::Flag(true), "true"),
+        (DebugInfo::Named(DebugName::None), "\"none\""),
+        (
+            DebugInfo::Named(DebugName::LineDirectivesOnly),
+            "\"line-directives-only\"",
+        ),
+        (
+            DebugInfo::Named(DebugName::LineTablesOnly),
+            "\"line-tables-only\"",
+        ),
+        (DebugInfo::Named(DebugName::Limited), "\"limited\""),
+        (DebugInfo::Named(DebugName::Full), "\"full\""),
+    ] {
+        let settings = TestProfile {
+            debug: Some(debug),
+            incremental: Some(false),
+            ..TestProfile::default()
+        };
+        assert_eq!(
+            written(&settings),
+            format!(
+                "[profile.test]\ndebug = {spelled}\nincremental = false\n\n\
+                 [profile.test.package.\"*\"]\ndebug = {spelled}\n"
+            )
+        );
+    }
+    for (level, split, opt, mode) in [
+        (OptLevel::Level(3), SplitDebuginfo::Off, "3", "off"),
+        (
+            OptLevel::Size(SizeMode::S),
+            SplitDebuginfo::Packed,
+            "\"s\"",
+            "packed",
+        ),
+        (
+            OptLevel::Size(SizeMode::Z),
+            SplitDebuginfo::Unpacked,
+            "\"z\"",
+            "unpacked",
+        ),
+    ] {
+        let settings = TestProfile {
+            split_debuginfo: Some(split),
+            dependencies: PackageProfile {
+                opt_level: Some(ProfileValue::Value(level)),
+                codegen_units: std::num::NonZeroU32::new(16).map(ProfileValue::Value),
+                ..PackageProfile::default()
+            },
+            ..TestProfile::default()
+        };
+        assert_eq!(
+            written(&settings),
+            format!(
+                "[profile.test]\nsplit-debuginfo = \"{mode}\"\n\n\
+                 [profile.test.package.dep]\ncodegen-units = 16\nopt-level = {opt}\n"
+            )
+        );
+    }
 }

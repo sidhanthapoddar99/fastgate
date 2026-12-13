@@ -50,13 +50,8 @@ pub struct Failure {
 #[derive(Debug, Default)]
 pub struct KnownFailures(BTreeMap<String, Vec<Failure>>);
 
-/// The newest `limit` runs of every project, newest first.
-pub fn recent_runs(reader: &Reader, limit: usize) -> fastgate_diag::Result<Vec<RecentRun>> {
-    recent_runs_known(reader, limit, &mut KnownFailures::default())
-}
-
-/// As [`recent_runs`], reading the failed cases only of runs `known` does not hold, and leaving
-/// in `known` the failures of the runs read now.
+/// The newest `limit` runs of every project, newest first. It reads the failed cases only of runs
+/// `known` does not hold, and leaves in `known` the failures of the runs read now.
 pub fn recent_runs_known(
     reader: &Reader,
     limit: usize,
@@ -289,7 +284,7 @@ mod tests {
         .expect("r1");
         let reader = Reader::open(&path, MIGRATIONS).expect("reader");
         let again = recent_runs_known(&reader, 10, &mut known).expect("again");
-        let fresh = recent_runs(&reader, 10).expect("fresh");
+        let fresh = recent_runs_known(&reader, 10, &mut KnownFailures::default()).expect("fresh");
         assert_eq!(again, fresh, "the kept failures match a fresh read");
         let r0 = again
             .iter()

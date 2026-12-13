@@ -41,9 +41,7 @@
    "memory": 51539607552,
    "reserve_threads": 8,
    "reserve_memory": 8589934592,
-   "floor": 1610612736,
-   "lane_threads": 3,
-   "lane_memory": 7516192768
+   "floor": 1610612736
   },
   "running": [
    {

@@ -2,8 +2,9 @@
 
 mod output;
 
-use super::cache::{Memory as Receipt, Observations};
-use super::detect::{Case, Gate, Input, Memory, Target, UnitKind};
+use super::MemorySample;
+use super::cache::Observations;
+use super::detect::{Case, Gate, Input, Target, UnitKind};
 use crate::timings::insights as records;
 use fastgate_store::{Area, ProjectId};
 use std::{path::Path, time::Instant};
@@ -28,8 +29,8 @@ pub(super) fn history(
         wall_ms: unit.wall_ms.clone(),
         ..empty(unit.name.clone(), unit.kind)
     }));
-    for receipt in &observed.memory {
-        assign(&mut targets, receipt);
+    for memory in &observed.memory {
+        assign(&mut targets, &memory.sample);
     }
     let gates = observed
         .gates
@@ -73,7 +74,6 @@ fn measured(target: records::Target, output: &mut output::Reports<'_>) -> Target
                 .then(|| binary(&case.name))
                 .flatten()
                 .map(str::to_owned),
-            group: None,
             log_bytes: case_logs.remove(&case.name).unwrap_or_default(),
             name: case.name,
             timings_ms: case.millis,
@@ -82,7 +82,6 @@ fn measured(target: records::Target, output: &mut output::Reports<'_>) -> Target
     cases.extend(case_logs.into_iter().map(|(name, log_bytes)| Case {
         name,
         log_bytes,
-        group: None,
         program: None,
         timings_ms: Vec::new(),
     }));
@@ -114,25 +113,17 @@ fn empty(name: String, kind: UnitKind) -> Target {
     }
 }
 
-fn assign(targets: &mut Vec<Target>, receipt: &Receipt) {
-    let memory = Some(Memory {
-        peak_bytes: receipt.peak_bytes,
-        grant_bytes: receipt.grant_bytes,
-        tmpdir_peak_bytes: receipt.tmpdir_peak_bytes,
-        tmpdir_limit_bytes: receipt.tmpdir_limit_bytes,
-        scratch_peak_bytes: receipt.scratch_peak_bytes,
-        scratch_limit_bytes: receipt.scratch_limit_bytes,
-        shmem_peak_bytes: receipt.shmem_peak_bytes,
-    });
+fn assign(targets: &mut Vec<Target>, sample: &MemorySample) {
+    let memory = Some(sample.clone());
     if let Some(target) = targets
         .iter_mut()
-        .find(|t| t.name == receipt.name && t.kind == receipt.kind)
+        .find(|t| t.name == sample.target && t.kind == sample.kind)
     {
         target.memory = memory;
     } else {
         targets.push(Target {
             memory,
-            ..empty(receipt.name.clone(), receipt.kind)
+            ..empty(sample.target.clone(), sample.kind)
         });
     }
 }

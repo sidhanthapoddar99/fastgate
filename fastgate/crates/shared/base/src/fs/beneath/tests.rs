@@ -25,6 +25,11 @@ fn a_regular_file_is_known_an_absent_name_is_none_and_a_folder_is_not_regular() 
     );
     assert_eq!(beneath.regular(Path::new("missing.spec")).unwrap(), None);
     assert_eq!(beneath.regular(Path::new("folder")).unwrap(), Some(false));
+    let inner = Path::new("folder").join("inner.spec");
+    assert!(beneath.open_regular(&inner).is_ok());
+    for refused in ["missing.spec", "folder"] {
+        assert!(beneath.open_regular(Path::new(refused)).is_err());
+    }
 }
 
 /// Each platform refuses a link at the last name its own way: Linux with an error, macOS and
@@ -48,6 +53,7 @@ fn a_link_at_the_last_name_is_never_taken_for_the_file_it_points_at() {
             !matches!(seen, Ok(Some(true))),
             "{name} is a link, not a regular file: {seen:?}"
         );
+        assert!(beneath.open_regular(Path::new(name)).is_err(), "{name}");
     }
 }
 
@@ -66,6 +72,7 @@ fn a_link_on_the_way_to_the_last_name_is_never_followed() {
             "{} passes through a link: {seen:?}",
             path.display()
         );
+        assert!(beneath.open_regular(&path).is_err(), "{}", path.display());
     }
 }
 
@@ -76,4 +83,5 @@ fn linux_refuses_a_path_that_climbs_out_of_the_folder() {
     let name = outside.path().file_name().expect("name");
     let climb = Path::new("..").join(name).join("target.spec");
     assert!(beneath.regular(&climb).is_err());
+    assert!(beneath.open_regular(&climb).is_err());
 }

@@ -323,11 +323,5 @@ fn record(
             findings,
         })
         .map_err(|why| invoke::unreadable(unit, why))?;
-    evidence.witness(
-        inputs
-            .witness
-            .iter()
-            .map(|path| fastgate_diag::findings::finding::slashed(path)),
-    );
     Ok(evidence)
 }

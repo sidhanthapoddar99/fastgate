@@ -151,8 +151,6 @@ fn view(s: &Snapshot, running: Vec<Running>, clock: Clock) -> QueueView {
             reserve_threads: b.reserve_threads,
             reserve_memory: b.reserve_memory,
             floor: b.floor,
-            lane_threads: 0,
-            lane_memory: 0,
         },
         running,
         waiting: s.waiting.iter().map(waiting).collect(),

@@ -4,7 +4,7 @@
 //! uses the cores it was given and no more. A unit whose arguments name one of the flags fastgate
 //! keeps for itself is refused before its tool runs.
 
-use fastgate_workspace::check::{Mode, Tool};
+use fastgate_workspace::check::Tool;
 
 /// What one run of a tool is given besides its paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -27,7 +27,7 @@ impl Argv {
     /// The words for `tool`, limited to `threads`; `None` for a tool this build cannot run.
     pub fn new(tool: Tool, threads: usize) -> Option<Self> {
         if let Some(language) = crate::language::of(tool) {
-            return Some(language.argv(tool, Mode::Check, threads));
+            return Some(language.argv(tool, threads));
         }
         let n = threads.max(1).to_string();
         let (head, tail) = crate::tools::command(tool)?;

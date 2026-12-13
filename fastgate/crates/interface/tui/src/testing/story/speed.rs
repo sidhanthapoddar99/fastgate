@@ -135,8 +135,6 @@ pub(super) fn insights() -> ProjectInsights {
         project: project.into(),
         read_at_ms: READ,
         suggestions,
-        pregate: None,
-        cross_checkout: None,
     };
     ProjectInsights {
         projects: vec![

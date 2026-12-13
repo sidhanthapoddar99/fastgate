@@ -45,12 +45,6 @@ pub struct Budget {
     pub reserve_memory: u64,
     /// No run starts while available memory is below this.
     pub floor: u64,
-    /// Kept for the TUI and historical status documents.
-    #[serde(default, skip_serializing)]
-    pub lane_threads: u32,
-    /// Kept for the TUI and historical status documents.
-    #[serde(default, skip_serializing)]
-    pub lane_memory: u64,
 }
 
 /// A run that holds a lease.

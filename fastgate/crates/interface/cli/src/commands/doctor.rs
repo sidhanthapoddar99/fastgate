@@ -81,7 +81,7 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
         report
             .fix(
                 |preview| confirm::confirm(ctx.json, preview),
-                io_accounting::Proposal::install,
+                fastgate_exec::capabilities::writes::install,
             )
             .map_err(|error| Diagnostic::error(&code::DOCTOR_FIX, error.to_string()))?;
     }
@@ -91,7 +91,7 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
         text.push('\n');
     }
     if let Some(proposal) = &report.proposal {
-        text.push_str(&proposal.preview());
+        text.push_str(&io_accounting::preview(proposal));
         text.push('\n');
     }
     if report.applied {

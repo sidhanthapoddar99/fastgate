@@ -18,10 +18,7 @@ pub use disks::{DiskDay, DiskFolder, DiskView, DiskWear, Disks, OnDisks};
 pub use history::{
     CaseFailure, CaseLists, CaseTimes, History, RunResult, TargetResult, TargetTimes, Timings,
 };
-pub use insights::{
-    CrossCheckoutCoverage, CrossCheckoutCredits, Insight, InsightProject, Metrics, ProjectInsights,
-    UnitKind,
-};
+pub use insights::{Insight, InsightProject, ProjectInsights, UnitKind};
 pub use machine::{
     Capability, LocalTime, Machine, Point, Pressure, Remote, Share, ShareRow, Switch, UtcOffset,
 };
@@ -147,24 +144,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_legacy_fixture_reads_and_writes_without_the_retired_fields() {
+    fn the_fixture_reads_and_writes_back_unchanged() {
         let text = include_str!("../../tests/fixtures/status.json");
         let doc: Status = serde_json::from_str(text).expect("the fixture is a status document");
-        let back = serde_json::to_value(&doc).expect("serialise");
-        let mut original: serde_json::Value = serde_json::from_str(text).expect("JSON");
-        let Part::Read(queue) = &doc.queue else {
-            panic!("the fixture has a queue reading");
-        };
-        let budget = original["queue"]["budget"].as_object_mut().expect("budget");
-        assert_eq!(
-            budget.remove("lane_threads"),
-            Some(serde_json::json!(queue.budget.lane_threads))
-        );
-        assert_eq!(
-            budget.remove("lane_memory"),
-            Some(serde_json::json!(queue.budget.lane_memory))
-        );
-        assert_eq!(back, original);
+        let original: serde_json::Value = serde_json::from_str(text).expect("JSON");
+        assert_eq!(serde_json::to_value(&doc).expect("serialise"), original);
         assert_eq!(doc.format, FORMAT);
     }
 

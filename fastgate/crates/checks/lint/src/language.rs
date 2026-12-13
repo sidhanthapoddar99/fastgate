@@ -10,7 +10,7 @@ use crate::tool::{Argv, Exit};
 use fastgate_diag::findings::finding::Place;
 use fastgate_diag::findings::result::{Evidence, UnitResult};
 use fastgate_exec::process::capture::Output;
-use fastgate_workspace::check::{Mode, Tool, Unit};
+use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,11 +21,11 @@ pub trait Language: Sync {
     /// Whether this language runs the tool.
     fn owns(&self, tool: Tool) -> bool;
 
-    /// The tool's words in `mode`, limited to `threads`, once the tool applies in that mode.
-    fn argv(&self, tool: Tool, mode: Mode, threads: usize) -> Argv;
+    /// The tool's words, limited to `threads`.
+    fn argv(&self, tool: Tool, threads: usize) -> Argv;
 
     /// What a nonzero exit code means.
-    fn exit(&self, tool: Tool, mode: Mode, code: i32) -> Exit;
+    fn exit(&self, tool: Tool, code: i32) -> Exit;
 
     /// The version in the one line the tool prints for its version, when the line is its record.
     fn version<'a>(&self, tool: Tool, line: &'a str) -> Option<&'a str>;
@@ -43,7 +43,6 @@ pub trait Language: Sync {
     fn report(
         &self,
         tool: Tool,
-        mode: Mode,
         out: &Output,
         place: Place<'_>,
     ) -> Result<Result<Report, String>, String>;

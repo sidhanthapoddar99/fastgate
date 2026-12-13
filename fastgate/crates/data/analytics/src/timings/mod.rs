@@ -21,8 +21,7 @@ pub use read::{
     target_stats,
 };
 pub use recent::{
-    Failure, KnownFailures, RecentRun, RecentTarget, all_target_stats, recent_runs,
-    recent_runs_known,
+    Failure, KnownFailures, RecentRun, RecentTarget, all_target_stats, recent_runs_known,
 };
 pub use stats::{Stats, percentile};
 pub use worktree::{WorktreeResult, worktree_results};

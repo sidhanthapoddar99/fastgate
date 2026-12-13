@@ -3,7 +3,6 @@ use super::*;
 fn case(name: &str, ms: u64) -> Case {
     Case {
         name: name.into(),
-        group: None,
         program: None,
         timings_ms: vec![ms],
         log_bytes: Vec::new(),
@@ -274,7 +273,9 @@ fn captured_case_output_has_lower_thresholds_than_target_logs() {
 #[test]
 fn memory_uses_an_exact_nonzero_grant_and_keeps_tmpfs_as_context() {
     let mut target = target(Vec::new());
-    target.memory = Some(Memory {
+    target.memory = Some(MemorySample {
+        target: "unit".into(),
+        kind: UnitKind::Test,
         peak_bytes: 850,
         grant_bytes: 1_000,
         tmpdir_peak_bytes: Some(100),

@@ -3,6 +3,7 @@
 mod shape;
 mod signals;
 
+use super::MemorySample;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -59,12 +60,11 @@ pub(crate) struct Target {
     pub width: Option<u32>,
     pub cases: Vec<Case>,
     pub log_bytes: Vec<u64>,
-    pub memory: Option<Memory>,
+    pub memory: Option<MemorySample>,
 }
 
 pub(crate) struct Case {
     pub name: String,
-    pub group: Option<String>,
     /// Rust binary ID, when the runner identifies the case as Rust.
     pub program: Option<String>,
     pub timings_ms: Vec<u64>,
@@ -75,16 +75,6 @@ pub(crate) struct Gate {
     pub wall_ms: u64,
     /// Named units measured in this exact gate, with their wall time in milliseconds.
     pub targets: Vec<(String, u64)>,
-}
-
-pub(crate) struct Memory {
-    pub peak_bytes: u64,
-    pub grant_bytes: u64,
-    pub tmpdir_peak_bytes: Option<u64>,
-    pub tmpdir_limit_bytes: Option<u64>,
-    pub scratch_peak_bytes: Option<u64>,
-    pub scratch_limit_bytes: Option<u64>,
-    pub shmem_peak_bytes: Option<u64>,
 }
 
 pub(crate) fn detect(input: &Input) -> Vec<Insight> {

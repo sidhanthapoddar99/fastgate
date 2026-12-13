@@ -4,37 +4,45 @@
 use crate::metadata::profile as resolved;
 use crate::metadata::runner as runner_meta;
 use fastgate_diag::{Diagnostic, codes};
-use fastgate_workspace::config::{
-    DebugInfo, DebugName, OptLevel, PackageProfile, ProfileValue, SizeMode, Source, SplitDebuginfo,
-    TestProfile,
-};
+use fastgate_workspace::config::{ProfileValue, Source, TestProfile};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::num::NonZeroU32;
 use toml::{Table, Value};
 
-/// Which profile fields an existing Cargo `[profile.<p>.package.<sel>]` table sets along the
-/// `test` inheritance chain.
-#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct ExistingFields {
-    pub opt_level: bool,
-    pub debug: bool,
-    pub codegen_units: bool,
-    pub split_debuginfo: bool,
+/// A profile field fastgate can set crate by crate.
+#[derive(Debug)]
+pub(super) struct Field {
+    pub name: &'static str,
+    /// Whether its wide value covers dependencies too. The wide value of the others covers own
+    /// crates only, and gives way to a Cargo table that names the crate.
+    every_crate: bool,
 }
 
-impl ExistingFields {
-    pub(super) fn merge(&mut self, other: Self) {
-        self.opt_level |= other.opt_level;
-        self.debug |= other.debug;
-        self.codegen_units |= other.codegen_units;
-        self.split_debuginfo |= other.split_debuginfo;
-    }
-}
+pub(super) const FIELDS: [Field; 4] = [
+    Field {
+        name: "opt-level",
+        every_crate: false,
+    },
+    Field {
+        name: "debug",
+        every_crate: true,
+    },
+    Field {
+        name: "codegen-units",
+        every_crate: false,
+    },
+    Field {
+        name: "split-debuginfo",
+        every_crate: true,
+    },
+];
+
+/// The selectors of Cargo's own `[profile.<p>.package.<sel>]` tables along the `test` inheritance
+/// chain, each with the names of the fields its tables set.
+pub(super) type Existing = BTreeMap<String, BTreeSet<&'static str>>;
 
 /// Minimal package record needed for selector resolution and override planning.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct CrateInfo {
-    pub id: String,
     pub name: String,
     pub version: String,
     pub is_own: bool,
@@ -64,7 +72,6 @@ impl CrateGraph {
                     .iter()
                     .any(|t| t.kind.iter().any(|k| k == "proc-macro"));
                 CrateInfo {
-                    id: pkg.id.clone(),
                     name: pkg.name.clone(),
                     version: pkg.version.clone(),
                     is_own: true,
@@ -101,7 +108,6 @@ impl CrateGraph {
                 let is_proc_macro = proc_macros.contains(pkg.id.as_str());
                 let is_target_dep = !is_own && target_deps.contains(pkg.id.as_str());
                 CrateInfo {
-                    id: pkg.id.clone(),
                     name: pkg.name.clone(),
                     version: pkg.version.clone(),
                     is_own,
@@ -219,205 +225,110 @@ pub(super) fn validate_strict_packages(
     Ok(())
 }
 
-/// Which Cargo profile field a Cargo environment override targets.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum ProfileField {
-    OptLevel,
-    Debug,
-    CodegenUnits,
-    SplitDebuginfo,
-}
+/// fastgate's profile settings as TOML, because each value serializes as Cargo reads it.
+pub(super) struct Settings(Table);
 
-/// True when fastgate has an explicit override (never the built-in `debug = 0` default) for
-/// `field` on at least one crate covered by Cargo's `selector`.
-pub(super) fn has_explicit_override_for_selector(
-    selector: &str,
-    field: ProfileField,
-    settings: &TestProfile,
-    explicit_debug: bool,
-    graph: &CrateGraph,
-) -> bool {
-    if !graph.has_full_graph {
-        let wide = match field {
-            ProfileField::Debug => explicit_debug && settings.debug.is_some(),
-            ProfileField::SplitDebuginfo => settings.split_debuginfo.is_some(),
-            ProfileField::OptLevel | ProfileField::CodegenUnits => false,
-        };
-        if wide {
-            return true;
+impl Settings {
+    pub(super) fn new(profile: &TestProfile) -> Result<Self, String> {
+        Table::try_from(profile)
+            .map(Self)
+            .map_err(|why| why.to_string())
+    }
+
+    fn wide(&self, field: &Field) -> Option<&Value> {
+        self.0.get(field.name)
+    }
+
+    fn dependencies(&self, field: &Field) -> Option<ProfileValue<&Value>> {
+        chosen(self.0.get("dependencies")?, field)
+    }
+
+    /// Joins the package tables that name `c` field by field, so a more specific version selector
+    /// wins over a shorter version prefix or a bare crate name.
+    fn package(&self, field: &Field, c: &CrateInfo) -> Option<ProfileValue<&Value>> {
+        let tables = self.0.get("package")?.as_table()?;
+        tables
+            .iter()
+            .filter(|(spec, _)| selector_matches(spec, &c.name, &c.version))
+            .filter_map(|(spec, table)| Some((selector_specificity(spec), chosen(table, field)?)))
+            .max_by_key(|(rank, _)| *rank)
+            .map(|(_, value)| value)
+    }
+
+    /// What the package tables, or else the dependency table, say about `c`.
+    fn narrow(&self, field: &Field, c: &CrateInfo) -> Option<ProfileValue<&Value>> {
+        self.package(field, c)
+            .or_else(|| self.dependencies(field).filter(|_| c.is_target_dep))
+    }
+
+    /// The value fastgate sets for `c`: its package table's, then the own or dependency value,
+    /// then nothing, so the project's value stands.
+    fn value(&self, field: &Field, c: &CrateInfo) -> Option<&Value> {
+        match self.narrow(field, c) {
+            Some(narrow) => narrow.into_option(),
+            None => self
+                .wide(field)
+                .filter(|_| !c.is_proc_macro && (c.is_own || c.is_target_dep && field.every_crate)),
         }
     }
-    graph.crates.iter().any(|c| {
-        let matched = if selector == "*" {
-            !c.is_own
-        } else {
-            selector_matches(selector, &c.name, &c.version)
-        };
-        matched && crate_has_explicit_field(c, field, settings, explicit_debug)
+
+    /// Whether fastgate sets `field` on a crate that Cargo's `selector` covers. A graph of only
+    /// the workspace lists no dependency, so there a value for every crate counts as covering it.
+    pub(super) fn covers(&self, selector: &str, field: &Field, graph: &CrateGraph) -> bool {
+        let unlisted = !graph.has_full_graph && field.every_crate && self.wide(field).is_some();
+        unlisted
+            || graph.crates.iter().any(|c| {
+                let matched = if selector == "*" {
+                    !c.is_own
+                } else {
+                    selector_matches(selector, &c.name, &c.version)
+                };
+                matched && self.value(field, c).is_some()
+            })
+    }
+}
+
+/// What a dependency or package table says about `field`.
+fn chosen<'a>(table: &'a Value, field: &Field) -> Option<ProfileValue<&'a Value>> {
+    let value = table.get(field.name)?;
+    Some(match value.as_str() {
+        Some("project") => ProfileValue::Project,
+        _ => ProfileValue::Value(value),
     })
-}
-
-fn crate_has_explicit_field(
-    c: &CrateInfo,
-    field: ProfileField,
-    settings: &TestProfile,
-    explicit_debug: bool,
-) -> bool {
-    match field {
-        ProfileField::OptLevel => scoped_explicit_for(
-            c,
-            settings.opt_level.is_some(),
-            &settings.dependencies.opt_level,
-            package_field_override_for(settings, c, &|p| {
-                p.opt_level.map(|v| v.map(opt_level_toml))
-            }),
-        ),
-        ProfileField::CodegenUnits => scoped_explicit_for(
-            c,
-            settings.codegen_units.is_some(),
-            &settings.dependencies.codegen_units,
-            package_field_override_for(settings, c, &|p| {
-                p.codegen_units.map(|v| v.map(codegen_units_toml))
-            }),
-        ),
-        ProfileField::Debug => global_explicit_for(
-            c,
-            explicit_debug && settings.debug.is_some(),
-            &settings.dependencies.debug,
-            package_field_override_for(settings, c, &|p| p.debug.map(|v| v.map(debug_toml))),
-        ),
-        ProfileField::SplitDebuginfo => global_explicit_for(
-            c,
-            settings.split_debuginfo.is_some(),
-            &settings.dependencies.split_debuginfo,
-            package_field_override_for(settings, c, &|p| {
-                p.split_debuginfo.map(|v| v.map(split_debuginfo_toml))
-            }),
-        ),
-    }
-}
-
-fn scoped_explicit_for<T>(
-    c: &CrateInfo,
-    base_set: bool,
-    deps: &Option<ProfileValue<T>>,
-    pkg: Option<ProfileValue<Value>>,
-) -> bool {
-    match pkg {
-        Some(ProfileValue::Value(_)) => true,
-        Some(ProfileValue::Project) => false,
-        None if c.is_own && !c.is_proc_macro => base_set,
-        None if c.is_target_dep => matches!(deps, Some(ProfileValue::Value(_))),
-        None => false,
-    }
-}
-
-fn global_explicit_for<T>(
-    c: &CrateInfo,
-    base_explicit: bool,
-    deps: &Option<ProfileValue<T>>,
-    pkg: Option<ProfileValue<Value>>,
-) -> bool {
-    match pkg {
-        Some(ProfileValue::Value(_)) => true,
-        Some(ProfileValue::Project) => false,
-        None if c.is_own && !c.is_proc_macro => base_explicit,
-        None if c.is_target_dep => match deps {
-            Some(ProfileValue::Value(_)) => true,
-            Some(ProfileValue::Project) => false,
-            None => base_explicit,
-        },
-        None => false,
-    }
 }
 
 /// Builds the `[profile.test]` TOML text, or `None` when nothing needs to be written (so no
 /// `--config` is passed to Cargo).
 pub(super) fn render_profile_toml(
-    settings: &TestProfile,
-    existing: &BTreeMap<String, ExistingFields>,
+    settings: &Settings,
+    existing: &Existing,
     graph: &CrateGraph,
 ) -> Result<Option<String>, String> {
     validate_existing_selectors(existing)?;
-
-    let mut test = Table::new();
-    let mut packages: BTreeMap<String, Table> = BTreeMap::new();
-    let name_counts = graph.name_counts();
-
-    if let Some(incremental) = settings.incremental {
-        test.insert("incremental".into(), Value::Boolean(incremental));
+    let mut planner = Planner {
+        settings,
+        existing,
+        graph,
+        name_counts: graph.name_counts(),
+        test: Table::new(),
+        packages: BTreeMap::new(),
+    };
+    if let Some(incremental) = settings.0.get("incremental") {
+        planner
+            .test
+            .insert("incremental".into(), incremental.clone());
     }
-
-    apply_global_field(
-        "debug",
-        settings.debug.map(debug_toml),
-        settings.dependencies.debug.map(|v| v.map(debug_toml)),
-        |pkg| pkg.debug.map(|v| v.map(debug_toml)),
-        |f| f.debug,
-        settings,
-        existing,
-        graph,
-        &name_counts,
-        &mut test,
-        &mut packages,
-    )?;
-
-    apply_global_field(
-        "split-debuginfo",
-        settings.split_debuginfo.map(split_debuginfo_toml),
-        settings
-            .dependencies
-            .split_debuginfo
-            .map(|v| v.map(split_debuginfo_toml)),
-        |pkg| pkg.split_debuginfo.map(|v| v.map(split_debuginfo_toml)),
-        |f| f.split_debuginfo,
-        settings,
-        existing,
-        graph,
-        &name_counts,
-        &mut test,
-        &mut packages,
-    )?;
-
-    apply_scoped_field(
-        "opt-level",
-        settings.opt_level.map(opt_level_toml),
-        settings
-            .dependencies
-            .opt_level
-            .map(|v| v.map(opt_level_toml)),
-        |pkg| pkg.opt_level.map(|v| v.map(opt_level_toml)),
-        |f| f.opt_level,
-        settings,
-        existing,
-        graph,
-        &name_counts,
-        &mut packages,
-    )?;
-
-    apply_scoped_field(
-        "codegen-units",
-        settings.codegen_units.map(codegen_units_toml),
-        settings
-            .dependencies
-            .codegen_units
-            .map(|v| v.map(codegen_units_toml)),
-        |pkg| pkg.codegen_units.map(|v| v.map(codegen_units_toml)),
-        |f| f.codegen_units,
-        settings,
-        existing,
-        graph,
-        &name_counts,
-        &mut packages,
-    )?;
-
-    packages.retain(|_, t| !t.is_empty());
+    for every_crate in [true, false] {
+        for field in FIELDS.iter().filter(|f| f.every_crate == every_crate) {
+            planner.apply(field)?;
+        }
+    }
+    let Planner {
+        mut test, packages, ..
+    } = planner;
     if !packages.is_empty() {
-        let pkg_table: Table = packages
-            .into_iter()
-            .map(|(sel, t)| (sel, Value::Table(t)))
-            .collect();
-        test.insert("package".into(), Value::Table(pkg_table));
+        let tables = packages.into_iter().map(|(sel, t)| (sel, Value::Table(t)));
+        test.insert("package".into(), Value::Table(tables.collect()));
     }
     if test.is_empty() {
         return Ok(None);
@@ -431,283 +342,99 @@ pub(super) fn render_profile_toml(
     .map_err(|why| why.to_string())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn apply_global_field(
-    field_name: &str,
-    base: Option<Value>,
-    deps: Option<ProfileValue<Value>>,
-    pkg_get: impl Fn(&PackageProfile) -> Option<ProfileValue<Value>>,
-    existing_sets: impl Fn(&ExistingFields) -> bool,
-    settings: &TestProfile,
-    existing: &BTreeMap<String, ExistingFields>,
-    graph: &CrateGraph,
-    name_counts: &BTreeMap<&str, usize>,
-    test: &mut Table,
-    packages: &mut BTreeMap<String, Table>,
-) -> Result<(), String> {
-    let has_project_escape = (matches!(deps, Some(ProfileValue::Project))
-        && graph.crates.iter().any(|c| c.is_target_dep))
-        || graph.crates.iter().any(|c| {
-            matches!(
-                package_field_override_for(settings, c, &pkg_get),
-                Some(ProfileValue::Project)
-            )
+/// The tables written so far, with what decides them.
+struct Planner<'a> {
+    settings: &'a Settings,
+    existing: &'a Existing,
+    graph: &'a CrateGraph,
+    name_counts: BTreeMap<&'a str, usize>,
+    test: Table,
+    packages: BTreeMap<String, Table>,
+}
+
+impl Planner<'_> {
+    fn apply(&mut self, field: &Field) -> Result<(), String> {
+        let (settings, crates) = (self.settings, &self.graph.crates);
+        let desired: Vec<(&CrateInfo, Option<&Value>)> = crates
+            .iter()
+            .filter(|c| {
+                // A value for every crate leaves build-only crates and procedural macros alone.
+                let covered = (c.is_own || c.is_target_dep) && !c.is_proc_macro;
+                !field.every_crate || covered || settings.package(field, c).is_some()
+            })
+            .map(|c| {
+                let value = settings.value(field, c);
+                (c, value.filter(|_| !self.gives_way(field, c)))
+            })
+            .collect();
+        check_selector_conflicts(field.name, self.existing, &desired)?;
+
+        // A crate that keeps the project's value rules out `[profile.test]`, which would reach it
+        // too, so then every other crate gets a table of its own.
+        let project = |choice| matches!(choice, Some(ProfileValue::Project));
+        let escaped = crates.iter().any(|c| {
+            project(settings.package(field, c))
+                || c.is_target_dep && project(settings.dependencies(field))
         });
-
-    if !has_project_escape {
-        apply_global_direct(
-            field_name,
-            base,
-            deps,
-            &pkg_get,
-            &existing_sets,
-            settings,
-            existing,
-            graph,
-            name_counts,
-            test,
-            packages,
-        )
-    } else {
-        apply_global_escaped(
-            field_name,
-            base,
-            deps,
-            &pkg_get,
-            settings,
-            existing,
-            graph,
-            name_counts,
-            packages,
-        )
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_global_direct(
-    field_name: &str,
-    base: Option<Value>,
-    deps: Option<ProfileValue<Value>>,
-    pkg_get: &impl Fn(&PackageProfile) -> Option<ProfileValue<Value>>,
-    existing_sets: &impl Fn(&ExistingFields) -> bool,
-    settings: &TestProfile,
-    existing: &BTreeMap<String, ExistingFields>,
-    graph: &CrateGraph,
-    name_counts: &BTreeMap<&str, usize>,
-    test: &mut Table,
-    packages: &mut BTreeMap<String, Table>,
-) -> Result<(), String> {
-    let desired: Vec<(&CrateInfo, Option<Value>)> = graph
-        .crates
-        .iter()
-        .filter_map(|c| {
-            let explicit = package_field_override_for(settings, c, pkg_get);
-            if explicit.is_none() && ((!c.is_own && !c.is_target_dep) || c.is_proc_macro) {
-                return None;
-            }
-            let val = match explicit {
-                Some(ProfileValue::Value(v)) => Some(v),
-                Some(ProfileValue::Project) => None,
-                None if c.is_target_dep => match &deps {
-                    Some(ProfileValue::Value(v)) => Some(v.clone()),
-                    _ => base.clone(),
-                },
-                None => base.clone(),
-            };
-            Some((c, val))
-        })
-        .collect();
-    check_selector_conflicts(field_name, existing, &desired)?;
-
-    if let Some(ref val) = base {
-        test.insert(field_name.into(), val.clone());
-        for (sel, fields) in existing {
-            if existing_sets(fields) {
-                packages
-                    .entry(sel.clone())
-                    .or_default()
-                    .insert(field_name.into(), val.clone());
-            }
-        }
-    }
-    if let Some(ProfileValue::Value(ref val)) = deps {
-        for c in graph.crates.iter().filter(|c| c.is_target_dep) {
-            write_crate_field(
-                packages,
-                c,
-                existing,
-                name_counts,
-                graph.has_full_graph,
-                field_name,
-                val,
-            );
-        }
-    }
-    for c in &graph.crates {
-        if let Some(ProfileValue::Value(ref val)) = package_field_override_for(settings, c, pkg_get)
-        {
-            write_crate_field(
-                packages,
-                c,
-                existing,
-                name_counts,
-                graph.has_full_graph,
-                field_name,
-                val,
-            );
-        }
-    }
-    Ok(())
-}
-
-/// A sub-table explicitly asked for `"project"`, so we cannot write at `[profile.test]` without
-/// overriding the escaped crates; emit per-crate tables for every non-escaped crate, leaving
-/// proc-macro workspace members on Cargo's `build-override`.
-#[allow(clippy::too_many_arguments)]
-fn apply_global_escaped(
-    field_name: &str,
-    base: Option<Value>,
-    deps: Option<ProfileValue<Value>>,
-    pkg_get: &impl Fn(&PackageProfile) -> Option<ProfileValue<Value>>,
-    settings: &TestProfile,
-    existing: &BTreeMap<String, ExistingFields>,
-    graph: &CrateGraph,
-    name_counts: &BTreeMap<&str, usize>,
-    packages: &mut BTreeMap<String, Table>,
-) -> Result<(), String> {
-    let desired: Vec<(&CrateInfo, Option<Value>)> = graph
-        .crates
-        .iter()
-        .filter_map(|c| {
-            let explicit = package_field_override_for(settings, c, pkg_get);
-            if explicit.is_none() && ((!c.is_own && !c.is_target_dep) || c.is_proc_macro) {
-                return None;
-            }
-            let resolved = match explicit {
-                Some(ProfileValue::Project) => None,
-                Some(ProfileValue::Value(v)) => Some(v),
-                None if c.is_own => base.clone(),
-                None if c.is_target_dep => match &deps {
-                    Some(ProfileValue::Project) => None,
-                    Some(ProfileValue::Value(v)) => Some(v.clone()),
-                    None => base.clone(),
-                },
-                None => None,
-            };
-            Some((c, resolved))
-        })
-        .collect();
-    check_selector_conflicts(field_name, existing, &desired)?;
-    for (c, val) in desired {
-        if let Some(ref val) = val {
-            write_crate_field(
-                packages,
-                c,
-                existing,
-                name_counts,
-                graph.has_full_graph,
-                field_name,
-                val,
-            );
-        }
-    }
-    Ok(())
-}
-
-fn write_crate_field(
-    packages: &mut BTreeMap<String, Table>,
-    c: &CrateInfo,
-    existing: &BTreeMap<String, ExistingFields>,
-    name_counts: &BTreeMap<&str, usize>,
-    has_full_graph: bool,
-    field_name: &str,
-    val: &Value,
-) {
-    for sel in selectors_for(c, existing, name_counts, has_full_graph) {
-        packages
-            .entry(sel)
-            .or_default()
-            .insert(field_name.into(), val.clone());
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_scoped_field(
-    field_name: &str,
-    base: Option<Value>,
-    deps: Option<ProfileValue<Value>>,
-    pkg_get: impl Fn(&PackageProfile) -> Option<ProfileValue<Value>>,
-    existing_sets: impl Fn(&ExistingFields) -> bool,
-    settings: &TestProfile,
-    existing: &BTreeMap<String, ExistingFields>,
-    graph: &CrateGraph,
-    name_counts: &BTreeMap<&str, usize>,
-    packages: &mut BTreeMap<String, Table>,
-) -> Result<(), String> {
-    let desired: Vec<(&CrateInfo, Option<Value>)> = graph
-        .crates
-        .iter()
-        .map(|c| {
-            let val = match package_field_override_for(settings, c, &pkg_get) {
-                Some(ProfileValue::Value(v)) => Some(v),
-                Some(ProfileValue::Project) => None,
-                None if c.is_own && !c.is_proc_macro => {
-                    if has_named_project_field(c, existing, &existing_sets) {
-                        None
-                    } else {
-                        base.clone()
-                    }
+        let whole = field.every_crate && !escaped;
+        if whole && let Some(value) = settings.wide(field) {
+            self.test.insert(field.name.into(), value.clone());
+            for (sel, fields) in self.existing {
+                if fields.contains(field.name) {
+                    self.write(sel.clone(), field, value);
                 }
-                None if c.is_target_dep => {
-                    if has_named_project_field(c, existing, &existing_sets) {
-                        None
-                    } else {
-                        match &deps {
-                            Some(ProfileValue::Value(v)) => Some(v.clone()),
-                            _ => None,
-                        }
-                    }
-                }
-                None => None,
-            };
-            (c, val)
-        })
-        .collect();
-    check_selector_conflicts(field_name, existing, &desired)?;
-    for (c, val) in desired {
-        if let Some(ref val) = val {
-            write_crate_field(
-                packages,
-                c,
-                existing,
-                name_counts,
-                graph.has_full_graph,
-                field_name,
-                val,
-            );
+            }
         }
+        for (c, value) in desired {
+            if let Some(value) = value
+                && (!whole || settings.narrow(field, c).is_some())
+            {
+                for sel in selectors_for(
+                    c,
+                    self.existing,
+                    &self.name_counts,
+                    self.graph.has_full_graph,
+                ) {
+                    self.write(sel, field, value);
+                }
+            }
+        }
+        Ok(())
     }
-    Ok(())
+
+    fn write(&mut self, selector: String, field: &Field, value: &Value) {
+        let table = self.packages.entry(selector).or_default();
+        table.insert(field.name.into(), value.clone());
+    }
+
+    /// Whether a Cargo table that names `c` keeps its value of `field` against a wide one.
+    fn gives_way(&self, field: &Field, c: &CrateInfo) -> bool {
+        !field.every_crate
+            && self.settings.package(field, c).is_none()
+            && self.existing.iter().any(|(sel, fields)| {
+                fields.contains(field.name) && selector_matches(sel, &c.name, &c.version)
+            })
+    }
 }
 
 /// Refuses when an existing project package selector (such as bare `dup`) covers multiple versions
 /// of a crate that need different values for `field_name`.
 fn check_selector_conflicts(
     field_name: &str,
-    existing: &BTreeMap<String, ExistingFields>,
-    desired: &[(&CrateInfo, Option<Value>)],
+    existing: &Existing,
+    desired: &[(&CrateInfo, Option<&Value>)],
 ) -> Result<(), String> {
     for sel in existing.keys() {
-        let matched: Vec<(&CrateInfo, &Option<Value>)> = desired
+        let matched: Vec<(&CrateInfo, Option<&Value>)> = desired
             .iter()
             .filter(|(c, _)| selector_matches(sel, &c.name, &c.version))
-            .map(|(c, v)| (*c, v))
+            .copied()
             .collect();
         if matched.len() < 2 {
             continue;
         }
         let first = matched[0].1;
-        if matched.iter().any(|(_, val)| val != &first) {
+        if matched.iter().any(|(_, val)| *val != first) {
             let versions: Vec<String> = matched
                 .iter()
                 .map(|(c, _)| format!("{}@{}", c.name, c.version))
@@ -719,33 +446,6 @@ fn check_selector_conflicts(
         }
     }
     Ok(())
-}
-
-fn has_named_project_field(
-    c: &CrateInfo,
-    existing: &BTreeMap<String, ExistingFields>,
-    existing_sets: &impl Fn(&ExistingFields) -> bool,
-) -> bool {
-    existing
-        .iter()
-        .any(|(sel, fields)| existing_sets(fields) && selector_matches(sel, &c.name, &c.version))
-}
-
-/// Resolves one field for `c` across `[rust.test.profile.package.*]`, joining versioned and bare
-/// tables field by field so a more specific version selector wins over a shorter version prefix or
-/// bare crate name.
-fn package_field_override_for(
-    settings: &TestProfile,
-    c: &CrateInfo,
-    pkg_get: &impl Fn(&PackageProfile) -> Option<ProfileValue<Value>>,
-) -> Option<ProfileValue<Value>> {
-    settings
-        .package
-        .iter()
-        .filter(|(spec, _)| selector_matches(spec, &c.name, &c.version))
-        .filter_map(|(spec, pkg)| pkg_get(pkg).map(|val| (selector_specificity(spec), val)))
-        .max_by_key(|(rank, _)| *rank)
-        .map(|(_, val)| val)
 }
 
 fn selector_specificity(spec: &str) -> (usize, usize) {
@@ -763,7 +463,7 @@ fn selector_specificity(spec: &str) -> (usize, usize) {
 /// was not resolved, else bare `name`.
 fn selectors_for(
     c: &CrateInfo,
-    existing: &BTreeMap<String, ExistingFields>,
+    existing: &Existing,
     name_counts: &BTreeMap<&str, usize>,
     has_full_graph: bool,
 ) -> Vec<String> {
@@ -792,7 +492,7 @@ enum ParsedSelector<'a> {
     },
 }
 
-fn validate_existing_selectors(existing: &BTreeMap<String, ExistingFields>) -> Result<(), String> {
+fn validate_existing_selectors(existing: &Existing) -> Result<(), String> {
     for sel in existing.keys() {
         if parse_selector(sel).is_none() {
             return Err(format!(
@@ -923,40 +623,6 @@ fn version_matches(sel_ver: &str, actual_ver: &str) -> bool {
     actual_ver == sel_ver
         || (actual_ver.starts_with(sel_ver)
             && actual_ver.as_bytes().get(sel_ver.len()) == Some(&b'.'))
-}
-
-fn opt_level_toml(level: OptLevel) -> Value {
-    match level {
-        OptLevel::Level(n) => Value::Integer(i64::from(n)),
-        OptLevel::Size(SizeMode::S) => Value::String("s".into()),
-        OptLevel::Size(SizeMode::Z) => Value::String("z".into()),
-    }
-}
-
-fn debug_toml(debug: DebugInfo) -> Value {
-    match debug {
-        DebugInfo::Level(n) => Value::Integer(i64::from(n)),
-        DebugInfo::Flag(b) => Value::Boolean(b),
-        DebugInfo::Named(DebugName::None) => Value::String("none".into()),
-        DebugInfo::Named(DebugName::LineDirectivesOnly) => {
-            Value::String("line-directives-only".into())
-        }
-        DebugInfo::Named(DebugName::LineTablesOnly) => Value::String("line-tables-only".into()),
-        DebugInfo::Named(DebugName::Limited) => Value::String("limited".into()),
-        DebugInfo::Named(DebugName::Full) => Value::String("full".into()),
-    }
-}
-
-fn codegen_units_toml(n: NonZeroU32) -> Value {
-    Value::Integer(i64::from(n.get()))
-}
-
-fn split_debuginfo_toml(mode: SplitDebuginfo) -> Value {
-    match mode {
-        SplitDebuginfo::Off => Value::String("off".into()),
-        SplitDebuginfo::Packed => Value::String("packed".into()),
-        SplitDebuginfo::Unpacked => Value::String("unpacked".into()),
-    }
 }
 
 fn closest_crate_name<'a>(spec: &str, known: &BTreeSet<&'a str>) -> Option<&'a str> {

@@ -10,8 +10,8 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_run::contract::RunCtx;
 use fastgate_workspace::config::{RustBuild, TestProfile};
 use plan::{
-    CrateGraph, ExistingFields, ProfileField, has_explicit_override_for_selector,
-    render_profile_toml, selector_matches, validate_strict_packages,
+    CrateGraph, Existing, FIELDS, Settings, render_profile_toml, selector_matches,
+    validate_strict_packages,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -344,8 +344,7 @@ fn prepare_config(
     explicit_debug: bool,
     graph: &CrateGraph,
 ) -> Result<Option<String>, String> {
-    let Some(text) = config_with_explicit(cwd, workspace, env, profile, explicit_debug, graph)?
-    else {
+    let Some(text) = config(cwd, workspace, env, profile, explicit_debug, graph)? else {
         return Ok(None);
     };
     // Targets of a group pass the same path to Cargo if and only if they have the same overrides.
@@ -366,18 +365,7 @@ fn profile_environment(name: &str) -> bool {
     ) || name.starts_with("CARGO_PROFILE_")
 }
 
-#[cfg(test)]
 fn config(
-    cwd: &Path,
-    workspace: &Path,
-    env: &Environment,
-    settings: &TestProfile,
-    graph: &CrateGraph,
-) -> Result<Option<String>, String> {
-    config_with_explicit(cwd, workspace, env, settings, false, graph)
-}
-
-fn config_with_explicit(
     cwd: &Path,
     workspace: &Path,
     env: &Environment,
@@ -397,14 +385,20 @@ fn config_with_explicit(
             |file, doc| read_profiles(file, doc, true, &mut profiles),
         )?
         .ok_or("the target's environment places no Cargo home")?;
-    let existing = selectors(&profiles, env, settings, explicit_debug, graph)?;
-    render_profile_toml(settings, &existing, graph)
+    // Debug off is fastgate's default, so only a debug level someone set can conflict with Cargo's
+    // environment.
+    let explicit = Settings::new(&TestProfile {
+        debug: settings.debug.filter(|_| explicit_debug),
+        ..settings.clone()
+    })?;
+    let existing = selectors(&profiles, env, &explicit, graph)?;
+    render_profile_toml(&Settings::new(settings)?, &existing, graph)
 }
 
 #[derive(Default)]
 struct Profile {
     inherits: Option<String>,
-    packages: BTreeMap<String, ExistingFields>,
+    packages: Existing,
     /// Selectors defined in Cargo config files (not `Cargo.toml`), where Cargo honors exact-case
     /// `CARGO_PROFILE_<P>_PACKAGE_<sel>_<FIELD>` environment variables.
     config_packages: BTreeSet<String>,
@@ -444,12 +438,8 @@ fn read_profiles(
                     profile.config_packages.insert(selector.clone());
                 }
                 let entry = profile.packages.entry(selector.clone()).or_default();
-                entry.merge(ExistingFields {
-                    opt_level: pkg_fields.contains_key("opt-level"),
-                    debug: pkg_fields.contains_key("debug"),
-                    codegen_units: pkg_fields.contains_key("codegen-units"),
-                    split_debuginfo: pkg_fields.contains_key("split-debuginfo"),
-                });
+                let fields = FIELDS.iter().map(|field| field.name);
+                entry.extend(fields.filter(|name| pkg_fields.contains_key(*name)));
             }
         }
     }
@@ -467,33 +457,28 @@ fn table<'a>(file: &Path, key: &str, value: &'a Value) -> Result<&'a Table, Stri
 fn selectors(
     profiles: &BTreeMap<String, Profile>,
     env: &Environment,
-    settings: &TestProfile,
-    explicit_debug: bool,
+    explicit: &Settings,
     graph: &CrateGraph,
-) -> Result<BTreeMap<String, ExistingFields>, String> {
+) -> Result<Existing, String> {
     let mut seen = BTreeSet::new();
-    let mut packages: BTreeMap<String, ExistingFields> = BTreeMap::new();
+    let mut packages = Existing::new();
     let mut next = Some("test");
     while let Some(name) = next {
         if !seen.insert(name) {
             return Err(format!("Cargo profile inheritance cycle at {name}"));
         }
-        let prefix = format!(
-            "CARGO_PROFILE_{}_",
-            name.to_ascii_uppercase().replace('-', "_")
-        );
+        let prefix = format!("CARGO_PROFILE_{}_", environment_word(name));
         let profile = profiles.get(name);
         if let Some(profile) = profile {
             reject_conflicting_package_env(
                 env,
                 &prefix,
                 &profile.config_packages,
-                settings,
-                explicit_debug,
+                explicit,
                 graph,
             )?;
             for (sel, fields) in &profile.packages {
-                packages.entry(sel.clone()).or_default().merge(*fields);
+                packages.entry(sel.clone()).or_default().extend(fields);
             }
         }
         let inherits = format!("{prefix}INHERITS");
@@ -523,16 +508,10 @@ fn selectors(
     Ok(packages)
 }
 
-const PACKAGE_ENV_FIELDS: &[(&str, &str, ProfileField)] = &[
-    ("OPT_LEVEL", "opt-level", ProfileField::OptLevel),
-    ("DEBUG", "debug", ProfileField::Debug),
-    ("CODEGEN_UNITS", "codegen-units", ProfileField::CodegenUnits),
-    (
-        "SPLIT_DEBUGINFO",
-        "split-debuginfo",
-        ProfileField::SplitDebuginfo,
-    ),
-];
+/// How Cargo spells a profile's or a field's name in an environment variable.
+fn environment_word(name: &str) -> String {
+    name.to_ascii_uppercase().replace('-', "_")
+}
 
 /// Cargo reads `CARGO_PROFILE_<P>_PACKAGE_<sel>_<FIELD>` only when `[profile.<p>.package.<sel>]`
 /// exists in a Cargo config file with that exact case-sensitive selector string. Refuse only that
@@ -541,18 +520,17 @@ fn reject_conflicting_package_env(
     env: &Environment,
     prefix: &str,
     config_packages: &BTreeSet<String>,
-    settings: &TestProfile,
-    explicit_debug: bool,
+    explicit: &Settings,
     graph: &CrateGraph,
 ) -> Result<(), String> {
     for sel in config_packages {
-        for &(env_suffix, field_name, field) in PACKAGE_ENV_FIELDS {
-            let key = format!("{prefix}PACKAGE_{sel}_{env_suffix}");
-            if env.contains_key(OsStr::new(&key))
-                && has_explicit_override_for_selector(sel, field, settings, explicit_debug, graph)
-            {
+        for field in &FIELDS {
+            let suffix = environment_word(field.name);
+            let key = format!("{prefix}PACKAGE_{sel}_{suffix}");
+            if env.contains_key(OsStr::new(&key)) && explicit.covers(sel, field, graph) {
                 return Err(format!(
-                    "Cargo profile variable `{key}` conflicts with fastgate's `{field_name}` setting for `{sel}`"
+                    "Cargo profile variable `{key}` conflicts with fastgate's `{}` setting for `{sel}`",
+                    field.name
                 ));
             }
         }

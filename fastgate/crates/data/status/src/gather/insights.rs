@@ -60,8 +60,6 @@ fn read(home: &Path, config: Option<&Config>, at_ms: u64) -> Part<ProjectInsight
                     .into_iter()
                     .map(Insight::from)
                     .collect(),
-                pregate: None,
-                cross_checkout: None,
             })
             .collect(),
         read_at_ms: at_ms,

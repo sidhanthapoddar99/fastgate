@@ -35,18 +35,6 @@ pub enum Tool {
     Rustfmt,
 }
 
-/// What a tool is asked to do.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Mode {
-    /// Report, change nothing. The gate's mode.
-    Check,
-    /// Apply the tool's safe fixes, or format.
-    Fix,
-    /// Apply every fix, including those that may change the program's meaning.
-    FixUnsafe,
-}
-
 /// Where a tool's files come from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Discovery {
@@ -100,10 +88,6 @@ impl Tool {
         matches!(self, Self::Clippy | Self::Rustfmt)
     }
 
-    pub fn from_name(name: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|t| t.name() == name)
-    }
-
     pub const fn discovery(self) -> Discovery {
         match self {
             Self::Ruff => {
@@ -116,35 +100,8 @@ impl Tool {
         }
     }
 
-    /// Whether the tool has anything to do in `mode`: a type checker cannot fix. A caller leaves
-    /// such a unit out of the run; one given anyway has not run.
-    pub const fn applies(self, mode: Mode) -> bool {
-        !matches!(
-            (self, mode),
-            (
-                Self::Mypy | Self::Ty | Self::Tsc | Self::Clippy | Self::Rustfmt,
-                Mode::Fix | Mode::FixUnsafe
-            )
-        )
-    }
-
     /// Whether the tool formats rather than lints: its finding is "this file would change".
     pub const fn formats(self) -> bool {
         matches!(self, Self::Oxfmt | Self::Rustfmt)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_round_trip_and_type_checkers_never_fix() {
-        for t in Tool::ALL {
-            assert_eq!(Tool::from_name(t.name()), Some(t));
-            assert!(t.applies(Mode::Check), "{t:?}");
-        }
-        assert!(!Tool::Mypy.applies(Mode::Fix) && !Tool::Tsc.applies(Mode::FixUnsafe));
-        assert!(Tool::Ruff.applies(Mode::Fix));
     }
 }

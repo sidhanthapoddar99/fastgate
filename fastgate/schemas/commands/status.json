@@ -782,14 +782,6 @@
         "floor": {
           "type": "integer",
           "minimum": 0
-        },
-        "lane_threads": {
-          "type": "integer",
-          "minimum": 0
-        },
-        "lane_memory": {
-          "type": "integer",
-          "minimum": 0
         }
       }
     },
@@ -1737,29 +1729,7 @@
                 "properties": {
                   "project": {"type": "string"},
                   "read_at_ms": {"$ref": "#/$defs/count"},
-                  "suggestions": {"type": "array", "items": {"$ref": "envelope.json#/$defs/insight"}},
-                  "pregate": {
-                    "description": "Historical pre-gate measurements in a saved status document.",
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["runs", "cpu_usec", "unmeasured_runs", "foreground_hits"],
-                    "properties": {
-                      "runs": {"$ref": "#/$defs/count"},
-                      "cpu_usec": {"$ref": "#/$defs/count"},
-                      "unmeasured_runs": {"$ref": "#/$defs/count"},
-                      "foreground_hits": {"$ref": "#/$defs/count"}
-                    }
-                  },
-                  "cross_checkout": {
-                    "description": "Historical cross-worktree credits in a saved status document.",
-                    "type": "object",
-                    "additionalProperties": false,
-                    "required": ["hits", "coverage"],
-                    "properties": {
-                      "hits": {"$ref": "#/$defs/count"},
-                      "coverage": {"const": "partial"}
-                    }
-                  }
+                  "suggestions": {"type": "array", "items": {"$ref": "envelope.json#/$defs/insight"}}
                 }
               }
             }

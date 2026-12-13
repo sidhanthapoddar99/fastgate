@@ -16,24 +16,6 @@ pub struct InsightProject {
     /// When this project's snapshot was calculated.
     pub read_at_ms: u64,
     pub suggestions: Vec<Insight>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pregate: Option<Metrics>,
-    /// Historical cross-checkout credits in saved status documents.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cross_checkout: Option<CrossCheckoutCredits>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CrossCheckoutCredits {
-    pub hits: u64,
-    pub coverage: CrossCheckoutCoverage,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum CrossCheckoutCoverage {
-    /// A missing listener or dropped notices leave gaps in the observations.
-    Partial,
 }
 
 /// One suggestion in the document. It has the same fields and serialized form as the analytics
@@ -99,18 +81,6 @@ impl From<fastgate_analytics::insights::UnitKind> for UnitKind {
             Found::Gate => Self::Gate,
         }
     }
-}
-
-/// Cumulative pre-gate observations for a project, as older status documents saved them. A run
-/// whose CPU could not be measured is counted separately, so the measured CPU can be shown as a
-/// floor.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Metrics {
-    pub runs: u64,
-    pub cpu_usec: u64,
-    pub unmeasured_runs: u64,
-    pub foreground_hits: u64,
 }
 
 #[cfg(test)]

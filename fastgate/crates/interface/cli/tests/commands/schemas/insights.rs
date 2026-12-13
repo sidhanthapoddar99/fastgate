@@ -19,7 +19,7 @@ fn machine_status_reports_saved_insights_without_changing_them() {
         .join(id.folder_name())
         .join("insights");
     fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("v1.json");
+    let path = dir.join("v2.json");
     let stored = json!({
         "project": project["project"],
         "snapshot": {

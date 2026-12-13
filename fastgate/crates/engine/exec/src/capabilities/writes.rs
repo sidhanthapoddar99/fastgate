@@ -1,10 +1,12 @@
 //! How this host counts a run's writes, and the system change that would count them exactly where
 //! the host's manager can make it. Reports read this; only the systemd backend knows the change.
 
+use serde::Serialize;
 use std::io;
 
 /// A system manager drop-in that would turn exact write accounting on, with how it takes effect.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// `fastgate doctor --json` prints these fields, so their names are public keys.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct DropIn {
     pub path: String,
     pub content: String,

@@ -442,7 +442,7 @@ mod tests {
         let Some(reader) = fastgate_analytics::timings::open_reader(home).expect("reader") else {
             return Vec::new();
         };
-        fastgate_analytics::timings::recent_runs(&reader, 10)
+        fastgate_analytics::timings::recent_runs_known(&reader, 10, &mut Default::default())
             .expect("runs")
             .into_iter()
             .map(|run| (run.id, run.started_ms))

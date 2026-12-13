@@ -1,13 +1,15 @@
 //! Records each project's input metadata before and after a check.
 
-use fastgate_base::fs::file;
 use fastgate_base::fs::inspect::{self, Identity};
+use fastgate_base::fs::{Beneath, file};
 #[cfg(target_os = "linux")]
-use rustix::fs::{Mode, OFlags, ResolveFlags, open, openat2};
+use rustix::fs::{Mode, OFlags, ResolveFlags, openat2};
 #[cfg(target_os = "linux")]
 use rustix::io::Errno;
 use std::collections::BTreeMap;
-use std::fs::{File, Metadata};
+#[cfg(target_os = "linux")]
+use std::fs::File;
+use std::fs::Metadata;
 use std::io;
 #[cfg(target_os = "linux")]
 use std::path::Component;
@@ -96,22 +98,12 @@ pub(crate) fn check_configs<'a>(
 
 struct MetadataReader<'a> {
     root: &'a Path,
-    directory: File,
+    directory: Beneath,
 }
 
 impl<'a> MetadataReader<'a> {
     fn open(root: &'a Path) -> Result<Self, String> {
-        #[cfg(target_os = "linux")]
-        let directory = open(
-            root,
-            OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(|e| format!("the project directory could not be opened: {e}"))?;
-        #[cfg(target_os = "linux")]
-        let directory = File::from(directory);
-        #[cfg(not(target_os = "linux"))]
-        let directory = fastgate_base::fs::regular::open_plain_dir(root)
+        let directory = Beneath::open(root)
             .map_err(|e| format!("the project directory could not be opened: {e}"))?;
         Ok(Self { root, directory })
     }
@@ -143,7 +135,7 @@ impl<'a> MetadataReader<'a> {
         // O_NOFOLLOW retains the leaf's own identity when it is a link. The
         // resolution policy refuses links in its ancestors in the same lookup.
         match openat2(
-            &self.directory,
+            self.directory.folder(),
             path,
             OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
@@ -165,7 +157,7 @@ impl<'a> MetadataReader<'a> {
     }
 
     fn verify(&self) -> Result<(), String> {
-        let pinned = file::id_from_file(&self.directory);
+        let pinned = file::id_from_file(self.directory.folder());
         let current = file::id_following(self.root);
         if pinned.into_iter().zip(current).any(|(old, new)| old == new) {
             Ok(())

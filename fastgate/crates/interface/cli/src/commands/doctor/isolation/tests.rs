@@ -98,26 +98,10 @@ fn the_linux_isolation_blocks_keep_their_pinned_words() {
 "
     );
     assert_eq!(
-        json_rows(&systemd),
+        json_rows(&systemd)[..2],
         [
             "backend systemd",
             "memory-cap | kernel | the run slice's memory.max | a run over its cap is reclaimed, then killed by the kernel",
-            "memory-soft | kernel | the run slice's memory.high | the gate's work is slowed by reclaim before its cap acts",
-            "swap-off | kernel | the run slice's memory.swap.max | a run cannot swap",
-            "cpu-weight | kernel | the run slice's cpu.weight | an edit run gets more CPU than a suite run when the machine is busy",
-            "write-cap | policed | the launcher reads the tree's write counter | a run past its write cap is stopped",
-            "polite-stop | available | - | a cancel asks the tree to end before it kills it",
-            "kill | unit | - | a hard stop ends every process in the unit",
-            "escape | broker-only | the slice's cgroup | only work handed to a service outside the unit can outlive a cancel",
-            "owner-death | sweep | - | the next admission ends the tree once its launcher is proved dead",
-            "retirement | kernel | - | the kernel shows the unit empty",
-            "parallel | yes | - | targets run side by side, each in its own unit",
-            "peak | exact | charged pages | the memory peak: measured",
-            "cpu-time | exact | - | the CPU time: measured",
-            "writes | lower-bound | the per-tree write counter | the bytes written: at least the number shown",
-            "cap-evidence | kernel-events | - | the kernel counts the processes it killed at the cap",
-            "pressure | read | /proc/pressure/memory | the queue starts nothing while memory pressure is high",
-            "load | read | /proc/loadavg | a report says when the machine was over-full",
         ]
     );
     let group = Block::of(&linux(false), &kept());

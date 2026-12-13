@@ -10,11 +10,11 @@ use fastgate_lint::language::{Check, Language, Toolchain};
 use fastgate_lint::parse::Report;
 use fastgate_lint::run::{Ctx, invoke};
 use fastgate_lint::tool::{Argv, Exit};
-use fastgate_workspace::check::{ClippyOptions, Mode, Tool, Unit};
+use fastgate_workspace::check::{ClippyOptions, Tool, Unit};
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// The words of `tool`, limited to `threads`; each tool only checks, the same in every mode.
+/// The words of `tool`, limited to `threads`; each tool only checks.
 pub(crate) fn argv(tool: Tool, threads: usize) -> Argv {
     let owned = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect();
     match tool {
@@ -96,14 +96,14 @@ impl Language for Rust {
         matches!(tool, Tool::Clippy | Tool::Rustfmt)
     }
 
-    fn argv(&self, tool: Tool, _mode: Mode, threads: usize) -> Argv {
+    fn argv(&self, tool: Tool, threads: usize) -> Argv {
         argv(tool, threads)
     }
 
     /// rustfmt exits 1 when a file would change; Cargo exits 101 when Clippy denies a warning.
-    fn exit(&self, tool: Tool, mode: Mode, code: i32) -> Exit {
-        match (tool, mode, code) {
-            (Tool::Rustfmt, Mode::Check, 1) | (Tool::Clippy, Mode::Check, 101) => Exit::Findings,
+    fn exit(&self, tool: Tool, code: i32) -> Exit {
+        match (tool, code) {
+            (Tool::Rustfmt, 1) | (Tool::Clippy, 101) => Exit::Findings,
             _ => Exit::Other,
         }
     }
@@ -127,7 +127,6 @@ impl Language for Rust {
     fn report(
         &self,
         tool: Tool,
-        _mode: Mode,
         out: &Output,
         place: Place<'_>,
     ) -> Result<Result<Report, String>, String> {
@@ -250,19 +249,10 @@ mod tests {
 
     #[test]
     fn each_tool_reads_its_own_codes() {
-        assert_eq!(
-            Rust::new().exit(Tool::Rustfmt, Mode::Check, 1),
-            Exit::Findings
-        );
-        assert_eq!(
-            Rust::new().exit(Tool::Clippy, Mode::Check, 101),
-            Exit::Findings
-        );
-        assert_eq!(Rust::new().exit(Tool::Clippy, Mode::Check, 1), Exit::Other);
-        assert_eq!(
-            Rust::new().exit(Tool::Rustfmt, Mode::Check, 101),
-            Exit::Other
-        );
+        assert_eq!(Rust::new().exit(Tool::Rustfmt, 1), Exit::Findings);
+        assert_eq!(Rust::new().exit(Tool::Clippy, 101), Exit::Findings);
+        assert_eq!(Rust::new().exit(Tool::Clippy, 1), Exit::Other);
+        assert_eq!(Rust::new().exit(Tool::Rustfmt, 101), Exit::Other);
     }
 
     #[test]

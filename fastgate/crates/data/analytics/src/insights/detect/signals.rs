@@ -176,7 +176,7 @@ fn memory(target: &Target) -> Option<Insight> {
     Some(insight)
 }
 
-fn tmpfs(memory: &Memory) -> impl Iterator<Item = (String, u64)> {
+fn tmpfs(memory: &MemorySample) -> impl Iterator<Item = (String, u64)> {
     // These describe the same sample. Shmem already contributes to the cgroup peak.
     [
         ("tmpdir_peak_bytes", memory.tmpdir_peak_bytes),

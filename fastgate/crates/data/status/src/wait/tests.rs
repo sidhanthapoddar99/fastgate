@@ -15,8 +15,6 @@ pub(crate) fn view(running: Vec<Running>, waiting: Vec<Waiting>) -> QueueView {
             reserve_threads: 2,
             reserve_memory: 4 << 30,
             floor: 1 << 30,
-            lane_threads: 1,
-            lane_memory: 1 << 30,
         },
         running,
         waiting,

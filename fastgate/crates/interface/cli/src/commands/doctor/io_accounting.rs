@@ -8,30 +8,11 @@ use std::io;
 pub(super) struct Report {
     pub source: &'static str,
     pub reason: Option<String>,
-    pub proposal: Option<Proposal>,
+    pub proposal: Option<DropIn>,
     pub applied: bool,
     /// Why no fix can be asked for here at all.
     #[serde(skip)]
     unfixable: Option<&'static str>,
-}
-
-#[derive(Debug, Serialize)]
-pub(super) struct Proposal {
-    path: String,
-    content: String,
-    reload: &'static str,
-    takes_effect: &'static str,
-}
-
-impl From<DropIn> for Proposal {
-    fn from(fix: DropIn) -> Self {
-        Self {
-            path: fix.path,
-            content: fix.content,
-            reload: fix.reload,
-            takes_effect: fix.takes_effect,
-        }
-    }
 }
 
 impl Report {
@@ -49,9 +30,7 @@ impl Report {
         };
         match accounting {
             Accounting::Exact => report("io.stat", None, None, None),
-            Accounting::Fallback { reason, fix } => {
-                report("getrusage", Some(reason), fix.map(Proposal::from), None)
-            }
+            Accounting::Fallback { reason, fix } => report("getrusage", Some(reason), fix, None),
             Accounting::Unavailable(why) => {
                 report("unavailable", Some(why.into()), None, Some(why))
             }
@@ -61,13 +40,13 @@ impl Report {
     pub(super) fn fix(
         &mut self,
         confirm: impl FnOnce(&str) -> io::Result<bool>,
-        install: impl FnOnce(&Proposal) -> io::Result<()>,
+        install: impl FnOnce(&DropIn) -> io::Result<()>,
     ) -> io::Result<()> {
         if let Some(why) = self.unfixable {
             return Err(io::Error::new(io::ErrorKind::Unsupported, why));
         }
         if let Some(proposal) = &self.proposal
-            && confirm(&proposal.preview())?
+            && confirm(&preview(proposal))?
         {
             install(proposal)?;
             self.applied = true;
@@ -76,22 +55,12 @@ impl Report {
     }
 }
 
-impl Proposal {
-    pub(super) fn preview(&self) -> String {
-        format!(
-            "Create {} with these contents:\n{}\nRun {}. {}",
-            self.path, self.content, self.reload, self.takes_effect
-        )
-    }
-
-    pub(super) fn install(&self) -> io::Result<()> {
-        writes::install(&DropIn {
-            path: self.path.clone(),
-            content: self.content.clone(),
-            reload: self.reload,
-            takes_effect: self.takes_effect,
-        })
-    }
+/// What the fix would do, shown before its question and in the report.
+pub(super) fn preview(fix: &DropIn) -> String {
+    format!(
+        "Create {} with these contents:\n{}\nRun {}. {}",
+        fix.path, fix.content, fix.reload, fix.takes_effect
+    )
 }
 
 #[cfg(test)]
@@ -116,7 +85,7 @@ mod tests {
         });
         assert_eq!(report.source, "getrusage");
         let writes = Cell::new(0);
-        let install = |_: &Proposal| {
+        let install = |_: &DropIn| {
             writes.set(writes.get() + 1);
             Ok(())
         };

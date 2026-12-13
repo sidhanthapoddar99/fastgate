@@ -1,7 +1,7 @@
 //! What each tool's exit codes mean, as its own documentation and source say, in one table. A code
 //! outside the table is a crash, a config error or a usage error: the unit has not run.
 
-use fastgate_workspace::check::{Mode, Tool};
+use fastgate_workspace::check::Tool;
 
 /// What one exit code says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,7 +20,7 @@ pub fn meaning(tool: Tool, code: i32) -> Exit {
     if code != 0
         && let Some(language) = crate::language::of(tool)
     {
-        return language.exit(tool, Mode::Check, code);
+        return language.exit(tool, code);
     }
     if code == 0 {
         return Exit::Clean;

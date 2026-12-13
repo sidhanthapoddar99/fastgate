@@ -1,16 +1,18 @@
 //! Publication and discovery of bounded snapshots alongside each project's run records.
 
-use super::{GateSample, Insight, NativeUnit, Observation, Snapshot, UnitKind, detect, source};
+use super::{
+    GateSample, Insight, MemorySample, NativeUnit, Observation, Snapshot, UnitKind, detect, source,
+};
 use fastgate_base::fs::{atomic, flock::FileLock, regular};
 use fastgate_store::{Area, Home, ProjectId, entry_dir};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, collections::BTreeMap, fs, io, path::Path, time::Instant};
 
 const DIRECTORY: &str = "insights";
-const SNAPSHOT: &str = "v1.json";
+const SNAPSHOT: &str = "v2.json";
 /// The file a Windows publisher locks beside the snapshot; nothing reads its bytes.
 #[cfg(windows)]
-const LOCK: &str = "v1.lock";
+const LOCK: &str = "v2.lock";
 // Snapshots contain suggestions and recent observations, never logs or timing rows.
 const MAX_SNAPSHOT: usize = 256 << 10;
 const MAX_PROJECT_DIRS: usize = 256;
@@ -40,16 +42,8 @@ pub(super) struct NativeHistory {
 
 #[derive(Deserialize, Serialize)]
 pub(super) struct Memory {
-    pub(super) name: String,
-    pub(super) kind: UnitKind,
-    pub(super) at_ms: u64,
-    pub(super) peak_bytes: u64,
-    pub(super) grant_bytes: u64,
-    pub(super) tmpdir_peak_bytes: Option<u64>,
-    pub(super) tmpdir_limit_bytes: Option<u64>,
-    pub(super) scratch_peak_bytes: Option<u64>,
-    pub(super) scratch_limit_bytes: Option<u64>,
-    pub(super) shmem_peak_bytes: Option<u64>,
+    at_ms: u64,
+    pub(super) sample: MemorySample,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -164,7 +158,7 @@ impl Observations {
         &mut self,
         gate: Option<GateSample>,
         native_units: Vec<NativeUnit>,
-        memory: Vec<super::MemorySample>,
+        memory: Vec<MemorySample>,
         now: u64,
     ) {
         if let Some(gate) = gate.filter(|g| g.targets.len() <= MAX_UNITS) {
@@ -175,10 +169,9 @@ impl Observations {
         self.memory
             .retain(|m| now.saturating_sub(m.at_ms) <= MEMORY_KEEP_MS);
         for sample in memory.into_iter().take(MAX_UNITS) {
-            let entry = Memory::new(sample, now);
             self.memory
-                .retain(|m| m.name != entry.name || m.kind != entry.kind);
-            self.memory.insert(0, entry);
+                .retain(|m| m.sample.target != sample.target || m.sample.kind != sample.kind);
+            self.memory.insert(0, Memory { at_ms: now, sample });
         }
         self.memory.truncate(MAX_UNITS);
     }
@@ -206,23 +199,6 @@ fn adopt_units(known: &mut Vec<NativeHistory>, current: Vec<NativeUnit>) {
         known.insert(0, history);
     }
     known.truncate(MAX_UNITS);
-}
-
-impl Memory {
-    fn new(sample: super::MemorySample, at_ms: u64) -> Self {
-        Self {
-            name: sample.target,
-            kind: sample.kind,
-            at_ms,
-            peak_bytes: sample.peak_bytes,
-            grant_bytes: sample.grant_bytes,
-            tmpdir_peak_bytes: sample.tmpdir_peak_bytes,
-            tmpdir_limit_bytes: sample.tmpdir_limit_bytes,
-            scratch_peak_bytes: sample.scratch_peak_bytes,
-            scratch_limit_bytes: sample.scratch_limit_bytes,
-            shmem_peak_bytes: sample.shmem_peak_bytes,
-        }
-    }
 }
 
 fn notices(current: &[Insight], previous: &[Insight]) -> Vec<Insight> {

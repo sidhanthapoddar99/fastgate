@@ -4,5 +4,5 @@ pub mod paths;
 pub mod tool;
 pub mod unit;
 
-pub use tool::{Discovery, Mode, Tool};
+pub use tool::{Discovery, Tool};
 pub use unit::{ClippyOptions, Unit};

@@ -45,8 +45,6 @@ pub(super) fn queue() -> QueueView {
             reserve_threads: 8,
             reserve_memory: 16 * GIB,
             floor: gib(1.5),
-            lane_threads: 0,
-            lane_memory: 0,
         },
         running: vec![
             running(

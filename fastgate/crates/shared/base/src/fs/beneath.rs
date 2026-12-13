@@ -12,14 +12,14 @@ use rustix::io::Errno;
 use std::fs::File;
 use std::io;
 use std::path::Path;
-#[cfg(windows)]
+#[cfg(not(target_os = "linux"))]
 use std::path::PathBuf;
 
 /// A folder held open, so a name inside it is resolved from the folder that was opened.
 #[derive(Debug)]
 pub struct Beneath {
     folder: File,
-    #[cfg(windows)]
+    #[cfg(not(target_os = "linux"))]
     root: PathBuf,
 }
 
@@ -35,6 +35,17 @@ impl Beneath {
     pub fn regular(&self, path: &Path) -> io::Result<Option<bool>> {
         regular(self, path)
     }
+
+    /// Opens the regular file at `path`, relative to the pinned folder, for reading. A link on the
+    /// way or at the last name is refused, and a pipe is refused without waiting for its writer.
+    pub fn open_regular(&self, path: &Path) -> io::Result<File> {
+        open_regular(self, path)
+    }
+
+    /// The pinned folder itself.
+    pub fn folder(&self) -> &File {
+        &self.folder
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -42,7 +53,7 @@ fn open(root: &Path) -> io::Result<Beneath> {
     let folder = fs::openat(
         fs::CWD,
         root,
-        OFlags::PATH | OFlags::DIRECTORY,
+        OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC,
         Mode::empty(),
     )?;
     Ok(Beneath {
@@ -55,21 +66,49 @@ fn open(root: &Path) -> io::Result<Beneath> {
     let folder = super::regular::open_plain_dir(root)?;
     Ok(Beneath {
         folder,
-        #[cfg(windows)]
         root: root.to_owned(),
     })
 }
 
 #[cfg(target_os = "linux")]
-fn regular(beneath: &Beneath, path: &Path) -> io::Result<Option<bool>> {
+fn resolve(beneath: &Beneath, path: &Path, flags: OFlags) -> rustix::io::Result<File> {
     use rustix::fs::ResolveFlags;
-    match fs::openat2(
-        &beneath.folder,
-        path,
-        OFlags::PATH | OFlags::CLOEXEC,
-        Mode::empty(),
-        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS,
-    ) {
+    let resolve = ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS;
+    let flags = flags | OFlags::CLOEXEC;
+    fs::openat2(&beneath.folder, path, flags, Mode::empty(), resolve).map(File::from)
+}
+
+#[cfg(target_os = "linux")]
+fn open_regular(beneath: &Beneath, path: &Path) -> io::Result<File> {
+    let file = resolve(beneath, path, OFlags::RDONLY | OFlags::NONBLOCK)?;
+    if file.metadata()?.is_file() {
+        Ok(file)
+    } else {
+        Err(io::Error::other("not a regular file"))
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+fn open_regular(beneath: &Beneath, path: &Path) -> io::Result<File> {
+    use super::{file, inspect};
+
+    let root = &beneath.root;
+    let full = root.join(path);
+    if inspect::regular(root, path)?
+        && let Ok(Some(opened)) = super::regular::open(&full)
+        && file::id_at(root)? == file::id_from_file(&beneath.folder)?
+        && file::id_at(&full)? == file::id_from_file(&opened)?
+        && inspect::regular(root, path)?
+    {
+        Ok(opened)
+    } else {
+        Err(io::Error::other("not a regular file"))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn regular(beneath: &Beneath, path: &Path) -> io::Result<Option<bool>> {
+    match resolve(beneath, path, OFlags::PATH) {
         Ok(fd) => {
             Ok(Some(fs::fstat(&fd).is_ok_and(|stat| {
                 FileType::from_raw_mode(stat.st_mode).is_file()

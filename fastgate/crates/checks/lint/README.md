@@ -21,7 +21,7 @@ Runs a project's own lint, format and typecheck tools at their pinned versions o
 
 - `fastgate-diag`, for `Finding`, `UnitResult`, `Evidence` and the `lint` codes: every verdict and fault is in its shapes.
 - `fastgate-base`, for the safe file open, file identity, path inspection and the credential-name rule, so no input is read through a link or from a credential file, and the path glob dialect for TypeScript project patterns.
-- `fastgate-workspace`, for the `check` config: `Unit`, `Tool`, `Mode`, `Discovery` and the unit's paths.
+- `fastgate-workspace`, for the `check` config: `Unit`, `Tool`, `Discovery` and the unit's paths.
 - `fastgate-store`, for the project ID and the home's lint cache, where a tool that writes artifacts gets a build folder outside the source tree.
 - `fastgate-exec`, for bounded output capture, owned child processes, CPU lanes and the I/O pool. Its tests take the `test-scratch` feature, so a test build uses the fixture runtime.
 

@@ -82,13 +82,6 @@ pub struct Place {
     pub came_back: u32,
 }
 
-impl Place {
-    /// Whether nothing has passed here since the failure.
-    pub fn still_fails(&self) -> bool {
-        self.passed.as_ref().is_none_or(|p| p.at_ms <= self.last_ms)
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Passed {
     pub at_ms: i64,

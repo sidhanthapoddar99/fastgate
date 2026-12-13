@@ -20,6 +20,14 @@ fn one<T: rusqlite::types::FromSql>(dir: &Path, sql: &str) -> T {
         .expect(sql)
 }
 
+/// Whether nothing has passed in this worktree since the failure.
+fn still_fails(place: &Place) -> bool {
+    place
+        .passed
+        .as_ref()
+        .is_none_or(|p| p.at_ms <= place.last_ms)
+}
+
 fn cost(target: &str, writes: Measured<u64>) -> TargetCost {
     TargetCost {
         kind: "test".into(),
@@ -666,7 +674,7 @@ fn what_was_written_reads_back_whole() {
         (1, 2, "a")
     );
     assert_eq!(seen.cases, ["x", "y"]);
-    assert!(seen.places.iter().all(Place::still_fails));
+    assert!(seen.places.iter().all(still_fails));
     assert_eq!(read.days.len(), 2);
     assert_eq!(read.days[0].age, read.wholes[0].age);
     assert_eq!(read.days[0].first_commit.as_deref(), Some("abc"));
@@ -774,21 +782,21 @@ fn a_cause_stands_until_the_same_work_passes_and_counts_each_time_it_comes_back(
     let dir = tempfile::tempdir().expect("temp");
     let one = after(dir.path(), ("a", 0), None, true);
     assert_eq!(
-        (one.places[0].still_fails(), one.places[0].came_back),
+        (still_fails(&one.places[0]), one.places[0].came_back),
         (true, 0)
     );
     let part = after(dir.path(), ("b", 1), Some("--case y"), false);
     assert!(
-        part.places[0].still_fails(),
+        still_fails(&part.places[0]),
         "another filter proves nothing"
     );
     let passed = after(dir.path(), ("c", 2), None, false);
-    assert!(!passed.places[0].still_fails());
+    assert!(!still_fails(&passed.places[0]));
     let passed = passed.places[0].passed.as_ref().expect("a pass");
     assert_eq!(passed.commit.as_deref(), Some("c"));
     let back = after(dir.path(), ("d", 3), None, true);
     assert_eq!(
-        (back.places[0].still_fails(), back.places[0].came_back),
+        (still_fails(&back.places[0]), back.places[0].came_back),
         (true, 1)
     );
     assert_eq!(

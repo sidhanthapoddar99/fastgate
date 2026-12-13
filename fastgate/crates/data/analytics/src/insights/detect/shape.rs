@@ -226,9 +226,6 @@ fn concentration_insight(target: &Target, name: &str, group: Group, total: u64) 
 }
 
 fn module(case: &Case) -> Option<String> {
-    if let Some(group) = &case.group {
-        return Some(group.clone());
-    }
     let name = case
         .program
         .as_deref()

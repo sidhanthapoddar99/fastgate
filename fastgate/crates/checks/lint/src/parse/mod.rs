@@ -8,7 +8,7 @@
 use crate::tool::{Exit, meaning};
 use fastgate_diag::findings::finding::{Finding, Level, Place};
 use fastgate_exec::process::capture::Output;
-use fastgate_workspace::check::{Mode, Tool};
+use fastgate_workspace::check::Tool;
 
 /// A report read whole.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -101,7 +101,7 @@ pub(crate) fn read_native(
     let report = match crate::tools::report(tool, exit, code, out, place) {
         Some(read) => read?,
         None => match crate::language::of(tool) {
-            Some(language) => language.report(tool, Mode::Check, out, place)?,
+            Some(language) => language.report(tool, out, place)?,
             None => Err(format!("{} is a tool this build cannot run", tool.name())),
         },
     }
