@@ -2,7 +2,8 @@
 //! order, here over a target's slice: the slice it measures, the words a start composes, and a
 //! retirement split around the run's own charges. Every platform offers the same calls.
 
-use super::super::super::{Cpu, Exited, Gate, Producer, Sharing, Spec};
+use super::super::super::texts::BAD_ISOLATED_NAME;
+use super::super::super::{Cpu, Exited, Gate, Producer, Retired, Sharing, Spec};
 use super::super::{ComposeFault, Composed, Home, HomeOs, Settled};
 use super::LinuxHome;
 use crate::capabilities::Kind;
@@ -10,6 +11,7 @@ use crate::isolation::HoldEvidence;
 use crate::isolation::systemd::scope::{self, Slice};
 use crate::process::owned;
 use crate::process::{Retire, writes::Window};
+use fastgate_diag::{Diagnostic, codes::run as code};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -79,6 +81,23 @@ impl Home {
         }
     }
 
+    /// Starts one producer, placed in this home before its workload runs.
+    pub fn start(&self, spec: &Spec<'_>, gate: &mut Gate<'_>) -> fastgate_diag::Result<Producer> {
+        fastgate_base::trace::observe_words(spec.argv);
+        let composed = self.compose(spec).map_err(|fault| {
+            let why = match fault {
+                ComposeFault::InvalidIsolatedName => BAD_ISOLATED_NAME.to_owned(),
+                ComposeFault::Prefix(why) => why,
+            };
+            if self.scoped() {
+                crate::process::guard::unavailable(&why)
+            } else {
+                Diagnostic::error(&code::CANNOT_START, why).boxed()
+            }
+        })?;
+        self.start_composed(&composed, spec.cwd, gate, None)
+    }
+
     /// Starts a producer from words already composed for it, its units holding their evidence
     /// through `hold` when given.
     pub fn start_composed(
@@ -92,6 +111,20 @@ impl Home {
             HomeOs::Linux(home) => home.start_composed(composed, cwd, gate, hold),
             #[cfg(any(test, feature = "test-isolation"))]
             HomeOs::Fake(fake) => fake.start_composed(composed, cwd, gate),
+        }
+    }
+
+    /// Reaps `exited`, then proves the home empty to its backend's bar. The waited-tree window
+    /// closes before the units' evidence is read and a later launch is blocked.
+    pub fn retire(&self, exited: Vec<Exited>, sharing: Sharing) -> Retired {
+        let window = Window::open();
+        let settled = self.settle(exited, sharing, &window);
+        drop(window);
+        let mut faults = settled.faults;
+        faults.extend(self.conclude(settled.retire));
+        Retired {
+            retire: settled.retire,
+            fault: (!faults.is_empty()).then(|| faults.join("; ")),
         }
     }
 

@@ -17,9 +17,6 @@ pub use crate::isolation::types::{EDIT_WEIGHT, SUITE_WEIGHT, weight};
 
 /// The prefix used by leases from earlier fastgate versions.
 const PREFIX: &str = "fastgate_";
-/// Start monitoring a test's own descendants before the default global 60% threshold.
-#[cfg(test)]
-const OOMD_PRESSURE: &str = "40%";
 mod client;
 mod memory_high;
 mod oom;
@@ -162,46 +159,6 @@ impl Slice {
         self
     }
 
-    /// Gives the slice a CPU weight before the run starts in it, for this boot only. The kernel
-    /// shares a busy CPU between sibling cgroups by weight, so a lighter suite yields to an edit run
-    /// beside it. Returns whether systemd took it.
-    #[cfg(test)]
-    fn weigh(&self, weight: u32) -> bool {
-        quiet(
-            user_command("systemctl")
-                .args(["--user", "set-property", "--runtime", &self.name])
-                .arg(format!("CPUWeight={weight}")),
-        )
-    }
-
-    /// Enforce the hard cap and subscribe oomd as an independent pressure backstop.
-    #[cfg(test)]
-    fn cap(&self, bytes: u64) -> Result<(), String> {
-        let dir = self.dir();
-        let property = format!("MemoryMax={bytes}");
-        let pressure = format!("ManagedOOMMemoryPressureLimit={OOMD_PRESSURE}");
-        if !quiet(user_command("systemctl").args([
-            "--user",
-            "set-property",
-            "--runtime",
-            &self.name,
-            &property,
-            "MemoryHigh=infinity",
-            "MemorySwapMax=0",
-            "MemoryAccounting=yes",
-            "TasksAccounting=yes",
-            "ManagedOOMMemoryPressure=kill",
-            &pressure,
-        ])) {
-            return Err(format!(
-                "systemd did not configure the memory and oomd policy for {} at {bytes} bytes",
-                self.name
-            ));
-        }
-        verify_memory_cap(&dir, bytes)?;
-        MemoryHigh::Unlimited.verify(&dir)
-    }
-
     /// Verify the manager's policy once, with the launcher in the direct child scope.
     pub fn hold_launcher_units(
         &self,
@@ -224,23 +181,6 @@ impl Slice {
         let slice = HeldUnit::from_slice(&self.dir, monitor);
         Ok(HeldUnit::hold_while(&scope, Some(deadline), cancelled)?
             .map(|scope| (owner, [slice, scope])))
-    }
-
-    /// Stops the slice, waiting for it, removes its cgroup, and drops the weight given to it. Read
-    /// its usage first.
-    #[cfg(test)]
-    fn stop(&self) {
-        quiet(user_command("systemctl").args(["--user", "stop", &self.name]));
-        self.revert();
-        // systemd can leave the cgroup of a slice that went inactive before the stop. The kernel
-        // removes only an empty cgroup with no children, so this takes nothing that still runs.
-        let _ = std::fs::remove_dir(&self.dir);
-    }
-
-    #[cfg(test)]
-    fn revert(&self) {
-        // Slice names are unique. Removing one unit's overrides needs no manager reload.
-        quiet(user_command("systemctl").args(["--user", "--no-reload", "revert", &self.name]));
     }
 }
 
@@ -320,47 +260,11 @@ fn scope_unit(slice: &str) -> String {
     }
 }
 
-/// Whether this user has a systemd user manager that can make scopes.
-#[cfg(test)]
-fn available() -> bool {
-    manager::available()
-}
-
-#[cfg(test)]
-fn quiet(cmd: &mut Command) -> bool {
-    quiet_until(cmd, client::deadline())
-}
-
-#[cfg(test)]
-fn quiet_until(cmd: &mut Command, deadline: Instant) -> bool {
-    use super::client::{Capture, run_until};
-
-    run_until(cmd, Capture::None, deadline).is_ok_and(|(status, _)| status.success())
-}
-
-/// The usage of the cgroup at `dir` now.
-#[cfg(test)]
-fn usage(dir: &Path) -> Option<cgroup::usage::Usage> {
-    cgroup::usage::read(dir)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
     use std::time::Instant;
-
-    #[test]
-    fn an_unresponsive_systemd_client_has_a_deadline() {
-        let start = Instant::now();
-        let mut client = Command::new("sleep");
-        client.arg("3");
-        assert!(!quiet_until(
-            &mut client,
-            std::time::Instant::now() + Duration::from_millis(15)
-        ));
-        assert!(start.elapsed() < Duration::from_secs(2));
-    }
 
     #[test]
     fn a_slice_name_never_nests() {
@@ -417,142 +321,52 @@ mod tests {
         assert!(Slice::from_dir(nested).is_some());
     }
 
-    fn occupied_slice() -> (Slice, std::process::Child) {
-        let slice = Slice::for_run(&RunId::generate());
-        let mut child = slice
-            .command(&["sleep".into(), "15".into()], None)
-            .spawn()
-            .expect("start an owned fixture scope");
-        let dir = slice.dir();
-        let start = Instant::now();
-        while testing::populated(&dir) != Some(true) {
-            if child.try_wait().expect("fixture status").is_some()
-                || start.elapsed() >= Duration::from_secs(5)
-            {
-                slice.stop();
-                let _ = child.kill();
-                let _ = child.wait();
-                panic!("fixture never populated {}", dir.display());
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        (slice, child)
-    }
-
+    /// A gate's slice as its launcher makes it, with a command that waits for the test in its scope.
     #[test]
-    fn the_slice_enforces_the_hard_cap_without_a_soft_throttle() {
-        assert!(available(), "the test needs the user manager");
-        let (slice, mut child) = occupied_slice();
-        let cap = 64 << 20;
-        let configured = slice.cap(cap);
-        let dir = slice.dir();
-        let max = read_memory_limit(&dir, "memory.max");
-        let high = read_memory_field(&dir, "memory.high");
-        let swap = read_memory_limit(&dir, "memory.swap.max");
-        slice.stop();
-        child.wait().expect("reap the fixture");
-
-        configured.expect("systemd takes the memory limits");
-        assert_eq!(max.expect("kernel hard cap"), cap);
-        assert_eq!(high.expect("memory.high").trim(), "max");
-        assert_eq!(swap.expect("kernel swap cap"), 0);
-    }
-
-    #[test]
-    fn oomd_monitors_the_owned_slice_at_the_configured_threshold() {
-        assert!(available(), "the test needs the user manager");
-        let (slice, mut child) = occupied_slice();
-        let configured = slice.cap(64 << 20);
-        // systemd leaves the group kill to fastgate, which asks for it before the payload starts.
-        let scope = slice.dir().join(&slice.scope);
-        let left = read_memory_limit(&scope, "memory.oom.group");
-        let set = cgroup::kill_as_group(&scope, Instant::now() + Duration::from_secs(5));
-        let group = read_memory_limit(&scope, "memory.oom.group");
-        let output = user_command("systemctl")
-            .args([
-                "--user",
-                "show",
-                "-p",
-                "ManagedOOMMemoryPressure",
-                "-p",
-                "ManagedOOMMemoryPressureLimit",
-                &slice.name,
-            ])
-            .output();
-        slice.stop();
-        child.wait().expect("reap the fixture");
-        configured.expect("the pressure policy was installed");
-        assert_eq!(left.expect("systemd's launcher group"), 0);
-        set.expect("fastgate sets the launcher group");
-        assert_eq!(group.expect("kernel's launcher group"), 1);
-        let output = output.expect("query the unit");
-        assert!(output.status.success(), "{output:?}");
-        let output = String::from_utf8(output.stdout).expect("properties");
-        assert!(
-            output
-                .lines()
-                .any(|line| line == "ManagedOOMMemoryPressure=kill"),
-            "{output}"
-        );
-        let limit: u32 = output
-            .lines()
-            .find_map(|line| line.strip_prefix("ManagedOOMMemoryPressureLimit="))
-            .expect("pressure limit")
-            .parse()
-            .expect("scaled limit");
-        let scale = u64::from(u32::MAX);
-        assert_eq!((u64::from(limit) * 10_000 + scale / 2) / scale, 4_000);
-    }
-
-    #[test]
-    fn a_scoped_command_is_measured_in_its_slice() {
+    fn a_live_slice_keeps_its_policy_its_scopes_limits_and_its_usage() {
         // Every machine fastgate is built on has a user systemd; a test that could not run here
         // must not pass.
-        assert!(available(), "no user systemd: the scope cannot be tested");
+        assert!(manager::available(), "the test needs the user manager");
         let slice = Slice::for_run(&RunId::generate());
-        let argv: Vec<OsString> = [
-            "sh",
-            "-c",
-            "head -c 50000000 /dev/zero | tail -c 1 >/dev/null; sleep 0.3",
-        ]
-        .iter()
-        .map(OsString::from)
-        .collect();
-        assert!(slice.weigh(SUITE_WEIGHT), "systemd takes the weight");
-        let limits = "d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); \
-                      cat $d/memory.swap.max $d/memory.max > \"$0\"";
+        let created = slice
+            .create_held(None, "live", 256 << 20, SUITE_WEIGHT, MemoryHigh::Gate)
+            .expect("the lease's slice");
         let temp = tempfile::tempdir().expect("temp");
         let file = temp.path().join("limits");
-        let mut cmd = slice.command(
-            &[
-                OsString::from("sh"),
-                "-c".into(),
-                limits.into(),
-                file.clone().into(),
-            ],
-            Some(64 << 20),
-        );
-        assert!(cmd.status().expect("systemd-run starts").success());
-        // A run starts one scope; this second one in the same slice takes a name of its own.
-        let mut second = slice.clone();
-        second.scope = second.scope.replace(".scope", "_2.scope");
-        let mut cmd = second.command(&argv, None);
-        assert!(cmd.status().expect("systemd-run starts").success());
-        let read = std::fs::read_to_string(&file).expect("the scope ran");
-        let lines: Vec<&str> = read.lines().collect();
-        assert_eq!(lines[0], "0", "swap is off in the run's scope");
-        assert_eq!(
-            lines[1],
-            (64u64 << 20).to_string(),
-            "the scope carries its limit"
-        );
-        let dir = slice.dir();
-        let used = usage(&dir).expect("the slice outlives the command");
-        let weight = std::fs::read_to_string(dir.join("cpu.weight")).expect("cpu.weight");
-        assert_eq!(weight.trim(), SUITE_WEIGHT.to_string());
+        let script = "d=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); \
+                      cat $d/memory.swap.max $d/memory.max > \"$0\"; \
+                      head -c 50000000 /dev/zero | tail -c 1 >/dev/null; read -r _";
+        let argv = ["sh".into(), "-c".into(), script.into(), file.clone().into()];
+        let mut child = slice
+            .command(&argv, Some(64 << 20))
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .expect("systemd-run starts");
+        let bound = testing::bind_live(&slice, &created);
+        let policy = slice.bind_launcher_monitor(&created);
+        let scope = slice.dir().join(&slice.scope);
+        let end = Instant::now() + Duration::from_secs(5);
+        while testing::populated(&scope) != Some(true) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // systemd leaves the group kill to fastgate, which asks for it before the payload starts.
+        let left = read_memory_limit(&scope, "memory.oom.group");
+        let set = cgroup::kill_as_group(&scope, end);
+        let group = read_memory_limit(&scope, "memory.oom.group");
+        drop(child.stdin.take());
+        let _ = child.wait().expect("reap the command");
+        let used = cgroup::usage::read(&slice.dir());
+        slice.stop_owned(&bound, false).expect("retire the slice");
+
+        policy.expect("the manager holds the pressure policy");
+        assert_eq!(left, Ok(0), "systemd's launcher group");
+        set.expect("fastgate sets the launcher group");
+        assert_eq!(group, Ok(1), "the kernel's launcher group");
+        let limits = std::fs::read_to_string(&file).expect("the scope ran");
+        assert_eq!(limits, format!("0\n{}\n", 64 << 20), "the scope's limits");
+        let used = used.expect("the slice outlives the command");
         assert!(used.peak.expect("memory.peak") > 1 << 20, "{used:?}");
-        slice.stop();
-        assert!(usage(&dir).is_none(), "stopping removes the slice");
+        assert!(cgroup::usage::read(&slice.dir()).is_none());
     }
 }
 

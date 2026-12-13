@@ -88,6 +88,12 @@ pub fn verify_id(group: &OwnedFd, manager_id: Option<&str>) -> Result<rustix::fs
     Ok(stat)
 }
 
+/// Opens the cgroup folder named `dir` to hold it and read its files, and follows no link there.
+/// Call from a bounded filesystem worker.
+pub(crate) fn open_dir(dir: &Path) -> rustix::io::Result<OwnedFd> {
+    rustix::fs::open(dir, unlink::DIRECTORY, Mode::empty())
+}
+
 /// Open a direct cgroup child without resolving a replacement parent or following a link.
 pub(crate) fn child(parent: &OwnedFd, name: &str) -> rustix::io::Result<OwnedFd> {
     openat(
@@ -111,19 +117,34 @@ pub fn retirement_file(
     name: &str,
     cutoff: MonotonicDeadline,
 ) -> io::Result<Option<String>> {
-    retirement_read(group, cutoff, || {
-        let fd = openat(
-            group,
-            name,
-            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
-        let mut text = String::new();
-        std::fs::File::from(fd)
-            .take(4096)
-            .read_to_string(&mut text)?;
-        Ok(text)
-    })
+    retirement_read(group, cutoff, || control_file(group, name))
+}
+
+/// One read of a pinned cgroup's control file, which does not wait. What an error says of the
+/// cgroup is the caller's to prove.
+pub(crate) fn control_file(group: &OwnedFd, name: &str) -> io::Result<String> {
+    let fd = openat(
+        group,
+        name,
+        OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    let mut text = String::new();
+    std::fs::File::from(fd)
+        .take(4096)
+        .read_to_string(&mut text)?;
+    Ok(text)
+}
+
+/// Whether a `cgroup.events` text says its cgroup or one below it holds a process. `None` when it
+/// does not say, which is never empty.
+pub(crate) fn populated(events: &str) -> Option<bool> {
+    let mut lines = events.lines().map(str::trim);
+    match lines.find_map(|line| line.strip_prefix("populated "))? {
+        "0" => Some(false),
+        "1" => Some(true),
+        _ => None,
+    }
 }
 
 /// As [`retirement_file`], inside the cutoff of the bounded read the caller already runs in.
@@ -160,6 +181,15 @@ mod tests {
     use super::*;
     use std::fs;
     use std::time::Duration;
+
+    #[test]
+    fn only_a_plain_zero_reads_as_empty() {
+        assert_eq!(populated("populated 0\nfrozen 0\n"), Some(false));
+        assert_eq!(populated("frozen 0\npopulated 1\n"), Some(true));
+        for unsaid in ["", "frozen 0\n", "populated \n", "populated 2\n"] {
+            assert_eq!(populated(unsaid), None, "{unsaid:?}");
+        }
+    }
 
     #[test]
     fn an_expired_or_unrelated_counter_error_cannot_prove_removal() {

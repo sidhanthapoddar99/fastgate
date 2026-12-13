@@ -252,7 +252,7 @@ pub(crate) fn startup_prefix(
     environment: Environment<'_>,
 ) -> Result<Vec<String>, String> {
     match slice {
-        Some(slice) => slice.prefix_with(marker, names, environment, true),
+        Some(slice) => slice.prefix(marker, names, environment),
         None => Ok(vec![
             "/bin/bash".into(),
             "-p".into(),
@@ -289,16 +289,11 @@ impl Slice {
     /// runs with fastgate's own environment, so no setting of the target's can change what the
     /// check runs or reads; the check then sets each of `names` to the value [`guard_env`] gave
     /// it, last, just before the command.
-    pub fn prefix(&self, marker: &Path, names: &[&str]) -> Result<Vec<String>, String> {
-        self.prefix_with(marker, names, Environment::default(), false)
-    }
-
-    fn prefix_with(
+    fn prefix(
         &self,
         marker: &Path,
         names: &[&str],
         environment: Environment<'_>,
-        collect: bool,
     ) -> Result<Vec<String>, String> {
         name::check(&self.name, &self.logical)?;
         let n = self.scopes.fetch_add(1, Ordering::Relaxed);
@@ -312,6 +307,7 @@ impl Slice {
             "--user".into(),
             "--scope".into(),
             "--quiet".into(),
+            "--collect".into(),
             "-p".into(),
             "OOMPolicy=continue".into(),
             "--expand-environment=no".into(),
@@ -328,9 +324,6 @@ impl Slice {
             CGROUP_ROOT.into(),
             want,
         ];
-        if collect {
-            args.insert(4, "--collect".into());
-        }
         if io_available() {
             args.insert(4, "--property=IOAccounting=yes".into());
         }
@@ -342,11 +335,9 @@ impl Slice {
     /// the gate opens, because it starts with `OOMPolicy=continue`, and this process watches it.
     /// A start that systemd refused has ended by then, so it is an error at once.
     pub fn producer_scope(&self, pid: u32, deadline: Option<Instant>) -> Result<PathBuf, String> {
-        let proc = format!("/proc/{pid}/cgroup");
+        // A cgroup that cannot be read is only not placed yet, until the deadline.
         let read = || {
-            let text = std::fs::read_to_string(&proc).ok()?;
-            let rel = text.lines().find_map(|line| line.strip_prefix("0::"))?;
-            let dir = Path::new(CGROUP_ROOT).join(rel.trim_start_matches('/'));
+            let dir = cgroup::of_process(pid).ok()?;
             (dir.parent() == Some(&self.dir) && dir.extension().is_some_and(|ext| ext == "scope"))
                 .then_some(dir)
         };

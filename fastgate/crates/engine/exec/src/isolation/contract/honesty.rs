@@ -2,8 +2,8 @@
 
 use super::harness::{self, SUBJECTS, Subject};
 use crate::capabilities::{
-    Applied, Asked, CapEvent, Declared, Enforcement, Evidence, Limit, Planned, Probed, Refusal,
-    describe, memory_note, plan,
+    Applied, Asked, CapEvent, Declared, Enforcement, Evidence, Limit, Probed, Refusal, describe,
+    memory_note, plan,
 };
 use crate::isolation::fake::profile::ReportedLimit;
 use crate::isolation::fake::{Driver, Fault, Profile, reported, state};
@@ -191,14 +191,10 @@ fn the_honesty_matrix_plans_and_reports_only_what_each_profile_holds() {
                 panic!("the matrix runs only on fakes");
             };
             for ask in Ask::ALL {
-                for guard in [Guard::Required, Guard::Off] {
-                    let expected = MATRIX
-                        .iter()
-                        .find(|(p, a, g, _)| *p == profile && *a == ask && *g == guard)
-                        .map(|row| row.3)
-                        .unwrap_or_else(|| panic!("no row for {profile:?} {ask:?} {guard:?}"));
-                    one_cell(profile, ask, guard, expected);
-                }
+                let row = MATRIX.iter().find(|row| row.0 == profile && row.1 == ask);
+                let (_, _, level, refused) =
+                    row.unwrap_or_else(|| panic!("no row for {profile:?} {ask:?}"));
+                one_cell(profile, ask, level, *refused);
             }
         },
     );
@@ -242,27 +238,30 @@ impl Ask {
         }
     }
 
-    /// A request that asks only this limit.
-    fn asked(self) -> Asked {
-        let mut asked = Asked::default();
+    /// What a command asks `plan` about this limit, where one asks.
+    fn asked(self) -> Option<Asked> {
         match self {
-            Self::Memory => asked.memory = true,
-            Self::SoftLine => asked.memory_soft = true,
-            Self::Swap => asked.swap_off = true,
-            Self::Cpu => asked.cpu_weight = true,
-            Self::WriteCap => asked.write_cap = true,
+            Self::Memory => Some(Asked::Memory),
+            Self::SoftLine => Some(Asked::MemorySoft),
+            Self::WriteCap => Some(Asked::WriteCap),
+            Self::Swap | Self::Cpu => None,
         }
-        asked
     }
 
-    /// How `planned` holds this limit.
-    fn planned(self, planned: &Planned) -> &Limit<()> {
-        match self {
-            Self::Memory => &planned.memory,
-            Self::SoftLine => &planned.memory_soft,
-            Self::Swap => &planned.swap_off,
-            Self::Cpu => &planned.cpu_weight,
-            Self::WriteCap => &planned.write_cap,
+    /// The level `declared` says this limit can hold at.
+    fn declared(self, declared: &Declared) -> &'static str {
+        let probed = match self {
+            Self::Memory => &declared.memory_cap,
+            Self::SoftLine => &declared.memory_soft,
+            Self::Swap => &declared.swap_off,
+            Self::Cpu => &declared.cpu_weight,
+            Self::WriteCap => &declared.write_cap,
+        };
+        match probed {
+            Probed::Known(Enforcement::Kernel) => "kernel",
+            Probed::Known(Enforcement::Policed { .. }) => "policed",
+            Probed::Known(Enforcement::Absent) => "absent",
+            Probed::Unread(_) => "unread",
         }
     }
 
@@ -300,24 +299,20 @@ impl Ask {
     }
 }
 
-/// One cell: `plan` decides as the row says; a planned limit is asked of a unit the fake backend
-/// makes, which reads it back from what its imitated OS reports and never from the ask; and the
-/// words a report gives say that level and nothing stronger. A unit the backend refuses holds
-/// nothing, which only a limit planned absent allows.
-fn one_cell(profile: Profile, ask: Ask, guard: Guard, expected: Result<&str, Refusal>) {
+/// One cell: the profile declares the row's level and `plan` refuses as the row says under each
+/// guard; the limit is asked of a unit the fake backend makes, which reads it back from what its
+/// imitated OS reports and never from the ask; and the words a report gives say that level and
+/// nothing stronger. A unit the backend refuses holds nothing, which only an absent limit allows.
+fn one_cell(profile: Profile, ask: Ask, want: &str, refused: [Option<Refusal>; 2]) {
     let driver = Driver::new(profile, &[]).expect("driver");
     let declared = driver.declared();
-    let cell = format!("{profile:?} {ask:?} {guard:?}");
-    let (planned, want) = match (plan(&declared, &ask.asked(), guard), expected) {
-        (Err(refusal), Err(want)) => return assert_eq!(refusal, want, "{cell}"),
-        (Ok(planned), Ok(want)) => (planned, want),
-        (got, want) => panic!("{cell}: planned {got:?}, the matrix says {want:?}"),
-    };
-    let level = ask.planned(&planned);
-    assert_eq!(name(level), want, "{cell}");
-    if matches!(level, Limit::NotAsked) {
-        return;
-    }
+    let cell = format!("{profile:?} {ask:?}");
+    assert_eq!(ask.declared(&declared), want, "{cell}");
+    let got = [Guard::Required, Guard::Off].map(|guard| {
+        let asked = ask.asked()?;
+        plan(&declared, &asked, guard).err()
+    });
+    assert_eq!(got, refused, "{cell}");
     let mut spec = UnitSpec::run("matrix", std::time::Instant::now());
     // A systemd lease always turns swap off; every other run's unit leaves it as it is.
     spec.swap_off = profile == Profile::LinuxSystemd;
@@ -341,7 +336,10 @@ fn one_cell(profile: Profile, ask: Ask, guard: Guard, expected: Result<&str, Ref
         Err(other) => panic!("{cell}: {other:?}"),
     };
     if let Some(read) = ask.applied(&applied) {
-        assert_eq!(read, want, "{cell}: the unit read back what the plan said");
+        assert_eq!(
+            read, want,
+            "{cell}: the unit read back what its host declares"
+        );
         host_agrees(&driver, ask, &spec, &applied, id, &cell);
         held_as_declared(&declared, &applied);
         words_say(profile, ask, &applied, &declared, &cell, want);
@@ -456,7 +454,7 @@ fn an_unread_probe_plans_nothing_stronger_than_absent() {
             );
         }
         assert_eq!(
-            plan(&declared, &Asked::memory(), Guard::Required),
+            plan(&declared, &Asked::Memory, Guard::Required),
             Err(Refusal::MemoryGuard),
             "{profile:?}"
         );

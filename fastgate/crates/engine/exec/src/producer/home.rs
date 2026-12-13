@@ -3,7 +3,9 @@
 //! the unit empty to its backend's bar, and reads what the unit measured. One arm per backend;
 //! each arm lives in its own file and offers the same calls.
 
-use super::{Exited, Gate, Placement, Producer, Retired, Sample, Sharing, Spec};
+#[cfg(not(target_os = "linux"))]
+use super::{Exited, Gate, Producer, Retired, Sharing, Spec};
+use super::{Placement, Sample};
 use crate::isolation::Unit;
 use crate::process::Retire;
 use std::time::{Duration, Instant};
@@ -153,6 +155,7 @@ impl Home {
     }
 
     /// Starts one producer, placed in this home before its workload runs.
+    #[cfg(not(target_os = "linux"))]
     pub fn start(&self, spec: &Spec<'_>, gate: &mut Gate<'_>) -> fastgate_diag::Result<Producer> {
         fastgate_base::trace::observe_words(spec.argv);
         each_arm!(&self.os, arm => arm.start(spec, gate))
@@ -179,6 +182,7 @@ impl Home {
     }
 
     /// Reaps `exited`, then proves the home empty to its backend's bar.
+    #[cfg(not(target_os = "linux"))]
     pub fn retire(&self, exited: Vec<Exited>, sharing: Sharing) -> Retired {
         each_arm!(&self.os, arm => arm.retire(exited, sharing))
     }

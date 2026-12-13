@@ -3,8 +3,8 @@
 //! which reaps their trees as their subreaper. Both place a producer with the startup shell: it
 //! blocks on its gate, and leaves a marker just before the workload's exec.
 
-use super::super::texts::{BAD_ISOLATED_NAME, SLICE_NOT_RETIRED, TREE_OUTLIVED_KILL, not_started};
-use super::super::{Cpu, Exited, Gate, Placement, Producer, Retired, Sample, Sharing, Spec};
+use super::super::texts::{SLICE_NOT_RETIRED, TREE_OUTLIVED_KILL, not_started};
+use super::super::{Cpu, Exited, Gate, Placement, Producer, Sample, Sharing, Spec};
 use super::{ComposeFault, Composed, HomeOs, Settled};
 use crate::isolation::group::{retire, tree};
 use crate::isolation::systemd::retire as slice_retire;
@@ -131,25 +131,6 @@ impl LinuxHome {
         })
     }
 
-    pub(super) fn start(
-        &self,
-        spec: &Spec<'_>,
-        gate: &mut Gate<'_>,
-    ) -> fastgate_diag::Result<Producer> {
-        let composed = self.compose(spec).map_err(|fault| {
-            let why = match fault {
-                ComposeFault::InvalidIsolatedName => BAD_ISOLATED_NAME.to_owned(),
-                ComposeFault::Prefix(why) => why,
-            };
-            if self.slice.is_some() {
-                crate::process::guard::unavailable(&why)
-            } else {
-                Diagnostic::error(&code::CANNOT_START, why).boxed()
-            }
-        })?;
-        self.start_composed(&composed, spec.cwd, gate, None)
-    }
-
     /// The order of a start: the queue's preflight, the slice made ready, the spawn behind the
     /// gate, the scope pinned and its evidence held, the caller's charges, then under the launch
     /// lock the final handoff, which opens the gate.
@@ -243,21 +224,6 @@ impl LinuxHome {
             Ok(true) => Ok(()),
             Ok(false) => Err(TREE_OUTLIVED_KILL.to_owned()),
             Err(why) => Err(why),
-        }
-    }
-
-    pub(super) fn retire(&self, exited: Vec<Exited>, sharing: Sharing) -> Retired {
-        let window = Window::open();
-        let settled = self.settle(exited, sharing, &window);
-        drop(window);
-        let mut faults = settled.faults;
-        faults.extend(self.read_checks());
-        if settled.retire == Retire::Unknown {
-            owned::block_launches();
-        }
-        Retired {
-            retire: settled.retire,
-            fault: (!faults.is_empty()).then(|| faults.join("; ")),
         }
     }
 

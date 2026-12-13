@@ -4,7 +4,7 @@
 
 use super::SliceOwnership;
 use crate::isolation::handle::Presence;
-use crate::isolation::systemd::cgroup::retirement_file_now;
+use crate::isolation::systemd::cgroup::{self, retirement_file_now};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, AtFlags, CWD, Mode, OFlags};
 use rustix::io::Errno;
@@ -91,12 +91,5 @@ fn owned_population(dir: &Path, pin: &OwnedFd) -> Result<Option<bool>, String> {
 }
 
 fn parse_population(file: &Path, text: &str) -> Result<bool, String> {
-    match text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("populated "))
-    {
-        Some("1") => Ok(true),
-        Some("0") => Ok(false),
-        _ => Err(format!("{} says nothing of `populated`", file.display())),
-    }
+    cgroup::populated(text).ok_or_else(|| format!("{} says nothing of `populated`", file.display()))
 }

@@ -77,7 +77,7 @@ impl Machine {
         // The gate's memory high line needs a memory cap whatever the guard says, so the guard
         // is not read here.
         let declared = fastgate_exec::isolation::host::declared(queue.scopes);
-        let asked = fastgate_exec::capabilities::Asked::memory_soft();
+        let asked = fastgate_exec::capabilities::Asked::MemorySoft;
         if fastgate_exec::capabilities::plan(&declared, &asked, Guard::Required).is_err() {
             return Err(fault("the ladder needs a user systemd scope"));
         }

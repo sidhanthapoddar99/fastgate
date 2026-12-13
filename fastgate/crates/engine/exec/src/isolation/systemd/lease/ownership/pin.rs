@@ -1,7 +1,7 @@
 //! Keep a lease slice's cgroup lookup and stat inside the caller's filesystem budget.
 
+use crate::isolation::systemd::cgroup;
 use rustix::fd::OwnedFd;
-use rustix::fs::{Mode, OFlags};
 use std::io;
 use std::path::Path;
 
@@ -15,11 +15,7 @@ pub(super) fn inspect<T: Send + 'static>(
     fastgate_base::bounded_io::with_deadline(move || {
         #[cfg(any(test, feature = "test-lease"))]
         super::super::testing::stall_probe(stall);
-        let fd = match rustix::fs::open(
-            path,
-            OFlags::DIRECTORY | OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        ) {
+        let fd = match cgroup::open_dir(&path) {
             Ok(fd) => fd,
             Err(rustix::io::Errno::NOENT) => return Ok(None),
             Err(e) => return Err(e.into()),

@@ -1,55 +1,38 @@
-//! The table of what each profile plans for each limit a request asks, under each guard.
+//! The table of the level each profile holds each limit at, and when a request for it is refused.
 
 use super::Ask;
 use crate::capabilities::Refusal;
 use crate::isolation::fake::Profile;
-use crate::process::guard::Guard;
 
-/// What `plan` must say for a profile, a limit and a guard: a refusal, or the level it plans.
-pub(super) const MATRIX: [(Profile, Ask, Guard, Result<&str, Refusal>); 40] = {
+/// For a profile and a limit: the level its host declares and a unit reads back, and what `plan`
+/// refuses under a required guard and with the guard off.
+pub(super) const MATRIX: [(Profile, Ask, &str, [Option<Refusal>; 2]); 20] = {
     use Ask::*;
-    use Guard::{Off, Required};
     use Profile::*;
+    const RUNS: [Option<Refusal>; 2] = [None, None];
+    const UNGUARDED: [Option<Refusal>; 2] = [Some(Refusal::MemoryGuard), None];
+    const NO_LINE: [Option<Refusal>; 2] = [Some(Refusal::SoftLine); 2];
+    const NO_CAP: [Option<Refusal>; 2] = [Some(Refusal::WriteCap); 2];
     [
-        (LinuxSystemd, Memory, Required, Ok("kernel")),
-        (LinuxSystemd, Memory, Off, Ok("not-asked")),
-        (LinuxSystemd, SoftLine, Required, Ok("kernel")),
-        (LinuxSystemd, SoftLine, Off, Ok("kernel")),
-        (LinuxSystemd, Swap, Required, Ok("kernel")),
-        (LinuxSystemd, Swap, Off, Ok("not-asked")),
-        (LinuxSystemd, Cpu, Required, Ok("kernel")),
-        (LinuxSystemd, Cpu, Off, Ok("not-asked")),
-        (LinuxSystemd, WriteCap, Required, Ok("policed")),
-        (LinuxSystemd, WriteCap, Off, Ok("policed")),
-        (LinuxGroup, Memory, Required, Err(Refusal::MemoryGuard)),
-        (LinuxGroup, Memory, Off, Ok("not-asked")),
-        (LinuxGroup, SoftLine, Required, Err(Refusal::SoftLine)),
-        (LinuxGroup, SoftLine, Off, Err(Refusal::SoftLine)),
-        (LinuxGroup, Swap, Required, Ok("absent")),
-        (LinuxGroup, Swap, Off, Ok("not-asked")),
-        (LinuxGroup, Cpu, Required, Ok("absent")),
-        (LinuxGroup, Cpu, Off, Ok("not-asked")),
-        (LinuxGroup, WriteCap, Required, Ok("policed")),
-        (LinuxGroup, WriteCap, Off, Ok("policed")),
-        (Windows, Memory, Required, Ok("kernel")),
-        (Windows, Memory, Off, Ok("not-asked")),
-        (Windows, SoftLine, Required, Ok("absent")),
-        (Windows, SoftLine, Off, Ok("absent")),
-        (Windows, Swap, Required, Ok("absent")),
-        (Windows, Swap, Off, Ok("not-asked")),
-        (Windows, Cpu, Required, Ok("kernel")),
-        (Windows, Cpu, Off, Ok("not-asked")),
-        (Windows, WriteCap, Required, Err(Refusal::WriteCap)),
-        (Windows, WriteCap, Off, Err(Refusal::WriteCap)),
-        (Macos, Memory, Required, Ok("policed")),
-        (Macos, Memory, Off, Ok("not-asked")),
-        (Macos, SoftLine, Required, Ok("absent")),
-        (Macos, SoftLine, Off, Ok("absent")),
-        (Macos, Swap, Required, Ok("absent")),
-        (Macos, Swap, Off, Ok("not-asked")),
-        (Macos, Cpu, Required, Ok("absent")),
-        (Macos, Cpu, Off, Ok("not-asked")),
-        (Macos, WriteCap, Required, Err(Refusal::WriteCap)),
-        (Macos, WriteCap, Off, Err(Refusal::WriteCap)),
+        (LinuxSystemd, Memory, "kernel", RUNS),
+        (LinuxSystemd, SoftLine, "kernel", RUNS),
+        (LinuxSystemd, Swap, "kernel", RUNS),
+        (LinuxSystemd, Cpu, "kernel", RUNS),
+        (LinuxSystemd, WriteCap, "policed", RUNS),
+        (LinuxGroup, Memory, "absent", UNGUARDED),
+        (LinuxGroup, SoftLine, "absent", NO_LINE),
+        (LinuxGroup, Swap, "absent", RUNS),
+        (LinuxGroup, Cpu, "absent", RUNS),
+        (LinuxGroup, WriteCap, "policed", RUNS),
+        (Windows, Memory, "kernel", RUNS),
+        (Windows, SoftLine, "absent", RUNS),
+        (Windows, Swap, "absent", RUNS),
+        (Windows, Cpu, "kernel", RUNS),
+        (Windows, WriteCap, "absent", NO_CAP),
+        (Macos, Memory, "policed", RUNS),
+        (Macos, SoftLine, "absent", RUNS),
+        (Macos, Swap, "absent", RUNS),
+        (Macos, Cpu, "absent", RUNS),
+        (Macos, WriteCap, "absent", NO_CAP),
     ]
 };

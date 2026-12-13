@@ -392,6 +392,16 @@ mod tests {
     }
 
     #[test]
+    fn an_unresponsive_systemd_client_has_a_deadline() {
+        let start = Instant::now();
+        let budget = Duration::from_millis(15);
+        let error = run(Command::new("sleep").arg("3"), Capture::None, budget)
+            .expect_err("the client outlives its budget");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
     fn manager_clients_use_the_remaining_budget_and_never_start_after_expiry() {
         let end = Instant::now() + Duration::from_secs(30);
         let mut cmd = Command::new("sh");

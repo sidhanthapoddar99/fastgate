@@ -1,5 +1,6 @@
 use super::*;
 use crate::isolation::ownership::description;
+use crate::isolation::systemd::cgroup::manager;
 use std::time::{Duration, Instant};
 
 fn slice(run: &str) -> Slice {
@@ -41,7 +42,7 @@ fn a_held_name_is_settled_unless_this_launch_is_queued_on_it() {
 /// Making any unit of a nested name would start the enclosing run's slice too.
 #[test]
 fn real_systemd_settles_an_absent_nested_slice_and_starts_no_parent() {
-    if !super::super::super::available() {
+    if !manager::available() {
         return;
     }
     let parent = slice("real-settle-parent");
@@ -114,7 +115,7 @@ fn await_state(unit: &str, state: &str) {
 /// Settling rests on this: an accepted start holds its name whatever state it is in.
 #[test]
 fn real_systemd_holds_the_name_of_a_queued_loaded_or_failed_unit() {
-    if !super::super::super::available() {
+    if !manager::available() {
         return;
     }
     let id = std::process::id();

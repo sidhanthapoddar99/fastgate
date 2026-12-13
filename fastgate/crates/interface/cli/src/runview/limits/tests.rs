@@ -9,9 +9,7 @@ use crate::frame::emit::{self, Printed};
 use crate::frame::events::{Mode, agent_end, report_text};
 use crate::runview::output::{self, Shown};
 use crate::runview::{Picked, verdict};
-use fastgate_exec::capabilities::{
-    Asked, CapEvent, Declared, Limit, Measure, PeakKind, Planned, plan,
-};
+use fastgate_exec::capabilities::{Asked, CapEvent, Declared, Measure, PeakKind, plan};
 use fastgate_exec::isolation::fake::{Driver, Fault, Profile, reported};
 use fastgate_exec::isolation::spec::UnitSpec;
 use fastgate_exec::isolation::types::CpuClass;
@@ -70,34 +68,21 @@ impl Cell {
 
 const ASKS: [&str; 6] = ["none", "memory", "soft", "swap", "cpu", "all"];
 
-fn asked(ask: &str) -> Asked {
-    let mut asked = Asked::default();
-    match ask {
-        "none" => {}
-        "memory" => asked.memory = true,
-        "soft" => asked.memory_soft = true,
-        "swap" => asked.swap_off = true,
-        "cpu" => asked.cpu_weight = true,
-        "all" => {
-            asked.memory = true;
-            asked.memory_soft = true;
-            asked.swap_off = true;
-            asked.cpu_weight = true;
-        }
-        other => panic!("no ask {other}"),
+/// The unit spec of a run asked `ask` under `guard`, with no limit the guard turns off, or `None`
+/// when the plan refuses it.
+fn spec(declared: &Declared, ask: &str, guard: Guard) -> Option<UnitSpec> {
+    let asks = |limit: &str| ask == limit || ask == "all";
+    let guarded = |limit: &str| asks(limit) && guard == Guard::Required;
+    let refused = |asked: Asked| plan(declared, &asked, guard).is_err();
+    if asks("memory") && refused(Asked::Memory) || asks("soft") && refused(Asked::MemorySoft) {
+        return None;
     }
-    asked
-}
-
-/// The unit spec a run makes for `planned`: every limit the plan holds, none it does not.
-fn spec(planned: &Planned) -> UnitSpec {
-    let held = |limit: &Limit<()>| !matches!(limit, Limit::NotAsked);
     let mut spec = UnitSpec::run("fixture", Instant::now() + Duration::from_secs(20));
-    spec.memory = held(&planned.memory).then_some(4 * GIB);
-    spec.memory_soft = held(&planned.memory_soft).then_some(3 * GIB);
-    spec.swap_off = held(&planned.swap_off);
-    spec.cpu = held(&planned.cpu_weight).then_some(CpuClass::Suite);
-    spec
+    spec.memory = guarded("memory").then_some(4 * GIB);
+    spec.memory_soft = asks("soft").then_some(3 * GIB);
+    spec.swap_off = guarded("swap");
+    spec.cpu = guarded("cpu").then_some(CpuClass::Suite);
+    Some(spec)
 }
 
 /// How a memory limit acted on a target of `profile` whose unit held one.
@@ -123,8 +108,7 @@ pub(crate) fn cell(
 ) -> Option<Cell> {
     let driver = Driver::new(profile, faults).expect("the profile shows the faults");
     let declared = driver.declared();
-    let planned = plan(&declared, &asked(ask), guard).ok()?;
-    let spec = spec(&planned);
+    let spec = spec(&declared, ask, guard)?;
     let applied = reported::applied(&driver, &spec).expect("the OS reports its limits");
     let cap = if spec.memory.is_some() {
         cap_event(profile)
@@ -418,11 +402,9 @@ fn a_systemd_host_without_cpu_weight_adds_no_line_to_a_run() {
     for guard in [Guard::Required, Guard::Off] {
         let driver =
             Driver::new(Profile::LinuxSystemd, &[Fault::CpuUndelegated]).expect("the fault");
-        let declared = driver.declared();
-        let Ok(planned) = plan(&declared, &asked("all"), guard) else {
+        let Some(spec) = spec(&driver.declared(), "all", guard) else {
             continue;
         };
-        let spec = spec(&planned);
         let applied = reported::applied(&driver, &spec).expect("the OS reports its limits");
         if spec.cpu.is_some() {
             assert!(

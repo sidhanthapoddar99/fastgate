@@ -4,7 +4,7 @@
 //! producers: a cap kill or a policer at the release, a census that cannot be read at retirement,
 //! and a grandchild that leaves its session.
 
-use super::super::{Cpu, Exited, Gate, Placement, Producer, Retired, Sample, Sharing, Spec};
+use super::super::{Cpu, Exited, Gate, Placement, Producer, Sample, Sharing, Spec};
 use super::HomeOs;
 use super::linux::LinuxHome;
 use super::{ComposeFault, Composed, Settled};
@@ -185,23 +185,6 @@ impl FakeHome {
         })
     }
 
-    pub(super) fn start(
-        &self,
-        spec: &Spec<'_>,
-        gate: &mut Gate<'_>,
-    ) -> fastgate_diag::Result<Producer> {
-        let composed = self.compose(spec).map_err(|fault| {
-            let why = match fault {
-                ComposeFault::InvalidIsolatedName => {
-                    super::super::texts::BAD_ISOLATED_NAME.to_owned()
-                }
-                ComposeFault::Prefix(why) => why,
-            };
-            Diagnostic::error(&code::CANNOT_START, why).boxed()
-        })?;
-        self.start_composed(&composed, spec.cwd, gate)
-    }
-
     /// Starts a producer in the order its profile places one. Where creation places it at once,
     /// the handoff is asked first, and a refused handoff starts nothing. Elsewhere the producer
     /// is made and placed behind its gate, and the handoff opens the gate.
@@ -294,19 +277,6 @@ impl FakeHome {
     pub(super) fn kill(&self) -> Result<(), String> {
         log::push(Call::Kill(self.id));
         self.unit().stop(StopStep::Hard).map(|_| ())
-    }
-
-    pub(super) fn retire(&self, exited: Vec<Exited>, sharing: Sharing) -> Retired {
-        let window = Window::open();
-        let settled = self.settle(exited, sharing, &window);
-        drop(window);
-        if settled.retire == Retire::Unknown {
-            owned::block_launches();
-        }
-        Retired {
-            retire: settled.retire,
-            fault: (!settled.faults.is_empty()).then(|| settled.faults.join("; ")),
-        }
     }
 
     /// Reaps the leaders, then proves the unit empty through its census: empty at once is clean,

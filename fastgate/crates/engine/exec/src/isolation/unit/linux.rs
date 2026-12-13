@@ -21,7 +21,8 @@ impl Unit {
     pub(in crate::isolation) fn spawn(&self, command: &Command, marker: &Path) -> io::Result<Held> {
         match &self.os {
             Os::Target { slice } => {
-                let prefix = slice.prefix(marker, &[]).map_err(io::Error::other)?;
+                let prefix = startup_prefix(Some(slice), marker, &[], Environment::default())
+                    .map_err(io::Error::other)?;
                 let child = held::launch(prefix, command, &[], false)?;
                 if let Err(why) = slice.producer_scope(child.id(), None) {
                     return Err(held::refuse(child, why));

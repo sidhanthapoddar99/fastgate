@@ -18,7 +18,6 @@ pub mod launch;
 pub mod lease;
 mod lease_env;
 pub mod machine;
-mod mountinfo;
 #[cfg(all(test, target_os = "linux"))]
 mod pool_tests;
 mod probe;

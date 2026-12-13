@@ -40,12 +40,7 @@ fn snapshot() -> String {
     render(
         &mut out,
         "target scope, no variables",
-        target.prefix(marker, &[]),
-    );
-    render(
-        &mut out,
-        "target scope, two variables",
-        target.prefix(marker, &names),
+        startup_prefix(Some(&target), marker, &[], Environment::default()),
     );
     let part = run.target(4);
     let isolated = Environment {

@@ -10,7 +10,7 @@ mod plan;
 pub mod writes;
 
 pub use describe::{CapEvent, Described, Evidence, describe, memory_note};
-pub use plan::{Asked, Planned, Refusal, plan};
+pub use plan::{Asked, Refusal, plan};
 
 use std::time::Duration;
 

@@ -350,7 +350,7 @@ fn verify_worker_recipe(
 fn refuse_write_cap(guard: Guard) -> Result<(), Failure> {
     use fastgate_exec::capabilities::{Asked, Refusal, plan};
     let declared = fastgate_exec::isolation::host::declared(true);
-    match plan(&declared, &Asked::write_cap(), guard) {
+    match plan(&declared, &Asked::WriteCap, guard) {
         Ok(_) => Ok(()),
         Err(Refusal::WriteCap) => Err(Diagnostic::error(
             &code::CANNOT_START,

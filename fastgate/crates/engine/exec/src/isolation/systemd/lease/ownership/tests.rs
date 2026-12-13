@@ -96,7 +96,7 @@ fn stale_slice_metadata_does_not_keep_a_confirmed_create_charged() {
 
 #[test]
 fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
-    if !super::super::available() {
+    if !cgroup::manager::available() {
         return;
     }
     let slice = Slice::for_run(&fastgate_base::RunId::new("monitor-replaced").expect("run ID"));
@@ -137,7 +137,7 @@ fn first_bind_refuses_a_replacement_after_reading_manager_properties() {
 
 #[test]
 fn a_replacement_after_the_stop_pin_keeps_its_payload() {
-    if !super::super::available() {
+    if !cgroup::manager::available() {
         return;
     }
     let slice =
@@ -180,7 +180,7 @@ fn replace_for_stop_test(slice: &Slice) -> (SliceOwnership, std::process::Child)
 
 #[test]
 fn a_collision_leaves_the_preexisting_slice_policy_and_identity_intact() {
-    if !super::super::available() {
+    if !cgroup::manager::available() {
         return;
     }
     let slice = Slice::for_run(&fastgate_base::RunId::new("monitor-collision").expect("run ID"));

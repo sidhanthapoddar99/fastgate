@@ -1,4 +1,5 @@
-use super::super::{check_dir, io, local};
+use super::super::{check_dir, io};
+use crate::machine::prove_local;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use std::path::{Path, PathBuf};
 
@@ -45,7 +46,7 @@ fn choose_path(
     let Some(runtime) = runtime else {
         let home = account_home()?;
         check_dir(&home)?;
-        local(&home)?;
+        prove_local(&home)?;
         return Ok(home.join(".fastgate-queue"));
     };
     let runtime = PathBuf::from(runtime);

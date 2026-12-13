@@ -8,7 +8,7 @@ use crate::isolation::systemd::client::{property, valid_invocation};
 use crate::isolation::systemd::scope_kills::{self, ScopeKills, oomd_marked};
 use fastgate_base::kernel_files;
 use rustix::fd::OwnedFd;
-use rustix::fs::{Mode, OFlags, open, openat};
+use rustix::fs::{Mode, OFlags, openat};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -315,20 +315,13 @@ fn read_cap_advice<T: Send + 'static>(
 /// A process inside the slice reads its own run's slice, which cannot be replaced while it lives.
 pub fn slice_cap_hits(dir: &Path) -> Result<CapHits, String> {
     let path = dir.to_path_buf();
-    let pin = fastgate_base::bounded_io::with_deadline(move || {
-        open(
-            path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(Into::into)
-    })
-    .map_err(|e| {
-        format!(
-            "could not open {} for its memory events: {e}",
-            dir.display()
-        )
-    })?;
+    let pin = fastgate_base::bounded_io::with_deadline(move || Ok(cgroup::open_dir(&path)?))
+        .map_err(|e| {
+            format!(
+                "could not open {} for its memory events: {e}",
+                dir.display()
+            )
+        })?;
     let CapEvents {
         max, oom, kills, ..
     } = local_cap_events(&pin, dir, None)?;

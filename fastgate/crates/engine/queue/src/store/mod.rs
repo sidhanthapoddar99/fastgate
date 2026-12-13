@@ -54,11 +54,11 @@ pub use launch::{LaunchPhase, LaunchRecord, Stage};
 #[cfg(test)]
 pub(crate) use reclaim::orphan::SWEEPS;
 
+use crate::machine::prove_local;
 use fastgate_base::RunId;
 use fastgate_base::fs::file::FileId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_store::{Area, Home};
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 
 /// The admission lock shared by every live queue writer.
@@ -128,7 +128,7 @@ impl Store {
                 Err(e) => return Err(io(dir, "read", &e)),
             }
         }
-        local(queue)?;
+        prove_local(queue)?;
         layout(&root)?;
         let (id, pinned) = identify(&root)?;
         Ok(Some(Self {
@@ -150,7 +150,7 @@ impl Store {
             .ok_or_else(|| io(root, "opened", &std::io::ErrorKind::InvalidInput.into()))?;
         check_dir(queue)?;
         check_dir(root)?;
-        local(queue)?;
+        prove_local(queue)?;
         layout(root)?;
         let (id, pinned) = identify(root)?;
         Ok(Self {
@@ -174,7 +174,7 @@ impl Store {
     pub fn split(live: &Path, kept: &Path) -> fastgate_diag::Result<Self> {
         let root = live.join(GENERATION);
         make_dir(live)?;
-        local(live)?;
+        prove_local(live)?;
         make_format(live)?;
         let kept = kept.join(KEPT_GENERATION);
         for dir in [kept.parent().unwrap_or(&kept).to_path_buf(), kept.clone()]
@@ -322,7 +322,7 @@ fn identify(root: &Path) -> fastgate_diag::Result<(String, Vec<FileId>)> {
 /// Checks that the format's folder at `root` holds every live folder.
 fn layout(root: &Path) -> fastgate_diag::Result<()> {
     check_dir(root)?;
-    local(root)?;
+    prove_local(root)?;
     for dir in LIVE.iter().map(|d| root.join(d)) {
         match std::fs::symlink_metadata(&dir) {
             Ok(_) => check_dir(&dir)?,
@@ -361,53 +361,6 @@ fn unknown(run: &RunId, why: &str) -> Box<Diagnostic> {
     ))
 }
 
-/// The filesystem types allowed to hold the machine queue.
-const LOCAL_FS: [&[u8]; 6] = [b"ext4", b"xfs", b"btrfs", b"tmpfs", b"f2fs", b"bcachefs"];
-
-/// Prove the filesystem is local before any operation that relies on boot IDs or file locks.
-fn local(dir: &Path) -> fastgate_diag::Result<()> {
-    crate::machine::prove_local(
-        dir,
-        |mount, table| require_local_mount(dir, mount, BufReader::new(table)),
-        |cause| filesystem_refused(dir, cause),
-    )
-}
-
-fn require_local_mount(dir: &Path, mount: u64, table: impl BufRead) -> fastgate_diag::Result<()> {
-    let entry = crate::mountinfo::entry(mount, table)
-        .map_err(|e| filesystem_refused(dir, &format!("the mount table could not be read: {e}")))?
-        .ok_or_else(|| filesystem_refused(dir, "its mount ID is missing from the mount table"))?;
-    let kind = crate::mountinfo::filesystem_fields(&entry)
-        .and_then(|mut fields| {
-            let kind = fields.next()?;
-            (!kind.is_empty() && fields.next().is_some()).then_some(kind)
-        })
-        .ok_or_else(|| filesystem_refused(dir, "its mount entry has no filesystem type"))?;
-    if kind == b"zfs" {
-        return Err(filesystem_refused(
-            dir,
-            "filesystem type zfs is not supported for the queue store",
-        ));
-    }
-    if !LOCAL_FS.contains(&kind) {
-        return Err(filesystem_refused(
-            dir,
-            &format!(
-                "filesystem type {} is not proven local",
-                String::from_utf8_lossy(kind)
-            ),
-        ));
-    }
-    Ok(())
-}
-
-fn filesystem_refused(dir: &Path, cause: &str) -> Box<Diagnostic> {
-    Box::new(Diagnostic::error(
-        &code::NETWORK_FS,
-        format!("{}: {cause}", dir.display()),
-    ))
-}
-
 /// Whether `dir` is a real folder of this user, never a link.
 fn check_dir(dir: &Path) -> fastgate_diag::Result<()> {
     let meta = std::fs::symlink_metadata(dir).map_err(|e| io(dir, "read", &e))?;
@@ -434,83 +387,6 @@ pub(crate) fn io(path: &Path, verb: &str, e: &std::io::Error) -> Box<Diagnostic>
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_queue_refuses_a_9p_mount_by_its_own_mount_id() {
-        let table = b"10 1 0:5 / /backing rw - xfs /dev/part1 rw\n\
-                      11 1 0:6 / /queue rw - 9p export rw\n";
-        let error = require_local_mount(Path::new("/queue"), 11, &table[..])
-            .expect_err("the queue mount ID points to 9p");
-        assert_eq!(error.code.id, "FG8022");
-        assert!(error.cause.contains("9p"), "{error}");
-        require_local_mount(Path::new("/backing"), 10, &table[..]).expect("XFS mount");
-    }
-
-    #[test]
-    fn the_queue_refuses_zfs_at_the_mount_check() {
-        let table = b"10 1 0:5 / / rw - ext4 /dev/part1 rw\n\
-                      11 10 0:6 / /queue rw - zfs pool/queue rw\n";
-        let error = require_local_mount(Path::new("/queue"), 11, &table[..])
-            .expect_err("a ZFS dataset cannot hold the queue");
-        assert_eq!(error.code.id, "FG8022");
-        assert_eq!(error.exit_code(), 3);
-        assert!(
-            error.cause.contains("filesystem type zfs is not supported"),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn only_the_listed_mount_types_can_hold_the_queue() {
-        for kind in ["ext4", "xfs", "btrfs", "tmpfs", "f2fs", "bcachefs"] {
-            let table = format!("12 1 0:6 / /path\\040here rw shared:2 - {kind} /dev/part2 rw\n");
-            require_local_mount(Path::new("/path here"), 12, table.as_bytes())
-                .expect("listed kind");
-        }
-        for kind in ["ext2", "ext3", "nfs", "cifs", "overlay", "unknown"] {
-            let table = format!("12 1 0:6 / /tmp rw - {kind} none rw\n");
-            let error = require_local_mount(Path::new("/tmp"), 12, table.as_bytes())
-                .expect_err("unlisted kind");
-            assert_eq!(error.code.id, "FG8022", "{kind}");
-        }
-        let error =
-            require_local_mount(Path::new("/tmp"), 1, &b""[..]).expect_err("no mount entry");
-        assert_eq!(error.code.id, "FG8022");
-    }
-
-    #[test]
-    fn a_large_mount_table_still_proves_a_local_filesystem() {
-        use std::io::{Cursor, Write};
-
-        let mut table = Vec::new();
-        for id in 100..25_000 {
-            writeln!(
-                table,
-                "{id} 1 0:6 / /other/path/{id} rw - overlay overlay rw"
-            )
-            .unwrap();
-        }
-        assert!(table.len() > 1024 * 1024);
-        table.extend_from_slice(b"12 1 0:6 / /queue rw - ext4 /dev/part1 rw\n");
-        require_local_mount(Path::new("/queue"), 12, Cursor::new(table)).expect("ext4 mount");
-    }
-
-    #[test]
-    fn the_queue_accepts_the_tmpfs_mount_for_shared_memory() {
-        local(Path::new("/dev/shm")).expect("shared memory is a tmpfs mount");
-    }
-
-    #[test]
-    fn the_queue_refuses_a_real_mount_of_an_unlisted_kind() {
-        let error = local(Path::new("/proc")).expect_err("procfs cannot hold the ledger");
-        assert_eq!(error.code.id, "FG8022");
-        assert!(
-            error
-                .cause
-                .contains("filesystem type proc is not proven local"),
-            "{error}"
-        );
-    }
 
     #[test]
     fn the_live_queue_uses_its_own_generation() {

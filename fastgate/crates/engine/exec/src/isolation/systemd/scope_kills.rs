@@ -16,9 +16,9 @@ pub(crate) use tree::{counts_below, memory_kills_below};
 use crate::isolation::systemd::{cgroup, sweep};
 use fastgate_base::kernel_files;
 use rustix::fd::OwnedFd;
-use rustix::fs::{Mode, OFlags, fgetxattr, open, openat};
+use rustix::fs::{Mode, OFlags, fgetxattr, openat};
 use rustix::io::Errno;
-use std::io::{self, Read};
+use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -246,20 +246,7 @@ fn kill(group: &OwnedFd) -> io::Result<()> {
 /// Reads a control file of a pinned cgroup once. `None` proves the cgroup was removed; a read
 /// that fails while that is not proved is an error, never a wait.
 fn read_now(group: &OwnedFd, name: &str) -> io::Result<Option<String>> {
-    let read = || -> io::Result<String> {
-        let fd = openat(
-            group,
-            name,
-            OFlags::RDONLY | OFlags::NONBLOCK | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
-        let mut text = String::new();
-        std::fs::File::from(fd)
-            .take(4096)
-            .read_to_string(&mut text)?;
-        Ok(text)
-    };
-    match read() {
+    match cgroup::control_file(group, name) {
         Ok(text) => Ok(Some(text)),
         Err(e)
             if matches!(Errno::from_io_error(&e), Some(Errno::NODEV | Errno::NOENT))
@@ -275,16 +262,8 @@ fn populated_now(group: &OwnedFd) -> io::Result<bool> {
     let Some(events) = read_now(group, "cgroup.events")? else {
         return Ok(false);
     };
-    match events
-        .lines()
-        .find_map(|line| line.trim().strip_prefix("populated "))
-    {
-        Some("0") => Ok(false),
-        Some("1") => Ok(true),
-        _ => Err(io::Error::other(
-            "cgroup.events says nothing of `populated`",
-        )),
-    }
+    cgroup::populated(&events)
+        .ok_or_else(|| io::Error::other("cgroup.events says nothing of `populated`"))
 }
 
 /// A scope's OOM kills since it was held, read when its work is judged: the kernel's count and
@@ -427,15 +406,8 @@ fn unreadable(dir: &Path, e: &dyn std::fmt::Display) -> String {
 /// Pins a cgroup folder for its counters and marks, which stay readable through the pin.
 pub(crate) fn pin(dir: &Path) -> Result<OwnedFd, String> {
     let path = dir.to_path_buf();
-    fastgate_base::bounded_io::with_deadline(move || {
-        open(
-            path,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )
-        .map_err(Into::into)
-    })
-    .map_err(|e| format!("could not pin {} for memory evidence: {e}", dir.display()))
+    fastgate_base::bounded_io::with_deadline(move || Ok(cgroup::open_dir(&path)?))
+        .map_err(|e| format!("could not pin {} for memory evidence: {e}", dir.display()))
 }
 
 /// Whether systemd-oomd marked the pinned cgroup, which it does when it kills there. The marks

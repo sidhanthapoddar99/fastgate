@@ -106,12 +106,6 @@ fn each_linux_reading_lands_in_its_own_field() {
 /// needs a user systemd scope whatever the guard says, and a required guard needs one too.
 #[test]
 fn plan_matches_todays_decisions_for_every_linux_backend_and_guard() {
-    let run = Asked {
-        memory: true,
-        swap_off: true,
-        cpu_weight: true,
-        ..Asked::default()
-    };
     let unsampled = Declared::linux(readings(Ok(false), Ok(false), false));
     let backends = [
         ("systemd", systemd()),
@@ -120,16 +114,16 @@ fn plan_matches_todays_decisions_for_every_linux_backend_and_guard() {
         ("unsampled", unsampled),
     ];
     let asks = [
-        ("write-cap", Asked::write_cap()),
-        ("gate", Asked::memory_soft()),
-        ("run", run),
+        ("write-cap", Asked::WriteCap),
+        ("gate", Asked::MemorySoft),
+        ("run", Asked::Memory),
     ];
     let mut rows = Vec::new();
     for (backend, declared) in &backends {
         for guard in [Guard::Required, Guard::Off] {
             for (ask, asked) in &asks {
                 let verdict = match plan(declared, asked, guard) {
-                    Ok(_) => "ok".to_owned(),
+                    Ok(()) => "ok".to_owned(),
                     Err(refusal) => format!("{refusal:?}"),
                 };
                 rows.push(format!("{backend} {guard:?} {ask}: {verdict}"));
@@ -175,59 +169,11 @@ fn plan_refuses_a_write_cap_only_where_the_host_declares_none() {
         Declared::darwin(Ok(1)),
     ] {
         assert_eq!(
-            plan(&declared, &Asked::write_cap(), Guard::Required),
+            plan(&declared, &Asked::WriteCap, Guard::Required),
             Err(Refusal::WriteCap)
         );
-        assert!(plan(&declared, &Asked::memory_soft(), Guard::Off).is_ok());
+        assert!(plan(&declared, &Asked::MemorySoft, Guard::Off).is_ok());
     }
-}
-
-#[test]
-fn plan_grades_each_limit_and_drops_what_the_guard_turned_off() {
-    let all = Asked {
-        memory: true,
-        memory_soft: true,
-        swap_off: true,
-        cpu_weight: true,
-        write_cap: true,
-    };
-    let kernel = Limit::Kernel(());
-    let policed = Limit::Policed {
-        value: (),
-        every: POLL,
-    };
-    assert_eq!(
-        plan(&systemd(), &all, Guard::Required),
-        Ok(Planned {
-            memory: kernel.clone(),
-            memory_soft: kernel.clone(),
-            swap_off: kernel.clone(),
-            cpu_weight: kernel.clone(),
-            write_cap: policed.clone(),
-        })
-    );
-    assert_eq!(
-        plan(&systemd(), &all, Guard::Off),
-        Ok(Planned {
-            memory: Limit::NotAsked,
-            memory_soft: kernel,
-            swap_off: Limit::NotAsked,
-            cpu_weight: Limit::NotAsked,
-            write_cap: policed,
-        })
-    );
-    let macos = plan(
-        &Declared::darwin(Ok(1)),
-        &Asked::memory_soft(),
-        Guard::Required,
-    );
-    assert_eq!(
-        macos.map(|planned| planned.memory_soft),
-        Ok(Limit::NotApplied {
-            asked: (),
-            why: NotApplied::HostLacks
-        })
-    );
 }
 
 const GIB: u64 = 1 << 30;
@@ -391,13 +337,13 @@ fn describe_reads_no_host_declaration_and_says_only_what_the_unit_showed() {
 fn a_required_guard_inside_a_lease_needs_the_leases_own_memory_cap() {
     let absent = Declared::lease(Kind::Group, Probed::Known(Enforcement::Absent));
     assert_eq!(
-        plan(&absent, &Asked::memory(), Guard::Required),
+        plan(&absent, &Asked::Memory, Guard::Required),
         Err(Refusal::MemoryGuard)
     );
-    assert!(plan(&absent, &Asked::memory(), Guard::Off).is_ok());
+    assert!(plan(&absent, &Asked::Memory, Guard::Off).is_ok());
     let unread = Declared::lease(Kind::Job, Probed::Unread("no job".into()));
     assert_eq!(
-        plan(&unread, &Asked::memory(), Guard::Required),
+        plan(&unread, &Asked::Memory, Guard::Required),
         Err(Refusal::MemoryGuard)
     );
     for held in [
@@ -407,7 +353,7 @@ fn a_required_guard_inside_a_lease_needs_the_leases_own_memory_cap() {
         },
     ] {
         let lease = Declared::lease(Kind::Systemd, Probed::Known(held));
-        assert!(plan(&lease, &Asked::memory(), Guard::Required).is_ok());
+        assert!(plan(&lease, &Asked::Memory, Guard::Required).is_ok());
     }
 }
 

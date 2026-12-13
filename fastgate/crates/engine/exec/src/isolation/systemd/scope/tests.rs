@@ -21,8 +21,12 @@ fn a_target_slice_nests_in_the_runs_and_each_scope_has_its_own_unit() {
     let s = run.target(3);
     assert_eq!(s.name.len() - run.name.len(), 13);
     assert!(s.dir.ends_with(Path::new(&run.name).join(&s.name)));
-    let a = s.prefix(Path::new("/m"), &[]).expect("prefix");
-    let b = s.prefix(Path::new("/m"), &[]).expect("prefix");
+    let a = s
+        .prefix(Path::new("/m"), &[], Environment::default())
+        .expect("prefix");
+    let b = s
+        .prefix(Path::new("/m"), &[], Environment::default())
+        .expect("prefix");
     assert_ne!(a, b, "two scopes never share a unit name");
     let scope = a.iter().find_map(|x| x.strip_prefix("--unit=")).unwrap();
     assert!(name::is_component(scope, 'w'), "{a:?}");
@@ -65,7 +69,10 @@ fn a_deep_capture_refuses_by_logical_name_before_recording_or_submitting() {
             .expect("the nineteenth level fits");
             assert_eq!(ready.name.len(), 252);
             assert!(ready.claim.description().ends_with(" tool_last_level"));
-            let fault = ready.target(0).prefix(Path::new("/m"), &[]).unwrap_err();
+            let fault = ready
+                .target(0)
+                .prefix(Path::new("/m"), &[], Environment::default())
+                .unwrap_err();
             assert!(fault.contains("tool_last_level/0") && fault.contains("255"));
         }
     }
