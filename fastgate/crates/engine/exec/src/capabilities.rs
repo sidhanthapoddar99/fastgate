@@ -2,14 +2,11 @@
 //! rule that turns a request and the guard into a refusal or a plan.
 //!
 //! A host's `Declared` set comes from its probes, so a reading that failed is `Unread`, never the
-//! best value. Every refusal that depends on the platform goes through [`plan`], and every report
-//! of a degraded limit goes through [`describe`], so the two never disagree.
+//! best value. Every refusal that depends on the platform goes through [`plan`].
 
-mod describe;
 mod plan;
 pub mod writes;
 
-pub use describe::{CapEvent, Described, Evidence, describe, memory_note};
 pub use plan::{Asked, Refusal, plan};
 
 use std::time::Duration;
@@ -161,36 +158,6 @@ impl Kind {
             Self::Job => "job",
             Self::Darwin => "darwin",
         }
-    }
-
-    /// Whether a run or gate report on this backend names its limits. A Linux report already
-    /// names what its unit holds in its own fields: the peak's scope, the write source and the
-    /// guard's refusal when no kernel cap can be held. A Linux host whose manager does not
-    /// delegate the CPU controller reads its CPU weight back unverified, and that alone must not
-    /// add a line to every run there, so the Linux backends name no limits.
-    pub const fn reports_limits(self) -> bool {
-        matches!(self, Self::Job | Self::Darwin)
-    }
-
-    /// What a report on this backend says about a unit's `applied` limits: `None` when every
-    /// asked limit is held by the kernel, or when this backend's reports name no limits, in which
-    /// case the unit's `evidence` is never read.
-    pub fn limits(
-        self,
-        applied: &Applied,
-        evidence: impl FnOnce() -> Evidence,
-    ) -> Option<Described> {
-        self.reports_limits()
-            .then(|| describe(applied, Some(&evidence())))
-            .flatten()
-    }
-
-    /// The note a report on this backend gives a target on how a memory limit acted on its unit,
-    /// or `None` when none acted or this backend's reports give no such note.
-    pub fn memory_note(self, evidence: impl FnOnce() -> Evidence) -> Option<String> {
-        self.reports_limits()
-            .then(|| memory_note(&evidence()))
-            .flatten()
     }
 
     /// The units a hard stop reaches.
@@ -428,6 +395,45 @@ impl Declared {
             parallel: false,
         }
     }
+}
+
+/// What a unit showed about how it held and ended its work, read from the unit while and after
+/// the work ran, never from what the host declared.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Evidence {
+    /// What the unit's memory peak counted.
+    pub peak: PeakKind,
+    /// Whether a polite stop could be sent to the unit.
+    pub polite_stop: bool,
+    /// What could leave the unit's tree.
+    pub escape: Escape,
+    /// How the unit's retirement was proved.
+    pub retirement: Proof,
+    /// How a memory limit acted on the unit, as far as the unit showed it.
+    pub cap: CapEvent,
+    /// Processes seen leaving the unit's group, which a backend that tracks members still ended.
+    pub escaped: u32,
+}
+
+/// How a memory limit acted on a unit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CapEvent {
+    None,
+    /// The kernel killed this many of the unit's processes at its cap.
+    KernelKill {
+        count: u64,
+    },
+    /// The run's cap was reached while this unit ran; it is not known which process met it.
+    ReachedDuring {
+        bytes: u64,
+    },
+    /// fastgate killed the unit after sampling `sampled` bytes over its `budget`.
+    Policed {
+        sampled: u64,
+        budget: u64,
+    },
+    /// It could not be read, and why.
+    Unknown(String),
 }
 
 /// What one unit really got, read back from the OS after it was made, never copied from the ask.

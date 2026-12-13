@@ -208,13 +208,6 @@ pub(super) fn worker_unit(
     Ok(worker_dirs(lease)?.and_then(|(root, dir)| lease_unit(lease, &root, dir)))
 }
 
-/// The `limits` field a report of work inside `lease` gives, read from the lease's unit. A unit
-/// that cannot be read names no limits here; the worker's own checks of its lease report that.
-pub(crate) fn lease_limits(lease: &Lease) -> Option<serde_json::Value> {
-    let unit = worker_unit(lease).ok().flatten()?;
-    crate::runview::limits::field(unit.limits().as_ref())
-}
-
 /// `dir`, inside `lease`'s slice at `root`, as a unit with the limits read back from `root`, on a
 /// host whose leases are slices.
 pub(crate) fn lease_unit(

@@ -285,7 +285,7 @@ fn every_profile_block_passes_the_schema_and_the_others_keep_their_golden_words(
                 block.text(),
                 serde_json::to_string_pretty(&doc).expect("json")
             );
-            crate::runview::limits::tests::golden(profile, "doctor.txt", &now);
+            crate::testing::golden(profile, "doctor.txt", &now);
         }
     }
 }

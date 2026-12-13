@@ -57,9 +57,6 @@ pub(super) struct Report {
     pub(super) root: Option<PathBuf>,
     pub(super) lease: Option<String>,
     pub(super) rungs: [Row; 4],
-    /// What the gate's lease unit says about its limits, when its backend names them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) limits: Option<Value>,
     failure: Option<u8>,
     diagnostics: Vec<Value>,
     #[serde(skip)]
@@ -243,7 +240,6 @@ impl Report {
             root: None,
             lease: None,
             rungs: std::array::from_fn(|_| Row::skipped()),
-            limits: None,
             failure: None,
             diagnostics: Vec::new(),
             insights: None,
@@ -329,7 +325,6 @@ impl Report {
             ));
         }
         self.rungs = worker.rungs;
-        self.limits = worker.limits;
         self.diagnostics.extend(worker.diagnostics);
         self.insight_memory
             .extend(worker.leaf_insight_memory.into_iter().take(128));
@@ -427,9 +422,6 @@ impl Report {
             document["root"] = json!(self.root);
             document["lease"] = json!(self.lease);
             document["rungs"] = json!(rungs);
-            if let Some(limits) = &self.limits {
-                document["limits"] = limits.clone();
-            }
             if let Some(suggestions) = self
                 .insights
                 .as_ref()
@@ -455,9 +447,6 @@ impl Report {
             130 => "was interrupted",
             _ => "could not run in full",
         };
-        for line in crate::runview::limits::lines(&json!({ "limits": self.limits })) {
-            let _ = writeln!(text, "{line}");
-        }
         let _ = writeln!(text, "fastgate gate {verdict} (exit {exit})");
         if self.show_insights
             && let Some(snapshot) = &self.insights

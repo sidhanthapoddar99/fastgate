@@ -155,9 +155,6 @@
           },
           "description": "Every case that did not pass, repeated causes collapsed."
         },
-        "limits": {
-          "$ref": "#/$defs/limits"
-        },
         "set": {
           "type": "array",
           "items": { "type": "string" },
@@ -372,92 +369,6 @@
         "input_snapshots": { "type": "integer", "minimum": 0 },
         "child_processes": { "type": "integer", "minimum": 0 },
         "re_execs": { "type": "integer", "minimum": 0 }
-      }
-    },
-    "limits": {
-      "type": "object",
-      "description": "Present only when a limit the unit got is policed or not applied, on a backend whose reports name their limits. Read back from the unit, never copied from the ask. A Linux report never has it.",
-      "required": [
-        "memory",
-        "swap_off",
-        "cpu_weight",
-        "text"
-      ],
-      "additionalProperties": false,
-      "properties": {
-        "memory": {
-          "enum": [
-            "not-asked",
-            "kernel",
-            "policed",
-            "absent",
-            "refused",
-            "unverified"
-          ]
-        },
-        "memory_kind": {
-          "enum": [
-            "charged pages",
-            "commit",
-            "footprint"
-          ],
-          "description": "What a kernel memory cap counts."
-        },
-        "every_ms": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "How often a policed budget is sampled."
-        },
-        "budget_bytes": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "The policed memory budget."
-        },
-        "swap_off": {
-          "enum": [
-            "not-asked",
-            "kernel",
-            "policed",
-            "absent",
-            "refused",
-            "unverified"
-          ]
-        },
-        "cpu_weight": {
-          "enum": [
-            "not-asked",
-            "kernel",
-            "policed",
-            "absent",
-            "refused",
-            "unverified"
-          ]
-        },
-        "polite_stop": {
-          "enum": [
-            "absent"
-          ]
-        },
-        "escape": {
-          "enum": [
-            "broker-only",
-            "setsid-possible"
-          ]
-        },
-        "escaped": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "Processes seen leaving their group, which were still ended."
-        },
-        "retirement": {
-          "enum": [
-            "observed"
-          ]
-        },
-        "text": {
-          "type": "string",
-          "description": "The line the text report gives before its verdict."
-        }
       }
     },
     "queue_wait": {
@@ -699,10 +610,6 @@
             "none"
           ],
           "description": "What the peak covers: a cgroup slice on Linux, a Job's commit on Windows, and on macOS a sampled sum, which is a lower bound; `none` when nothing measured it."
-        },
-        "memory_note": {
-          "type": "string",
-          "description": "How a memory limit acted on the target's unit, when its backend names its limits in a report. No backend fastgate ships names them yet, so no report has it; a Linux report never will."
         },
         "write_bytes": {
           "type": [

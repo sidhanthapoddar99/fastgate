@@ -280,7 +280,6 @@ fn report(
         peak_bytes: samples.peak,
         peak_scope: super::peak_scope(samples.peak),
         build_placement: crate::placement::Placement::Disk("no managed build directory".into()),
-        memory_note: None,
         writes: batch.writes.unwrap_or(Err("no file started")),
         busy: samples.busy,
         phases: Default::default(),

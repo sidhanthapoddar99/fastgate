@@ -255,7 +255,6 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::placement::Placement::Disk("no workload started".into()),
-        memory_note: None,
         writes: Err("no workload started"),
         peak_scope: "none",
         busy: None,

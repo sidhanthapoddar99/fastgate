@@ -164,20 +164,15 @@ impl Screen {
     }
 }
 
-/// The live view's end on stdout: the limits lines when the report has them, a line per target,
-/// the verdict, `next` and the log, in colour on a terminal that takes it.
+/// The live view's end on stdout: a line per target, the verdict, `next` and the log, in colour on
+/// a terminal that takes it.
 pub(super) fn end(printed: &mut Printed, doc: &Value, scheme: Scheme, log: Option<&str>) {
     let summary = view::summary(doc, log);
     let theme = Theme::inline(scheme);
     let lines = run::summary(&summary, size().0, &theme);
-    let mut stdout: String = crate::runview::limits::lines(doc)
-        .into_iter()
-        .map(|line| line + "\n")
-        .collect();
-    stdout.push_str(&if colours(io::stdout().is_terminal()) {
+    printed.stdout = if colours(io::stdout().is_terminal()) {
         run::ansi(&lines)
     } else {
         run::plain(&lines)
-    });
-    printed.stdout = stdout;
+    };
 }

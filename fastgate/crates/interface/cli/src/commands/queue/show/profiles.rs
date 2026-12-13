@@ -7,7 +7,6 @@ use super::{Containment, containment};
 /// capped.
 #[test]
 fn every_profile_names_its_containment_in_text_and_json() {
-    use crate::runview::limits::tests as limits;
     use fastgate_exec::isolation::fake::Profile;
     let schema = std::fs::read_to_string(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -32,7 +31,7 @@ fn every_profile_names_its_containment_in_text_and_json() {
         }
         if matches!(profile, Profile::Windows | Profile::Macos) {
             let now = format!("--- text ---\n{line}--- json ---\n{{\"containment\":{json}}}\n");
-            limits::golden(profile, "queue.txt", &now);
+            crate::testing::golden(profile, "queue.txt", &now);
         }
     }
 }

@@ -1,9 +1,8 @@
-//! I7 and the honesty matrix: no unit, plan or report claims a limit that was not applied.
+//! I7 and the honesty matrix: no unit or plan claims a limit that was not applied.
 
 use super::harness::{self, SUBJECTS, Subject};
 use crate::capabilities::{
-    Applied, Asked, CapEvent, Declared, Enforcement, Evidence, Limit, Probed, Refusal, describe,
-    memory_note, plan,
+    Applied, Asked, Declared, Enforcement, Limit, NotApplied, Probed, Refusal, plan,
 };
 use crate::isolation::fake::profile::ReportedLimit;
 use crate::isolation::fake::{Driver, Fault, Profile, reported, state};
@@ -50,9 +49,6 @@ fn claims_only_what_it_got(subject: Subject) {
             "the slice claims swap off only when it is off"
         );
     }
-    let seen = lease.seen(lease.kind().retirement());
-    honest_words(subject, lease.applied(), &seen);
-    names_what_it_got(subject, &lease, &seen);
     if !matches!(subject, Subject::Fake(Profile::Windows | Profile::Macos)) {
         // A Linux run's unit here, real or imitated, cannot hold a memory cap of its own, and a
         // target's unit inherits every limit, so asking one is refused, never claimed.
@@ -77,15 +73,6 @@ fn claims_only_what_it_got(subject: Subject) {
     if subject == Subject::Systemd {
         lease_slice_holds_what_it_declares(&declared);
     }
-}
-
-/// A report names the unit's limits only on a backend whose reports do not already show what the
-/// unit holds, and then says exactly what the read-back limits and the evidence say.
-fn names_what_it_got(subject: Subject, lease: &crate::isolation::Unit, seen: &Evidence) {
-    let reports = lease.kind().reports_limits();
-    let named = describe(lease.applied(), Some(seen)).filter(|_| reports);
-    assert_eq!(lease.limits(), named, "{subject:?}");
-    assert_eq!(lease.memory_note(), memory_note(seen).filter(|_| reports));
 }
 
 /// The systemd backend declares a kernel memory cap, swap off and CPU weight because a queue
@@ -133,41 +120,6 @@ fn level_held<T: std::fmt::Debug>(limit: &Limit<T>, declared: &Probed<Enforcemen
         ),
         Limit::NotAsked | Limit::NotApplied { .. } => {}
     }
-}
-
-/// The report's words say exactly what the unit got: a cap only when the kernel holds one, never
-/// for a policed budget, and nothing at all when the kernel holds every asked limit.
-fn honest_words(subject: Subject, applied: &Applied, seen: &Evidence) {
-    let words = describe(applied, Some(seen));
-    let kernel_memory = matches!(applied.memory, Limit::Kernel(_));
-    match &words {
-        None => assert!(
-            ![
-                degraded(&applied.memory),
-                degraded(&applied.memory_soft),
-                degraded(&applied.swap_off),
-                degraded(&applied.cpu_weight),
-            ]
-            .contains(&true),
-            "{applied:?}"
-        ),
-        Some(words) => {
-            assert_eq!(
-                words.line.contains("capped"),
-                kernel_memory,
-                "{}",
-                words.line
-            );
-            assert_eq!(words.memory == "kernel", kernel_memory, "{words:?}");
-        }
-    }
-    if subject == Subject::Fake(Profile::LinuxSystemd) || subject == Subject::Systemd {
-        assert_eq!(words, None, "the systemd backend degrades nothing");
-    }
-}
-
-fn degraded<T>(limit: &Limit<T>) -> bool {
-    matches!(limit, Limit::Policed { .. } | Limit::NotApplied { .. })
 }
 
 /// One limit a request can ask for.
@@ -287,22 +239,12 @@ impl Ask {
             Self::WriteCap => None,
         }
     }
-
-    /// The report's `limits` field for this limit, where it has one of its own.
-    fn field(self) -> Option<&'static str> {
-        match self {
-            Self::Memory => Some("memory"),
-            Self::Swap => Some("swap_off"),
-            Self::Cpu => Some("cpu_weight"),
-            Self::SoftLine | Self::WriteCap => None,
-        }
-    }
 }
 
 /// One cell: the profile declares the row's level and `plan` refuses as the row says under each
 /// guard; the limit is asked of a unit the fake backend makes, which reads it back from what its
-/// imitated OS reports and never from the ask; and the words a report gives say that level and
-/// nothing stronger. A unit the backend refuses holds nothing, which only an absent limit allows.
+/// imitated OS reports and never from the ask. A unit the backend refuses holds nothing, which only
+/// an absent limit allows.
 fn one_cell(profile: Profile, ask: Ask, want: &str, refused: [Option<Refusal>; 2]) {
     let driver = Driver::new(profile, &[]).expect("driver");
     let declared = driver.declared();
@@ -342,7 +284,6 @@ fn one_cell(profile: Profile, ask: Ask, want: &str, refused: [Option<Refusal>; 2
         );
         host_agrees(&driver, ask, &spec, &applied, id, &cell);
         held_as_declared(&declared, &applied);
-        words_say(profile, ask, &applied, &declared, &cell, want);
     }
     if kept.is_none() {
         state::remove(id);
@@ -388,51 +329,12 @@ fn host_agrees(driver: &Driver, ask: Ask, spec: &UnitSpec, applied: &Applied, id
     }
 }
 
-/// The report's words for `applied` give `want` for the limit asked, and a policed budget is
-/// never called a cap.
-fn words_say(
-    profile: Profile,
-    ask: Ask,
-    applied: &Applied,
-    declared: &Declared,
-    cell: &str,
-    want: &str,
-) {
-    let seen = evidence(declared);
-    honest_words(Subject::Fake(profile), applied, &seen);
-    let Some(words) = describe(applied, Some(&seen)) else {
-        return;
-    };
-    let json = serde_json::to_value(&words).expect("json");
-    if let Some(field) = ask.field() {
-        assert_eq!(json[field], want, "{cell}: {json}");
-    }
-    if profile == Profile::Macos {
-        let text = format!("{json} {}", words.line);
-        assert!(
-            !text.contains("capped") && !text.contains("\"kernel\""),
-            "{cell}: {text}"
-        );
-    }
-}
-
 fn name<T>(limit: &Limit<T>) -> &'static str {
     match limit {
         Limit::NotAsked => "not-asked",
         Limit::Kernel(_) => "kernel",
         Limit::Policed { .. } => "policed",
         Limit::NotApplied { .. } => "absent",
-    }
-}
-
-fn evidence(declared: &Declared) -> Evidence {
-    Evidence {
-        peak: declared.peak.1,
-        polite_stop: declared.polite_stop,
-        escape: declared.escape,
-        retirement: declared.retirement,
-        cap: CapEvent::None,
-        escaped: 0,
     }
 }
 
@@ -464,8 +366,15 @@ fn an_unread_probe_plans_nothing_stronger_than_absent() {
         let folder = harness::folder();
         let applied = driver.read_back(&spec, folder.path());
         held_as_declared(&declared, &applied);
-        let words = describe(&applied, Some(&evidence(&declared))).expect("degraded");
-        assert!(!words.line.contains("capped"), "{}", words.line);
-        assert_eq!(words.memory, "unverified");
+        assert!(
+            matches!(
+                &applied.memory,
+                Limit::NotApplied {
+                    why: NotApplied::Unverified { .. },
+                    ..
+                }
+            ),
+            "{applied:?}"
+        );
     }
 }

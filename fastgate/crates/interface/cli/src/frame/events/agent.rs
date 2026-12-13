@@ -201,19 +201,15 @@ pub(super) fn headline(f: &Failure) -> String {
     single_line(&line)
 }
 
-/// The agent's end: the limits lines when the report has them, the verdict line, the failures
-/// that fit under `max` lines with the start line counted, `next`, and the log. Diagnostics stay
-/// on stderr only when no log keeps them.
+/// The agent's end: the verdict line, the failures that fit under `max` lines with the start line
+/// counted, `next`, and the log. Diagnostics stay on stderr only when no log keeps them.
 pub(super) fn end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&str>) {
-    let mut lines = crate::runview::limits::lines(doc);
-    let before = lines.len();
-    lines.push(verdict_line(doc));
+    let mut lines = vec![verdict_line(doc)];
     let warnings = warning_lines(doc);
     let warning_count = warnings.len();
     lines.extend(warnings);
     let next = doc["next_action"].as_object().map(|_| next_line(doc));
-    let fixed =
-        2 + before + warning_count + usize::from(next.is_some()) + usize::from(kept.is_some());
+    let fixed = 2 + warning_count + usize::from(next.is_some()) + usize::from(kept.is_some());
     lines.extend(failure_lines(doc, max.saturating_sub(fixed)));
     lines.extend(next);
     if let Some(log) = kept {

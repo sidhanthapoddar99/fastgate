@@ -37,8 +37,6 @@ pub use job::backend::sweep;
 
 #[cfg(all(test, target_os = "linux"))]
 mod contract;
-#[cfg(test)]
-mod shipped_tests;
 
 #[cfg(target_os = "macos")]
 pub use darwin::{Held, Running};

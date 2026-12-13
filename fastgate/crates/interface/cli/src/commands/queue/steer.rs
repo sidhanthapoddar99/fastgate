@@ -56,7 +56,7 @@ fn line(c: &Cancelled) -> String {
 mod tests {
     use super::*;
     use crate::frame::emit;
-    use crate::runview::limits::tests::{valid, validator};
+    use crate::testing::{valid, validator};
     use fastgate_queue::RunState;
 
     /// One of each way a cancel can reach a run. The match names every variant,

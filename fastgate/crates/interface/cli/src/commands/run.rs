@@ -23,7 +23,7 @@ mod disks;
 mod gate;
 mod machine;
 mod reuse;
-pub(crate) use machine::{lease_limits, lease_unit};
+pub(crate) use machine::lease_unit;
 pub(crate) mod per_file;
 pub(super) use gate::{gate_request, gate_tests};
 mod checkout;

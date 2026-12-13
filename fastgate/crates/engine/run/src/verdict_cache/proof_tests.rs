@@ -33,7 +33,6 @@ fn passed(cases: Vec<crate::verdict::Judged>) -> TargetReport {
         build_placement: crate::placement::Placement::Disk("fixture".into()),
         writes: Err("fixture"),
         peak_scope: "none",
-        memory_note: None,
         busy: None,
         log: "rust.log".into(),
         parts: Vec::new(),

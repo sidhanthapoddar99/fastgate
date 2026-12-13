@@ -46,6 +46,3 @@ fn a_report_that_is_too_long_drops_its_extras_and_never_its_verdict() {
     assert!(report.leaf_insight_memory.is_empty());
     assert_eq!(report.exit(), Report::new(&Mode::All).exit());
 }
-
-#[cfg(all(test, target_os = "linux"))]
-mod profiles;

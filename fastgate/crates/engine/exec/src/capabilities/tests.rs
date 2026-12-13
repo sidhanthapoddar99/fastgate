@@ -176,161 +176,21 @@ fn plan_refuses_a_write_cap_only_where_the_host_declares_none() {
     }
 }
 
-const GIB: u64 = 1 << 30;
-
-/// A unit's evidence: the Windows job's facts with `peak`, or the macOS supervisor's with
-/// `polite_stop` set, as each unit reads them.
-fn seen(peak: PeakKind, polite_stop: bool) -> Evidence {
-    let (escape, retirement) = match peak {
-        PeakKind::Footprint => (Escape::SetsidPossible, Proof::Observed),
-        PeakKind::ChargedPages | PeakKind::Commit => (Escape::BrokerOnly, Proof::Kernel),
-    };
-    Evidence {
-        peak,
-        polite_stop,
-        escape,
-        retirement,
-        cap: CapEvent::None,
-        escaped: 0,
-    }
-}
-
-fn applied(memory: Limit<u64>, swap: Limit<()>, cpu: Limit<u16>) -> Applied {
-    Applied {
-        memory,
-        memory_soft: Limit::NotAsked,
-        swap_off: swap,
-        cpu_weight: cpu,
-        write_cap: Limit::NotAsked,
-    }
+#[test]
+fn a_peak_kind_names_its_scope_and_history_key() {
+    assert_eq!(PeakKind::ChargedPages.scope(), "cgroup slice");
+    assert_eq!(PeakKind::Commit.scope(), "job commit");
+    assert_eq!(PeakKind::Footprint.scope(), "footprint, sampled, at least");
+    // A Linux peak keeps the history key it always had; the others never share it.
+    assert_eq!(PeakKind::ChargedPages.history_key(), None);
+    assert_eq!(PeakKind::Commit.history_key(), Some("commit"));
+    assert_eq!(PeakKind::Footprint.history_key(), Some("footprint"));
 }
 
 #[test]
-fn describe_says_nothing_for_systemd_with_every_limit_applied() {
-    let all = Applied {
-        memory: Limit::Kernel(4 * GIB),
-        memory_soft: Limit::Kernel(3 * GIB),
-        swap_off: Limit::Kernel(()),
-        cpu_weight: Limit::Kernel(100),
-        write_cap: Limit::Policed {
-            value: GIB,
-            every: POLL,
-        },
-    };
-    assert_eq!(
-        describe(&all, Some(&seen(PeakKind::ChargedPages, true))),
-        None
-    );
-    assert_eq!(describe(&all, None), None);
-    let none = applied(Limit::NotAsked, Limit::NotAsked, Limit::NotAsked);
-    assert_eq!(
-        describe(&none, Some(&seen(PeakKind::ChargedPages, true))),
-        None
-    );
-}
-
-#[test]
-fn describe_names_each_degraded_limit_in_words() {
-    let lacks = || NotApplied::HostLacks;
-    let windows = describe(
-        &applied(
-            Limit::Kernel(4 * GIB),
-            Limit::NotApplied {
-                asked: (),
-                why: lacks(),
-            },
-            Limit::Kernel(5),
-        ),
-        Some(&seen(PeakKind::Commit, false)),
-    )
-    .expect("swap is not controlled");
-    assert_eq!(
-        windows.line,
-        "limits: memory capped by the kernel at 4.0 GiB of commit; swap not controlled; CPU weight applied; stopped by kill only"
-    );
-    assert_eq!(
-        serde_json::to_string(&windows).ok().as_deref(),
-        Some(
-            r#"{"memory":"kernel","memory_kind":"commit","swap_off":"absent","cpu_weight":"kernel","polite_stop":"absent","escape":"broker-only","text":"limits: memory capped by the kernel at 4.0 GiB of commit; swap not controlled; CPU weight applied; stopped by kill only"}"#
-        )
-    );
-    let every = Duration::from_millis(100);
-    let macos = describe(
-        &applied(
-            Limit::Policed {
-                value: 4 * GIB,
-                every,
-            },
-            Limit::NotApplied {
-                asked: (),
-                why: lacks(),
-            },
-            Limit::NotApplied {
-                asked: 1,
-                why: lacks(),
-            },
-        ),
-        Some(&seen(PeakKind::Footprint, true)),
-    )
-    .expect("memory is policed");
-    assert_eq!(
-        macos.line,
-        "limits: memory budget 4.0 GiB enforced by measuring and killing every 100 ms; swap and CPU not controlled; processes that leave their group are tracked, not contained"
-    );
-    assert_eq!(
-        serde_json::to_string(&macos).ok().as_deref(),
-        Some(
-            r#"{"memory":"policed","every_ms":100,"budget_bytes":4294967296,"swap_off":"absent","cpu_weight":"absent","escape":"setsid-possible","escaped":0,"retirement":"observed","text":"limits: memory budget 4.0 GiB enforced by measuring and killing every 100 ms; swap and CPU not controlled; processes that leave their group are tracked, not contained"}"#
-        )
-    );
-}
-
-#[test]
-fn describe_reports_a_refusal_and_a_missing_memory_high_line() {
-    let refused = Applied {
-        memory: Limit::Kernel(GIB),
-        memory_soft: Limit::NotApplied {
-            asked: GIB / 2,
-            why: NotApplied::HostLacks,
-        },
-        swap_off: Limit::NotAsked,
-        cpu_weight: Limit::NotApplied {
-            asked: 5,
-            why: NotApplied::Refused {
-                os: "error 50".into(),
-            },
-        },
-        write_cap: Limit::NotAsked,
-    };
-    let described = describe(&refused, Some(&seen(PeakKind::Commit, false))).expect("degraded");
-    assert_eq!(described.cpu_weight, "refused");
-    assert_eq!(
-        described.line,
-        "limits: memory capped by the kernel at 1.0 GiB of commit; the gate's memory high line is not available here; only the cap applies; CPU weight refused by the OS: error 50; stopped by kill only"
-    );
-}
-
-#[test]
-fn describe_reads_no_host_declaration_and_says_only_what_the_unit_showed() {
-    let capped = applied(
-        Limit::Kernel(GIB),
-        Limit::NotApplied {
-            asked: (),
-            why: NotApplied::HostLacks,
-        },
-        Limit::Kernel(5),
-    );
-    let unread = describe(&capped, None).expect("swap is not controlled");
-    assert_eq!(
-        unread.line,
-        "limits: memory capped by the kernel at 1.0 GiB; swap not controlled; CPU weight applied"
-    );
-    assert_eq!(
-        serde_json::to_string(&unread).ok().as_deref(),
-        Some(
-            r#"{"memory":"kernel","swap_off":"absent","cpu_weight":"kernel","text":"limits: memory capped by the kernel at 1.0 GiB; swap not controlled; CPU weight applied"}"#
-        )
-    );
+fn each_backend_has_its_name() {
+    let kinds = [Kind::Systemd, Kind::Group, Kind::Job, Kind::Darwin];
+    assert_eq!(kinds.map(Kind::name), ["systemd", "group", "job", "darwin"]);
 }
 
 #[test]

@@ -1,6 +1,6 @@
-//! A unit's limits and evidence as a report reads them, for a test that renders reports: the
-//! limits the imitated OS reports for a spec, read back as a made unit reads them, with no unit
-//! made, no process started and nothing about the calling process changed.
+//! A unit's limits and evidence, for a test that needs no unit: the limits the imitated OS reports
+//! for a spec, read back as a made unit reads them, with no unit made, no process started and
+//! nothing about the calling process changed.
 
 use super::{Driver, state};
 use crate::capabilities::{Applied, CapEvent, Evidence, Proof};

@@ -94,7 +94,6 @@ fn passing_report(names: &[&str]) -> Report {
                 build_placement: crate::placement::Placement::Disk("fixture".into()),
                 writes: Err("fixture"),
                 peak_scope: "none",
-                memory_note: None,
                 busy: None,
                 log: format!("{name}.log").into(),
                 parts: Vec::new(),
@@ -115,7 +114,6 @@ fn passing_report(names: &[&str]) -> Report {
         seen: Default::default(),
         diagnostics: Vec::new(),
         stopped: None,
-        limits: None,
     }
 }
 

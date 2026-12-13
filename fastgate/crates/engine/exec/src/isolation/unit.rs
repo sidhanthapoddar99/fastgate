@@ -2,7 +2,7 @@
 //! ends. A unit this process made is stopped when it drops, so it ends on every return path.
 
 use super::handle::Handle;
-use crate::capabilities::{Applied, Described, Kind};
+use crate::capabilities::{Applied, Kind};
 use std::path::Path;
 use std::time::Instant;
 
@@ -186,33 +186,13 @@ impl Unit {
         }
     }
 
-    /// What a run or gate report says about this unit's limits, from the limits read back and the
-    /// unit's evidence: `None` when every asked limit is held by the kernel, or when reports of
-    /// this backend name no limits. Nothing is read from the unit in either case.
-    pub fn limits(&self) -> Option<Described> {
-        let kind = self.kind();
-        kind.limits(&self.applied, || self.shown(kind))
-    }
-
-    /// The note a report gives the target whose unit this is, on how a memory limit acted on it,
-    /// or `None` when none acted or reports of this backend give no such note.
-    pub fn memory_note(&self) -> Option<String> {
-        let kind = self.kind();
-        kind.memory_note(|| self.shown(kind))
-    }
-
     /// The footprint fastgate sampled and the budget it held when its policer killed this unit's
     /// work for memory, or `None` when it killed none.
     pub fn policed_kill(&self) -> Option<(u64, u64)> {
-        match self.shown(self.kind()).cap {
+        match self.seen(self.kind().retirement()).cap {
             crate::capabilities::CapEvent::Policed { sampled, budget } => Some((sampled, budget)),
             _ => None,
         }
-    }
-
-    /// The unit's evidence, read to its backend's retirement bar.
-    fn shown(&self, kind: Kind) -> crate::capabilities::Evidence {
-        self.seen(kind.retirement())
     }
 
     /// Whether units nested in this one can run side by side: only when each one's retirement can

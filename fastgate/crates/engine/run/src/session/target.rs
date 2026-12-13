@@ -262,7 +262,6 @@ pub(super) fn run(
         phases: launcher.phases(),
         writes: launcher.writes(),
         build_placement: placement,
-        memory_note: None,
         log,
         parts: Vec::new(),
     };

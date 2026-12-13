@@ -138,7 +138,6 @@ fn failed_target(case: &str) -> TargetReport {
         wall: std::time::Duration::ZERO,
         peak_bytes: None,
         build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),
-        memory_note: None,
         writes: Err("no workload started"),
         peak_scope: "none",
         busy: None,

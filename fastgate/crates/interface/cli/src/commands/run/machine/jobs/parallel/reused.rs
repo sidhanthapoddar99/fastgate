@@ -282,7 +282,6 @@ fn reused_run(target: TargetReport) -> Report {
         seen: Default::default(),
         diagnostics: Vec::new(),
         stopped: None,
-        limits: None,
     }
 }
 

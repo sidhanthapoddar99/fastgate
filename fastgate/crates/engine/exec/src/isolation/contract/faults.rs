@@ -2,7 +2,7 @@
 //! and what the unit shows names the cause.
 
 use super::harness::{self, FAKES, GRACE, ROLE_ENV, Subject, alive, folder, made, pid_in};
-use crate::capabilities::{CapEvent, Escape, Limit, NotApplied, Probed, Proof};
+use crate::capabilities::{CapEvent, Escape, Limit, NotApplied, Probed};
 use crate::isolation::fake::{Driver, Fault, Profile, reported};
 use crate::isolation::handle::{Presence, Retirement};
 use crate::isolation::stop::StopReason;
@@ -169,24 +169,6 @@ fn cap(subject: Subject, fault: Fault) {
         }
         _ => unreachable!("a cap fault"),
     }
-    noted(subject, made.target.memory_note());
-}
-
-/// The target's note says how the limit acted, on the backends whose reports name it, and a
-/// policed kill is never called a cap.
-fn noted(subject: Subject, note: Option<String>) {
-    match subject {
-        Subject::Fake(Profile::Windows) => assert_eq!(
-            note.as_deref(),
-            Some("the run's commit cap was reached while this target ran")
-        ),
-        Subject::Fake(Profile::Macos) => {
-            let note = note.expect("a policed kill is noted");
-            assert!(note.starts_with("killed by fastgate: sampled"), "{note}");
-            assert!(!note.contains("cap"), "{note}");
-        }
-        _ => assert_eq!(note, None, "a Linux report adds no note"),
-    }
 }
 
 /// A census that cannot be read never proves retirement, and the room stays charged.
@@ -276,18 +258,10 @@ fn cpu_refused(subject: Subject) {
         Limit::NotApplied { asked, why: NotApplied::Refused { os } }
             if *asked == job::limits::weight(CpuClass::Suite) && os.contains("error 50")
     ));
-    let words = crate::capabilities::describe(lease.applied(), None).expect("degraded");
-    assert!(
-        words.line.contains("CPU weight refused by the OS"),
-        "{}",
-        words.line
-    );
 }
 
 /// A systemd lease slice whose manager does not delegate the CPU controller reads its weight back
-/// unverified while its memory and swap still hold. The words say so, but a run's report names
-/// no limits on a Linux backend, so such a host adds no line to any run. The lease slice is the
-/// queue's, above the run's own unit, which holds no limit, so it is read back with no unit made.
+/// unverified while its memory and swap still hold. The lease slice is the queue's, above the run's own unit, which holds no limit, so it is read back with no unit made.
 fn cpu_undelegated(subject: Subject) {
     let Subject::Fake(profile) = subject else {
         panic!("a fault shows only on a fake");
@@ -303,20 +277,6 @@ fn cpu_undelegated(subject: Subject) {
     ));
     assert_eq!(applied.memory, Limit::Kernel(1 << 30));
     assert_eq!(applied.swap_off, Limit::Kernel(()));
-    let words = crate::capabilities::describe(&applied, None).expect("degraded");
-    assert!(
-        words.line.contains("CPU weight unverified"),
-        "{}",
-        words.line
-    );
-    let kind = driver.declared().backend;
-    let evidence = || reported::evidence(&driver, Proof::Kernel, CapEvent::None, 0);
-    assert_eq!(
-        kind.limits(&applied, evidence),
-        None,
-        "a Linux report names no limits"
-    );
-    assert_eq!(kind.memory_note(evidence), None);
 }
 
 fn probe_unread(subject: Subject) {

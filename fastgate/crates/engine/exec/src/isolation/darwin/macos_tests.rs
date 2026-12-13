@@ -536,9 +536,8 @@ pub(super) fn lifecycle() {
     assert!(lease_census, "the session is shown empty");
     let evidence = lease.seen(Proof::Observed);
     println!(
-        "lifecycle ok: membership {membership:?}; target retired in {target_ms} ms; escaped {}; limits {:?}",
-        evidence.escaped,
-        lease.limits().map(|limits| limits.line)
+        "lifecycle ok: membership {membership:?}; target retired in {target_ms} ms; escaped {}",
+        evidence.escaped
     );
     let _ = std::io::Write::flush(&mut std::io::stdout());
     lease.close().expect("closed");

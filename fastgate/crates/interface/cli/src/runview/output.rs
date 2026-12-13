@@ -267,13 +267,6 @@ fn fields(
     if !s.set_overrides.is_empty() {
         fields.push(("set", json!(s.set_overrides)));
     }
-    if let Some(limits) = super::limits::field(s.report.limits.as_ref()) {
-        let at = fields
-            .iter()
-            .position(|(key, _)| *key == "machine")
-            .map_or(fields.len(), |at| at + 1);
-        fields.insert(at, ("limits", limits));
-    }
     fields
 }
 
@@ -336,9 +329,6 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
         "log": t.log,
         "cases": counts(report, t),
     });
-    if let Some(note) = &t.memory_note {
-        doc["memory_note"] = json!(note);
-    }
     if let Some(build) = t.build_mode {
         doc["rust_build"] = json!(build);
     }
@@ -467,7 +457,6 @@ mod tests {
             wall: std::time::Duration::from_millis(1_250),
             peak_bytes: Some(peak),
             build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),
-            memory_note: None,
             writes: Ok(Usage {
                 bytes: written,
                 source: "getrusage",
@@ -492,5 +481,21 @@ mod tests {
             line.contains("  peak 1.5 GiB  4.0 MiB written (getrusage)  "),
             "{line}"
         );
+    }
+
+    #[test]
+    fn the_peak_scopes_are_the_ones_the_schema_names() {
+        use fastgate_exec::capabilities::PeakKind;
+        let schema = include_str!("../../../../../schemas/commands/run.json");
+        for kind in [
+            PeakKind::ChargedPages,
+            PeakKind::Commit,
+            PeakKind::Footprint,
+        ] {
+            assert!(
+                schema.contains(&format!("\"{}\"", kind.scope())),
+                "{kind:?}"
+            );
+        }
     }
 }

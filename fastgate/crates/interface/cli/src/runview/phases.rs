@@ -93,7 +93,6 @@ mod tests {
             wall: std::time::Duration::from_millis(1_250),
             peak_bytes: None,
             build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),
-            memory_note: None,
             writes: Ok(Usage {
                 bytes: 0,
                 source: "getrusage",

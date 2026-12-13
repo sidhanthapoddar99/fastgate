@@ -5,6 +5,8 @@ mod frame;
 mod languages;
 mod runview;
 mod selection;
+#[cfg(all(test, target_os = "linux"))]
+mod testing;
 mod version;
 
 fn main() -> std::process::ExitCode {
