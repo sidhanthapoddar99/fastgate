@@ -22,6 +22,7 @@ use fastgate_run::contract::{
     BuiltBinary, Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink,
     RunCtx, RunEnd, Runner, Schedule, ToolObservation,
 };
+use fastgate_run::placement::Placement;
 use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_workspace::config::RustTest;
 use std::collections::BTreeSet;
@@ -60,6 +61,25 @@ fn placed(ctx: &RunCtx<'_>, args: Vec<String>) -> Vec<String> {
         Some(placement) => crate::builds::cargo_command(placement, args),
         None => args,
     }
+}
+
+/// Refuses to judge the code by a failed `build` that ran out of room in the RAM folder fastgate
+/// chose for it.
+fn had_room(
+    ctx: &RunCtx<'_>,
+    build: &fastgate_run::process::Captured,
+) -> fastgate_diag::Result<()> {
+    let full = |text: &Vec<u8>| String::from_utf8_lossy(text).contains("No space left on device");
+    if matches!(ctx.placement, Some(Placement::Ram(_)))
+        && [&build.stdout, &build.stderr].into_iter().any(full)
+    {
+        return Err(incomplete(
+            ctx,
+            "the RAM build folder ran out of room, so the failed build says nothing about the \
+             code. Set `[ram] budget = \"0KiB\"` in the global config to build on disk",
+        ));
+    }
+    Ok(())
 }
 
 /// Whether an ID names a built-in Rustdoc case.

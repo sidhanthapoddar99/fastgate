@@ -69,9 +69,20 @@ struct Measurement {
     peak: u64,
 }
 
+/// A first build's folder, as long as no build of the checkout was measured: what the queue
+/// gives one Rust target before it knows better.
+const FIRST_BUILD: u64 = 4 << 30;
+/// The least a later build is expected to add.
+const EDIT: u64 = 256 << 20;
+/// How long the end of a run may take to measure its folder and to make the budget hold again.
+const SETTLE: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub struct Cache {
+    store: Store,
     dir: PathBuf,
     boot: String,
+    budget: u64,
+    growth: u64,
     _pin: disk::CachePin,
 }
 
@@ -80,9 +91,21 @@ impl Cache {
         &self.dir
     }
 
-    /// The cache's writers retired successfully. Keep the owner proof until the enclosing
-    /// lease retires and record the combined build-and-test high-water mark.
-    pub fn complete(&self) -> io::Result<()> {
+    /// What the builds may add to the folder before they pass what was reserved for them.
+    pub fn growth(&self) -> u64 {
+        self.growth
+    }
+
+    /// The cache's writers have ended. Keep the owner proof until the enclosing lease retires, and
+    /// record the folder's size and the combined build-and-test high-water mark of a run that
+    /// `passed`. A folder that outgrew the budget is emptied, and its recorded size sends the
+    /// checkout's next builds to disk. Then idle folders make way until the budget holds again.
+    pub fn complete(&self, passed: bool) -> io::Result<()> {
+        let deadline = MonotonicDeadline::after(SETTLE);
+        bounded_io::within_cutoff(deadline, || self.measure(passed))
+    }
+
+    fn measure(&self, passed: bool) -> io::Result<()> {
         let bucket = self
             .dir
             .parent()
@@ -99,13 +122,36 @@ impl Cache {
                 "the cache's retained and peak measurement was incomplete",
             ));
         }
+        self.settle(bucket, &mut entry, retained, passed.then_some(peak))
+    }
+
+    fn settle(
+        &self,
+        bucket: &Path,
+        entry: &mut Entry,
+        retained: u64,
+        peak: Option<u64>,
+    ) -> io::Result<()> {
         entry.used_at = now_ms();
-        entry.measured = Some(Measurement {
-            when: entry.used_at,
-            retained,
-            peak,
-        });
-        disk::save(bucket, &entry)
+        (entry.retained, entry.growth) = (retained, 0);
+        if let Some(peak) = peak {
+            entry.measured = Some(Measurement {
+                when: entry.used_at,
+                retained,
+                peak,
+            });
+        }
+        if retained > self.budget {
+            empty_outgrown(bucket, entry, retained)?;
+        } else {
+            disk::save(bucket, entry)?;
+        }
+        let catalogue = bucket
+            .parent()
+            .ok_or_else(|| io::Error::other("missing cache catalogue"))?;
+        let _lock = disk::wait_catalogue(catalogue)?;
+        let scan = scan_caches(&self.store, catalogue, &self.boot, None)?;
+        make_room(scan.used, scan.evict, |used| Ok(used <= self.budget)).map(|_| ())
     }
 }
 
@@ -115,24 +161,22 @@ enum State {
 }
 
 impl Lease {
-    /// Open an isolated cache while this lease still owns all the producer cgroups.
-    pub fn ram_builds(&self, budget: u64, deadline: MonotonicDeadline) -> Result<Cache, String> {
-        let deadline = deadline.min(cache_cutoff());
-        bounded_io::within_cutoff(Some(deadline), || self.claim_ram_builds(budget, deadline))
+    /// Open an isolated cache while this lease still owns all the producer cgroups. `grant` is
+    /// what the lease can spare for the files.
+    pub fn ram_builds(&self, budget: u64, grant: u64) -> Result<Cache, String> {
+        let deadline = cache_cutoff();
+        bounded_io::within_cutoff(Some(deadline), || {
+            self.claim_ram_builds(budget, grant, deadline)
+        })
     }
 
-    fn claim_ram_builds(&self, budget: u64, deadline: MonotonicDeadline) -> Result<Cache, String> {
+    fn claim_ram_builds(
+        &self,
+        budget: u64,
+        grant: u64,
+        deadline: MonotonicDeadline,
+    ) -> Result<Cache, String> {
         use crate::machine::cgroup;
-        // Retained pages can outlive the run's own cgroup. Until they can be kept
-        // under a persistent no-swap parent, require the host to have no active swap.
-        if !bounded_io::text(Path::new("/proc/swaps")).is_ok_and(|list| {
-            list.lines()
-                .next()
-                .is_some_and(|header| header.starts_with("Filename"))
-                && list.lines().skip(1).all(|line| line.trim().is_empty())
-        }) {
-            return Err("the retained cache could use host swap".into());
-        }
         let registration = self.record().ticket.registration();
         let slice = self
             .enclosing_slice()
@@ -142,17 +186,23 @@ impl Lease {
         if memory.is_none_or(|m| m.max == 0 || m.max > self.memory()) || !cgroup::swap_off(&slice) {
             return Err("the build's slice does not prove a bounded no-swap grant".into());
         }
+        if !never_swapped(Path::new("/proc/swaps"), &slice) {
+            return Err(
+                "the host has swap, and the kept build files could reach it, because no \
+                 lasting slice above the run has MemorySwapMax=0"
+                    .into(),
+            );
+        }
         let watch = crate::launch::Watch::for_lease(self.record());
         let admission = self.cache_admission(&watch).map_err(|d| d.cause)?;
         let checkout = self.record().ticket.who.worktree.clone();
-        let growth = self.memory();
         let store = self.store.clone();
         claim_before(
             admission,
             deadline,
             store,
             budget,
-            growth,
+            grant,
             checkout,
             Some((registration, slice)),
         )
@@ -179,6 +229,25 @@ impl Lease {
     }
 }
 
+/// Whether files that outlive the run's slice can never reach swap. The kernel then charges them
+/// to the slices above, and only the user manager and its `app.slice` last as long as it does.
+fn never_swapped(swaps: &Path, slice: &Path) -> bool {
+    let none = bounded_io::text(swaps).is_ok_and(|list| {
+        list.lines()
+            .next()
+            .is_some_and(|header| header.starts_with("Filename"))
+            && list.lines().skip(1).all(|line| line.trim().is_empty())
+    });
+    let lasting = |dir: &&Path| {
+        let name = dir.file_name().unwrap_or_default().to_string_lossy();
+        name == "app.slice" || name.starts_with("user@")
+    };
+    none || slice
+        .ancestors()
+        .filter(lasting)
+        .any(crate::machine::cgroup::swap_off)
+}
+
 fn cache_cutoff() -> MonotonicDeadline {
     bounded_io::effective_cutoff(
         MonotonicDeadline::after(bounded_io::READ_TIMEOUT).expect("valid cache window"),
@@ -194,7 +263,7 @@ fn claim_before(
     deadline: MonotonicDeadline,
     store: Store,
     budget: u64,
-    growth: u64,
+    grant: u64,
     checkout: PathBuf,
     owner: Option<(Registration, PathBuf)>,
 ) -> io::Result<Cache> {
@@ -206,7 +275,7 @@ fn claim_before(
         #[cfg(test)]
         let _stall = disk::install_eviction_stall(stall);
         let (checkout, identity) = resolve_checkout(&checkout)?;
-        claim_catalogue(&store, budget, growth, checkout, identity, owner)
+        claim_catalogue(&store, budget, grant, checkout, identity, owner)
     })
 }
 
@@ -220,18 +289,18 @@ fn resolve_checkout(path: &Path) -> io::Result<(PathBuf, Identity)> {
 fn claim(
     store: &Store,
     budget: u64,
-    growth: u64,
+    grant: u64,
     checkout: &Path,
     owner: Option<(Registration, PathBuf)>,
 ) -> io::Result<Cache> {
     let (checkout, identity) = resolve_checkout(checkout)?;
-    claim_catalogue(store, budget, growth, checkout, identity, owner)
+    claim_catalogue(store, budget, grant, checkout, identity, owner)
 }
 
 fn claim_catalogue(
     store: &Store,
     budget: u64,
-    growth: u64,
+    grant: u64,
     checkout: PathBuf,
     checkout_identity: Identity,
     owner: Option<(Registration, PathBuf)>,
@@ -239,41 +308,31 @@ fn claim_catalogue(
     if budget == 0 {
         return Err(io::Error::other("no machine RAM build budget is set"));
     }
-    if growth > budget {
-        return Err(io::Error::other(
-            "the lease's growth does not fit the RAM build budget",
-        ));
-    }
     let boot = crate::store::boot_id().map_err(|fault| diagnostic(*fault))?;
     let root = disk::root(store)?;
     // Cache growth and retained bytes share this transaction across projects. It never holds
     // the machine admission lock while sizing or unlinking a target.
-    let _catalogue = disk::lock_catalogue(&root)?;
+    let _catalogue = disk::wait_catalogue(&root)?;
     let key = ProjectId::from_git_common_dir(&checkout).folder_name();
     let bucket = root.join(&key);
-    let CacheScan {
-        mut used,
-        pending,
-        mut evict,
-        ours,
-    } = scan_caches(store, &root, boot, &key, &checkout, checkout_identity)?;
-    evict.sort_by_key(|(when, path, _, _)| (*when, path.clone()));
-    for (_, path, entry, size) in evict {
-        if fits(&root, used, pending, growth, budget)? {
-            break;
-        }
-        match disk::pin(&path).and_then(|pin| disk::evict(&path, &entry, pin)) {
-            Ok(()) => used = used.saturating_sub(size),
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-            Err(error) => return Err(error),
-        }
+    let mine = (key.as_str(), checkout.as_path(), checkout_identity);
+    let mut scan = scan_caches(store, &root, boot, Some(mine))?;
+    if let Some((entry, size)) = &mut scan.ours
+        && *size > budget
+    {
+        // The run that filled it was killed before it could settle.
+        let _pin = disk::pin(&bucket)?;
+        empty_outgrown(&bucket, entry, *size)?;
     }
-    if !fits(&root, used, pending, growth, budget)? {
+    let growth = expected_growth(scan.ours.as_ref(), budget)?.min(grant);
+    if !make_room(scan.used, scan.evict, |used| {
+        fits(&root, used, scan.pending, growth, budget)
+    })? {
         return Err(io::Error::other(
             "the RAM build budget or tmpfs has no room",
         ));
     }
-    let (mut entry, retained, pin) = match ours {
+    let (mut entry, retained, pin) = match scan.ours {
         Some((entry, retained)) => (entry, retained, disk::pin(&bucket)?),
         None => disk::create(&bucket, checkout, checkout_identity, boot)?,
     };
@@ -284,10 +343,67 @@ fn claim_catalogue(
     check_deadline()?;
     disk::save(&bucket, &entry)?;
     Ok(Cache {
+        store: store.clone(),
         dir: bucket.join(disk::PAYLOAD),
         boot: boot.to_owned(),
+        budget,
+        growth,
         _pin: pin,
     })
+}
+
+/// Empties a folder that holds more than the budget, and keeps its size first, which sends the
+/// checkout's next builds to disk.
+fn empty_outgrown(bucket: &Path, entry: &mut Entry, retained: u64) -> io::Result<()> {
+    let peak = entry.measured.as_ref().map_or(0, |last| last.peak);
+    entry.measured = Some(Measurement {
+        when: now_ms(),
+        retained,
+        peak: peak.max(retained),
+    });
+    disk::save(bucket, entry)?;
+    disk::empty(bucket, entry)?;
+    entry.retained = 0;
+    disk::save(bucket, entry)
+}
+
+/// What the checkout's next builds are expected to add to its folder: they fill it to a quarter
+/// more than it ever held, or to a first build's size when none was measured.
+fn expected_growth(ours: Option<&(Entry, u64)>, budget: u64) -> io::Result<u64> {
+    let size = ours.map_or(0, |(_, size)| *size);
+    let measured = ours.and_then(|(entry, _)| entry.measured.as_ref());
+    let known = measured.map_or(size, |last| last.retained.max(size));
+    if known > budget {
+        return Err(io::Error::other(format!(
+            "this checkout's builds took {}, more than the RAM build budget",
+            fastgate_base::format::bytes(known)
+        )));
+    }
+    let next = known.saturating_add((known / 4).max(EDIT));
+    let first = measured.map_or(FIRST_BUILD, |_| 0);
+    Ok(next.max(first).min(budget) - size)
+}
+
+/// Evicts the idle folders, the oldest first, until `enough` says that the bytes in use leave
+/// room, and says whether they do. An empty folder frees nothing and keeps a size worth knowing.
+fn make_room(
+    mut used: u64,
+    mut evict: Vec<(u64, PathBuf, Entry, u64)>,
+    enough: impl Fn(u64) -> io::Result<bool>,
+) -> io::Result<bool> {
+    evict.retain(|(_, _, _, size)| *size > 0);
+    evict.sort_by_key(|(when, path, _, _)| (*when, path.clone()));
+    for (_, path, entry, size) in evict {
+        if enough(used)? {
+            return Ok(true);
+        }
+        match disk::pin(&path).and_then(|pin| disk::evict(&path, &entry, pin)) {
+            Ok(()) => used = used.saturating_sub(size),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
+        }
+    }
+    enough(used)
 }
 
 struct CacheScan {
@@ -297,13 +413,13 @@ struct CacheScan {
     ours: Option<(Entry, u64)>,
 }
 
+/// Every folder of the catalogue, with the one of `mine`, a checkout's key, path and identity,
+/// apart from the others.
 fn scan_caches(
     store: &Store,
     root: &Path,
     boot: &str,
-    key: &str,
-    checkout: &Path,
-    checkout_identity: Identity,
+    mine: Option<(&str, &Path, Identity)>,
 ) -> io::Result<CacheScan> {
     let mut used = 0_u64;
     let mut pending = 0_u64;
@@ -313,6 +429,7 @@ fn scan_caches(
         check_deadline()?;
         let item = item?;
         let path = item.path();
+        let mine = mine.filter(|(key, _, _)| item.file_name() == *key);
         if journal::pending(&path) {
             let _ = journal::recover(store, &path, boot);
             used = sum(used, disk::quarantined(&path)?)?;
@@ -320,23 +437,21 @@ fn scan_caches(
         }
         let entry = match disk::entry(&path, boot) {
             Ok(entry) => entry,
-            Err(error) if item.file_name() == key => return Err(error),
+            Err(error) if mine.is_some() => return Err(error),
             Err(_) => {
                 used = sum(used, disk::quarantined(&path)?)?;
                 continue;
             }
         };
         let state = state(store, &path, &entry)?;
-        match (item.file_name() == key, state) {
-            (true, State::Active(_)) => {
+        match (mine, state) {
+            (Some(_), State::Active(_)) => {
                 return Err(io::Error::other(
                     "this checkout's RAM target is still pinned",
                 ));
             }
-            (true, State::Idle(size)) => {
-                if entry.checkout.as_path() != checkout
-                    || entry.checkout_identity != checkout_identity
-                {
+            (Some((_, checkout, identity)), State::Idle(size)) => {
+                if entry.checkout != checkout || entry.checkout_identity != identity {
                     return Err(io::Error::other(
                         "the claimed checkout was moved or replaced",
                     ));
@@ -344,11 +459,11 @@ fn scan_caches(
                 used = sum(used, size)?;
                 ours = Some((entry, size));
             }
-            (false, State::Idle(size)) => {
+            (None, State::Idle(size)) => {
                 used = sum(used, size)?;
                 evict.push((entry.used_at, path, entry, size));
             }
-            (false, State::Active(size)) => {
+            (None, State::Active(size)) => {
                 used = sum(used, size)?;
                 pending = sum(pending, entry.growth)?;
             }
@@ -365,11 +480,11 @@ fn scan_caches(
 const RECENT_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 
 pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
-    let root = store.map_or(PathBuf::from("/tmp"), disk::path);
+    let root = store.map_or_else(|| disk::shared_mount().into(), disk::path);
     let parent = if root.is_dir() {
         &root
     } else {
-        root.parent().unwrap_or(Path::new("/tmp"))
+        root.parent().unwrap_or(&root)
     };
     let mut view = Inventory {
         tmpfs_free_bytes: disk::free_tmpfs(parent)?,
@@ -528,6 +643,87 @@ mod tests {
         let after = claim(&store, 12288, 8192, &b, None).expect("can evict idle A");
         assert!(after.dir.is_dir());
         assert!(!artifact.exists());
+    }
+
+    /// Writes `bytes` to the folder and ends the run that holds it.
+    fn end_with(store: &Store, cache: Cache, bytes: usize) -> PathBuf {
+        fs::write(cache.dir.join("artifact"), vec![1; bytes]).expect("build output");
+        let bucket = cache.dir.parent().expect("bucket").to_owned();
+        let mut entry = disk::entry(&bucket, &cache.boot).expect("entry");
+        let retained = disk::allocated(&cache.dir, entry.payload).expect("size");
+        cache
+            .settle(&bucket, &mut entry, retained, Some(1))
+            .expect("settled");
+        assert!(store.root().exists());
+        bucket
+    }
+
+    #[test]
+    fn a_grant_above_the_budget_reserves_only_what_the_folder_is_expected_to_take() {
+        const MIB: u64 = 1 << 20;
+        let temp = fixture_tmpfs();
+        let store = Store::at(&temp.path().join("queue")).expect("store");
+        let (budget, grant) = (1024 * MIB, 64 << 30);
+        let first = claim(&store, budget, grant, temp.path(), None).expect("a large lease fits");
+        assert_eq!(first.growth, budget, "a first build may fill the budget");
+        end_with(&store, first, 4 << 20);
+        let next = claim(&store, budget, grant, temp.path(), None).expect("a warm folder fits");
+        assert_eq!(next.growth, EDIT, "a later build adds an edit");
+        let other = temp.path().join("other");
+        fs::create_dir(&other).expect("second checkout");
+        let beside = claim(&store, budget, 512 * MIB, &other, None);
+        assert!(beside.is_ok(), "the rest of the budget serves another run");
+    }
+
+    #[test]
+    fn a_folder_that_outgrew_the_budget_is_emptied_and_its_checkout_builds_on_disk() {
+        let temp = fixture_tmpfs();
+        let store = Store::at(&temp.path().join("queue")).expect("store");
+        let idle = temp.path().join("idle");
+        fs::create_dir(&idle).expect("idle checkout");
+        let kept = claim(&store, 65536, 4096, &idle, None).expect("idle cache");
+        let kept = end_with(&store, kept, 40960);
+        let cache = claim(&store, 65536, 4096, temp.path(), None).expect("cache");
+        let bucket = end_with(&store, cache, 49152);
+        assert!(!kept.exists(), "the idle folder made way for the budget");
+        assert!(bucket.join("target/artifact").exists());
+
+        let cache = claim(&store, 65536, 4096, temp.path(), None).expect("warm cache");
+        let bucket = end_with(&store, cache, 131072);
+        assert!(!bucket.join("target/artifact").exists());
+        let refused = claim(&store, 65536, 4096, temp.path(), None).err();
+        let why = refused.expect("its builds do not fit").to_string();
+        assert!(why.contains("more than the RAM build budget"), "{why}");
+        assert!(claim(&store, 1 << 20, 4096, temp.path(), None).is_ok());
+    }
+
+    #[test]
+    fn host_swap_is_harmless_only_under_a_lasting_slice_that_forbids_it() {
+        let temp = tempfile::tempdir().expect("cgroup fixture");
+        let swaps = temp.path().join("swaps");
+        let app = temp.path().join("user@1000.service/app.slice");
+        let run = app.join("app-caller.slice/app-caller-run.slice");
+        fs::create_dir_all(&run).expect("slices");
+        let limit = |dir: &Path, value| {
+            fs::write(dir.join("memory.swap.max"), value).expect("swap limit");
+        };
+        assert!(
+            !never_swapped(&swaps, &run),
+            "an unread list proves nothing"
+        );
+        fs::write(&swaps, "Filename Type Size Used Priority\n").expect("no swap");
+        assert!(never_swapped(&swaps, &run));
+        fs::write(
+            &swaps,
+            "Filename Type Size Used Priority\n/swap file 8 0 -2\n",
+        )
+        .expect("swap");
+        limit(&run, "0");
+        limit(run.parent().expect("the caller's slice"), "0");
+        limit(&app, "max");
+        assert!(!never_swapped(&swaps, &run), "both end before the files do");
+        limit(&app, "0");
+        assert!(never_swapped(&swaps, &run));
     }
 
     #[test]

@@ -11,16 +11,33 @@ use std::path::{Path, PathBuf};
 pub(super) const MARK: &str = "owner-v2.json";
 pub(super) const PAYLOAD: &str = "target";
 
+/// Where the account's cache may live. The choice never depends on the free room or on the
+/// caller's environment, because two runs that chose differently would each spend the budget.
+const MOUNTS: [&str; 2] = ["/tmp", "/dev/shm"];
+
+fn is_tmpfs(fs: &rx::StatFs) -> bool {
+    fs.f_type == 0x0102_1994
+}
+
+/// The first mount that is tmpfs, or the first of all when none is.
+fn mount<'a>(mounts: &[&'a Path]) -> &'a Path {
+    let ram = |path: &&&Path| rx::statfs(**path).is_ok_and(|fs| is_tmpfs(&fs));
+    mounts.iter().find(ram).unwrap_or(&mounts[0])
+}
+
+pub(super) fn shared_mount() -> &'static Path {
+    mount(&MOUNTS.map(Path::new))
+}
+
 pub(super) fn path(store: &Store) -> PathBuf {
     let uid = rustix::process::geteuid().as_raw();
-    let tmp = Path::new("/tmp");
     let shared = store
         .root()
         .parent()
         .and_then(Path::file_name)
         .is_some_and(|name| name == ".fastgate-queue");
-    if shared && rx::statfs(tmp).is_ok_and(|fs| fs.f_type == 0x0102_1994) {
-        tmp.join(format!("fastgate-{NAME}-{uid}"))
+    if shared {
+        shared_mount().join(format!("fastgate-{NAME}-{uid}"))
     } else {
         store.root().join(NAME)
     }
@@ -31,10 +48,11 @@ pub(super) fn root(store: &Store) -> io::Result<PathBuf> {
     let parent = root
         .parent()
         .ok_or_else(|| io::Error::other("RAM build root has no parent"))?;
-    if rx::statfs(parent)?.f_type != 0x0102_1994 {
-        return Err(io::Error::other(
-            "the RAM build root's parent is not on tmpfs",
-        ));
+    if !is_tmpfs(&rx::statfs(parent)?) {
+        return Err(io::Error::other(format!(
+            "{} is not on tmpfs",
+            parent.display()
+        )));
     }
     match DirBuilder::new().mode(0o700).create(&root) {
         Ok(()) => {}
@@ -42,7 +60,7 @@ pub(super) fn root(store: &Store) -> io::Result<PathBuf> {
         Err(e) => return Err(e),
     }
     let fd = tree::catalog_dir(&root)?;
-    if rx::fstatfs(&fd)?.f_type != 0x0102_1994 {
+    if !is_tmpfs(&rx::fstatfs(&fd)?) {
         return Err(io::Error::other("the RAM build root is not on tmpfs"));
     }
     Ok(root)
@@ -72,7 +90,7 @@ pub(super) fn exists(path: &Path) -> io::Result<bool> {
 }
 
 pub(super) fn free_tmpfs(path: &Path) -> io::Result<u64> {
-    if rx::statfs(path)?.f_type != 0x0102_1994 {
+    if !is_tmpfs(&rx::statfs(path)?) {
         return Err(io::Error::other(
             "the available cache filesystem is not tmpfs",
         ));
@@ -94,6 +112,18 @@ pub(super) fn lock_catalogue(root: &Path) -> io::Result<CachePin> {
     super::check_deadline()?;
     let dir = tree::catalog_dir(root)?;
     Ok(CachePin(FileLock::try_exclusive(dir.into())?))
+}
+
+/// [`lock_catalogue`], after the run that holds it now, until the caller's deadline.
+pub(super) fn wait_catalogue(root: &Path) -> io::Result<CachePin> {
+    loop {
+        match lock_catalogue(root) {
+            Err(busy) if busy.kind() == io::ErrorKind::WouldBlock => {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            settled => return settled,
+        }
+    }
 }
 
 pub(super) fn pin(bucket: &Path) -> io::Result<CachePin> {
@@ -225,6 +255,14 @@ pub(super) fn evict(path: &Path, chosen: &Entry, pin: CachePin) -> io::Result<()
     finish_stage(bucket, &pin)
 }
 
+/// Deletes the target's files and keeps the bucket with its record. The caller holds the pin.
+pub(super) fn empty(path: &Path, entry: &Entry) -> io::Result<()> {
+    let bucket = tree::Bucket::open(path)?;
+    let target = tree::Target::open(&bucket, entry.payload)?;
+    let _cargo = target.lock_cargo()?;
+    target.empty()
+}
+
 #[cfg(test)]
 type EvictionStall = (std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>);
 
@@ -298,6 +336,14 @@ pub(super) fn allocated(dir: &Path, expected: Identity) -> io::Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_accounts_folder_goes_to_the_first_mount_that_is_tmpfs() {
+        let [disk, shm, proc] = ["/sys", "/dev/shm", "/proc"].map(Path::new);
+        assert_eq!(mount(&[disk, shm]), shm);
+        assert_eq!(mount(&[shm, disk]), shm);
+        assert_eq!(mount(&[disk, proc]), disk, "the refusal names the first");
+    }
 
     #[test]
     fn a_cache_releases_its_pin_even_if_a_child_still_holds_the_file() {

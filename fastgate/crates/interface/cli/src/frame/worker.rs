@@ -42,6 +42,7 @@ pub(crate) struct TargetJob {
     /// ledger shows idle when it begins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub build_threads: Option<u32>,
+    pub builds: BuildFolder,
     pub logs: LogDirectory,
     /// Whether the target runs fresh to verify a matching verified pass, because its coordinator
     /// drew it for a verification sample when it decided reuse for the whole run.
@@ -60,6 +61,18 @@ pub(crate) struct TargetJob {
     /// changed later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub started_at: Option<(i64, i64)>,
+}
+
+/// Where every Cargo build of a run goes, decided once for all of its targets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum BuildFolder {
+    /// In this RAM folder, which may take `growth` more bytes of the run's grant.
+    Ram {
+        path: std::path::PathBuf,
+        growth: u64,
+    },
+    /// Where Cargo puts them on disk, and why.
+    Disk(String),
 }
 
 /// Reference to a coordinator's pre-run `cargo metadata` answers in the run's invocation folder.
@@ -285,6 +298,7 @@ needs = ["prep"]
             selection: vec!["first".into(), "second".into()],
             target: "second".into(),
             part: None,
+            builds: BuildFolder::Disk("no budget".into()),
             registration: Registration {
                 run: fastgate_base::RunId::new("test").unwrap(),
                 seq: 1,

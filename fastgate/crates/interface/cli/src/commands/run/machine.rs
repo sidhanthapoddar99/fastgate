@@ -4,7 +4,9 @@
 use super::super::queue::project;
 use crate::frame::emit::{self, Printed};
 use crate::frame::spec::{Ctx, Failure, Outcome};
+use crate::frame::worker::BuildFolder;
 use crate::runview::Picked;
+pub(super) mod builds;
 mod forecast;
 mod jobs;
 #[cfg(test)]
@@ -12,7 +14,6 @@ mod retirement_tests;
 
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_queue::builds::Budget;
 use fastgate_queue::launch::StartWait;
 use fastgate_queue::{Ended, Launch, Lease, Queue};
 use fastgate_run::contract::Filter;
@@ -54,9 +55,15 @@ pub(super) struct Reserved {
     slice: Option<(PathBuf, PathBuf)>,
     /// Whether the run's unit is held by a backend whose hard memory cap leaves no counts to read.
     uncounted_cap: bool,
-    borrowed: bool,
+    builds: BuildFolder,
+    claimed: Option<fastgate_queue::builds::Cache>,
     width: u32,
     gate_memory: Option<u64>,
+}
+
+/// Whether `lease` is a native gate's own grant.
+fn is_gate(lease: &Lease) -> bool {
+    lease.record().ticket.who.target == crate::commands::gate::TARGET
 }
 
 /// Whether a run's unit holds a kernel memory cap, from what its backend declares. Only a Job can
@@ -100,27 +107,17 @@ impl Reserved {
                 .into(),
             );
         }
-        // A supervisor can receive its own grant through the same inheritance handshake.
-        let borrowed = !worker
-            || lease.is_child_allocation()
-            || lease.is_explicit_share()
-            || lease.record().ticket.who.target == crate::commands::gate::TARGET;
-        let gate_memory = (worker
-            && lease.record().ticket.who.target == crate::commands::gate::TARGET)
-            .then(|| lease.memory());
+        let gate_memory = (worker && is_gate(&lease)).then(|| lease.memory());
         let width = width.map_or_else(|| lease.threads(), |width| width.min(lease.threads()));
         Ok(Self {
             lease,
             slice,
             uncounted_cap,
-            borrowed,
+            builds: BuildFolder::Disk("no Cargo build was placed".into()),
+            claimed: None,
             width,
             gate_memory,
         })
-    }
-
-    pub(super) fn borrows_enclosing_grant(&self) -> bool {
-        self.borrowed
     }
 
     /// Whether the run's unit kept clear of its hard memory cap until now, read after this
@@ -164,24 +161,39 @@ impl Reserved {
         self.gate_memory
     }
 
-    pub(super) fn build_cache(
-        &self,
+    /// Settles where this process's Cargo builds go: where its coordinator said, or in the RAM
+    /// folder it claims itself for `targets`, whose bytes come out of a gate's memory.
+    pub(super) fn place_builds(
+        &mut self,
+        (job, worker): (Option<&crate::frame::TargetJob>, bool),
         home: &Path,
-        deadline: fastgate_base::deadline::MonotonicDeadline,
-    ) -> Result<fastgate_queue::builds::Cache, String> {
-        let global = fastgate_workspace::config::load_global(home).map_err(|faults| {
-            faults.first().map_or_else(
-                || "machine configuration is unreadable".into(),
-                |fault| fault.cause.clone(),
-            )
-        })?;
-        let machine = fastgate_queue::machine::probe().map_err(|d| d.cause)?;
-        let budget = crate::commands::queue::ram_budget(&global.global.ram, machine.memory_total)?;
-        match budget {
-            Budget::Configured(0) => Err("the configured machine RAM build budget is zero".into()),
-            Budget::Unconfigured => Err("RAM builds require an explicit positive budget".into()),
-            Budget::Configured(bytes) => self.lease.ram_builds(bytes, deadline),
+        config: &fastgate_workspace::config::Config,
+        targets: &[String],
+    ) {
+        self.builds = match job {
+            Some(job) => job.builds.clone(),
+            None => {
+                let claim = builds::claim(&self.lease, worker, home, config, targets);
+                let folder = builds::folder(&claim);
+                self.claimed = claim.ok();
+                folder
+            }
+        };
+        if let BuildFolder::Ram { growth, .. } = &self.builds {
+            self.gate_memory = self.gate_memory.map(|all| all.saturating_sub(*growth));
         }
+    }
+
+    pub(super) fn build_cache(&self) -> Result<&Path, &str> {
+        match &self.builds {
+            BuildFolder::Ram { path, .. } => Ok(path),
+            BuildFolder::Disk(why) => Err(why),
+        }
+    }
+
+    /// The RAM folder, when this process claimed it.
+    pub(super) fn claimed_builds(&self) -> Option<&fastgate_queue::builds::Cache> {
+        self.claimed.as_ref()
     }
 
     pub(super) fn register_scratch(&self, path: &Path) -> Result<(), Failure> {

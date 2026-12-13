@@ -531,12 +531,16 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     };
                     loaded.config.runs[target].kind.command_width()
                 });
-                Some(machine::Reserved::new(
-                    queue.retain_outputs(lease, &checkout)?,
-                    guard,
-                    ctx.run_worker.is_some(),
-                    width,
-                )?)
+                let worker = ctx.run_worker.is_some();
+                let lease = queue.retain_outputs(lease, &checkout)?;
+                let mut reserved = machine::Reserved::new(lease, guard, worker, width)?;
+                reserved.place_builds(
+                    (target_job, worker),
+                    home.root(),
+                    &loaded.config,
+                    &picked.targets,
+                );
+                Some(reserved)
             }
             None if ctx.run_worker.is_some() => return Err(machine::unleased()),
             None => {
@@ -908,18 +912,6 @@ fn targets(
                 diags.push(warn(d));
                 Default::default()
             });
-    let cache = if run.machine.borrows_enclosing_grant() {
-        Err("checkout builds preserve memory in the enclosing grant".to_owned())
-    } else if matches!(guard, Guard::Required)
-        && targets_use_cargo(&run.loaded.config, &picked.targets)
-    {
-        let budget = session::start_budget(&run.loaded.config, &picked.targets);
-        fastgate_base::deadline::MonotonicDeadline::after(budget)
-            .ok_or_else(|| "the RAM placement deadline does not fit the clock".to_owned())
-            .and_then(|deadline| run.machine.build_cache(run.home.root(), deadline))
-    } else {
-        Err("this run has no guarded native Cargo target".to_owned())
-    };
     let progress = std::cell::RefCell::new(progress);
     let close = || progress.borrow_mut().case_failed();
 
@@ -964,10 +956,7 @@ fn targets(
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
-        build_cache: cache
-            .as_ref()
-            .map(fastgate_queue::builds::Cache::directory)
-            .map_err(String::as_str),
+        build_cache: run.machine.build_cache(),
         threads: u32::MAX,
         shares_passes: run.job.is_some_and(|job| job.started_at.is_some()),
         queue_job: run.job.is_some(),
@@ -1029,18 +1018,11 @@ fn targets(
             .and_then(|()| no_memory_kill(&report));
         verdicts.finish(&report, clear)
     });
-    if report.exit() == 0
-        && report
-            .targets
-            .iter()
-            .any(|target| target.build_placement.name() != "disk")
-        && let Ok(cache) = &cache
-        && let Err(error) = cache.complete()
+    let in_ram = |target: &session::TargetReport| target.build_placement.name() != "disk";
+    if let Some(cache) = run.machine.claimed_builds()
+        && report.targets.iter().any(in_ram)
     {
-        diags.push(Diagnostic::warning(
-            &code::CANNOT_START,
-            format!("the RAM build cache measurement could not be kept: {error}"),
-        ));
+        diags.extend(machine::builds::settle(cache, report.exit() == 0));
     }
 
     let timing = if part.is_some() || keys.is_none() {

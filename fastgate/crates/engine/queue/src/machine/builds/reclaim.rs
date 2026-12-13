@@ -59,7 +59,7 @@ fn reclaim(store: &Store, needed: u64) -> io::Result<bool> {
 
 fn candidate(store: &Store, path: &Path, boot: &str) -> Option<Idle> {
     let entry = disk::entry(path, boot).ok()?;
-    let State::Idle(bytes) = state(store, path, &entry).ok()? else {
+    let State::Idle(bytes @ 1..) = state(store, path, &entry).ok()? else {
         return None;
     };
     Some(Idle {

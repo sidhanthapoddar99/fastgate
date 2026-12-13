@@ -4,12 +4,14 @@ mod order;
 mod report;
 mod reused;
 
+use super::super::builds;
 use super::share::{ShareMove, TargetShare};
 use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired,
     TargetJob, WorkPhase, WorkerPlan, capture_fault, code, fault, output_fault, reports,
 };
 use crate::frame::LogDirectory;
+use crate::frame::worker::BuildFolder;
 use fastgate_base::RunId;
 use fastgate_diag::Diagnostic;
 use fastgate_run::session::{
@@ -89,6 +91,10 @@ struct Batch {
     shared_metadata: Option<crate::frame::worker::SharedMetadataRef>,
     /// Starting snapshot digest of each target the coordinator snapshotted before any worker ran.
     snapshots: BTreeMap<String, String>,
+    /// Where every worker's Cargo builds go.
+    builds: BuildFolder,
+    /// What the run warns about its RAM build folder.
+    warnings: Vec<Diagnostic>,
     /// Unix `(secs, nanos)` captured right before the coordinator took starting snapshots.
     started_at: Option<(i64, i64)>,
     /// How long each target takes at least, when they cannot all start at once.
@@ -125,11 +131,15 @@ impl Driver<'_, '_> {
             sampled: BTreeSet::new(),
             shared_metadata: None,
             snapshots: BTreeMap::new(),
+            builds: BuildFolder::Disk("no workload started".into()),
+            warnings: Vec::new(),
             started_at,
             least: BTreeMap::new(),
         };
         self.settle_reused(&mut batch, &dir)?;
         batch.least = self.least_times(&batch.graph);
+        let claim = self.claim_builds(&batch.graph);
+        batch.builds = builds::folder(&claim);
         let driven = self.drive(&mut batch, logs);
         // Remove the coordinator's shared metadata file as soon as all workers have finished so
         // no keyed environment hashes remain in the run's log folder.
@@ -137,7 +147,25 @@ impl Driver<'_, '_> {
             let _ = std::fs::remove_file(dir.path().join(&meta_ref.file));
         }
         driven?;
+        if !batch.interrupted
+            && let Ok(cache) = &claim
+            && let Some(passed) = batch.built_in_ram()
+        {
+            batch.warnings.extend(builds::settle(cache, passed));
+        }
         report::render_selection(self, &dir, batch)
+    }
+
+    /// Claims the run's one RAM folder for the targets that no reused pass settled.
+    fn claim_builds(&self, graph: &Graph<RunId>) -> Result<fastgate_queue::builds::Cache, String> {
+        let left: Vec<String> = graph
+            .nodes()
+            .filter(|id| matches!(graph.state(id), Some(State::Ready | State::Waiting)))
+            .filter_map(|id| leaf(id).ok())
+            .map(|(target, _)| target.to_owned())
+            .collect();
+        let home = self.home.root();
+        builds::claim(self.lease, true, home, &self.work.loaded.config, &left)
     }
 
     fn drive(&self, batch: &mut Batch, logs: LogDirectory) -> Result<(), Failure> {
@@ -259,6 +287,7 @@ impl Driver<'_, '_> {
                     threads,
                     build_threads: super::build_width::build_threads(&pools, id)
                         .or_else(|| batch.folders.build_threads(id)),
+                    builds: batch.builds.clone(),
                     logs,
                     sample: part.is_none() && batch.sampled.contains(target),
                     shared_metadata: (part.is_none()
@@ -544,6 +573,21 @@ impl Batch {
             }
         }
         Ok(())
+    }
+
+    /// Whether the run passed, when a worker built in RAM.
+    fn built_in_ram(&self) -> Option<bool> {
+        let in_ram = |result: &Settled| match result {
+            Settled::Judged(packet) => {
+                packet.worker.document["targets"][0]["build_placement"] == "ram"
+            }
+            _ => false,
+        };
+        let passed = |result: &Settled| matches!(result.completion(), Completion::Passed);
+        let mut results = self.results.values();
+        results
+            .any(in_ram)
+            .then(|| self.results.values().all(passed))
     }
 
     /// Why a leaf kept its width, when one did.

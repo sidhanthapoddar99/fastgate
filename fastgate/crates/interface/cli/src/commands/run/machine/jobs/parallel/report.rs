@@ -25,7 +25,7 @@ pub(super) fn render_selection(
         .stopped()
         .map(|(id, reason)| (id.clone(), reason));
     let steps = std::mem::take(&mut batch.steps);
-    let mut warnings = Vec::new();
+    let mut warnings = std::mem::take(&mut batch.warnings);
     let mut stale_shared = Vec::new();
     let mut reports = reports::Reports::new(driver.work);
     for target in &driver.work.picked.targets {
@@ -676,6 +676,8 @@ mod tests {
             sampled: Default::default(),
             shared_metadata: None,
             snapshots: Default::default(),
+            builds: crate::frame::worker::BuildFolder::Disk("no budget".into()),
+            warnings: Vec::new(),
             started_at: None,
             least: BTreeMap::new(),
         }

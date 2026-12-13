@@ -304,6 +304,7 @@ fn alone(
     match (result.end.exit, parsed.finished) {
         (Some(0), Some(true)) => {}
         (Some(101), Some(false)) => {
+            super::had_room(ctx, &result)?;
             let error = parsed.first_error(|_| true).or_else(|| {
                 compile_error::printed(&result.stderr, &|text| ctx.launcher.redact(text))
             });

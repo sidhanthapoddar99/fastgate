@@ -126,7 +126,7 @@ fn native_cargo_uses_an_explicit_ram_budget_and_reports_the_checkout() {
     let home = sample.home.path().join("fastgate");
     fs::write(
         home.join("fastgate.toml"),
-        format!("{}[builds]\nram-budget = '8GiB'\n", fixture::DISK_RESERVE),
+        format!("{}[builds]\nram-budget = '2GiB'\n", fixture::DISK_RESERVE),
     )
     .expect("enable RAM placement");
     let (doctor, out) = sample.json(&["doctor"]);
@@ -140,7 +140,7 @@ fn native_cargo_uses_an_explicit_ram_budget_and_reports_the_checkout() {
     let swap = fs::read_to_string("/proc/swaps").expect("host swap status");
     if common::guard_off()
         || swap.lines().skip(1).any(|line| !line.trim().is_empty())
-        || budget.min(free) < 4 << 30
+        || free < 2 << 30
     {
         return;
     }

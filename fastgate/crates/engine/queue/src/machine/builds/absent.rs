@@ -45,19 +45,19 @@ impl Cache {
         match *self {}
     }
 
-    pub fn complete(&self) -> io::Result<()> {
+    pub fn growth(&self) -> u64 {
+        match *self {}
+    }
+
+    pub fn complete(&self, _passed: bool) -> io::Result<()> {
         match *self {}
     }
 }
 
 impl crate::Lease {
     /// No RAM build cache is offered here, so none opens.
-    pub fn ram_builds(
-        &self,
-        budget: u64,
-        deadline: fastgate_base::deadline::MonotonicDeadline,
-    ) -> Result<Cache, String> {
-        let _ = (budget, deadline);
+    pub fn ram_builds(&self, budget: u64, grant: u64) -> Result<Cache, String> {
+        let _ = (budget, grant);
         Err(NOT_OFFERED.unwrap_or_default().to_owned())
     }
 }

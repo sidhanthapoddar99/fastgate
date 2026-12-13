@@ -74,6 +74,9 @@ pub(super) fn build(
             ));
         }
     };
+    if !finished {
+        super::had_room(ctx, &built)?;
+    }
     match judge(
         &call,
         metadata,

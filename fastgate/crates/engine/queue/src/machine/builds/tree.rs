@@ -106,8 +106,12 @@ impl Target {
         lock_profiles(&self.dir, locks)
     }
 
+    pub(super) fn empty(&self) -> io::Result<()> {
+        clear(&self.dir)
+    }
+
     pub(super) fn remove(self, bucket: &Bucket) -> io::Result<()> {
-        clear(&self.dir)?;
+        self.empty()?;
         unlink(
             &bucket.dir,
             OsStr::new(super::disk::PAYLOAD),

@@ -3,6 +3,7 @@ mod fixtures;
 mod go;
 mod junit;
 mod per_file;
+mod ram_builds;
 mod retry_reporters;
 mod runner_start;
 mod rust;
