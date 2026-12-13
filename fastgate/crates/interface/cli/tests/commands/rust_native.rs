@@ -1,10 +1,8 @@
 //! Drive the real CLI and lease through Cargo and rustfmt's native result boundaries.
 
-use crate::common::{Sample, code, git};
+use crate::common::{Sample, code, git, write, write_script};
 use serde_json::Value;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
-use std::path::Path;
 
 const CONFIG: &str = r#"
 [share]
@@ -82,16 +80,11 @@ fn configure_project(sample: Sample) -> Sample {
         ("cargo-clippy", "#!/bin/sh\nexit 1\n"),
         ("clippy-driver", "#!/bin/sh\nexit 1\n"),
     ] {
-        executable(&bin.join(name), contents);
+        write_script(&bin.join(name), contents);
     }
     git(root, &["add", "."]);
     git(root, &["commit", "-qm", "Rust fixture"]);
     sample
-}
-
-fn executable(path: &Path, contents: &str) {
-    fs::write(path, contents).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 fn report(sample: &Sample, args: &[&str], expected: i32) -> Value {
@@ -160,20 +153,12 @@ fn fresh_gate_invocations(sample: &Sample) -> (Value, usize) {
 fn rust_native_typecheck_needs_fresh_package_evidence_after_an_edit() {
     let sample = project();
     report(&sample, &["gate", "--all"], 0);
-    fs::write(
-        sample.dir.path().join("src/lib.rs"),
-        format!("{LIB}// bad-type\n"),
-    )
-    .unwrap();
+    sample.write("src/lib.rs", &format!("{LIB}// bad-type\n"));
     let doc = report(&sample, &["typecheck"], 1);
     assert_eq!(doc["units"][0]["status"], "failed", "{doc:#}");
     assert_eq!(doc["units"][0]["findings"][0]["rule"], "E0308");
 
-    fs::write(
-        sample.dir.path().join("src/lib.rs"),
-        format!("{LIB}// no-package\n"),
-    )
-    .unwrap();
+    sample.write("src/lib.rs", &format!("{LIB}// no-package\n"));
     let doc = report(&sample, &["typecheck"], 3);
     assert_eq!(doc["units"][0]["status"], "not-run", "{doc:#}");
 }
@@ -197,11 +182,7 @@ fn rust_native_rustfmt_checks_only_the_changed_file_and_binds_that_scope() {
 #[test]
 fn rust_native_refuses_cargo_source_drift() {
     let sample = project();
-    fs::write(
-        sample.dir.path().join("src/lib.rs"),
-        format!("{LIB}// change-during-check\n"),
-    )
-    .unwrap();
+    sample.write("src/lib.rs", &format!("{LIB}// change-during-check\n"));
     let doc = report(&sample, &["typecheck"], 3);
     assert!(
         doc["diagnostics"]
@@ -216,11 +197,7 @@ fn rust_native_refuses_cargo_source_drift() {
 #[test]
 fn rust_native_denies_json_warnings_even_when_cargo_exits_zero() {
     let sample = project();
-    fs::write(
-        sample.dir.path().join("src/lib.rs"),
-        format!("{LIB}// warning-only\n"),
-    )
-    .unwrap();
+    sample.write("src/lib.rs", &format!("{LIB}// warning-only\n"));
     let doc = report(&sample, &["typecheck"], 1);
     let warning = doc["units"][0]["findings"]
         .as_array()
@@ -240,11 +217,7 @@ fn gate_counts_clippy_submodule_coverage_but_refuses_orphans() {
     git(root, &["add", "build.rs"]);
     git(root, &["commit", "-qm", "declare a build script"]);
     fs::write(root.join("build.rs"), "fn main() { /* changed */ }\n").unwrap();
-    fs::write(
-        root.join("src/child.rs"),
-        "pub fn child() { /* changed */ }\n",
-    )
-    .unwrap();
+    write(root, "src/child.rs", "pub fn child() { /* changed */ }\n");
     let doc = report(&sample, &["gate", "--changed"], 0);
     assert_eq!(doc["rungs"][0]["status"], "passed");
     assert_eq!(doc["rungs"][1]["status"], "passed");
@@ -268,11 +241,7 @@ fn a_rust_compile_error_stops_the_changed_ladder() {
         root,
         &["commit", "-qam", "use Clippy as the only lint unit"],
     );
-    fs::write(
-        sample.dir.path().join("src/lib.rs"),
-        format!("{LIB}// bad-type\n"),
-    )
-    .unwrap();
+    sample.write("src/lib.rs", &format!("{LIB}// bad-type\n"));
     let doc = report(&sample, &["gate", "--changed"], 1);
     let rows = doc["rungs"].as_array().unwrap();
     assert_eq!(rows[0]["status"], "failed");

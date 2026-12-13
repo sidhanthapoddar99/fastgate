@@ -3,17 +3,13 @@
 //! and a pass stored from its group's build is never reused by a run that builds it alone, even
 //! when both runs select as many targets and the coordinator is the one deciding.
 
-use super::{Project, a_worker_ran, executions, reused, row, run_targets, workspace_with};
+use super::{a_worker_ran, executions, reused, run_targets, workspace_with};
+use crate::common::{Sample, target};
 use serde_json::Value;
 
 /// A run of `names`, started as a shell starts it, with `PWD` naming its folder.
-fn run(project: &Project, names: &[&str]) -> Value {
-    let root = project
-        .sample
-        .dir
-        .path()
-        .to_str()
-        .expect("a UTF-8 fixture path");
+fn run(project: &Sample, names: &[&str]) -> Value {
+    let root = project.dir.path().to_str().expect("a UTF-8 fixture path");
     let (exit, report) = run_targets(project, &[], names, &[("PWD", root)]);
     assert_eq!(exit, 0, "{report}");
     report
@@ -21,12 +17,12 @@ fn run(project: &Project, names: &[&str]) -> Value {
 
 /// Whether the decision drew `name`'s matching pass for a verification sample, which runs fresh.
 fn sampled(report: &Value, name: &str) -> bool {
-    row(report, name)["cache"]["state"] == "sampled"
+    target(report, name)["cache"]["state"] == "sampled"
 }
 
 /// The workspace where `alpha` builds with its group beside `beta` and alone beside `gamma`:
 /// `gamma` builds with another profile, so it never joins `alpha`'s group.
-fn workspace() -> Project {
+fn workspace() -> Sample {
     workspace_with(|name| match name {
         "gamma" => "profile = 'release'\n".to_owned(),
         _ => String::new(),
@@ -36,9 +32,9 @@ fn workspace() -> Project {
 /// Runs `names` once, which stores their passes as `alpha` builds there as `build`, then again
 /// until the coordinator reuses every one of them, which starts no worker. Only a lookup drawn
 /// for a verification sample runs its pass fresh, and then the run is repeated.
-fn stored_and_reused(project: &Project, names: &[&str], build: &str) {
+fn stored_and_reused(project: &Sample, names: &[&str], build: &str) {
     let first = run(project, names);
-    assert_eq!(row(&first, "alpha")["rust_build"], build, "{first}");
+    assert_eq!(target(&first, "alpha")["rust_build"], build, "{first}");
     let mut settled = Value::Null;
     for _ in 0..3 {
         settled = run(project, names);
@@ -57,14 +53,14 @@ fn stored_and_reused(project: &Project, names: &[&str], build: &str) {
 
 /// Runs `names` and checks that `alpha` builds as `build`, matched none of its passes, and ran its
 /// case.
-fn ran_fresh(project: &Project, names: &[&str], build: &str) {
+fn ran_fresh(project: &Sample, names: &[&str], build: &str) {
     let before = executions(project).len();
     let report = run(project, names);
     assert!(
         !reused(&report, "alpha") && !sampled(&report, "alpha"),
         "alpha built as {build} matched a pass built the other way: {report}"
     );
-    assert_eq!(row(&report, "alpha")["rust_build"], build, "{report}");
+    assert_eq!(target(&report, "alpha")["rust_build"], build, "{report}");
     assert!(
         executions(project)[before..]
             .iter()

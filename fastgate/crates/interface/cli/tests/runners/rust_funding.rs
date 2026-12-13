@@ -5,8 +5,8 @@
 //! back while another still tests.
 
 use super::rust_group::run;
-use super::rust_pool::{log, target, workspace};
-use crate::common::fixture;
+use super::rust_pool::{log, workspace};
+use crate::common::{fixture, target};
 use std::fs;
 use std::path::Path;
 

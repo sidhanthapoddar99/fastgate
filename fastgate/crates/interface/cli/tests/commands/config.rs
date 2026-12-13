@@ -1,6 +1,7 @@
 //! `fastgate config` and `fastgate check`, run as the built binary against projects on disk.
 
 use crate::common;
+use crate::common::write;
 use serde_json::Value;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -404,23 +405,12 @@ fn the_local_file_loads_an_absolute_machine_path_and_home_prefixed_includes() {
         "fastgate.toml",
         &format!("[project]\ninclude = [\"~/part.toml\"]\n{TARGET}"),
     )]);
-    std::fs::write(
-        p.home.path().join("part.toml"),
-        "[defaults]\nbudget = \"8s\"\n",
-    )
-    .expect("home include");
+    write(p.home.path(), "part.toml", "[defaults]\nbudget = \"8s\"\n");
     let settings = p.home.path().join("machine");
     std::fs::create_dir(&settings).expect("machine folder");
-    std::fs::write(
-        settings.join("fastgate.toml"),
-        "[defaults]\nbudget = \"15s\"\n",
-    )
-    .expect("machine file");
-    std::fs::write(
-        p.dir.path().join("fastgate.local.toml"),
-        format!("config-dir = {:?}\n", settings.to_str().unwrap()),
-    )
-    .expect("local settings");
+    write(&settings, "fastgate.toml", "[defaults]\nbudget = \"15s\"\n");
+    let config = format!("config-dir = {:?}\n", settings.to_str().unwrap());
+    write(p.dir.path(), "fastgate.local.toml", &config);
     let (doc, out) = p.json(&["config", "show", "--json"], &[]);
     assert_eq!(common::code(&out), 0, "{doc:#}");
     let values = doc["values"].as_array().expect("effective values");
@@ -604,11 +594,7 @@ fn global_deprecation_warning_appears_once_in_a_run() {
     let project = Project::new(&[("fastgate.toml", TARGET)]);
     let fg_home = project.home.path().join(".fastgate");
     std::fs::create_dir_all(&fg_home).expect("mkdir .fastgate");
-    std::fs::write(
-        fg_home.join("fastgate.toml"),
-        "[defaults]\nbudget = \"10s\"\n",
-    )
-    .expect("write global");
+    write(&fg_home, "fastgate.toml", "[defaults]\nbudget = \"10s\"\n");
     let env = [("FASTGATE_GUARD", "off")];
     let (doc, out) = project.json(&["run", "--json", "t"], &env);
     assert_eq!(out.status.code(), Some(0), "{doc}");

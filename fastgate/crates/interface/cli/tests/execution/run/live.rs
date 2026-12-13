@@ -4,8 +4,7 @@
 //! columns wide gets them folded to fit.
 
 use crate::common::Sample;
-use crate::common::terminal::pair;
-use std::io::Read;
+use crate::common::terminal::{pair, read_screen};
 
 /// Runs `fastgate` with stdout and stderr on one pseudo-terminal, `columns` wide when given and
 /// with no size set otherwise, and returns its exit code and everything the terminal showed.
@@ -26,15 +25,7 @@ fn on_a_terminal(
     let mut child = cmd.spawn().expect("the binary starts");
     // The child now holds the only handles to the terminal, so the reader ends when it exits.
     drop(cmd);
-    let mut screen = std::fs::File::from(master);
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let mut buf = [0u8; 4096];
-        while let Ok(n @ 1..) = screen.read(&mut buf) {
-            out.extend_from_slice(&buf[..n]);
-        }
-        String::from_utf8_lossy(&out).into_owned()
-    });
+    let reader = read_screen(master);
     let status = child.wait().expect("it ends");
     (status.code(), reader.join().expect("the terminal's output"))
 }

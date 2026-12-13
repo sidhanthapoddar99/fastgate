@@ -4,10 +4,11 @@
 
 use super::{
     FAILING_LIB, PASSING_LIB, TARGETS, build_script_workspace, commit_workspace, log_compile_count,
-    target_entry, workspace, write_crate, write_with_restored_mtime,
+    workspace, write_with_restored_mtime,
 };
-use crate::common::Sample;
-use crate::execution::verdict_cache::rust::{Project, run_targets};
+use crate::common::cargo::{write_crate, write_workspace};
+use crate::common::{Sample, target};
+use crate::execution::verdict_cache::rust::run_targets;
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::{PermissionsExt, symlink};
@@ -16,7 +17,7 @@ use std::time::Duration;
 #[test]
 fn symlink_to_dir_and_dangling_symlink_stay_green_without_thrashing() {
     let project = workspace();
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     fs::write(
         root.join("mathlib/build.rs"),
         "fn main() { println!(\"cargo::rustc-check-cfg=cfg(x)\"); }\n",
@@ -31,7 +32,7 @@ fn symlink_to_dir_and_dangling_symlink_stay_green_without_thrashing() {
 
     let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
     assert_eq!(rc2, 0, "{r2}");
-    assert!(target_entry(&r2, "leaf").get("stale_build_guard").is_none());
+    assert!(target(&r2, "leaf").get("stale_build_guard").is_none());
     assert_eq!(log_compile_count(&r2, "leaf"), 0, "must not thrash: {r2}");
 }
 
@@ -46,7 +47,7 @@ fn odd_watched_folder_settles_with_zero_compiles() {
 }
 "#;
     let project = build_script_workspace(build_rs, &[("proto/a.proto", "a\n")]);
-    let proto = project.sample.dir.path().join("proto");
+    let proto = project.dir.path().join("proto");
     symlink(".", proto.join("back")).unwrap();
     fs::write(proto.join("private"), "x").unwrap();
     fs::set_permissions(proto.join("private"), fs::Permissions::from_mode(0o000)).unwrap();
@@ -60,9 +61,7 @@ fn odd_watched_folder_settles_with_zero_compiles() {
     let (second, report) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
     assert_eq!(second, 0, "{report}");
     assert!(
-        target_entry(&report, "leaf")
-            .get("stale_build_guard")
-            .is_none(),
+        target(&report, "leaf").get("stale_build_guard").is_none(),
         "{report}"
     );
     assert_eq!(log_compile_count(&report, "leaf"), 0, "{report}");
@@ -71,7 +70,7 @@ fn odd_watched_folder_settles_with_zero_compiles() {
 #[test]
 fn chmod_refreshes_stat_memo_without_triggering_a_rebuild() {
     let project = workspace();
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
 
     let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
     assert_eq!(rc1, 0, "{r1}");
@@ -90,7 +89,7 @@ fn chmod_refreshes_stat_memo_without_triggering_a_rebuild() {
     let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
     assert_eq!(rc2, 0, "{r2}");
     assert!(
-        target_entry(&r2, "leaf").get("stale_build_guard").is_none(),
+        target(&r2, "leaf").get("stale_build_guard").is_none(),
         "chmod must not trigger guard retry: {r2}"
     );
     assert_eq!(
@@ -101,7 +100,7 @@ fn chmod_refreshes_stat_memo_without_triggering_a_rebuild() {
 
     let (rc3, r3) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
     assert_eq!(rc3, 0, "{r3}");
-    assert!(target_entry(&r3, "leaf").get("stale_build_guard").is_none());
+    assert!(target(&r3, "leaf").get("stale_build_guard").is_none());
     assert_eq!(log_compile_count(&r3, "leaf"), 0, "{r3}");
 }
 
@@ -122,26 +121,17 @@ fn nested_external_path_dependencies_are_guarded_and_do_not_thrash() {
         "pub fn value() -> i32 { deep::value() }\n",
     );
 
-    let sample = Sample::new();
-    let root = sample.dir.path();
+    let project = Sample::new();
+    let root = project.dir.path();
     fs::write(root.join("fastgate.toml"), TARGETS).unwrap();
-    fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nresolver = '3'\nmembers = ['leaf']\n",
-    )
-    .unwrap();
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
-    write_crate(
-        root,
-        "leaf",
-        &format!(
-            "[dependencies]\nmathlib = {{ path = '{}' }}\n",
-            ext.join("mathlib").display()
-        ),
-        "#[test]\nfn witness() { assert_eq!(mathlib::value(), 3); }\n",
+    let uses_mathlib = format!(
+        "[dependencies]\nmathlib = {{ path = '{}' }}\n",
+        ext.join("mathlib").display()
     );
+    let test = "#[test]\nfn witness() { assert_eq!(mathlib::value(), 3); }\n";
+    write_workspace(root, &[("leaf", &uses_mathlib, test)]);
     commit_workspace(root);
-    let project = Project::new(sample);
 
     let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
     assert_eq!(rc1, 0, "{r1}");
@@ -149,7 +139,7 @@ fn nested_external_path_dependencies_are_guarded_and_do_not_thrash() {
     // Unchanged rerun compiles nothing.
     let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
     assert_eq!(rc2, 0, "{r2}");
-    assert!(target_entry(&r2, "leaf").get("stale_build_guard").is_none());
+    assert!(target(&r2, "leaf").get("stale_build_guard").is_none());
     assert_eq!(log_compile_count(&r2, "leaf"), 0, "{r2}");
 
     // Restored-mtime edit in the nested external dep `deep` is caught and fails the test.
@@ -160,7 +150,7 @@ fn nested_external_path_dependencies_are_guarded_and_do_not_thrash() {
         "restored-mtime edit in transitive external path dep must fail: {r3}"
     );
     assert_eq!(
-        target_entry(&r3, "leaf")["stale_build_guard"]["retried"],
+        target(&r3, "leaf")["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r3}"
     );
@@ -169,7 +159,7 @@ fn nested_external_path_dependencies_are_guarded_and_do_not_thrash() {
 #[test]
 fn build_script_writing_into_src_converges_without_thrashing() {
     let project = workspace();
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     fs::write(
         root.join("mathlib/build.rs"),
         "fn main() {\n    println!(\"cargo::rerun-if-changed=in.txt\");\n    std::fs::write(\"src/gen.rs\", std::fs::read(\"in.txt\").unwrap()).unwrap();\n}\n",
@@ -190,7 +180,7 @@ fn build_script_writing_into_src_converges_without_thrashing() {
     let (rc2, r2) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
     assert_eq!(rc2, 0, "{r2}");
     assert!(
-        target_entry(&r2, "leaf").get("stale_build_guard").is_none(),
+        target(&r2, "leaf").get("stale_build_guard").is_none(),
         "build-script-generated file must settle on run 1 without retrying on run 2: {r2}"
     );
     assert_eq!(
@@ -202,6 +192,6 @@ fn build_script_writing_into_src_converges_without_thrashing() {
     // Run 3 also compiles nothing.
     let (rc3, r3) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
     assert_eq!(rc3, 0, "{r3}");
-    assert!(target_entry(&r3, "leaf").get("stale_build_guard").is_none());
+    assert!(target(&r3, "leaf").get("stale_build_guard").is_none());
     assert_eq!(log_compile_count(&r3, "leaf"), 0, "{r3}");
 }

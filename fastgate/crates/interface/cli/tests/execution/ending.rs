@@ -6,7 +6,7 @@
 //! and kills a tree its own way.
 
 use crate::common;
-use crate::common::{Sample, alive, code, tidy};
+use crate::common::{Sample, alive, code, tidy, write_script};
 use serde_json::Value;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -464,8 +464,6 @@ budget = "1m"
 }
 
 fn write_commit_probe(bin: &std::path::Path) {
-    use std::os::unix::fs::PermissionsExt;
-
     std::fs::create_dir(bin).expect("mkdir");
     let real = String::from_utf8(
         Command::new("sh")
@@ -478,9 +476,9 @@ fn write_commit_probe(bin: &std::path::Path) {
     let stand_in = bin.join("git");
     // The probe must stay alive longer than the fixture's 500 ms retirement grace,
     // even if the target already started before Git reached this invocation.
-    std::fs::write(
+    write_script(
         &stand_in,
-        format!(
+        &format!(
             r#"#!/bin/sh
 set -e
 case "$*" in
@@ -495,7 +493,5 @@ exec {} "$@"
 "#,
             real.trim()
         ),
-    )
-    .expect("write");
-    std::fs::set_permissions(&stand_in, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    );
 }

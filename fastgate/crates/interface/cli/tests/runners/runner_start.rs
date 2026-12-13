@@ -1,7 +1,7 @@
 //! The launcher separates a producer's startup from its workload result.
 
 use crate::common;
-use crate::common::{Sample, code, stdout};
+use crate::common::{Sample, code, stdout, write_script};
 
 #[test]
 fn an_invalid_utf8_guard_value_is_a_usage_error() {
@@ -91,14 +91,13 @@ env = { "my.setting" = "value-sent" }
 
 #[test]
 fn a_cap_during_startup_is_not_a_timed_out_workload() {
-    use std::os::unix::fs::PermissionsExt;
     if common::guard_off() {
         return;
     }
     let s = Sample::new();
     let root = s.dir.path();
     let shim = root.join("bash");
-    std::fs::write(
+    write_script(
         &shim,
         r#"#!/bin/sh
 if [ "$4" = fastgate-guard ]; then
@@ -110,9 +109,7 @@ if [ "$4" = fastgate-guard ]; then
 fi
 exec /bin/bash "$@"
 "#,
-    )
-    .expect("guard fixture");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    );
     let path = format!(
         "{}:{}",
         root.display(),
@@ -179,7 +176,6 @@ fn run_to_preflight(s: &Sample, path: &str) -> std::process::Output {
 
 #[test]
 fn a_scope_that_systemd_refuses_ends_the_run_at_once_with_the_reason() {
-    use std::os::unix::fs::PermissionsExt;
     if common::guard_off() {
         return;
     }
@@ -189,18 +185,16 @@ fn a_scope_that_systemd_refuses_ends_the_run_at_once_with_the_reason() {
     let script = format!(
         "#!/bin/sh\nfor argument do\n    [ \"$argument\" != fastgate-guard ] || {{ echo '{refusal}' >&2; exit 1; }}\ndone\nexec /usr/bin/systemd-run \"$@\"\n"
     );
-    std::fs::write(&shim, script).expect("refusing launcher");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    write_script(&shim, &script);
     let path = format!(
         "{}:{}",
         s.dir.path().display(),
         std::env::var("PATH").expect("PATH")
     );
-    std::fs::write(
-        s.dir.path().join("fastgate.toml"),
+    s.write(
+        "fastgate.toml",
         "[target.t]\nrunner='command'\ntimeout='120s'\ncommand=['true']\n",
-    )
-    .expect("config");
+    );
     let began = std::time::Instant::now();
     let out = s.run_env(
         &["run", "--json"],
@@ -213,13 +207,12 @@ fn a_scope_that_systemd_refuses_ends_the_run_at_once_with_the_reason() {
 
 #[test]
 fn a_brief_adopted_helper_gets_the_remaining_scope_retirement_grace() {
-    use std::os::unix::fs::PermissionsExt;
     if common::guard_off() {
         return;
     }
     let s = Sample::new();
     let shim = s.dir.path().join("systemd-run");
-    std::fs::write(
+    write_script(
         &shim,
         r#"#!/bin/sh
 for argument do
@@ -238,19 +231,16 @@ for argument do
 done
 exec /usr/bin/systemd-run "$@"
 "#,
-    )
-    .expect("scoped launcher fixture");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    );
     let path = format!(
         "{}:{}",
         s.dir.path().display(),
         std::env::var("PATH").expect("PATH")
     );
-    std::fs::write(
-        s.dir.path().join("fastgate.toml"),
+    s.write(
+        "fastgate.toml",
         "[target.t]\nrunner='command'\ncommand=['touch','workload-done']\n",
-    )
-    .expect("config");
+    );
     let out = s.run_env(
         &["run", "--json"],
         &[("PATH", &path), ("FASTGATE_GUARD", "required")],

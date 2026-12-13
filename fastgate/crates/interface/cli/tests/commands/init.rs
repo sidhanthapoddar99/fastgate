@@ -1,4 +1,4 @@
-use crate::common::{Sample, code, stderr, stdout};
+use crate::common::{Sample, code, stderr, stdout, write};
 use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
 use rustix::fs::{CWD, Mode, mkfifoat};
 use serde_json::json;
@@ -228,10 +228,4 @@ fn write_manifests(root: &Path) {
         "pyproject.toml",
         "[project]\nname='tools'\n[tool.poetry]\npackage-mode=false\n",
     );
-}
-
-fn write(root: &Path, relative: &str, text: &str) {
-    let path = root.join(relative);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }

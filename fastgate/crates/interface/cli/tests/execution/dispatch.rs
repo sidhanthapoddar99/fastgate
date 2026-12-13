@@ -1,5 +1,6 @@
 //! The first dispatch cut packs independent jobs from separate synthetic checkouts.
 
+use crate::common::interrupt::interrupt_when_ready;
 use crate::common::{Sample, code, stdout};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -246,9 +247,6 @@ command = ["touch", "untouched.ran"]
 
 #[test]
 fn an_interrupt_preserves_the_passed_target_and_the_started_cancellation() {
-    use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
-    use std::process::Stdio;
-
     let sample = Sample::new();
     let root = sample.dir.path();
     std::fs::write(
@@ -268,29 +266,14 @@ command = ["sh", "-c", 'touch held; sleep 12']
 "#,
     )
     .unwrap();
-    let mut child = sample
-        .command()
-        // The second leaf can start only after the first capture retired.
-        .env("FG_TEST_COLD_MEMORY_MIB", "512")
-        .args(["run", "passed", "hold", "--json"])
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !root.join("held").exists() {
-        assert!(
-            child.try_wait().unwrap().is_none(),
-            "the run left before interruption"
-        );
-        assert!(
-            Instant::now() < deadline,
-            "the peer did not retire before the deadline"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let pidfd = pidfd_open(Pid::from_child(&child), PidfdFlags::empty()).unwrap();
-    pidfd_send_signal(pidfd, Signal::INT).unwrap();
-    let out = child.wait_with_output().unwrap();
+    let out = interrupt_when_ready(
+        sample
+            .command()
+            // The second leaf can start only after the first capture retired.
+            .env("FG_TEST_COLD_MEMORY_MIB", "512")
+            .args(["run", "passed", "hold", "--json"]),
+        &root.join("held"),
+    );
     let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(code(&out), 130, "{doc}");
     assert_eq!(doc["exit_code"], 130, "{doc}");

@@ -1,7 +1,8 @@
 //! Real Cargo builds a run's Rust targets of one workspace with one call, and each target keeps
 //! its own verdict.
 
-use crate::common::{Sample, code, fixture, stdout};
+use crate::common::cargo::{generate_lockfile, write_crate, write_workspace};
+use crate::common::{Sample, commit, document, fixture, target, write};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -23,12 +24,7 @@ packages = ['gamma']
 fn workspace(rust: &str) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), format!("{rust}{TARGETS}")).expect("config");
-    fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nresolver = '3'\nmembers = ['dep', 'alpha', 'beta', 'gamma']\n",
-    )
-    .expect("workspace");
+    write(root, "fastgate.toml", &format!("{rust}{TARGETS}"));
     let crates = [
         (
             "dep",
@@ -52,22 +48,8 @@ fn features() {
         ),
         ("gamma", "", "#[test]\nfn gamma() {}\n"),
     ];
-    for (name, extra, source) in crates {
-        let folder = root.join(name);
-        fs::create_dir_all(folder.join("src")).expect("crate folder");
-        fs::write(
-            folder.join("Cargo.toml"),
-            format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n{extra}"),
-        )
-        .expect("crate manifest");
-        fs::write(folder.join("src/lib.rs"), source).expect("crate source");
-    }
-    let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(root)
-        .output()
-        .expect("cargo");
-    assert!(lock.status.success(), "{lock:?}");
+    write_workspace(root, &crates);
+    generate_lockfile(root);
     sample
 }
 
@@ -129,22 +111,8 @@ pub(super) fn run(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) {
         .chain(words.iter().copied())
         .chain(["--json", "--no-fail-fast"])
         .collect();
-    let out = fixture::run(
-        sample.dir.path(),
-        &sample.home.path().join("fastgate"),
-        &args,
-        &[("PATH", path)],
-    );
-    let doc =
-        serde_json::from_slice(&out.stdout).unwrap_or_else(|err| panic!("{err}: {}", stdout(&out)));
-    (doc, code(&out))
-}
-
-pub(super) fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
-    doc["targets"]
-        .as_array()
-        .and_then(|rows| rows.iter().find(|row| row["name"] == name))
-        .unwrap_or_else(|| panic!("no row for {name}: {doc}"))
+    let home = sample.home.path().join("fastgate");
+    fixture::run_json(sample.dir.path(), &home, &args, &[("PATH", path)])
 }
 
 fn expect_extra(sample: &Sample) {
@@ -226,30 +194,22 @@ fn peak_jobs(log: &str) -> u32 {
 fn workspace_with_zeta(config: &str) -> Sample {
     let sample = workspace("");
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), config).expect("config");
-    fs::write(root.join("alpha/src/lib.rs"), "#[test]\nfn alpha() {}\n").expect("alpha");
-    let zeta = root.join("zeta");
-    fs::create_dir_all(zeta.join("src")).expect("zeta");
-    fs::write(
-        zeta.join("Cargo.toml"),
-        "[package]\nname = 'zeta'\nversion = '0.1.0'\nedition = '2024'\n[features]\nx = []\n",
-    )
-    .expect("zeta manifest");
-    fs::write(zeta.join("src/lib.rs"), "#[test]\nfn zeta() {}\n").expect("zeta source");
+    write(root, "fastgate.toml", config);
+    write(root, "alpha/src/lib.rs", "#[test]\nfn alpha() {}\n");
+    write_crate(
+        root,
+        "zeta",
+        "[features]\nx = []\n",
+        "#[test]\nfn zeta() {}\n",
+    );
     fs::write(
         root.join("Cargo.toml"),
         "[workspace]\nresolver = '3'\nmembers = ['dep', 'alpha', 'beta', 'gamma', 'zeta']\n",
     )
     .expect("workspace");
-    let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(root)
-        .output()
-        .expect("cargo");
-    assert!(lock.status.success(), "{lock:?}");
-    fs::write(root.join(".gitignore"), "/target\n/target-zeta\n").expect("ignore");
-    crate::common::git(root, &["add", "-A"]);
-    crate::common::git(root, &["commit", "-qm", "zeta"]);
+    generate_lockfile(root);
+    write(root, ".gitignore", "/target\n/target-zeta\n");
+    commit(root, "zeta");
     sample
 }
 
@@ -279,15 +239,13 @@ target-dir = 'target-zeta'\n";
 "#;
     fs::write(root.join("alpha/build.rs"), alpha_build_rs).expect("alpha build script");
     fs::write(root.join("zeta/build.rs"), SLOW_BUILD).expect("zeta build script");
-    crate::common::git(root, &["add", "-A"]);
-    crate::common::git(root, &["commit", "-qm", "slow build scripts"]);
+    commit(root, "slow build scripts");
 
     let tools = tempfile::tempdir().expect("tools");
     let builds = tools.path().join("builds");
     let outer_lease = tools.path().join("outer-lease");
     let stored = tools.path().join("stored");
     let gate_lock = tools.path().join("gate.lock");
-    let home_dir = sample.home.path().join("fastgate");
     let fastgate_bin = env!("CARGO_BIN_EXE_fastgate");
     // A `cargo` shim that records every `--no-run` build with its start/end/jobs, and once the
     // coordinator's reuse check (`cargo -vV` #1) has missed, stores verified passes for `beta` and
@@ -344,7 +302,6 @@ fi
         ),
     );
 
-    let queue = tempfile::tempdir_in("/dev/shm").expect("queue");
     let reused = |doc: &Value| {
         ["beta", "gamma"]
             .iter()
@@ -362,8 +319,7 @@ fi
             format!("#[test]\nfn alpha() {{}}\n{edit}"),
         )
         .expect("alpha edit");
-        fs::write(root.join("zeta/build.rs"), format!("{SLOW_BUILD}{edit}"))
-            .expect("zeta build script");
+        write(root, "zeta/build.rs", &format!("{SLOW_BUILD}{edit}"));
         // Ensure beta and gamma have no pass yet before this attempt's coordinator runs.
         for name in ["beta", "gamma"] {
             fs::write(
@@ -372,28 +328,16 @@ fi
             )
             .expect("edit");
         }
-        let (mut cmd, _runtime) = fixture::command(root, &home_dir);
-        let out = cmd
-            .env("FASTGATE_PRIVATE_QUEUE", queue.path())
-            .env(
-                "FG_TEST_RUNTIME",
-                crate::common::scratch_runtime(queue.path()),
-            )
+        let out = sample
+            .kept_command()
             .env("PATH", &path)
-            .args([
-                "run",
-                "alpha",
-                "beta",
-                "gamma",
-                "zeta",
-                "--json",
-                "--no-fail-fast",
-            ])
+            .args(["run", "alpha", "beta", "gamma", "zeta"])
+            .args(["--json", "--no-fail-fast"])
             .output()
             .expect("run");
-        doc = serde_json::from_slice(&out.stdout)
-            .unwrap_or_else(|err| panic!("{err}: {}", stdout(&out)));
-        assert_eq!(code(&out), 0, "{doc}");
+        let exit;
+        (doc, exit) = document(&out);
+        assert_eq!(exit, 0, "{doc}");
         let sampled = ["beta", "gamma"]
             .iter()
             .any(|name| target(&doc, name)["cache"]["state"] == "sampled");
@@ -432,25 +376,17 @@ target-dir = 'target-zeta'\n";
     let zeta = root.join("zeta");
     let tools = tempfile::tempdir().expect("tools");
     let path = timed(tools.path());
-    // One queue and scratch folder for every run, so a reused pass sees the same environment.
-    let queue = tempfile::tempdir_in("/dev/shm").expect("queue");
     let run = |targets: &[&str]| {
-        let (mut cmd, _runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
-        let out = cmd
-            .env("FASTGATE_PRIVATE_QUEUE", queue.path())
-            .env(
-                "FG_TEST_RUNTIME",
-                crate::common::scratch_runtime(queue.path()),
-            )
+        let out = sample
+            .kept_command()
             .env("PATH", &path)
             .arg("run")
             .args(targets)
             .args(["--json", "--no-fail-fast"])
             .output()
             .expect("run");
-        let doc: Value = serde_json::from_slice(&out.stdout)
-            .unwrap_or_else(|err| panic!("{err}: {}", stdout(&out)));
-        assert_eq!(code(&out), 0, "{doc}");
+        let (doc, exit) = document(&out);
+        assert_eq!(exit, 0, "{doc}");
         doc
     };
     let reused = |doc: &Value| {
@@ -470,13 +406,12 @@ target-dir = 'target-zeta'\n";
     let mut doc = Value::Null;
     for attempt in 0..3 {
         let edit = format!("// edit {attempt}\n");
-        fs::write(root.join("alpha/build.rs"), format!("{SLOW_BUILD}{edit}"))
-            .expect("alpha build script");
+        write(root, "alpha/build.rs", &format!("{SLOW_BUILD}{edit}"));
         fs::write(
             root.join("alpha/src/lib.rs"),
             format!("#[test]\nfn alpha() {{}}\n{edit}"),
         )
-        .expect("edit");
+        .expect("alpha edit");
         fs::write(zeta.join("build.rs"), format!("{SLOW_BUILD}{edit}")).expect("zeta build script");
         fs::write(tools.path().join("builds"), "").expect("clear the build log");
         doc = run(&["alpha", "beta", "gamma", "zeta"]);

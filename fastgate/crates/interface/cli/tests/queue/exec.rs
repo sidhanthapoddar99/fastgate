@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::common::interrupt::RefusedStop;
-use crate::common::{assert_json_exit, code, conforms, stderr, stdout};
+use crate::common::{assert_json_exit, code, conforms, stderr, stdout, write, write_script};
 use fastgate_base::RunId;
 use serde_json::Value;
 use std::time::Duration;
@@ -36,11 +36,22 @@ fn read_log(doc: &Value, output: &Value) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read the log ({e})\n{doc}"))
 }
 
+/// Runs `command` through `queue exec` with a share of `memory`, which must end with `exit`. Its
+/// document and the text of its log.
+#[track_caller]
+fn exec(s: &Sample, memory: &str, command: &[&str], exit: i32) -> (Value, String) {
+    let flags = [
+        "queue", "exec", "--json", "--edit", "--memory", memory, "--",
+    ];
+    let doc = assert_json_exit(&s.run(&[&flags, command].concat()), exit);
+    let log = read_log(&doc, &doc["exec"]["output"]);
+    (doc, log)
+}
+
 #[test]
 fn an_interrupt_during_owned_setup_never_spawns_the_payload() {
     use crate::common::interrupt::interrupt_at_barrier;
     use fastgate_queue::{Store, TreeState};
-    use std::os::unix::fs::PermissionsExt;
 
     if crate::common::guard_off() {
         return;
@@ -48,7 +59,7 @@ fn an_interrupt_during_owned_setup_never_spawns_the_payload() {
     let s = sample();
     let root = s.dir.path();
     let shim = root.join("busctl");
-    std::fs::write(
+    write_script(
         &shim,
         r#"#!/bin/sh
 case " $* " in
@@ -63,9 +74,7 @@ case " $* " in
 esac
 PATH="$FG_REAL_PATH" exec busctl "$@"
 "#,
-    )
-    .expect("write manager shim");
-    std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    );
     let real = std::env::var("PATH").expect("PATH");
     let path = format!("{}:{real}", root.display());
     let out = interrupt_at_barrier(
@@ -127,11 +136,9 @@ fn pending_scope_args(wait: &[&'static str]) -> Vec<&'static str> {
 }
 
 fn pending_scope() -> RefusedStop {
-    use std::os::unix::fs::PermissionsExt;
-
     let fx = RefusedStop::new(sample());
     let shim = fx.sample.dir.path().join("systemctl");
-    std::fs::write(
+    write_script(
         &shim,
         r#"#!/bin/sh
 case " $* " in
@@ -146,9 +153,7 @@ case " $* " in
 esac
 PATH="$FG_REAL_PATH" exec systemctl "$@"
 "#,
-    )
-    .expect("write the invocation shim");
-    std::fs::set_permissions(shim, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    );
     fx
 }
 
@@ -695,17 +700,7 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
 fn a_repository_with_no_config_is_a_project_too() {
     let s = sample();
     std::fs::remove_file(s.dir.path().join("fastgate.toml")).expect("remove the config");
-    let out = s.run(&[
-        "queue",
-        "exec",
-        "--json",
-        "--edit",
-        "--memory",
-        EXEC_FIXTURE_MEMORY,
-        "--",
-        "true",
-    ]);
-    let doc = assert_json_exit(&out, 0);
+    let (doc, _) = exec(&s, EXEC_FIXTURE_MEMORY, &["true"], 0);
     assert!(
         !doc["exec"]["project"]
             .as_str()
@@ -783,36 +778,23 @@ fn a_caller_on_one_cpu_gets_one_thread_and_the_machine_stays_whole() {
 fn queue_exec_keeps_command_arguments_and_printed_credentials_out_of_retained_logs() {
     let s = sample();
     let secret = "sensitive-queue-test-42";
-    let out = s.run(&[
-        "queue",
-        "exec",
-        "--json",
-        "--edit",
-        "--memory",
-        "64MiB",
-        "--",
+    let command = [
         "sh",
         "-c",
         "printf 'received: %s\\n' \"$2\"",
         "label",
         "--token",
         secret,
-    ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
-    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    let log = doc["exec"]["output"].as_str().expect("log");
-    let text = std::fs::read_to_string(log).expect("captured output");
+    ];
+    let (_, text) = exec(&s, "64MiB", &command, 0);
     assert_eq!(text, "received: [redacted]\n");
 
     let bin = env!("CARGO_BIN_EXE_fastgate");
-    let out = s.run(&[
-        "queue", "exec", "--json", "--edit", "--memory", "64MiB", "--", bin, "queue", "exec",
-        "--edit", "--memory", "64MiB", "--", "sh", "-c", "exit 4", "label", secret,
-    ]);
-    assert_eq!(code(&out), 1, "{}", stderr(&out));
-    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    let log = doc["exec"]["output"].as_str().expect("nested log");
-    let text = std::fs::read_to_string(log).expect("nested output");
+    let command = [
+        bin, "queue", "exec", "--edit", "--memory", "64MiB", "--", "sh", "-c", "exit 4", "label",
+        secret,
+    ];
+    let (_, text) = exec(&s, "64MiB", &command, 1);
     assert!(
         !text.contains(secret),
         "argument unexpectedly appeared in nested output"
@@ -823,14 +805,7 @@ fn queue_exec_keeps_command_arguments_and_printed_credentials_out_of_retained_lo
 #[test]
 fn passwords_shaped_like_credential_headers_are_masked_in_the_retained_log() {
     let s = sample();
-    let out = s.run(&[
-        "queue",
-        "exec",
-        "--json",
-        "--edit",
-        "--memory",
-        "64MiB",
-        "--",
+    let command = [
         "sh",
         "-c",
         r#"printf 'joined: %s\nseparate: %s\nlabel: %s\nheader: %s\nprogress=%s\n' "${1#*=}" "$3" "${4#*=}" "${5#*: }" "$6""#,
@@ -841,11 +816,8 @@ fn passwords_shaped_like_credential_headers_are_masked_in_the_retained_log() {
         "--db:password=synthetic-colon-label",
         "--token: synthetic-dashed-header",
         "complete",
-    ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    let log = doc["exec"]["output"].as_str().expect("log path");
-    let text = std::fs::read_to_string(log).expect("output");
+    ];
+    let (_, text) = exec(&s, "64MiB", &command, 0);
     assert_eq!(
         text,
         "joined: [redacted]\nseparate: [redacted]\nlabel: [redacted]\nheader: [redacted]\nprogress=complete\n"
@@ -857,14 +829,8 @@ fn a_nested_plain_exec_filters_a_credential_only_it_knows() {
     let s = sample();
     let bin = env!("CARGO_BIN_EXE_fastgate");
     let script = r#"AUTH_TOKEN=fixture-nested-only exec "$1" queue exec --edit --memory 64MiB -- sh -c 'printf "inner: %s\n" "$AUTH_TOKEN"'"#;
-    let out = s.run(&[
-        "queue", "exec", "--json", "--edit", "--memory", "64MiB", "--", "sh", "-c", script,
-        "nested", bin,
-    ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
-    let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    let path = doc["exec"]["output"].as_str().expect("log");
-    let text = std::fs::read_to_string(path).expect("output");
+    let command = ["sh", "-c", script, "nested", bin];
+    let (_, text) = exec(&s, "64MiB", &command, 0);
     assert!(text.contains("inner: [redacted]"), "{text:?}");
     assert!(!text.contains("fixture-nested-only"));
 }
@@ -872,24 +838,14 @@ fn a_nested_plain_exec_filters_a_credential_only_it_knows() {
 #[test]
 fn a_labelled_authorization_argument_is_redacted_before_retention() {
     let s = sample();
-    let out = s.run(&[
-        "queue",
-        "exec",
-        "--json",
-        "--edit",
-        "--memory",
-        "64MiB",
-        "--",
+    let command = [
         "sh",
         "-c",
         r#"printf '%s\n' "$1"; printf '%s\n' "${1##* }""#,
         "echo-header",
         "Authorization: Bearer synthetic-bearer==",
-    ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    let path = doc["exec"]["output"].as_str().expect("log");
-    let text = std::fs::read_to_string(path).expect("output");
+    ];
+    let (_, text) = exec(&s, "64MiB", &command, 0);
     assert_eq!(text, "Authorization: Bearer [redacted]\n[redacted]\n");
 }
 
@@ -898,14 +854,8 @@ fn a_nested_secret_stays_redacted_across_stdout_and_stderr() {
     let s = sample();
     let bin = env!("CARGO_BIN_EXE_fastgate");
     let script = r#"AUTH_TOKEN=fixture-nested-only exec "$1" queue exec --edit --memory 64MiB -- sh -c 'printf "inner: fixture-nested-"; printf "only\n" >&2'"#;
-    let out = s.run(&[
-        "queue", "exec", "--json", "--edit", "--memory", "64MiB", "--", "sh", "-c", script,
-        "nested", bin,
-    ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    let path = doc["exec"]["output"].as_str().expect("log");
-    let text = std::fs::read_to_string(path).expect("output");
+    let command = ["sh", "-c", script, "nested", bin];
+    let (_, text) = exec(&s, "64MiB", &command, 0);
     assert!(text.contains("inner: [redacted]"), "{text:?}");
     assert!(!text.contains("fixture-nested-"));
 }
@@ -922,25 +872,8 @@ fn assert_authorization_header_values_are_masked(prefix: &str) {
     let padded = "Authorization: Bearer synthetic-padded-token==";
     let token = format!("{prefix}{token}");
     let padded = format!("{prefix}{padded}");
-    let out = s.run(&[
-        "queue",
-        "exec",
-        "--json",
-        "--edit",
-        "--memory",
-        "64MiB",
-        "--",
-        "sh",
-        "-c",
-        script,
-        "echo-token",
-        &token,
-        &padded,
-    ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    let log = doc["exec"]["output"].as_str().expect("log path");
-    let text = std::fs::read_to_string(log).expect("output");
+    let command = ["sh", "-c", script, "echo-token", &token, &padded];
+    let (_, text) = exec(&s, "64MiB", &command, 0);
     assert_eq!(
         text,
         "key: [redacted]\nkey: [redacted]\nkey: [redacted]\nkey: [redacted]\nprogress=complete\n",
@@ -963,14 +896,8 @@ fn a_nested_secret_is_filtered_before_both_streams_enter_the_same_pipe() {
     let s = sample();
     let bin = env!("CARGO_BIN_EXE_fastgate");
     let script = r#"AUTH_TOKEN=synthetic-pipe-only "$1" queue exec --edit --memory 64MiB -- sh -c 'printf "piped: synthetic-pipe-"; printf "only\n" >&2' 2>&1 | cat"#;
-    let out = s.run(&[
-        "queue", "exec", "--json", "--edit", "--memory", "64MiB", "--", "sh", "-c", script,
-        "nested", bin,
-    ]);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("JSON");
-    let log = doc["exec"]["output"].as_str().expect("log path");
-    let text = std::fs::read_to_string(log).expect("output");
+    let command = ["sh", "-c", script, "nested", bin];
+    let (_, text) = exec(&s, "64MiB", &command, 0);
     assert!(text.contains("piped: [redacted]"), "{text:?}");
     assert!(!text.contains("synthetic-pipe-"), "{text:?}");
 }
@@ -1022,26 +949,16 @@ fn a_nested_run_names_the_project_mismatch_and_says_how_to_fix_it() {
         "[project]\nid = 'inner-project'\n[target.job]\nrunner = 'command'\ncommand = ['touch', 'ran']\n",
     )
     .expect("inner project config");
-    let output = s.run(&[
-        "queue",
-        "exec",
-        "--json",
-        "--edit",
-        "--memory",
-        "64MiB",
-        "--",
+    let command = [
         env!("CARGO_BIN_EXE_fastgate"),
         "run",
         "--json",
         "--config",
         "inner.toml",
         "job",
-    ]);
-    let outer: Value = serde_json::from_slice(&output.stdout).expect("outer execution JSON");
-    let log = std::fs::read_to_string(outer["exec"]["output"].as_str().expect("log path"))
-        .expect("inner report");
+    ];
+    let (outer, log) = exec(&s, "64MiB", &command, 1);
     let inner: Value = serde_json::from_str(&log).expect("inner execution JSON");
-    assert_eq!(code(&output), 1, "{outer:#}");
     assert_eq!(outer["exec"]["exit_code"], 2, "{outer:#}");
     assert_eq!(inner["diagnostics"][0]["code"], "FG8029", "{inner:#}");
     let cause = inner["diagnostics"][0]["cause"].as_str().unwrap();
@@ -1066,24 +983,13 @@ fn assert_checkout_boundary(inner_project: &str) {
     let root = s.dir.path();
     std::fs::create_dir(root.join("other")).expect("other checkout");
     crate::common::git(&root.join("other"), &["init", "-q"]);
-    std::fs::write(
-        root.join("fastgate.toml"),
-        "[project]\nid = \"shared-name\"\n",
-    )
-    .expect("outer config");
+    write(root, "fastgate.toml", "[project]\nid = \"shared-name\"\n");
     std::fs::write(
         root.join("other/fastgate.toml"),
         format!("[project]\nid = '{inner_project}'\n[share]\ncpu = '1'\n"),
     )
     .expect("inner config");
-    let output = s.run(&[
-        "queue",
-        "exec",
-        "--json",
-        "--edit",
-        "--memory",
-        "64MiB",
-        "--",
+    let command = [
         env!("CARGO_BIN_EXE_fastgate"),
         "queue",
         "exec",
@@ -1096,11 +1002,8 @@ fn assert_checkout_boundary(inner_project: &str) {
         "--",
         "touch",
         "ran",
-    ]);
-    let doc: Value = serde_json::from_slice(&output.stdout).expect("outer execution JSON");
-    let log = std::fs::read_to_string(doc["exec"]["output"].as_str().expect("log path"))
-        .expect("inner report");
-    assert_eq!(code(&output), 1, "{doc:#}\n{log}");
+    ];
+    let (doc, log) = exec(&s, "64MiB", &command, 1);
     assert_eq!(doc["exec"]["exit_code"], 2, "{doc:#}\n{log}");
     let inner: Value = serde_json::from_str(&log).expect("inner execution JSON");
     assert_eq!(inner["diagnostics"][0]["code"], "FG8019", "{log}");
@@ -1173,22 +1076,9 @@ command = ["sh", "-ec", "dd if=/dev/zero of=writes bs=1048576 count=16 conv=fsyn
 #[test]
 fn an_unreadable_tmpdir_subtree_preserves_the_command_verdict() {
     let s = super::sample();
-    let out = s.run(&[
-        "queue",
-        "exec",
-        "--edit",
-        "--memory",
-        "64MiB",
-        "--json",
-        "--",
-        "sh",
-        "-ec",
-        r#"printf '%s\n' "$TMPDIR" > temp-location
-           mkdir -m 000 "$TMPDIR/private""#,
-    ]);
-    let text = stdout(&out);
-    assert!(out.status.success(), "{text}");
-    let result: Value = serde_json::from_str(&text).expect("report");
+    let script = r#"printf '%s\n' "$TMPDIR" > temp-location
+           mkdir -m 000 "$TMPDIR/private""#;
+    let (result, _) = exec(&s, "64MiB", &["sh", "-ec", script], 0);
     assert_eq!(result["exec"]["exit_code"], 0, "{result}");
     let path = std::fs::read_to_string(s.dir.path().join("temp-location")).expect("directory used");
     let root = path.trim();

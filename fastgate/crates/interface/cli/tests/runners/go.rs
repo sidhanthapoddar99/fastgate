@@ -1,6 +1,6 @@
 //! Real Go test inventory and results through the guarded CLI.
 
-use crate::common::{Sample, code, fixture, git, stdout};
+use crate::common::{Sample, code, fixture, git, stdout, write};
 use fastgate_store::{CacheShare, Home, Located, ProjectId, Source};
 use serde_json::Value;
 use std::fs;
@@ -26,11 +26,7 @@ fn project(test: &str) -> Sample {
     let sample = Sample::with_home(home);
     let dir = sample.dir.path();
     fs::write(dir.join("fastgate.toml"), CONFIG).expect("config");
-    fs::write(
-        dir.join("go.mod"),
-        "module example.test/fixture\n\ngo 1.24\n",
-    )
-    .expect("module");
+    write(dir, "go.mod", "module example.test/fixture\n\ngo 1.24\n");
     fs::write(dir.join("fixture_test.go"), test).expect("test");
     git(dir, &["add", "fastgate.toml", "go.mod", "fixture_test.go"]);
     git(dir, &["commit", "-qm", "Go fixture"]);

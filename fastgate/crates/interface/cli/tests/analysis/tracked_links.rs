@@ -1,7 +1,7 @@
 //! Changed-only selection widens on tracked symlinks and refuses hidden index changes.
 
 use crate::common;
-use crate::common::{Sample, code, git, git_command, stdout};
+use crate::common::{Sample, code, commit, git, git_command, stdout, write};
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -65,15 +65,10 @@ fn a_retarget_collapsing_two_fixed_includes_selects_both_automatic_targets() {
     fs::write(root.join("value"), "no override").unwrap();
     fs::write(root.join("override/value"), "override").unwrap();
     fs::write(root.join("a.toml"), "# empty include\n").unwrap();
-    fs::write(
-        root.join("b.toml"),
-        "[target.consumer]\ncwd = \"override\"\n",
-    )
-    .unwrap();
+    write(root, "b.toml", "[target.consumer]\ncwd = \"override\"\n");
     let link = root.join("z.toml");
     symlink("b.toml", &link).unwrap();
-    git(root, &["add", "-A"]);
-    git(root, &["commit", "-qm", "two fixed includes"]);
+    commit(root, "two fixed includes");
 
     let (run, out) = sample.json(&["run", "consumer"]);
     assert_eq!(code(&out), 0, "{run}");
@@ -122,8 +117,7 @@ ignore = true
     }
     let pivot = root.join("pivot");
     symlink("old", &pivot).unwrap();
-    git(root, &["add", "-A"]);
-    git(root, &["commit", "-qm", "cwd through a link"]);
+    commit(root, "cwd through a link");
     let (clean, out) = sample.json(&["plan", "--changed", "HEAD"]);
     assert_eq!(code(&out), 0, "{clean}");
     assert_eq!(clean["outcome"], "nothing-changed");

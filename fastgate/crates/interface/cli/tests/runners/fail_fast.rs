@@ -1,6 +1,6 @@
 //! Stopping a run, draining work already admitted, and testing the failing module.
 
-use crate::common::{Sample, code, fixture, stdout};
+use crate::common::{Sample, code, fixture, stdout, write};
 use fastgate_analytics::Store;
 use fastgate_analytics::timings::{
     KEEP_RUNS, case_stats, open_reader, open_reader_at, target_stats,
@@ -70,8 +70,7 @@ mod unrelated {
 "#;
 
 fn write_fixture(dir: &Path, lanes: u32) {
-    fs::create_dir(dir.join("src")).expect("source directory");
-    fs::write(dir.join("src/lib.rs"), CASES).expect("tests");
+    write(dir, "src/lib.rs", CASES);
     fs::write(dir.join("fastgate.toml"), settings(lanes)).expect("targets");
     fs::write(
         dir.join("Cargo.toml"),

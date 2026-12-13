@@ -65,8 +65,7 @@ fn a_cached_run_opens_its_checkout_once_per_process_and_decision() {
         log.display(),
         git.display()
     );
-    fs::write(bin.path().join("git"), script).unwrap();
-    fs::set_permissions(bin.path().join("git"), fs::Permissions::from_mode(0o700)).unwrap();
+    write_script(&bin.path().join("git"), &script);
     f.search = format!("{}:{FIXTURE_PATH}", bin.path().display()).into();
     f.run("one");
     assert_budgets("fresh run", &log);

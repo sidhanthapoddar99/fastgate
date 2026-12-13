@@ -7,14 +7,13 @@
 //! - A wrapper that moves a link above a source right after the compiler read it leaves no record
 //!   either.
 
-use super::{
-    FAILING_LIB, PASSING_LIB, commit_workspace, run_leaf, target_entry, workspace, write_crate,
-};
-use crate::common::Sample;
-use crate::execution::verdict_cache::rust::{Project, run_targets};
+use super::{FAILING_LIB, PASSING_LIB, commit_workspace, run_leaf, workspace};
+use crate::common::cargo::{write_crate, write_workspace};
+use crate::common::{Sample, target, write_script};
+use crate::execution::verdict_cache::rust::run_targets;
 use serde_json::Value;
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -34,10 +33,7 @@ fn real_rustc() -> String {
 
 fn write_wrapper(dir: &Path, script: &str) -> PathBuf {
     let path = dir.join("rustc-wrap.sh");
-    fs::write(&path, script).unwrap();
-    let mut perms = fs::metadata(&path).unwrap().permissions();
-    perms.set_mode(0o700);
-    fs::set_permissions(&path, perms).unwrap();
+    write_script(&path, script);
     path
 }
 
@@ -66,26 +62,22 @@ fn rustc_wrapper_changing_compiler_behind_same_script_is_caught_and_converges() 
         ),
     );
 
-    let sample = Sample::new();
-    let root = sample.dir.path();
-    fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nresolver = '3'\nmembers = ['mathlib', 'leaf']\n",
-    )
-    .unwrap();
+    let project = Sample::new();
+    let root = project.dir.path();
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
-    write_crate(
-        root,
-        "mathlib",
-        "[lints.rust]\nunexpected_cfgs = 'allow'\n",
-        "pub fn value() -> i32 { if cfg!(good_compiler) { 3 } else { 4 } }\n",
-    );
-    write_crate(
-        root,
-        "leaf",
-        "[dependencies]\nmathlib = { path = '../mathlib' }\n",
-        "#[test] fn witness() { assert_eq!(mathlib::value(), 3); }\n",
-    );
+    let crates = [
+        (
+            "mathlib",
+            "[lints.rust]\nunexpected_cfgs = 'allow'\n",
+            "pub fn value() -> i32 { if cfg!(good_compiler) { 3 } else { 4 } }\n",
+        ),
+        (
+            "leaf",
+            "[dependencies]\nmathlib = { path = '../mathlib' }\n",
+            "#[test] fn witness() { assert_eq!(mathlib::value(), 3); }\n",
+        ),
+    ];
+    write_workspace(root, &crates);
     fs::write(
         root.join("fastgate.toml"),
         format!(
@@ -95,12 +87,11 @@ fn rustc_wrapper_changing_compiler_behind_same_script_is_caught_and_converges() 
     )
     .unwrap();
     commit_workspace(root);
-    let project = Project::new(sample);
 
     // Run 1 with mode=good: passes and records compiler = "...wrapper-mode: good".
     let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc1, 0, "run 1 should pass under good compiler: {r1}");
-    assert!(target_entry(&r1, "leaf").get("stale_build_guard").is_none());
+    assert!(target(&r1, "leaf").get("stale_build_guard").is_none());
 
     // Switch underlying compiler mode to `bad` WITHOUT touching the wrapper script's mtime,
     // so Cargo's cached `.rustc_info.json` believes the compiler is unchanged.
@@ -112,7 +103,7 @@ fn rustc_wrapper_changing_compiler_behind_same_script_is_caught_and_converges() 
         rc2, 1,
         "swapped compiler behind unchanged wrapper path must fail: {r2}"
     );
-    let guard = &target_entry(&r2, "leaf")["stale_build_guard"];
+    let guard = &target(&r2, "leaf")["stale_build_guard"];
     assert_eq!(guard["retried"], Value::Bool(true), "{r2}");
     assert!(
         guard["files"]
@@ -125,7 +116,7 @@ fn rustc_wrapper_changing_compiler_behind_same_script_is_caught_and_converges() 
     let (rc3, r3) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc3, 1, "{r3}");
     assert!(
-        target_entry(&r3, "leaf").get("stale_build_guard").is_none(),
+        target(&r3, "leaf").get("stale_build_guard").is_none(),
         "repeat run under bad compiler should not thrash: {r3}"
     );
 }
@@ -165,8 +156,8 @@ fn rustc_wrapper_swapping_during_build_and_back_leaves_no_stale_pass() {
         ),
     );
 
-    let sample = Sample::new();
-    let root = sample.dir.path();
+    let project = Sample::new();
+    let root = project.dir.path();
     fs::write(
         root.join("Cargo.toml"),
         "[workspace]\nresolver = '3'\nmembers = ['mathlib', 'leaf']\n",
@@ -201,7 +192,6 @@ fn rustc_wrapper_swapping_during_build_and_back_leaves_no_stale_pass() {
     )
     .unwrap();
     commit_workspace(root);
-    let project = Project::new(sample);
 
     // Run 1: Cargo built with `good` while fastgate saw `bad`, then test flipped back to `bad`.
     // Must store no pass and must not record `bad` onto `good`'s compiled units.
@@ -216,7 +206,7 @@ fn rustc_wrapper_swapping_during_build_and_back_leaves_no_stale_pass() {
         "run 2 after A->B->A compiler swap must rebuild and fail: {r2}"
     );
     assert_eq!(
-        target_entry(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, "leaf")["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
@@ -227,7 +217,7 @@ fn rustc_wrapper_swapping_during_build_and_back_leaves_no_stale_pass() {
 #[test]
 fn link_above_a_source_moved_right_after_its_compilation_is_not_recorded() {
     let project = workspace();
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     for (folder, source) in [("one", PASSING_LIB), ("two", FAILING_LIB)] {
         fs::create_dir_all(root.join("values").join(folder)).unwrap();
         fs::write(root.join("values").join(folder).join("lib.rs"), source).unwrap();

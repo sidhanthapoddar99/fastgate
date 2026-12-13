@@ -6,9 +6,10 @@
 //! - External symlinks in packages and >10,000-file build-script watched folders still refuse passes.
 //! - Group-build isolation (editing a stamped compiled input invalidates only its target).
 
-use super::{commit_workspace, target_entry, write_crate, write_with_restored_mtime};
-use crate::common::Sample;
-use crate::execution::verdict_cache::rust::{Project, run_targets};
+use super::{commit_workspace, write_with_restored_mtime};
+use crate::common::cargo::{write_crate, write_workspace};
+use crate::common::{Sample, target, write};
+use crate::execution::verdict_cache::rust::run_targets;
 use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -42,7 +43,7 @@ impl Layout {
 }
 
 struct CaseFixture {
-    project: Project,
+    project: Sample,
     edit_path: PathBuf,
     _outside: Option<tempfile::TempDir>,
 }
@@ -50,11 +51,6 @@ struct CaseFixture {
 fn make_layout(layout: Layout, declared: bool, edit_during_run: bool) -> CaseFixture {
     let sample = Sample::new();
     let root = sample.dir.path().to_path_buf();
-    fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nresolver = '3'\nmembers = ['mathlib', 'leaf2']\n",
-    )
-    .unwrap();
     fs::create_dir_all(root.join("shared")).unwrap();
 
     let mut outside_guard = None;
@@ -108,13 +104,15 @@ fn make_layout(layout: Layout, declared: bool, edit_during_run: bool) -> CaseFix
         ),
     };
 
-    write_crate(&root, "mathlib", "", math_src);
-    write_crate(
-        &root,
-        "leaf2",
-        "[dependencies]\nmathlib = { path = '../mathlib' }\n",
-        &leaf_src,
-    );
+    let crates = [
+        ("mathlib", "", math_src),
+        (
+            "leaf2",
+            "[dependencies]\nmathlib = { path = '../mathlib' }\n",
+            &leaf_src,
+        ),
+    ];
+    write_workspace(&root, &crates);
 
     match layout {
         Layout::FolderLink => symlink("../../shared", root.join("mathlib/src/d")).unwrap(),
@@ -149,20 +147,20 @@ fn make_layout(layout: Layout, declared: bool, edit_during_run: bool) -> CaseFix
     commit_workspace(&root);
 
     CaseFixture {
-        project: Project::new(sample),
+        project: sample,
         edit_path,
         _outside: outside_guard,
     }
 }
 
 fn cache_why(report: &Value) -> &str {
-    target_entry(report, "leaf2")["cache"]["why"]
+    target(report, "leaf2")["cache"]["why"]
         .as_str()
         .unwrap_or("")
 }
 
 fn cache_state(report: &Value) -> &str {
-    target_entry(report, "leaf2")["cache"]["state"]
+    target(report, "leaf2")["cache"]["state"]
         .as_str()
         .unwrap_or("")
 }
@@ -258,8 +256,8 @@ fn link_cases_edit_during_run_never_stores_a_false_pass() {
 
 #[test]
 fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_edits() {
-    let sample = Sample::new();
-    let root = sample.dir.path();
+    let project = Sample::new();
+    let root = project.dir.path();
     fs::write(
         root.join("Cargo.toml"),
         "[workspace]\nresolver = '3'\nmembers = ['mathlib', 'leaf2']\n",
@@ -267,14 +265,12 @@ fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_ed
     .unwrap();
     fs::write(root.join(".gitignore"), "/target\n/mathlib/src/gen/\n").unwrap();
     fs::write(root.join("README.md"), "three\n").unwrap();
-    fs::create_dir_all(root.join("shared")).unwrap();
-    fs::write(root.join("shared/v.in"), "3\n").unwrap();
-    fs::create_dir_all(root.join("mathlib/src/gen")).unwrap();
-    fs::write(
-        root.join("mathlib/src/gen/extra.rs"),
+    write(root, "shared/v.in", "3\n");
+    write(
+        root,
+        "mathlib/src/gen/extra.rs",
         "pub const EXTRA: i32 = 0;\n",
-    )
-    .unwrap();
+    );
     write_crate(
         root,
         "mathlib",
@@ -318,8 +314,6 @@ fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_ed
         .status()
         .unwrap();
     assert!(status.success());
-    let project = Project::new(sample);
-    let root = project.sample.dir.path();
 
     // Run 1 stores the pass with NO `reads` entry needed for README.md, .git/HEAD, shared/v.in, or gen/extra.rs.
     let (rc1, r1) = run_targets(&project, &["--why"], &["leaf2"], &[]);
@@ -346,7 +340,7 @@ fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_ed
     assert_eq!(cache_state(&r3), "fresh", "{r3}");
 
     // Restore shared/v.in, pass, then restored-mtime edit to gitignored gen/extra.rs must fail.
-    fs::write(root.join("shared/v.in"), "3\n").unwrap();
+    write(root, "shared/v.in", "3\n");
     let (rc4, r4) = run_targets(&project, &["--why"], &["leaf2"], &[]);
     assert_eq!(rc4, 0, "{r4}");
     write_with_restored_mtime(
@@ -363,35 +357,29 @@ fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_ed
 
 #[test]
 fn group_build_stamped_compiled_input_invalidates_only_its_target() {
-    let sample = Sample::new();
-    let root = sample.dir.path();
-    fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nresolver = '3'\nmembers = ['purelib', 'dirtylib', 'clean', 'dirty']\n",
-    )
-    .unwrap();
+    let project = Sample::new();
+    let root = project.dir.path();
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
-    fs::create_dir_all(root.join("shared")).unwrap();
-    fs::write(root.join("shared/v.in"), "3\n").unwrap();
-    write_crate(root, "purelib", "", "pub fn value() -> i32 { 3 }\n");
-    write_crate(
-        root,
-        "dirtylib",
-        "",
-        "pub fn value() -> i32 { include!(\"../../shared/v.in\") }\n",
-    );
-    write_crate(
-        root,
-        "clean",
-        "[dependencies]\npurelib = { path = '../purelib' }\n",
-        "#[test] fn ok() { assert_eq!(purelib::value(), 3); }\n",
-    );
-    write_crate(
-        root,
-        "dirty",
-        "[dependencies]\ndirtylib = { path = '../dirtylib' }\n",
-        "#[test] fn ok() { assert_eq!(dirtylib::value(), 3); }\n",
-    );
+    write(root, "shared/v.in", "3\n");
+    let crates = [
+        ("purelib", "", "pub fn value() -> i32 { 3 }\n"),
+        (
+            "dirtylib",
+            "",
+            "pub fn value() -> i32 { include!(\"../../shared/v.in\") }\n",
+        ),
+        (
+            "clean",
+            "[dependencies]\npurelib = { path = '../purelib' }\n",
+            "#[test] fn ok() { assert_eq!(purelib::value(), 3); }\n",
+        ),
+        (
+            "dirty",
+            "[dependencies]\ndirtylib = { path = '../dirtylib' }\n",
+            "#[test] fn ok() { assert_eq!(dirtylib::value(), 3); }\n",
+        ),
+    ];
+    write_workspace(root, &crates);
     fs::write(
         root.join("fastgate.toml"),
         "\
@@ -412,7 +400,6 @@ cache-inputs = 'declared'
     )
     .unwrap();
     commit_workspace(root);
-    let project = Project::new(sample);
 
     // Run 1: both `clean` and `dirty` store passes (dirty stamps shared/v.in).
     let (rc1, r1) = run_targets(&project, &["--why"], &["clean", "dirty"], &[]);
@@ -422,7 +409,7 @@ cache-inputs = 'declared'
     for name in ["clean", "dirty"] {
         assert!(
             matches!(
-                target_entry(&r2, name)["cache"]["state"].as_str(),
+                target(&r2, name)["cache"]["state"].as_str(),
                 Some("reused" | "sampled")
             ),
             "{name} should match stored pass: {r2}"
@@ -430,7 +417,7 @@ cache-inputs = 'declared'
     }
 
     // Restored-mtime edit to shared/v.in invalidates ONLY `dirty` while `clean` still reuses.
-    write_with_restored_mtime(&project.sample.dir.path().join("shared/v.in"), "4\n");
+    write_with_restored_mtime(&project.dir.path().join("shared/v.in"), "4\n");
     let (rc3, r3) = run_targets(
         &project,
         &["--why", "--no-fail-fast"],
@@ -440,18 +427,18 @@ cache-inputs = 'declared'
     assert_eq!(rc3, 1, "{r3}");
     assert!(
         matches!(
-            target_entry(&r3, "clean")["cache"]["state"].as_str(),
+            target(&r3, "clean")["cache"]["state"].as_str(),
             Some("reused" | "sampled")
         ),
         "clean must keep reusing its pass: {r3}"
     );
     assert_eq!(
-        target_entry(&r3, "dirty")["cache"]["state"].as_str(),
+        target(&r3, "dirty")["cache"]["state"].as_str(),
         Some("fresh"),
         "dirty must run fresh and fail: {r3}"
     );
     assert_eq!(
-        target_entry(&r3, "dirty")["status"].as_str(),
+        target(&r3, "dirty")["status"].as_str(),
         Some("failed"),
         "{r3}"
     );

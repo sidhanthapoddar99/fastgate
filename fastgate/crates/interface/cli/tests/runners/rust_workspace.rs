@@ -1,10 +1,9 @@
 //! Real Cargo, libtest and rustdoc through the guarded runner.
 
 use crate::common;
-use crate::common::{Sample, code, fixture, stdout};
+use crate::common::{Sample, code, fixture, write, write_script};
 use serde_json::Value;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 const CONFIG: &str = "[target.rust]\nrunner = 'rust'\n";
 
@@ -20,11 +19,7 @@ fn project() -> Sample {
         "[package]\nname = 'cargo-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
     )
     .expect("manifest");
-    fs::write(
-        folder.join("Cargo.lock"),
-        "version = 4\n\n[[package]]\nname = 'cargo-fixture'\nversion = '0.1.0'\n",
-    )
-    .expect("lockfile");
+    fixture::lock(folder, "cargo-fixture");
     fs::write(
         folder.join("build.rs"),
         r#"fn main() {
@@ -48,11 +43,7 @@ fn duplicate() {
 "#,
     )
     .expect("binary");
-    fs::write(
-        folder.join("tests/integration.rs"),
-        "#[test]\nfn outside() {}\n",
-    )
-    .expect("integration");
+    write(folder, "tests/integration.rs", "#[test]\nfn outside() {}\n");
     sample
 }
 
@@ -81,15 +72,8 @@ fn run(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
         .into_iter()
         .chain(args.iter().copied())
         .collect::<Vec<_>>();
-    let out = fixture::run(
-        sample.dir.path(),
-        &sample.home.path().join("fastgate"),
-        &command,
-        env,
-    );
-    let doc =
-        serde_json::from_slice(&out.stdout).unwrap_or_else(|err| panic!("{err}: {}", stdout(&out)));
-    (doc, code(&out))
+    let home = sample.home.path().join("fastgate");
+    fixture::run_json(sample.dir.path(), &home, &command, env)
 }
 
 #[test]
@@ -455,11 +439,7 @@ fn builtin_doctests_follow_cargos_package_selection() {
 
     fs::remove_file(amber.join("lib.rs")).unwrap();
     fs::remove_file(charcoal.join("main.rs")).unwrap();
-    fs::write(
-        amber.join("main.rs"),
-        "fn main() {}\n#[test] fn unit() {}\n",
-    )
-    .unwrap();
+    write(&amber, "main.rs", "fn main() {}\n#[test] fn unit() {}\n");
     fs::write(charcoal.join("lib.rs"), LIB).unwrap();
     for config in [format!("{CONFIG}packages = ['amber']\n"), glob] {
         fs::write(root.join("fastgate.toml"), &config).unwrap();
@@ -495,7 +475,7 @@ fn the_rust_runner_uses_the_rustdoc_program_from_cargo_config() {
     fs::create_dir(root.join("tools")).unwrap();
     fs::create_dir(root.join("runner")).unwrap();
     let rustdoc = root.join("tools/configured rustdoc");
-    fs::write(
+    write_script(
         &rustdoc,
         r#"#!/bin/sh
 for arg in "$@"; do
@@ -507,9 +487,7 @@ for arg in "$@"; do
 done
 exec rustdoc "$@"
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(rustdoc, fs::Permissions::from_mode(0o755)).unwrap();
+    );
     fs::write(
         root.join(".cargo/config.toml"),
         "[build]\nrustdoc = './tools/configured rustdoc'\n",
@@ -517,11 +495,7 @@ exec rustdoc "$@"
     .unwrap();
 
     let calls = root.join("rustdoc-calls");
-    fs::write(
-        root.join("fastgate.toml"),
-        format!("{CONFIG}cwd = 'runner'\n"),
-    )
-    .unwrap();
+    write(root, "fastgate.toml", &format!("{CONFIG}cwd = 'runner'\n"));
     fs::write(&calls, "").unwrap();
     let (doc, exit) = run(&sample, &[], &[]);
     assert_eq!(exit, 0, "{doc}");

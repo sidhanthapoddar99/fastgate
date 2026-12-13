@@ -3,7 +3,7 @@
 //! change set runs exactly the targets `plan` names for it.
 
 use crate::common;
-use crate::common::{Sample, code, git};
+use crate::common::{Sample, code, git, write};
 use serde_json::Value;
 
 fn names(doc: &Value, key: &str) -> Vec<String> {
@@ -79,8 +79,7 @@ fn run_changed_runs_exactly_the_targets_plan_names() {
         mark("web").display()
     );
     std::fs::write(dir.join("fastgate.toml"), config).expect("write");
-    std::fs::create_dir_all(dir.join("lib")).expect("mkdir");
-    std::fs::write(dir.join("lib/a.rs"), "a").expect("write");
+    write(dir, "lib/a.rs", "a");
     std::fs::write(dir.join(".gitignore"), ".git-fixture-home/\nran-*\n").expect("write");
     git(dir, &["add", "-A"]);
     git(dir, &["commit", "-q", "-m", "project"]);

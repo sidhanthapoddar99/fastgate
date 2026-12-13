@@ -1,8 +1,7 @@
 //! A refused or lost systemd slice launch must not hold the machine's threads.
 
 use super::*;
-use crate::common::{assert_json_exit, code, conforms, guard_off, stderr, stdout};
-use std::os::unix::fs::PermissionsExt;
+use crate::common::{assert_json_exit, code, conforms, guard_off, stderr, stdout, write_script};
 
 /// `fastgate queue exec` of `run` on every thread the machine has.
 fn exec(s: &Sample, run: &str) -> Command {
@@ -20,8 +19,7 @@ const LOST_ANSWER: &str = "echo 'Call failed: Connection timed out' >&2; exit 1"
 fn busctl_path(s: &Sample, script: &str) -> std::ffi::OsString {
     let shim = s.home.path().join("bin/busctl");
     std::fs::create_dir_all(shim.parent().expect("shim folder")).expect("shim folder");
-    std::fs::write(&shim, format!("#!/bin/sh\n{script}\n")).expect("write busctl shim");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).expect("chmod shim");
+    write_script(&shim, &format!("#!/bin/sh\n{script}\n"));
     let mut path = shim.parent().expect("shim folder").as_os_str().to_owned();
     path.push(":");
     path.push(std::env::var_os("PATH").expect("PATH"));

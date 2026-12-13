@@ -1,6 +1,6 @@
 //! Verify that the fresh TypeScript checker receives the selected source paths.
 
-use crate::common::{Sample, code, git};
+use crate::common::{Sample, code, git, write};
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -133,8 +133,7 @@ owns = ["shared/**"]
 "#
         ));
         fs::write(&config, text).unwrap();
-        fs::create_dir(root.join("shared")).unwrap();
-        fs::write(root.join("shared/value.ts"), "export const value = 1;").unwrap();
+        write(root, "shared/value.ts", "export const value = 1;");
         git(root, &["add", "shared"]);
         let named = &["app-types"];
         run(&sample, 0, named);

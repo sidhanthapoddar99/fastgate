@@ -1,4 +1,4 @@
-use crate::common::{LIGHT_JOBS, Sample, code, conforms, git, guard_off};
+use crate::common::{LIGHT_JOBS, Sample, code, commit, conforms, git, guard_off};
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
@@ -81,8 +81,7 @@ fn configure(sample: Sample) -> Sample {
     ] {
         fs::write(root.join(path), value).unwrap();
     }
-    git(root, &["add", "-A"]);
-    git(root, &["commit", "-qm", "configure gate ladder"]);
+    commit(root, "configure gate ladder");
     sample
 }
 

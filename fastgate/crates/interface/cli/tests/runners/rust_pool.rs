@@ -2,7 +2,8 @@
 //! slots to another that still has cases waiting, and each target keeps its own verdict, limits
 //! and report.
 
-use crate::common::{Sample, code, fixture, stdout};
+use crate::common::cargo::{generate_lockfile, write_workspace};
+use crate::common::{Sample, fixture, target, write};
 use serde_json::Value;
 use std::fs;
 
@@ -34,44 +35,16 @@ pub fn wait_for(count: usize) {
 pub(super) fn workspace(config: &str, crates: &[(&str, &str)]) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), config).expect("config");
-    let members: Vec<String> = ["marks"]
-        .iter()
-        .chain(crates.iter().map(|(name, _)| name))
-        .map(|name| format!("'{name}'"))
-        .collect();
-    fs::write(
-        root.join("Cargo.toml"),
-        format!(
-            "[workspace]\nresolver = '3'\nmembers = [{}]\n",
-            members.join(", ")
-        ),
-    )
-    .expect("workspace");
-    let mut all = vec![("marks", "", MARKS.to_owned())];
-    for (name, source) in crates {
-        all.push((
-            name,
-            "[dependencies]\nmarks = { path = '../marks' }\n",
-            (*source).to_owned(),
-        ));
-    }
-    for (name, extra, source) in all {
-        let folder = root.join(name);
-        fs::create_dir_all(folder.join("src")).expect("crate folder");
-        fs::write(
-            folder.join("Cargo.toml"),
-            format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n{extra}"),
-        )
-        .expect("crate manifest");
-        fs::write(folder.join("src/lib.rs"), source).expect("crate source");
-    }
-    let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(root)
-        .output()
-        .expect("cargo");
-    assert!(lock.status.success(), "{lock:?}");
+    write(root, "fastgate.toml", config);
+    let uses_marks = "[dependencies]\nmarks = { path = '../marks' }\n";
+    let mut all = vec![("marks", "", MARKS)];
+    all.extend(
+        crates
+            .iter()
+            .map(|(name, source)| (*name, uses_marks, *source)),
+    );
+    write_workspace(root, &all);
+    generate_lockfile(root);
     sample
 }
 
@@ -81,22 +54,8 @@ fn run(sample: &Sample, targets: &[&str]) -> (Value, i32) {
         .chain(targets.iter().copied())
         .chain(["--json", "--no-fail-fast"])
         .collect();
-    let out = fixture::run(
-        sample.dir.path(),
-        &sample.home.path().join("fastgate"),
-        &args,
-        &[],
-    );
-    let doc =
-        serde_json::from_slice(&out.stdout).unwrap_or_else(|err| panic!("{err}: {}", stdout(&out)));
-    (doc, code(&out))
-}
-
-pub(super) fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
-    doc["targets"]
-        .as_array()
-        .and_then(|rows| rows.iter().find(|row| row["name"] == name))
-        .unwrap_or_else(|| panic!("no row for {name}: {doc}"))
+    let home = sample.home.path().join("fastgate");
+    fixture::run_json(sample.dir.path(), &home, &args, &[])
 }
 
 pub(super) fn log(row: &Value) -> String {

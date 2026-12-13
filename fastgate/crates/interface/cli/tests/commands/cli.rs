@@ -1,5 +1,6 @@
 //! Smoke tests that run the built `fastgate` binary.
 
+use crate::common::terminal::{pair, read_screen};
 use std::process::{Command, Output};
 
 fn run(arg: &str) -> Output {
@@ -26,16 +27,8 @@ fn help_lists_the_commands() {
 /// script's process group, here the test's, so it does not lead the terminal's foreground job.
 #[test]
 fn a_scripts_empty_command_prints_the_help_on_a_terminal_too() {
-    use rustix::fs::{Mode, OFlags};
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    use std::io::Read;
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a pseudo-terminal");
-    grantpt(&master).expect("grant it");
-    unlockpt(&master).expect("unlock it");
-    let name = ptsname(&master, Vec::new()).expect("its name");
-    let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
-    let terminal =
-        std::fs::File::from(rustix::fs::open(name.as_c_str(), flags, Mode::empty()).expect("open"));
+    let (master, terminal) = pair(None);
+    let terminal = std::fs::File::from(terminal);
     let s = crate::common::Sample::new();
     let mut cmd = s.command();
     cmd.stdin(terminal.try_clone().expect("a second handle"))
@@ -44,15 +37,7 @@ fn a_scripts_empty_command_prints_the_help_on_a_terminal_too() {
     let child = cmd.spawn().expect("the binary starts");
     // The child now holds the only handles to the terminal, so the reader ends when it exits.
     drop(cmd);
-    let mut screen = std::fs::File::from(master);
-    let reader = std::thread::spawn(move || {
-        let mut out = Vec::new();
-        let mut buf = [0u8; 4096];
-        while let Ok(n @ 1..) = screen.read(&mut buf) {
-            out.extend_from_slice(&buf[..n]);
-        }
-        String::from_utf8_lossy(&out).into_owned()
-    });
+    let reader = read_screen(master);
     let out = child.wait_with_output().expect("it ends");
     let shown = reader.join().expect("the terminal's output");
     assert_eq!(out.status.code(), Some(2), "an empty command must fail");

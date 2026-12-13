@@ -3,8 +3,9 @@
 //! JSON output must validate against `lint.json`/`typecheck.json`, and unchanged reruns must
 //! stay clean without spurious retries.
 
-use super::{commit_workspace, write_crate, write_with_restored_mtime};
+use super::{commit_workspace, write_with_restored_mtime};
 use crate::commands::schemas::{bundled, check, validator};
+use crate::common::cargo::write_workspace;
 use crate::common::{self, Sample};
 use serde_json::Value;
 use std::fs;
@@ -53,19 +54,16 @@ fn clippy_workspace(mathlib_src: &str, leaf_src: &str) -> Sample {
         "[toolchain]\nchannel = \"1.100.1\"\n",
     )
     .unwrap();
-    fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nresolver = '3'\nmembers = ['mathlib', 'leaf']\n",
-    )
-    .unwrap();
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
-    write_crate(root, "mathlib", "", mathlib_src);
-    write_crate(
-        root,
-        "leaf",
-        "[dependencies]\nmathlib = { path = '../mathlib' }\n",
-        leaf_src,
-    );
+    let crates = [
+        ("mathlib", "", mathlib_src),
+        (
+            "leaf",
+            "[dependencies]\nmathlib = { path = '../mathlib' }\n",
+            leaf_src,
+        ),
+    ];
+    write_workspace(root, &crates);
     commit_workspace(root);
     sample
 }

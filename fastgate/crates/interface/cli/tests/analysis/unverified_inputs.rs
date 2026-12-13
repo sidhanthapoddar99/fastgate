@@ -1,6 +1,6 @@
 //! Inputs without a Git comparison still reach their consumers in changed plans and runs.
 
-use crate::common::{Sample, code, git};
+use crate::common::{Sample, code, git, write};
 
 fn names(doc: &serde_json::Value) -> Vec<&str> {
     doc["targets"]
@@ -60,11 +60,7 @@ fn unverified_include_membership_and_local_config_widen_a_changed_plan() {
         .expect("fixture ignore file")
         .write_all(b"fastgate.local.toml\n")
         .expect("ignore local settings");
-    std::fs::write(
-        root.join("fastgate.local.toml"),
-        "[defaults]\nbudget = \"2s\"\n",
-    )
-    .expect("local override");
+    write(root, "fastgate.local.toml", "[defaults]\nbudget = \"2s\"\n");
     let (local, out) = s.json(&["plan", "--changed", "HEAD"]);
     assert_eq!(code(&out), 0, "{local}");
     assert_eq!(names(&local), ["t"]);
@@ -108,10 +104,8 @@ ignore = true
 "#,
     )
     .expect("config");
-    std::fs::create_dir(root.join("generated")).expect("ignored directory");
-    std::fs::write(root.join("generated/file"), "outside Git").expect("input");
-    std::fs::write(root.join(".gitignore"), ".git-fixture-home/\ngenerated/\n")
-        .expect("ignore rules");
+    write(root, "generated/file", "outside Git");
+    write(root, ".gitignore", ".git-fixture-home/\ngenerated/\n");
     std::fs::write(root.join("unrelated.md"), "before").expect("tracked file");
     git(
         root,
@@ -320,8 +314,7 @@ ignore = true
 "#,
     )
     .expect("config");
-    fs::create_dir_all(root.join("other/branch")).unwrap();
-    fs::write(root.join("other/branch/keep.txt"), "keep").unwrap();
+    write(root, "other/branch/keep.txt", "keep");
     fs::write(root.join("other/payload.txt"), "through the link").unwrap();
     fs::write(root.join("payload.txt"), "at the root").unwrap();
     let pivot = root.join("pivot");

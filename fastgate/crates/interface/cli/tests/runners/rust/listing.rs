@@ -1,10 +1,9 @@
 //! Each test binary's case list is asked for in parallel, and judged in the binaries' order.
 
 use super::{project, run, run_output};
-use crate::common::{self, Sample};
+use crate::common::{self, Sample, commit, write_script};
 use serde_json::Value;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 
 /// A crate with four test binaries: its library and three integration tests.
 fn four_binaries(wrapper: &str) -> Sample {
@@ -20,20 +19,17 @@ fn four_binaries(wrapper: &str) -> Sample {
     }
     let script = root.join("list-wrapper");
     let trace = root.join("listing-trace");
-    fs::write(
+    write_script(
         &script,
-        wrapper.replace("TRACE", &trace.display().to_string()),
-    )
-    .unwrap();
-    fs::set_permissions(&script, fs::Permissions::from_mode(0o700)).unwrap();
+        &wrapper.replace("TRACE", &trace.display().to_string()),
+    );
     fs::write(
         root.join("fastgate.toml"),
         "[target.rust]\nrunner = 'rust'\nlib = true\ntests = true\nbudget = '30s'\n\
          threads = 4\nwrap = ['./list-wrapper']\n",
     )
     .unwrap();
-    common::git(root, &["add", "-A"]);
-    common::git(root, &["commit", "-qm", "four test binaries"]);
+    commit(root, "four test binaries");
     sample
 }
 

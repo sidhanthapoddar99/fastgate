@@ -1,28 +1,18 @@
 //! Display colour hints, target locale precedence, and `pass-env` overrides in inherit mode.
 
-use super::reuse::{Project, RUST_TARGET};
-use crate::common::{code, stdout};
+use super::reuse::{PROBE, Project, RUST_TARGET};
+use crate::common::{code, stdout, write};
 use serde_json::Value;
 use std::fs;
 
 #[test]
 fn display_term_never_reaches_tests_and_different_terminals_share_one_key() {
-    let source = r#"#[test]
-fn inspect_display_vars() {
-    use std::io::Write;
-    let count = concat!(env!("CARGO_MANIFEST_DIR"), "/.git/executions");
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(count).unwrap();
-    file.write_all(b"ran\n").unwrap();
-    let out = format!(
-        "TERM={}\nCOLORTERM={}\nFASTGATE_DISPLAY_TERM={}\n",
-        std::env::var("TERM").unwrap_or_else(|_| "<unset>".into()),
-        std::env::var("COLORTERM").unwrap_or_else(|_| "<unset>".into()),
-        std::env::var("FASTGATE_DISPLAY_TERM").unwrap_or_else(|_| "<unset>".into()),
-    );
-    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/.git/display"), out).unwrap();
-}
-"#;
-    let project = Project::new(RUST_TARGET, source);
+    let project = Project::new(RUST_TARGET, PROBE);
+    let assert_terminal_unseen = || {
+        for name in ["TERM", "COLORTERM", "FASTGATE_DISPLAY_TERM"] {
+            assert_eq!(project.seen(name), None, "{name}");
+        }
+    };
     let (exit, first) = project.run_target(
         "rust",
         &[],
@@ -30,11 +20,7 @@ fn inspect_display_vars() {
     );
     assert_eq!(exit, 0, "{first}");
     assert_eq!(project.count(), 1, "{first}");
-    let observed = fs::read_to_string(project.sample.dir.path().join(".git/display")).unwrap();
-    assert_eq!(
-        observed, "TERM=<unset>\nCOLORTERM=<unset>\nFASTGATE_DISPLAY_TERM=<unset>\n",
-        "{observed}"
-    );
+    assert_terminal_unseen();
 
     // A second terminal with different TERM and COLORTERM values reuses the exact same pass.
     project.assert_reuses_origin(
@@ -50,32 +36,13 @@ fn inspect_display_vars() {
         &[("TERM", "screen-256color"), ("COLORTERM", "24bit")],
     );
     assert_eq!(exit, 0, "{fresh}");
-    let observed = fs::read_to_string(project.sample.dir.path().join(".git/display")).unwrap();
-    assert_eq!(
-        observed, "TERM=<unset>\nCOLORTERM=<unset>\nFASTGATE_DISPLAY_TERM=<unset>\n",
-        "{observed}"
-    );
+    assert_terminal_unseen();
 }
 
 #[test]
 fn target_lang_drops_fixed_lc_all_in_process_and_key() {
-    let source = r#"#[test]
-fn inspect_locale() {
-    use std::io::Write;
-    let count = concat!(env!("CARGO_MANIFEST_DIR"), "/.git/executions");
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(count).unwrap();
-    file.write_all(b"ran\n").unwrap();
-    let out = format!(
-        "LANG={}\nLC_ALL={}\n",
-        std::env::var("LANG").unwrap_or_else(|_| "<unset>".into()),
-        std::env::var("LC_ALL").unwrap_or_else(|_| "<unset>".into()),
-    );
-    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/.git/locale"), out).unwrap();
-}
-"#;
     let config = format!("{RUST_TARGET}env = {{ LANG = 'fr_FR.UTF-8' }}\n");
-    let project = Project::new(&config, source);
-    let read_locale = || fs::read_to_string(project.sample.dir.path().join(".git/locale")).unwrap();
+    let project = Project::new(&config, PROBE);
 
     let (exit, first) = project.run_target(
         "rust",
@@ -84,7 +51,7 @@ fn inspect_locale() {
     );
     assert_eq!(exit, 0, "{first}");
     assert_eq!(project.count(), 1, "{first}");
-    assert_eq!(read_locale(), "LANG=fr_FR.UTF-8\nLC_ALL=<unset>\n");
+    project.assert_seen(&[("LANG", Some("fr_FR.UTF-8")), ("LC_ALL", None)]);
 
     // Different inherited locale still reuses the target's pass.
     project.assert_reuses_origin(
@@ -100,7 +67,7 @@ fn inspect_locale() {
     let (exit, second) = project.run_target("rust", &[], &[("LANG", "C"), ("LC_ALL", "C")]);
     assert_eq!(exit, 0, "{second}");
     assert_eq!(project.count(), before + 1, "{second}");
-    assert_eq!(read_locale(), "LANG=de_DE.UTF-8\nLC_ALL=<unset>\n");
+    project.assert_seen(&[("LANG", Some("de_DE.UTF-8")), ("LC_ALL", None)]);
     assert_eq!(
         second["targets"][0]["cache"]["changed_environment"],
         serde_json::json!(["LANG"]),
@@ -110,36 +77,16 @@ fn inspect_locale() {
     // Strict mode also drops fixed LC_ALL when the target sets LANG.
     let strict_config =
         format!("[cache]\nenv-mode = 'strict'\n\n{RUST_TARGET}env = {{ LANG = 'es_ES.UTF-8' }}\n");
-    fs::write(
-        project.sample.dir.path().join("fastgate.toml"),
-        strict_config,
-    )
-    .unwrap();
+    write(project.sample.dir.path(), "fastgate.toml", &strict_config);
     let (exit, strict_run) = project.run_target("rust", &["--no-cache"], &[("LC_ALL", "C")]);
     assert_eq!(exit, 0, "{strict_run}");
-    assert_eq!(read_locale(), "LANG=es_ES.UTF-8\nLC_ALL=<unset>\n");
+    project.assert_seen(&[("LANG", Some("es_ES.UTF-8")), ("LC_ALL", None)]);
 }
 
 #[test]
 fn pass_env_keeps_builtin_names_in_inherit_mode_and_in_key() {
-    let source = r#"#[test]
-fn inspect_passed_builtin() {
-    use std::io::Write;
-    let count = concat!(env!("CARGO_MANIFEST_DIR"), "/.git/executions");
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(count).unwrap();
-    file.write_all(b"ran\n").unwrap();
-    let out = format!(
-        "SSH_AUTH_SOCK={}\nDISPLAY={}\nTERM={}\n",
-        std::env::var("SSH_AUTH_SOCK").unwrap_or_else(|_| "<unset>".into()),
-        std::env::var("DISPLAY").unwrap_or_else(|_| "<unset>".into()),
-        std::env::var("TERM").unwrap_or_else(|_| "<unset>".into()),
-    );
-    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/.git/passed"), out).unwrap();
-}
-"#;
     let config = format!("[cache]\npass-env = ['SSH_AUTH_SOCK', 'DISPLAY']\n\n{RUST_TARGET}");
-    let project = Project::new(&config, source);
-    let read_passed = || fs::read_to_string(project.sample.dir.path().join(".git/passed")).unwrap();
+    let project = Project::new(&config, PROBE);
 
     let (exit, first) = project.run_target(
         "rust",
@@ -152,10 +99,11 @@ fn inspect_passed_builtin() {
     );
     assert_eq!(exit, 0, "{first}");
     assert_eq!(project.count(), 1, "{first}");
-    assert_eq!(
-        read_passed(),
-        "SSH_AUTH_SOCK=/tmp/agent-1\nDISPLAY=:1\nTERM=<unset>\n"
-    );
+    project.assert_seen(&[
+        ("SSH_AUTH_SOCK", Some("/tmp/agent-1")),
+        ("DISPLAY", Some(":1")),
+        ("TERM", None),
+    ]);
 
     // Changing a non-passed noise variable (TERM) still reuses.
     project.assert_reuses_origin(
@@ -182,10 +130,11 @@ fn inspect_passed_builtin() {
     assert_eq!(exit, 0, "{changed}");
     assert_eq!(project.count(), before + 1, "{changed}");
     assert!(changed["targets"][0]["reused"].is_null(), "{changed}");
-    assert_eq!(
-        read_passed(),
-        "SSH_AUTH_SOCK=/tmp/agent-2\nDISPLAY=:1\nTERM=<unset>\n"
-    );
+    project.assert_seen(&[
+        ("SSH_AUTH_SOCK", Some("/tmp/agent-2")),
+        ("DISPLAY", Some(":1")),
+        ("TERM", None),
+    ]);
     assert_eq!(
         changed["targets"][0]["cache"]["changed_environment"],
         serde_json::json!(["SSH_AUTH_SOCK"]),
@@ -220,29 +169,11 @@ fn overlapping_pass_env_and_strip_session_env_is_a_config_error() {
 
 #[test]
 fn pass_env_wins_over_builtin_and_locale_names_in_both_modes() {
-    let source = r#"#[test]
-fn inspect_passed() {
-    use std::io::Write;
-    let count = concat!(env!("CARGO_MANIFEST_DIR"), "/.git/executions");
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(count).unwrap();
-    file.write_all(b"ran\n").unwrap();
-    let out = format!(
-        "DISPLAY={}\nLANG={}\nLC_ALL={}\nCLAUDECODE={}\n",
-        std::env::var("DISPLAY").unwrap_or_else(|_| "<unset>".into()),
-        std::env::var("LANG").unwrap_or_else(|_| "<unset>".into()),
-        std::env::var("LC_ALL").unwrap_or_else(|_| "<unset>".into()),
-        std::env::var("CLAUDECODE").unwrap_or_else(|_| "<unset>".into()),
-    );
-    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/.git/passed"), out).unwrap();
-}
-"#;
     for mode in ["inherit", "strict"] {
         let config = format!(
             "[cache]\nenv-mode = '{mode}'\npass-env = ['DISPLAY', 'LANG']\n\n{RUST_TARGET}"
         );
-        let project = Project::new(&config, source);
-        let read_passed =
-            || fs::read_to_string(project.sample.dir.path().join(".git/passed")).unwrap();
+        let project = Project::new(&config, PROBE);
 
         let (exit, first) = project.run_target(
             "rust",
@@ -255,11 +186,12 @@ fn inspect_passed() {
             ],
         );
         assert_eq!(exit, 0, "{mode}: {first}");
-        assert_eq!(
-            read_passed(),
-            "DISPLAY=:7\nLANG=fr_FR.UTF-8\nLC_ALL=<unset>\nCLAUDECODE=<unset>\n",
-            "{mode}"
-        );
+        project.assert_seen(&[
+            ("DISPLAY", Some(":7")),
+            ("LANG", Some("fr_FR.UTF-8")),
+            ("LC_ALL", None),
+            ("CLAUDECODE", None),
+        ]);
 
         let before = project.count();
         let (exit, second) = project.run_target(
@@ -280,11 +212,12 @@ fn inspect_passed() {
             serde_json::json!(["DISPLAY"]),
             "{mode}: {second}"
         );
-        assert_eq!(
-            read_passed(),
-            "DISPLAY=:8\nLANG=fr_FR.UTF-8\nLC_ALL=<unset>\nCLAUDECODE=<unset>\n",
-            "{mode}"
-        );
+        project.assert_seen(&[
+            ("DISPLAY", Some(":8")),
+            ("LANG", Some("fr_FR.UTF-8")),
+            ("LC_ALL", None),
+            ("CLAUDECODE", None),
+        ]);
 
         let before = project.count();
         let (exit, third) = project.run_target(
@@ -305,11 +238,12 @@ fn inspect_passed() {
             serde_json::json!(["LANG"]),
             "{mode}: {third}"
         );
-        assert_eq!(
-            read_passed(),
-            "DISPLAY=:8\nLANG=de_DE.UTF-8\nLC_ALL=<unset>\nCLAUDECODE=<unset>\n",
-            "{mode}"
-        );
+        project.assert_seen(&[
+            ("DISPLAY", Some(":8")),
+            ("LANG", Some("de_DE.UTF-8")),
+            ("LC_ALL", None),
+            ("CLAUDECODE", None),
+        ]);
     }
 }
 
@@ -331,35 +265,18 @@ fn pass_env_refuses_a_name_omitted_from_the_pass_key() {
 
 #[test]
 fn pass_env_lc_all_wins_over_target_lang_drop() {
-    let source = r#"#[test]
-fn inspect_locale() {
-    use std::io::Write;
-    let count = concat!(env!("CARGO_MANIFEST_DIR"), "/.git/executions");
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(count).unwrap();
-    file.write_all(b"ran\n").unwrap();
-    let out = format!(
-        "LC_ALL={}\nLANG={}\n",
-        std::env::var("LC_ALL").unwrap_or_else(|_| "<unset>".into()),
-        std::env::var("LANG").unwrap_or_else(|_| "<unset>".into()),
-    );
-    std::fs::write(concat!(env!("CARGO_MANIFEST_DIR"), "/.git/locale"), out).unwrap();
-}
-"#;
     for mode in ["inherit", "strict"] {
         let config = format!(
             "[cache]\nenv-mode = '{mode}'\npass-env = ['LC_ALL']\n\n{RUST_TARGET}env = {{ LANG = 'de_DE.UTF-8' }}\n"
         );
-        let project = Project::new(&config, source);
-        let read_locale =
-            || fs::read_to_string(project.sample.dir.path().join(".git/locale")).unwrap();
+        let project = Project::new(&config, PROBE);
 
         let (exit, first) = project.run_target("rust", &[], &[("LC_ALL", "fr_FR.UTF-8")]);
         assert_eq!(exit, 0, "{mode}: {first}");
-        assert_eq!(
-            read_locale(),
-            "LC_ALL=fr_FR.UTF-8\nLANG=de_DE.UTF-8\n",
-            "{mode}"
-        );
+        project.assert_seen(&[
+            ("LC_ALL", Some("fr_FR.UTF-8")),
+            ("LANG", Some("de_DE.UTF-8")),
+        ]);
 
         let before = project.count();
         let (exit, second) = project.run_target("rust", &[], &[("LC_ALL", "C")]);
@@ -371,6 +288,6 @@ fn inspect_locale() {
             serde_json::json!(["LC_ALL"]),
             "{mode}: {second}"
         );
-        assert_eq!(read_locale(), "LC_ALL=C\nLANG=de_DE.UTF-8\n", "{mode}");
+        project.assert_seen(&[("LC_ALL", Some("C")), ("LANG", Some("de_DE.UTF-8"))]);
     }
 }

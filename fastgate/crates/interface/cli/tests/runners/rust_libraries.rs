@@ -1,8 +1,8 @@
 //! A test that loads a shared library finds it as it does under `cargo test`.
 
-use super::rust_pool::{target, workspace};
-use crate::common::{code, fixture, stdout};
-use serde_json::Value;
+use super::rust_pool::workspace;
+use crate::common::cargo::generate_lockfile;
+use crate::common::{fixture, target};
 use std::fs;
 
 /// `app`'s one test calls into a C library its dependency's build script compiled, and into a Rust
@@ -55,15 +55,9 @@ fn a_test_loads_the_shared_libraries_its_build_made() {
         "app",
         "native = { path = '../native' }\nshared = { path = '../shared' }\n",
     );
-    let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(root)
-        .output()
-        .expect("cargo");
-    assert!(lock.status.success(), "{lock:?}");
+    generate_lockfile(root);
     let home = sample.home.path().join("fastgate");
-    let out = fixture::run(root, &home, &["run", "app", "--json"], &[]);
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("a report");
-    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let (doc, exit) = fixture::run_json(root, &home, &["run", "app", "--json"], &[]);
+    assert_eq!(exit, 0, "{doc}");
     assert_eq!(target(&doc, "app")["cases"]["passed"], 1, "{doc}");
 }

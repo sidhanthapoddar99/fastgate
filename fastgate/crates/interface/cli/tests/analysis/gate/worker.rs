@@ -1,12 +1,12 @@
 use super::{Sample, code, fifo, fixture, guard_off, statuses, with_test_command};
-use crate::common::{LIGHT_JOBS, interrupt};
+use crate::common::{LIGHT_JOBS, interrupt, write_script};
 use fastgate_queue::{Store, store::Scan};
 use fastgate_schedule::model::Lease;
 use fastgate_schedule::{Class, Priority};
 use serde_json::Value;
 use std::{
     fs,
-    os::unix::fs::{DirBuilderExt, PermissionsExt},
+    os::unix::fs::DirBuilderExt,
     path::Path,
     process::{Command, Output},
     time::{Duration, Instant},
@@ -155,8 +155,7 @@ pub(super) fn recording_git(calls: &Path) -> String {
         real.display()
     );
     let git = calls.join("git");
-    fs::write(&git, script).unwrap();
-    fs::set_permissions(&git, fs::Permissions::from_mode(0o755)).unwrap();
+    write_script(&git, &script);
     let path = std::env::var("PATH").unwrap_or_default();
     format!("{}:{path}", calls.display())
 }

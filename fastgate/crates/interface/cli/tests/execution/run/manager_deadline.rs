@@ -1,6 +1,5 @@
 use crate::common::interrupt::{RefusedStop, active_store, interrupt_when_ready};
-use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout};
-use std::os::unix::fs::PermissionsExt;
+use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, guard_off, stdout, write_script};
 use std::time::{Duration, Instant};
 
 #[test]
@@ -18,7 +17,7 @@ fn guard_and_queue_manager_calls_receive_the_target_start_budget() {
     std::fs::create_dir(&dir).expect("shims");
     for tool in ["systemctl", "busctl"] {
         let file = dir.join(tool);
-        std::fs::write(
+        write_script(
             &file,
             r#"#!/bin/sh
 case "$*" in
@@ -35,9 +34,7 @@ esac
 [ "$micros" -gt 15000000 ] && [ "$micros" -le 30000000 ] || exit 83
 PATH="$FG_REAL_PATH" exec "${0##*/}" "$@"
 "#,
-        )
-        .expect("write manager shim");
-        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o700)).expect("executable");
+        );
     }
     let real_path = std::env::var("PATH").expect("PATH");
     let path = format!("{}:{real_path}", dir.display());
@@ -64,7 +61,7 @@ timeout = "30s"
 "#,
     ).expect("config");
     let shim = s.dir.path().join("systemctl");
-    std::fs::write(
+    write_script(
         &shim,
         r#"#!/bin/sh
 case " $* " in
@@ -91,9 +88,7 @@ case " $* " in
 esac
 exec "$FG_SYSTEMCTL" "$@"
 "#,
-    )
-    .expect("systemctl shim");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    );
     let real_path = std::env::var("PATH").expect("PATH");
     let systemctl = std::env::split_paths(&real_path)
         .map(|dir| dir.join("systemctl"))
@@ -134,7 +129,7 @@ fn a_spawned_launcher_with_an_expired_ownership_probe_keeps_its_claim() {
     )
     .expect("config");
     let shim = s.dir.path().join("systemctl");
-    std::fs::write(
+    write_script(
         &shim,
         r#"#!/bin/sh
 case " $* " in
@@ -149,9 +144,7 @@ case " $* " in
 esac
 PATH="$FG_REAL_PATH" exec systemctl "$@"
 "#,
-    )
-    .expect("manager shim");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700)).expect("executable");
+    );
     let real = std::env::var("PATH").expect("PATH");
     let path = format!("{}:{real}", s.dir.path().display());
     let probes = s.dir.path().join("probes");

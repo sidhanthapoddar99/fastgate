@@ -10,7 +10,7 @@ mod shadow;
 mod shadow_builds;
 mod stale_guard;
 
-use crate::common::{Sample, code, stdout};
+use crate::common::{Sample, code, stdout, write_script};
 use serde_json::Value;
 use std::{
     ffi::OsString,
@@ -50,9 +50,7 @@ impl Fixture {
     }
 
     fn write(&self, name: &str, text: &str) {
-        let path = self.root().join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, text).unwrap();
+        self.sample.write(name, text);
     }
 
     fn git(&self, args: &[&str]) {
@@ -83,12 +81,8 @@ impl Fixture {
     }
 
     fn tool(&self, version: &str) {
-        self.write("reporter", &REPORTER.replace("FIXTURE_VERSION", version));
-        fs::set_permissions(
-            self.root().join("reporter"),
-            fs::Permissions::from_mode(0o700),
-        )
-        .unwrap();
+        let text = REPORTER.replace("FIXTURE_VERSION", version);
+        write_script(&self.root().join("reporter"), &text);
     }
 
     fn command(&self, variant: &str) -> Command {

@@ -1,7 +1,8 @@
 //! Stage timers and repeated-work counters appear in `run --json` across starter, coordinator and
 //! target worker processes, and stay pinned on a multi-target fixture.
 
-use crate::common::{self, Sample, fixture};
+use crate::common::cargo::{generate_lockfile, write_crate};
+use crate::common::{Sample, commit, document};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -24,7 +25,6 @@ fn without_session(cmd: &mut std::process::Command) {
 }
 pub(super) struct Fixture {
     pub(super) sample: Sample,
-    runtime: tempfile::TempDir,
 }
 
 impl Fixture {
@@ -37,7 +37,8 @@ impl Fixture {
                 "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
                  budget = '30s'\ncache-inputs = 'declared'\n"
             ));
-            write_crate(root, name);
+            let source = format!("#[test]\nfn ok_{name}() {{ assert_eq!(2 + 2, 4); }}\n");
+            write_crate(root, name, "", &source);
         }
         fs::write(root.join("fastgate.toml"), config).unwrap();
         fs::write(
@@ -46,34 +47,18 @@ impl Fixture {
         )
         .unwrap();
         fs::write(root.join(".gitignore"), "/target\n").unwrap();
-        let lock = std::process::Command::new("cargo")
-            .args(["generate-lockfile", "--offline"])
-            .current_dir(root)
-            .output()
-            .unwrap();
-        assert!(lock.status.success(), "{lock:?}");
-        common::git(root, &["add", "-A"]);
-        common::git(root, &["commit", "-qm", "stage timers fixture"]);
-        let runtime = tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime");
-        Self { sample, runtime }
+        generate_lockfile(root);
+        commit(root, "stage timers fixture");
+        Self { sample }
     }
 
     fn run_json_args(&self, args: &[&str], env: &[(&str, &str)]) -> Value {
-        let root = self.sample.dir.path();
-        let (mut cmd, _rt) = fixture::command(root, &self.sample.home.path().join("fastgate"));
-        let shared = self.runtime.path();
-        cmd.env("FASTGATE_PRIVATE_QUEUE", shared)
-            .env("FG_TEST_RUNTIME", common::scratch_runtime(shared))
-            .env(common::LIGHT_JOBS.0, common::LIGHT_JOBS.1);
+        let mut cmd = self.sample.kept_command();
         without_session(&mut cmd);
-        for (k, v) in env {
-            cmd.env(k, v);
-        }
-        let out = cmd.args(args).output().unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        assert!(out.status.success(), "stdout={stdout}\nstderr={stderr}");
-        serde_json::from_str(&stdout).unwrap_or_else(|e| panic!("bad json: {e}\n{stdout}"))
+        let out = cmd.envs(env.iter().copied()).args(args).output().unwrap();
+        let (doc, exit) = document(&out);
+        assert_eq!(exit, 0, "{doc}");
+        doc
     }
 
     pub(super) fn run_json(&self, extra: &[&str], env: &[(&str, &str)]) -> Value {
@@ -82,21 +67,6 @@ impl Fixture {
         args.extend_from_slice(&NAMES);
         self.run_json_args(&args, env)
     }
-}
-
-fn write_crate(root: &Path, name: &str) {
-    let dir = root.join(name);
-    fs::create_dir_all(dir.join("src")).unwrap();
-    fs::write(
-        dir.join("Cargo.toml"),
-        format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n"),
-    )
-    .unwrap();
-    fs::write(
-        dir.join("src/lib.rs"),
-        format!("#[test]\nfn ok_{name}() {{ assert_eq!(2 + 2, 4); }}\n"),
-    )
-    .unwrap();
 }
 
 fn assert_no_shared_metadata_left(root: &Path) {
@@ -349,19 +319,8 @@ fn command_target_emits_command_run_span() {
         "[target.echo]\nrunner = 'command'\ncommand = ['true']\n",
     )
     .unwrap();
-    common::git(root, &["add", "-A"]);
-    common::git(root, &["commit", "-qm", "command target fixture"]);
-    let runtime = tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime");
-    let (mut cmd, _rt) = fixture::command(root, &sample.home.path().join("fastgate"));
-    cmd.env("FASTGATE_PRIVATE_QUEUE", runtime.path())
-        .env("FG_TEST_RUNTIME", common::scratch_runtime(runtime.path()))
-        .env(common::LIGHT_JOBS.0, common::LIGHT_JOBS.1);
-    without_session(&mut cmd);
-    let out = cmd.args(["run", "--json", "echo"]).output().unwrap();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(out.status.success(), "stdout={stdout}\nstderr={stderr}");
-    let report: Value = serde_json::from_str(&stdout).unwrap();
+    commit(root, "command target fixture");
+    let report = Fixture { sample }.run_json_args(&["run", "--json", "echo"], &[]);
     assert_valid_spans(&report);
     assert!(has_stage(&report, "command_run"));
 }

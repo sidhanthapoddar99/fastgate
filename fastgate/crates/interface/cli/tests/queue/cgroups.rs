@@ -2,8 +2,7 @@
 //! lowered below a waiting run's ask ends the wait.
 
 use super::*;
-use crate::common::{Sample, stderr};
-use std::os::unix::fs::PermissionsExt;
+use crate::common::{Sample, stderr, write_script};
 use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
@@ -234,9 +233,9 @@ fn a_run_cap_is_installed_even_if_the_caller_first_gets_a_limit_during_startup()
     let shim = s.dir.path().join("systemd-run");
     // Hold the real launcher before systemd can start it. Closing the test's socket without
     // the authorization line exits the wrapper without starting a scope.
-    std::fs::write(
+    write_script(
         &shim,
-        format!(
+        &format!(
             r#"#!/bin/bash
 for arg in "$@"; do
     case "$arg" in
@@ -249,10 +248,7 @@ PATH="$FG_REAL_PATH" exec systemd-run "$@"
 "#,
             held::barrier_script()
         ),
-    )
-    .expect("launcher barrier");
-    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o700))
-        .expect("executable shim");
+    );
     let real = std::env::var("PATH").expect("PATH");
     let path = format!("{}:{real}", s.dir.path().display());
     let args = [

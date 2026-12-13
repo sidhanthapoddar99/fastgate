@@ -135,11 +135,7 @@ owns = ["noise.txt"]
 "#,
     );
     fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
-    fs::write(
-        sample.dir.path().join("noise.txt"),
-        "output from the test\n".repeat(60_000),
-    )
-    .unwrap();
+    sample.write("noise.txt", &"output from the test\n".repeat(60_000));
     let doc = gate(&sample, &["--all"], 0);
     assert!(
         doc["insights"]

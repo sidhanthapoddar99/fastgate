@@ -13,9 +13,10 @@ mod trust;
 mod warm_runs;
 mod watched;
 
-use super::rust::{Project, run_targets};
+use super::rust::run_targets;
 use crate::commands::schemas::{bundled, check, validator};
-use crate::common::{self, Sample, fixture};
+use crate::common::cargo::{generate_lockfile, write_workspace};
+use crate::common::{self, Sample, commit, fixture, target, write};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -34,83 +35,38 @@ cache-inputs = 'declared'
 const PASSING_LIB: &str = "pub fn value() -> i32 { 3 }\n";
 const FAILING_LIB: &str = "pub fn value() -> i32 { 4 }\n";
 
-fn workspace() -> Project {
-    let sample = Sample::new();
-    let root = sample.dir.path();
-    fs::write(root.join("fastgate.toml"), TARGETS).unwrap();
-    fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nresolver = '3'\nmembers = ['mathlib', 'leaf']\n",
-    )
-    .unwrap();
-    fs::write(root.join(".gitignore"), "/target\n").unwrap();
-    write_crate(root, "mathlib", "", PASSING_LIB);
-    write_crate(
-        root,
-        "leaf",
-        "[dependencies]\nmathlib = { path = '../mathlib' }\n",
-        "#[test]\nfn witness() { assert_eq!(mathlib::value(), 3); }\n",
-    );
-    commit_workspace(root);
-    Project::new(sample)
+fn workspace() -> Sample {
+    workspace_with(PASSING_LIB, &[])
 }
 
-fn build_script_workspace(build_rs: &str, extra_files: &[(&str, &str)]) -> Project {
+/// `mathlib`, with this library source, and `leaf`, whose one test uses it. `files` are added
+/// before the commit.
+fn workspace_with(mathlib: &str, files: &[(&str, &str)]) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     fs::write(root.join("fastgate.toml"), TARGETS).unwrap();
-    fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nresolver = '3'\nmembers = ['mathlib', 'leaf']\n",
-    )
-    .unwrap();
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
-    write_crate(
-        root,
-        "mathlib",
-        "",
-        "include!(concat!(env!(\"OUT_DIR\"), \"/val.rs\"));\npub fn value() -> i32 { V }\n",
-    );
-    fs::write(root.join("mathlib/build.rs"), build_rs).unwrap();
-    for (rel, body) in extra_files {
-        let path = root.join(rel);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, body).unwrap();
+    let uses_mathlib = "[dependencies]\nmathlib = { path = '../mathlib' }\n";
+    let test = "#[test]\nfn witness() { assert_eq!(mathlib::value(), 3); }\n";
+    let crates = [("mathlib", "", mathlib), ("leaf", uses_mathlib, test)];
+    write_workspace(root, &crates);
+    for (rel, body) in files {
+        write(root, rel, body);
     }
-    write_crate(
-        root,
-        "leaf",
-        "[dependencies]\nmathlib = { path = '../mathlib' }\n",
-        "#[test]\nfn witness() { assert_eq!(mathlib::value(), 3); }\n",
-    );
     commit_workspace(root);
-    Project::new(sample)
+    sample
 }
 
-fn write_crate(root: &Path, name: &str, extra: &str, source: &str) {
-    let folder = root.join(name);
-    fs::create_dir_all(folder.join("src")).unwrap();
-    fs::write(
-        folder.join("Cargo.toml"),
-        format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n{extra}"),
-    )
-    .unwrap();
-    fs::write(folder.join("src/lib.rs"), source).unwrap();
+fn build_script_workspace(build_rs: &str, extra_files: &[(&str, &str)]) -> Sample {
+    let mathlib =
+        "include!(concat!(env!(\"OUT_DIR\"), \"/val.rs\"));\npub fn value() -> i32 { V }\n";
+    let files = [&[("mathlib/build.rs", build_rs)], extra_files].concat();
+    workspace_with(mathlib, &files)
 }
 
 fn commit_workspace(root: &Path) {
-    let lock = Command::new("cargo")
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(root)
-        .output()
-        .expect("cargo generate-lockfile");
-    assert!(
-        lock.status.success(),
-        "cargo generate-lockfile failed: {}",
-        String::from_utf8_lossy(&lock.stderr)
-    );
-    common::git(root, &["add", "-A"]);
-    common::git(root, &["commit", "-qm", "stale-guard fixture"]);
+    generate_lockfile(root);
+    commit(root, "stale-guard fixture");
 }
 
 fn run_at_dir(
@@ -123,41 +79,23 @@ fn run_at_dir(
     let mut args = vec!["run", "--json"];
     args.extend_from_slice(extra);
     args.extend_from_slice(targets);
-    let (mut command, _runtime) = fixture::command(dir, home);
-    for (k, v) in env {
-        command.env(k, v);
-    }
-    let out = command.args(&args).output().expect("fastgate run");
-    let report: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
-        panic!(
-            "run --json was not JSON ({e}): stdout={} stderr={}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr),
-        )
-    });
-    (out.status.code().unwrap_or(-1), report)
+    let (report, exit) = fixture::run_json(dir, home, &args, env);
+    (exit, report)
 }
 
-fn target_entry<'a>(report: &'a Value, name: &str) -> &'a Value {
-    report["targets"]
-        .as_array()
-        .and_then(|arr| arr.iter().find(|t| t["name"] == name))
-        .unwrap_or_else(|| panic!("target `{name}` missing from report: {report}"))
-}
-
-fn run_leaf(project: &Project) -> (i32, Value) {
+fn run_leaf(project: &Sample) -> (i32, Value) {
     run_targets(project, &[], &["leaf"], &[])
 }
 
 /// Whether a stored pass answered for the target as it is now. A matching pass is sometimes drawn
 /// for a check, and the target then runs again although its pass could be reused.
 fn matched_pass(report: &Value) -> bool {
-    let state = &target_entry(report, "leaf")["cache"]["state"];
+    let state = &target(report, "leaf")["cache"]["state"];
     matches!(state.as_str(), Some("reused" | "sampled"))
 }
 
 /// Runs `leaf` until its pass is stored and matches, from sources no longer fresh on disk.
-fn settle_pass(project: &Project) {
+fn settle_pass(project: &Sample) {
     std::thread::sleep(Duration::from_millis(2100));
     let (first, report) = run_leaf(project);
     assert_eq!(first, 0, "{report:#}");
@@ -182,7 +120,7 @@ fn assert_valid_run_json(report: &Value) {
 }
 
 fn log_compile_count(report: &Value, target_name: &str) -> usize {
-    let log_path = target_entry(report, target_name)["log"]
+    let log_path = target(report, target_name)["log"]
         .as_str()
         .expect("target log path");
     fs::read_to_string(log_path)
@@ -209,18 +147,18 @@ fn plain_cargo_test(dir: &Path, args: &[&str], extra_env: &[(&str, &str)]) {
 #[test]
 fn restored_mtime_edit_is_caught_validated_and_never_stored_as_false_pass() {
     let project = workspace();
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
 
     let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc1, 0, "{r1}");
-    assert!(target_entry(&r1, "leaf").get("stale_build_guard").is_none());
+    assert!(target(&r1, "leaf").get("stale_build_guard").is_none());
 
     write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), FAILING_LIB);
 
     let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc2, 1, "restored-mtime edit must fail test: {r2}");
     assert_valid_run_json(&r2);
-    let guard = &target_entry(&r2, "leaf")["stale_build_guard"];
+    let guard = &target(&r2, "leaf")["stale_build_guard"];
     assert_eq!(guard["retried"], Value::Bool(true), "{r2}");
     assert!(guard["total_units"].as_u64().unwrap_or(0) >= 2, "{r2}");
     assert!(
@@ -233,13 +171,13 @@ fn restored_mtime_edit_is_caught_validated_and_never_stored_as_false_pass() {
     // Repeat run must also fail (no false pass stored) and needs no guard retry.
     let (rc3, r3) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc3, 1, "{r3}");
-    assert!(target_entry(&r3, "leaf").get("stale_build_guard").is_none());
+    assert!(target(&r3, "leaf").get("stale_build_guard").is_none());
 }
 
 #[test]
 fn clock_set_back_forgets_every_record_of_the_output_folder() {
     let project = workspace();
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
 
     let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc1, 0, "{r1}");
@@ -278,7 +216,7 @@ fn clock_set_back_forgets_every_record_of_the_output_folder() {
     let (rc3, r3) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
     assert_eq!(rc3, 0, "{r3}");
     assert_eq!(
-        target_entry(&r3, "leaf")["stale_build_guard"]["retried"],
+        target(&r3, "leaf")["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r3}"
     );
@@ -312,15 +250,15 @@ fn date_one_hour_later(folder: &Path) {
 #[test]
 fn edit_made_after_the_clock_was_set_back_is_never_hidden_by_the_older_build() {
     let project = workspace();
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc1, 0, "{r1}");
 
     // The build and its records are from an hour ahead, so Cargo finds every later edit older
     // than the build and calls the build fresh.
-    let target = root.join("target");
-    date_one_hour_later(&target);
-    for record in records(&target.join(".fastgate-build-guard")) {
+    let target_dir = root.join("target");
+    date_one_hour_later(&target_dir);
+    for record in records(&target_dir.join(".fastgate-build-guard")) {
         let text = fs::read_to_string(&record).unwrap();
         fs::write(&record, one_hour_later(&text)).unwrap();
     }
@@ -329,7 +267,7 @@ fn edit_made_after_the_clock_was_set_back_is_never_hidden_by_the_older_build() {
     let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc2, 1, "the edit must reach the test: {r2}");
     assert_eq!(
-        target_entry(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, "leaf")["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
@@ -347,7 +285,7 @@ fn edit_made_after_the_clock_was_set_back_is_never_hidden_by_the_older_build() {
     let (rc3, r3) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
     assert_eq!(rc3, 0, "{r3}");
     assert_eq!(log_compile_count(&r3, "leaf"), 0, "{r3}");
-    assert!(target_entry(&r3, "leaf").get("stale_build_guard").is_none());
+    assert!(target(&r3, "leaf").get("stale_build_guard").is_none());
 }
 
 /// The record `text` with the times of the build it describes one hour later.
@@ -367,8 +305,8 @@ fn one_hour_later(text: &str) -> String {
 
 #[test]
 fn uplifted_binary_restored_mtime_and_cp_r_target_are_caught() {
-    let sample = Sample::new();
-    let root = sample.dir.path();
+    let project = Sample::new();
+    let root = project.dir.path();
     fs::write(
         root.join("fastgate.toml"),
         "[target.app]\nrunner = 'rust'\npackages = ['app']\ntests = true\nbins = true\nbudget = '30s'\ncache-inputs = 'declared'\n",
@@ -387,19 +325,13 @@ fn uplifted_binary_restored_mtime_and_cp_r_target_are_caught() {
         "[package]\nname = 'app'\nversion = '0.1.0'\nedition = '2024'\n",
     )
     .unwrap();
-    fs::write(
-        root.join("app/src/main.rs"),
-        "fn main() { println!(\"3\"); }\n",
-    )
-    .unwrap();
+    write(root, "app/src/main.rs", "fn main() { println!(\"3\"); }\n");
     fs::write(
         root.join("app/tests/cli.rs"),
         "#[test]\nfn bin_outputs_3() {\n    let out = std::process::Command::new(env!(\"CARGO_BIN_EXE_app\")).output().unwrap();\n    assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), \"3\");\n}\n",
     )
     .unwrap();
     commit_workspace(root);
-    let project = Project::new(sample);
-    let root = project.sample.dir.path();
 
     let (rc1, r1) = run_targets(&project, &[], &["app"], &[]);
     assert_eq!(rc1, 0, "{r1}");
@@ -415,17 +347,13 @@ fn uplifted_binary_restored_mtime_and_cp_r_target_are_caught() {
         "uplifted binary restored-mtime edit must fail: {r2}"
     );
     assert_eq!(
-        target_entry(&r2, "app")["stale_build_guard"]["retried"],
+        target(&r2, "app")["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
 
     // 2. Restore a passing build, cp -r target (breaks hard links), edit main.rs, restore backup.
-    fs::write(
-        root.join("app/src/main.rs"),
-        "fn main() { println!(\"3\"); }\n",
-    )
-    .unwrap();
+    write(root, "app/src/main.rs", "fn main() { println!(\"3\"); }\n");
     let (rc3, r3) = run_targets(&project, &[], &["app"], &[]);
     assert_eq!(rc3, 0, "{r3}");
 
@@ -438,11 +366,7 @@ fn uplifted_binary_restored_mtime_and_cp_r_target_are_caught() {
         .unwrap();
     assert!(copy_status.success());
 
-    fs::write(
-        root.join("app/src/main.rs"),
-        "fn main() { println!(\"4\"); }\n",
-    )
-    .unwrap();
+    write(root, "app/src/main.rs", "fn main() { println!(\"4\"); }\n");
     fs::remove_dir_all(root.join("target")).unwrap();
     let restore_status = Command::new("cp")
         .args(["-r"])

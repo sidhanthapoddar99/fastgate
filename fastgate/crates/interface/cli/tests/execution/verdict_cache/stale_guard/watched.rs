@@ -3,9 +3,10 @@
 //! targets Cargo finds by name, and files in the output folder that Cargo did not write.
 
 use super::*;
+use crate::common::cargo::write_crate;
 use std::os::unix::fs::symlink;
 
-fn run_leaf_env(project: &Project, env: &[(&str, &str)]) -> (i32, Value) {
+fn run_leaf_env(project: &Sample, env: &[(&str, &str)]) -> (i32, Value) {
     run_targets(project, &[], &["leaf"], env)
 }
 
@@ -33,7 +34,7 @@ fn main() {
 }
 "#;
     let project = build_script_workspace(build_rs, &[("proto/a.proto", "a\n")]);
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     fs::write(
         root.join("mathlib/src/lib.rs"),
         "pub fn value() -> i32 { if env!(\"PROTO_COUNT\") == \"1\" { 3 } else { 4 } }\n",
@@ -112,7 +113,7 @@ fn main() {
     // The case itself changes the folder: first with a new file, then with a file's content.
     for change in ["b.proto", "a.proto"] {
         let project = build_script_workspace(count_files, &[("proto/a.proto", "a\n")]);
-        let root = project.sample.dir.path();
+        let root = project.dir.path();
         fs::write(root.join(".gitignore"), "/target\n/proto\n").unwrap();
         fs::write(
             root.join("mathlib/src/lib.rs"),
@@ -145,7 +146,7 @@ fn symlink_on_the_way_retarget_and_escape_are_handled_safely() {
         return;
     }
     let project = workspace();
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     fs::create_dir_all(root.join("sch/a")).unwrap();
     fs::create_dir_all(root.join("sch/b")).unwrap();
     fs::write(root.join("sch/a/v.rs"), PASSING_LIB).unwrap();
@@ -196,7 +197,7 @@ fn two_files_of_one_module_name_do_not_stop_reuse() {
         return;
     }
     let project = workspace();
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     let source = root.join("mathlib/src");
     fs::create_dir_all(source.join("foo")).unwrap();
     fs::write(source.join("foo.rs"), PASSING_LIB).unwrap();
@@ -218,7 +219,7 @@ fn ignored_file_that_adds_a_build_target_invalidates_declared_pass() {
         return;
     }
     let project = workspace();
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     fs::write(root.join(".gitignore"), "/target\n/mathlib/build.rs\n").unwrap();
     fs::write(
         root.join("mathlib/src/lib.rs"),
@@ -247,7 +248,7 @@ fn file_in_the_output_folder_that_this_build_did_not_write_is_an_input() {
     }
     for folder in ["target/generated", "target/wasm/release/deps"] {
         let project = workspace();
-        let root = project.sample.dir.path();
+        let root = project.dir.path();
         let generated = root.join(folder).join("value.rs");
         fs::create_dir_all(generated.parent().unwrap()).unwrap();
         fs::write(root.join(folder).join("../.cargo-lock"), "").unwrap();
@@ -276,7 +277,7 @@ fn variable_the_compiler_read_and_no_key_holds_keeps_no_pass() {
         return;
     }
     let project = workspace();
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     fs::write(
         root.join("mathlib/src/lib.rs"),
         "pub fn value() -> i32 { if option_env!(\"OLDPWD\") == Some(\"/four\") { 4 } else { 3 } }\n",
@@ -304,7 +305,7 @@ fn main() {
 }
 "#;
     let project = build_script_workspace(build_rs, &[]);
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     fs::write(
         root.join("mathlib/src/lib.rs"),
         "pub fn value() -> i32 { env!(\"BUILD_VAL\").parse().unwrap_or(0) }\n",
@@ -346,8 +347,8 @@ fn proc_macro_tracked_folder_invalidates_declared_pass_on_new_file() {
     if common::guard_off() {
         return;
     }
-    let sample = Sample::new();
-    let root = sample.dir.path();
+    let project = Sample::new();
+    let root = project.dir.path();
     fs::write(root.join("fastgate.toml"), TARGETS).unwrap();
     fs::write(
         root.join("Cargo.toml"),
@@ -355,8 +356,7 @@ fn proc_macro_tracked_folder_invalidates_declared_pass_on_new_file() {
     )
     .unwrap();
     fs::write(root.join(".gitignore"), "/target\n/assets\n").unwrap();
-    fs::create_dir_all(root.join("assets")).unwrap();
-    fs::write(root.join("assets/a.txt"), "a").unwrap();
+    write(root, "assets/a.txt", "a");
 
     fs::create_dir_all(root.join("dirmac/src")).unwrap();
     fs::write(
@@ -392,8 +392,6 @@ pub fn count_assets(_input: TokenStream) -> TokenStream {
         "#[test]\nfn witness() { assert_eq!(mathlib::value(), 3); }\n",
     );
     commit_workspace(root);
-    let project = Project::new(sample);
-    let root = project.sample.dir.path();
 
     std::thread::sleep(std::time::Duration::from_millis(2100));
     let bootstrap = [("RUSTC_BOOTSTRAP", "1")];
@@ -431,7 +429,7 @@ fn main() {
 }
 "#;
     let project = build_script_workspace(build_rs, &[]);
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     fs::write(root.join(".gitignore"), "/target\n/opt.txt\n").unwrap();
     fs::write(
         root.join("mathlib/src/lib.rs"),

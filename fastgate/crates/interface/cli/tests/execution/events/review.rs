@@ -1,5 +1,5 @@
 use super::{LIGHT_JOBS, Sample, code, fixture, fs, records, stdout, verify_stream};
-use crate::common::{self, interrupt};
+use crate::common::{self, interrupt, write};
 use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
 use serde_json::Value;
 use std::{
@@ -22,12 +22,11 @@ fn a_red_build_points_to_the_failed_targets_build_log() {
     )
     .unwrap();
     fixture::lock(root, "event-fixture");
-    fs::create_dir(root.join("src")).unwrap();
-    fs::write(
-        root.join("src/lib.rs"),
+    write(
+        root,
+        "src/lib.rs",
         "compile_error!(\"fixture compiler failure\");\n",
-    )
-    .unwrap();
+    );
     let out = fixture::run(
         root,
         &sample.home.path().join("fastgate"),

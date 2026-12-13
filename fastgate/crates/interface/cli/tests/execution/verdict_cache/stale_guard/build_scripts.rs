@@ -2,7 +2,8 @@
 //! `rerun-if-changed`), folders named `target` inside a package, and future mtimes on unrelated
 //! package files.
 
-use super::{build_script_workspace, settle_pass, target_entry, write_with_restored_mtime};
+use super::{build_script_workspace, settle_pass, write_with_restored_mtime};
+use crate::common::target;
 use crate::execution::verdict_cache::rust::run_targets;
 use serde_json::Value;
 use std::fs::{self, File};
@@ -41,7 +42,7 @@ fn deleted_and_added_build_script_input_under_rerun_dir_is_caught() {
             ("mathlib/cases/c.txt", "c\n"),
         ],
     );
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     let staging = tempfile::tempdir().unwrap();
 
     // Prepare a snapshot with a.txt removed (older than the build) and one with d.txt added.
@@ -100,7 +101,7 @@ fn deleted_and_added_build_script_input_under_rerun_dir_is_caught() {
     let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc2, 1, "deleted build-script input must fail: {r2}");
     assert_eq!(
-        target_entry(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, "leaf")["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
@@ -122,7 +123,7 @@ fn deleted_and_added_build_script_input_under_rerun_dir_is_caught() {
     let (rc4, r4) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc4, 1, "added build-script input must fail: {r4}");
     assert_eq!(
-        target_entry(&r4, "leaf")["stale_build_guard"]["retried"],
+        target(&r4, "leaf")["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r4}"
     );
@@ -138,7 +139,7 @@ fn deleted_build_script_input_without_rerun_is_caught() {
             ("mathlib/cases/c.txt", "c\n"),
         ],
     );
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     let staging = tempfile::tempdir().unwrap();
     let less = staging.path().join("less");
     assert!(
@@ -192,7 +193,7 @@ fn ignored_file_named_by_package_include_is_watched() {
 }
 "#;
     let project = build_script_workspace(build_rs, &[(".gitignore", "/target\n/mathlib/data\n")]);
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     let value = root.join("mathlib/data/value.txt");
     fs::create_dir(value.parent().unwrap()).unwrap();
     fs::write(&value, "3\n").unwrap();
@@ -225,7 +226,7 @@ fn folder_named_target_inside_package_is_not_excluded() {
 }
 "#;
     let project = build_script_workspace(build_rs, &[("mathlib/cases/target/n", "3\n")]);
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
 
     let (rc1, r1) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc1, 0, "{r1}");
@@ -237,7 +238,7 @@ fn folder_named_target_inside_package_is_not_excluded() {
         "restored-mtime edit under cases/target/ must fail: {r2}"
     );
     assert_eq!(
-        target_entry(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, "leaf")["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
@@ -255,7 +256,7 @@ fn future_mtime_on_unrelated_file_does_not_hide_build_script_edit() {
         build_rs,
         &[("mathlib/n.txt", "3\n"), ("mathlib/asset.txt", "x\n")],
     );
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     assert!(
         Command::new("touch")
             .args(["-d", "2030-01-01"])
@@ -276,7 +277,7 @@ fn future_mtime_on_unrelated_file_does_not_hide_build_script_edit() {
         "future mtime on unrelated file must not mask normal edit to n.txt: {r2}"
     );
     assert_eq!(
-        target_entry(&r2, "leaf")["stale_build_guard"]["retried"],
+        target(&r2, "leaf")["stale_build_guard"]["retried"],
         Value::Bool(true),
         "{r2}"
     );
@@ -284,12 +285,12 @@ fn future_mtime_on_unrelated_file_does_not_hide_build_script_edit() {
 
 #[test]
 fn build_script_without_rerun_lines_tracks_files_inside_nested_git_submodule() {
-    use super::{commit_workspace, write_crate};
+    use super::commit_workspace;
+    use crate::common::cargo::write_crate;
     use crate::common::{self, Sample};
-    use crate::execution::verdict_cache::rust::Project;
 
-    let sample = Sample::new();
-    let root = sample.dir.path();
+    let project = Sample::new();
+    let root = project.dir.path();
     fs::write(
         root.join("Cargo.toml"),
         "[workspace]\nresolver = '3'\nmembers = ['mathlib', 'leaf']\n",
@@ -329,8 +330,6 @@ fn build_script_without_rerun_lines_tracks_files_inside_nested_git_submodule() {
     )
     .unwrap();
     commit_workspace(root);
-    let project = Project::new(sample);
-    let root = project.sample.dir.path();
 
     let (rc1, r1) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
     assert_eq!(rc1, 0, "{r1}");

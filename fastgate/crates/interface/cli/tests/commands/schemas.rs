@@ -8,7 +8,7 @@
 mod insights;
 
 use crate::common;
-use crate::common::{Sample, code, split};
+use crate::common::{Sample, code, commit, split, write};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::process::Output;
@@ -359,10 +359,8 @@ reads = ["app/pkg/*.py"]
         .replace(">> calls.log", ">> ../.git/calls.log"),
     )
     .expect("pinned Ruff fixture");
-    std::fs::write(root.join(".git/info/exclude"), ".fastgate-settings/\n")
-        .expect("ignore only generated fixture files");
-    common::git(root, &["add", "-A"]);
-    common::git(root, &["commit", "-qm", "configure Python lint"]);
+    write(root, ".git/info/exclude", ".fastgate-settings/\n");
+    commit(root, "configure Python lint");
     // Run the examples through a real worker and verify the unit fields, too.
     std::fs::write(root.join("app/pkg/a.py"), "value: int = 2\n").expect("changed typecheck input");
     sample

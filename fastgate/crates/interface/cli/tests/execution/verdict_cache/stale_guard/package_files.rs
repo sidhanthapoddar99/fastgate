@@ -10,15 +10,15 @@ const VALUE_FROM_SCRIPT: &str = "pub fn value() -> i32 { env!(\"VALUE\").parse()
 
 /// A workspace whose `mathlib` takes its value from `data/v`, which its build script reads and does
 /// not name.
-fn unnamed_data(ignored: &str, data: &str) -> Project {
+fn unnamed_data(ignored: &str, data: &str) -> Sample {
     let project = build_script_workspace(READS_DATA, &[(data, "3\n")]);
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     fs::write(root.join(".gitignore"), format!("/target\n{ignored}\n")).unwrap();
     fs::write(root.join("mathlib/src/lib.rs"), VALUE_FROM_SCRIPT).unwrap();
     project
 }
 
-fn assert_fails_twice(project: &Project, what: &str) {
+fn assert_fails_twice(project: &Sample, what: &str) {
     for attempt in ["first", "second"] {
         let (code, report) = run_leaf(project);
         assert_eq!(code, 1, "{what}, {attempt} run: {report:#}");
@@ -35,7 +35,7 @@ fn file_named_through_a_watched_folder_keeps_the_pass_until_it_changes() {
     for watched in ["src", "."] {
         let script = format!("fn main() {{ println!(\"cargo::rerun-if-changed={watched}\"); }}\n");
         let project = build_script_workspace(&script, &[("mathlib/v.in", "3")]);
-        let root = project.sample.dir.path();
+        let root = project.dir.path();
         fs::write(
             root.join("mathlib/src/lib.rs"),
             "pub fn value() -> i32 { include!(\"../v.in\") }\n",
@@ -56,7 +56,7 @@ fn files_behind_a_linked_folder_are_watched_by_default() {
     }
     for ignored in ["", "/data/v"] {
         let project = unnamed_data(ignored, "data/v");
-        let root = project.sample.dir.path();
+        let root = project.dir.path();
         symlink("../data", root.join("mathlib/data")).unwrap();
         commit_workspace(root);
         settle_pass(&project);
@@ -72,7 +72,7 @@ fn package_outside_the_index_is_watched_from_the_disk() {
         return;
     }
     let project = unnamed_data("/mathlib/data", "mathlib/data/v");
-    let root = project.sample.dir.path();
+    let root = project.dir.path();
     commit_workspace(root);
     common::git(root, &["rm", "-rq", "--cached", "mathlib"]);
     common::git(root, &["commit", "-qm", "mathlib is not added yet"]);
@@ -90,7 +90,7 @@ fn odd_file_names_are_read_as_the_compiler_wrote_them() {
     }
     for (name, readable) in [("$id a$$b\\ c.in", true), ("a\\", false)] {
         let project = workspace();
-        let root = project.sample.dir.path();
+        let root = project.dir.path();
         fs::create_dir(root.join("shared")).unwrap();
         fs::write(root.join("shared").join(name), "3").unwrap();
         let literal = name.replace('\\', "\\\\");

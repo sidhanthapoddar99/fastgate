@@ -13,7 +13,7 @@ mod refused_start;
 mod sizing;
 mod steer;
 
-use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, stderr};
+use crate::common::{EXEC_FIXTURE_MEMORY, Sample, code, stderr, write};
 use serde_json::Value;
 use std::io::{Read, Seek};
 use std::process::{Child, Command, Stdio};
@@ -240,8 +240,7 @@ pub(crate) fn reserve_caller_width(s: &Sample) -> String {
     let own = u64::from(fastgate_queue::machine::own_threads().expect("caller CPUs"));
     let reserve = host.saturating_sub(own);
     let policy = GLOBAL.replace("cpu = \"0\"", &format!("cpu = \"{reserve}\""));
-    std::fs::write(s.home.path().join("fastgate/fastgate.toml"), policy)
-        .expect("fixture CPU reserve");
+    write(s.home.path(), "fastgate/fastgate.toml", &policy);
     queue(s)["budget"]["threads"]
         .as_u64()
         .expect("threads")

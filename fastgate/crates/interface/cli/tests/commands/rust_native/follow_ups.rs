@@ -1,4 +1,5 @@
 use super::{LIB, code, fs, project, report};
+use crate::common::write_script;
 use std::path::Path;
 
 #[test]
@@ -7,15 +8,11 @@ fn a_rust_edit_selecting_every_lint_unit_skips_cargo_graph_discovery() {
     let helper = sample.home.path().join("probe-bin");
     let called = sample.home.path().join("graph-was-read");
     fs::create_dir(&helper).unwrap();
-    super::executable(
+    write_script(
         &helper.join("cargo"),
         "#!/bin/sh\nprintf 'called\\n' > \"$FG_GRAPH_MARKER\"\nexit 1\n",
     );
-    fs::write(
-        sample.dir.path().join("src/lib.rs"),
-        format!("{LIB}// one edit\n"),
-    )
-    .unwrap();
+    sample.write("src/lib.rs", &format!("{LIB}// one edit\n"));
     let path = format!("{}:{}", helper.display(), std::env::var("PATH").unwrap());
     let (doc, out) = sample.json_env(
         &["lint"],
@@ -45,11 +42,7 @@ fn named_clippy_units_are_no_work_on_a_clean_tree() {
 #[test]
 fn failed_build_scripts_report_cargo_stderr_as_findings() {
     let sample = project();
-    fs::write(
-        sample.dir.path().join("src/lib.rs"),
-        format!("{LIB}// failed-build-script\n"),
-    )
-    .unwrap();
+    sample.write("src/lib.rs", &format!("{LIB}// failed-build-script\n"));
     let doc = report(&sample, &["lint", "clippy"], 1);
     assert_eq!(doc["units"][0]["status"], "failed");
     let findings = doc["units"][0]["findings"].as_array().unwrap();
@@ -70,11 +63,7 @@ fn refuses_a_clippy_config_created_during_the_check() {
     let sample = project();
     let shared = sample.home.path().join("clippy");
     fs::create_dir(&shared).unwrap();
-    fs::write(
-        sample.dir.path().join("src/lib.rs"),
-        format!("{LIB}// create-clippy-config\n"),
-    )
-    .unwrap();
+    sample.write("src/lib.rs", &format!("{LIB}// create-clippy-config\n"));
     let (doc, out) = sample.json_env(
         &["lint", "clippy"],
         &[

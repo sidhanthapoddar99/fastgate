@@ -1,6 +1,6 @@
 //! Exercise the built-in Rust runner through the CLI.
 
-use crate::common::{self, Sample, fixture};
+use crate::common::{self, Sample, commit, fixture, write_script};
 use serde_json::Value;
 use std::fs;
 
@@ -30,8 +30,7 @@ fn project_at(sample: Sample, source: &str) -> Sample {
     fs::write(dir.join(".gitignore"), "/target\n").expect("ignore Cargo outputs");
     fixture::lock(dir, "fork-fixture");
     fs::write(dir.join("fastgate.toml"), TARGET).expect("default runner configuration");
-    common::git(dir, &["add", "-A"]);
-    common::git(dir, &["commit", "-qm", "fork fixture"]);
+    commit(dir, "fork fixture");
     sample
 }
 
@@ -204,23 +203,19 @@ fn a_nested_test_binary_cannot_interrupt_the_outer_verdict() {
 #[cfg(unix)]
 #[test]
 fn the_case_wrapper_runs_once_for_each_case_and_skips_discovery() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sample = project(
         "#[test] fn a() {}
 #[test] fn b() {}",
     );
     let root = sample.dir.path();
     let wrapper = root.join("case-wrapper");
-    fs::write(
+    write_script(
         &wrapper,
         "#!/bin/sh
 printf 'case\\n' >> case-launches
 exec \"$@\"
 ",
-    )
-    .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     fs::write(
         root.join("fastgate.toml"),
         format!("{TARGET}case-wrap = ['./case-wrapper']\n"),
@@ -245,12 +240,10 @@ fn an_early_exit_zero_does_not_supply_a_test_verdict() {
 #[cfg(unix)]
 #[test]
 fn a_missing_libtest_witness_is_could_not_run_even_when_the_harness_exits_zero() {
-    use std::os::unix::fs::PermissionsExt;
-
     let sample = project("#[test] fn passes() {}");
     let root = sample.dir.path();
     let wrapper = root.join("without-verdict-witness");
-    fs::write(
+    write_script(
         &wrapper,
         r#"#!/bin/sh
 remaining=$#
@@ -267,9 +260,7 @@ while [ "$remaining" -gt 0 ]; do
 done
 exec "$@"
 "#,
-    )
-    .unwrap();
-    fs::set_permissions(&wrapper, fs::Permissions::from_mode(0o700)).unwrap();
+    );
     fs::write(
         root.join("fastgate.toml"),
         format!("{TARGET}case-wrap = ['./without-verdict-witness']\n"),

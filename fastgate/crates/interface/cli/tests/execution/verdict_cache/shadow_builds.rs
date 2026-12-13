@@ -2,8 +2,9 @@
 //! the group unifies features the target alone does not turn on. Each file is compared only with
 //! its own last passing build, so switching shapes never reads as a changed executable.
 
-use super::rust::{Project, run_targets};
-use crate::common::{self, Sample};
+use super::rust::run_targets;
+use crate::common::cargo::{generate_lockfile, write_workspace};
+use crate::common::{Sample, commit, target};
 use serde_json::Value;
 use std::fs;
 
@@ -22,15 +23,10 @@ cache-inputs = 'declared'
 
 /// A committed workspace where only `beta` turns on `dep`'s `extra` feature, so `alpha`'s test
 /// executable differs between its group build and its build alone.
-fn workspace() -> Project {
+fn workspace() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     fs::write(root.join("fastgate.toml"), TARGETS).unwrap();
-    fs::write(
-        root.join("Cargo.toml"),
-        "[workspace]\nresolver = '3'\nmembers = ['dep', 'alpha', 'beta']\n",
-    )
-    .unwrap();
     fs::write(root.join(".gitignore"), "/target\n").unwrap();
     let crates = [
         (
@@ -49,38 +45,18 @@ fn workspace() -> Project {
             "#[test]\nfn beta() { assert!(dep::extra()); }\n",
         ),
     ];
-    for (name, extra, source) in crates {
-        let folder = root.join(name);
-        fs::create_dir_all(folder.join("src")).unwrap();
-        fs::write(
-            folder.join("Cargo.toml"),
-            format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n{extra}"),
-        )
-        .unwrap();
-        fs::write(folder.join("src/lib.rs"), source).unwrap();
-    }
-    let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    assert!(lock.status.success(), "{lock:?}");
-    common::git(root, &["add", "-A"]);
-    common::git(root, &["commit", "-qm", "group fixture"]);
-    Project::new(sample)
+    write_workspace(root, &crates);
+    generate_lockfile(root);
+    commit(root, "group fixture");
+    sample
 }
 
 /// One shadow run of `targets`: `alpha`'s build shape and the last pass of each of its
 /// executables, with their hashes.
-fn alpha(project: &Project, targets: &[&str]) -> (String, Vec<(String, String)>) {
+fn alpha(project: &Sample, targets: &[&str]) -> (String, Vec<(String, String)>) {
     let (exit, report) = run_targets(project, &["--cache-shadow"], targets, &[]);
     assert_eq!(exit, 0, "{report}");
-    let row = report["targets"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|row| row["name"] == "alpha")
-        .unwrap_or_else(|| panic!("no alpha row: {report}"));
+    let row = target(&report, "alpha");
     let binaries: Vec<(String, String)> = row["shadow"]["binaries"]
         .as_array()
         .unwrap_or_else(|| panic!("no shadow binaries: {report}"))

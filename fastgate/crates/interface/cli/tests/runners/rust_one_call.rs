@@ -2,8 +2,9 @@
 //! features and target kinds, each target still sees its own features and runs only its own tests,
 //! and a pass is reused only by a build made the same way.
 
-use super::rust_group::{SLOW_BUILD, calls, packages, recording, run, target};
-use crate::common::{Sample, code, fixture, stdout};
+use super::rust_group::{SLOW_BUILD, calls, packages, recording, run};
+use crate::common::cargo::{generate_lockfile, write_workspace};
+use crate::common::{Sample, document, target, write};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -47,7 +48,7 @@ fn workspace(extra: &str) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     let targets = TARGETS.replace("runner = 'rust'\n", &format!("runner = 'rust'\n{extra}"));
-    fs::write(root.join("fastgate.toml"), targets).expect("config");
+    write(root, "fastgate.toml", &targets);
     let crates = [
         (
             "dep",
@@ -72,15 +73,11 @@ fn workspace(extra: &str) -> Sample {
              #[test]\nfn fast() { assert!(cfg!(feature = \"fast\") && more()); }\n",
         ),
     ];
-    write_crates(root, &crates);
+    write_workspace(root, &crates);
     for name in ["beta", "gamma"] {
-        fs::create_dir_all(root.join(name).join("tests")).expect("tests folder");
         let check = if name == "beta" { "on" } else { "more" };
-        fs::write(
-            root.join(name).join("tests/it.rs"),
-            format!("#[test]\nfn it() {{ assert!({name}::{check}()); }}\n"),
-        )
-        .expect("integration test");
+        let test = format!("#[test]\nfn it() {{ assert!({name}::{check}()); }}\n");
+        write(root, &format!("{name}/tests/it.rs"), &test);
     }
     fs::write(
         root.join("gamma/src/main.rs"),
@@ -91,46 +88,14 @@ fn workspace(extra: &str) -> Sample {
     sample
 }
 
-/// A workspace of `crates`, each its name, its manifest's extra lines and its library's source.
-fn write_crates(root: &Path, crates: &[(&str, &str, &str)]) {
-    let members: Vec<String> = crates
-        .iter()
-        .map(|(name, ..)| format!("'{name}'"))
-        .collect();
-    fs::write(
-        root.join("Cargo.toml"),
-        format!(
-            "[workspace]\nresolver = '3'\nmembers = [{}]\n",
-            members.join(", ")
-        ),
-    )
-    .expect("workspace");
-    for (name, extra, source) in crates {
-        let folder = root.join(name);
-        fs::create_dir_all(folder.join("src")).expect("crate folder");
-        fs::write(
-            folder.join("Cargo.toml"),
-            format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n{extra}"),
-        )
-        .expect("crate manifest");
-        fs::write(folder.join("src/lib.rs"), source).expect("crate source");
-    }
-}
-
 fn lock_and_commit(root: &Path) {
-    let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(root)
-        .output()
-        .expect("cargo");
-    assert!(lock.status.success(), "{lock:?}");
-    fs::write(root.join(".gitignore"), "/target\n").expect("ignore");
+    generate_lockfile(root);
+    write(root, ".gitignore", "/target\n");
     commit(root);
 }
 
 fn commit(root: &Path) {
-    crate::common::git(root, &["add", "-A"]);
-    crate::common::git(root, &["commit", "-qm", "workspace"]);
+    crate::common::commit(root, "workspace");
 }
 
 fn expect_extra(sample: &Sample) {
@@ -181,12 +146,12 @@ fn targets_with_their_own_features_and_kinds_build_in_one_cargo_call() {
 fn kinds_that_would_give_a_member_a_test_it_does_not_run_stay_apart() {
     let sample = workspace("");
     let root = sample.dir.path();
-    fs::create_dir_all(root.join("alpha/tests")).expect("alpha tests");
-    fs::write(
-        root.join("alpha/tests/never.rs"),
+    // An integration test alpha does not run.
+    write(
+        root,
+        "alpha/tests/never.rs",
         "#[test]\nfn never() { panic!(\"alpha names only its library\"); }\n",
-    )
-    .expect("an integration test alpha does not run");
+    );
     commit(root);
     let tools = tempfile::tempdir().expect("tools");
     let path = recording(tools.path());
@@ -295,7 +260,7 @@ fn a_package_that_breaks_only_with_another_targets_feature_builds_alone() {
          [target.c]\nrunner = 'rust'\npackages = ['c']\nlib = true\n",
     )
     .expect("config");
-    write_crates(
+    write_workspace(
         root,
         &[
             (
@@ -330,29 +295,25 @@ fn a_package_that_breaks_only_with_another_targets_feature_builds_alone() {
     passed(&doc, "c", 1);
 }
 
-/// Runs `fastgate run` with `targets` in `sample`, with one queue and scratch folder for every
-/// run, so a reused pass sees the same environment.
-fn run_shared(sample: &Sample, queue: &Path, targets: &[&str]) -> Value {
-    let root = sample.dir.path();
-    let (mut cmd, _runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
-    let out = cmd
-        .env("FASTGATE_PRIVATE_QUEUE", queue)
-        .env("FG_TEST_RUNTIME", crate::common::scratch_runtime(queue))
+/// Runs `fastgate run` with `targets` in `sample`, so a reused pass sees the same environment in
+/// every run.
+fn run_shared(sample: &Sample, targets: &[&str]) -> Value {
+    let out = sample
+        .kept_command()
         .arg("run")
         .args(targets)
         .args(["--json", "--no-fail-fast"])
         .output()
         .expect("run");
-    let doc: Value =
-        serde_json::from_slice(&out.stdout).unwrap_or_else(|err| panic!("{err}: {}", stdout(&out)));
-    assert!(code(&out) <= 1, "{doc}");
+    let (doc, exit) = document(&out);
+    assert!(exit <= 1, "{doc}");
     doc
 }
 
 /// Runs `targets` once, which builds them and stores the passes a later run can match, then waits
 /// so the next run's look at the inputs comes well after this run's.
-fn warm(sample: &Sample, queue: &Path, targets: &[&str]) -> Value {
-    let doc = run_shared(sample, queue, targets);
+fn warm(sample: &Sample, targets: &[&str]) -> Value {
+    let doc = run_shared(sample, targets);
     std::thread::sleep(std::time::Duration::from_secs(2));
     doc
 }
@@ -368,10 +329,10 @@ fn sampled(doc: &Value, name: &str) -> bool {
 
 /// Runs `targets` as [`run_shared`] does, and again while one of `reusing` comes back drawn for a
 /// verification sample: that lookup matched a pass but ran it fresh, and the next run looks again.
-fn run_reusing(sample: &Sample, queue: &Path, targets: &[&str], reusing: &[&str]) -> Value {
+fn run_reusing(sample: &Sample, targets: &[&str], reusing: &[&str]) -> Value {
     let mut doc = Value::Null;
     for _ in 0..3 {
-        doc = run_shared(sample, queue, targets);
+        doc = run_shared(sample, targets);
         if !reusing.iter().any(|name| sampled(&doc, name)) {
             break;
         }
@@ -414,18 +375,12 @@ fn a_pass_from_the_group_call_is_never_reused_by_an_alone_build() {
     let sample = cached();
     expect_extra(&sample);
     commit(sample.dir.path());
-    let queue = tempfile::tempdir_in("/dev/shm").expect("queue");
-    let first = warm(&sample, queue.path(), &["alpha", "beta", "solo"]);
+    let first = warm(&sample, &["alpha", "beta", "solo"]);
     passed(&first, "alpha", 1);
     assert_eq!(target(&first, "alpha")["rust_build"], "group", "{first}");
-    let again = run_reusing(
-        &sample,
-        queue.path(),
-        &["alpha", "beta", "solo"],
-        &["alpha"],
-    );
+    let again = run_reusing(&sample, &["alpha", "beta", "solo"], &["alpha"]);
     assert!(reused(&again, "alpha"), "the same group call: {again}");
-    let alone = run_reusing(&sample, queue.path(), &["alpha", "solo"], &["solo"]);
+    let alone = run_reusing(&sample, &["alpha", "solo"], &["solo"]);
     assert!(reused(&alone, "solo"), "the same environment: {alone}");
     assert!(
         !reused(&alone, "alpha") && !sampled(&alone, "alpha"),
@@ -439,13 +394,12 @@ fn a_pass_from_the_group_call_is_never_reused_by_an_alone_build() {
 #[test]
 fn a_pass_from_an_alone_build_is_never_reused_by_the_group_call() {
     let sample = cached();
-    let queue = tempfile::tempdir_in("/dev/shm").expect("queue");
-    let first = warm(&sample, queue.path(), &["alpha", "solo"]);
+    let first = warm(&sample, &["alpha", "solo"]);
     passed(&first, "alpha", 1);
     assert_eq!(target(&first, "alpha")["rust_build"], "alone", "{first}");
-    let again = run_reusing(&sample, queue.path(), &["alpha", "solo"], &["alpha"]);
+    let again = run_reusing(&sample, &["alpha", "solo"], &["alpha"]);
     assert!(reused(&again, "alpha"), "the same alone call: {again}");
-    let grouped = run_reusing(&sample, queue.path(), &["alpha", "beta", "solo"], &["solo"]);
+    let grouped = run_reusing(&sample, &["alpha", "beta", "solo"], &["solo"]);
     assert!(reused(&grouped, "solo"), "the same environment: {grouped}");
     assert!(
         !reused(&grouped, "alpha") && !sampled(&grouped, "alpha"),

@@ -2,7 +2,7 @@
 //! `fastgate check` with no error and no warning on a tree of the shape it describes. A template
 //! that drifts from the program, or a new template without a tree here, fails this test.
 
-use crate::common::{Sample, code, git};
+use crate::common::{Sample, code, git, write};
 use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -127,10 +127,4 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
 
 fn templates() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../skills/fastgate/templates")
-}
-
-fn write(root: &Path, relative: &str, text: &str) {
-    let path = root.join(relative);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, text).unwrap();
 }

@@ -169,11 +169,10 @@ command = ["sh", "width-proof", "default"]
 "#,
     )
     .expect("config");
-    std::fs::write(
-        s.dir.path().join("width-proof"),
+    s.write(
+        "width-proof",
         r#"printf '%s' "$FASTGATE_LEASE_THREADS" > "$1""#,
-    )
-    .expect("command witness");
+    );
     let wide = s.dir.path().join("wide");
     for targets in [&["run", "wide"][..], &["run", "wide", "default"][..]] {
         let (doc, out) = s.json(targets);
@@ -732,11 +731,7 @@ env = { SHORT_SECRET = "qZ" }
 "#;
     std::fs::write(s.dir.path().join("fastgate.toml"), settings).expect("config");
     // Without its URL, a password is known only from the command line.
-    std::fs::write(
-        s.dir.path().join("bare-output.txt"),
-        "argPass9\nwrapPass8\n",
-    )
-    .expect("bare passwords");
+    s.write("bare-output.txt", "argPass9\nwrapPass8\n");
     let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 0, "{doc}");
     let log = doc["targets"][0]["log"].as_str().expect("log");

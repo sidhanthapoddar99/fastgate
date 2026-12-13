@@ -1,9 +1,11 @@
 //! Real Cargo reports the profile fastgate passes for native tests and doctests.
 
-use crate::common::{Sample, code, fixture, stderr, stdout};
+use crate::common::cargo::{generate_lockfile, write_crate};
+use crate::common::recorder::Recorder;
+use crate::common::{Sample, code, document, fixture, stderr, stdout, write};
 use serde_json::Value;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 const HOST: &str = "[profile.dev.build-override]\nopt-level = 3\ndebug = 2\n";
 const TEST_PROFILE: &str =
@@ -24,8 +26,7 @@ profile = 'release'
 
 struct Workspace {
     sample: Sample,
-    tools: tempfile::TempDir,
-    path: String,
+    cargo: Recorder,
 }
 
 impl Workspace {
@@ -44,30 +45,19 @@ impl Workspace {
         if let Some(config) = cargo_config {
             write(root, ".cargo/config.toml", config);
         }
-        let lock = std::process::Command::new("cargo")
-            .args(["generate-lockfile", "--offline"])
-            .current_dir(root)
-            .output()
-            .unwrap();
-        assert!(lock.status.success(), "{}", stderr(&lock));
-        let tools = tempfile::tempdir().unwrap();
-        let path = recording(tools.path());
-        Self {
-            sample,
-            tools,
-            path,
-        }
+        generate_lockfile(root);
+        let cargo = Recorder::new();
+        Self { sample, cargo }
     }
 
     fn run(&self, targets: &[&str]) -> Value {
-        let out = self.output(targets);
-        assert_eq!(code(&out), 0, "{}\n{}", stdout(&out), stderr(&out));
-        serde_json::from_slice(&out.stdout).unwrap()
+        let (doc, exit) = document(&self.output(targets));
+        assert_eq!(exit, 0, "{doc}");
+        doc
     }
 
     fn output(&self, targets: &[&str]) -> std::process::Output {
         let home = self.sample.home.path().join("fastgate=fixture");
-        fixture::configure_home(&home);
         write(
             &home,
             "fastgate.toml",
@@ -75,30 +65,11 @@ impl Workspace {
         );
         let mut args = vec!["run", "--json"];
         args.extend_from_slice(targets);
-        fixture::run(
-            self.sample.dir.path(),
-            &home,
-            &args,
-            &[("PATH", &self.path)],
-        )
-    }
-
-    fn captures(&self, kind: &str) -> impl Iterator<Item = PathBuf> {
-        let prefix = format!("{kind}.");
-        fs::read_dir(self.tools.path())
-            .unwrap()
-            .filter_map(move |entry| {
-                let entry = entry.unwrap();
-                (entry.file_name().to_string_lossy().starts_with(&prefix)
-                    && entry.file_type().unwrap().is_dir())
-                .then(|| entry.path())
-            })
+        fixture::run(self.sample.dir.path(), &home, &args, &self.cargo.env())
     }
 
     fn generated(&self, kind: &str) -> String {
-        let mut copies = self
-            .captures(kind)
-            .map(|dir| fs::read_to_string(dir.join("config.toml")).unwrap());
+        let mut copies = self.cargo.read(kind, "config.toml").into_iter();
         let first = copies.next().expect("Cargo received a config");
         assert!(
             copies.all(|other| other == first),
@@ -108,10 +79,7 @@ impl Workspace {
     }
 
     fn artifacts(&self) -> Vec<Value> {
-        let mut builds = self.captures("build");
-        let build = builds.next().expect("recorded build");
-        assert!(builds.next().is_none(), "more than one build");
-        fs::read_to_string(build.join("output"))
+        fs::read_to_string(self.cargo.build().join("stdout"))
             .unwrap()
             .lines()
             .map(|line| serde_json::from_str::<Value>(line).expect("Cargo JSON"))
@@ -145,45 +113,6 @@ fn write_packages(root: &Path) {
     );
 }
 
-fn recording(tools: &Path) -> String {
-    let path = tools.display();
-    fixture::cargo_shim(
-        tools,
-        &format!(
-            r#"
-if [ "$1" = test ]; then
-    kind=
-    config=
-    previous=
-    for arg in "$@"; do
-        if [ "$previous" = --config ]; then config=$arg; fi
-        case "$arg" in
-            --no-run) kind=build ;;
-            --doc) kind=docs ;;
-        esac
-        previous=$arg
-    done
-    if [ -n "$kind" ]; then
-        capture=$(mktemp -d '{path}'/"$kind.XXXXXX") || exit 1
-        if [ -n "$config" ]; then cp "$config" "$capture/config.toml" || exit 1; fi
-        echo "$*" >> '{path}'/"$kind.calls"
-        "$real" "$@" > "$capture/output"
-        status=$?
-        cat "$capture/output"
-        exit "$status"
-    fi
-fi
-"#
-        ),
-    )
-}
-
-fn write(root: &Path, name: &str, text: &str) {
-    let file = root.join(name);
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(file, text).unwrap();
-}
-
 fn assert_profile(artifact: &Value, level: &str, debug: u8) {
     assert_eq!(artifact["profile"]["opt_level"], level, "{artifact}");
     assert_eq!(artifact["profile"]["debuginfo"], debug, "{artifact}");
@@ -204,13 +133,7 @@ fn rust_test_profile_rewrites_existing_selectors_for_one_group_and_its_doctests(
         rows.iter().all(|row| row["rust_build"] == "group"),
         "{report}"
     );
-    assert_eq!(
-        fs::read_to_string(workspace.tools.path().join("build.calls"))
-            .unwrap()
-            .lines()
-            .count(),
-        1
-    );
+    assert_eq!(workspace.cargo.calls("build").len(), 1);
     let generated = workspace.generated("build");
     assert_eq!(generated, workspace.generated("docs"));
     let doc: toml::Value = toml::from_str(&generated).unwrap();
@@ -267,14 +190,7 @@ fn rust_test_profile_leaves_build_dependencies_under_their_existing_host_setting
 fn rust_test_profile_does_not_apply_to_an_explicit_release_profile() {
     let release = Workspace::new("[profile.release]\nopt-level = 2\ndebug = 1", None);
     release.run(&["release"]);
-    assert!(
-        !release
-            .captures("build")
-            .next()
-            .unwrap()
-            .join("config.toml")
-            .exists()
-    );
+    assert!(!release.cargo.build().join("config.toml").exists());
     let artifacts = release.artifacts();
     let tests: Vec<_> = artifacts
         .iter()
@@ -291,7 +207,7 @@ fn rust_test_profile_names_an_unreadable_cargo_config_before_any_build() {
     let out = workspace.output(&["main"]);
     assert_ne!(code(&out), 0, "{}", stdout(&out));
     assert!(stdout(&out).contains("config.toml"), "{}", stdout(&out));
-    assert!(!workspace.tools.path().join("build.calls").exists());
+    assert!(workspace.cargo.calls("build").is_empty());
 }
 
 #[test]
@@ -333,8 +249,7 @@ fn rust_test_profile_groups_targets_with_the_same_prepare_step() {
 }
 
 fn assert_shared_build(workspace: &Workspace) {
-    let calls = fs::read_to_string(workspace.tools.path().join("build.calls")).unwrap();
-    assert_eq!(calls.lines().count(), 1, "{calls}");
+    let calls = fs::read_to_string(workspace.cargo.build().join("args")).unwrap();
     assert!(
         calls.contains("--config ")
             && calls.contains("-p profile-main")
@@ -368,21 +283,15 @@ fn project_with_ignored_package_env_and_dead_url_selector_runs_green_without_new
         "fastgate.toml",
         "[target.b]\nrunner = 'rust'\npackages = ['own-b']\nlib = true\n",
     );
-    let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline", "-q"])
-        .current_dir(root)
-        .status()
-        .unwrap();
-    assert!(lock.success());
+    generate_lockfile(root);
     let home = sample.home.path().join("fastgate=fixture");
-    let out = fixture::run(
+    let (doc, exit) = fixture::run_json(
         root,
         &home,
         &["run", "--json", "b"],
         &[("CARGO_PROFILE_DEV_PACKAGE_DEP_OPT_LEVEL", "2")],
     );
-    assert_eq!(code(&out), 0, "{}\n{}", stdout(&out), stderr(&out));
-    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
 }
 
@@ -391,19 +300,9 @@ fn missing_other_workspace_lockfile_is_named_in_unknown_crate_error() {
     let sample = Sample::new();
     let root = sample.dir.path();
     write(root, "x/Cargo.toml", "[workspace]\nmembers = ['one']\n");
-    write(
-        root,
-        "x/one/Cargo.toml",
-        "[package]\nname = 'one'\nversion = '0.1.0'\nedition = '2021'\n",
-    );
-    write(root, "x/one/src/lib.rs", "#[test]\nfn ok() {}\n");
+    write_crate(root, "x/one", "", "#[test]\nfn ok() {}\n");
     write(root, "y/Cargo.toml", "[workspace]\nmembers = ['two']\n");
-    write(
-        root,
-        "y/two/Cargo.toml",
-        "[package]\nname = 'two'\nversion = '0.1.0'\nedition = '2021'\n",
-    );
-    write(root, "y/two/src/lib.rs", "#[test]\nfn ok() {}\n");
+    write_crate(root, "y/two", "", "#[test]\nfn ok() {}\n");
     write(
         root,
         "fastgate.toml",
@@ -411,12 +310,7 @@ fn missing_other_workspace_lockfile_is_named_in_unknown_crate_error() {
          [target.one]\nrunner = 'rust'\nmanifest = 'x/Cargo.toml'\npackages = ['one']\nlib = true\n\
          [target.two]\nrunner = 'rust'\nmanifest = 'y/Cargo.toml'\npackages = ['two']\nlib = true\n",
     );
-    let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline", "-q"])
-        .current_dir(root.join("y"))
-        .status()
-        .unwrap();
-    assert!(lock.success());
+    generate_lockfile(&root.join("y"));
     let home = sample.home.path().join("fastgate=fixture");
     let out = fixture::run(root, &home, &["run", "--json", "two"], &[]);
     assert_eq!(code(&out), 2, "{}\n{}", stdout(&out), stderr(&out));
@@ -431,35 +325,19 @@ fn missing_other_workspace_lockfile_is_named_in_unknown_crate_error() {
 fn cross_build_target_keeps_host_build_dependency_in_resolved_metadata() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    let tools = tempfile::tempdir().unwrap();
-    let meta_calls = tools.path().join("meta.calls");
-    fs::write(&meta_calls, "").unwrap();
-    let path = fixture::cargo_shim(
-        tools.path(),
-        &format!(
-            "if [ \"$1\" = metadata ]; then printf '%s\\n' \"$*\" >> '{}'; fi\n",
-            meta_calls.display()
-        ),
-    );
     write(
         root,
         "Cargo.toml",
         "[workspace]\nmembers = ['app', 'hdep']\nresolver = '3'\n",
     );
-    write(
-        root,
-        "hdep/Cargo.toml",
-        "[package]\nname = 'hdep'\nversion = '0.1.0'\nedition = '2021'\n",
-    );
-    write(root, "hdep/src/lib.rs", "pub fn v() -> u32 { 1 }\n");
-    write(
-        root,
-        "app/Cargo.toml",
-        "[package]\nname = 'app'\nversion = '0.1.0'\nedition = '2021'\n\
-         [target.'cfg(target_arch = \"x86_64\")'.build-dependencies]\nhdep = { path = '../hdep' }\n",
-    );
+    write_crate(root, "hdep", "", "pub fn v() -> u32 { 1 }\n");
     write(root, "app/build.rs", "fn main() { let _ = hdep::v(); }\n");
-    write(root, "app/src/lib.rs", "#[test]\nfn ok() {}\n");
+    write_crate(
+        root,
+        "app",
+        "[target.'cfg(target_arch = \"x86_64\")'.build-dependencies]\nhdep = { path = '../hdep' }\n",
+        "#[test]\nfn ok() {}\n",
+    );
     write(
         root,
         ".cargo/config.toml",
@@ -471,15 +349,11 @@ fn cross_build_target_keeps_host_build_dependency_in_resolved_metadata() {
         "[rust.test.profile.package.hdep]\nopt-level = 3\n\
          [target.app]\nrunner = 'rust'\npackages = ['app']\nlib = true\n",
     );
-    let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline", "-q"])
-        .current_dir(root)
-        .status()
-        .unwrap();
-    assert!(lock.success());
+    generate_lockfile(root);
     let home = sample.home.path().join("fastgate=fixture");
-    let _ = fixture::run(root, &home, &["run", "--json", "app"], &[("PATH", &path)]);
-    let recorded = fs::read_to_string(&meta_calls).unwrap();
+    let cargo = Recorder::new();
+    let _ = fixture::run(root, &home, &["run", "--json", "app"], &cargo.env());
+    let recorded = cargo.read("metadata", "args").concat();
     assert!(
         recorded.contains("--filter-platform aarch64-unknown-linux-gnu")
             && recorded.matches("--filter-platform ").count() >= 2,

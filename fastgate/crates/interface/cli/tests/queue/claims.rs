@@ -1,7 +1,7 @@
 //! Runs inside `queue exec`, and processes a command leaves behind.
 
 use super::*;
-use crate::common::{code, stderr, stdout};
+use crate::common::{code, stderr, stdout, write, write_script};
 use serde_json::Value;
 
 #[test]
@@ -104,7 +104,6 @@ command = ["sh", "-ec", 'test "$(cat "$FASTGATE_RUN_DIR/value")" = a']
 #[test]
 fn an_inherited_run_checks_a_cargo_destination_missing_from_its_parent() {
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
     let s = sample();
     let root = s.dir.path();
@@ -123,12 +122,10 @@ fn an_inherited_run_checks_a_cargo_destination_missing_from_its_parent() {
     .expect("volume");
     fs::write(root.join("Cargo.toml"), "[package]\nname = 'fixture'\n").expect("manifest");
     let tool = root.join("cargo");
-    fs::write(
+    write_script(
         &tool,
         "#!/bin/sh\n/usr/bin/touch cargo-producer-started\nexit 1\n",
-    )
-    .expect("tool");
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).expect("executable");
+    );
     fs::write(
         root.join("fastgate.toml"),
         format!(
@@ -164,7 +161,6 @@ env = {{ PATH = {:?} }}
 #[test]
 fn a_native_build_checks_cargos_forced_tmpdir_before_starting_cargo() {
     use std::fs;
-    use std::os::unix::fs::PermissionsExt;
 
     let s = sample();
     let root = s.dir.path();
@@ -174,8 +170,7 @@ fn a_native_build_checks_cargos_forced_tmpdir_before_starting_cargo() {
     )
     .expect("disk floor");
     fs::create_dir(root.join(".cargo")).expect("Cargo config");
-    fs::create_dir(root.join("src")).expect("native source");
-    fs::write(root.join("src/lib.rs"), "#[test] fn example() {}\n").expect("native test");
+    write(root, "src/lib.rs", "#[test] fn example() {}\n");
     fs::write(
         root.join("Cargo.toml"),
         "[package]\nname = 'tmpdir-fixture'\nedition = '2024'\n",
@@ -191,15 +186,13 @@ fn a_native_build_checks_cargos_forced_tmpdir_before_starting_cargo() {
     ))
     .expect("tool path");
     let tool = root.join("cargo");
-    fs::write(
+    write_script(
         &tool,
-        format!(
+        &format!(
             "#!/bin/sh\n/usr/bin/touch cargo-producer-started\nexec \"{}\" \"$@\"\n",
             env!("CARGO")
         ),
-    )
-    .expect("Cargo start marker");
-    fs::set_permissions(&tool, fs::Permissions::from_mode(0o700)).expect("executable");
+    );
     fs::write(
         root.join("fastgate.toml"),
         format!(

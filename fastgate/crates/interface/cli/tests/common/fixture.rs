@@ -38,9 +38,25 @@ pub(crate) fn run(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) 
         .expect("the binary runs")
 }
 
+/// [`run`], and the JSON document and exit code it ended with.
+#[track_caller]
+pub(crate) fn run_json(
+    dir: &Path,
+    home: &Path,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> (serde_json::Value, i32) {
+    super::document(&run(dir, home, args, env))
+}
+
 pub(crate) fn command(dir: &Path, home: &Path) -> (Command, tempfile::TempDir) {
-    configure_home(home);
     let runtime = tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime");
+    (command_in(dir, home, runtime.path()), runtime)
+}
+
+/// [`command`] with its queue and scratch in `runtime`.
+pub(crate) fn command_in(dir: &Path, home: &Path, runtime: &Path) -> Command {
+    configure_home(home);
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastgate"));
     cmd.current_dir(dir);
     for (k, _) in std::env::vars_os() {
@@ -52,10 +68,10 @@ pub(crate) fn command(dir: &Path, home: &Path) -> (Command, tempfile::TempDir) {
     cmd.envs(tool_homes());
     cmd.env("HOME", home)
         .env("FASTGATE_HOME", home)
-        .env("FASTGATE_PRIVATE_QUEUE", runtime.path())
-        .env("FG_TEST_RUNTIME", super::scratch_runtime(runtime.path()));
+        .env("FASTGATE_PRIVATE_QUEUE", runtime)
+        .env("FG_TEST_RUNTIME", super::scratch_runtime(runtime));
     super::fixture_admission(&mut cmd);
-    (cmd, runtime)
+    cmd
 }
 
 /// Use installed tools when the fixture changes HOME.

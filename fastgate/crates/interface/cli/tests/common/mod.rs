@@ -4,8 +4,10 @@
 
 #![allow(dead_code)]
 
+pub(crate) mod cargo;
 pub(crate) mod fixture;
 pub(crate) mod interrupt;
+pub(crate) mod recorder;
 pub(crate) mod sample_repo;
 mod step_logs;
 pub(crate) mod terminal;
@@ -21,6 +23,22 @@ pub(crate) fn product_version() -> String {
         .expect("the checkout product version")
         .trim_end()
         .to_owned()
+}
+
+/// Writes the file `name` below `root`, and the folders above it.
+#[track_caller]
+pub(crate) fn write(root: &Path, name: &str, text: &str) {
+    let path = root.join(name);
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("fixture folder");
+    std::fs::write(path, text).expect("fixture file");
+}
+
+/// Writes the executable file `path`.
+#[track_caller]
+pub(crate) fn write_script(path: &Path, text: &str) {
+    std::fs::write(path, text).expect("fixture script");
+    let mode = std::os::unix::fs::PermissionsExt::from_mode(0o700);
+    std::fs::set_permissions(path, mode).expect("executable script");
 }
 
 /// Checks `doc` against the schema `fastgate schema <path>` prints.
@@ -171,6 +189,19 @@ impl Sample {
             .env("FASTGATE_HOME", self.home.path().join("fastgate"))
             .env("FG_TEST_VIEW_RUNTIME", self.views.path());
         cmd
+    }
+
+    /// Writes the file `name` of the project, and the folders above it.
+    #[track_caller]
+    pub(crate) fn write(&self, name: &str, text: &str) {
+        write(self.dir.path(), name, text);
+    }
+
+    /// fastgate with this process's environment and tools, and with the sample's one queue and
+    /// scratch folder, so a run can match the passes that an earlier one stored.
+    pub(crate) fn kept_command(&self) -> Command {
+        let home = self.home.path().join("fastgate");
+        fixture::command_in(self.dir.path(), &home, &self.runtime())
     }
 
     pub(crate) fn queue_entries(&self, folder: &str) -> impl Iterator<Item = std::fs::DirEntry> {
@@ -357,6 +388,12 @@ pub(crate) fn git(dir: &Path, args: &[&str]) {
     assert!(ok, "git {args:?} failed");
 }
 
+/// Commits every change below `root`.
+pub(crate) fn commit(root: &Path, message: &str) {
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", message]);
+}
+
 pub(crate) fn git_command(dir: &Path, args: &[&str]) -> Command {
     let home = dir.join(".git-fixture-home");
     let mut command = Command::new("git");
@@ -383,6 +420,23 @@ pub(crate) fn git_command(dir: &Path, args: &[&str]) -> Command {
 
 pub(crate) fn stdout(out: &Output) -> String {
     String::from_utf8(out.stdout.clone()).expect("utf-8 stdout")
+}
+
+/// The one JSON document that a finished command printed, and its exit code.
+#[track_caller]
+pub(crate) fn document(out: &Output) -> (Value, i32) {
+    let doc = serde_json::from_slice(&out.stdout)
+        .unwrap_or_else(|why| panic!("{why}\n{}\n{}", stdout(out), stderr(out)));
+    (doc, code(out))
+}
+
+/// The row of the target `name` in a run's report.
+#[track_caller]
+pub(crate) fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
+    doc["targets"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["name"] == name))
+        .unwrap_or_else(|| panic!("no row for {name}: {doc}"))
 }
 
 #[track_caller]

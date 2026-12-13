@@ -66,11 +66,10 @@ fn one_gib_share_allows_another_worktree_to_finish_while_the_gate_holds_its_gran
         config.replace("cpu = \"2\"", "cpu = \"1\""),
     )
     .unwrap();
-    fs::write(
-        peer.dir.path().join("fastgate.toml"),
-        CONFIG.replace("cpu = \"2\"", "cpu = \"1\""),
-    )
-    .unwrap();
+    peer.write(
+        "fastgate.toml",
+        &CONFIG.replace("cpu = \"2\"", "cpu = \"1\""),
+    );
     fifo(&root.join(".git/gate.release"));
     let mut command = sample.command();
     command.args(["gate", "--all", "--json"]);

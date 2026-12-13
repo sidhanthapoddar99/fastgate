@@ -3,7 +3,7 @@
 mod ty;
 mod width;
 
-use crate::common::{Sample, code, git, stdout};
+use crate::common::{Sample, code, commit, git, stdout, write};
 use serde_json::Value;
 use std::{fs, path::Path};
 
@@ -308,8 +308,7 @@ fn changing_the_literal_extends_file_selects_the_project() {
     .unwrap();
     let literal = root.join("web/tsconfig.base");
     fs::write(&literal, "{}").unwrap();
-    git(root, &["add", "-A"]);
-    git(root, &["commit", "-qm", "use the extensionless base"]);
+    commit(root, "use the extensionless base");
 
     fs::write(literal, r#"{"compilerOptions":{"strict":true}}"#).unwrap();
     let (doc, out) = sample.json(&["typecheck"]);
@@ -577,11 +576,7 @@ fn an_external_virtualenv_payload_changed_after_the_probe_invalidates_mypy() {
     for directory in [&bin, &library] {
         fs::create_dir_all(directory).unwrap();
     }
-    fs::write(
-        env.join("pyvenv.cfg"),
-        "include-system-site-packages = false\n",
-    )
-    .unwrap();
+    write(&env, "pyvenv.cfg", "include-system-site-packages = false\n");
     let installed = library.join("main.py");
     fs::write(&installed, "old checker\n").unwrap();
     let interpreter = bin.join("python");
@@ -795,11 +790,7 @@ fn pth_fixture(root: &Path, interpreter: &str, pth: &str, driver: &str) {
     let site = env.join("lib/python3.14/site-packages");
     fs::create_dir_all(&bin).unwrap();
     fs::create_dir_all(&site).unwrap();
-    fs::write(
-        env.join("pyvenv.cfg"),
-        "include-system-site-packages = false\n",
-    )
-    .unwrap();
+    write(&env, "pyvenv.cfg", "include-system-site-packages = false\n");
     fs::write(site.join("external.pth"), pth).unwrap();
     let python = bin.join(interpreter);
     fs::write(&python, "#!/bin/sh\nexec sh \"$@\"\n").unwrap();
@@ -814,9 +805,5 @@ fn pth_fixture(root: &Path, interpreter: &str, pth: &str, driver: &str) {
         "executable = \"./.venv/bin/mypy\"",
     );
     fs::write(config, text).unwrap();
-    fs::write(
-        root.join(".git/info/exclude"),
-        ".fastgate-settings/\n.venv/\n",
-    )
-    .unwrap();
+    write(root, ".git/info/exclude", ".fastgate-settings/\n.venv/\n");
 }

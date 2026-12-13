@@ -7,26 +7,26 @@
 //! turns that target's reuse off. An input edited after the first look at a target and before its
 //! second look runs that target fresh, and so does a config file the load would now read.
 
+use super::super::rust::Compiler;
 use super::{
-    NAMES, Project, a_worker_ran, executions, fully_reused, reused_unless_sampled, row, run_all,
-    run_in_shell, workspace, workspace_with,
+    NAMES, a_worker_ran, executions, fully_reused, reused_unless_sampled, run_all, run_in_shell,
+    workspace, workspace_with,
 };
-use crate::common::{self, fixture};
+use crate::common::{Sample, commit, fixture, target, write, write_script};
 use serde_json::Value;
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 /// Checks that the coordinator decides reuse for every target run with `env`: a run that reuses
 /// them all starts no worker.
-fn decided_by_the_coordinator(project: &Project, env: &[(&str, &str)]) {
+fn decided_by_the_coordinator(project: &Sample, env: &[(&str, &str)]) {
     let report = fully_reused(project, env);
     assert!(!a_worker_ran(&report), "{report}");
 }
 
 /// Runs every target with `env`, and checks that each of `fresh` ran its case and reused nothing
 /// while each other target reused its pass, unless the decision drew it for a sample.
-fn ran_fresh(project: &Project, env: &[(&str, &str)], fresh: &[&str]) -> Value {
+fn ran_fresh(project: &Sample, env: &[(&str, &str)], fresh: &[&str]) -> Value {
     let before = executions(project).len();
     let report = run_all(project, env);
     let ran = executions(project)[before..].to_vec();
@@ -35,52 +35,18 @@ fn ran_fresh(project: &Project, env: &[(&str, &str)], fresh: &[&str]) -> Value {
             ran.iter().any(|ran| ran == name),
             "{name}: {ran:?} {report}"
         );
-        assert!(row(&report, name)["reused"].is_null(), "{name}: {report}");
+        assert!(
+            target(&report, name)["reused"].is_null(),
+            "{name}: {report}"
+        );
     }
     let others: Vec<&str> = NAMES.into_iter().filter(|n| !fresh.contains(n)).collect();
     reused_unless_sampled(&report, &others, &ran);
     report
 }
 
-fn root(project: &Project) -> PathBuf {
-    project.sample.dir.path().to_owned()
-}
-
-/// A compiler whose version report the test can change, as a toolchain update would.
-struct Compiler {
-    _folder: tempfile::TempDir,
-    rustc: String,
-    mark: String,
-}
-
-impl Compiler {
-    fn new() -> Self {
-        let folder = tempfile::tempdir().unwrap();
-        let mark = folder.path().join("mark");
-        fs::write(&mark, "mark: one\n").unwrap();
-        let rustc = folder.path().join("rustc");
-        fs::write(
-            &rustc,
-            "#!/bin/sh\nif [ \"$1\" = -vV ]; then rustc -vV; cat \"$FIXTURE_TOOLCHAIN_MARK\"; \
-             exit 0; fi\nexec rustc \"$@\"\n",
-        )
-        .unwrap();
-        fs::set_permissions(&rustc, fs::Permissions::from_mode(0o700)).unwrap();
-        let text = |path: PathBuf| path.to_str().expect("a UTF-8 path").to_owned();
-        Self {
-            _folder: folder,
-            rustc: text(rustc),
-            mark: text(mark),
-        }
-    }
-
-    /// The variables that make a run build with this compiler.
-    fn env(&self) -> [(&str, &str); 2] {
-        [
-            ("RUSTC", self.rustc.as_str()),
-            ("FIXTURE_TOOLCHAIN_MARK", self.mark.as_str()),
-        ]
-    }
+fn root(project: &Sample) -> PathBuf {
+    project.dir.path().to_owned()
 }
 
 #[test]
@@ -98,8 +64,7 @@ fn a_change_every_target_sees_runs_every_target_fresh() {
     ran_fresh(&project, &undeclared, &NAMES);
     decided_by_the_coordinator(&project, &env);
 
-    fs::create_dir(root.join(".cargo")).unwrap();
-    fs::write(root.join(".cargo/config.toml"), "[term]\nverbose = false\n").unwrap();
+    write(&root, ".cargo/config.toml", "[term]\nverbose = false\n");
     ran_fresh(&project, &env, &NAMES);
     decided_by_the_coordinator(&project, &env);
 
@@ -120,10 +85,8 @@ fn a_change_one_target_sees_runs_only_that_target_fresh() {
         _ => String::new(),
     });
     let root = root(&project);
-    fs::create_dir(root.join("web")).unwrap();
-    fs::write(root.join("web/page.txt"), "page\n").unwrap();
-    common::git(&root, &["add", "-A"]);
-    common::git(&root, &["commit", "-qm", "gamma reads the web folder"]);
+    write(&root, "web/page.txt", "page\n");
+    commit(&root, "gamma reads the web folder");
     run_all(&project, &[]);
     decided_by_the_coordinator(&project, &[]);
 
@@ -139,7 +102,7 @@ fn a_change_one_target_sees_runs_only_that_target_fresh() {
     fs::write(store.join("index.js"), "module.exports = 1;\n").unwrap();
     for _ in 0..2 {
         let report = ran_fresh(&project, &[], &["gamma"]);
-        let why = row(&report, "gamma")["cache"]["why"]
+        let why = target(&report, "gamma")["cache"]["why"]
             .as_str()
             .unwrap_or_default();
         assert!(why.contains("dependency store"), "{report}");
@@ -168,7 +131,7 @@ fn a_drawn_sample_runs_fresh_in_its_worker_and_a_disagreement_turns_reuse_off() 
             ran.iter().any(|ran| ran == name),
             "{name}: {ran:?} {sampled}"
         );
-        let target = row(&sampled, name);
+        let target = target(&sampled, name);
         assert!(target["reused"].is_null(), "{sampled}");
         assert_eq!(target["cache"]["state"], "sampled", "{sampled}");
         assert!(target["cache"]["origin"].is_string(), "{sampled}");
@@ -183,11 +146,11 @@ fn a_drawn_sample_runs_fresh_in_its_worker_and_a_disagreement_turns_reuse_off() 
     fs::write(root.join(".git/fail-alpha"), "").unwrap();
     let (exit, failed) = run_in_shell(&project, &["--no-fail-fast"], &env);
     assert_eq!(exit, 1, "{failed}");
-    assert_eq!(row(&failed, "alpha")["status"], "failed", "{failed}");
+    assert_eq!(target(&failed, "alpha")["status"], "failed", "{failed}");
     fs::remove_file(&draw).unwrap();
     fs::remove_file(root.join(".git/fail-alpha")).unwrap();
     let after = ran_fresh(&project, &env, &["alpha"]);
-    let why = row(&after, "alpha")["cache"]["why"]
+    let why = target(&after, "alpha")["cache"]["why"]
         .as_str()
         .unwrap_or_default();
     assert!(why.contains("disabled"), "{after}");
@@ -218,7 +181,7 @@ fn beta_edits(name: &str) -> String {
 
 /// Primes `project` run through `path`, then arms its `cargo` in `tools` and runs every target once
 /// more. Returns that run's report and the targets that ran a case in it.
-fn armed_run(project: &Project, tools: &Path, path: &str) -> (Value, Vec<String>) {
+fn armed_run(project: &Sample, tools: &Path, path: &str) -> (Value, Vec<String>) {
     let env = [("PATH", path)];
     run_all(project, &env);
     decided_by_the_coordinator(project, &env);
@@ -253,7 +216,10 @@ fn an_input_edited_between_the_two_looks_runs_fresh() {
             ran.iter().any(|ran| ran == name),
             "{name}: {ran:?} {report}"
         );
-        assert!(row(&report, name)["reused"].is_null(), "{name}: {report}");
+        assert!(
+            target(&report, name)["reused"].is_null(),
+            "{name}: {report}"
+        );
     }
     reused_unless_sampled(&report, &["beta"], &ran);
 }
@@ -272,8 +238,7 @@ fn a_config_file_made_between_the_two_looks_runs_every_target_fresh() {
     let text = fs::read_to_string(&config).unwrap();
     let include = format!("[project]\ninclude = ['{}/*.toml']\n", parts.display());
     fs::write(&config, format!("{include}{text}")).unwrap();
-    common::git(&root, &["add", "-A"]);
-    common::git(&root, &["commit", "-qm", "the config includes parts"]);
+    commit(&root, "the config includes parts");
     let part = parts.join("extra.toml");
     let edit = format!("printf '# made during lookup\\n' > '{}'", part.display());
     let path = editing_cargo(tools.path(), &edit);
@@ -283,7 +248,10 @@ fn a_config_file_made_between_the_two_looks_runs_every_target_fresh() {
             ran.iter().any(|ran| ran == name),
             "{name}: {ran:?} {report}"
         );
-        assert!(row(&report, name)["reused"].is_null(), "{name}: {report}");
+        assert!(
+            target(&report, name)["reused"].is_null(),
+            "{name}: {report}"
+        );
     }
 }
 
@@ -301,13 +269,12 @@ fn a_compiler_wrapper_that_changes_during_a_multi_target_run_stores_no_pass() {
         ),
     )
     .unwrap();
-    common::git(&root, &["add", "-A"]);
-    common::git(&root, &["commit", "-qm", "beta mutates toolchain mark"]);
+    commit(&root, "beta mutates toolchain mark");
 
     let compiler = Compiler::new();
     let env = compiler.env();
     let first = run_all(&project, &env);
-    let why = row(&first, "beta")["cache"]["why"]
+    let why = target(&first, "beta")["cache"]["why"]
         .as_str()
         .unwrap_or_default();
     assert!(why.contains("toolchain changed"), "{first}");
@@ -318,7 +285,7 @@ fn a_compiler_wrapper_that_changes_during_a_multi_target_run_stores_no_pass() {
     let second = run_all(&project, &env);
     let ran = executions(&project)[before..].to_vec();
     assert!(ran.iter().any(|name| name == "beta"), "{ran:?} {second}");
-    assert!(row(&second, "beta")["reused"].is_null(), "{second}");
+    assert!(target(&second, "beta")["reused"].is_null(), "{second}");
 }
 
 /// Compiler wrapper ABA: coordinator probes `mark: one`, wrapper immediately flips to `mark: two`
@@ -335,9 +302,9 @@ fn a_rustc_wrapper_aba_switch_between_coordinator_and_worker_stores_no_pass() {
     let rustc = tools.path().join("rustc");
     fs::write(&mark, "mark: one\n").unwrap();
     fs::write(&arm, "").unwrap();
-    fs::write(
+    write_script(
         &rustc,
-        format!(
+        &format!(
             "#!/bin/sh\nM=\"$FIXTURE_TOOLCHAIN_MARK\"\n\
              if [ \"$1\" = -vV ]; then rustc -vV; cat \"$M\"; \
              if mv '{a}' '{a}.fired' 2>/dev/null; then printf 'mark: two\\n' > \"$M\"; fi; \
@@ -346,9 +313,7 @@ fn a_rustc_wrapper_aba_switch_between_coordinator_and_worker_stores_no_pass() {
              exec rustc \"$@\"\n",
             a = arm.display()
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&rustc, fs::Permissions::from_mode(0o700)).unwrap();
+    );
 
     let alpha_src = root.join("alpha/src/lib.rs");
     let original = fs::read_to_string(&alpha_src).unwrap();
@@ -361,29 +326,40 @@ fn a_rustc_wrapper_aba_switch_between_coordinator_and_worker_stores_no_pass() {
         ),
     )
     .unwrap();
-    common::git(&root, &["add", "-A"]);
-    common::git(&root, &["commit", "-qm", "alpha aba"]);
+    commit(&root, "alpha aba");
 
     let env = [
         ("RUSTC", rustc.to_str().unwrap()),
         ("FIXTURE_TOOLCHAIN_MARK", mark.to_str().unwrap()),
     ];
-    let (exit, first) = run_in_shell(&project, &["--no-fail-fast"], &env);
+    assert_switch_stored_no_pass(&project, tools.path(), &env, "mark: one");
+}
+
+/// Runs the workspace with `env`, whose compiler switches once the coordinator has asked it what
+/// it is, and is back to `compiler` at the end. Checks that `alpha` stored no pass, so the next
+/// run, built by `compiler`, runs fresh and fails.
+fn assert_switch_stored_no_pass(
+    project: &Sample,
+    tools: &Path,
+    env: &[(&str, &str)],
+    compiler: &str,
+) {
+    let (exit, first) = run_in_shell(project, &["--no-fail-fast"], env);
     assert_eq!(exit, 0, "{first}");
-    assert!(tools.path().join("arm.fired").exists(), "{first}");
-    let why = row(&first, "alpha")["cache"]["why"]
+    assert!(tools.join("arm.fired").exists(), "{first}");
+    let why = target(&first, "alpha")["cache"]["why"]
         .as_str()
         .unwrap_or_default();
     assert!(why.contains("toolchain changed"), "{first}");
 
-    // Drop Cargo's compiled artifact so a fresh run must compile under `mark: one` (which fails).
-    let _ = fs::remove_dir_all(root.join("target"));
-    let (exit2, second) = run_in_shell(&project, &["--no-fail-fast"], &env);
+    // Drop Cargo's compiled artifact so a fresh run must compile under `compiler` (which fails).
+    let _ = fs::remove_dir_all(project.dir.path().join("target"));
+    let (exit, second) = run_in_shell(project, &["--no-fail-fast"], env);
     assert_eq!(
-        exit2, 1,
-        "rerun under mark: one must fail, not reuse: {second}"
+        exit, 1,
+        "rerun under {compiler} must fail, not reuse: {second}"
     );
-    assert!(row(&second, "alpha")["reused"].is_null(), "{second}");
+    assert!(target(&second, "alpha")["reused"].is_null(), "{second}");
 }
 
 /// PATH-resolved rustup-style proxy ABA: the proxy binary's file identity never changes, only the
@@ -401,9 +377,9 @@ fn a_path_rustc_proxy_aba_switch_between_coordinator_and_worker_stores_no_pass()
     fs::write(&settings, "default_toolchain = \"1.100.1\"\n").unwrap();
     fs::write(&arm, "").unwrap();
     let proxy = tools.path().join("rustc");
-    fs::write(
+    write_script(
         &proxy,
-        format!(
+        &format!(
             "#!/bin/sh\n\
              S='{s}'\n\
              if [ \"$1\" = -vV ] || [ \"$1\" = -V ]; then\n\
@@ -419,9 +395,7 @@ fn a_path_rustc_proxy_aba_switch_between_coordinator_and_worker_stores_no_pass()
             real = real_rustc.display(),
             a = arm.display(),
         ),
-    )
-    .unwrap();
-    fs::set_permissions(&proxy, fs::Permissions::from_mode(0o700)).unwrap();
+    );
 
     fs::write(
         root.join("alpha/build.rs"),
@@ -444,28 +418,12 @@ fn a_path_rustc_proxy_aba_switch_between_coordinator_and_worker_stores_no_pass()
         ),
     )
     .unwrap();
-    common::git(&root, &["add", "-A"]);
-    common::git(&root, &["commit", "-qm", "alpha proxy aba"]);
+    commit(&root, "alpha proxy aba");
 
     let orig_path = std::env::var("PATH").unwrap_or_default();
     let path = format!("{}:{orig_path}", tools.path().display());
     let env = [("PATH", path.as_str())];
-    let (exit, first) = run_in_shell(&project, &["--no-fail-fast"], &env);
-    assert_eq!(exit, 0, "{first}");
-    assert!(tools.path().join("arm.fired").exists(), "{first}");
-    let why = row(&first, "alpha")["cache"]["why"]
-        .as_str()
-        .unwrap_or_default();
-    assert!(why.contains("toolchain changed"), "{first}");
-
-    // Drop Cargo's compiled artifact so a fresh run must compile under `1.100.1` (which fails).
-    let _ = fs::remove_dir_all(root.join("target"));
-    let (exit2, second) = run_in_shell(&project, &["--no-fail-fast"], &env);
-    assert_eq!(
-        exit2, 1,
-        "rerun under 1.100.1 must fail, not reuse: {second}"
-    );
-    assert!(row(&second, "alpha")["reused"].is_null(), "{second}");
+    assert_switch_stored_no_pass(&project, tools.path(), &env, "1.100.1");
 }
 
 fn which_real(name: &str) -> PathBuf {

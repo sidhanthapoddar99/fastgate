@@ -1,7 +1,7 @@
 //! Exercise Cargo's actual build and execution from a changed-workspace plan.
 
 use super::{json_with, workspace};
-use crate::common::{LIGHT_JOBS, Sample, fixture, git, guard_off};
+use crate::common::{LIGHT_JOBS, Sample, commit, fixture, guard_off, write};
 use std::{fs, path::Path};
 
 #[test]
@@ -59,11 +59,7 @@ fn changed_builds_follow_the_package_graph_and_named_test_source() {
 fn scoped_workspace() -> Sample {
     let sample = workspace();
     let root = sample.dir.path();
-    fs::write(
-        root.join("provider/src/lib.rs"),
-        "pub fn value() -> u8 { 1 }\n",
-    )
-    .unwrap();
+    write(root, "provider/src/lib.rs", "pub fn value() -> u8 { 1 }\n");
     fs::write(
         root.join("independent/src/lib.rs"),
         "#[test]\nfn full_workspace_only() { panic!(\"independent test not selected\"); }\n",
@@ -76,19 +72,17 @@ fn scoped_workspace() -> Sample {
         format!("{manifest}\n[[test]]\nname = 'focused'\npath = 'qa/check.rs'\n"),
     )
     .unwrap();
-    fs::create_dir_all(root.join("consumer/qa")).unwrap();
-    fs::write(
-        root.join("consumer/qa/check.rs"),
+    write(
+        root,
+        "consumer/qa/check.rs",
         "#[test]\nfn selected_integration() {}\n",
-    )
-    .unwrap();
+    );
     fs::write(
         root.join("fastgate.toml"),
         "[target.workspace]\nrunner = 'rust'\nowns = ['**/*.rs', 'Cargo.toml']\n",
     )
     .unwrap();
-    git(root, &["add", "-A"]);
-    git(root, &["commit", "-qm", "built-in Rust workspace"]);
+    commit(root, "built-in Rust workspace");
     sample
 }
 

@@ -1,4 +1,5 @@
-use crate::common::{LIGHT_JOBS, Sample, code, fixture, git, stdout};
+use crate::common::cargo::write_workspace;
+use crate::common::{LIGHT_JOBS, Sample, commit, fixture, git, target, write};
 use serde_json::Value;
 use std::fs;
 
@@ -114,12 +115,8 @@ fn one_stalled_metadata_probe_widens_other_manifests_without_retrying() {
     let path = fixture::cargo_shim(sample.home.path(), &shim);
     let (plan, exit) = json_with(&sample, &["plan", "--changed", "HEAD"], &[("PATH", &path)]);
     assert_eq!(exit, 0, "{plan}");
-    let targets = plan["targets"].as_array().unwrap();
     for name in ["dependent", "independent", "suite"] {
-        let target = targets
-            .iter()
-            .find(|target| target["name"] == name)
-            .unwrap();
+        let target = target(&plan, name);
         assert_eq!(target["reasons"][0]["kind"], "cargo-graph-unavailable");
     }
     assert_eq!(fs::read_to_string(marker).unwrap(), "probe\n");
@@ -127,30 +124,17 @@ fn one_stalled_metadata_probe_widens_other_manifests_without_retrying() {
 
 fn json_with(sample: &Sample, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
     let args: Vec<_> = args.iter().copied().chain(["--json"]).collect();
-    let out = fixture::run(
-        sample.dir.path(),
-        &sample.home.path().join("fastgate"),
-        &args,
-        env,
-    );
-    (
-        serde_json::from_slice(&out.stdout).unwrap_or_else(|_| panic!("{}", stdout(&out))),
-        code(&out),
-    )
+    let home = sample.home.path().join("fastgate");
+    fixture::run_json(sample.dir.path(), &home, &args, env)
 }
 
 fn workspace() -> Sample {
     let sample = Sample::new();
     let dir = sample.dir.path();
-    fs::write(dir.join("fastgate.toml"), CONFIG).unwrap();
-    fs::write(
-        dir.join("Cargo.toml"),
-        "[workspace]\nmembers = ['provider', 'consumer', 'independent']\nresolver = '3'\n",
-    )
-    .unwrap();
-    fs::write(dir.join("Cargo.lock"), LOCK).unwrap();
-    fs::write(dir.join(".gitignore"), "target/\n").unwrap();
-    for (name, extra, body) in [
+    write(dir, "fastgate.toml", CONFIG);
+    write(dir, "Cargo.lock", LOCK);
+    write(dir, ".gitignore", "target/\n");
+    let crates = [
         ("provider", "", "pub fn value() -> u8 { 1 }\n"),
         (
             "consumer",
@@ -158,22 +142,10 @@ fn workspace() -> Sample {
             "#[test]\nfn observes_provider() { assert_eq!(renamed::value(), 1); }\n",
         ),
         ("independent", "", "#[test]\nfn unused() {}\n"),
-    ] {
-        fs::create_dir_all(dir.join(name).join("src")).unwrap();
-        fs::write(
-            dir.join(name).join("Cargo.toml"),
-            format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n{extra}"),
-        )
-        .unwrap();
-        fs::write(dir.join(name).join("src/lib.rs"), body).unwrap();
-    }
-    git(dir, &["add", "-A"]);
-    git(dir, &["commit", "-qm", "workspace"]);
-    fs::write(
-        dir.join("provider/src/lib.rs"),
-        "pub fn value() -> u8 { 2 }\n",
-    )
-    .unwrap();
+    ];
+    write_workspace(dir, &crates);
+    commit(dir, "workspace");
+    write(dir, "provider/src/lib.rs", "pub fn value() -> u8 { 2 }\n");
     sample
 }
 

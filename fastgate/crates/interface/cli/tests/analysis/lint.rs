@@ -4,7 +4,7 @@ mod fifo;
 mod sizing;
 
 use crate::common;
-use crate::common::{Sample, code, git};
+use crate::common::{Sample, code, commit, git, write, write_script};
 use std::fs;
 
 const RUFF: &str = r#"
@@ -57,10 +57,9 @@ reads = ["app/*.py"]
 "#,
     )
     .unwrap();
-    fs::create_dir(root.join("app")).unwrap();
-    fs::write(root.join("app/ruff"), RUFF).unwrap();
-    fs::write(root.join("app/a.py"), "original\n").unwrap();
-    fs::write(root.join("app/b.py"), "bad\n").unwrap();
+    write(root, "app/ruff", RUFF);
+    write(root, "app/a.py", "original\n");
+    write(root, "app/b.py", "bad\n");
     fs::write(root.join("app/ruff.toml"), "").unwrap();
     fs::write(
         root.join(".git/info/exclude"),
@@ -441,9 +440,8 @@ ignore = true
 "#,
     )
     .unwrap();
-    fs::create_dir_all(root.join("app/src")).unwrap();
-    fs::write(root.join("app/src/a.ts"), "const good = 1;\n").unwrap();
-    fs::write(root.join("app/src/b.ts"), "debugger;\n").unwrap();
+    write(root, "app/src/a.ts", "const good = 1;\n");
+    write(root, "app/src/b.ts", "debugger;\n");
     fs::write(
         root.join("app/oxlint"),
         r#"
@@ -467,8 +465,7 @@ esac
 "#,
     )
     .unwrap();
-    git(root, &["add", "-A"]);
-    git(root, &["commit", "-qm", "configure native Oxlint"]);
+    commit(root, "configure native Oxlint");
     sample
 }
 
@@ -532,8 +529,6 @@ fn removing_an_oxlint_custom_ignore_in_a_child_directory_checks_unchanged_source
 
 #[test]
 fn an_edit_between_worker_selection_and_capture_setup_refuses_the_report() {
-    use std::os::unix::fs::PermissionsExt;
-
     if common::guard_off() {
         return; // This fixture intercepts the user manager's capture-slice setup.
     }
@@ -543,7 +538,7 @@ fn an_edit_between_worker_selection_and_capture_setup_refuses_the_report() {
         let helpers = root.join(".git-fixture-home/bin");
         let busctl = helpers.join("busctl");
         fs::create_dir_all(&helpers).unwrap();
-        fs::write(
+        write_script(
             &busctl,
             r#"#!/bin/sh
 set -eu
@@ -554,9 +549,7 @@ case "$*" in
 esac
 exec /usr/bin/busctl "$@"
 "#,
-        )
-        .unwrap();
-        fs::set_permissions(busctl, fs::Permissions::from_mode(0o700)).unwrap();
+        );
         fs::write(root.join("app/a.py"), "edited\n").unwrap();
         // A project configuration edit exercises the separately scoped capture path.
         let config = root.join("fastgate.toml");
@@ -629,9 +622,8 @@ reads = ["side/*.py"]
         "test \"$files\" = 2 && touch ../.git/checked-first\nprintf '%s\\n' \"$out\"",
     );
     fs::write(root.join("app/ruff"), marker).unwrap();
-    fs::create_dir(root.join("side")).unwrap();
-    fs::write(root.join("side/a.py"), "clean\n").unwrap();
-    fs::write(root.join("side/ruff.toml"), "").unwrap();
+    write(root, "side/a.py", "clean\n");
+    write(root, "side/ruff.toml", "");
     let second = RUFF
         .replace("a.py b.py; exit 0", "a.py; exit 0")
         .replace("echo 'ruff 0.17.6'", "test -f ../.git/checked-first || exit 4; printf 'late edit\\n' > ../app/b.py; echo 'ruff 0.17.6'");
@@ -697,11 +689,11 @@ int main(int argc, char **argv) {
     git(root, &["add", "app/ruff", "fastgate.toml"]);
     git(root, &["commit", "-qm", "configure a native proxy"]);
     let payload = support.join("payload");
-    executable(&payload, &format!("#!/bin/sh\n{RUFF}"));
+    write_script(&payload, &format!("#!/bin/sh\n{RUFF}"));
     fs::write(root.join("app/a.py"), "edited\n").unwrap();
     let (green, out) = sample.json(&["lint"]);
     assert_eq!(code(&out), 0, "{green}");
-    executable(
+    write_script(
         &payload,
         &format!("#!/bin/sh\n{}", RUFF.replace("0.17.6", "0.17.5")),
     );
@@ -717,11 +709,11 @@ fn the_launcher_cannot_change_between_its_version_probe_and_first_check() {
     let outside = tempfile::tempdir().unwrap();
     let launcher = outside.path().join("launcher");
     let replacement = outside.path().join("replacement");
-    executable(
+    write_script(
         &replacement,
         "#!/bin/sh\nprintf 'new launcher used' > ../.git/calls.log\nexec sh \"$@\"\n",
     );
-    executable(
+    write_script(
         &launcher,
         &format!(
             r#"#!/bin/sh
@@ -750,12 +742,6 @@ exec sh "$@"
     let calls = fs::read_to_string(root.join(".git/calls.log")).unwrap();
     assert_eq!(calls.lines().count(), 1, "{calls}");
     assert!(calls.ends_with(" --version\n"), "{calls}");
-}
-
-fn executable(path: &std::path::Path, contents: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    fs::write(path, contents).unwrap();
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
 }
 
 #[test]
@@ -811,7 +797,7 @@ fn a_replaced_launcher_ancestor_invalidates_the_check() {
         fs::write(home.join(dir).join("policy"), text).unwrap();
     }
     let launcher = home.join("active/launcher/run");
-    executable(
+    write_script(
         &launcher,
         &format!(
             r#"#!/bin/sh

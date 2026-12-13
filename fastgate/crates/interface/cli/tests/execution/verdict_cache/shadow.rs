@@ -5,9 +5,9 @@
 //! run never becomes that build and another build shape never reads as a changed one. Every
 //! target gets a shadow record, even one that can never reuse.
 
-use super::rust::{Project, count, project_with, run_exit, run_targets};
+use super::rust::{Compiler, count, project_with, run_exit, run_targets};
 use crate::commands::schemas::{bundled, check, validator};
-use crate::common;
+use crate::common::{Sample, commit, write};
 use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
@@ -34,43 +34,20 @@ const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'
 cache-inputs = 'declared'\nreads = ['fixtures/**']\n";
 
 struct Shadowed {
-    project: Project,
-    _tools: tempfile::TempDir,
-    rustc: String,
-    mark: PathBuf,
+    project: Sample,
+    compiler: Compiler,
     schema: jsonschema::Validator,
 }
 
 impl Shadowed {
     fn new() -> Self {
         let project = project_with(TARGET, SOURCE);
-        let dir = project.sample.dir.path();
-        fs::create_dir(dir.join("fixtures")).unwrap();
-        fs::write(dir.join("fixtures/data.txt"), "one\n").unwrap();
-        common::git(dir, &["add", "-A"]);
-        common::git(dir, &["commit", "-qm", "fixture"]);
-        // A compiler whose version report the test can change, as a toolchain update would.
-        let tools = tempfile::tempdir().unwrap();
-        let mark = tools.path().join("mark");
-        fs::write(&mark, "mark: one\n").unwrap();
-        let rustc = tools.path().join("rustc");
-        fs::write(
-            &rustc,
-            "#!/bin/sh\nif [ \"$1\" = -vV ]; then rustc -vV; cat \"$FIXTURE_TOOLCHAIN_MARK\"; \
-             exit 0; fi\nexec rustc \"$@\"\n",
-        )
-        .unwrap();
-        let made = std::process::Command::new("chmod")
-            .arg("+x")
-            .arg(&rustc)
-            .status()
-            .unwrap();
-        assert!(made.success());
+        let dir = project.dir.path();
+        write(dir, "fixtures/data.txt", "one\n");
+        commit(dir, "fixture");
         Self {
             project,
-            rustc: rustc.to_str().unwrap().to_owned(),
-            mark,
-            _tools: tools,
+            compiler: Compiler::new(),
             schema: validator(&bundled("run.json")),
         }
     }
@@ -78,11 +55,8 @@ impl Shadowed {
     /// One shadow run with `value` as the environment value: its exit and its one target's row,
     /// after checking that the case really ran and the report passes the run schema.
     fn run_as(&self, value: &str) -> (i32, Value) {
-        let env = [
-            ("RUSTC", self.rustc.as_str()),
-            ("FIXTURE_TOOLCHAIN_MARK", self.mark.to_str().unwrap()),
-            ("FIXTURE_SHADOW", value),
-        ];
+        let [rustc, mark] = self.compiler.env();
+        let env = [rustc, mark, ("FIXTURE_SHADOW", value)];
         let before = count(&self.project);
         let (exit, report) = run_exit(&self.project, &["--cache-shadow"], &env);
         check(&self.schema, &report, "shadow run");
@@ -111,7 +85,7 @@ impl Shadowed {
     }
 
     fn path(&self, relative: &str) -> PathBuf {
-        self.project.sample.dir.path().join(relative)
+        self.project.dir.path().join(relative)
     }
 }
 
@@ -174,7 +148,7 @@ fn a_shadow_run_records_would_reuse_and_each_change_turns_it_off() {
     assert_eq!(exit, 0, "{changed}");
     would_not_reuse(&changed, Some("environment"));
 
-    fs::write(&fixture.mark, "mark: two\n").unwrap();
+    fs::write(&fixture.compiler.mark, "mark: two\n").unwrap();
     would_not_reuse(&fixture.run(), Some("toolchain"));
 }
 

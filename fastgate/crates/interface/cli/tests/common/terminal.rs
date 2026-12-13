@@ -4,6 +4,7 @@ use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
+use std::io::Read;
 
 /// The end that a terminal program holds and the end that a command gets, `rows` by `columns`
 /// when a size is given. A command that starts later inherits neither by itself.
@@ -25,4 +26,17 @@ pub(crate) fn pair(size: Option<(u16, u16)>) -> (OwnedFd, OwnedFd) {
         tcsetwinsize(&end, size).expect("size the terminal");
     }
     (master, end)
+}
+
+/// Reads what the terminal shows until no command holds its other end.
+pub(crate) fn read_screen(master: OwnedFd) -> std::thread::JoinHandle<String> {
+    let mut screen = std::fs::File::from(master);
+    std::thread::spawn(move || {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = screen.read(&mut buf) {
+            out.extend_from_slice(&buf[..n]);
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    })
 }

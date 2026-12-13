@@ -2,7 +2,9 @@
 //! `[rust.test.profile]`, `.dependencies`, `.package.<name>`, `"project"` pass/group sharing,
 //! `CARGO_INCREMENTAL`, `FG2037`, `FG2039`, and `[rust.lint]`/`[rust.typecheck]` check hints.
 
-use crate::common::{Sample, code, fixture, stderr, stdout};
+use crate::common::cargo::{generate_lockfile, write_crate};
+use crate::common::recorder::{Recorder, crate_lines, flag_value, opt_level as opt_level_of};
+use crate::common::{Sample, code, document, fixture, stderr, stdout, write};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
@@ -24,14 +26,29 @@ cache-inputs = 'declared'
 
 struct OverrideWorkspace {
     sample: Sample,
-    tools: tempfile::TempDir,
-    runtime: tempfile::TempDir,
-    path: String,
-    home: PathBuf,
+    cargo: Recorder,
 }
 
 impl OverrideWorkspace {
     fn new(profiles: &str, project_extra: &str, global_extra: &str) -> Self {
+        Self::with_crates(project_extra, global_extra, |root| {
+            write(
+                root,
+                "Cargo.toml",
+                &format!(
+                    "[workspace]\nresolver = '3'\nmembers = ['own-a', 'own-b']\n\
+                     exclude = ['dep', 'dup-v1', 'dup-v2', 'bdep', 'pm', 'pm-sub']\n{profiles}"
+                ),
+            );
+            write_multi_crate_fixture(root);
+        })
+    }
+
+    fn with_crates(
+        project_extra: &str,
+        global_extra: &str,
+        write_crates: impl FnOnce(&Path),
+    ) -> Self {
         let sample = Sample::new();
         let root = sample.dir.path();
         write(
@@ -39,132 +56,49 @@ impl OverrideWorkspace {
             "fastgate.toml",
             &format!("{project_extra}\n{BASE_TARGETS}"),
         );
-        write(
-            root,
-            "Cargo.toml",
-            &format!(
-                "[workspace]\nresolver = '3'\nmembers = ['own-a', 'own-b']\n\
-                 exclude = ['dep', 'dup-v1', 'dup-v2', 'bdep', 'pm', 'pm-sub']\n{profiles}"
-            ),
-        );
-        write_multi_crate_fixture(root);
-        let lock = std::process::Command::new("cargo")
-            .args(["generate-lockfile", "--offline"])
-            .current_dir(root)
-            .output()
-            .unwrap();
-        assert!(lock.status.success(), "{}", stderr(&lock));
-        let tools = tempfile::tempdir().unwrap();
-        let path = verbose_recording_shim(tools.path());
-        let runtime = tempfile::tempdir_in("/dev/shm").expect("fixture runtime");
-        let home = sample.home.path().join("fastgate");
-        fixture::configure_home(&home);
-        write(
-            &home,
-            "fastgate.toml",
-            &format!("{}\n{global_extra}", fixture::DISK_RESERVE),
-        );
-        Self {
-            sample,
-            tools,
-            runtime,
-            path,
-            home,
-        }
+        write_crates(root);
+        generate_lockfile(root);
+        let cargo = Recorder::new();
+        let workspace = Self { sample, cargo };
+        workspace.set_global(global_extra);
+        workspace
     }
 
     fn set_global(&self, global_extra: &str) {
-        write(
-            &self.home,
-            "fastgate.toml",
-            &format!("{}\n{global_extra}", fixture::DISK_RESERVE),
-        );
+        let config = format!("{}\n{global_extra}", fixture::DISK_RESERVE);
+        write(self.sample.home.path(), "fastgate/fastgate.toml", &config);
     }
 
-    fn run_args(&self, args: &[&str], extra_env: &[(&str, &str)]) -> std::process::Output {
-        let queue_dir = self.runtime.path().to_str().unwrap();
-        let test_rt = self.runtime.path().join("rt");
-        fs::create_dir_all(&test_rt).unwrap();
-        let test_rt_str = test_rt.to_str().unwrap();
-        let mut env = vec![
-            ("PATH", self.path.as_str()),
-            ("FASTGATE_PRIVATE_QUEUE", queue_dir),
-            ("FG_TEST_RUNTIME", test_rt_str),
-        ];
-        env.extend_from_slice(extra_env);
-        fixture::run(self.sample.dir.path(), &self.home, args, &env)
+    fn run(&self, words: &[&str], env: &[(&str, &str)]) -> std::process::Output {
+        self.sample
+            .kept_command()
+            .envs(self.cargo.env())
+            .envs(env.iter().copied())
+            .args(["run", "--json"])
+            .args(words)
+            .output()
+            .expect("run fastgate")
     }
 
-    fn run_with_env(&self, targets: &[&str], extra_env: &[(&str, &str)]) -> std::process::Output {
-        let mut args = vec!["run", "--json"];
-        args.extend_from_slice(targets);
-        self.run_args(&args, extra_env)
+    fn run_ok(&self, words: &[&str], env: &[(&str, &str)]) -> Value {
+        let (doc, exit) = document(&self.run(words, env));
+        assert_eq!(exit, 0, "{doc}");
+        doc
     }
 
-    fn run_ok(&self, targets: &[&str], extra_env: &[(&str, &str)]) -> Value {
-        let out = self.run_with_env(targets, extra_env);
-        assert_eq!(code(&out), 0, "{}\n{}", stdout(&out), stderr(&out));
-        serde_json::from_slice(&out.stdout).unwrap()
-    }
-
-    fn clear_captures(&self) {
-        for entry in fs::read_dir(self.tools.path()).unwrap() {
-            let entry = entry.unwrap();
-            let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with("build.") {
-                if entry.file_type().unwrap().is_dir() {
-                    let _ = fs::remove_dir_all(entry.path());
-                } else {
-                    let _ = fs::remove_file(entry.path());
-                }
+    /// Checks that a run with `setting` reuses both stored passes. A pass drawn for a sample runs
+    /// fresh, so it looks at up to five runs.
+    fn assert_reused_with(&self, setting: &str) {
+        let mut last = Value::Null;
+        for _ in 0..5 {
+            last = self.run_ok(&["--set", setting, "a", "b"], &[]);
+            let mut rows = last["targets"].as_array().unwrap().iter();
+            if rows.all(|row| row["cache"]["state"] == "reused") {
+                return;
             }
         }
+        panic!("{setting} must reuse the stored passes: {last}");
     }
-
-    fn latest_build(&self) -> PathBuf {
-        let mut dirs: Vec<PathBuf> = fs::read_dir(self.tools.path())
-            .unwrap()
-            .filter_map(|entry| {
-                let entry = entry.unwrap();
-                let name = entry.file_name().to_string_lossy().into_owned();
-                (name.starts_with("build.") && entry.file_type().unwrap().is_dir())
-                    .then(|| entry.path())
-            })
-            .collect();
-        dirs.sort();
-        dirs.pop().expect("at least one recorded Cargo build")
-    }
-
-    /// Parses real `Running \`...rustc ... --crate-name <name> ...\`` lines from `cargo -v`
-    /// stderr, grouped by crate name (and versioned metadata when a crate has two versions).
-    fn rustc_lines(&self) -> Vec<String> {
-        let dir = self.latest_build();
-        fs::read_to_string(dir.join("stderr"))
-            .unwrap()
-            .lines()
-            .filter(|line| line.contains("--crate-name "))
-            .map(str::to_owned)
-            .collect()
-    }
-}
-
-fn crate_lines<'a>(lines: &'a [String], crate_name: &str) -> Vec<&'a str> {
-    let needle = format!("--crate-name {crate_name} ");
-    lines
-        .iter()
-        .filter(|line| line.contains(&needle))
-        .map(String::as_str)
-        .collect()
-}
-
-fn flag_value<'a>(line: &'a str, flag: &str) -> Option<&'a str> {
-    let prefix = format!("-C {flag}=");
-    let rest = line.split(&prefix).nth(1)?;
-    Some(rest.split_whitespace().next().unwrap_or(rest))
-}
-
-fn opt_level_of(line: &str) -> &str {
-    flag_value(line, "opt-level").unwrap_or("0")
 }
 
 fn debuginfo_of(line: &str) -> &str {
@@ -172,37 +106,22 @@ fn debuginfo_of(line: &str) -> &str {
 }
 
 fn write_multi_crate_fixture(root: &Path) {
-    write(
-        root,
-        "own-a/Cargo.toml",
-        "[package]\nname = 'own-a'\nversion = '0.1.0'\nedition = '2024'\n\
-         [dependencies]\ndep = { path = '../dep' }\ndup = { path = '../dup-v1' }\npm = { path = '../pm' }\n\
-         [build-dependencies]\nbdep = { path = '../bdep' }\n",
-    );
     write(root, "own-a/build.rs", "fn main() { let _ = bdep::v(); }\n");
-    write(
+    write_crate(
         root,
-        "own-a/src/lib.rs",
+        "own-a",
+        "[dependencies]\ndep = { path = '../dep' }\ndup = { path = '../dup-v1' }\npm = { path = '../pm' }\n\
+         [build-dependencies]\nbdep = { path = '../bdep' }\n",
         "pub fn val() -> u32 { dep::v() + dup::v() + pm::one!() }\n\
          #[test] fn ok() { assert_eq!(val(), 13); }\n",
     );
-    write(
+    write_crate(
         root,
-        "own-b/Cargo.toml",
-        "[package]\nname = 'own-b'\nversion = '0.1.0'\nedition = '2024'\n\
-         [dependencies]\ndup = { path = '../dup-v2' }\n",
-    );
-    write(
-        root,
-        "own-b/src/lib.rs",
+        "own-b",
+        "[dependencies]\ndup = { path = '../dup-v2' }\n",
         "pub fn val() -> u32 { dup::v() }\n#[test] fn ok() { assert_eq!(val(), 2); }\n",
     );
-    write(
-        root,
-        "dep/Cargo.toml",
-        "[package]\nname = 'dep'\nversion = '0.1.0'\nedition = '2024'\n",
-    );
-    write(root, "dep/src/lib.rs", "pub fn v() -> u32 { 10 }\n");
+    write_crate(root, "dep", "", "pub fn v() -> u32 { 10 }\n");
     write(
         root,
         "dup-v1/Cargo.toml",
@@ -215,73 +134,21 @@ fn write_multi_crate_fixture(root: &Path) {
         "[package]\nname = 'dup'\nversion = '0.2.0'\nedition = '2024'\n",
     );
     write(root, "dup-v2/src/lib.rs", "pub fn v() -> u32 { 2 }\n");
-    write(
+    write_crate(root, "bdep", "", "pub fn v() -> u32 { 9 }\n");
+    write_crate(
         root,
-        "bdep/Cargo.toml",
-        "[package]\nname = 'bdep'\nversion = '0.1.0'\nedition = '2024'\n",
-    );
-    write(root, "bdep/src/lib.rs", "pub fn v() -> u32 { 9 }\n");
-    write(
-        root,
-        "pm-sub/Cargo.toml",
-        "[package]\nname = 'pm-sub'\nversion = '0.1.0'\nedition = '2024'\n",
-    );
-    write(
-        root,
-        "pm-sub/src/lib.rs",
+        "pm-sub",
+        "",
         "pub fn token() -> &'static str { \"2\" }\n",
     );
-    write(
+    write_crate(
         root,
-        "pm/Cargo.toml",
-        "[package]\nname = 'pm'\nversion = '0.1.0'\nedition = '2024'\n\
-         [lib]\nproc-macro = true\n\
+        "pm",
+        "[lib]\nproc-macro = true\n\
          [dependencies]\npm-sub = { path = '../pm-sub' }\n",
-    );
-    write(
-        root,
-        "pm/src/lib.rs",
         "use proc_macro::TokenStream;\n\
          #[proc_macro]\npub fn one(_: TokenStream) -> TokenStream { pm_sub::token().parse().unwrap() }\n",
     );
-}
-
-fn verbose_recording_shim(tools: &Path) -> String {
-    let path = tools.display();
-    fixture::cargo_shim(
-        tools,
-        &format!(
-            r#"
-if [ "$1" = test ]; then
-    kind=
-    config=
-    previous=
-    for arg in "$@"; do
-        if [ "$previous" = --config ]; then config=$arg; fi
-        if [ "$arg" = --no-run ]; then kind=build; fi
-        previous=$arg
-    done
-    if [ -n "$kind" ]; then
-        capture=$(mktemp -d '{path}'/"$kind.XXXXXX") || exit 1
-        if [ -n "$config" ]; then cp "$config" "$capture/config.toml" || exit 1; fi
-        printf '%s\n' "$*" > "$capture/args"
-        printf '%s\n' "${{CARGO_INCREMENTAL-<unset>}}" > "$capture/cargo_incremental"
-        "$real" "$@" -v > "$capture/stdout" 2> "$capture/stderr"
-        status=$?
-        cat "$capture/stdout"
-        cat "$capture/stderr" >&2
-        exit "$status"
-    fi
-fi
-"#
-        ),
-    )
-}
-
-fn write(root: &Path, name: &str, text: &str) {
-    let file = root.join(name);
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(file, text).unwrap();
 }
 
 #[test]
@@ -294,7 +161,7 @@ fn own_crate_opt_level_keeps_named_project_crate_and_wildcard_deps() {
         "[rust.test.profile]\nopt-level = 0\n",
     );
     ws.run_ok(&["a", "b"], &[]);
-    let lines = ws.rustc_lines();
+    let lines = ws.cargo.rustc_lines();
     for line in crate_lines(&lines, "own_a") {
         assert_eq!(opt_level_of(line), "0", "unnamed own-a: {line}");
     }
@@ -322,7 +189,7 @@ fn own_crate_opt_level_keeps_named_project_crate_and_wildcard_deps() {
 fn own_crate_opt_level_without_wildcard_leaves_deps_at_cargo_default() {
     let ws = OverrideWorkspace::new("", "", "[rust.test.profile]\nopt-level = 1\n");
     ws.run_ok(&["a"], &[]);
-    let lines = ws.rustc_lines();
+    let lines = ws.cargo.rustc_lines();
     for line in crate_lines(&lines, "own_a") {
         assert_eq!(opt_level_of(line), "1", "own-a: {line}");
     }
@@ -343,7 +210,7 @@ fn dependencies_table_overrides_target_deps_and_preserves_build_override_and_pro
         "[rust.test.profile.dependencies]\nopt-level = 2\ncodegen-units = 4\n",
     );
     ws.run_ok(&["a", "b"], &[]);
-    let lines = ws.rustc_lines();
+    let lines = ws.cargo.rustc_lines();
     assert_crates_opt_and_cgu(&lines, &["dep", "dup"], "2", Some("4"));
     assert!(
         crate_lines(&lines, "dup")
@@ -366,7 +233,7 @@ fn dependencies_table_beats_project_wildcard_without_touching_host_deps() {
         "[rust.test.profile.dependencies]\nopt-level = 2\n",
     );
     ws_star.run_ok(&["a", "b"], &[]);
-    let star_lines = ws_star.rustc_lines();
+    let star_lines = ws_star.cargo.rustc_lines();
     assert_crates_opt_and_cgu(&star_lines, &["dep", "dup"], "2", None);
     assert_crates_opt_and_cgu(&star_lines, &["bdep", "pm", "pm_sub"], "1", None);
 }
@@ -402,7 +269,7 @@ fn package_table_reuses_longer_selector_and_targets_one_or_both_versions() {
         "",
     );
     ws.run_ok(&["a", "b"], &[]);
-    let lines = ws.rustc_lines();
+    let lines = ws.cargo.rustc_lines();
     for line in crate_lines(&lines, "own_b") {
         assert_eq!(
             opt_level_of(line),
@@ -433,7 +300,7 @@ fn global_debug_zero_reaches_own_deps_and_named_crates_alike() {
         "[rust.test.profile]\ndebug = 0\n",
     );
     ws.run_ok(&["a", "b"], &[]);
-    let lines = ws.rustc_lines();
+    let lines = ws.cargo.rustc_lines();
     for target_crate in ["own_a", "own_b", "dep", "dup"] {
         let found = crate_lines(&lines, target_crate);
         assert!(!found.is_empty(), "{target_crate}");
@@ -447,67 +314,21 @@ fn global_debug_zero_reaches_own_deps_and_named_crates_alike() {
 }
 
 fn new_cacheable_workspace(project_extra: &str, global_extra: &str) -> OverrideWorkspace {
-    let sample = Sample::new();
-    let root = sample.dir.path();
-    write(
-        root,
-        "fastgate.toml",
-        &format!("{project_extra}\n{BASE_TARGETS}"),
-    );
-    write(
-        root,
-        "Cargo.toml",
-        "[workspace]\nresolver = '3'\nmembers = ['own-a', 'own-b']\nexclude = ['dep']\n",
-    );
-    write(
-        root,
-        "own-a/Cargo.toml",
-        "[package]\nname = 'own-a'\nversion = '0.1.0'\nedition = '2024'\n[dependencies]\ndep = { path = '../dep' }\n",
-    );
-    write(
-        root,
-        "own-a/src/lib.rs",
-        "pub fn val() -> u32 { dep::v() }\n#[test] fn ok() { assert_eq!(val(), 10); }\n",
-    );
-    write(
-        root,
-        "own-b/Cargo.toml",
-        "[package]\nname = 'own-b'\nversion = '0.1.0'\nedition = '2024'\n",
-    );
-    write(
-        root,
-        "own-b/src/lib.rs",
-        "#[test] fn ok() { assert_eq!(2, 2); }\n",
-    );
-    write(
-        root,
-        "dep/Cargo.toml",
-        "[package]\nname = 'dep'\nversion = '0.1.0'\nedition = '2024'\n",
-    );
-    write(root, "dep/src/lib.rs", "pub fn v() -> u32 { 10 }\n");
-    let lock = std::process::Command::new("cargo")
-        .args(["generate-lockfile", "--offline"])
-        .current_dir(root)
-        .output()
-        .unwrap();
-    assert!(lock.status.success(), "{}", stderr(&lock));
-    let tools = tempfile::tempdir().unwrap();
-    let path = verbose_recording_shim(tools.path());
-    let runtime = tempfile::tempdir_in("/dev/shm").expect("fixture runtime");
-    let home = sample.home.path().join("fastgate");
-    fixture::configure_home(&home);
-    write(
-        &home,
-        "fastgate.toml",
-        &format!("{}\n{global_extra}", fixture::DISK_RESERVE),
-    );
-    OverrideWorkspace {
-        sample,
-        tools,
-        runtime,
-        path,
-        home,
-    }
+    OverrideWorkspace::with_crates(project_extra, global_extra, |root| {
+        write(
+            root,
+            "Cargo.toml",
+            "[workspace]\nresolver = '3'\nmembers = ['own-a', 'own-b']\nexclude = ['dep']\n",
+        );
+        write_crate(
+            root,
+            "own-a",
+            "[dependencies]\ndep = { path = '../dep' }\n",
+            "pub fn val() -> u32 { dep::v() }\n#[test] fn ok() { assert_eq!(val(), 10); }\n",
+        );
+        write_crate(root, "own-b", "", "#[test] fn ok() { assert_eq!(2, 2); }\n");
+        write_crate(root, "dep", "", "pub fn v() -> u32 { 10 }\n");
+    })
 }
 
 fn collect_crate_flags(lines: &[String], crates: &[&str]) -> BTreeMap<String, Vec<String>> {
@@ -554,7 +375,7 @@ fn builtin_debug_zero_strips_own_and_deps_without_split_debuginfo_work() {
         "",
     );
     ws.run_ok(&["a", "b"], &[]);
-    let lines = ws.rustc_lines();
+    let lines = ws.cargo.rustc_lines();
     for target_crate in ["own_a", "own_b", "dep", "dup"] {
         let found = crate_lines(&lines, target_crate);
         assert!(!found.is_empty(), "expected rustc line for {target_crate}");
@@ -597,10 +418,10 @@ fn debug_project_matches_native_cargo_and_shares_pass_and_build_group() {
     let ws = new_cacheable_workspace("[rust.test.profile]\ndebug = \"project\"\n", "");
     let r1 = ws.run_ok(&["a", "b"], &[]);
     assert!(
-        !ws.latest_build().join("config.toml").exists(),
+        !ws.cargo.build().join("config.toml").exists(),
         "debug = project passes no --config"
     );
-    let flags1 = collect_crate_flags(&ws.rustc_lines(), &["own_a", "own_b", "dep"]);
+    let flags1 = collect_crate_flags(&ws.cargo.rustc_lines(), &["own_a", "own_b", "dep"]);
     assert!(
         flags1.values().flatten().all(|v| v.contains("dbg=2")),
         "expected Cargo's native debuginfo=2 under debug=project: {flags1:?}"
@@ -616,36 +437,8 @@ fn debug_project_matches_native_cargo_and_shares_pass_and_build_group() {
 
     // Run 2 (same checkout): global debug = 0 undone by --set debug=project reuses Run 1's stored
     // pass without rebuilding.
-    ws.clear_captures();
     ws.set_global("[rust.test.profile]\ndebug = 0\n");
-    let mut reused_both = false;
-    let mut last = Value::Null;
-    for _ in 0..5 {
-        let out = ws.run_args(
-            &[
-                "run",
-                "--json",
-                "--set",
-                "rust.test.profile.debug=project",
-                "a",
-                "b",
-            ],
-            &[],
-        );
-        assert_eq!(code(&out), 0, "{}\n{}", stdout(&out), stderr(&out));
-        let r2: Value = serde_json::from_slice(&out.stdout).unwrap();
-        if r2["targets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|row| row["cache"]["state"] == "reused")
-        {
-            reused_both = true;
-            break;
-        }
-        last = r2;
-    }
-    assert!(reused_both, "expected stored pass reuse: {last}");
+    ws.assert_reused_with("rust.test.profile.debug=project");
 
     // Run 3 (fresh workspace): global debug = 0 + project debug = "project" builds identically
     // with no --config and shares a build group.
@@ -655,7 +448,7 @@ fn debug_project_matches_native_cargo_and_shares_pass_and_build_group() {
     );
     let r3 = ws3.run_ok(&["a", "b"], &[]);
     assert!(
-        !ws3.latest_build().join("config.toml").exists(),
+        !ws3.cargo.build().join("config.toml").exists(),
         "debug = project must pass no --config"
     );
     assert!(
@@ -668,7 +461,7 @@ fn debug_project_matches_native_cargo_and_shares_pass_and_build_group() {
     );
     assert_eq!(
         flags1,
-        collect_crate_flags(&ws3.rustc_lines(), &["own_a", "own_b", "dep"])
+        collect_crate_flags(&ws3.cargo.rustc_lines(), &["own_a", "own_b", "dep"])
     );
 }
 
@@ -676,43 +469,13 @@ fn debug_project_matches_native_cargo_and_shares_pass_and_build_group() {
 fn builtin_debug_zero_shares_stored_pass_with_explicit_debug_zero() {
     let ws = new_cacheable_workspace("", "");
     ws.run_ok(&["a", "b"], &[]);
-    let flags = collect_crate_flags(&ws.rustc_lines(), &["own_a", "own_b", "dep"]);
+    let flags = collect_crate_flags(&ws.cargo.rustc_lines(), &["own_a", "own_b", "dep"]);
     assert!(
         flags.values().flatten().all(|v| v.contains("dbg=0")),
         "expected built-in debug=0 on all crates: {flags:?}"
     );
 
-    let mut reused = false;
-    let mut last = Value::Null;
-    for _ in 0..5 {
-        let out = ws.run_args(
-            &[
-                "run",
-                "--json",
-                "--set",
-                "rust.test.profile.debug=none",
-                "a",
-                "b",
-            ],
-            &[],
-        );
-        assert_eq!(code(&out), 0, "{}\n{}", stdout(&out), stderr(&out));
-        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
-        if doc["targets"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|row| row["cache"]["state"] == "reused")
-        {
-            reused = true;
-            break;
-        }
-        last = doc;
-    }
-    assert!(
-        reused,
-        "built-in debug=0 must share pass with explicit debug=none: {last}"
-    );
+    ws.assert_reused_with("rust.test.profile.debug=none");
 }
 
 #[test]
@@ -738,11 +501,9 @@ fn builtin_debug_zero_keeps_panic_location_and_drops_backtrace_line_numbers() {
     );
     fixture::lock(root, "boom");
     let home = sample.home.path().join("fastgate");
-    fixture::configure_home(&home);
     let run_fail = |args: &[&str]| -> (String, String) {
-        let out = fixture::run(root, &home, args, &[]);
-        assert_ne!(code(&out), 0, "{}\n{}", stdout(&out), stderr(&out));
-        let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+        let (doc, exit) = fixture::run_json(root, &home, args, &[]);
+        assert_ne!(exit, 0, "{doc}");
         let failures = doc["failures"].as_array().expect("failures");
         assert!(!failures.is_empty(), "{doc}");
         let loc = failures[0]["location"].as_str().unwrap_or("").to_owned();
@@ -788,7 +549,7 @@ fn builtin_debug_zero_keeps_panic_location_and_drops_backtrace_line_numbers() {
 fn incremental_false_sets_cargo_incremental_unless_target_env_sets_it() {
     let ws = OverrideWorkspace::new("", "", "[rust.test.profile]\nincremental = false\n");
     ws.run_ok(&["a"], &[("CARGO_INCREMENTAL", "1")]);
-    let build = ws.latest_build();
+    let build = ws.cargo.build();
     assert_eq!(
         fs::read_to_string(build.join("cargo_incremental"))
             .unwrap()
@@ -804,7 +565,7 @@ fn incremental_false_sets_cargo_incremental_unless_target_env_sets_it() {
         "[rust.test.profile]\nincremental = false\n",
     );
     ws2.run_ok(&["a"], &[]);
-    let build2 = ws2.latest_build();
+    let build2 = ws2.cargo.build();
     assert_eq!(
         fs::read_to_string(build2.join("cargo_incremental"))
             .unwrap()
@@ -819,7 +580,7 @@ fn unknown_package_in_project_or_local_fails_with_fg2039_while_global_is_ignored
     // Project typo -> FG2039 with suggestion.
     let ws_proj =
         OverrideWorkspace::new("", "[rust.test.profile.package.depp]\nopt-level = 0\n", "");
-    let out = ws_proj.run_with_env(&["a"], &[]);
+    let out = ws_proj.run(&["a"], &[]);
     assert_ne!(code(&out), 0, "{}", stdout(&out));
     let text = format!("{}{}", stdout(&out), stderr(&out));
     assert!(text.contains("FG2039"), "{text}");
@@ -833,7 +594,7 @@ fn unknown_package_in_project_or_local_fails_with_fg2039_while_global_is_ignored
         "fastgate.local.toml",
         "[rust.test.profile.package.unknown-xyz]\ndebug = 0\n",
     );
-    let out = ws_local.run_with_env(&["a"], &[]);
+    let out = ws_local.run(&["a"], &[]);
     assert_ne!(code(&out), 0, "{}", stdout(&out));
     let text = format!("{}{}", stdout(&out), stderr(&out));
     assert!(text.contains("FG2039"), "{text}");
@@ -870,10 +631,8 @@ reads = ['**/*.rs']
 ";
     write(root, "fastgate.toml", cfg_mismatch);
     let home = sample.home.path().join("home");
-    fixture::configure_home(&home);
-    let out = fixture::run(root, &home, &["check", "--json"], &[]);
-    assert_eq!(code(&out), 0, "{}\n{}", stdout(&out), stderr(&out));
-    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    let (doc, exit) = fixture::run_json(root, &home, &["check", "--json"], &[]);
+    assert_eq!(exit, 0, "{doc}");
     let hints = doc["hints"].as_array().expect("hints array");
     assert!(
         hints.iter().any(|h| h
@@ -898,9 +657,8 @@ version = '0.1.90'
 reads = ['**/*.rs']
 ";
     write(root, "fastgate.toml", cfg_same);
-    let out2 = fixture::run(root, &home, &["check", "--json"], &[]);
-    assert_eq!(code(&out2), 0, "{}\n{}", stdout(&out2), stderr(&out2));
-    let doc2: Value = serde_json::from_slice(&out2.stdout).unwrap();
+    let (doc2, exit2) = fixture::run_json(root, &home, &["check", "--json"], &[]);
+    assert_eq!(exit2, 0, "{doc2}");
     let hints2 = doc2["hints"].as_array();
     assert!(
         hints2.is_none_or(|arr| !arr
