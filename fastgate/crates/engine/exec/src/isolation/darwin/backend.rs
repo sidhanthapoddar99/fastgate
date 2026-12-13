@@ -112,13 +112,9 @@ impl Backend {
 
     /// A session found by its name can be shown gone; while it may hold work, only a sweep ends it.
     pub fn reopen(&self, handle: &Handle) -> Result<Reopened, String> {
-        match self.presence(handle, None) {
-            Presence::Absent => Ok(Reopened::Gone(self.kind().retirement())),
-            Presence::Unknown(why) => Err(why),
-            Presence::Present | Presence::Retiring => {
-                Err("a session is ended by its launcher, or by a sweep once it dies".into())
-            }
-        }
+        self.presence(handle, None)
+            .gone("a session is ended by its launcher, or by a sweep once it dies")
+            .map(|()| Reopened::Gone(self.kind().retirement()))
     }
 
     /// Ends the session of a dead launcher: freezes and kills every member its own ledger names
@@ -132,21 +128,7 @@ impl Backend {
         supervisor: &Identity,
         file: Option<&Path>,
     ) -> Result<Swept, String> {
-        self.sweepable(handle, supervisor)?;
-        if !sweep::proved_dead(supervisor)? {
-            return Err(format!(
-                "its supervisor, process {}, still runs",
-                supervisor.pid
-            ));
-        }
-        let me = Identity::this().map_err(|e| format!("this process cannot read itself: {e}"))?;
-        match self.membership(handle, &me) {
-            Membership::NotMember => {}
-            Membership::Member => {
-                return Err("this process runs inside the session, so it does not sweep it".into());
-            }
-            Membership::Unknown(why) => return Err(why),
-        }
+        self.may_sweep(handle, supervisor, "session")?;
         let (leader, number) = session(handle)?;
         let named = ledger(file, Some(leader))?.unwrap_or_default();
         let mut tracker = Tracker::new(number, true, std::process::id());
@@ -154,11 +136,9 @@ impl Backend {
         let mut found = tracker.unended();
         found.extend(named);
         if found.is_empty() {
-            return match census::presence(&Native, leader, number, Ok(None)) {
-                Presence::Absent => Ok(Swept::Gone(self.kind().retirement())),
-                Presence::Unknown(why) => Err(why),
-                Presence::Present | Presence::Retiring => Err("the session's launcher runs".into()),
-            };
+            return census::presence(&Native, leader, number, Ok(None))
+                .gone("the session's launcher runs")
+                .map(|()| Swept::Gone(self.kind().retirement()));
         }
         let mut sweep = Tracker::new(number, true, std::process::id());
         for member in &found {

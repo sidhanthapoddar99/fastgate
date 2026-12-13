@@ -6,7 +6,7 @@ The results cache: it fingerprints the inputs a check declares, records a passin
 
 | Module | What it gives |
 |---|---|
-| `input` | `InputStamp` and `InputKind`: one declared path, its kind and its SHA-256 digest. `declared_input`, `declared_live_link`, `declared_dangling_link` and `recheck_input` take a stamp. `compare_inputs` and `verify_inputs_at` check saved stamps |
+| `input` | `InputStamp` and `InputKind`: one declared path, its kind and its SHA-256 digest. `declared_input` and `recheck_input` take a stamp. `compare_inputs` and `verify_inputs_at` check saved stamps |
 | `declared` | `Request`, `RunInputs`, `collect_shared_verdict`, `covered_units` and `search`: the inventory a run's changed-path selector and tools reach, taken before and after the command, so an input edited during the run refuses reuse. `default_excludes` and `ignored_hints` name the paths left out |
 | `ordinary` | `Results`, the pass records of one project: `open_verdict`, `lookup_verdict`, `remember_verdict`, `confirm_verdict`, `disable_verdict`, `verdict_key`, `verdict_cases`, the tree priors and the verdict notes. `Lookup` and `BoundLookup` (`Miss`, `Hit`, `Sample`, `Disabled`) are a reuse decision bound to its `Attempt`. `VerdictKey`, `VerdictPass`, `VerdictScope`, `VerdictNote`, `VerdictState`, `PassCounts` and `SampleRate`, which re-runs a sample of hits |
 | `maintenance` | `status` and `prune`: inspect and retire only the cache files whose owner fastgate can verify. `Policy`, `Status`, `Pruned` and `Disable` |

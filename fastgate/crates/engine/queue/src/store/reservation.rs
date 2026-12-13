@@ -160,10 +160,8 @@ impl Store {
         own: &Ticket,
         machine: &Machine,
     ) -> Result<Option<Box<Diagnostic>>> {
-        let policy = own
+        let budget = own
             .policy
-            .ok_or_else(|| invalid(&own.registration(), "its waiting policy is missing"))?;
-        let budget = policy
             .budget(machine)
             .strictest(scan.leases.iter().filter_map(|l| l.lease.kept.as_ref()));
         let mut tickets = scan.tickets.clone();

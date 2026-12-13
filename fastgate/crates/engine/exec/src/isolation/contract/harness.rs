@@ -3,7 +3,7 @@
 
 use crate::isolation::fake::{Driver, Fault, Profile};
 use crate::isolation::handle::{Membership, Retirement};
-use crate::isolation::spec::{Level, UnitName, UnitSpec};
+use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::stop::StopReason;
 use crate::isolation::{Backend, Held, Running, Unit, group, systemd};
 use std::path::Path;
@@ -95,18 +95,8 @@ pub(super) fn registration() -> String {
 
 /// The spec of the `index`th target inside a lease, which asks nothing of its own.
 pub(super) fn target_spec(index: usize) -> UnitSpec {
-    UnitSpec {
-        name: UnitName {
-            registration: registration(),
-            level: Level::Target(index),
-        },
-        memory: None,
-        memory_soft: None,
-        swap_off: false,
-        cpu: None,
-        io_accounting: false,
-        deadline: Instant::now() + Duration::from_secs(20),
-    }
+    let deadline = Instant::now() + Duration::from_secs(20);
+    UnitSpec::nested(registration(), Level::Target(index), deadline)
 }
 
 /// A lease's unit and its first target's unit, made by one backend.

@@ -3,7 +3,8 @@
 //! their own. The launcher was their subreaper, so once it dies a process whose parent exits is
 //! handed to some other reaper, and only the ledger still names it.
 
-use super::{Task, processes, task_of};
+use super::{processes, task_of};
+use crate::isolation::group::table::Task;
 use crate::isolation::handle::{Presence, Swept};
 use fastgate_base::process::linux::signal_pinned;
 use rustix::process::{Pid, Signal};

@@ -13,7 +13,7 @@ use crate::isolation::fake::log::{self, Call};
 use crate::isolation::fake::unit::ESCAPE_ONE;
 use crate::isolation::fake::{Driver, Fault, Profile, state};
 use crate::isolation::handle::{Census, Retirement};
-use crate::isolation::spec::{Level, UnitName, UnitSpec};
+use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::stop::{StopReason, StopStep};
 use crate::isolation::{Backend, Unit};
 use crate::process::owned::{self, WorkPhase};
@@ -58,18 +58,7 @@ impl From<FakeHome> for HomeOs {
 
 /// The spec of a unit at `level` inside a fake run unit; it asks nothing of its own.
 fn nested_spec(level: Level, deadline: Instant) -> UnitSpec {
-    UnitSpec {
-        name: UnitName {
-            registration: format!("fake-home-{}", std::process::id()),
-            level,
-        },
-        memory: None,
-        memory_soft: None,
-        swap_off: false,
-        cpu: None,
-        io_accounting: false,
-        deadline,
-    }
+    UnitSpec::nested(format!("fake-home-{}", std::process::id()), level, deadline)
 }
 
 /// How a producer of `profile` is shown placed before its workload runs: the startup shell's

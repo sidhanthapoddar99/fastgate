@@ -36,104 +36,39 @@ fn a_tracked_build_directory_is_keyed_beside_an_ignored_build_directory() {
     ));
 }
 
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
+/// A lockfile beside a store does not prove what is installed, so no kind of store gives a key,
+/// whichever way ignored folders are left out. The key comes back once the store is gone.
 #[test]
-fn the_nearest_lockfile_invalidates_a_run_with_a_skipped_dependency_store() {
-    let fixture = owned_tree("", "", "");
-    let package = "app/node_modules/library/index.js";
-    write(&fixture, package, "before");
-    write(&fixture, "bun.lock", "before");
-    write(&fixture, ".git/info/exclude", "/app/\n/bun.lock\n");
-    prime_run(&fixture);
-
-    write(&fixture, "bun.lock", "the lockfile changed");
-    assert!(matches!(
-        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-        Lookup::Miss(_)
-    ));
-    prime_run(&fixture);
-    write(&fixture, package, "only the installed bytes changed");
-    assert!(matches!(
-        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-        Lookup::Hit(_)
-    ));
-    fs::remove_dir_all(fixture.project.root.join("app/node_modules")).unwrap();
-    assert!(matches!(
-        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-        Lookup::Miss(_)
-    ));
-}
-
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
-#[test]
-fn an_ignored_dependency_store_with_no_lockfile_refuses_reuse() {
-    let fixture = owned_tree("", "", "");
-    write(&fixture, "app/node_modules/library/index.js", "before");
-    let error = match fixture.run_inputs() {
-        Err(error) => error.0,
-        Ok(_) => panic!("a store with no covering lockfile supplied cache inputs"),
-    };
-    assert!(error.contains("app/node_modules"), "{error}");
-    assert!(error.contains("lockfile"), "{error}");
-}
-
-/// Off Linux no store scan can certify a key, so a run that would key a dependency store refuses
-/// reuse rather than key it without its store.
-#[cfg(not(target_os = "linux"))]
-#[test]
-fn a_dependency_store_refuses_reuse_where_no_scan_certifies_a_key() {
-    let fixture = owned_tree("", "", "");
-    write(&fixture, "app/node_modules/library/index.js", "before");
-    let error = match fixture.run_inputs() {
-        Err(error) => error.0,
-        Ok(_) => panic!("a store no scan certifies supplied cache inputs"),
-    };
-    assert!(error.contains("cannot certify a cache key"), "{error}");
-}
-
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
-#[cfg(unix)]
-#[test]
-fn git_ignored_dependency_directory_links_require_keyed_sources() {
-    let fixture = owned_tree("", "\"dependency/**\"", "");
-    write(&fixture, "bun.lock", "locked");
-    write(&fixture, "dependency/source.js", "installed");
-    std::os::unix::fs::symlink(
-        "../dependency",
-        fixture.project.root.join("app/node_modules"),
-    )
-    .unwrap();
-
-    prime_run(&fixture);
-    let inputs = fixture.run_inputs().unwrap();
-    assert!(has(&inputs, "bun.lock"));
-    assert!(
-        inputs
-            .iter()
-            .any(|stamp| { stamp.key() == (Path::new("app/node_modules"), InputKind::Metadata) })
-    );
-    assert!(has(&inputs, "dependency/source.js"));
-    write(&fixture, "dependency/source.js", "changed");
-    assert!(matches!(
-        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-        Lookup::Miss(_)
-    ));
-}
-
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_read_can_key_a_file_inside_an_ignored_dependency_store() {
-    let fixture = owned_tree("", "\"app/node_modules/read.*\"", "");
-    write(&fixture, "bun.lock", "locked");
-    write(&fixture, "app/node_modules/read.js", "read");
-    write(&fixture, "app/node_modules/other.js", "other");
-    let inputs = fixture.run_inputs().unwrap();
-    assert!(has(&inputs, "app/node_modules/read.js"));
-    assert!(!has(&inputs, "app/node_modules/other.js"));
+fn every_ignored_dependency_store_refuses_the_key() {
+    for git_ignore in [false, true] {
+        let mut fixture = owned_tree("", "", "");
+        let config = fs::read_to_string(&fixture.project.file).unwrap();
+        let setting = format!("git-ignore = {git_ignore}");
+        let config = config.replace("git-ignore = false", &setting);
+        fs::write(&fixture.project.file, config).unwrap();
+        let root = fixture.project.root.clone();
+        fixture.project = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
+        write(&fixture, ".git/info/exclude", "node_modules\n.venv\nvenv\n");
+        write(&fixture, "bun.lock", "locked");
+        write(&fixture, "dependency/index.js", "linked");
+        for name in ["node_modules", ".venv", "venv", "package/node_modules"] {
+            let refused = |shape: &str| {
+                let why = fixture.run_inputs().unwrap_err().0;
+                assert_eq!(why, UNPROVEN, "{name}: {shape}, {setting}");
+            };
+            let store = root.join("app").join(name);
+            write(&fixture, &format!("app/{name}/library/index.js"), "");
+            refused("folder");
+            fs::remove_dir_all(&store).unwrap();
+            #[cfg(unix)]
+            for target in [root.join("dependency"), "/usr".into(), "missing".into()] {
+                std::os::unix::fs::symlink(&target, &store).unwrap();
+                refused(&format!("link to {target:?}"));
+                fs::remove_file(&store).unwrap();
+            }
+            fixture.run_inputs().unwrap();
+        }
+    }
 }
 
 #[test]
@@ -162,26 +97,6 @@ fn an_owner_glob_can_name_an_ignored_folder_in_an_alternative() {
     let inputs = fixture.run_inputs().unwrap();
     assert!(has(&inputs, "app/build/source.js"));
     assert!(!has(&inputs, "app/build/output.js"));
-}
-
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
-#[test]
-fn an_independent_package_cannot_borrow_an_ancestor_lockfile() {
-    let fixture = owned_tree("", "", "");
-    write(&fixture, "bun.lock", "the outer project's lock");
-    write(&fixture, "app/package.json", "{\"name\":\"independent\"}");
-    write(
-        &fixture,
-        "app/node_modules/library/index.js",
-        "inner project",
-    );
-    let error = match fixture.run_inputs() {
-        Err(error) => error.0,
-        Ok(_) => panic!("the outer lockfile was treated as covering the inner store"),
-    };
-    assert!(error.contains("app/node_modules"), "{error}");
-    assert!(error.contains("lockfile"), "{error}");
 }
 
 #[test]

@@ -35,7 +35,6 @@ owns = ['packages/**']
 fn consumer(config: &str, destination: &Path) -> Fixture {
     let fixture = project(config, "/app/node_modules/\n");
     let root = &fixture.project.root;
-    write(root, "bun.lock", "locked");
     write(root, "app/test.js", "import 'ui'");
     fs::create_dir_all(root.join("app/node_modules")).unwrap();
     symlink(destination, root.join("app/node_modules/ui")).unwrap();
@@ -52,22 +51,11 @@ fn assert_miss_after_edit(fixture: &Fixture, path: &str, text: &str) {
 }
 
 #[test]
-fn round_one_narrow_owner_glob_keys_the_linked_package() {
-    let fixture = consumer(CONSUMER, Path::new("../../packages/ui"));
-    write(
-        &fixture.project.root,
-        "packages/ui/index.js",
-        "export default 1",
-    );
-    assert_miss_after_edit(&fixture, "packages/ui/index.js", "export default 2");
-}
-
-#[test]
 fn round_one_narrow_owner_glob_refuses_an_external_package() {
     let external = tempfile::tempdir().unwrap();
     write(external.path(), "index.js", "export default 1");
     let fixture = consumer(CONSUMER, external.path());
-    assert!(fixture.run_inputs().err().unwrap().0.contains("outside"));
+    assert_eq!(fixture.run_inputs().unwrap_err().0, UNPROVEN);
 }
 
 #[test]
@@ -154,59 +142,24 @@ fn round_one_legacy_covered_unit_cannot_cancel_the_suites_include() {
 }
 
 #[test]
-fn round_one_equivalent_live_link_spelling_invalidates_a_pass() {
-    let config = CONSUMER.replace("owns = ['app/*.js']", "owns = ['app/**']");
-    let fixture = consumer(&config, Path::new("../../packages/ui"));
-    write(&fixture.project.root, "packages/ui/index.js", "stable");
-    prime_run(&fixture);
-    let link = fixture.project.root.join("app/node_modules/ui");
-    fs::remove_file(&link).unwrap();
-    symlink("../../packages/./ui", link).unwrap();
-    assert!(matches!(
-        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-        Lookup::Miss(_)
-    ));
-}
-
-#[test]
-fn round_one_transient_dangling_target_cannot_publish_a_pass() {
-    let fixture = project(
-        &CONSUMER.replace("owns = ['app/*.js']", "owns = ['app/**']"),
-        "/app/node_modules/\n",
-    );
-    let root = &fixture.project.root;
-    write(root, "bun.lock", "locked");
-    let store = root.join("app/node_modules");
-    fs::create_dir_all(store.join(".bin")).unwrap();
-    fs::create_dir(store.join("pkg")).unwrap();
-    symlink("../pkg/generated.js", store.join(".bin/tool")).unwrap();
-    let before = fixture.run_input_snapshot().unwrap();
-    write(&store, "pkg/generated.js", "available during the command");
-    assert!(store.join(".bin/tool").exists());
-    fs::remove_file(store.join("pkg/generated.js")).unwrap();
-    let after = fixture.run_input_snapshot().unwrap();
-    assert_eq!(before.stamps(), after.stamps());
-    assert!(before.verify_unchanged(&after).is_err());
-}
-
-#[test]
-fn round_one_unignored_private_workspace_entry_refuses_without_opening_it() {
+fn round_one_unignored_private_workspace_entry_stops_the_hints_without_opening_it() {
     let config = CONSUMER.replace("owns = ['app/*.js']", "owns = ['app/**']");
     let fixture = consumer(&config, Path::new("../../packages/ui"));
     let root = &fixture.project.root;
     write(root, "packages/ui/index.js", "stable");
-    prime_run(&fixture);
     let private = "packages/ui/.env.local";
     write(root, private, "test fixture");
-    let watch = watch_open(&root.join(private));
-    let result = fixture.run_inputs();
-    assert_unopened(watch);
-    assert!(result.err().unwrap().0.contains("private"));
+    let hints = || {
+        let watch = watch_open(&root.join(private));
+        let hints = super::super::super::ignored_hints(&fixture.project).unwrap();
+        assert_unopened(watch);
+        hints
+    };
+    let incomplete = "some linked workspace inputs could not be listed";
+    assert_eq!(hints(), [incomplete]);
 
     write(root, "packages/ui/.gitignore", "/.env.local\n");
-    let watch = watch_open(&root.join(private));
-    fixture.run_inputs().unwrap();
-    assert_unopened(watch);
+    assert!(!hints().iter().any(|hint| hint == incomplete));
 }
 
 #[test]

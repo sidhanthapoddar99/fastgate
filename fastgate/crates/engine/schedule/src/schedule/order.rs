@@ -1,35 +1,27 @@
 //! Deterministic admission order for one snapshot of the queue.
 
-use super::{Now, Waiter};
-use crate::model::{Budget, Ticket};
+use super::Waiter;
+use crate::model::Ticket;
 
-pub(super) fn order(waiters: &[Waiter], now: Now, budget: &Budget) -> Vec<usize> {
+pub(super) fn order(waiters: &[Waiter], boot_ms: u64) -> Vec<usize> {
     let mut indexes: Vec<_> = (0..waiters.len()).collect();
     indexes.sort_by_key(|&index| {
         let ticket = &waiters[index].ticket;
-        let age_limit = ticket
-            .policy
-            .map_or(budget.starve_after_ms, |p| p.starve_after_ms);
-        let old = starved(ticket, now, age_limit);
-        let (sequence, time, run) = ticket.arrival();
+        let old = starved(ticket, boot_ms);
+        let (sequence, run) = ticket.arrival();
         (
             !super::nested_claim(ticket),
             !old,
-            if old { (sequence, time) } else { (0, 0) },
+            if old { sequence } else { 0 },
             ticket.who.class,
             sequence,
-            time,
             run,
         )
     });
     indexes
 }
 
-/// Whether a ticket has waited past the starvation bound.
-pub fn starved(ticket: &Ticket, now: Now, starve_after_ms: u64) -> bool {
-    let age = ticket.registered_tick.map_or_else(
-        || now.ms.saturating_sub(ticket.asked_at_ms),
-        |tick| now.boot_ms.saturating_sub(tick),
-    );
-    age >= starve_after_ms
+/// Whether a ticket has waited past its own starvation bound at `boot_ms`.
+pub(super) fn starved(ticket: &Ticket, boot_ms: u64) -> bool {
+    boot_ms.saturating_sub(ticket.registered_tick) >= ticket.policy.starve_after_ms
 }

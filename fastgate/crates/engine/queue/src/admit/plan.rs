@@ -1,6 +1,6 @@
 //! The queue plan from each reader's view of the waiters and their cgroup limits.
 
-use super::{Bound, Limits, Machine, Plan, RunId, Scan, Ticket, Waiter, now_ms};
+use super::{Bound, Limits, Machine, Plan, RunId, Scan, Ticket, Waiter};
 use crate::machine;
 use fastgate_schedule::schedule;
 use std::collections::BTreeMap;
@@ -108,9 +108,6 @@ pub(crate) fn plan_budget(
     for mut ticket in tickets {
         let own = caller == Some(&ticket.run);
         let run = ticket.run.clone();
-        if caller.is_some() && !own && ticket.policy.is_none() {
-            continue;
-        }
         ticket = match super::within::project_claim(ticket, scan) {
             Ok(t) => t,
             Err(d) if own => return Err(d),
@@ -145,10 +142,7 @@ pub(crate) fn plan_budget(
         machine,
         &charged,
         &waiters,
-        schedule::Now {
-            ms: now_ms(),
-            boot_ms: crate::clock::boot_ms(),
-        },
+        crate::clock::boot_ms(),
         &scan.child_rooms,
     );
     plan.entries.extend(refused);
@@ -479,7 +473,7 @@ mod tests {
             .ticket(request("stalled-peer", 1, dir.path()), None)
             .expect("peer ticket");
         ticket.seq = peer.store.next_seq(&lock).expect("sequence");
-        ticket.registered_tick = Some(crate::clock::boot_ms());
+        ticket.registered_tick = crate::clock::boot_ms();
         ticket.asked_at_ms = fastgate_base::time::now_ms();
         let _ticket = peer.store.write_ticket(&lock, &ticket).expect("live peer");
         drop(lock);

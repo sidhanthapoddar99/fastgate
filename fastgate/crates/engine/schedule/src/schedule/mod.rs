@@ -11,7 +11,6 @@ mod room;
 mod walk;
 
 pub use capacity::{most, never_fits};
-pub use order::starved;
 pub use room::PRESSURE_STOP;
 
 /// The memory a RAM build may take now: the room the budget and the floor leave, or none under
@@ -267,24 +266,15 @@ pub fn pending_share_conflict(
     room.share_fits(ticket).err()
 }
 
-/// When a plan is made, on both clocks a ticket may record its age by: milliseconds since the Unix
-/// epoch, for a ticket that recorded only when it asked, and milliseconds since boot, for a ticket
-/// that recorded when it registered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Now {
-    pub ms: u64,
-    pub boot_ms: u64,
-}
-
-/// The plan for these waiters on this machine now.
+/// The plan for these waiters on this machine at `boot_ms`, in milliseconds since boot.
 pub fn plan(
     budget: &Budget,
     machine: &Machine,
     leases: &[Live],
     waiters: &[Waiter],
-    now: Now,
+    boot_ms: u64,
 ) -> Plan {
-    plan_with_child_rooms(budget, machine, leases, waiters, now, &BTreeMap::new())
+    plan_with_child_rooms(budget, machine, leases, waiters, boot_ms, &BTreeMap::new())
 }
 
 /// The plan as [`plan`] makes it, with the room each enclosing registration has left for the
@@ -294,10 +284,10 @@ pub fn plan_with_child_rooms(
     machine: &Machine,
     leases: &[Live],
     waiters: &[Waiter],
-    now: Now,
+    boot_ms: u64,
     child_rooms: &BTreeMap<Registration, Result<u64, String>>,
 ) -> Plan {
-    let order = order::order(waiters, now, budget);
+    let order = order::order(waiters, boot_ms);
     let mut room = Room::new(budget, machine, leases);
     for waiter in waiters {
         room.note_share(&waiter.ticket);
@@ -318,10 +308,8 @@ pub fn plan_with_child_rooms(
         let w = &waiters[i];
         place += 1;
         let policy = w.ticket.policy;
-        let candidate = policy
-            .map_or(*budget, |p| p.budget(machine))
-            .strictest(&kept);
-        walk.room.set_budget(candidate);
+        walk.room
+            .set_budget(policy.budget(machine).strictest(&kept));
         let mut adjusted;
         let w = match w
             .ticket
@@ -344,14 +332,13 @@ pub fn plan_with_child_rooms(
             }
             None => w,
         };
-        let starved = order::starved(&w.ticket, now, candidate.starve_after_ms);
+        let starved = order::starved(&w.ticket, boot_ms);
         let verdict = walk.decide(w, starved, place);
         if matches!(verdict, Verdict::Granted { .. })
             && w.ticket.parent.is_none()
             && !w.ticket.ask.claims_only()
-            && let Some(p) = policy
         {
-            kept.push(p.kept);
+            kept.push(policy.kept);
         }
         if matches!(verdict, Verdict::Granted { .. })
             && let Some(parent) = w.ticket.supplemental_parent()

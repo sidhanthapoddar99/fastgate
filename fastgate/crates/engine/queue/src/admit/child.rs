@@ -518,14 +518,11 @@ mod tests {
             let store = Store::at(path.path()).unwrap();
             let limits = fastgate_schedule::Limits::test_defaults();
             let mut queue = Queue::new(store, limits);
-            let own = Path::new(
-                "/sys/fs/cgroup/app-fastgate_missing_300_123456789abcd_0.slice/producer.scope",
-            );
-            let why = queue.attach_child_budget_at(own).unwrap_err();
+            let unit = fastgate_exec::isolation::unit_name::component('q', "missing");
+            let own = format!("/sys/fs/cgroup/app-{unit}.slice/producer.scope");
+            let why = queue.attach_child_budget_at(Path::new(&own)).unwrap_err();
             assert_eq!(why.code.id, code::COMMAND_NOT_RUN.id);
-            assert!(
-                why.cause.contains("fastgate_missing") && why.cause.contains("no verified grant")
-            );
+            assert!(why.cause.contains(&unit) && why.cause.contains("no verified grant"));
         }
     }
 }

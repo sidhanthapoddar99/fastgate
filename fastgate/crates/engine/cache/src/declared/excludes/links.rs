@@ -1,33 +1,54 @@
-//! Inspect dependency-store links before letting a lockfile stand in for installed bytes.
+//! The folders and files of the checkout that links in a dependency store lead to, for the hints
+//! of `fastgate check`.
 
 use super::refusal;
-use crate::{Unkeyable, input::InputStamp};
+use crate::{Unkeyable, probe};
 use fastgate_base::forbidden;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    fs,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
-#[cfg(target_os = "linux")]
-mod dangling;
-mod revision;
-#[cfg(target_os = "linux")]
-mod scan;
-#[cfg(not(target_os = "linux"))]
-#[path = "links/portable.rs"]
-mod scan;
-pub(in crate::declared) use revision::StoreRevision;
-pub(super) use scan::inspect;
+const MAX_ENTRIES: usize = 100_000;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::declared) enum StorePurpose {
-    Key,
-    Discover,
-}
-
-pub(super) struct StoreScan {
-    pub revision: StoreRevision,
-    pub links: BTreeMap<PathBuf, InputStamp>,
-    pub source_links: BTreeMap<PathBuf, PathBuf>,
-    pub interpreters: BTreeSet<PathBuf>,
+/// Each path of the checkout outside `store` that the store itself, or a link in it, leads to. A
+/// link that is broken or leaves the checkout leads to no input, so it is passed over.
+pub(super) fn sources(
+    root: &Path,
+    store: &Path,
+    until: Instant,
+) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+    let unread = |_| unreadable(store);
+    let path = root.join(store);
+    let real = fastgate_base::path::canonical(&path).map_err(unread)?;
+    let resolved = internal(root, &real).ok_or_else(|| unreadable(store))?;
+    let mut found = BTreeSet::new();
+    if path.symlink_metadata().map_err(unread)?.is_symlink() {
+        found.insert(resolved.to_owned());
+    }
+    let mut entries_left = MAX_ENTRIES;
+    let mut pending = vec![real.clone()];
+    while let Some(folder) = pending.pop() {
+        for entry in fs::read_dir(folder).map_err(unread)? {
+            probe::remaining(until).map_err(unread)?;
+            entries_left = entries_left
+                .checked_sub(1)
+                .ok_or_else(|| unreadable(store))?;
+            let entry = entry.map_err(unread)?;
+            let kind = entry.file_type().map_err(unread)?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_symlink()
+                && let Ok(target) = fastgate_base::path::canonical(entry.path())
+                && !target.starts_with(&real)
+            {
+                found.extend(internal(root, &target).map(Path::to_owned));
+            }
+        }
+    }
+    Ok(found)
 }
 
 pub(in crate::declared) fn verify_workspace_file(
@@ -44,14 +65,9 @@ pub(in crate::declared) fn verify_workspace_file(
 }
 
 fn internal<'a>(root: &Path, resolved: &'a Path) -> Option<&'a Path> {
-    resolved
-        .strip_prefix(root)
-        .ok()
-        .filter(|path| !path.as_os_str().is_empty() && !private(path))
-}
-
-fn private(path: &Path) -> bool {
-    forbidden(path) || path.components().any(|part| part.as_os_str() == ".git")
+    let path = resolved.strip_prefix(root).ok()?;
+    let private = forbidden(path) || path.components().any(|part| part.as_os_str() == ".git");
+    (!path.as_os_str().is_empty() && !private).then_some(path)
 }
 
 fn unreadable(path: &Path) -> Unkeyable {

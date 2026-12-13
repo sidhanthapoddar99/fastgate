@@ -19,8 +19,7 @@ use std::time::{Duration, Instant};
 pub struct SliceClaim {
     name: String,
     nonce: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    logical: Option<String>,
+    logical: String,
     #[serde(default)]
     phase: Phase,
 }
@@ -46,14 +45,14 @@ pub(super) enum Observed {
 }
 
 impl SliceClaim {
-    pub(super) fn new(name: &str, logical: Option<&str>) -> Result<Self, String> {
-        super::name::check(name, logical.unwrap_or(name))?;
+    pub(super) fn new(name: &str, logical: &str) -> Result<Self, String> {
+        super::name::check(name, logical)?;
         let nonce = std::fs::read_to_string("/proc/sys/kernel/random/uuid")
             .map_err(|e| format!("could not name the runner slice claim: {e}"))?;
         let claim = Self {
             name: name.to_owned(),
             nonce: nonce.trim().to_owned(),
-            logical: logical.map(str::to_owned),
+            logical: logical.to_owned(),
             phase: Phase::Pending,
         };
         claim.check()?;
@@ -82,8 +81,8 @@ impl SliceClaim {
         &self.name
     }
 
-    pub(super) fn logical(&self) -> Option<&str> {
-        self.logical.as_deref()
+    pub(super) fn logical(&self) -> &str {
+        &self.logical
     }
 
     /// Whether this record proves its slice was never created: its creation was never confirmed,
@@ -94,17 +93,8 @@ impl SliceClaim {
             && super::name::impossible(&self.name)
     }
 
-    /// Whether systemd confirmed this slice's creation, with a valid invocation.
-    pub(super) fn bound(&self) -> bool {
-        self.check().is_ok()
-            && matches!(&self.phase, Phase::Bound(identity) if valid_invocation(&identity.invocation))
-    }
-
     pub(super) fn description(&self) -> String {
-        match &self.logical {
-            Some(logical) => format!("fast-gate runner {} {logical}", self.nonce),
-            None => format!("fast-gate runner {}", self.nonce),
-        }
+        format!("fast-gate runner {} {}", self.nonce, self.logical)
     }
 
     pub(super) fn observe(&self, dir: &Path, deadline: Instant) -> Result<Observed, String> {
@@ -239,7 +229,7 @@ impl SliceClaim {
     }
 }
 
-pub(super) fn missing_until(dir: &Path, deadline: Instant) -> Result<bool, String> {
+fn missing_until(dir: &Path, deadline: Instant) -> Result<bool, String> {
     let path = dir.to_path_buf();
     cgroup::within(deadline, move || Ok(missing(&path)))
         .map_err(|e| format!("could not check the cgroup {}: {e}", dir.display()))

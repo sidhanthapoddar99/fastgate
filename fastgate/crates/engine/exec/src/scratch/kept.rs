@@ -24,7 +24,6 @@ enum Class {
 /// The kinds a warning counts instead of naming every folder.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Inert {
-    OldShape,
     Unconfirmed,
     Unclaimed,
 }
@@ -32,7 +31,6 @@ enum Inert {
 impl Inert {
     fn what(self) -> &'static str {
         match self {
-            Self::OldShape => "a slice an older fastgate named and never confirmed",
             Self::Unconfirmed => "a slice that was never created",
             Self::Unclaimed => "no fastgate claim, so it is skipped",
         }
@@ -55,7 +53,6 @@ impl Kept {
             Kind::Running | Kind::OtherOwner => Class::Live,
             Kind::Unchecked => Class::Unchecked,
             Kind::Unconfirmed => Class::Inert(Inert::Unconfirmed),
-            Kind::OldShape => Class::Inert(Inert::OldShape),
         };
         let reason = if record == run {
             why.to_string()
@@ -234,12 +231,6 @@ fn notes(warning: Diagnostic, retried: bool, inert: &BTreeMap<Inert, Vec<&String
              until the machine restarts and needs no action.",
         );
     }
-    if inert.contains_key(&Inert::OldShape) {
-        warning = warning.note(
-            "A slice an older fastgate named and never confirmed is never looked up, because a \
-             lost reply could still create it; its record stays until the machine restarts.",
-        );
-    }
     warning
 }
 
@@ -264,26 +255,13 @@ mod tests {
     }
 
     #[test]
-    fn seventeen_old_runs_are_one_count_and_never_hide_a_live_or_unchecked_run() {
+    fn seventeen_harmless_runs_are_one_count_and_never_hide_a_live_or_unchecked_run() {
         let root = Path::new("/run/user/1000/fastgate/scratch");
         let mut kept = Kept::default();
         for n in 0..17 {
-            let why = "scratch contains an invalid scope name";
-            keep(
-                &mut kept,
-                root,
-                &format!("tool_{n:02}"),
-                Kind::OldShape,
-                why,
-            );
+            let run = format!("tool_{n:02}");
+            keep(&mut kept, root, &run, Kind::Unconfirmed, "absent");
         }
-        keep(
-            &mut kept,
-            root,
-            "crashed",
-            Kind::Unconfirmed,
-            "absent but unconfirmed",
-        );
         keep(
             &mut kept,
             root,
@@ -302,13 +280,12 @@ mod tests {
         );
         assert_eq!(
             warnings[1].cause,
-            "scratch at /run/user/1000/fastgate/scratch kept 19 runs it could not retire: run \
+            "scratch at /run/user/1000/fastgate/scratch kept 18 runs it could not retire: run \
              `unread`: record `scope`: systemd did not answer; run `tool_00` and 16 more: a slice \
-             an older fastgate named and never confirmed; run `crashed`: a slice that was never \
-             created"
+             that was never created"
         );
         assert!(warnings.iter().all(|w| !w.cause.contains("other reasons")));
-        assert_eq!(warnings[1].notes.len(), 3, "{:?}", warnings[1].notes);
+        assert_eq!(warnings[1].notes.len(), 2, "{:?}", warnings[1].notes);
         assert!(warnings.iter().all(|w| w.code.id == "FG6024"));
     }
 
@@ -321,7 +298,7 @@ mod tests {
                 &mut kept,
                 root,
                 &format!("old{n}"),
-                Kind::OldShape,
+                Kind::Unconfirmed,
                 "invalid",
             );
         }
@@ -375,7 +352,7 @@ mod tests {
     fn a_run_kept_for_two_reasons_is_told_once_by_the_more_pressing() {
         let root = Path::new("/scratch");
         let mut kept = Kept::default();
-        keep(&mut kept, root, "one", Kind::OldShape, "invalid");
+        keep(&mut kept, root, "one", Kind::Unconfirmed, "invalid");
         let run = root.join("one");
         let group = fault(Kind::Running, "group 7 is still alive");
         kept.not_retired(&run, &run.join("group-7"), &group);
@@ -392,7 +369,7 @@ mod tests {
     fn placing_entries_are_counted_by_reason_beside_the_runs() {
         let root = Path::new("/scratch");
         let mut kept = Kept::default();
-        keep(&mut kept, root, "old", Kind::OldShape, "invalid");
+        keep(&mut kept, root, "old", Kind::Unconfirmed, "invalid");
         for name in [".placing-a", ".placing-b"] {
             kept.placement(&root.join(name), "not a file a placement writes".into());
         }
@@ -403,7 +380,7 @@ mod tests {
         assert_eq!(
             warnings[0].cause,
             "scratch at /scratch kept 1 run it could not retire and 3 placement entries it could \
-             not remove: run `old`: a slice an older fastgate named and never confirmed; \
+             not remove: run `old`: a slice that was never created; \
              `.placing-a` and 1 more: not a file a placement writes; `.placing-c`: could not be \
              removed: Permission denied (os error 13)"
         );

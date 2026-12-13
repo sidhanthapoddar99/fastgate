@@ -88,7 +88,7 @@ fn a_lowered_kernel_limit_caps_combined_grants_while_siblings_are_idle() {
         &machine,
         &[live(outer, 4), live(held, 1)],
         &waiters,
-        at(100),
+        100,
     );
     assert_eq!(
         reason(&plan, "ask"),
@@ -167,7 +167,7 @@ fn the_parents_own_use_and_idle_children_cannot_commit_the_same_bytes() {
         &m,
         &[live(outer, 4)],
         &waiting(vec![first, second]),
-        at(10),
+        10,
         &room,
     );
     assert_eq!(granted(&plan), vec![("first".into(), 1)]);

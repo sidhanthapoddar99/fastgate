@@ -102,10 +102,12 @@ pub fn slice_memory_kills(slice: &std::path::Path) -> Result<Option<String>, Str
 }
 
 use crate::capabilities::{Declared, Kind};
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use fastgate_base::process::Identity;
 #[cfg(target_os = "linux")]
-use handle::{Handle, Membership, Presence};
+use handle::Presence;
+#[cfg(unix)]
+use handle::{Handle, Membership};
 
 #[cfg(target_os = "linux")]
 use spec::{Level, UnitSpec};
@@ -304,13 +306,31 @@ impl Backend {
             } => {
                 unit::reopen_slice(unit, dir, ownership).map(|unit| Reopened::Unit(Box::new(unit)))
             }
-            _ => match self.presence(handle, None) {
-                Presence::Absent => Ok(Reopened::Gone(self.kind().retirement())),
-                Presence::Unknown(why) => Err(why),
-                Presence::Present | Presence::Retiring => {
-                    Err("only a slice can be stopped by a process that has only its name".into())
-                }
-            },
+            _ => self
+                .presence(handle, None)
+                .gone("only a slice can be stopped by a process that has only its name")
+                .map(|()| Reopened::Gone(self.kind().retirement())),
+        }
+    }
+
+    /// Whether a sweep of the unit `handle` names, here called a `unit`, may start: it could be
+    /// swept, its `supervisor` is proved dead, and this process runs outside it.
+    #[cfg(unix)]
+    fn may_sweep(&self, handle: &Handle, supervisor: &Identity, unit: &str) -> Result<(), String> {
+        self.sweepable(handle, supervisor)?;
+        if !sweep::proved_dead(supervisor)? {
+            return Err(format!(
+                "its supervisor, process {}, still runs",
+                supervisor.pid
+            ));
+        }
+        let me = Identity::this().map_err(|e| format!("this process cannot read itself: {e}"))?;
+        match self.membership(handle, &me) {
+            Membership::NotMember => Ok(()),
+            Membership::Member => Err(format!(
+                "this process runs inside the {unit}, so it does not sweep it"
+            )),
+            Membership::Unknown(why) => Err(why),
         }
     }
 

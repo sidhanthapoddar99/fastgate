@@ -11,6 +11,9 @@ mod exclusions;
 mod listing;
 mod opened;
 
+/// Why a walk that meets an ignored dependency store gives no key.
+const UNPROVEN: &str = "an ignored dependency store has no installed-content proof";
+
 /// Whether a later inventory matches the one a pass recorded.
 enum Lookup {
     Hit(String),
@@ -83,11 +86,7 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn run_inputs(&self) -> Result<Vec<InputStamp>, Unkeyable> {
-        self.run_input_snapshot().map(RunInputs::into_stamps)
-    }
-
-    fn run_input_snapshot(&self) -> Result<RunInputs, Unkeyable> {
-        snapshot_project(&self.project)
+        verdict(&self.request(&self.project.root, &[]), None).map(RunInputs::into_stamps)
     }
 
     fn edited_input_misses(&self, path: &str, new: &str) {
@@ -136,13 +135,6 @@ fn request_for_project<'a>(
 /// What a pass keys for `request`, with what a language derived, in a listing of its own.
 fn verdict(request: &Request<'_>, derived: Option<&Derived<'_>>) -> Result<RunInputs, Unkeyable> {
     collect_shared_verdict(request, derived, &Listing::default(), &[], deadline())
-}
-
-/// The declared walk that `verdict` runs before it refuses unproven dependency stores,
-/// so these tests can see the stores and links the walk records.
-fn snapshot_project(project: &fastgate_workspace::config::Loaded) -> Result<RunInputs, Unkeyable> {
-    let request = request_for_project(project, &project.root, &[]);
-    collect_inputs(&request, &[], deadline())
 }
 
 fn deadline() -> Instant {

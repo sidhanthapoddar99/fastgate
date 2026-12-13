@@ -44,7 +44,7 @@ pub(super) struct Walk<'a> {
 
 /// One waiter's claim on a lock: its registration order, run ID, and mode.
 pub(super) struct Claim {
-    arrival: (u64, u64),
+    seq: u64,
     run: RunId,
     mode: LockMode,
 }
@@ -55,18 +55,13 @@ pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<Claim>> {
     for t in waiters.iter().map(|w| &w.ticket) {
         for (name, mode) in &t.ask.locks {
             out.entry(name.clone()).or_default().push(Claim {
-                arrival: lock_arrival(t),
+                seq: t.seq,
                 run: t.run.clone(),
                 mode: *mode,
             });
         }
     }
     out
-}
-
-fn lock_arrival(t: &Ticket) -> (u64, u64) {
-    let (seq, time, _) = t.arrival();
-    (seq, time)
 }
 
 impl Walk<'_> {
@@ -152,9 +147,8 @@ impl Walk<'_> {
     /// readers.
     fn lock_order(&self, t: &Ticket) -> Result<(), Reason> {
         for (name, mode) in &t.ask.locks {
-            let me = (lock_arrival(t), &t.run);
             let earlier = self.claims.get(name).into_iter().flatten().find(|claim| {
-                (claim.arrival, &claim.run) < me
+                (claim.seq, &claim.run) < t.arrival()
                     && (claim.mode == LockMode::Exclusive || *mode == LockMode::Exclusive)
             });
             if let Some(claim) = earlier {

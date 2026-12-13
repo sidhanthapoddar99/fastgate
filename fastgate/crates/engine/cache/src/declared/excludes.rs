@@ -13,75 +13,64 @@ use std::{
     time::Instant,
 };
 
-mod evidence;
 mod git;
 mod hints;
 mod links;
-mod locks;
 
-pub(super) use evidence::PrunedInputs;
-use evidence::merge_evidence;
 pub(super) use git::{Entries, GitIgnored, GlobScope, enabled_for, start as glob_start};
 pub use hints::ignored_hints;
-pub(super) use links::StoreRevision;
 pub(super) use links::verify_workspace_file;
 
-#[derive(Clone, Copy)]
-enum Store {
-    JavaScript,
-    Python,
-}
+/// Folders of installed packages. Nothing proves what they hold, so a walk that meets an ignored
+/// one refuses the key.
+const STORES: &[&str] = &["node_modules", ".venv", "venv"];
 
-const STORES: &[(&str, Store)] = &[
-    ("node_modules", Store::JavaScript),
-    (".venv", Store::Python),
-    ("venv", Store::Python),
-];
-
-const DEFAULTS: &[(&str, Option<Store>)] = &[
-    ("__pycache__", None),
-    (".mypy_cache", None),
-    (".ruff_cache", None),
-    (".pytest_cache", None),
-    (".turbo", None),
-    (".parcel-cache", None),
-    (".vite", None),
-    (".gradle", None),
-    (".cache", None),
-    (".nx", None),
-    (".angular", None),
-    ("target", None),
-    ("dist", None),
-    ("build", None),
-    ("out", None),
-    (".next", None),
-    (".nuxt", None),
-    (".output", None),
-    (".svelte-kit", None),
-    ("coverage", None),
-    ("_build", None),
+const DEFAULTS: &[&str] = &[
+    "__pycache__",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".pytest_cache",
+    ".turbo",
+    ".parcel-cache",
+    ".vite",
+    ".gradle",
+    ".cache",
+    ".nx",
+    ".angular",
+    "target",
+    "dist",
+    "build",
+    "out",
+    ".next",
+    ".nuxt",
+    ".output",
+    ".svelte-kit",
+    "coverage",
+    "_build",
 ];
 
 pub fn default_excludes() -> impl Iterator<Item = &'static str> {
-    STORES
-        .iter()
-        .map(|(name, _)| *name)
-        .chain(DEFAULTS.iter().map(|(name, _)| *name))
+    STORES.iter().chain(DEFAULTS).copied()
 }
 
 pub(super) struct Exclusions<'a> {
     root: &'a Path,
     repo: &'a Repo,
     visible: &'a [String],
-    names: BTreeMap<&'a str, Option<Store>>,
+    names: BTreeSet<&'a str>,
     protected: BTreeSet<PathBuf>,
     ignored: BTreeMap<PathBuf, bool>,
     git_ignored: Option<GitIgnored>,
-    lockfiles: BTreeSet<PathBuf>,
-    inputs: PrunedInputs,
-    links: BTreeMap<PathBuf, PathBuf>,
-    purpose: links::StorePurpose,
+    linked: Option<Linked>,
     until: Instant,
+}
+
+/// What a walk for hints found in dependency stores. A walk for a key has none.
+#[derive(Default)]
+struct Linked {
+    stores: BTreeSet<PathBuf>,
+    /// Paths of the checkout that a store leads to and nothing has walked yet.
+    sources: BTreeSet<PathBuf>,
 }
 
 impl<'a> Exclusions<'a> {
@@ -105,7 +94,7 @@ impl<'a> Exclusions<'a> {
             visible,
             until,
             git_ignored,
-            links::StorePurpose::Key,
+            None,
         );
         // The command's own folder is an input whatever its name is.
         exclusions.protected = [exclusions.protect(request.root, request.cwd)?].into();
@@ -153,7 +142,7 @@ impl<'a> Exclusions<'a> {
             &[],
             until,
             Some(ignored),
-            links::StorePurpose::Discover,
+            Some(Linked::default()),
         )
     }
 
@@ -164,17 +153,18 @@ impl<'a> Exclusions<'a> {
         visible: &'a [String],
         until: Instant,
         git_ignored: Option<GitIgnored>,
-        purpose: links::StorePurpose,
+        linked: Option<Linked>,
     ) -> Self {
-        let mut names = BTreeMap::new();
+        let mut names: BTreeSet<_> = cache
+            .exclude
+            .iter()
+            .map(|name| name.value.as_str())
+            .collect();
         if git_ignored.is_some() || cache.default_excludes.value {
-            names.extend(STORES.iter().map(|&(name, store)| (name, Some(store))));
+            names.extend(STORES);
         }
         if git_ignored.is_none() && cache.default_excludes.value {
-            names.extend(DEFAULTS.iter().copied());
-        }
-        for name in &cache.exclude {
-            names.insert(name.value.as_str(), store_kind(Path::new(&name.value)));
+            names.extend(DEFAULTS);
         }
         Self {
             root,
@@ -184,10 +174,7 @@ impl<'a> Exclusions<'a> {
             protected: BTreeSet::new(),
             ignored: BTreeMap::new(),
             git_ignored,
-            lockfiles: BTreeSet::new(),
-            inputs: PrunedInputs::default(),
-            links: BTreeMap::new(),
-            purpose,
+            linked,
             until,
         }
     }
@@ -204,7 +191,7 @@ impl<'a> Exclusions<'a> {
             return Ok(false);
         }
         let (boundary, directory) = git.boundary(path).expect("an ignored entry");
-        if let Some(store) = store_kind(boundary)
+        if is_store(boundary)
             && (directory
                 || self
                     .root
@@ -213,7 +200,7 @@ impl<'a> Exclusions<'a> {
                     .is_ok_and(|meta| meta.is_symlink()))
         {
             let path = boundary.to_path_buf();
-            self.record_store(&path, store)?;
+            self.record_store(&path)?;
         }
         Ok(true)
     }
@@ -222,11 +209,8 @@ impl<'a> Exclusions<'a> {
         let Some(git) = &self.git_ignored else {
             return Ok(());
         };
-        let store = start
-            .ancestors()
-            .filter_map(|path| Some((path, store_kind(path)?)))
-            .last();
-        let Some((store, kind)) = store else {
+        let store = start.ancestors().filter(|path| is_store(path)).last();
+        let Some(store) = store else {
             return Ok(());
         };
         if !git.skip(start, true) && !git.excludes_directory(start) {
@@ -236,7 +220,7 @@ impl<'a> Exclusions<'a> {
             .boundary(store)
             .is_some_and(|(boundary, _)| boundary == store)
         {
-            self.record_store(store, kind)
+            self.record_store(store)
         } else {
             Err(refusal(&format!(
                 "dependency store {store:?} could not be verified for the Git-ignored glob prefix {start:?}"
@@ -257,7 +241,7 @@ impl<'a> Exclusions<'a> {
             .range(start.to_owned()..)
             .take_while(|(path, _)| path.starts_with(start))
         {
-            if store_kind(path).is_some() && self.reaches_store(start, path, excluded) {
+            if is_store(path) && self.reaches_store(start, path, excluded) {
                 self.skip_git(path, true)?;
             }
         }
@@ -322,7 +306,7 @@ impl<'a> Exclusions<'a> {
 
     fn names_directory(&self, pattern: &Pattern, part: &str) -> Option<bool> {
         if !part.contains(['{', '}', '[', ']', '\\']) {
-            return Some(self.names.contains_key(part));
+            return Some(self.names.contains(part));
         }
         // Brace alternatives may span a slash. Keep the full walk when splitting a component
         // would cut an alternative in half.
@@ -331,14 +315,15 @@ impl<'a> Exclusions<'a> {
             source: pattern.source.clone(),
         };
         let set = PatternSet::new(&[component], "owner directory component", &mut Vec::new())?;
-        Some(self.names.keys().any(|name| set.is_match(name)))
+        Some(self.names.iter().any(|name| set.is_match(name)))
     }
 
     pub(super) fn is_dependency_store(&self, path: &Path) -> bool {
-        path.file_name()
-            .and_then(|name| name.to_str())
-            .and_then(|name| self.names.get(name))
-            .is_some_and(Option::is_some)
+        is_store(path)
+            && path
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| self.names.contains(name))
     }
 
     pub(super) fn skip(&mut self, path: &Path, named: &NamedDirs) -> Result<bool, Unkeyable> {
@@ -351,10 +336,8 @@ impl<'a> Exclusions<'a> {
         let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
             return Ok(false);
         };
-        let Some(store) = self.names.get(name).copied() else {
-            return Ok(false);
-        };
-        if named.includes(text)
+        if !self.names.contains(name)
+            || named.includes(text)
             || self
                 .protected
                 .iter()
@@ -364,30 +347,24 @@ impl<'a> Exclusions<'a> {
         {
             return Ok(false);
         }
-        if let Some(store) = store {
-            self.record_store(path, store)?;
+        if is_store(path) {
+            self.record_store(path)?;
         }
         Ok(true)
     }
 
-    fn record_store(&mut self, path: &Path, store: Store) -> Result<(), Unkeyable> {
-        if self.inputs.revisions.contains_key(path) {
-            return Ok(());
-        }
+    /// Refuses the key, or finds what the store leads to for the hints.
+    fn record_store(&mut self, path: &Path) -> Result<(), Unkeyable> {
         verify_repo_prefix(self.root, path)?;
-        let scan = links::inspect(self.root, path, store, self.until, self.purpose)?;
-        self.links.extend(scan.source_links);
-        self.inputs.revisions.insert(path.to_owned(), scan.revision);
-        if self.purpose == links::StorePurpose::Discover {
-            return Ok(());
+        let Some(linked) = &mut self.linked else {
+            return Err(refusal(
+                "an ignored dependency store has no installed-content proof",
+            ));
+        };
+        if linked.stores.insert(path.to_owned()) {
+            let sources = links::sources(self.root, path, self.until)?;
+            linked.sources.extend(sources);
         }
-        merge_evidence(&mut self.inputs.link_stamps, scan.links)?;
-        if !self.inputs.link_stamps.contains_key(path) {
-            self.inputs.metadata.insert(path.to_owned());
-        }
-        self.inputs.interpreters.extend(scan.interpreters);
-        self.lockfiles
-            .extend(locks::nearest(self.root, path, store, self.until)?);
         Ok(())
     }
 
@@ -415,20 +392,15 @@ impl<'a> Exclusions<'a> {
                 .is_some_and(|path| path.starts_with(&prefix))
     }
 
-    pub(super) fn next_link(&mut self) -> Option<(PathBuf, PathBuf)> {
-        self.links.pop_first()
-    }
-
-    pub(super) fn into_inputs(self) -> (BTreeSet<PathBuf>, PrunedInputs) {
-        (self.lockfiles, self.inputs)
+    pub(super) fn next_source(&mut self) -> Option<PathBuf> {
+        self.linked.as_mut()?.sources.pop_first()
     }
 }
 
-fn store_kind(path: &Path) -> Option<Store> {
-    let name = path.file_name()?.to_str()?;
-    STORES
-        .iter()
-        .find_map(|&(store, kind)| (store == name).then_some(kind))
+fn is_store(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| STORES.contains(&name))
 }
 
 fn in_nested_repo(root: &Path, path: &Path) -> Result<bool, Unkeyable> {

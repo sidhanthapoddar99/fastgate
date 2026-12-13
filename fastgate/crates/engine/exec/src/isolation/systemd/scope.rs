@@ -123,7 +123,7 @@ impl RunSlice {
                 (name.clone(), manager.join(name))
             }
         };
-        let claim = SliceClaim::new(&name, Some(run_id)).map_err(StartFailure::Unsubmitted)?;
+        let claim = SliceClaim::new(&name, run_id).map_err(StartFailure::Unsubmitted)?;
         record(&claim).map_err(StartFailure::Unsubmitted)?;
         Ok(Self {
             dir,
@@ -165,7 +165,7 @@ impl RunSlice {
         let name = name::slice_unit(Some(parent), &name::component('r', run_id));
         Self {
             dir: manager.join(format!("{parent}.slice")).join(&name),
-            claim: SliceClaim::new(&name, Some(run_id)).expect("a fixture claim"),
+            claim: SliceClaim::new(&name, run_id).expect("a fixture claim"),
             pin: None,
             name,
         }
@@ -189,7 +189,7 @@ impl RunSlice {
 
     fn child(&self, suffix: &str) -> Slice {
         let name = target_unit(&self.name, suffix);
-        let logical = format!("{}/{suffix}", self.claim.logical().unwrap_or(&self.name));
+        let logical = format!("{}/{suffix}", self.claim.logical());
         Slice {
             dir: self.dir.join(&name),
             name,
@@ -430,13 +430,6 @@ pub fn leased_target_peak(lease: &Path, run_id: &str, index: usize, parts: usize
 
 fn missing(dir: &Path) -> bool {
     matches!(std::fs::symlink_metadata(dir), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
-}
-
-fn clean(run_id: &str) -> String {
-    run_id
-        .chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-        .collect()
 }
 
 fn read_number(path: &Path) -> Option<u64> {

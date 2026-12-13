@@ -34,13 +34,13 @@ pub(crate) fn from_request(
         asked_at_ms: now_ms(),
         seq: 0,
         ledger_root: None,
-        registered_tick: None,
+        registered_tick: crate::clock::boot_ms(),
         expected_ms: request.expected_ms,
         memory_estimate: request.memory_estimate,
-        policy: Some(WaitingPolicy {
+        policy: WaitingPolicy {
             kept: budget.kept(),
             starve_after_ms: budget.starve_after_ms,
-        }),
+        },
         parent: None,
         needs: Vec::new(),
     }

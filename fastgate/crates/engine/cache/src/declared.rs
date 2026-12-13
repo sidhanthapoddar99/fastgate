@@ -62,10 +62,8 @@ pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) ->
     }
 }
 
-/// The directory revisions are local to this execution. Cache receipts use only the stamps.
 pub struct RunInputs {
     stamps: Vec<InputStamp>,
-    stores: BTreeMap<PathBuf, excludes::StoreRevision>,
 }
 
 impl RunInputs {
@@ -84,25 +82,10 @@ impl RunInputs {
         self.stamps.dedup();
     }
 
-    pub fn verify_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
-        let changed_store = self
-            .stores
-            .keys()
-            .chain(after.stores.keys())
-            .find(|path| self.stores.get(*path) != after.stores.get(*path));
-        if let Some(path) = changed_store {
-            return Err(refusal(&format!(
-                "dependency store {path:?} changed during the command"
-            )));
-        }
+    pub fn verify_verdict_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
         if self.stamps != after.stamps {
             return Err(refusal("the declared inputs changed during the command"));
         }
-        Ok(())
-    }
-
-    pub fn verify_verdict_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
-        self.verify_unchanged(after)?;
         if self
             .stamps
             .iter()
@@ -116,21 +99,13 @@ impl RunInputs {
         Ok(())
     }
 
-    /// Feeds every stamp with its filesystem observation and every dependency store revision into
-    /// `hash`, matching everything [`verify_verdict_unchanged`](Self::verify_verdict_unchanged)
-    /// compares.
+    /// Feeds every stamp with its filesystem observation into `hash`, matching everything
+    /// [`verify_verdict_unchanged`](Self::verify_verdict_unchanged) compares.
     pub fn feed_verdict_state(&self, hash: &mut sha2::Sha256) {
         use sha2::Digest;
         hash.update((self.stamps.len() as u64).to_le_bytes());
         for stamp in &self.stamps {
             stamp.feed_verdict_state(hash);
-        }
-        hash.update((self.stores.len() as u64).to_le_bytes());
-        for (path, store) in &self.stores {
-            let bytes = path.as_os_str().as_encoded_bytes();
-            hash.update((bytes.len() as u64).to_le_bytes());
-            hash.update(bytes);
-            store.feed_verdict_state(hash);
         }
     }
 
@@ -172,51 +147,16 @@ pub fn collect_shared_verdict(
     prior: &[InputStamp],
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
-    let folders = derived.map_or(&[][..], |derived| derived.folders);
-    let mut inputs = collect_inputs_in(request, folders, listing, prior, until)?;
-    if !inputs.stores.is_empty() {
-        return Err(refusal(
-            "an ignored dependency store has no installed-content proof",
-        ));
-    }
-    let root = fastgate_base::path::canonical(request.root)
-        .map_err(|_| refusal("the declared project root could not be resolved"))?;
-    let executable_paths = verdict_tools::paths(request, until)?;
-    let files = derived.map_or(&[][..], |derived| derived.files);
-    let exact = executable_paths
-        .into_iter()
-        .chain(request.configs.iter().cloned())
-        .chain(files.iter().cloned())
-        .map(|path| (path, InputKind::NativeContent));
-    let stamps = snapshot(exact, (request.root, &root), listing, prior, until)?;
-    inputs.include(stamps);
-    Ok(inputs)
-}
-
-#[cfg(test)]
-fn collect_inputs(
-    request: &Request<'_>,
-    prior: &[InputStamp],
-    until: Instant,
-) -> Result<RunInputs, Unkeyable> {
-    collect_inputs_in(request, &[], &Listing::default(), prior, until)
-}
-
-fn collect_inputs_in(
-    request: &Request<'_>,
-    folders: &[PathBuf],
-    listing: &Listing<'_>,
-    prior: &[InputStamp],
-    until: Instant,
-) -> Result<RunInputs, Unkeyable> {
+    let (folders, files) = derived.map_or((&[][..], &[][..]), |derived| {
+        (derived.folders, derived.files)
+    });
     let root = fastgate_base::path::canonical(request.root)
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
     let folders = inside(&root, folders)?;
     let (repo, inventory) = listing.inventory(&root, request.repo)?;
     let folders = links::linked_folders(&root, folders, listing, &inventory)?;
     boundary::verify_derived_folders(&root, &folders, listing, &inventory)?;
-    let walked = explicit::paths(request, (&root, until), &repo, &inventory, listing)?;
-    let (mut paths, stores) = walked;
+    let mut paths = explicit::paths(request, (&root, until), &repo, &inventory, listing)?;
     paths.extend(
         inventory
             .into_iter()
@@ -226,37 +166,20 @@ fn collect_inputs_in(
             })
             .map(PathBuf::from),
     );
-    let executables = tools(request)?;
-    let inputs = paths
+    let configs = || request.configs.iter().cloned();
+    let content = paths
         .into_iter()
-        .map(|path| (request.root.join(path), InputKind::Content))
-        .chain(
-            stores
-                .metadata
-                .into_iter()
-                .map(|path| (request.root.join(path), InputKind::Metadata)),
-        )
-        .chain(
-            stores
-                .interpreters
-                .into_iter()
-                .map(|path| (path, InputKind::NativeContent)),
-        )
-        .chain(
-            request
-                .configs
-                .iter()
-                .cloned()
-                .map(|path| (path, InputKind::Content)),
-        )
-        .chain(executables);
-    let mut stamps = snapshot(inputs, (request.root, &root), listing, prior, until)?;
-    stamps.extend(stores.link_stamps.into_values());
-    stamps.sort_unstable();
-    Ok(RunInputs {
-        stamps,
-        stores: stores.revisions,
-    })
+        .map(|path| request.root.join(path))
+        .chain(configs())
+        .map(|path| (path, InputKind::Content));
+    let exact = verdict_tools::paths(request, until)?
+        .into_iter()
+        .chain(configs())
+        .chain(files.iter().cloned())
+        .map(|path| (path, InputKind::NativeContent));
+    let inputs = content.chain(exact).chain(tools(request)?);
+    let stamps = snapshot(inputs, (request.root, &root), listing, prior, until)?;
+    Ok(RunInputs { stamps })
 }
 
 /// Each folder as a path relative to the checkout's resolved root; the root itself is empty.

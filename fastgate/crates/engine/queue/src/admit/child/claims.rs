@@ -75,6 +75,7 @@ fn held_conflict(ask: &Ask, ancestors: &[(&RunId, &Lease)]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_schedule::model::{Slot, Ticket};
 
     #[test]
     fn supplemental_claims_are_fixed_even_when_the_parent_ticket_is_clear() {
@@ -124,22 +125,15 @@ mod tests {
     }
 
     fn fixture_parent() -> Lease {
-        serde_json::from_value(serde_json::json!({
-            "format": 1,
-            "run": "parent",
-            "seq": 1,
-            "who": {
-                "project": "p", "worktree": "/checkout", "target": "outer",
-                "class": "suite", "priority": "normal", "pid": 1, "pid_start": 1
-            },
-            "ask": {
-                "threads_min": 2, "threads_max": 2, "memory": 100,
-                "locks": { "schema": "shared" },
-                "slots": { "db": { "count": 1, "capacity": 3, "per_thread": true } }
-            },
-            "asked_at_ms": 1,
-            "grant": { "threads": 2, "memory": 100, "at_ms": 2 }
-        }))
-        .unwrap()
+        let mut ticket = Ticket::fixture("parent", 2, 100);
+        ticket.seq = 1;
+        let slot = Slot {
+            count: 1,
+            capacity: 3,
+            per_thread: true,
+        };
+        ticket.ask.slots.insert("db".into(), slot);
+        ticket.ask.locks.insert("schema".into(), LockMode::Shared);
+        Lease::fixture(ticket, 2)
     }
 }

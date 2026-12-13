@@ -2,131 +2,100 @@ use super::*;
 use std::path::Path;
 use std::time::Duration;
 
-const NONCE: &str = "1cf5c180-eaf0-4b5f-86f1-08273c423c94";
+const RUN: &str = "tool_662102_18ecdbd0f1b3f6da_0";
 
-/// One of the slice names an older build recorded for a nested tool run: 256 bytes.
-const OVERLONG: &str = "app-fastgate_1796051996413_646994_9df52_1a22d0a8f15_1-fastgate_1796051996413_646994-0-fastgate_tool_647041_18ecdbc93efe84bb_0-13-fastgate_1796052041131_661769_a1909_1a22d0b3dee_0-fastgate_1796052041131_661769-0-fastgate_tool_662102_18ecdbd0f1b3f6da_0.slice";
-const OVERLONG_RUN: &str = "tool_662102_18ecdbd0f1b3f6da_0";
+fn own() -> String {
+    name::slice_unit(None, &name::component('r', RUN))
+}
 
-/// The bound slice name an older build recorded, which fits but sits under a target slice.
-const OLD: &str = "app-fastgate_1796050389327_4031798_3d8536_1a22cf20a37_1-fastgate_1796050389327_4031798-0-fastgate_tool_4031895_18ecda55cb60fc8c_0.slice";
-const OLD_RUN: &str = "tool_4031895_18ecda55cb60fc8c_0";
-
-/// What systemd reported for `OLD` on the machine that kept it.
-const ENDED: &str =
-    "LoadState=loaded\nActiveState=inactive\nJob=\nInvocationID=\nControlGroupId=0\n";
+/// A record for `RUN` that names the slice `name` in `phase`.
+fn record(name: &str, phase: &serde_json::Value) -> String {
+    let nonce = "1cf5c180-eaf0-4b5f-86f1-08273c423c94";
+    serde_json::json!({"name": name, "nonce": nonce, "logical": RUN, "phase": phase}).to_string()
+}
 
 fn pending(name: &str) -> String {
-    serde_json::json!({"name": name, "nonce": NONCE, "phase": {"state": "pending"}}).to_string()
+    record(name, &serde_json::json!({"state": "pending"}))
 }
 
-fn bound(name: &str) -> String {
-    serde_json::json!({
-        "name": name,
-        "nonce": NONCE,
-        "phase": {
-            "state": "bound",
-            "device": 32,
-            "inode": 84_902_109,
-            "invocation": "ea4ac4aa40234932a77e7697c100b227",
-        },
+/// Recovers `record` for `run`, and fails the test when that tries to stop anything.
+fn read_only(run: &str, record: &str) -> Result<(), Fault> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    recover_with(run, record, deadline, |_, _| {
+        panic!("recovery tried to stop a slice it must only read")
     })
-    .to_string()
-}
-
-fn deadline() -> Instant {
-    Instant::now() + Duration::from_secs(2)
-}
-
-fn never_stopped(_: &str, _: &OwnedFd) -> Result<(), String> {
-    panic!("recovery tried to stop a slice it must only read")
 }
 
 #[test]
-fn an_overlong_pending_slice_was_never_created_and_retires_before_anything_is_read() {
-    assert!(OVERLONG.len() > name::MAX_UNIT_BYTES);
-    let record = pending(OVERLONG);
+fn an_overlong_name_proves_a_slice_was_never_created_until_it_is_bound() {
+    let nested = |bytes: usize| {
+        let tail = format!("-{}-{}", name::component('q', "lease"), own());
+        format!("{}{tail}", "a".repeat(bytes - tail.len()))
+    };
+    let overlong = nested(name::MAX_UNIT_BYTES + 1);
     assert_eq!(
-        recover_with(OVERLONG_RUN, &record, deadline(), never_stopped).map_err(|f| f.why),
+        read_only(RUN, &pending(&overlong)).map_err(|f| f.why),
         Ok(())
     );
-}
 
-#[test]
-fn an_overlong_name_proves_nothing_once_bound_or_for_another_run() {
     let claim = |record: &str| serde_json::from_str::<SliceClaim>(record).expect("claim");
-    assert!(claim(&pending(OVERLONG)).never_created());
+    let bound = serde_json::json!({
+        "state": "bound",
+        "device": 32,
+        "inode": 84_902_109,
+        "invocation": "ea4ac4aa40234932a77e7697c100b227",
+    });
     assert!(
-        !claim(&bound(OVERLONG)).never_created(),
+        !claim(&record(&overlong, &bound)).never_created(),
         "bound contradicts it"
     );
-    let limit = format!(
-        "{}.slice",
-        "a".repeat(name::MAX_UNIT_BYTES - ".slice".len())
-    );
     assert!(
-        !claim(&pending(&limit)).never_created(),
+        !claim(&pending(&nested(name::MAX_UNIT_BYTES))).never_created(),
         "255 bytes can exist"
     );
-    let other = recover_with("tool_other", &pending(OVERLONG), deadline(), never_stopped)
-        .expect_err("another run's record");
+    let other = read_only("tool_other", &pending(&overlong)).expect_err("another run's record");
     assert_eq!(other.kind, Kind::Unchecked);
 }
 
 #[test]
-fn an_unconfirmed_slice_an_older_build_named_stays_kept_unread() {
-    let kept = recover_with(OLD_RUN, &pending(OLD), deadline(), never_stopped)
-        .expect_err("an unconfirmed creation can still arrive");
-    assert_eq!(kept.kind, Kind::OldShape);
-    assert!(kept.why.contains("never confirmed"), "{}", kept.why);
-}
-
-#[test]
-fn a_bound_slice_an_older_build_named_retires_only_when_systemd_and_its_cgroup_show_it_ended() {
-    assert_eq!(judge_ended(OLD, ENDED, true).map_err(|f| f.why), Ok(()));
-    let unloaded = "LoadState=not-found\nJob=\n";
-    assert_eq!(judge_ended(OLD, unloaded, true).map_err(|f| f.why), Ok(()));
-
-    let linked = judge_ended(OLD, ENDED, false).expect_err("its cgroup is still there");
-    assert_eq!(linked.kind, Kind::Running);
-    for fields in [
-        ENDED.replace("Job=", "Job=813"),
-        ENDED.replace("ActiveState=inactive", "ActiveState=active"),
-        ENDED.replace(
-            "InvocationID=",
-            "InvocationID=0f3c4aa40234932a77e7697c100b2271",
-        ),
-        ENDED.replace("ControlGroupId=0", "ControlGroupId=90"),
-        ENDED.replace("Job=\n", ""),
+fn a_record_this_build_would_not_write_is_kept_and_nothing_is_stopped() {
+    let unnamed_run = serde_json::json!({
+        "name": own(),
+        "nonce": "1cf5c180-eaf0-4b5f-86f1-08273c423c94",
+        "phase": {"state": "pending"},
+    });
+    for record in [
+        unnamed_run.to_string(),
+        pending(&format!("fastgate_{RUN}.slice")),
+        pending(&format!("app-fastgate_1796050389327_4031798-{}", own())),
+        own(),
     ] {
-        let kept = judge_ended(OLD, &fields, true).expect_err(&fields);
-        assert_eq!(kept.kind, Kind::Unchecked, "{fields}");
+        let kept = read_only(RUN, &record).expect_err(&record);
+        assert_eq!(kept.kind, Kind::Unchecked, "{record}");
     }
 }
 
 #[test]
-fn only_a_slice_under_one_this_build_makes_is_addressed_and_old_names_map_to_systemds_folders() {
-    let own = format!("fastgate_{OLD_RUN}.slice");
-    let parent = encoded_parent(OLD, &own).expect("well formed");
-    assert!(!addressable(parent));
-    assert!(addressable(
-        "app-fastgate_1796050389327_4031798_3d8536_1a22cf20a37_1"
-    ));
-    assert!(addressable(&format!(
-        "app-{}",
-        name::component('q', "lease")
-    )));
-    assert_eq!(
-        encoded_parent("app--x-fastgate_a.slice", "fastgate_a.slice"),
-        None
-    );
-    assert_eq!(
-        encoded_parent("app-x/y-fastgate_a.slice", "fastgate_a.slice"),
-        None
-    );
-    let dir = slice_dir(PathBuf::from("/m"), "app-a-b", "app-a-b-c.slice");
-    assert_eq!(
-        dir,
-        Path::new("/m/app.slice/app-a.slice/app-a-b.slice/app-a-b-c.slice")
-    );
+fn a_slice_is_found_only_alone_or_in_a_lease_or_a_target() {
+    let found = |parent: &str| parents(&format!("{parent}-{}", own()), &own());
+    let [lease, target, run] = ['q', 't', 'r'].map(|kind| name::component(kind, "x"));
+    assert_eq!(parents(&own(), &own()), Some(PathBuf::new()));
+    for leaf in [lease.clone(), format!("{lease}-{run}-{target}")] {
+        let folders = found(&format!("cap-a-{leaf}")).expect("a slice this build makes");
+        assert!(folders.starts_with("cap.slice/cap-a.slice"), "{folders:?}");
+        assert_eq!(
+            folders.file_name(),
+            Path::new(&format!("cap-a-{leaf}.slice")).file_name()
+        );
+        assert_eq!(folders.components().count(), 2 + leaf.split('-').count());
+    }
+    for parent in [
+        "app".to_owned(),
+        format!("app-{lease}-{run}"),
+        format!("app--{lease}"),
+        format!("app-x/y-{lease}"),
+        format!("app-{lease}-"),
+    ] {
+        assert_eq!(found(&parent), None, "{parent}");
+    }
 }

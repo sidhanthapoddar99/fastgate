@@ -5,7 +5,7 @@
 //! is harmless, so two sweepers that race end the tree once.
 
 use super::Backend;
-use super::handle::{Handle, Membership, Swept};
+use super::handle::{Handle, Swept};
 use super::{group, systemd};
 #[cfg(any(test, feature = "test-isolation"))]
 use crate::capabilities::OwnerDeath;
@@ -43,21 +43,7 @@ impl Backend {
         supervisor: &Identity,
         ledger: Option<&Path>,
     ) -> Result<Swept, String> {
-        self.sweepable(handle, supervisor)?;
-        if !proved_dead(supervisor)? {
-            return Err(format!(
-                "its supervisor, process {}, still runs",
-                supervisor.pid
-            ));
-        }
-        let me = Identity::this().map_err(|e| format!("this process cannot read itself: {e}"))?;
-        match self.membership(handle, &me) {
-            Membership::NotMember => {}
-            Membership::Member => {
-                return Err("this process runs inside the unit, so it does not sweep it".into());
-            }
-            Membership::Unknown(why) => return Err(why),
-        }
+        self.may_sweep(handle, supervisor, "unit")?;
         match (self, handle) {
             (Self::Systemd(_), Handle::Slice { dir, ownership, .. }) => {
                 systemd::sweep::slice(dir, ownership)

@@ -8,7 +8,8 @@
 //! must not escape by it. A process table that cannot be read whole gives no answer, never an
 //! empty tree.
 
-use fastgate_base::proc::{Stat, stat_path, vanished};
+use super::table::{self, Task};
+use fastgate_base::proc::{stat_path, vanished};
 use nix::sys::wait::{Id, WaitPidFlag, waitid};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::RwLock;
@@ -87,28 +88,18 @@ pub fn become_subreaper() -> Result<(), String> {
         .map_err(|e| format!("fastgate could not become a child subreaper: {e}"))
 }
 
-/// One process as `/proc/<pid>/stat` gives it.
-struct Proc {
-    parent: i32,
-    group: i32,
-    started: u64,
-    /// Its leader has ended and no thread of it still runs.
-    zombie: bool,
-    dead: bool,
-}
-
 /// What one look at the process table found: every process it could read, and why any could not
 /// be. A look with an error found only part of the table, so it proves nothing ended, but every
 /// process it did find can still be killed.
 struct Scan {
-    own: i32,
-    procs: BTreeMap<i32, Proc>,
+    own: u32,
+    procs: BTreeMap<u32, Task>,
     errors: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Live {
-    pub pid: i32,
+    pub pid: u32,
     pub started: u64,
 }
 
@@ -117,12 +108,12 @@ impl Scan {
         self.descendants(self.own)
     }
 
-    fn descendants(&self, pid: i32) -> Vec<Live> {
+    fn descendants(&self, pid: u32) -> Vec<Live> {
         descendants(pid, &self.procs)
             .into_iter()
             .filter_map(|pid| {
                 let process = self.procs.get(&pid)?;
-                (!process.zombie).then_some(Live {
+                process.runs().then_some(Live {
                     pid,
                     started: process.started,
                 })
@@ -138,7 +129,7 @@ pub fn sample_writes() -> Result<u64, String> {
     if let Some(why) = errors.into_iter().next() {
         return Err(why);
     }
-    let mut children = BTreeMap::<i32, Vec<i32>>::new();
+    let mut children = BTreeMap::<u32, Vec<u32>>::new();
     for (&pid, proc) in &procs {
         if procs
             .get(&proc.parent)
@@ -165,7 +156,7 @@ pub fn sample_writes() -> Result<u64, String> {
     Ok(total)
 }
 
-fn sample_process_writes(pid: i32, expected: &Proc) -> Result<Option<u64>, String> {
+fn sample_process_writes(pid: u32, expected: &Task) -> Result<Option<u64>, String> {
     use rustix::fs::{Mode, OFlags, open, openat};
     use std::fs::File;
     use std::io::{self, Read};
@@ -189,7 +180,7 @@ fn sample_process_writes(pid: i32, expected: &Proc) -> Result<Option<u64>, Strin
         };
         let malformed = || io::Error::new(io::ErrorKind::InvalidData, "malformed process counter");
         let still_owned = || -> io::Result<bool> {
-            let stat = parse_stat(&file("stat")?).ok_or_else(malformed)?;
+            let stat = Task::parse(&file("stat")?).ok_or_else(malformed)?;
             // wait() can transfer a dead child's charge to the parent before proc unlinks it.
             Ok(!stat.dead && (stat.started, stat.parent) == (expected.started, expected.parent))
         };
@@ -226,8 +217,8 @@ pub(crate) fn zombie_children() -> Vec<rustix::process::Pid> {
     let scan = scan();
     scan.procs
         .into_iter()
-        .filter(|(_, task)| task.parent == scan.own && task.zombie)
-        .filter_map(|(pid, _)| rustix::process::Pid::from_raw(pid))
+        .filter(|(_, task)| task.parent == scan.own && !task.runs())
+        .filter_map(|(pid, _)| rustix::process::Pid::from_raw(pid as i32))
         .collect()
 }
 
@@ -241,15 +232,14 @@ pub(crate) fn kill_seen(pids: &[Live], fault: &mut Option<String>) {
 
 fn signal(process: Live) -> Result<(), String> {
     use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
-    let pid =
-        Pid::from_raw(process.pid).ok_or_else(|| format!("invalid process ID {}", process.pid))?;
+    let pid = Pid::from_raw(process.pid as i32)
+        .ok_or_else(|| format!("invalid process ID {}", process.pid))?;
     let fd = match pidfd_open(pid, PidfdFlags::empty()) {
         Ok(fd) => fd,
         Err(rustix::io::Errno::SRCH) => return Ok(()),
         Err(e) => return Err(format!("process {} could not be opened: {e}", process.pid)),
     };
-    let path = stat_path(process.pid);
-    if read_stat(&path)?.is_none_or(|current| current.started != process.started) {
+    if read_stat(process.pid as i32)?.is_none_or(|current| current.started != process.started) {
         return Ok(());
     }
     match pidfd_send_signal(fd, Signal::KILL) {
@@ -259,7 +249,7 @@ fn signal(process: Live) -> Result<(), String> {
 }
 
 pub(crate) fn group_start(pid: i32) -> Result<Option<(i32, u64)>, String> {
-    Ok(read_stat(&stat_path(pid))?.map(|process| (process.group, process.started)))
+    Ok(read_stat(pid)?.map(|process| (process.group, process.started)))
 }
 
 /// Recover a previously recorded group only when the leader still has the same identity.
@@ -283,10 +273,10 @@ fn retire_verified_group(pid: i32, start: u64) -> Result<(), String> {
         }
         // Only the recorded leader and its observed descendants have signal authority.
         if group_start(pid) == Ok(Some((pid, start))) {
-            let mut live = seen.descendants(pid);
+            let mut live = seen.descendants(pid as u32);
             if live.is_empty() {
                 live.push(Live {
-                    pid,
+                    pid: pid as u32,
                     started: start,
                 });
             }
@@ -360,107 +350,28 @@ fn kill_passes(
     first_error.map_or(Ok(gone), Err)
 }
 
-/// Every process in `/proc`. A process that ended between the listing and the read is left out,
-/// because it is gone; any other failure, a listing or a stat that cannot be read, is kept as an
-/// error, and the rest of the table is still read.
+/// Every process that can be read, and why any other could not.
 fn scan() -> Scan {
-    let own = std::process::id() as i32;
     let mut scan = Scan {
-        own,
+        own: std::process::id(),
         procs: BTreeMap::new(),
         errors: Vec::new(),
     };
-    let listing = match std::fs::read_dir("/proc") {
-        Ok(l) => l,
-        Err(e) => {
-            scan.errors.push(format!("/proc could not be listed: {e}"));
-            return scan;
-        }
-    };
-    for entry in listing {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(e) => {
-                scan.errors.push(format!("/proc could not be listed: {e}"));
-                continue;
-            }
-        };
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|n| n.parse::<i32>().ok())
-        else {
-            continue;
-        };
-        match read_proc(&entry.path()) {
-            Ok(Some(p)) => {
-                scan.procs.insert(pid, p);
-            }
-            Ok(None) => {}
+    match table::entries(|path| std::fs::read(path)) {
+        Ok(entries) => entries.for_each(|entry| match entry {
+            Ok((pid, task)) => drop(scan.procs.insert(pid, task)),
             Err(why) => scan.errors.push(why),
-        }
+        }),
+        Err(why) => scan.errors.push(why),
     }
     scan
 }
 
-/// One process, from its folder in `/proc`, `None` when it has already ended. A leader that ended
-/// while other threads of it still run is live, because its work goes on.
-fn read_proc(dir: &std::path::Path) -> Result<Option<Proc>, String> {
-    let Some(mut p) = read_stat(&dir.join("stat"))? else {
-        return Ok(None);
-    };
-    if p.zombie {
-        p.zombie = !threads_run(dir)?;
-    }
-    Ok(Some(p))
+fn read_stat(pid: i32) -> Result<Option<Task>, String> {
+    Task::read(&stat_path(pid), |path| std::fs::read(path))
 }
 
-/// Whether any thread of the process at `dir` still runs.
-fn threads_run(dir: &std::path::Path) -> Result<bool, String> {
-    let tasks = dir.join("task");
-    let listing = match std::fs::read_dir(&tasks) {
-        Ok(l) => l,
-        Err(e) if vanished(&e) => return Ok(false),
-        Err(e) => return Err(format!("{} could not be listed: {e}", tasks.display())),
-    };
-    for entry in listing {
-        let entry = entry.map_err(|e| format!("{} could not be listed: {e}", tasks.display()))?;
-        if read_stat(&entry.path().join("stat"))?.is_some_and(|t| !t.zombie) {
-            return Ok(true);
-        }
-    }
-    Ok(false)
-}
-
-/// One process's or thread's stat, `None` when it has already ended.
-fn read_stat(path: &std::path::Path) -> Result<Option<Proc>, String> {
-    match std::fs::read(path) {
-        Ok(bytes) => parse_stat(&bytes)
-            .map(Some)
-            .ok_or_else(|| format!("{} has malformed process fields", path.display())),
-        Err(e) if vanished(&e) => Ok(None),
-        Err(e) => Err(format!("{} could not be read: {e}", path.display())),
-    }
-}
-
-/// The state, parent, process group and start time. Nothing reads the session, but a line whose
-/// session is not a number is still refused.
-fn parse_stat(bytes: &[u8]) -> Option<Proc> {
-    let stat = Stat::parse_bytes(bytes)?;
-    let state = stat.state()?;
-    let parent = stat.parent()?;
-    let group = stat.group()?;
-    stat.session::<i32>()?;
-    Some(Proc {
-        parent,
-        group,
-        started: stat.start_time()?,
-        zombie: state == "Z",
-        dead: state == "X",
-    })
-}
-
-fn descendants(root: i32, procs: &BTreeMap<i32, Proc>) -> BTreeSet<i32> {
+fn descendants(root: u32, procs: &BTreeMap<u32, Task>) -> BTreeSet<u32> {
     let mut found = BTreeSet::new();
     let mut frontier = vec![root];
     while let Some(parent) = frontier.pop() {

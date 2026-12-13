@@ -23,7 +23,7 @@ fn under(t: Ticket, max: u64, used: u64) -> Waiter {
 
 fn plan_at(leases: &[Live], waiters: &[Waiter], now: u64) -> Plan {
     let m = machine();
-    plan(&budget(&m), &m, leases, waiters, at(now))
+    plan(&budget(&m), &m, leases, waiters, now)
 }
 
 #[test]

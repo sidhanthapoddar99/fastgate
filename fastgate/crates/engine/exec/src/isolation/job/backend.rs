@@ -94,13 +94,9 @@ impl Backend {
     /// A run Job found by its name cannot be ended by another process: only its launcher holds
     /// a handle that ends it, so it is gone or it waits for its launcher.
     pub fn reopen(&self, handle: &Handle) -> Result<Reopened, String> {
-        match self.presence(handle, None) {
-            Presence::Absent => Ok(Reopened::Gone(self.kind().retirement())),
-            Presence::Unknown(why) => Err(why),
-            Presence::Present | Presence::Retiring => {
-                Err("a run Job is ended only by its launcher, or by the kernel once it dies".into())
-            }
-        }
+        self.presence(handle, None)
+            .gone("a run Job is ended only by its launcher, or by the kernel once it dies")
+            .map(|()| Reopened::Gone(self.kind().retirement()))
     }
 
     /// The kernel ends a run Job's processes when its launcher dies, so there is nothing to
@@ -112,13 +108,9 @@ impl Backend {
         ledger: Option<&Path>,
     ) -> Result<Swept, String> {
         let _ = (supervisor, ledger);
-        match self.presence(handle, None) {
-            Presence::Absent => Ok(Swept::Gone(self.kind().retirement())),
-            Presence::Unknown(why) => Err(why),
-            Presence::Present | Presence::Retiring => {
-                Err("the kernel is still ending the run Job's processes".into())
-            }
-        }
+        self.presence(handle, None)
+            .gone("the kernel is still ending the run Job's processes")
+            .map(|()| Swept::Gone(self.kind().retirement()))
     }
 
     pub fn sweepable(&self, handle: &Handle, supervisor: &Identity) -> Result<(), String> {

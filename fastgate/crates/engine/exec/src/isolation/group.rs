@@ -5,6 +5,7 @@ pub mod ledger;
 pub mod members;
 pub mod reaper;
 pub mod retire;
+mod table;
 pub mod tree;
 
 /// The `group` backend.

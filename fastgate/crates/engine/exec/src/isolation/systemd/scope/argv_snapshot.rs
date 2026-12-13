@@ -14,7 +14,7 @@ fn fixed_run() -> RunSlice {
     RunSlice {
         dir: PathBuf::from("/sys/fs/cgroup/fixture-manager/app.slice/app-qfixture.slice")
             .join(&name),
-        claim: SliceClaim::new(&name, Some(id)).expect("claim"),
+        claim: SliceClaim::new(&name, id).expect("claim"),
         pin: None,
         name,
     }

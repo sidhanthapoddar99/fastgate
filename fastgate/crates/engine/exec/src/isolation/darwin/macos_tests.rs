@@ -9,7 +9,7 @@ use super::group::{Group, read};
 use super::source::{Native as Libproc, ProcSource, Read};
 use crate::capabilities::{Enforcement, Probed, Proof};
 use crate::isolation::handle::{Census, Handle, Presence, Retirement, Swept};
-use crate::isolation::spec::{Level, UnitName, UnitSpec};
+use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::stop::{StopReason, StopStep};
 use crate::isolation::{Backend, poll};
 use fastgate_base::process::Identity;
@@ -504,18 +504,8 @@ pub(super) fn lifecycle() {
         1,
         "recorded before any work"
     );
-    let target_spec = UnitSpec {
-        name: UnitName {
-            registration: "r2-life".into(),
-            level: Level::Target(0),
-        },
-        memory: None,
-        memory_soft: None,
-        swap_off: false,
-        cpu: None,
-        io_accounting: false,
-        deadline: Instant::now() + Duration::from_secs(5),
-    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let target_spec = UnitSpec::nested("r2-life".into(), Level::Target(0), deadline);
     let target = backend
         .create(Some(&lease), &target_spec, &record)
         .expect("a target group");

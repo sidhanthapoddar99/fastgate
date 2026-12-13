@@ -132,7 +132,7 @@ impl Queue {
         // The run arrives now, under the lock, in the order every run arrives in.
         own.seq = self.store.next_seq(&admission)?;
         own.ledger_root = Some(self.store.root_id().to_owned());
-        own.registered_tick = Some(crate::clock::boot_ms());
+        own.registered_tick = crate::clock::boot_ms();
         own.asked_at_ms = now_ms();
         waiting_for.check(&run)?;
         let file = self.store.write_ticket(&admission, &own)?;

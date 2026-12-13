@@ -1,12 +1,13 @@
 //! The members of a launcher's own process tree, when no systemd slice holds it. The live launcher
 //! acts as a subreaper, so an orphan that starts a new session returns to the launcher.
 
-use fastgate_base::proc;
+use super::table::{self, Task};
+use fastgate_base::bounded_io;
+use fastgate_base::proc::stat_path;
 use fastgate_base::process::linux::signal_pinned;
 use rustix::process::{Pid, Signal};
 use std::collections::BTreeMap;
 use std::io;
-use std::path::Path;
 use std::time::{Duration, Instant};
 
 mod tree;
@@ -187,75 +188,25 @@ pub fn anchor_alive(group: u32, anchor: (u32, u64)) -> Result<bool, String> {
         .map(|t| t.is_some_and(|t| !t.zombie && t.group == group as i32 && t.started == start))
 }
 
-#[derive(Debug, Clone, Copy)]
-struct Task {
-    parent: u32,
-    group: i32,
-    started: u64,
-    zombie: bool,
-    threads: u32,
-}
-
-impl Task {
-    /// Whether it still runs something. A process whose first thread has ended shows as a zombie
-    /// while its other threads work on.
-    fn runs(&self) -> bool {
-        !self.zombie || self.threads > 1
-    }
-}
-
 fn processes() -> Result<BTreeMap<u32, Task>, String> {
-    fastgate_base::bounded_io::with_deadline(|| processes_now().map_err(io::Error::other))
+    bounded_io::with_deadline(|| processes_now().map_err(io::Error::other))
         .map_err(|e| format!("process group listing could not finish: {e}"))
 }
 
 fn processes_now() -> Result<BTreeMap<u32, Task>, String> {
-    let mut out = BTreeMap::new();
-    let end = Instant::now() + fastgate_base::bounded_io::READ_TIMEOUT;
-    for entry in std::fs::read_dir("/proc").map_err(|e| format!("/proc: {e}"))? {
-        if Instant::now() >= end {
-            return Err("process group listing deadline elapsed".into());
-        }
-        let entry = entry.map_err(|e| format!("/proc: {e}"))?;
-        let Some(pid) = entry
-            .file_name()
-            .to_str()
-            .and_then(|n| n.parse::<u32>().ok())
-        else {
-            continue;
-        };
-        if let Some(task) = task_with(pid, fastgate_base::bounded_io::text_now)? {
-            out.insert(pid, task);
-        }
-    }
-    Ok(out)
+    let end = Instant::now() + bounded_io::READ_TIMEOUT;
+    table::entries(|path| bounded_io::text_now(path).map(String::into_bytes))?
+        .map(|entry| match entry {
+            _ if Instant::now() >= end => Err("process group listing deadline elapsed".into()),
+            entry => entry,
+        })
+        .collect()
 }
 
 fn task_of(pid: u32) -> Result<Option<Task>, String> {
-    task_with(pid, fastgate_base::bounded_io::text)
-}
-
-fn task_with(
-    pid: u32,
-    read: impl FnOnce(&Path) -> io::Result<String>,
-) -> Result<Option<Task>, String> {
-    let Some(stat) = fastgate_base::process::linux::stat_text(pid, read)? else {
-        return Ok(None);
-    };
-    let path = proc::stat_path(pid);
-    let parse = || {
-        let fields = proc::Stat::parse(&stat)?;
-        Some(Task {
-            zombie: matches!(fields.state()?, "Z" | "X"),
-            parent: fields.parent()?,
-            group: fields.group()?,
-            threads: fields.threads()?,
-            started: fields.start_time()?,
-        })
-    };
-    parse()
-        .map(Some)
-        .ok_or_else(|| format!("{}: malformed process identity", path.display()))
+    Task::read(&stat_path(pid), |path| {
+        bounded_io::text(path).map(String::into_bytes)
+    })
 }
 
 #[cfg(test)]

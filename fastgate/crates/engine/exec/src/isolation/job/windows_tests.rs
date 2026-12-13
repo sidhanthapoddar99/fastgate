@@ -440,14 +440,7 @@ fn the_backend_makes_a_lease_unit_and_a_target_inside_it_and_retires_them() {
     };
     assert!(super::is_run_job_name(&name));
     assert_eq!(backend.presence(lease.handle(), None), Presence::Present);
-    let target_spec = UnitSpec {
-        name: crate::isolation::spec::UnitName {
-            registration: "r1".into(),
-            level: Level::Target(0),
-        },
-        swap_off: false,
-        ..UnitSpec::run("r1", deadline)
-    };
+    let target_spec = UnitSpec::nested("r1".into(), Level::Target(0), deadline);
     let target = backend
         .create(Some(&lease), &target_spec, &|_| Ok(()))
         .expect("a target");

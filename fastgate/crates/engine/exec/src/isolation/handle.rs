@@ -64,6 +64,17 @@ pub enum Presence {
     Unknown(String),
 }
 
+impl Presence {
+    /// Nothing when the unit is gone, and `held` when it may still hold work.
+    pub(crate) fn gone(self, held: &str) -> Result<(), String> {
+        match self {
+            Self::Absent => Ok(()),
+            Self::Unknown(why) => Err(why),
+            Self::Present | Self::Retiring => Err(held.to_owned()),
+        }
+    }
+}
+
 /// Whether a process belongs to a unit, by its name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Membership {

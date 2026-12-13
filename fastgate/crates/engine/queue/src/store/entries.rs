@@ -215,14 +215,10 @@ impl Store {
                 lease,
             });
         }
-        let tick = crate::clock::boot_ms();
+        let tick =
+            SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(crate::clock::boot_ms());
         for (_, ticket, touched) in self.entries::<Ticket>("tickets", &mut scan)? {
-            let clock = if ticket.registered_tick.is_some() {
-                SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(tick)
-            } else {
-                SystemTime::now()
-            };
-            let age = clock
+            let age = tick
                 .duration_since(touched)
                 .map_or(0, fastgate_base::time::millis);
             if age > STALL_MS {
@@ -481,8 +477,8 @@ pub(super) mod tests {
         record.stage = crate::store::Stage::Launching;
         record.ack = Some(ack.clone());
         record.boot_id = Some(crate::store::boot_id().unwrap().to_owned());
-        let unique = RunId::generate().as_str().replace('-', "_");
-        let suffix = format!("-fastgate_{unique}.slice");
+        let own = fastgate_exec::isolation::unit_name::component('q', RunId::generate().as_str());
+        let suffix = format!("-{own}.slice");
         let unit = format!("{}{suffix}", "a".repeat(bytes - suffix.len()));
         let dir =
             fastgate_exec::isolation::systemd::cgroup::dir(&format!("user-fixture.slice/{unit}"));
@@ -507,6 +503,30 @@ pub(super) mod tests {
         );
         held.release().unwrap();
         (run, store.dir("cleanup").join(format!("{ack}.monitor")))
+    }
+
+    #[test]
+    fn a_record_without_a_field_every_writer_sets_is_damaged_and_a_lease_then_holds_admission() {
+        for field in ["seq", "registered_tick", "policy"] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::at(&dir.path().join("queue")).unwrap();
+            let admission = store.admission().unwrap();
+            let cut = |folder: &str, value: serde_json::Value| {
+                let mut value = value;
+                value.as_object_mut().unwrap().remove(field).expect(field);
+                std::fs::write(store.dir(folder).join("short.json"), value.to_string()).unwrap();
+                store.scan().unwrap()
+            };
+            let ticket = Ticket::fixture("short", 1, 1);
+            let held = store.write_ticket(&admission, &ticket).unwrap();
+            let scan = cut("tickets", serde_json::to_value(&ticket).unwrap());
+            assert!(scan.tickets.is_empty() && scan.damaged[0].why.contains(field));
+            held.remove();
+            let lease = Lease::fixture(ticket, 1);
+            let _held = store.write_lease(&admission, &lease).unwrap();
+            let scan = cut("leases", serde_json::to_value(&lease).unwrap());
+            assert!(scan.require_complete().unwrap_err().cause.contains(field));
+        }
     }
 
     #[test]

@@ -4,8 +4,16 @@ use super::*;
 mod stat_tests {
     use super::*;
 
-    pub(super) fn stat(prefix: &str) -> String {
+    fn stat(prefix: &str) -> String {
         format!("{prefix} {}", vec!["0"; 17].join(" "))
+    }
+
+    pub(super) fn proc(parent: u32) -> Task {
+        Task::parse(stat(&format!("1 (x) S {parent} {parent}")).as_bytes()).expect("parses")
+    }
+
+    fn read_stat(path: &std::path::Path) -> Result<Option<Task>, String> {
+        Task::read(path, |path| std::fs::read(path))
     }
 
     #[test]
@@ -21,12 +29,12 @@ mod stat_tests {
 
     #[test]
     fn a_stat_line_with_spaces_and_parens_in_its_name_parses() {
-        let p = parse_stat(stat("123 (a (b) c) S 7 99").as_bytes()).expect("parses");
+        let p = Task::parse(stat("123 (a (b) c) S 7 99").as_bytes()).expect("parses");
         assert_eq!((p.parent, p.group, p.zombie), (7, 99, false));
-        let zombie = parse_stat(stat("123 (x) Z 1 5").as_bytes()).expect("parses");
-        let dead = parse_stat(stat("123 (x) X 1 5").as_bytes()).expect("parses");
+        let zombie = Task::parse(stat("123 (x) Z 1 5").as_bytes()).expect("parses");
+        let dead = Task::parse(stat("123 (x) X 1 5").as_bytes()).expect("parses");
         assert!(zombie.zombie && !zombie.dead);
-        assert!(dead.dead && !dead.zombie);
+        assert!(dead.dead && !dead.runs() && !zombie.runs() && p.runs());
     }
 
     #[test]
@@ -47,88 +55,22 @@ mod stat_tests {
 
     #[test]
     fn descendants_follow_every_generation() {
-        let p = |parent| Proc {
-            parent,
-            group: 0,
-            started: 0,
-            zombie: false,
-            dead: false,
-        };
-        let procs = BTreeMap::from([(2, p(1)), (3, p(2)), (4, p(3)), (9, p(8))]);
+        let procs = BTreeMap::from([(2, proc(1)), (3, proc(2)), (4, proc(3)), (9, proc(8))]);
         assert_eq!(descendants(1, &procs), BTreeSet::from([2, 3, 4]));
     }
 }
 
 #[cfg(test)]
-mod thread_tests {
-    use super::*;
-
-    /// A process folder as `/proc` shows one: its stat, and a stat per thread.
-    fn proc_dir(leader: &str, threads: &[&str]) -> tempfile::TempDir {
-        let d = tempfile::tempdir().expect("temp");
-        std::fs::write(
-            d.path().join("stat"),
-            super::stat_tests::stat(&format!("9 (w) {leader} 1 9")),
-        )
-        .expect("write");
-        for (i, state) in threads.iter().enumerate() {
-            let t = d.path().join("task").join(format!("{}", 9 + i));
-            std::fs::create_dir_all(&t).expect("mkdir");
-            std::fs::write(
-                t.join("stat"),
-                super::stat_tests::stat(&format!("9 (w) {state} 1 9")),
-            )
-            .expect("write");
-        }
-        d
-    }
-
-    #[test]
-    fn a_leader_that_ended_while_its_threads_run_is_live() {
-        let working = proc_dir("Z", &["Z", "R"]);
-        assert!(
-            !read_proc(working.path())
-                .expect("read")
-                .expect("there")
-                .zombie
-        );
-        let ended = proc_dir("Z", &["Z"]);
-        assert!(
-            read_proc(ended.path())
-                .expect("read")
-                .expect("there")
-                .zombie
-        );
-        let unseen = proc_dir("Z", &[]);
-        std::fs::create_dir_all(unseen.path().join("task/10")).expect("mkdir");
-        std::fs::write(unseen.path().join("task/10/stat"), "garbage").expect("write");
-        assert!(
-            read_proc(unseen.path()).is_err(),
-            "a thread that cannot be read is no answer"
-        );
-    }
-}
-
-#[cfg(test)]
 mod kill_tests {
+    use super::stat_tests::proc;
     use super::*;
-
-    fn proc(parent: i32) -> Proc {
-        Proc {
-            parent,
-            group: parent,
-            started: 0,
-            zombie: false,
-            dead: false,
-        }
-    }
 
     /// Runs `kill_passes` for `passes` passes over the looks `looks` gives, and returns what it
     /// answered and every process it killed.
     fn passes(
         passes: usize,
         looks: &mut dyn FnMut(usize) -> Scan,
-    ) -> (Result<bool, String>, Vec<i32>) {
+    ) -> (Result<bool, String>, Vec<u32>) {
         let mut killed = Vec::new();
         let mut n = 0;
         let answer = kill_passes(

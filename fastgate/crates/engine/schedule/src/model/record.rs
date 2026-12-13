@@ -303,17 +303,14 @@ pub struct Ticket {
     pub memory_estimate: Option<u64>,
     pub asked_at_ms: u64,
     /// Where the run registered among all runs, counted under the admission lock, so two runs that
-    /// asked in one millisecond go in the order they arrived. `0` from a writer that did not count.
-    #[serde(default)]
+    /// asked in one millisecond go in the order they arrived. `0` before it registers.
     pub seq: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ledger_root: Option<String>,
     /// When the waiter registered on the boot clock. Its file's heartbeat uses the same clock.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub registered_tick: Option<u64>,
+    pub registered_tick: u64,
     /// The budget this waiter is allowed to accept, even when a different caller is planning.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub policy: Option<super::WaitingPolicy>,
+    pub policy: super::WaitingPolicy,
     /// The enclosing registration owns this claim or funds its separately launched allocation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub parent: Option<Registration>,
@@ -352,14 +349,9 @@ impl Ticket {
         self.parent.as_ref().filter(|_| self.ask.claims_only())
     }
 
-    /// Durable registration order. Older, unnumbered tickets precede numbered ones and use time
-    /// among themselves.
-    pub fn arrival(&self) -> (u64, u64, &RunId) {
-        (
-            self.seq,
-            if self.seq == 0 { self.asked_at_ms } else { 0 },
-            &self.run,
-        )
+    /// Durable registration order.
+    pub(crate) fn arrival(&self) -> (u64, &RunId) {
+        (self.seq, &self.run)
     }
 }
 

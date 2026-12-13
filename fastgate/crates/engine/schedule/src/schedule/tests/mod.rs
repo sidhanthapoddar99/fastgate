@@ -4,7 +4,7 @@ mod ordering;
 mod priority;
 
 use super::*;
-use crate::model::{Cap, Class, LockMode, Slot};
+use crate::model::{Cap, Class, Kept, LockMode, Slot};
 use std::path::PathBuf;
 
 const GIB: u64 = 1 << 30;
@@ -32,7 +32,8 @@ fn ticket(
     ticket.who.project = project.into();
     ticket.who.class = class;
     ticket.ask.threads_min = threads.0;
-    ticket.asked_at_ms = at;
+    (ticket.seq, ticket.registered_tick) = (at, at);
+    ticket.policy.kept = budget(&machine()).kept();
     ticket
 }
 
@@ -64,14 +65,16 @@ fn waiting(ts: Vec<Ticket>) -> Vec<Waiter> {
         .collect()
 }
 
-fn run(m: &Machine, leases: &[Live], ts: Vec<Ticket>) -> Plan {
-    plan(&budget(m), m, leases, &waiting(ts), at(1_000))
+/// Waiters whose own reserve is the one in `budget`.
+fn keeping(budget: &Budget, mut ts: Vec<Ticket>) -> Vec<Waiter> {
+    for ticket in &mut ts {
+        ticket.policy.kept = budget.kept();
+    }
+    waiting(ts)
 }
 
-/// A plan made at `ms` on the wall clock. No ticket here records a registration tick, so the boot
-/// clock is never read.
-fn at(ms: u64) -> Now {
-    Now { ms, boot_ms: 0 }
+fn run(m: &Machine, leases: &[Live], ts: Vec<Ticket>) -> Plan {
+    plan(&budget(m), m, leases, &waiting(ts), 1_000)
 }
 
 fn granted(p: &Plan) -> Vec<(String, u32)> {
@@ -235,7 +238,7 @@ fn idle_eight(busy: f64) -> (Machine, Budget) {
 fn background_fraction_on_an_idle_host_admits_a_whole_machine_ask() {
     let (m, b) = idle_eight(0.3155);
     let whole = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
-    let p = plan(&b, &m, &[], &waiting(vec![whole]), at(1_000));
+    let p = plan(&b, &m, &[], &keeping(&b, vec![whole]), 1_000);
     assert_eq!(granted(&p), vec![("w".into(), 8)]);
 }
 
@@ -243,7 +246,7 @@ fn background_fraction_on_an_idle_host_admits_a_whole_machine_ask() {
 fn outside_load_past_half_a_thread_is_charged() {
     let (m, b) = idle_eight(0.6);
     let whole = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
-    let p = plan(&b, &m, &[], &waiting(vec![whole]), at(1_000));
+    let p = plan(&b, &m, &[], &keeping(&b, vec![whole]), 1_000);
     assert!(granted(&p).is_empty());
     assert_eq!(reason(&p, "w"), Reason::Threads { need: 8, free: 7 });
 }
@@ -252,7 +255,7 @@ fn outside_load_past_half_a_thread_is_charged() {
 fn exactly_half_a_thread_outside_is_charged() {
     let (m, b) = idle_eight(0.5);
     let whole = ticket("w", "p", Class::Suite, (8, 8), 1, 0);
-    let p = plan(&b, &m, &[], &waiting(vec![whole]), at(1_000));
+    let p = plan(&b, &m, &[], &keeping(&b, vec![whole]), 1_000);
     assert_eq!(reason(&p, "w"), Reason::Threads { need: 8, free: 7 });
 }
 
@@ -263,12 +266,12 @@ fn a_leases_own_cpu_is_not_charged_as_outside_load() {
     let mut held = live(ticket("h", "p", Class::Suite, (2, 2), 1, 0), 2);
     held.cpu_threads = Some(2.0);
     let next = ticket("n", "p", Class::Suite, (6, 6), 1, 0);
-    let p = plan(&b, &m, &[held.clone()], &waiting(vec![next]), at(1_000));
+    let p = plan(&b, &m, &[held.clone()], &keeping(&b, vec![next]), 1_000);
     assert_eq!(granted(&p), vec![("n".into(), 6)]);
     // 2.6 busy leaves 0.6 outside, charged as one thread.
     let (m, b) = idle_eight(2.6);
     let next = ticket("n", "p", Class::Suite, (6, 6), 1, 0);
-    let p = plan(&b, &m, &[held], &waiting(vec![next]), at(1_000));
+    let p = plan(&b, &m, &[held], &keeping(&b, vec![next]), 1_000);
     assert_eq!(reason(&p, "n"), Reason::Threads { need: 6, free: 5 });
 }
 
@@ -277,12 +280,12 @@ fn rounded_outside_load_is_charged_only_past_the_reserve() {
     // One reserved thread absorbs 1.4 rounded to 1.
     let (m, b) = eight(1.4, 1);
     let whole = ticket("w", "p", Class::Suite, (7, 7), 1, 0);
-    let p = plan(&b, &m, &[], &waiting(vec![whole]), at(1_000));
+    let p = plan(&b, &m, &[], &keeping(&b, vec![whole]), 1_000);
     assert_eq!(granted(&p), vec![("w".into(), 7)]);
     // 1.6 rounds to 2, one past the reserve.
     let (m, b) = eight(1.6, 1);
     let whole = ticket("w", "p", Class::Suite, (7, 7), 1, 0);
-    let p = plan(&b, &m, &[], &waiting(vec![whole]), at(1_000));
+    let p = plan(&b, &m, &[], &keeping(&b, vec![whole]), 1_000);
     assert_eq!(reason(&p, "w"), Reason::Threads { need: 7, free: 6 });
 }
 
@@ -391,8 +394,6 @@ fn a_checkout_caps_its_own_runs_and_every_checkout_obeys_the_project_ceiling() {
 
 #[test]
 fn percentages_use_the_effective_budget_after_a_live_reserve_tightens_it() {
-    use crate::model::{Kept, WaitingPolicy};
-
     let machine = machine();
     let mut holder = live(edit("holder", "other", 0), 1);
     holder.lease.kept = Some(Kept {
@@ -402,14 +403,11 @@ fn percentages_use_the_effective_budget_after_a_live_reserve_tightens_it() {
     });
     let mut first = ticket("first", "p", Class::Edit, (1, 32), 1, 1);
     first.cap.threads_percent = Some(50);
-    first.policy = Some(WaitingPolicy {
-        kept: Kept {
-            threads: 0,
-            memory: 0,
-            floor: 0,
-        },
-        starve_after_ms: 600_000,
-    });
+    first.policy.kept = Kept {
+        threads: 0,
+        memory: 0,
+        floor: 0,
+    };
     let mut second = ticket("second", "q", Class::Edit, (1, 1), 20, 2);
     second.checkout_cap.memory_percent = Some(50);
     second.policy = first.policy;

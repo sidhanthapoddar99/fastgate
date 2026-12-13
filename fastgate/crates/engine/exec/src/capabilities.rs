@@ -468,6 +468,16 @@ pub enum Limit<T> {
     NotApplied { asked: T, why: NotApplied },
 }
 
+impl<T> Limit<T> {
+    /// An asked value the host's units cannot hold.
+    pub(crate) fn lacked(asked: Option<T>) -> Self {
+        asked.map_or(Self::NotAsked, |asked| Self::NotApplied {
+            asked,
+            why: NotApplied::HostLacks,
+        })
+    }
+}
+
 /// Why an asked limit does not hold.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotApplied {

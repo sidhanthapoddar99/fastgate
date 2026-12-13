@@ -4,10 +4,7 @@ use super::{
     Listing, Request,
     boundary::{children, verify_repo_prefix},
     covered_units,
-    excludes::{
-        Exclusions, GlobScope, NamedDirs, PrunedInputs, enabled_for, glob_start,
-        verify_workspace_file,
-    },
+    excludes::{Exclusions, GlobScope, NamedDirs, enabled_for, glob_start, verify_workspace_file},
     refusal,
 };
 use crate::Unkeyable;
@@ -24,39 +21,35 @@ use std::{
 
 const MAX_VISITS: usize = 100_000;
 
-/// The declared and owned paths of the request's units, and the dependency stores their walks
-/// pruned. `listing` lists Git's ignored entries and maps the checkout's files through the
-/// selection model once for every walk of its moment.
+/// The declared and owned paths of the request's units. `listing` lists Git's ignored entries and
+/// maps the checkout's files through the selection model once for every walk of its moment.
 pub(super) fn paths<'a>(
     request: &Request<'a>,
     (root, until): (&'a Path, Instant),
     repo: &'a Repo,
     git: &'a [String],
     listing: &Listing<'_>,
-) -> Result<(BTreeSet<PathBuf>, PrunedInputs), Unkeyable> {
+) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let units = covered_units(request.compiled, &request.targets);
     let entries = units
         .iter()
         .any(|unit| enabled_for(request.project, unit))
         .then(|| listing.ignored(repo))
         .transpose()?;
-    let (mut reads, mut owned, mut stores) = (Paths::new(), Paths::new(), PrunedInputs::default());
+    let (mut reads, mut owned) = (Paths::new(), Paths::new());
     for unit in &units {
         let exclusions = Exclusions::new(request, root, repo, git, until, entries.clone(), unit)?;
-        let mut walker = Walk::new(root, until, exclusions);
-        let (mut explicit, unit_owned) = walker.declared(request.compiled, unit)?;
-        walker.linked(&mut explicit)?;
-        let (lockfiles, unit_stores) = walker.exclusions.into_inputs();
-        reads.extend(explicit);
-        reads.extend(lockfiles);
+        let (unit_reads, unit_owned) =
+            Walk::new(root, until, exclusions).declared(request.compiled, unit)?;
+        reads.extend(unit_reads);
         owned.extend(unit_owned);
-        stores.merge(unit_stores)?;
     }
     let mut found = listing.mapped(request.compiled, &units, owned, git)?;
     found.extend(reads);
-    Ok((found, stores))
+    Ok(found)
 }
 
+/// The paths outside every dependency store that the stores the unit's walk meets lead to.
 pub(super) fn linked_roots<'a>(
     compiled: &'a Compiled,
     unit: &str,
@@ -66,7 +59,13 @@ pub(super) fn linked_roots<'a>(
 ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
     let mut walker = Walk::new(root, until, exclusions);
     walker.declared(compiled, unit)?;
-    walker.linked(&mut BTreeSet::new())
+    let mut roots = BTreeSet::new();
+    while let Some(target) = walker.exclusions.next_source() {
+        if roots.insert(target.clone()) {
+            walker.workspace(&target)?;
+        }
+    }
+    Ok(roots)
 }
 
 pub(super) fn owner_rules<'a>(
@@ -158,20 +157,7 @@ impl<'a> Walk<'a> {
         Ok((reads, owned))
     }
 
-    fn linked(&mut self, found: &mut Paths) -> Result<Paths, Unkeyable> {
-        let mut roots = BTreeSet::new();
-        while let Some((link, target)) = self.exclusions.next_link() {
-            if roots.insert(target.clone()) {
-                self.workspace(&target, found).map_err(|why| refusal(&format!(
-                    "dependency link {link:?} points to {target:?}, which could not be keyed. {}",
-                    why.0
-                )))?;
-            }
-        }
-        Ok(roots)
-    }
-
-    fn workspace(&mut self, target: &Path, found: &mut Paths) -> Result<(), Unkeyable> {
+    fn workspace(&mut self, target: &Path) -> Result<(), Unkeyable> {
         self.check_budget()?;
         verify_relative(target)?;
         let scan = Scan {
@@ -192,12 +178,8 @@ impl<'a> Walk<'a> {
             .map_err(|_| refusal("the linked workspace destination could not be read"))?
             .file_type();
         if kind.is_dir() {
-            self.scan(path, &scan, found)?;
-        } else if kind.is_file() {
-            if !self.exclusions.skip_git(target, false)? {
-                found.insert(target.to_owned());
-            }
-        } else {
+            self.scan(path, &scan, &mut Paths::new())?;
+        } else if !kind.is_file() {
             return Err(refusal(
                 "the linked workspace destination changed or is unsupported",
             ));

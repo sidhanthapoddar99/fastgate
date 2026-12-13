@@ -43,13 +43,21 @@ impl UnitSpec {
     /// A run's own unit: swap off, every other limit inherited from the unit around it.
     pub fn run(registration: &str, deadline: Instant) -> Self {
         Self {
+            swap_off: true,
+            ..Self::nested(registration.to_owned(), Level::Lease, deadline)
+        }
+    }
+
+    /// A unit that asks nothing of its own, so the unit around it sets every limit.
+    pub fn nested(registration: String, level: Level, deadline: Instant) -> Self {
+        Self {
             name: UnitName {
-                registration: registration.to_owned(),
-                level: Level::Lease,
+                registration,
+                level,
             },
             memory: None,
             memory_soft: None,
-            swap_off: true,
+            swap_off: false,
             cpu: None,
             io_accounting: false,
             deadline,

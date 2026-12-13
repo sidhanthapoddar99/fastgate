@@ -13,7 +13,7 @@ fn waiter(t: Ticket) -> Waiter {
 }
 
 fn plan_now(m: &Machine, leases: &[Live], waiters: Vec<Waiter>, now: u64) -> Plan {
-    plan(&budget(m), m, leases, &waiters, at(now))
+    plan(&budget(m), m, leases, &waiters, now)
 }
 
 fn behind_starved(run: &str) -> Reason {
@@ -24,18 +24,16 @@ fn behind_starved(run: &str) -> Reason {
 
 #[test]
 fn a_waiters_own_floor_does_not_spend_the_other_waiters_only_thread() {
-    use crate::model::{Kept, WaitingPolicy};
     let m = Machine::fixed(2, 64 * GIB, 61 * GIB);
     let mut strict = ticket("strict", "p", Class::Suite, (1, 1), 3, 0);
-    strict.policy = Some(WaitingPolicy {
-        kept: Kept {
-            threads: 1,
-            memory: 0,
-            floor: 60 * GIB,
-        },
-        starve_after_ms: 100,
-    });
-    let lax = ticket("lax", "q", Class::Suite, (1, 1), 3, 1_100);
+    strict.policy.kept = Kept {
+        threads: 1,
+        memory: 0,
+        floor: 60 * GIB,
+    };
+    strict.policy.starve_after_ms = 100;
+    let mut lax = ticket("lax", "q", Class::Suite, (1, 1), 3, 1_100);
+    lax.policy.kept = budget(&m).kept();
     let p = plan_now(&m, &[], vec![waiter(strict), waiter(lax)], 1_100);
     assert!(matches!(reason(&p, "strict"), Reason::Floor { .. }));
     assert_eq!(granted(&p), vec![("lax".into(), 1)], "{p:?}");
@@ -283,13 +281,13 @@ fn a_nested_claim_waits_for_an_actual_holder_even_when_another_child_can_run() {
     later.ask.locks.insert("lane".into(), LockMode::Shared);
     let waiting = [waiter(earlier), waiter(later)];
     let leases = [live(a, 1), live(b, 1), live(holder, 1)];
-    let p = plan(&budget(&m), &m, &leases, &waiting, at(3));
+    let p = plan(&budget(&m), &m, &leases, &waiting, 3);
     assert!(
         matches!(reason(&p, "earlier"), Reason::Lock { .. }),
         "{p:?}"
     );
     assert_eq!(granted(&p), vec![("later".into(), 0)], "{p:?}");
-    let p = plan(&budget(&m), &m, &leases[..2], &waiting, at(4));
+    let p = plan(&budget(&m), &m, &leases[..2], &waiting, 4);
     assert_eq!(granted(&p), vec![("earlier".into(), 0)], "{p:?}");
 }
 
@@ -314,7 +312,7 @@ fn children_of_two_shared_holders_can_pass_an_outside_exclusive_waiter() {
     let mut leases = vec![live(first, 1), live(second, 1)];
     let mut waiting = vec![waiter(outside)];
     waiting.extend(children);
-    let p = plan(&budget(&m), &m, &leases, &waiting, at(4));
+    let p = plan(&budget(&m), &m, &leases, &waiting, 4);
     assert_eq!(
         granted(&p),
         vec![("left".into(), 0), ("right".into(), 0)],
@@ -324,7 +322,7 @@ fn children_of_two_shared_holders_can_pass_an_outside_exclusive_waiter() {
     // An outside waiter that could otherwise take Y also cannot project a grant ahead
     // of children already in granted runs.
     waiting[0].ticket.ask.locks.remove("x");
-    let p = plan(&budget(&m), &m, &leases, &waiting, at(4));
+    let p = plan(&budget(&m), &m, &leases, &waiting, 4);
     assert_eq!(
         granted(&p),
         vec![("left".into(), 0), ("right".into(), 0)],
@@ -333,45 +331,16 @@ fn children_of_two_shared_holders_can_pass_an_outside_exclusive_waiter() {
 
     // The same outside request, once granted, holds its lock against both children.
     leases.push(live(waiting.remove(0).ticket, 1));
-    let p = plan(&budget(&m), &m, &leases, &waiting, at(4));
+    let p = plan(&budget(&m), &m, &leases, &waiting, 4);
     for name in ["left", "right"] {
         assert!(matches!(reason(&p, name), Reason::Lock { .. }), "{p:?}");
     }
 }
 
 #[test]
-fn a_registered_ticket_ages_on_the_boot_clock_and_an_unregistered_one_on_the_wall_clock() {
-    let bound = 600;
-    let mut registered = suite("registered", "p", 0);
-    registered.registered_tick = Some(1_000);
-    let young = Now {
-        ms: u64::MAX,
-        boot_ms: 1_599,
-    };
-    assert!(
-        !starved(&registered, young, bound),
-        "the wall clock is not read"
-    );
-    let old = Now {
-        ms: 0,
-        boot_ms: 1_600,
-    };
-    assert!(starved(&registered, old, bound));
-    let asked = suite("asked", "p", 1_000);
-    assert!(!starved(
-        &asked,
-        Now {
-            ms: 1_599,
-            boot_ms: u64::MAX
-        },
-        bound
-    ));
-    assert!(starved(
-        &asked,
-        Now {
-            ms: 1_600,
-            boot_ms: 0
-        },
-        bound
-    ));
+fn a_ticket_starves_once_it_has_waited_its_own_bound() {
+    let mut waiting = suite("waiting", "p", 1_000);
+    waiting.policy.starve_after_ms = 600;
+    assert!(!order::starved(&waiting, 1_599));
+    assert!(order::starved(&waiting, 1_600));
 }

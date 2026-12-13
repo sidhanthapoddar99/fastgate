@@ -1,8 +1,5 @@
 use super::*;
 
-// Each test keys a dependency store, which only the Linux store scan certifies.
-#[cfg(target_os = "linux")]
-mod dangling;
 #[cfg(target_os = "linux")]
 mod round_one;
 #[cfg(unix)]
@@ -130,27 +127,4 @@ fn git_ignored_inputs_still_key_tracked_files_in_ignored_folders() {
     let inputs = fixture.run_inputs().unwrap();
     assert!(has(&inputs, source));
     assert!(!has(&inputs, "app/nested/ignored/download.json"));
-}
-
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
-#[cfg(unix)]
-#[test]
-fn git_ignored_dependency_store_links_name_the_store_and_the_fix() {
-    let fixture = fixture("", "");
-    let root = &fixture.project.root;
-    fs::write(root.join(".gitignore"), "/app/node_modules/\n").unwrap();
-    fs::write(root.join("bun.lock"), "locked").unwrap();
-    let bin = root.join("app/node_modules/.bin");
-    fs::create_dir_all(&bin).unwrap();
-    std::os::unix::fs::symlink("../../unkeyed/tool", bin.join("tool")).unwrap();
-    let Err(error) = fixture.run_inputs() else {
-        panic!("a broken package link supplied cache inputs");
-    };
-    assert!(
-        error.0.contains("dependency store \"app/node_modules\""),
-        "{error:?}"
-    );
-    assert!(error.0.contains("app/node_modules/.bin/tool"), "{error:?}");
-    assert!(error.0.contains("frozen install"), "{error:?}");
 }

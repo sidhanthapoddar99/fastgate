@@ -19,13 +19,7 @@ fn an_aged_suite_gets_its_grant_before_a_new_measured_edit() {
     short.expected_ms = Some(1_000);
     let batch = suite("batch", "p", 0);
 
-    let p = plan(
-        &budget,
-        &machine,
-        &[],
-        &waiting(vec![short, batch]),
-        at(now),
-    );
+    let p = plan(&budget, &machine, &[], &waiting(vec![short, batch]), now);
     assert_eq!(names(&p), vec!["batch", "short"]);
     assert_eq!(granted(&p), vec![("batch".into(), 8), ("short".into(), 2)]);
 }
@@ -42,7 +36,7 @@ fn a_younger_measured_edit_cannot_keep_an_aged_sole_run_waiting() {
     let live_edit = live(edit("live-edit", "q", now - 1), 2);
     let waiting = waiting(vec![short, sole]);
 
-    let p = plan(&budget, &machine, &[live_edit], &waiting, at(now));
+    let p = plan(&budget, &machine, &[live_edit], &waiting, now);
     assert_eq!(reason(&p, "sole"), Reason::RunsAlone);
     assert_eq!(
         reason(&p, "short"),
@@ -51,7 +45,7 @@ fn a_younger_measured_edit_cannot_keep_an_aged_sole_run_waiting() {
         }
     );
 
-    let p = plan(&budget, &machine, &[], &waiting, at(now + 1));
+    let p = plan(&budget, &machine, &[], &waiting, now + 1);
     assert_eq!(granted(&p), vec![("sole".into(), 8)]);
 }
 
@@ -65,7 +59,7 @@ fn edit_grants_do_not_keep_an_aged_suite_below_the_live_memory_floor() {
     let batch = ticket("batch", "p", Class::Suite, (4, 4), 10, 0);
     let short = edit("short", "q", now);
     let occupied = live(edit("occupied", "q", 0), 1);
-    let p = plan(&b, &m, &[occupied], &waiting(vec![short, batch]), at(now));
+    let p = plan(&b, &m, &[occupied], &keeping(&b, vec![short, batch]), now);
     assert!(matches!(reason(&p, "batch"), Reason::Floor { .. }));
     assert_eq!(
         reason(&p, "short"),

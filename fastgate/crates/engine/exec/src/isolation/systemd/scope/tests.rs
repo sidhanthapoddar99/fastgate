@@ -9,7 +9,7 @@ fn run_slice(id: &str) -> RunSlice {
     let name = name::slice_unit(None, &name::component('r', id));
     RunSlice {
         dir: PathBuf::from("/sys/fs/cgroup/x").join(&name),
-        claim: SliceClaim::new(&name, Some(id)).expect("claim"),
+        claim: SliceClaim::new(&name, id).expect("claim"),
         pin: None,
         name,
     }
@@ -233,7 +233,7 @@ fn a_login_session_can_start_a_swap_off_slice_through_the_real_user_bus() {
     let session = format!("0::/user.slice/user-{uid}.slice/session-123.scope");
     let dir = manager::find_manager(root, Some(&session), Some(uid)).expect("real sibling manager");
     let name = format!("fastgate_login_probe_{}.slice", std::process::id());
-    let claim = SliceClaim::new(&name, None).expect("claim");
+    let claim = SliceClaim::new(&name, &name).expect("claim");
     start_transient(&claim, client::default_deadline()).expect("real StartTransientUnit call");
     let slice = RunSlice {
         dir: dir.join(&name),
@@ -638,6 +638,38 @@ fn recovering_a_pending_runner_leaves_a_replacement_at_the_same_name_intact() {
     replacement
         .expect("replaced after observing ownership")
         .assert_survives();
+}
+
+/// A run that a target's command started has its slice in the target's slice.
+#[test]
+fn a_run_inside_a_target_is_recovered_whether_it_ended_or_still_runs() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let outer = LiveRunner::create(pending_runner(root.path(), &fixture_name(root.path())));
+    let target = outer.0.target(0);
+    target.prepare(None).expect("bind the target's slice");
+    for running in [false, true] {
+        let root = tempfile::tempdir().expect("the inner run's scratch root");
+        let id = fixture_name(root.path());
+        let scratch = crate::scratch::Scratch::for_test(root.path(), &id);
+        let deadline = client::default_deadline();
+        let slice = RunSlice::start_until(&id, Some(&target.dir), deadline, |claim| {
+            scratch.record_slice(claim).map_err(|d| d.cause)
+        })
+        .expect("the inner run's slice");
+        scratch.retain_for_recovery();
+        drop(scratch);
+        let payload = running.then(|| RunningFixture::start(LiveRunner(slice.clone())));
+        if !running {
+            slice.stop().expect("the inner run ended");
+        }
+
+        sweep_runner_claims(root.path());
+        assert!(!root.path().join(&id).exists(), "running: {running}");
+        assert!(!slice.dir.exists(), "running: {running}");
+        if let Some(mut fixture) = payload {
+            assert!(!fixture.payload.wait().expect("payload retired").success());
+        }
+    }
 }
 
 #[test]

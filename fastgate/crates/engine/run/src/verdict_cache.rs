@@ -178,8 +178,8 @@ impl Snapshot {
     }
 
     /// Two SHA-256 hex digests joined by `:`, covering (1) every stamp with its filesystem
-    /// observation, every dependency store revision and non-compiler facts, and (2) compiler and
-    /// Cargo version facts, so a change to only the compiler is never reported as a file change.
+    /// observation and the non-compiler facts, and (2) the compiler and Cargo version facts, so a
+    /// change to only the compiler is never reported as a file change.
     pub(super) fn digest(&self) -> String {
         format!("{}:{}", self.inputs_digest(), self.toolchain_digest())
     }

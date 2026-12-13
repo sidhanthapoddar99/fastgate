@@ -10,7 +10,7 @@ use super::super::{Cpu, Exited, Gate, Placement, Producer, Retired, Sample, Shar
 use super::HomeOs;
 use crate::isolation::job::Driver;
 use crate::isolation::job::producer::census;
-use crate::isolation::spec::{Level, UnitName, UnitSpec};
+use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::stop::StopStep;
 use crate::isolation::{Backend, Unit};
 use crate::process::{Retire, owned};
@@ -113,18 +113,7 @@ fn job(
     level: Level,
     deadline: Instant,
 ) -> Result<Unit, String> {
-    let spec = UnitSpec {
-        name: UnitName {
-            registration,
-            level,
-        },
-        memory: None,
-        memory_soft: None,
-        swap_off: false,
-        cpu: None,
-        io_accounting: false,
-        deadline,
-    };
+    let spec = UnitSpec::nested(registration, level, deadline);
     Backend::Job(Driver)
         .create(parent, &spec, &|_| Ok(()))
         .map_err(|fault| format!("the Job could not be made: {}", fault.why()))

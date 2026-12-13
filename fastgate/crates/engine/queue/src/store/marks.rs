@@ -16,18 +16,14 @@ struct Placed {
     format: u32,
     at_ms: u64,
     by_pid: u32,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    boot_id: Option<String>,
+    boot_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     registered: Option<u64>,
 }
 
 impl Placed {
     fn on_this_boot(&self) -> fastgate_diag::Result<bool> {
-        Ok(match self.boot_id.as_deref() {
-            Some(id) => id == super::boot_id()?,
-            None => true,
-        })
+        Ok(self.boot_id == super::boot_id()?)
     }
 }
 
@@ -111,7 +107,7 @@ impl Store {
             format: fastgate_schedule::model::FORMAT,
             at_ms: now_ms(),
             by_pid: std::process::id(),
-            boot_id: Some(super::boot_id()?.to_owned()),
+            boot_id: super::boot_id()?.to_owned(),
             registered,
         };
         let text = encode(&path, &placed, "written")?;

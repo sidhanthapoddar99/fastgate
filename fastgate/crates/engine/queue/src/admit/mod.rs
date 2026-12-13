@@ -23,7 +23,6 @@ use crate::lease::{self, Lease};
 use crate::machine;
 use crate::store::{Admission, Scan, Store};
 use fastgate_base::RunId;
-use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 #[cfg(test)]
 use fastgate_schedule::model::Ask;
@@ -351,8 +350,7 @@ impl Queue {
         tickets.extend(scan.returned_tickets());
         tickets.push(own.clone());
         self.store.sample_child_rooms(&mut scan, &tickets);
-        let spare = |t: &Ticket| t.policy.map_or(0, |policy| policy.kept.threads);
-        let spare = tickets.iter().map(spare).min();
+        let spare = tickets.iter().map(|t| t.policy.kept.threads).min();
         let machine = self.measured(a, &mut scan, spare)?;
         if matches!(self.probe, Probe::Live) {
             self.store.observe_pressure(machine.memory_full10)?;

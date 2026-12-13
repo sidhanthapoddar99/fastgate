@@ -184,58 +184,6 @@ pub fn declared_input(root: &Path, path: PathBuf, kind: InputKind) -> io::Result
     recheck_input(root, path, kind, None)
 }
 
-/// Key a verified store link by both its raw text and its resolved metadata.
-pub fn declared_live_link(root: &Path, path: PathBuf, resolved: &Path) -> io::Result<InputStamp> {
-    if forbidden(&path) || forbidden(resolved) {
-        return Err(io::ErrorKind::PermissionDenied.into());
-    }
-    let text = fs::read_link(&path)?;
-    let digest = fingerprint::link_metadata(root, &path, resolved)?;
-    let mut hash = Sha256::new();
-    hash.update(b"declared live link\0");
-    hash.update(digest);
-    hash.update(text.as_os_str().as_encoded_bytes());
-    Ok(InputStamp {
-        path,
-        kind: InputKind::Metadata,
-        digest: hash.finalize().into(),
-        memo: None,
-        observation: None,
-    })
-}
-
-/// Retain the evidence from a declared store scan that pinned each link and proved absence.
-/// A declared lookup compares this stamp with the next scan's evidence.
-pub fn declared_dangling_link(
-    path: PathBuf,
-    links: &[(PathBuf, PathBuf)],
-    first_missing: &Path,
-    target: &Path,
-) -> io::Result<InputStamp> {
-    if !path.is_absolute() || forbidden(&path) || links.is_empty() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let mut hash = Sha256::new();
-    hash.update(b"declared dangling link\0");
-    hash.update(links.len().to_le_bytes());
-    for name in links
-        .iter()
-        .flat_map(|(link, text)| [link.as_path(), text.as_path()])
-        .chain([first_missing, target])
-    {
-        let bytes = name.as_os_str().as_encoded_bytes();
-        hash.update(bytes.len().to_le_bytes());
-        hash.update(bytes);
-    }
-    Ok(InputStamp {
-        path,
-        kind: InputKind::Metadata,
-        digest: hash.finalize().into(),
-        memo: None,
-        observation: None,
-    })
-}
-
 /// Reuse a prior content digest only for the same input and matching kernel revision.
 pub fn recheck_input(
     root: &Path,

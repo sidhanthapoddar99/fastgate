@@ -182,17 +182,11 @@ mod tests {
         bytes: u64,
         parent: Option<&Registration>,
     ) -> fastgate_schedule::model::Lease {
-        serde_json::from_value(serde_json::json!({
-            "format": 1, "run": run, "seq": seq, "parent": parent,
-            "who": {
-                "project": "fixture", "worktree": "/checkout", "target": run,
-                "class": "suite", "priority": "normal", "pid": 1, "pid_start": 1
-            },
-            "ask": { "threads_min": 1, "threads_max": 4, "memory": bytes },
-            "asked_at_ms": 1,
-            "grant": { "threads": 2, "memory": bytes, "at_ms": 2 }
-        }))
-        .unwrap()
+        let mut ticket = Ticket::fixture(run, 4, bytes);
+        ticket.ask.threads_min = 1;
+        ticket.seq = seq;
+        ticket.parent = parent.cloned();
+        fastgate_schedule::model::Lease::fixture(ticket, 2)
     }
 
     #[test]

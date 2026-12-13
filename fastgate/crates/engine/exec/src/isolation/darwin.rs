@@ -60,28 +60,17 @@ pub fn applied(spec: &UnitSpec, declared: &Declared) -> Applied {
             asked,
             why: NotApplied::Unverified { why: why.clone() },
         },
-        (Some(asked), Probed::Known(_)) => lacks(Some(asked)),
+        (Some(asked), Probed::Known(_)) => Limit::lacked(Some(asked)),
     };
     Applied {
         memory,
-        memory_soft: lacks(spec.memory_soft),
-        swap_off: lacks(spec.swap_off.then_some(())),
-        cpu_weight: lacks(
+        memory_soft: Limit::lacked(spec.memory_soft),
+        swap_off: Limit::lacked(spec.swap_off.then_some(())),
+        cpu_weight: Limit::lacked(
             spec.cpu
                 .map(|class| u16::try_from(weight(class)).unwrap_or(u16::MAX)),
         ),
         write_cap: Limit::NotAsked,
-    }
-}
-
-/// An asked value no session or process group can hold.
-fn lacks<T>(asked: Option<T>) -> Limit<T> {
-    match asked {
-        Some(asked) => Limit::NotApplied {
-            asked,
-            why: NotApplied::HostLacks,
-        },
-        None => Limit::NotAsked,
     }
 }
 

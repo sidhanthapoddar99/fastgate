@@ -1,6 +1,4 @@
 use super::*;
-#[cfg(target_os = "linux")]
-use std::os::unix::fs::symlink;
 
 fn assert_edit_misses(fixture: &Fixture, path: &str, after: &str) {
     prime_run(fixture);
@@ -97,78 +95,6 @@ fn neon_ignored_build_ancestor_contains_the_command_working_directory() {
     assert_edit_misses(&fixture, script, "exit 1");
 }
 
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
-#[test]
-fn neon_npm_shrinkwrap_takes_precedence_over_package_lock() {
-    let fixture = owned_tree("", "", "");
-    write(&fixture, "app/node_modules/library/index.js", "installed");
-    write(&fixture, "npm-shrinkwrap.json", "{}");
-    write(&fixture, "package-lock.json", "{}");
-    write(
-        &fixture,
-        ".git/info/exclude",
-        "/app/\n/npm-shrinkwrap.json\n/package-lock.json\n",
-    );
-    assert_edit_misses(&fixture, "npm-shrinkwrap.json", "{\"lockfileVersion\":3}");
-    prime_run(&fixture);
-    write(&fixture, "package-lock.json", "{\"lockfileVersion\":3}");
-    assert!(matches!(
-        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-        Lookup::Hit(_)
-    ));
-}
-
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
-#[test]
-fn neon_python_follows_requirement_and_constraint_includes() {
-    let fixture = owned_tree("", "", "");
-    write(
-        &fixture,
-        ".git/info/exclude",
-        "/app/\n/requirements/\n/constraints.txt\n",
-    );
-    write(&fixture, "app/.venv/lib/value.py", "installed");
-    write(
-        &fixture,
-        "requirements.txt",
-        "-r requirements/base.txt\n-c constraints.txt\n",
-    );
-    write(&fixture, "requirements/base.txt", "requests==2.31.0\n");
-    write(&fixture, "constraints.txt", "requests==2.31.0\n");
-    assert_edit_misses(&fixture, "requirements/base.txt", "requests==2.32.0\n");
-    assert_edit_misses(&fixture, "constraints.txt", "requests==2.32.0\n");
-}
-
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
-#[test]
-fn neon_python_keys_pyproject_instead_of_unrelated_docs_requirements() {
-    let fixture = owned_tree("", "", "");
-    write(
-        &fixture,
-        ".git/info/exclude",
-        "/app/\n/pyproject.toml\n/requirements-docs.txt\n",
-    );
-    write(&fixture, "app/.venv/lib/value.py", "installed");
-    write(&fixture, "requirements-docs.txt", "sphinx==8.0.0");
-    write(
-        &fixture,
-        "pyproject.toml",
-        "[project]\ndependencies = [\"requests==2.31.0\"]\n",
-    );
-    assert_edit_misses(
-        &fixture,
-        "pyproject.toml",
-        "[project]\ndependencies = [\"requests==2.32.0\"]\n",
-    );
-    assert!(!has(
-        &fixture.run_inputs().unwrap(),
-        "requirements-docs.txt"
-    ));
-}
-
 #[test]
 fn neon_tox_and_nox_follow_their_installed_bytes_even_with_a_uv_lock() {
     let fixture = owned_tree("", "", "");
@@ -178,77 +104,6 @@ fn neon_tox_and_nox_follow_their_installed_bytes_even_with_a_uv_lock() {
         write(&fixture, &path, "pass");
         assert_edit_misses(&fixture, &path, "raise ValueError");
     }
-}
-
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
-#[test]
-fn neon_binary_bun_and_pipenv_locks_cover_their_store() {
-    for (store, lock) in [("node_modules", "bun.lockb"), (".venv", "Pipfile.lock")] {
-        let fixture = owned_tree("", "", "");
-        write(&fixture, &format!("app/{store}/lib/input"), "installed");
-        write(&fixture, lock, "old lock");
-        assert_edit_misses(&fixture, lock, "new lock");
-    }
-}
-
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
-#[test]
-fn neon_a_skipped_store_refuses_external_links_at_its_root_and_package_levels() {
-    let outside = tempfile::tempdir().unwrap();
-    fs::write(outside.path().join("index.js"), "outside").unwrap();
-    for path in [
-        "app/node_modules",
-        "app/node_modules/pkg",
-        "app/node_modules/@scope/pkg",
-    ] {
-        let fixture = owned_tree("", "", "");
-        write(&fixture, "bun.lock", "locked");
-        let link = fixture.project.root.join(path);
-        fs::create_dir_all(link.parent().unwrap()).unwrap();
-        symlink(outside.path(), link).unwrap();
-        assert!(
-            matches!(fixture.run_inputs(), Err(error) if error.0.contains(path)),
-            "an outside package escaped the key at {path}"
-        );
-    }
-}
-
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
-#[test]
-fn an_internal_link_keys_its_destination_without_a_read_glob() {
-    let fixture = owned_tree("", "", "");
-    write(&fixture, "bun.lock", "locked");
-    write(&fixture, "dependency/source.js", "installed");
-    symlink(
-        "../dependency",
-        fixture.project.root.join("app/node_modules"),
-    )
-    .unwrap();
-    assert_edit_misses(&fixture, "dependency/source.js", "changed");
-}
-
-// Keys a dependency store, which only the Linux store scan certifies; elsewhere a keyed scan refuses.
-#[cfg(target_os = "linux")]
-#[test]
-fn an_internal_link_retarget_misses_even_when_both_packages_are_keyed() {
-    let fixture = owned_tree("", "\"dependency/**\"", "");
-    write(&fixture, "bun.lock", "locked");
-    write(&fixture, "dependency/first/index.js", "first");
-    write(&fixture, "dependency/second/index.js", "second");
-    let link = "app/node_modules/pkg";
-    write(&fixture, "app/node_modules/placeholder", "");
-    let path = fixture.project.root.join(link);
-    symlink("../../dependency/first", &path).unwrap();
-    prime_run(&fixture);
-    fs::remove_file(&path).unwrap();
-    symlink("../../dependency/second", &path).unwrap();
-    assert!(matches!(
-        fixture.lookup_inputs(&fixture.run_inputs().unwrap()),
-        Lookup::Miss(_)
-    ));
 }
 
 #[test]

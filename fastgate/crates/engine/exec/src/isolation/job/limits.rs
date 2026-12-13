@@ -56,8 +56,8 @@ pub fn applied(spec: &UnitSpec, read: &ReadBack) -> Applied {
     };
     Applied {
         memory: held(spec.memory, &read.memory, "commit limit"),
-        memory_soft: lacks(spec.memory_soft),
-        swap_off: lacks(spec.swap_off.then_some(())),
+        memory_soft: Limit::lacked(spec.memory_soft),
+        swap_off: Limit::lacked(spec.swap_off.then_some(())),
         cpu_weight,
         write_cap: Limit::NotAsked,
     }
@@ -81,17 +81,6 @@ fn held<T: Copy + PartialEq + std::fmt::Display>(
     Limit::NotApplied {
         asked,
         why: NotApplied::Unverified { why },
-    }
-}
-
-/// An asked value no Job can hold.
-fn lacks<T>(asked: Option<T>) -> Limit<T> {
-    match asked {
-        Some(asked) => Limit::NotApplied {
-            asked,
-            why: NotApplied::HostLacks,
-        },
-        None => Limit::NotAsked,
     }
 }
 

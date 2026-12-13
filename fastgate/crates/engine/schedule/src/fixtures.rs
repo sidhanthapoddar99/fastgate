@@ -1,6 +1,8 @@
 //! Plain requests and records for tests. A test changes only the fields it is about.
 
-use crate::model::{Ask, Cap, Class, FORMAT, Grant, Lease, Limits, Priority, Ticket, Who};
+use crate::model::{
+    Ask, Cap, Class, FORMAT, Grant, Kept, Lease, Limits, Priority, Ticket, WaitingPolicy, Who,
+};
 use crate::request::Request;
 use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
@@ -73,10 +75,17 @@ impl Ticket {
             asked_at_ms: 0,
             seq: 0,
             ledger_root: None,
-            registered_tick: None,
+            registered_tick: 0,
             expected_ms: None,
             memory_estimate: None,
-            policy: None,
+            policy: WaitingPolicy {
+                kept: Kept {
+                    threads: 0,
+                    memory: 0,
+                    floor: 0,
+                },
+                starve_after_ms: 600_000,
+            },
             parent: None,
             needs: Vec::new(),
         }

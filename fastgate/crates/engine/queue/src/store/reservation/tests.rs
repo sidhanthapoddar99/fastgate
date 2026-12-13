@@ -29,34 +29,20 @@ fn a_reservation_only_moves_before_exec_while_admission_is_open() {
     }
 }
 
-use fastgate_schedule::model::{CHILD_ALLOCATION, Kept, Lease, WaitingPolicy};
+use fastgate_schedule::model::{CHILD_ALLOCATION, Lease};
 
 const MIB: u64 = 1 << 20;
 
 fn grant(run: &str, seq: u64, mib: u64, parent: Option<&Registration>) -> Lease {
-    let mut lease: Lease = serde_json::from_value(serde_json::json!({
-        "format": 1, "run": run, "seq": seq, "parent": parent,
-        "who": {
-            "project": "fixture", "worktree": "/checkout", "target": run,
-            "class": "suite", "priority": "normal", "pid": 1, "pid_start": 1
-        },
-        "ask": { "threads_min": 1, "threads_max": 1, "memory": mib * MIB },
-        "asked_at_ms": seq,
-        "grant": { "threads": if parent.is_some() { 1 } else { 4 }, "memory": mib * MIB, "at_ms": 4 }
-    })).unwrap();
+    let mut ticket = Ticket::fixture(run, 1, mib * MIB);
+    ticket.seq = seq;
+    ticket.parent = parent.cloned();
+    ticket.policy.kept.floor = 1;
+    ticket.registered_tick = crate::clock::boot_ms();
     if parent.is_some() {
-        lease.ticket.needs.push(CHILD_ALLOCATION.into());
+        ticket.needs.push(CHILD_ALLOCATION.into());
     }
-    lease.ticket.policy = Some(WaitingPolicy {
-        kept: Kept {
-            threads: 0,
-            memory: 0,
-            floor: 1,
-        },
-        starve_after_ms: 600_000,
-    });
-    lease.ticket.registered_tick = Some(crate::clock::boot_ms());
-    lease
+    Lease::fixture(ticket, if parent.is_some() { 1 } else { 4 })
 }
 
 // Built on cgroup files; a host with no cgroup tree reads none of them.

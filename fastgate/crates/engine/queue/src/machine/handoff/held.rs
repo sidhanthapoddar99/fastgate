@@ -421,7 +421,7 @@ mod os {
 
 #[cfg(target_os = "macos")]
 mod os {
-    use fastgate_exec::isolation::spec::{Level, UnitName, UnitSpec};
+    use fastgate_exec::isolation::spec::{Level, UnitSpec};
     use fastgate_exec::isolation::{Backend, Unit};
     use std::io;
     use std::process::{Command, ExitStatus};
@@ -445,18 +445,7 @@ mod os {
     /// Starts `cmd` as the leader of a process group of its own inside the session.
     pub(super) fn start(unit: &Unit, mut cmd: Command) -> io::Result<Started> {
         let backend = Backend::host().map_err(io::Error::other)?;
-        let spec = UnitSpec {
-            name: UnitName {
-                registration: String::new(),
-                level: Level::Target(0),
-            },
-            memory: None,
-            memory_soft: None,
-            swap_off: false,
-            cpu: None,
-            io_accounting: false,
-            deadline: std::time::Instant::now(),
-        };
+        let spec = UnitSpec::nested(String::new(), Level::Target(0), std::time::Instant::now());
         let group = backend
             .create(Some(unit), &spec, &|_| Ok(()))
             .map_err(|fault| io::Error::other(fault.why().to_owned()))?;

@@ -15,8 +15,6 @@ use std::time::Instant;
 
 pub use crate::isolation::types::{EDIT_WEIGHT, SUITE_WEIGHT, weight};
 
-/// The prefix used by leases from earlier fastgate versions.
-const PREFIX: &str = "fastgate_";
 mod client;
 mod memory_high;
 mod oom;
@@ -76,7 +74,7 @@ impl Slice {
         let name = dir.file_name()?.to_str()?;
         let unit = name.strip_suffix(".slice")?;
         let own = unit.rsplit('-').next()?;
-        (own.starts_with(PREFIX) || units::is_component(own, 'q')).then(|| Self {
+        units::is_component(own, 'q').then(|| Self {
             name: name.to_owned(),
             scope: scope_unit(name),
             dir: dir.to_path_buf(),
@@ -251,13 +249,7 @@ fn place(own: &str, unit: &str) -> (String, String) {
 }
 
 fn scope_unit(slice: &str) -> String {
-    let stem = slice.trim_end_matches(".slice");
-    let leaf = stem.rsplit('-').next().expect("a slice component");
-    if units::is_component(leaf, 'q') {
-        format!("{}.scope", units::component('l', slice))
-    } else {
-        format!("{stem}.scope")
-    }
+    format!("{}.scope", units::component('l', slice))
 }
 
 #[cfg(test)]
@@ -296,29 +288,21 @@ mod tests {
     #[test]
     fn a_run_slice_nests_in_the_callers_slice() {
         let svc = "0::/user.slice/user-1000.slice/user@1000.service";
-        let (name, rel) = place(&format!("{svc}/app.slice/herdr.scope"), "fastgate_r");
+        let (name, rel) = place(&format!("{svc}/app.slice/herdr.scope"), "run");
         assert_eq!(
             (name.as_str(), rel.as_str()),
-            ("app-fastgate_r.slice", "app.slice/app-fastgate_r.slice")
+            ("app-run.slice", "app.slice/app-run.slice")
         );
-        let (name, rel) = place(
-            &format!("{svc}/cap.slice/cap-a.slice/x.scope"),
-            "fastgate_r",
-        );
-        assert_eq!(name, "cap-a-fastgate_r.slice");
-        assert_eq!(rel, "cap.slice/cap-a.slice/cap-a-fastgate_r.slice");
-        let top = ("fastgate_r.slice".to_owned(), "fastgate_r.slice".to_owned());
-        assert_eq!(place(&format!("{svc}/init.scope"), "fastgate_r"), top);
+        let (name, rel) = place(&format!("{svc}/cap.slice/cap-a.slice/x.scope"), "run");
+        assert_eq!(name, "cap-a-run.slice");
+        assert_eq!(rel, "cap.slice/cap-a.slice/cap-a-run.slice");
+        let top = ("run.slice".to_owned(), "run.slice".to_owned());
+        assert_eq!(place(&format!("{svc}/init.scope"), "run"), top);
         assert_eq!(
-            place(
-                "0::/user.slice/user-1000.slice/session-2.scope",
-                "fastgate_r"
-            ),
+            place("0::/user.slice/user-1000.slice/session-2.scope", "run"),
             top
         );
-        assert_eq!(place("0::/system.slice/foo.service", "fastgate_r"), top);
-        let nested = Path::new("/sys/fs/cgroup/x/app.slice/app-fastgate_r_1_2.slice");
-        assert!(Slice::from_dir(nested).is_some());
+        assert_eq!(place("0::/system.slice/foo.service", "run"), top);
     }
 
     /// A gate's slice as its launcher makes it, with a command that waits for the test in its scope.

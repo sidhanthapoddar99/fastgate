@@ -17,18 +17,13 @@ pub struct TicketFile {
     file: RecordLock,
     dir: Dir,
     identity: FileId,
-    monotonic: bool,
 }
 
 impl TicketFile {
     /// Marks the ticket as checked now, so other waiters know this one still polls.
     pub(crate) fn touch(&self) -> fastgate_diag::Result<()> {
         use std::time::{Duration, SystemTime};
-        let time = if self.monotonic {
-            SystemTime::UNIX_EPOCH + Duration::from_millis(crate::clock::boot_ms())
-        } else {
-            SystemTime::now()
-        };
+        let time = SystemTime::UNIX_EPOCH + Duration::from_millis(crate::clock::boot_ms());
         self.file
             .file()
             .set_modified(time)
@@ -90,7 +85,6 @@ impl Store {
             file,
             dir,
             identity,
-            monotonic: ticket.registered_tick.is_some(),
         };
         held.touch()?;
         Ok(held)
@@ -180,16 +174,7 @@ mod tests {
         let runtime = d.path().join("runtime");
         let store = Store::at(&runtime).expect("first ledger");
         let a = store.admission().expect("first admission");
-        let ticket: Ticket = serde_json::from_value(serde_json::json!({
-            "format": fastgate_schedule::model::FORMAT, "run": "who", "seq": 1,
-            "who": {
-                "project": "fixture", "worktree": "/checkout", "target": "test",
-                "class": "suite", "priority": "normal", "pid": 1, "pid_start": 1
-            },
-            "ask": { "threads_min": 1, "threads_max": 1, "memory": 0 },
-            "asked_at_ms": 1
-        }))
-        .expect("fixture ticket");
+        let ticket = Ticket::fixture("who", 1, 0);
         let first = store.write_ticket(&a, &ticket).expect("old ticket");
         drop(a);
         std::fs::rename(&runtime, d.path().join("old")).expect("old runtime lost");
