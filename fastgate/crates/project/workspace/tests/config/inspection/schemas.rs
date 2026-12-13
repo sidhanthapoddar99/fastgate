@@ -87,24 +87,33 @@ fn toml_keys(v: &toml::Value, at: &str, named: bool, out: &mut Vec<String>) {
 }
 
 #[test]
-fn the_every_key_sample_sets_every_key() {
+fn the_two_samples_set_every_key() {
     let schema = fastgate_workspace::config::schema::project();
     let mut allowed = Vec::new();
     schema_keys(&schema, &schema["$defs"], "", &mut allowed);
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/config/fixtures/every-key/fastgate.toml");
-    let text = std::fs::read_to_string(path).expect("the sample");
-    let sample: toml::Value = toml::from_str(&text).expect("TOML");
     let mut set = Vec::new();
-    toml_keys(&sample, "", false, &mut set);
+    for text in [
+        include_str!("../fixtures/every-key/fastgate.toml"),
+        include_str!("../fixtures/suite-keys.toml"),
+    ] {
+        let sample: toml::Value = toml::from_str(text).expect("TOML");
+        toml_keys(&sample, "", false, &mut set);
+    }
     assert!(allowed.len() > 25, "the schema walk found only {allowed:?}");
     assert!(
         allowed.contains(&"target.<name>.covered-by".to_owned()),
         "{allowed:?}"
     );
     let missing: Vec<_> = allowed.iter().filter(|k| !set.contains(k)).collect();
-    assert!(
-        missing.is_empty(),
-        "the every-key sample does not set {missing:?}"
-    );
+    assert!(missing.is_empty(), "the samples do not set {missing:?}");
+}
+
+#[test]
+fn the_sample_of_every_suite_key_fits_the_schema() {
+    let sample = include_str!("../fixtures/suite-keys.toml");
+    let sample: toml::Value = toml::from_str(sample).expect("TOML");
+    let sample = serde_json::to_value(sample).expect("JSON");
+    let schema = fastgate_workspace::config::schema::project();
+    let validator = jsonschema::validator_for(&schema).expect("schema");
+    assert!(validator.is_valid(&sample));
 }

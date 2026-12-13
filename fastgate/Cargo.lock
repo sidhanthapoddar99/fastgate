@@ -604,8 +604,13 @@ dependencies = [
  "fastgate-db",
  "fastgate-diag",
  "fastgate-exec",
+ "fastgate-lang-cmake",
+ "fastgate-lang-dotnet",
  "fastgate-lang-go",
+ "fastgate-lang-python",
  "fastgate-lang-rust",
+ "fastgate-lang-unity",
+ "fastgate-lang-web",
  "fastgate-link",
  "fastgate-lint",
  "fastgate-queue",
@@ -737,6 +742,22 @@ name = "fastgate-hooks"
 version = "0.0.0"
 
 [[package]]
+name = "fastgate-lang-cmake"
+version = "0.0.0"
+dependencies = [
+ "fastgate-run",
+ "fastgate-workspace",
+]
+
+[[package]]
+name = "fastgate-lang-dotnet"
+version = "0.0.0"
+dependencies = [
+ "fastgate-run",
+ "fastgate-workspace",
+]
+
+[[package]]
 name = "fastgate-lang-go"
 version = "0.0.0"
 dependencies = [
@@ -746,6 +767,14 @@ dependencies = [
  "fastgate-workspace",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "fastgate-lang-python"
+version = "0.0.0"
+dependencies = [
+ "fastgate-run",
+ "fastgate-workspace",
 ]
 
 [[package]]
@@ -766,6 +795,22 @@ dependencies = [
  "syn 2.0.119",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "fastgate-lang-unity"
+version = "0.0.0"
+dependencies = [
+ "fastgate-run",
+ "fastgate-workspace",
+]
+
+[[package]]
+name = "fastgate-lang-web"
+version = "0.0.0"
+dependencies = [
+ "fastgate-run",
+ "fastgate-workspace",
 ]
 
 [[package]]

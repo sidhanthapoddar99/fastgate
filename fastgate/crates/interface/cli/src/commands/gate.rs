@@ -88,7 +88,7 @@ fn command() -> Command {
         .arg(toggle("all", "Check every default and affected target"))
         .arg(toggle(
             "cache",
-            "Also reuse verified passes for whole declared-input command test targets",
+            "Also reuse verified passes for whole declared-input command test targets, unless `[cache] reuse = false`",
         ))
         .arg(
             toggle(

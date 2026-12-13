@@ -47,3 +47,11 @@ paths by default to share build artifacts across worktrees. Set trimpath = false
 keep absolute source paths. A -trimpath flag in target or inherited GOFLAGS takes
 precedence. Set GOCACHE in the target or process environment to choose another build
 cache. Run with --why to see the build cache and trimpath decisions.
+
+cache-inputs on a target says when it may reuse an earlier pass. "auto", the default, leaves
+that to fastgate, which runs the target fresh for now. "declared" promises that the rules name
+every file the target reads, so a pass can be reused. "never" always runs the target.
+
+[cache] reuse sets it for the whole project or machine. false reuses nothing, as --no-cache
+does, and --cache does not override it. true, the default, and "whole" reuse the pass of a
+whole target.

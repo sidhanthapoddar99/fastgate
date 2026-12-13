@@ -12,7 +12,7 @@ use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
 use fastgate_diag::{Diagnostic, Location, codes};
-use fastgate_workspace::config::{LOCAL_FILE, Loaded};
+use fastgate_workspace::config::{Config, LOCAL_FILE, Loaded, Reuse};
 use fastgate_workspace::select::{Compiled, check_tree};
 
 /// Loads the project's config with every warning, the environment's first, or the diagnostics that
@@ -24,7 +24,7 @@ pub(crate) fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
             warnings.append(&mut loaded.warnings);
             loaded.warnings = warnings;
             // A run that reuses nothing takes no answer from mypy's cache either.
-            if matches!(m.try_get_one("no-cache"), Ok(Some(true))) {
+            if reuses_nothing(m, &loaded.config) {
                 for check in loaded.config.checks.values_mut() {
                     check.unit.incremental = false;
                 }
@@ -36,6 +36,12 @@ pub(crate) fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
             Err(Failure(warnings))
         }
     }
+}
+
+/// Whether the command answers nothing from an earlier run: `--no-cache` says so for one run, and
+/// `[cache] reuse = false` for every run.
+pub(crate) fn reuses_nothing(m: &ArgMatches, config: &Config) -> bool {
+    config.reuse == Reuse::Nothing || matches!(m.try_get_one("no-cache"), Ok(Some(true)))
 }
 
 /// The rules measured against the files git tracks under the project root. Outside a git work

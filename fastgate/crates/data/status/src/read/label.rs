@@ -1,9 +1,11 @@
 //! The target a queue lease names, as a person reads it.
 //!
-//! fastgate's runs label a lease `run:target:<name>`, with `:rust` or `:go` after it when that is
-//! the target's runner, `run:targets` for several targets and `run:outputs` for a claim on a
-//! run's outputs. A label of any other form, such as `typecheck`, is shown as it is, so a form
-//! this does not know is never renamed into something it is not.
+//! fastgate's runs label a lease `run:target:<name>`, with `:rust`, `:go` or a test tool's name
+//! after it when that is the target's runner, `run:targets` for several targets and `run:outputs`
+//! for a claim on a run's outputs. A label of any other form, such as `typecheck`, is shown as it
+//! is, so a form this does not know is never renamed into something it is not.
+
+use fastgate_workspace::config::SuiteTool;
 
 /// What a queue label names.
 #[derive(Debug, PartialEq, Eq)]
@@ -34,10 +36,11 @@ pub(crate) fn named(label: &str) -> Named {
 }
 
 fn without_runner(target: &str) -> &str {
-    target
-        .strip_suffix(":rust")
-        .or_else(|| target.strip_suffix(":go"))
-        .unwrap_or(target)
+    match target.rsplit_once(':') {
+        Some((name, "rust" | "go")) => name,
+        Some((name, runner)) if SuiteTool::NAMES.contains(&runner) => name,
+        _ => target,
+    }
 }
 
 #[cfg(test)]
@@ -51,7 +54,13 @@ mod tests {
 
     #[test]
     fn a_run_of_one_target_shows_its_target_and_takes_its_usual_time() {
-        for label in ["run:target:api", "run:target:api:rust", "run:target:api:go"] {
+        for label in [
+            "run:target:api",
+            "run:target:api:rust",
+            "run:target:api:go",
+            "run:target:api:pytest",
+            "run:target:api:unity",
+        ] {
             assert_eq!(shown(label), ("api".into(), Some("api".into())), "{label}");
         }
     }

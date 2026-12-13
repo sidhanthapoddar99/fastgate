@@ -8,7 +8,7 @@ mod local;
 
 use crate::metadata::{Query, graph::Metadata};
 use fastgate_base::executable::candidates;
-use fastgate_run::language::{Ask, PassInputs, ToolQuery};
+use fastgate_run::language::{Ask, Ignored, PassInputs, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -94,6 +94,7 @@ pub fn inputs(
         folders: found.folders.into_iter().collect(),
         files: found.files.into_iter().collect(),
         facts,
+        ignored: Ignored::OwnPackages,
     })
 }
 

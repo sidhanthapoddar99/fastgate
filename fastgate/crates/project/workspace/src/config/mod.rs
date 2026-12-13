@@ -24,7 +24,7 @@ pub use build::join::Place;
 pub use build::resolve::{Config, Log, RustBuilds};
 pub use build::runs::{
     DEFAULT_TIMEOUT, GoTest, PerFile, Run, RunKind, RustBuild, RustGroup, RustScope, RustShare,
-    RustTargets, RustTest, Step, StepPath,
+    RustTargets, RustTest, Step, StepPath, Suite, SuiteTool,
 };
 pub use build::settings::{
     BuildSettings, EffectiveSettings, KeyParticipation, RunSettings, SETTINGS_SCHEMA,
@@ -33,6 +33,7 @@ pub use build::settings::{
 pub use keys::database;
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;
+pub use keys::reuse::Reuse;
 pub use keys::share_builds::ShareBuilds;
 pub use keys::test_profile::{
     DebugInfo, DebugName, OptLevel, PackageProfile, ProfileSection, ProfileValue, SizeMode,

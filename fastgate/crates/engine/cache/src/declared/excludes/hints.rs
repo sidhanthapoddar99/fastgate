@@ -7,7 +7,7 @@ use crate::{
     Unkeyable,
     declared::{covered_units, explicit, refusal},
 };
-use fastgate_workspace::config::Loaded;
+use fastgate_workspace::config::{Loaded, keys::target::CacheInputs};
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Pattern, Rule};
 use std::{
@@ -24,7 +24,7 @@ pub fn ignored_hints(loaded: &Loaded) -> Result<Vec<String>, Unkeyable> {
         .project
         .target
         .iter()
-        .filter(|(_, target)| target.value.cache_inputs.is_some())
+        .filter(|(_, target)| target.value.cache_inputs == CacheInputs::Declared)
         .flat_map(|(name, _)| covered_units(&loaded.compiled, &BTreeSet::from([name.as_str()])))
         .filter(|unit| enabled_for(&loaded.project, unit))
         .collect::<BTreeSet<_>>();

@@ -2,7 +2,8 @@
 //! specific target, and every value that lost with its reason.
 
 use crate::config::build::join::{
-    Loser, Place, Resolver, Trail, is_wide_threads_key, names, wide_threads_paths,
+    Loser, Place, Resolver, Trail, is_wide_threads_key, names, wide_budget_paths,
+    wide_threads_paths,
 };
 use crate::config::build::settings::{
     PROFILE_PACKAGES, PROFILE_SETTINGS, TargetSetting, reports_cases, trail,
@@ -89,9 +90,13 @@ fn setting_of(key: &str) -> Option<TargetSetting> {
     Some(match key {
         "threads" | "target.threads" => S::Threads,
         key if is_wide_threads_key(key) => S::Threads,
-        "test.budget" | "rust.test.budget" | "go.test.budget" | "budget" | "target.budget" => {
-            S::Budget
-        }
+        "test.budget"
+        | "rust.test.budget"
+        | "go.test.budget"
+        | "python.test.budget"
+        | "typescript.test.budget"
+        | "budget"
+        | "target.budget" => S::Budget,
         "general.tier" | "tier" | "target.tier" => S::Tier,
         "timeout" | "target.timeout" => S::Timeout,
         "test.fail-fast" => S::FailFast,
@@ -127,14 +132,13 @@ fn refusal(def: &TargetDef, setting: TargetSetting, key: &str, target: &str) -> 
         S::RustClippyAllTargets | S::RustClippyNoDeps => runner == Runner::Clippy,
         S::Threads => return threads_refusal(def, key, target),
         S::Budget => match key {
-            "rust.test.budget" => runner == Runner::Rust,
-            "go.test.budget" => runner == Runner::Go,
             "test.budget" if runner == Runner::Command && !reports_cases(def) => {
                 return Some(format!(
                     "command target {target} without junit or per-file; set [target.{target}] budget directly"
                 ));
             }
-            _ => matches!(runner, Runner::Rust | Runner::Go | Runner::Command),
+            "budget" | "target.budget" => runner.runs_tests(),
+            _ => names(wide_budget_paths(runner), key),
         },
         _ => runner == Runner::Rust,
     };
@@ -170,7 +174,7 @@ fn threads_refusal(def: &TargetDef, key: &str, target: &str) -> Option<String> {
                     path.join(".")
                 ));
             }
-            _ => matches!(runner, Runner::Rust | Runner::Go | Runner::Command),
+            _ => runner.runs_tests(),
         }
     } else {
         names(wide, key)

@@ -6,6 +6,7 @@ use crate::config::keys::project::{
     CategoryThreadsSection, EnvMode, GoSection, LogSection, PythonSection, RustTestSection,
     TestSection, Tier, TypeScriptSection,
 };
+use crate::config::keys::reuse::Reuse;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -114,6 +115,10 @@ pub struct GlobalGeneralSection {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct GlobalCacheSection {
+    /// Which earlier passes a run reuses. `false` is `--no-cache` for every run. A project's own
+    /// value wins over it.
+    #[serde(default)]
+    pub reuse: Sourced<Reuse>,
     /// Additional exact inherited environment names to remove before launching workloads.
     #[serde(default)]
     #[cfg_attr(

@@ -227,6 +227,7 @@ pub(super) fn resolve_target(
     let (build, threads) = match &run.kind {
         RunKind::Rust(rust) => (rust.build.settings.clone(), rust.threads),
         RunKind::Go(go) => (BuildSettings::default(), go.threads),
+        RunKind::Suite(suite) => (BuildSettings::default(), suite.threads),
         RunKind::Command { threads, .. } => (BuildSettings::default(), *threads),
         RunKind::PerFile(pf) => (BuildSettings::default(), pf.threads),
         RunKind::Parts(_) => (BuildSettings::default(), None),
@@ -319,7 +320,7 @@ pub(in crate::config) fn reports_cases(def: &TargetDef) -> bool {
     match def.runner {
         Runner::Rust | Runner::Go => true,
         Runner::Command => def.per_file.is_some() || def.junit.as_ref().is_some_and(|j| j.value),
-        _ => false,
+        runner => runner.is_suite(),
     }
 }
 

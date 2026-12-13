@@ -5,7 +5,7 @@
 
 use super::{Mode, Run, Scope};
 use crate::contract::{Runner, Schedule};
-use crate::language::{Ask, Language, Languages, PassInputs, ToolQuery};
+use crate::language::{Ask, Ignored, Language, Languages, PassInputs, ToolQuery};
 use crate::session::{Report, TargetReport};
 use crate::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus};
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -267,6 +267,7 @@ impl Language for StubRust {
             folders: vec![root.join(pkg)],
             files: Vec::new(),
             facts: vec![("rustc".into(), version)],
+            ignored: Ignored::OwnPackages,
         }))
     }
 }

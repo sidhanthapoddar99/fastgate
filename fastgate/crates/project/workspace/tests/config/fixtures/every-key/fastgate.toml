@@ -1,4 +1,5 @@
-# A project config that sets every key fastgate.toml takes. Tests read it; keep it complete.
+# A project config that sets every key fastgate.toml takes, but for the keys of the test tools in
+# ../suite-keys.toml. Tests read it; keep it complete.
 config-dir = "machine"
 
 [general]
@@ -78,6 +79,8 @@ threads = 4
 threads = 4
 
 [typescript.test]
+threads = 4
+budget = "30s"
 
 [python]
 threads = 4
@@ -92,6 +95,8 @@ threads = 4
 incremental = true
 
 [python.test]
+threads = 4
+budget = "30s"
 
 [go]
 threads = 4
@@ -255,6 +260,7 @@ before-drop = { command = ["scripts/test/db-hook.sh", "before-drop"], cases = ["
 description = "the document service's database suites"
 
 [cache]
+reuse = "whole"
 git-ignore = true
 include-ignored = ["fixtures/local"]
 default-excludes = true

@@ -121,6 +121,27 @@ fn an_unchanged_rust_target_reuses_its_pass_unless_told_not_to() {
     assert!(edited["targets"][0]["reused"].is_null(), "{edited}");
 }
 
+/// `true` and `"whole"` keep the pass of a target that declares its inputs. `false` for the whole
+/// project, or `never` for the one target, runs it every time.
+#[test]
+fn a_target_that_says_never_and_a_project_without_reuse_run_every_time() {
+    let with = |reuse: &str| format!("[cache]\nreuse = {reuse}\n{TARGET}");
+    for (config, runs) in [
+        (with("true"), 1),
+        (with("'whole'"), 1),
+        (with("false"), 2),
+        (TARGET.replace("'declared'", "'auto'"), 2),
+        (TARGET.replace("'declared'", "'never'"), 2),
+    ] {
+        let fixture = project(&config);
+        run(&fixture, &[]);
+        let report = run(&fixture, &[]);
+        assert_eq!(count(&fixture), runs, "{config}: {report}");
+        let reused = &report["targets"][0]["reused"];
+        assert_eq!(reused.is_null(), runs == 2, "{config}: {report}");
+    }
+}
+
 /// Cargo makes its output folder in the checkout during the first build, beside the absent
 /// optional configs, which are checked by their own paths, so that first run stores its pass.
 #[test]

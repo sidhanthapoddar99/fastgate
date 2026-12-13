@@ -10,12 +10,18 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
-/// An explicit input contract for result reuse.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+/// Which files decide whether a target's earlier pass still holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum CacheInputs {
+    /// fastgate decides. In this version it reuses no pass of such a target.
+    #[default]
+    Auto,
+    /// The target reads nothing in the checkout but what its rules, `reads` and packages name.
     Declared,
+    /// No files can tell, such as for a test that calls a live service: the target always runs.
+    Never,
 }
 
 /// One check fastgate can run.
@@ -35,9 +41,11 @@ pub enum CacheInputs {
     ]
 )))]
 pub struct TargetDef {
-    /// Declare that changed-path selection accounts for the target's complete checkout inputs.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub cache_inputs: Option<CacheInputs>,
+    /// Which files decide whether this target's earlier pass still holds, so a run can reuse it.
+    /// `declared` promises that its rules, `reads` and packages name everything it reads in the
+    /// checkout; `never` always runs the target.
+    #[serde(default)]
+    pub cache_inputs: CacheInputs,
     /// Declare that the verdict is independent of checkout and scratch path spelling
     /// and the metadata omitted by a portable key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -56,22 +64,26 @@ pub struct TargetDef {
     /// For a tool runner: the working folder relative to the project root.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<Sourced<String>>,
-    /// For a tool runner: files, directories or globs relative to its working folder.
+    /// For a tool runner: files, directories or globs relative to its working folder. For pytest,
+    /// Vitest, Jest and Bun: the test folders or files to run, as the tool takes them.
     #[serde(default)]
     pub paths: Vec<Sourced<String>>,
-    /// For a tool runner: wrapper words before fastgate appends the tool.
+    /// For a tool runner, Vitest, Jest and Bun: wrapper words before fastgate appends the tool.
     #[serde(default)]
     pub launcher: Vec<Sourced<String>>,
-    /// For a tool runner: path to the tool binary.
+    /// For a tool runner: path to the tool binary. For pytest: the Python to run it with. For
+    /// Vitest, Jest, Bun and Unity: the tool or the Editor, when the one fastgate finds is wrong.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub executable: Option<Sourced<String>>,
     /// For a tool runner: the exact version the project accepts.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<Sourced<String>>,
-    /// For tsc: the TypeScript project file, relative to the tool's working folder.
+    /// For tsc: the TypeScript project file, relative to the tool's working folder. For .NET: the
+    /// solution or project to test, relative to the project root.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub project_file: Option<Sourced<String>>,
-    /// Extra options for tools that report per-file coverage.
+    /// Extra options for tools that report per-file coverage, and for pytest, Vitest, Jest, Bun,
+    /// `dotnet test` and CTest.
     #[serde(default)]
     pub args: Vec<Sourced<String>>,
     /// For a check rung: test targets, groups or check units whose selection selects this unit.
@@ -140,15 +152,36 @@ pub struct TargetDef {
     /// For a Rust target: select only documentation tests.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub doc: Option<Sourced<bool>>,
-    /// For a Rust target: the Cargo build profile.
+    /// For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.
+    /// For .NET: the build configuration.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub profile: Option<Sourced<String>>,
     /// For a command target: the exact CPU width to reserve when set.
     /// For a Rust target: the maximum number of test threads.
-    /// For a Go target: the ceiling for package and test parallelism.
+    /// For any other test runner: the ceiling for its parallelism.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub threads: Option<Sourced<NonZeroU32>>,
+    /// For pytest: split the test files into groups that run side by side. Defaults to true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub split: Option<Sourced<bool>>,
+    /// For Bun: give each test file its own globals. Defaults to true.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub isolate: Option<Sourced<bool>>,
+    /// For CMake: the folder of the top `CMakeLists.txt`, relative to the project root. Defaults
+    /// to the project root.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<Sourced<String>>,
+    /// For CMake: the configure preset to start from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+    pub preset: Option<Sourced<String>>,
+    /// For CMake: extra words for the configure call, such as `-DBUILD_TESTING=ON`.
+    #[serde(default)]
+    pub configure: Vec<Sourced<String>>,
+    /// For Unity: the test platform. Defaults to `edit`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mode: Option<UnityMode>,
     /// A command prefix every child of this target runs under, such as a memory guard:
     /// `["scripts/common/memory-scope.sh", "--"]`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -259,6 +292,20 @@ pub enum Runner {
     Rust,
     /// Runs Go tests in the selected packages.
     Go,
+    /// Runs a Python project's tests with pytest.
+    Pytest,
+    /// Runs TypeScript and JavaScript tests with Vitest.
+    Vitest,
+    /// Runs TypeScript and JavaScript tests with Jest.
+    Jest,
+    /// Runs TypeScript and JavaScript tests with `bun test`.
+    Bun,
+    /// Builds a C or C++ project with CMake and runs its tests with CTest.
+    Cmake,
+    /// Builds a .NET solution and runs its tests with `dotnet test`.
+    Dotnet,
+    /// Runs a Unity project's tests in the Editor.
+    Unity,
     /// Runs named leaf targets in a fixed order as one target.
     Parts,
     Ruff,
@@ -278,6 +325,13 @@ impl Runner {
             Self::Command => "command",
             Self::Rust => "rust",
             Self::Go => "go",
+            Self::Pytest => "pytest",
+            Self::Vitest => "vitest",
+            Self::Jest => "jest",
+            Self::Bun => "bun",
+            Self::Cmake => "cmake",
+            Self::Dotnet => "dotnet",
+            Self::Unity => "unity",
             Self::Parts => "parts",
             Self::Ruff => "ruff",
             Self::Oxlint => "oxlint",
@@ -301,8 +355,48 @@ impl Runner {
             Self::Clippy => Some(Tool::Clippy),
             Self::Rustfmt => Some(Tool::Rustfmt),
             Self::Rust | Self::Go | Self::Command | Self::Parts => None,
+            Self::Pytest
+            | Self::Vitest
+            | Self::Jest
+            | Self::Bun
+            | Self::Cmake
+            | Self::Dotnet
+            | Self::Unity => None,
         }
     }
+
+    /// Whether it starts tests itself, unlike a check tool and a list of parts.
+    pub(in crate::config) const fn runs_tests(self) -> bool {
+        self.tool().is_none() && !matches!(self, Self::Parts)
+    }
+
+    /// Whether a test tool runs its whole suite for this runner, as [`Suite`] holds it.
+    ///
+    /// [`Suite`]: crate::config::Suite
+    pub(in crate::config) const fn is_suite(self) -> bool {
+        matches!(
+            self,
+            Self::Pytest
+                | Self::Vitest
+                | Self::Jest
+                | Self::Bun
+                | Self::Cmake
+                | Self::Dotnet
+                | Self::Unity
+        )
+    }
+}
+
+/// Where a Unity project's tests run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(rename_all = "kebab-case")]
+pub enum UnityMode {
+    /// In the Editor itself.
+    #[default]
+    Edit,
+    /// In play mode.
+    Play,
 }
 
 /// Which cases marked `#[ignore]` a Rust target runs.

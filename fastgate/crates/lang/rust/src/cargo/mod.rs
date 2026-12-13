@@ -209,7 +209,11 @@ fn rust_builds<'a>(loaded: &'a Loaded, kind: &'a RunKind) -> impl Iterator<Item 
 pub fn rust_build(kind: &RunKind) -> Option<&RustBuild> {
     match kind {
         RunKind::Rust(test) => Some(&test.build),
-        RunKind::Command { .. } | RunKind::PerFile(_) | RunKind::Go(_) | RunKind::Parts(_) => None,
+        RunKind::Command { .. }
+        | RunKind::PerFile(_)
+        | RunKind::Go(_)
+        | RunKind::Suite(_)
+        | RunKind::Parts(_) => None,
     }
 }
 

@@ -1,0 +1,46 @@
+# A target for each runner that hands its suite to a test tool, with every key that runner reads of
+# its own. Tests read it; keep it complete.
+
+[target.py]
+runner = "pytest"
+cwd = "."
+paths = ["tests"]
+args = ["-m", "not slow"]
+executable = ".venv/bin/python"
+split = false
+threads = 4
+
+[target.web]
+runner = "vitest"
+paths = ["src"]
+args = ["--config", "vitest.unit.ts"]
+launcher = ["mise", "exec", "--"]
+executable = "node_modules/.bin/vitest"
+
+[target.web-old]
+runner = "jest"
+args = ["--config", "jest.unit.js"]
+
+[target.scripts]
+runner = "bun"
+paths = ["scripts"]
+isolate = false
+
+[target.native]
+runner = "cmake"
+source = "."
+preset = "ci"
+profile = "Release"
+configure = ["-DBUILD_TESTING=ON"]
+args = ["-LE", "slow"]
+
+[target.net]
+runner = "dotnet"
+project-file = "All.slnx"
+profile = "Release"
+args = ["-p:X=1"]
+
+[target.play]
+runner = "unity"
+executable = "/opt/unity/Editor/Unity"
+mode = "play"

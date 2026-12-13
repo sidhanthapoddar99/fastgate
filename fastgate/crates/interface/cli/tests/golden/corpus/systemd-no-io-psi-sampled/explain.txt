@@ -116,6 +116,7 @@ Every error code, its exit code and its title:
   FG2037  2  this setting is never overridden by fastgate
   FG2038  2  invalid --set override or disallowed key
   FG2039  2  a profile package override names no crate in this project
+  FG2040  2  this version cannot run the target's runner yet
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD

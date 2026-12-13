@@ -4,6 +4,7 @@
 
 use crate::config::de::Sourced;
 use crate::config::keys::beta::BetaSection;
+use crate::config::keys::reuse::Reuse;
 use crate::config::keys::share_builds::ShareBuilds;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -38,7 +39,8 @@ pub struct ProjectFile {
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
-    /// Directory exclusions for the declared results cache walk and inherited environment rules.
+    /// Which passes runs reuse, what the search for their inputs skips, and which inherited
+    /// variables tests get.
     #[serde(default)]
     pub cache: CacheSection,
     /// Where each run writes its log, `run.log`, and its report, `report.json`.
@@ -121,11 +123,14 @@ pub const PROJECT_KEYS: &[&str] = &[
     "step",
 ];
 
-/// `[cache]`: settings for input walks and the inherited run environment.
+/// `[cache]`: settings for reuse, input walks and the inherited run environment.
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
 pub struct CacheSection {
+    /// Which earlier passes a run reuses. `false` is `--no-cache` for every run.
+    #[serde(default)]
+    pub reuse: Sourced<Reuse>,
     /// Skip Git-ignored entries in declared input globs. Literal inputs still count.
     #[serde(default = "default_excludes")]
     pub git_ignore: Sourced<bool>,
@@ -177,6 +182,7 @@ pub enum EnvMode {
 impl Default for CacheSection {
     fn default() -> Self {
         Self {
+            reuse: Sourced::default(),
             git_ignore: default_excludes(),
             include_ignored: Vec::new(),
             default_excludes: default_excludes(),
@@ -233,7 +239,7 @@ pub struct TestSection {
     /// Stop the selection after the first failing case, then run its neighbours.
     #[serde(default = "default_fail_fast")]
     pub fail_fast: Sourced<bool>,
-    /// Ceiling on concurrent test cases per Rust or Go target. Never applies to `command` targets.
+    /// Ceiling on concurrent test cases per target. Never applies to `command` targets.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threads: Option<Sourced<std::num::NonZeroU32>>,
 }
@@ -419,12 +425,6 @@ pub struct CategoryThreadsSection {
     pub threads: Option<Sourced<std::num::NonZeroU32>>,
 }
 
-/// A reserved table that accepts no keys yet (`[typescript.test]`, `[python.test]`).
-#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct ReservedSection {}
-
 /// `[typescript]`: TypeScript and JavaScript language settings.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -442,9 +442,9 @@ pub struct TypeScriptSection {
     /// tsc settings (`threads`).
     #[serde(default)]
     pub typecheck: CategoryThreadsSection,
-    /// Reserved for native TypeScript test runners (takes no keys yet).
+    /// Vitest, Jest and Bun test settings.
     #[serde(default)]
-    pub test: ReservedSection,
+    pub test: LanguageTestSection,
 }
 
 /// `[python]`: Python language settings.
@@ -461,9 +461,9 @@ pub struct PythonSection {
     /// Python typecheck settings (`threads` for ty, `[python.typecheck.mypy]` for mypy).
     #[serde(default)]
     pub typecheck: PythonTypecheckSection,
-    /// Reserved for native Python test runners (takes no keys yet).
+    /// pytest settings.
     #[serde(default)]
-    pub test: ReservedSection,
+    pub test: LanguageTestSection,
 }
 
 /// `[python.typecheck]`: Python typecheck parallelism (`ty`) and mypy settings.
@@ -499,18 +499,18 @@ pub struct GoSection {
     pub threads: Option<Sourced<std::num::NonZeroU32>>,
     /// Go test settings.
     #[serde(default)]
-    pub test: GoTestSection,
+    pub test: LanguageTestSection,
 }
 
-/// `[go.test]`: Go test defaults.
+/// `[go.test]`, `[python.test]` and `[typescript.test]`: the test defaults of one language.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct GoTestSection {
-    /// Ceiling on concurrent test cases per Go target.
+pub struct LanguageTestSection {
+    /// Ceiling on concurrent test cases per target of this language.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub threads: Option<Sourced<std::num::NonZeroU32>>,
-    /// Per-case time budget for fast-tier Go targets, overriding `[test] budget`.
+    /// Per-case time budget for this language's fast-tier targets, overriding `[test] budget`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(regex(pattern = fastgate_base::duration::PATTERN), length(min = 1)))]
     pub budget: Option<Sourced<String>>,
@@ -585,4 +585,4 @@ pub struct GroupDef {
     pub description: Option<String>,
 }
 
-pub use super::target::{RunIgnored, Rung, Runner, Selection, StepDef, TargetDef, Tier};
+pub use super::target::{RunIgnored, Rung, Runner, Selection, StepDef, TargetDef, Tier, UnityMode};

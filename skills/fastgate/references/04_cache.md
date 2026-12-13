@@ -5,6 +5,11 @@ target with `cache-inputs = "declared"` reuses its verified pass when its inputs
 have not changed, unless `--no-cache` is given. mypy alone can keep a cache of
 its own, when `[python.typecheck.mypy] incremental` is on.
 
+`cache-inputs = "never"` makes one target run every time. `[cache] reuse = false`
+does that for the whole project, as `--no-cache` does for one run, and `--cache`
+does not override it. `reuse = true`, the default, and `"whole"` act alike today:
+both reuse only the pass of a whole target.
+
 ## Declared inputs (`cache-inputs = "declared"`)
 
 Setting `cache-inputs = "declared"` promises that a target reads nothing in the

@@ -20,11 +20,21 @@ macro_rules! threads {
     };
 }
 
+/// What a runner reads whose language has no table of its own.
+const TEST_ONLY: &[Path] = &[&["test", "threads"]];
+
 /// A runner that is not here reads no wide `threads`: mypy and rustfmt have no thread setting, and
 /// a command's own `threads` is an exact reservation.
 const THREADS: &[(Runner, Rung, &[Path])] = &[
     threads!(Rust, Test, "rust", "test"),
     threads!(Go, Test, "go", "test"),
+    threads!(Pytest, Test, "python", "test"),
+    threads!(Vitest, Test, "typescript", "test"),
+    threads!(Jest, Test, "typescript", "test"),
+    threads!(Bun, Test, "typescript", "test"),
+    (Runner::Cmake, Rung::Test, TEST_ONLY),
+    (Runner::Dotnet, Rung::Test, TEST_ONLY),
+    (Runner::Unity, Rung::Test, TEST_ONLY),
     threads!(Clippy, Lint, "rust", "lint"),
     threads!(Clippy, Typecheck, "rust", "typecheck"),
     threads!(Ruff, Lint, "python", "lint"),

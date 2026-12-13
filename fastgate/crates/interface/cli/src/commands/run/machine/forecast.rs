@@ -46,7 +46,7 @@ fn workload(work: &Work<'_>) -> Option<String> {
                 digest(work, &("command-width-v1", name, width, junit, overrides))
             }
             RunKind::Command { junit: false, .. } => digest(work, &[name]),
-            RunKind::Rust(_) | RunKind::Go(_) => match work.filter {
+            RunKind::Rust(_) | RunKind::Go(_) | RunKind::Suite(_) => match work.filter {
                 Some(Filter::Case(case)) => digest(work, &[&case.0]),
                 None => digest(work, &[name]),
                 _ => None,

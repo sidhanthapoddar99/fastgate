@@ -42,6 +42,20 @@ pub struct PassInputs {
     /// Named values no file holds, such as the compiler's version report or the settings files
     /// found absent, in a stable order.
     pub facts: Vec<(String, String)>,
+    /// Which files that Git ignores the target can read.
+    pub ignored: Ignored,
+}
+
+/// Which Git-ignored files a key has to watch, such as an installed dependency or a built folder.
+/// Git names no such file, so a key without them can serve an old pass.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Ignored {
+    /// Any in the checkout.
+    #[default]
+    Everything,
+    /// Only those in [`PassInputs::folders`], because the language's tool reads the others from
+    /// nowhere. So an install for another language costs the target no pass.
+    OwnPackages,
 }
 
 /// One language's runner and the session hooks for the targets it runs.

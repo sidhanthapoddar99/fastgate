@@ -193,7 +193,11 @@ pub fn wide_budget_paths(runner: Runner) -> &'static [&'static [&'static str]] {
     match runner {
         Runner::Rust => &[&["rust", "test", "budget"], &["test", "budget"]],
         Runner::Go => &[&["go", "test", "budget"], &["test", "budget"]],
-        Runner::Command => &[&["test", "budget"]],
+        Runner::Pytest => &[&["python", "test", "budget"], &["test", "budget"]],
+        Runner::Vitest | Runner::Jest | Runner::Bun => {
+            &[&["typescript", "test", "budget"], &["test", "budget"]]
+        }
+        Runner::Command | Runner::Cmake | Runner::Dotnet | Runner::Unity => &[&["test", "budget"]],
         _ => &[],
     }
 }

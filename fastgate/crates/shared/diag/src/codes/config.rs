@@ -260,6 +260,7 @@ pub const ALL: &[&Code] = &[
     &FORBIDDEN_SETTING,
     &BAD_SET,
     &UNKNOWN_PROFILE_CRATE,
+    &RUNNER_NOT_BUILT,
 ];
 
 pub const IGNORED_CACHE_EXCLUDES: Code = Code {
@@ -316,4 +317,12 @@ pub const UNKNOWN_PROFILE_CRATE: Code = Code {
     title: "a profile package override names no crate in this project",
     explain: "A `[rust.test.profile.package.<name>]` entry in the project file, includes, extra JSON, local file or `--set` must match a crate in the Cargo workspace or its dependency graph. Check the crate spelling or remove the entry.",
     next: Some("fastgate config show"),
+};
+
+pub const RUNNER_NOT_BUILT: Code = Code {
+    id: "FG2040",
+    exit: ExitClass::Usage,
+    title: "this version cannot run the target's runner yet",
+    explain: "The target names a runner that fastgate knows but does not run yet in this version. No command loads a config with such a target, because a target that starts no test must never look green. Until a newer version runs it, use `runner = \"command\"` with the tool's own command, and `junit = true` when it writes a JUnit report.",
+    next: Some("fastgate --version"),
 };

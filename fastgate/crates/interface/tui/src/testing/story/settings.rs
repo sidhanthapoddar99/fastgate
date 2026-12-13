@@ -32,12 +32,12 @@ database.main.initdb-args=[]|database.main.shards=1|database.main.description=|\
 target.fastgate.root=fastgate|target.fastgate.paths=[]|target.fastgate.packages=[]|\
 target.fastgate.features=[]|target.fastgate.needs=[]|target.fastgate.owns=[]|\
 target.fastgate.reaches=[]|target.fastgate.reads=[]|target.fastgate.wrap=[]|\
-target.fastgate.case-wrap=[]|target.fastgate.cache-inputs=none|target.fastgate.doc=true|\
+target.fastgate.case-wrap=[]|target.fastgate.cache-inputs=auto|target.fastgate.doc=true|\
 target.fastgate.git-ignore=true|target.fastgate.include-ignored=[]|target.fastgate.tier=fast|\
 target.fastgate.selection=changed|target.fastgate.path-independent=false|\
 target.fastgate.run-ignored=false|target.fastgate.description=|target.lint.rung=lint|\
 target.lint.paths=[]|target.lint.needs=[]|target.lint.reads=[]|target.lint.tier=fast|\
-target.lint.cache-inputs=none|target.lint.description=";
+target.lint.cache-inputs=auto|target.lint.description=";
 
 pub(super) fn config() -> ConfigView {
     let global = format!("{HOME}/.fastgate/fastgate.toml");

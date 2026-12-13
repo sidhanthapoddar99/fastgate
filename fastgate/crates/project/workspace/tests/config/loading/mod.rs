@@ -12,3 +12,4 @@ mod per_file;
 mod precedence;
 mod rust_overrides;
 mod set_overrides;
+mod suites;

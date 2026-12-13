@@ -578,7 +578,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 fail_fast,
                 commit: commit.as_deref(),
                 verdicts: reused(),
-                fresh: m.get_flag("no-cache"),
+                fresh: crate::selection::reuses_nothing(m, &loaded.config),
             };
             let mut progress = Progress::new(ctx, &run_id, &rerun);
             targets(

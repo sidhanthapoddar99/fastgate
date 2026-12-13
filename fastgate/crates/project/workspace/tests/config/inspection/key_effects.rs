@@ -15,7 +15,15 @@ const EFFECTS: &[(&str, &str)] = &[
     ("go.threads", "-p, -parallel and GOMAXPROCS"),
     ("lint.threads", "how many threads a linter may use"),
     ("python.lint.threads", "RAYON_NUM_THREADS"),
-    ("python.threads", "RAYON_NUM_THREADS and TY_MAX_PARALLELISM"),
+    (
+        "python.test.budget",
+        "how long one case may take before it fails",
+    ),
+    ("python.test.threads", "how many pytest groups run at once"),
+    (
+        "python.threads",
+        "RAYON_NUM_THREADS, TY_MAX_PARALLELISM and how many pytest groups run at once",
+    ),
     (
         "python.typecheck.mypy.incremental",
         "--incremental and a cache folder in place of --no-incremental and a null one",
@@ -27,7 +35,18 @@ const EFFECTS: &[(&str, &str)] = &[
     ),
     ("typescript.format.threads", "oxfmt --threads"),
     ("typescript.lint.threads", "oxlint --threads"),
-    ("typescript.threads", "--threads and --checkers"),
+    (
+        "typescript.test.budget",
+        "how long one case may take before it fails",
+    ),
+    (
+        "typescript.test.threads",
+        "how many workers Vitest, Jest and Bun start",
+    ),
+    (
+        "typescript.threads",
+        "--threads, --checkers and how many workers Vitest, Jest and Bun start",
+    ),
     ("typescript.typecheck.threads", "tsc --checkers"),
 ];
 

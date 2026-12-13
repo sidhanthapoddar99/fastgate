@@ -735,6 +735,10 @@ pub(super) fn request(
         match work.loaded.config.runs[name].kind {
             fastgate_workspace::config::RunKind::Rust(_) => target.push_str(":rust"),
             fastgate_workspace::config::RunKind::Go(_) => target.push_str(":go"),
+            fastgate_workspace::config::RunKind::Suite(ref suite) => {
+                target.push(':');
+                target.push_str(suite.tool.name());
+            }
             _ => {}
         }
     }

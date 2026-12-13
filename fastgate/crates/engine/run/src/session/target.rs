@@ -192,6 +192,7 @@ pub(super) fn run(
         placement: Some(&placement),
         builder_compiler,
         afterwards: &afterwards,
+        pieces: &crate::pieces::KeepsNone,
     };
     progress(in_part(
         Event::Start {

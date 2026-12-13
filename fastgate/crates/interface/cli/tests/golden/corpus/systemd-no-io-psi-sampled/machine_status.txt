@@ -350,6 +350,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "cache.reuse",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "cache.strip-session-env",
           "value": "[]",
           "source": "built-in default",
@@ -482,6 +488,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "target.fail.cache-inputs",
+          "value": "auto",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "target.fail.command[0]",
           "value": "/bin/sh",
           "source": "fastgate.toml:7:12",
@@ -497,6 +509,12 @@ exit: Some(0)
           "key": "target.fail.command[2]",
           "value": "echo out; echo err >&2; exit 1",
           "source": "fastgate.toml:7:29",
+          "overrides": 0
+        },
+        {
+          "key": "target.fail.configure",
+          "value": "[]",
+          "source": "built-in default",
           "overrides": 0
         },
         {
@@ -596,9 +614,21 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "target.pass.cache-inputs",
+          "value": "auto",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "target.pass.command[0]",
           "value": "true",
           "source": "fastgate.toml:3:12",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.configure",
+          "value": "[]",
+          "source": "built-in default",
           "overrides": 0
         },
         {

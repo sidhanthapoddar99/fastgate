@@ -25,7 +25,7 @@ use fastgate_cache::{
 };
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
-    config::{Config, LoadOptions, Loaded, RunKind, RustTest},
+    config::{Config, LoadOptions, Loaded, RunKind, RustTest, keys::target::CacheInputs},
     git::Repo,
 };
 use sha2::{Digest, Sha256};
@@ -578,11 +578,34 @@ fn reads_external(config: &Config, target: &str) -> bool {
 
 /// Why the target may reuse no pass. A Rust target names the declaration that stops it.
 fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> &'static str {
+    if cache_inputs(loaded, target) == CacheInputs::Never {
+        return ALWAYS_RUNS;
+    }
     let rust = match loaded.config.runs.get(target).map(|run| &run.kind) {
         Some(RunKind::Rust(rust)) => refusal(loaded, target, rust),
         _ => None,
     };
     rust.unwrap_or("no whole-target proof was available for this runner or selection")
+}
+
+const ALWAYS_RUNS: &str = "the target sets `cache-inputs = \"never\"`, so it always runs";
+
+fn cache_inputs(loaded: &Loaded, target: &str) -> CacheInputs {
+    let definition = loaded.project.target.get(target);
+    definition.map_or_else(CacheInputs::default, |target| target.value.cache_inputs)
+}
+
+/// Why the target's `cache-inputs` lets it reuse no pass, or `None` when it may. Every runner asks
+/// here and nowhere else.
+fn undeclared(loaded: &Loaded, target: &str) -> Option<&'static str> {
+    match cache_inputs(loaded, target) {
+        CacheInputs::Declared => None,
+        CacheInputs::Never => Some(ALWAYS_RUNS),
+        // The switch to reuse by default is this one arm: it may give `None` as soon as the key of
+        // a target that declares nothing holds every file Git tracks or would add. Before that a
+        // file nobody declared could change under an old pass.
+        CacheInputs::Auto => Some("the target does not set `cache-inputs = \"declared\"`"),
+    }
 }
 
 /// What the project declares that stops the reuse of a Rust target's pass. The key holds the
@@ -592,20 +615,12 @@ fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> &'static str {
 /// `path-independent = false`. A case wrapper or an external tree reaches state the key does not
 /// hold.
 fn refusal(loaded: &Loaded, target: &str, rust: &RustTest) -> Option<&'static str> {
-    let Some(declared) = loaded
-        .project
-        .target
-        .get(target)
-        .filter(|definition| definition.value.cache_inputs.is_some())
-    else {
-        return Some("the target does not set `cache-inputs = \"declared\"`");
-    };
-    if declared
-        .value
-        .path_independent
-        .as_ref()
-        .is_some_and(|setting| !setting.value)
-    {
+    if let Some(why) = undeclared(loaded, target) {
+        return Some(why);
+    }
+    let path_independent = (loaded.project.target.get(target))
+        .and_then(|definition| definition.value.path_independent.as_ref());
+    if path_independent.is_some_and(|setting| !setting.value) {
         return Some("the target sets `path-independent = false`");
     }
     if !rust.case_wrap.is_empty() {
@@ -660,6 +675,8 @@ impl Reader<'_> {
             folders,
             files,
             facts,
+            // The stamps below read only what Git tracks or would add.
+            ignored: _,
         }) = derived
         else {
             let inputs = declared::collect_shared_verdict(&request, None, listing, prior, until)?;
@@ -689,8 +706,7 @@ impl Run<'_> {
             RunKind::Command { .. } => {
                 self.mode == Mode::Declared
                     && !self.external_state
-                    && (self.loaded.project.target.get(target))
-                        .is_some_and(|definition| definition.value.cache_inputs.is_some())
+                    && undeclared(self.loaded, target).is_none()
                     && self.loaded.target_path_independent(target)
             }
             _ => false,

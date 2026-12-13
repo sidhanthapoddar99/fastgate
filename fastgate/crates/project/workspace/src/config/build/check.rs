@@ -13,10 +13,10 @@ use crate::config::keys::global::{
     GlobalRustSection, RamSection, Reserve, RetentionSection,
 };
 use crate::config::keys::project::{
-    CacheSection, CategoryThreadsSection, ExternalDef, GeneralSection, GoSection, GoTestSection,
-    GroupDef, PROJECT_KEYS, PythonMypySection, PythonSection, PythonTypecheckSection,
-    ReservedSection, RuleDef, RustClippySection, RustFormatSection, RustSection, RustTestSection,
-    SelectionSection, ShareSection, StepDef, TargetDef, TestSection, TypeScriptSection,
+    CacheSection, CategoryThreadsSection, ExternalDef, GeneralSection, GoSection, GroupDef,
+    LanguageTestSection, PROJECT_KEYS, PythonMypySection, PythonSection, PythonTypecheckSection,
+    RuleDef, RustClippySection, RustFormatSection, RustSection, RustTestSection, SelectionSection,
+    ShareSection, StepDef, TargetDef, TestSection, TypeScriptSection,
 };
 use crate::config::keys::test_profile::{PackageProfile, ProfileSection};
 use crate::config::tree::{Node, Value, join_index, join_key};
@@ -278,7 +278,7 @@ fn typescript_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     check_table::<CategoryThreadsSection>(node, "typescript.lint", sink);
     check_table::<CategoryThreadsSection>(node, "typescript.format", sink);
     check_table::<CategoryThreadsSection>(node, "typescript.typecheck", sink);
-    check_table::<ReservedSection>(node, "typescript.test", sink);
+    language_test_section(node, "typescript.test", sink, faults);
 }
 
 fn python_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
@@ -286,7 +286,7 @@ fn python_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     let tables = &["lint", "typecheck", "test"];
     check_fields_except::<PythonSection>(node, "python", tables, sink);
     check_table::<CategoryThreadsSection>(node, "python.lint", sink);
-    check_table::<ReservedSection>(node, "python.test", sink);
+    language_test_section(node, "python.test", sink, faults);
     if let Some(typecheck) = node.at(&["typecheck"]) {
         let key = "python.typecheck";
         check_fields_except::<PythonTypecheckSection>(typecheck, key, &["mypy"], sink);
@@ -305,9 +305,14 @@ fn check_table<T: DeserializeOwned>(node: &Node, key: &str, sink: &Sink) {
 fn go_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     let node = &forbidden::strip(node, "go", forbidden::go_reason, faults);
     check_fields_except::<GoSection>(node, "go", &["test"], sink);
+    language_test_section(node, "go.test", sink, faults);
+}
+
+/// The `test` table of one language's table `node`.
+fn language_test_section(node: &Node, key: &str, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     if let Some(test) = node.at(&["test"]) {
-        check_fields::<GoTestSection>(test, "go.test", sink);
-        check_duration(test, "go.test", "budget", faults);
+        check_fields::<LanguageTestSection>(test, key, sink);
+        check_duration(test, key, "budget", faults);
     }
 }
 

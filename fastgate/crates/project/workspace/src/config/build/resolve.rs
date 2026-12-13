@@ -12,6 +12,7 @@ use super::runs::{Run, RunKind, Step, check_needs, run_of, step_of};
 use super::settings::{BuildSettings, resolve_target};
 use crate::config::de::Sourced;
 use crate::config::keys::project::{self, ProjectFile, Runner, TargetDef};
+use crate::config::keys::reuse::Reuse;
 use crate::config::keys::share_builds::ShareBuilds;
 use crate::config::load::Layer;
 use crate::select::model::{Group, Name};
@@ -31,6 +32,8 @@ pub struct Config {
     pub strip_session_env: Vec<String>,
     /// `[cache] env-mode = "strict"`: forward only declared variables and the built-in tool list.
     pub strict_env: bool,
+    /// `[cache] reuse`: which earlier passes a run reuses.
+    pub reuse: Reuse,
     /// `[cache] pass-env`: inherited names kept in both `inherit` and `strict` modes.
     pub pass_env: Vec<String>,
     /// `general.tier`.
@@ -181,6 +184,7 @@ pub fn resolve(
                     .map(|check| (name.clone(), check)),
             );
         } else {
+            faults.extend(super::runs::not_built(target));
             let fast_budget = resolver.target_fast_budget(target.value.runner, &mut faults);
             if let Some(mut run) = run_of(target, heavy, fast_budget, &paths, &mut faults) {
                 apply_joined_run(
@@ -188,7 +192,7 @@ pub fn resolve(
                     &resolver,
                     &test_profile,
                     &strict_profile_packages,
-                    &mut run,
+                    (target.value.runner, &mut run),
                 );
                 let (effective, sources) = resolve_target(&resolver, name, &target.value, &run);
                 run.settings = effective;
@@ -225,6 +229,7 @@ pub fn resolve(
             project_id: file.general.id.as_ref().map(|s| s.value.clone()),
             show_insights: resolver.show_insights(),
             strip_session_env,
+            reuse: file.cache.reuse.value,
             strict_env: file.cache.env_mode.value == project::EnvMode::Strict,
             pass_env,
             tier: default_tier,
@@ -252,11 +257,12 @@ fn apply_joined_run(
     resolver: &Resolver,
     test_profile: &crate::config::TestProfile,
     strict_profile_packages: &BTreeMap<String, crate::config::Source>,
-    run: &mut Run,
+    (runner, run): (Runner, &mut Run),
 ) {
+    let threads = || resolver.target_threads(name, runner, Rung::Test);
     match &mut run.kind {
         RunKind::Rust(test) => {
-            test.threads = resolver.target_threads(name, Runner::Rust, Rung::Test);
+            test.threads = threads();
             if test.build.profile.is_none() {
                 test.build.settings = BuildSettings {
                     profile: Box::new(test_profile.clone()),
@@ -265,10 +271,9 @@ fn apply_joined_run(
                 run.explicit_profile_debug = resolver.rust_test_profile_debug_is_explicit();
             }
         }
-        RunKind::Go(go) => {
-            go.threads = resolver.target_threads(name, Runner::Go, Rung::Test);
-        }
-        _ => {}
+        RunKind::Go(go) => go.threads = threads(),
+        RunKind::Suite(suite) => suite.threads = threads(),
+        RunKind::Command { .. } | RunKind::PerFile(_) | RunKind::Parts(_) => {}
     }
 }
 

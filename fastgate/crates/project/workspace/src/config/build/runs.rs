@@ -5,6 +5,7 @@
 use super::duration;
 mod go;
 mod per_file;
+mod suite;
 use super::paths::Paths;
 use super::resolve::location;
 use super::settings::{BuildSettings, EffectiveSettings};
@@ -21,6 +22,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::time::Duration;
+pub(super) use suite::not_built;
+pub use suite::{Suite, SuiteTool};
 
 /// What one target runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,6 +75,9 @@ pub enum RunKind {
     Rust(RustTest),
     /// `go test` over one or more package patterns.
     Go(GoTest),
+    /// A test tool that runs its own suite, such as pytest or Vitest. Everything but the tool's
+    /// own language crate reads only what all of them share.
+    Suite(Suite),
     /// An ordered selection of other targets, prepared and run one at a time.
     Parts(Vec<String>),
 }
@@ -93,8 +99,17 @@ impl RunKind {
         match self {
             Self::PerFile(PerFile { threads, .. })
             | Self::Rust(RustTest { threads, .. })
-            | Self::Go(GoTest { threads, .. }) => *threads,
+            | Self::Go(GoTest { threads, .. })
+            | Self::Suite(Suite { threads, .. }) => *threads,
             Self::Command { .. } | Self::Parts(_) => None,
+        }
+    }
+
+    /// The suite, when one test tool runs it.
+    pub fn suite(&self) -> Option<&Suite> {
+        match self {
+            Self::Suite(suite) => Some(suite),
+            _ => None,
         }
     }
 
@@ -111,16 +126,17 @@ impl RunKind {
         )
     }
 
-    /// The words the config gives the runner, which can hold credentials: a command's argv, or
-    /// the Rust runner's filter and case wrapper.
+    /// The words the config gives the runner, which can hold credentials: a command's argv, the
+    /// Rust runner's filter and case wrapper, or a suite's launcher and tool arguments.
     pub fn arguments(&self) -> impl Iterator<Item = &String> {
-        let (words, case_wrap): (&[String], &[String]) = match self {
-            Self::Command { argv, .. } => (argv, &[]),
-            Self::PerFile(command) => (&command.argv, &[]),
-            Self::Rust(rust) => (rust.filter.as_slice(), &rust.case_wrap),
-            Self::Go(_) | Self::Parts(_) => (&[], &[]),
+        let words: [&[String]; 3] = match self {
+            Self::Command { argv, .. } => [argv, &[], &[]],
+            Self::PerFile(command) => [&command.argv, &[], &[]],
+            Self::Rust(rust) => [rust.filter.as_slice(), &rust.case_wrap, &[]],
+            Self::Suite(suite) => [&suite.launcher, &suite.args, suite.tool.arguments()],
+            Self::Go(_) | Self::Parts(_) => [&[], &[], &[]],
         };
-        words.iter().chain(case_wrap)
+        words.into_iter().flatten()
     }
 }
 
@@ -279,6 +295,7 @@ pub(super) fn run_of(
         Runner::Rust => rust_kind(target, cwd.is_some(), paths, faults),
         Runner::Go => Some(go::kind(target, faults)),
         Runner::Parts => parts_kind(target, faults),
+        runner if runner.is_suite() => suite::kind(target, paths, faults).map(RunKind::Suite),
         _ => unreachable!("tool runners resolve as checks"),
     };
     let per_case = !matches!(
@@ -612,7 +629,7 @@ fn budget_of(
 /// The order a tool's unread keys are reported in. A test runner's go in the order of the list.
 const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features filter \
     run-ignored target-dir wrap case-wrap env budget needs parts threads lib bins tests test doc \
-    profile";
+    profile split isolate source preset configure mode";
 
 /// An error for each key set on a target whose runner does not read it.
 pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
@@ -623,7 +640,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
     let tool = runner.tool().is_some();
     let tests = command || rust || go;
     // Each key, whether the target sets it, and whether its runner reads it. A tool reads no `cwd`,
-    // and is not refused one.
+    // and is not refused one. What a suite's tool reads stands beside that tool.
     let keys = [
         ("command", def.command.is_some(), command),
         ("junit", def.junit.is_some(), command),
@@ -657,8 +674,16 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("doc", def.doc.is_some(), rust),
         ("case-wrap", def.case_wrap.is_some(), rust),
         ("profile", def.profile.is_some(), rust),
+        ("split", def.split.is_some(), false),
+        ("isolate", def.isolate.is_some(), false),
+        ("source", def.source.is_some(), false),
+        ("preset", def.preset.is_some(), false),
+        ("configure", !def.configure.is_empty(), false),
+        ("mode", def.mode.is_some(), false),
     ];
-    let unread = keys.iter().filter(|(_, set, read)| *set && !read);
+    let unread = keys
+        .iter()
+        .filter(|(key, set, read)| *set && !read && !suite::reads(runner, key));
     let mut unread: Vec<&str> = unread.map(|(key, ..)| *key).collect();
     if tool {
         unread.sort_by_key(|key| TOOL_KEYS.split(' ').position(|k| k == *key));

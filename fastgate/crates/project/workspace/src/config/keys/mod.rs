@@ -6,6 +6,7 @@ pub mod database;
 pub mod global;
 pub mod options;
 pub mod project;
+pub mod reuse;
 pub(crate) mod set;
 pub mod share_builds;
 pub mod target;

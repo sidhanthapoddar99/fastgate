@@ -17,6 +17,11 @@ members = [
   "crates/engine/run",
   "crates/lang/rust",
   "crates/lang/go",
+  "crates/lang/python",
+  "crates/lang/web",
+  "crates/lang/cmake",
+  "crates/lang/dotnet",
+  "crates/lang/unity",
   "crates/engine/schedule",
   "crates/engine/queue",
   "crates/engine/remote",
@@ -61,6 +66,11 @@ fastgate-workspace = { path = "crates/project/workspace", default-features = fal
 fastgate-lint = { path = "crates/checks/lint" }
 fastgate-lang-rust = { path = "crates/lang/rust" }
 fastgate-lang-go = { path = "crates/lang/go" }
+fastgate-lang-python = { path = "crates/lang/python" }
+fastgate-lang-web = { path = "crates/lang/web" }
+fastgate-lang-cmake = { path = "crates/lang/cmake" }
+fastgate-lang-dotnet = { path = "crates/lang/dotnet" }
+fastgate-lang-unity = { path = "crates/lang/unity" }
 fastgate-queue = { path = "crates/engine/queue" }
 fastgate-run = { path = "crates/engine/run" }
 fastgate-schedule = { path = "crates/engine/schedule" }

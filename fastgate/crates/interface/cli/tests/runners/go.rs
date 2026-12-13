@@ -207,6 +207,14 @@ fn only_a_run_that_reuses_nothing_asks_for_such_a_package_and_compiles_it_again(
     assert!(asked[0].starts_with("list -deps -test "), "{asked:?}");
     let again = plain.map(|end| format!("test -json -count=1 -p=2 -parallel=2 -a -trimpath {end}"));
     assert_eq!(asked[1..], again);
+    // A project can say the same for every run.
+    let config = fs::read_to_string(dir.join("fastgate.toml")).unwrap();
+    let off = format!("[cache]\nreuse = false\n{config}");
+    fs::write(dir.join("fastgate.toml"), off).unwrap();
+    let (exit, asked, doc) = go(&[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(asked[1..], again);
+    fs::write(dir.join("fastgate.toml"), config).unwrap();
     // Without such a package the build cache is right, so nothing is compiled again.
     fs::remove_dir_all(dir.join("limit")).unwrap();
     let (exit, asked, doc) = go(&["--no-cache"]);

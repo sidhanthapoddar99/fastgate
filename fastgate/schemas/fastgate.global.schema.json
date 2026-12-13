@@ -80,6 +80,7 @@
       "$ref": "#/$defs/GlobalCacheSection",
       "description": "Machine-wide environment filtering for test runs (`strip-session-env`, `env-mode`, `pass-env`).",
       "default": {
+        "reuse": true,
         "strip-session-env": [],
         "env-mode": "inherit",
         "pass-env": []
@@ -174,7 +175,7 @@
           "type": "integer",
           "format": "uint32",
           "minimum": 1,
-          "description": "Ceiling on concurrent test cases per Rust or Go target. Never applies to `command` targets."
+          "description": "Ceiling on concurrent test cases per target. Never applies to `command` targets."
         }
       },
       "description": "`[test]` (also accepted as `[testing]`): cross-language test defaults."
@@ -507,17 +508,31 @@
           "default": {}
         },
         "test": {
-          "$ref": "#/$defs/ReservedSection",
-          "description": "Reserved for native TypeScript test runners (takes no keys yet).",
+          "$ref": "#/$defs/LanguageTestSection",
+          "description": "Vitest, Jest and Bun test settings.",
           "default": {}
         }
       },
       "description": "`[typescript]`: TypeScript and JavaScript language settings."
     },
-    "ReservedSection": {
+    "LanguageTestSection": {
       "type": "object",
       "additionalProperties": false,
-      "description": "A reserved table that accepts no keys yet (`[typescript.test]`, `[python.test]`)."
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on concurrent test cases per target of this language."
+        },
+        "budget": {
+          "type": "string",
+          "description": "Per-case time budget for this language's fast-tier targets, overriding `[test] budget`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        }
+      },
+      "description": "`[go.test]`, `[python.test]` and `[typescript.test]`: the test defaults of one language."
     },
     "PythonSection": {
       "type": "object",
@@ -544,8 +559,8 @@
           }
         },
         "test": {
-          "$ref": "#/$defs/ReservedSection",
-          "description": "Reserved for native Python test runners (takes no keys yet).",
+          "$ref": "#/$defs/LanguageTestSection",
+          "description": "pytest settings.",
           "default": {}
         }
       },
@@ -594,36 +609,22 @@
           "description": "Ceiling on threads across Go categories."
         },
         "test": {
-          "$ref": "#/$defs/GoTestSection",
+          "$ref": "#/$defs/LanguageTestSection",
           "description": "Go test settings.",
           "default": {}
         }
       },
       "description": "`[go]`: Go language settings and `[go.test]` test settings."
     },
-    "GoTestSection": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "threads": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Ceiling on concurrent test cases per Go target."
-        },
-        "budget": {
-          "type": "string",
-          "description": "Per-case time budget for fast-tier Go targets, overriding `[test] budget`.",
-          "minLength": 1,
-          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
-        }
-      },
-      "description": "`[go.test]`: Go test defaults."
-    },
     "GlobalCacheSection": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "reuse": {
+          "$ref": "#/$defs/Reuse",
+          "description": "Which earlier passes a run reuses. `false` is `--no-cache` for every run. A project's own\nvalue wins over it.",
+          "default": true
+        },
         "strip-session-env": {
           "type": "array",
           "default": [],
@@ -669,6 +670,22 @@
         }
       },
       "description": "`[cache]` keys allowed in the global config (inherited environment filtering)."
+    },
+    "Reuse": {
+      "oneOf": [
+        {
+          "const": true,
+          "description": "The pass of a whole target, and of a part of one that changed. This version keeps no parts yet, so it does the same as \"whole\"."
+        },
+        {
+          "const": "whole",
+          "description": "The pass of a whole target only."
+        },
+        {
+          "const": false,
+          "description": "None. Every run behaves as with `--no-cache`."
+        }
+      ]
     },
     "EnvMode": {
       "oneOf": [

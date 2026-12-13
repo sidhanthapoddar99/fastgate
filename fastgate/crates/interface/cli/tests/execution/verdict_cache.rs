@@ -176,6 +176,22 @@ fn passed(out: Output) -> Value {
     report
 }
 
+/// `--cache` asks for the passes of command targets. It overrides neither switch that turns reuse
+/// off.
+#[test]
+fn a_command_that_says_never_or_a_project_without_reuse_runs_every_time() {
+    let never = CONFIG.replace("cache-inputs = \"declared\"", "cache-inputs = \"never\"");
+    assert_ne!(never, CONFIG);
+    for config in [never, format!("[cache]\nreuse = false\n{CONFIG}")] {
+        let f = Fixture::new();
+        f.write("fastgate.toml", &config);
+        f.run("one");
+        let report = f.run("one");
+        assert_eq!(f.count(), 2, "{config}: {report}");
+        assert!(report["targets"][0]["reused"].is_null(), "{report}");
+    }
+}
+
 #[test]
 fn a_changed_internal_dependency_runs_fresh() {
     Fixture::new().changed(|f| f.write("shared.in", "dependency two"));

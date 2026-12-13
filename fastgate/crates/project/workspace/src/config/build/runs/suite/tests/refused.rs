@@ -1,0 +1,177 @@
+//! The keys, arguments and values a suite runner refuses.
+
+use super::{suite, target};
+
+/// The one fault of a target with these keys, as its code, its key and its cause.
+fn fault(body: &str) -> (&'static str, String, String) {
+    let root = tempfile::tempdir().expect("temp");
+    let faults = target(root.path(), body).expect_err(body);
+    assert_eq!(faults.len(), 1, "{body}: {faults:#?}");
+    let key = faults[0].location.as_ref().and_then(|at| at.key.clone());
+    (
+        faults[0].code.id,
+        key.unwrap_or_default(),
+        faults[0].cause.clone(),
+    )
+}
+
+/// Every key a runner of its own reads, with a value of the right type.
+const KEYS: &[(&str, &str)] = &[
+    ("command", "['true']"),
+    ("junit", "true"),
+    ("manifest", "'Cargo.toml'"),
+    ("packages", "['a']"),
+    ("features", "['a']"),
+    ("filter", "'a'"),
+    ("target-dir", "'a'"),
+    ("cwd", "'.'"),
+    ("root", "'.'"),
+    ("paths", "['a']"),
+    ("launcher", "['a']"),
+    ("executable", "'a'"),
+    ("version", "'1.0.0'"),
+    ("project-file", "'a'"),
+    ("args", "['a']"),
+    ("parts", "['a']"),
+    ("trimpath", "true"),
+    ("lib", "true"),
+    ("doc", "true"),
+    ("case-wrap", "['a']"),
+    ("profile", "'a'"),
+    ("split", "true"),
+    ("isolate", "true"),
+    ("source", "'.'"),
+    ("preset", "'a'"),
+    ("configure", "['a']"),
+    ("mode", "'edit'"),
+];
+
+#[test]
+fn a_key_another_runner_reads_is_refused_by_name() {
+    let web = ["cwd", "paths", "launcher", "executable", "args"];
+    let reads: [(&str, &[&str]); 9] = [
+        ("pytest", &["cwd", "paths", "executable", "args", "split"]),
+        ("vitest", &web),
+        ("jest", &web),
+        ("bun", &[&web[..], &["isolate"]].concat()),
+        (
+            "cmake",
+            &["args", "profile", "source", "preset", "configure"],
+        ),
+        ("dotnet", &["cwd", "project-file", "args", "profile"]),
+        ("unity", &["cwd", "executable", "mode"]),
+        ("go", &["cwd", "packages", "trimpath"]),
+        (
+            "rust",
+            &[
+                "manifest",
+                "packages",
+                "features",
+                "filter",
+                "target-dir",
+                "cwd",
+                "lib",
+                "doc",
+                "case-wrap",
+                "profile",
+            ],
+        ),
+    ];
+    let root = tempfile::tempdir().expect("temp");
+    for (runner, reads) in reads {
+        for (key, value) in KEYS {
+            let body = format!("runner = '{runner}'\n{key} = {value}");
+            if reads.contains(key) {
+                if let Err(faults) = target(root.path(), &body) {
+                    panic!("{body}: {faults:#?}");
+                }
+                continue;
+            }
+            let (code, at, cause) = fault(&body);
+            assert_eq!((code, at), ("FG6002", format!("target.t.{key}")), "{body}");
+            let want = format!("`{key}` is not read by `runner = \"{runner}\"`");
+            assert!(cause.contains(&want), "{cause}");
+        }
+    }
+}
+
+#[test]
+fn an_argument_fastgate_gives_the_tool_itself_is_refused() {
+    for (runner, arg, flag, says) in [
+        ("vitest", "--reporter=json", "--reporter", "results"),
+        (
+            "vitest",
+            "--outputFile.junit=a.xml",
+            "--outputFile",
+            "results",
+        ),
+        ("vitest", "--max-workers=2", "--maxWorkers", "`threads`"),
+        ("vitest", "-w", "--watch", "ends"),
+        ("vitest", "-u", "--update", "snapshots"),
+        ("vitest", "--shard=1/2", "--shard", "whole suite"),
+        (
+            "vitest",
+            "--changed",
+            "--changed",
+            "`fastgate run --changed`",
+        ),
+        ("jest", "-w=2", "--maxWorkers", "`threads`"),
+        ("jest", "--watchAll", "--watchAll", "ends"),
+        ("jest", "--update-snapshot", "--updateSnapshot", "snapshots"),
+        ("jest", "-o", "--onlyChanged", "`fastgate run --changed`"),
+        ("bun", "--parallel", "--parallel", "`threads`"),
+        (
+            "bun",
+            "--reporter-outfile=a",
+            "--reporter-outfile",
+            "results",
+        ),
+        (
+            "bun",
+            "--update-snapshots",
+            "--update-snapshots",
+            "snapshots",
+        ),
+        ("cmake", "--repeat", "--repeat", "second try"),
+        ("cmake", "--rerun-failed", "--rerun-failed", "whole suite"),
+    ] {
+        let (code, at, cause) = fault(&format!("runner = '{runner}'\nargs = ['a', '{arg}']"));
+        assert_eq!((code, &*at), ("FG2013", "target.t.args[1]"), "{arg}");
+        let named = cause.split('`').nth(3).unwrap_or_default();
+        let short = !arg.starts_with("--");
+        assert_eq!(
+            named,
+            if short {
+                arg.split('=').next().unwrap()
+            } else {
+                flag
+            }
+        );
+        assert!(cause.contains(says), "{cause}");
+    }
+    let root = tempfile::tempdir().expect("temp");
+    for body in [
+        "runner = 'vitest'\nargs = ['--config', 'vitest.unit.ts', '--no-watch', 'update']",
+        "runner = 'jest'\nargs = ['--watchman=false']",
+        "runner = 'cmake'\nargs = ['--rerun-failure', '-j', '2']",
+        "runner = 'pytest'\nargs = ['-m', 'not slow', '-n', '4']",
+        "runner = 'dotnet'\nargs = ['-p:X=1']",
+    ] {
+        suite(root.path(), body);
+    }
+}
+
+#[test]
+fn a_value_that_cannot_be_one_word_of_the_command_is_refused() {
+    for (body, at) in [
+        ("runner = 'pytest'\npaths = ['-x']", "target.t.paths[0]"),
+        ("runner = 'bun'\nlauncher = ['']", "target.t.launcher[0]"),
+        ("runner = 'cmake'\npreset = ''", "target.t.preset"),
+        ("runner = 'cmake'\nprofile = '-G'", "target.t.profile"),
+        ("runner = 'cmake'\nsource = '/'", "target.t.source"),
+        ("runner = 'dotnet'\nprofile = ' '", "target.t.profile"),
+    ] {
+        let (code, key, _) = fault(body);
+        assert_eq!((code, &*key), ("FG2013", at), "{body}");
+    }
+}

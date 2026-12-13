@@ -113,6 +113,11 @@ fn mypys_cache_lives_in_the_home_and_answers_the_next_check() {
     assert!(text.contains("2 modules from its own cache"), "{text}");
     let off = ["--set", "python.typecheck.mypy.incremental=false"];
     assert_eq!(cached(&sample, &off), Value::Null);
+    let config = format!("[cache]\nreuse = false\n{ON}{CONFIG}");
+    fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    for _ in 0..2 {
+        assert_eq!(cached(&sample, &[]), Value::Null);
+    }
 }
 
 /// mypy leaves some options out of its own key.

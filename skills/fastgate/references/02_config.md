@@ -76,7 +76,7 @@ Keys every test target can take:
 | `tier`, `budget`, `timeout` | see Budgets and tiers |
 | `needs` | steps that run before this target, once per run |
 | `env` | variables set for every child of the target |
-| `cache-inputs` | `"declared"`: a promise that the rules name every checkout input. A Rust target needs it to reuse a pass, and then its packages count as named too (`03_commands.md`). See `04_cache.md` |
+| `cache-inputs` | `"auto"`, the default: the target runs fresh. `"never"`: the target always runs, whatever a later version reuses by default. `"declared"`: a promise that the rules name every checkout input. A Rust target needs it to reuse a pass, and then its packages count as named too (`03_commands.md`). See `04_cache.md` |
 | `path-independent` | Declares that checkout-local paths cannot affect the result. Default `false`. Reserved for declared-input pass records. |
 
 `fastgate check` refuses a key the target's runner does not read (FG6002).
@@ -228,7 +228,7 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 | `[ram]` and `[retention]` (global) | machine RAM build `budget` and cache retention (`max-pass-bytes`, `max-trace-bytes`) | `fastgate config explain ram.budget` |
 | `[log]` | where each run writes `run.log` and `report.json` | `fastgate config explain log.dir` |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed | `fastgate config explain selection.ignore-untracked` |
-| `[cache]` | directory exclusions for the declared-inputs walk (project-only), plus `strip-session-env`, `env-mode`, and `pass-env` (project or global) | `04_cache.md` |
+| `[cache]` | `reuse` (project or global), directory exclusions for the declared-inputs walk (project-only), plus `strip-session-env`, `env-mode`, and `pass-env` (project or global) | `04_cache.md` |
 | `[database.<name>]` | a test PostgreSQL server with a fresh copy per test case | `fastgate db --help` |
 | `[external]` | named filesystem trees targets read outside Git | `fastgate config explain external` |
 
