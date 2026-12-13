@@ -3,7 +3,20 @@ use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use std::path::{Path, PathBuf};
 
 pub(in crate::store) fn queue_path() -> Result<PathBuf> {
+    known_switch(cfg!(feature = "test-queue"), |name| std::env::var_os(name))?;
     choose_path(private_runtime(), account_home)
+}
+
+/// Only a test build has a private queue. Another build that ignored the variable would use the
+/// account's queue for what its caller takes for a test, so it refuses.
+fn known_switch(enabled: bool, env: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<()> {
+    let name = fastgate_base::env::PRIVATE_QUEUE_ENV;
+    if enabled || env(name).is_none() {
+        return Ok(());
+    }
+    Err(unavailable(&format!(
+        "{name} is set, and only a test build of fastgate has a private queue. Unset it to use your own queue"
+    )))
 }
 
 pub(in crate::store) fn private_runtime() -> Option<std::ffi::OsString> {
@@ -86,7 +99,7 @@ mod tests {
     }
 
     #[test]
-    fn production_location_ignores_test_switches_and_alternate_homes() {
+    fn production_location_refuses_the_test_switch_and_ignores_alternate_homes() {
         let account = tempfile::tempdir().expect("password database home");
         let home = tempfile::tempdir().expect("selected fastgate home");
         let runtime = tempfile::tempdir().expect("fixture runtime");
@@ -98,6 +111,9 @@ mod tests {
                 "XDG_RUNTIME_DIR" => Some(runtime.path().as_os_str().to_owned()),
                 _ => None,
             };
+            let refused = known_switch(false, variables).expect_err("the switch is not ignored");
+            assert_eq!(refused.code.id, code::QUEUE_LOCATION.id);
+            known_switch(true, variables).expect("a test build takes it");
             let production = fixture_runtime(false, variables);
             assert_eq!(
                 choose_path(production, || Ok(account.path().to_path_buf())).unwrap(),

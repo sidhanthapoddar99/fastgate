@@ -246,7 +246,8 @@ pub const QUEUE_LOCATION: Code = Code {
     title: "the user's queue folder could not be located",
     explain: "The machine queue lives in `.fastgate-queue/` under the account's home from the \
 system password database. That home could not be resolved, or an isolated test queue has no usable \
-`XDG_RUNTIME_DIR`. Check the path named in the message.",
+`XDG_RUNTIME_DIR`, or `FASTGATE_PRIVATE_QUEUE` is set for a build that has no private queue. Check \
+the path or the variable named in the message.",
     next: Some("fastgate queue --help"),
 };
 

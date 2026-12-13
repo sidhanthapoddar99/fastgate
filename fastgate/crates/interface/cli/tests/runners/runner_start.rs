@@ -178,6 +178,40 @@ fn run_to_preflight(s: &Sample, path: &str) -> std::process::Output {
 }
 
 #[test]
+fn a_scope_that_systemd_refuses_ends_the_run_at_once_with_the_reason() {
+    use std::os::unix::fs::PermissionsExt;
+    if common::guard_off() {
+        return;
+    }
+    let s = Sample::new();
+    let shim = s.dir.path().join("systemd-run");
+    let refusal = "Failed to start transient scope unit: fixture refusal";
+    let script = format!(
+        "#!/bin/sh\nfor argument do\n    [ \"$argument\" != fastgate-guard ] || {{ echo '{refusal}' >&2; exit 1; }}\ndone\nexec /usr/bin/systemd-run \"$@\"\n"
+    );
+    std::fs::write(&shim, script).expect("refusing launcher");
+    std::fs::set_permissions(&shim, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+    let path = format!(
+        "{}:{}",
+        s.dir.path().display(),
+        std::env::var("PATH").expect("PATH")
+    );
+    std::fs::write(
+        s.dir.path().join("fastgate.toml"),
+        "[target.t]\nrunner='command'\ntimeout='120s'\ncommand=['true']\n",
+    )
+    .expect("config");
+    let began = std::time::Instant::now();
+    let out = s.run_env(
+        &["run", "--json"],
+        &[("PATH", &path), ("FASTGATE_GUARD", "required")],
+    );
+    assert_eq!(code(&out), 3, "{}", stdout(&out));
+    assert!(stdout(&out).contains(refusal), "{}", stdout(&out));
+    assert!(began.elapsed() < std::time::Duration::from_secs(25));
+}
+
+#[test]
 fn a_brief_adopted_helper_gets_the_remaining_scope_retirement_grace() {
     use std::os::unix::fs::PermissionsExt;
     if common::guard_off() {

@@ -340,6 +340,7 @@ impl Slice {
     /// The startup shell is still gated while the parent pins its direct scope and slice. The
     /// scope is set to end as a whole when the kernel kills one of its processes for memory, before
     /// the gate opens, because it starts with `OOMPolicy=continue`, and this process watches it.
+    /// A start that systemd refused has ended by then, so it is an error at once.
     pub fn producer_scope(&self, pid: u32, deadline: Option<Instant>) -> Result<PathBuf, String> {
         let proc = format!("/proc/{pid}/cgroup");
         let read = || {
@@ -349,20 +350,32 @@ impl Slice {
             (dir.parent() == Some(&self.dir) && dir.extension().is_some_and(|ext| ext == "scope"))
                 .then_some(dir)
         };
-        let mut placed = None;
+        let (mut placed, mut over) = (None, false);
         let deadline = deadline.unwrap_or_else(client::default_deadline);
         crate::isolation::poll::wait_until(deadline, Duration::from_millis(2), || {
             placed = read();
-            placed.is_some()
+            over = placed.is_none() && ended(pid);
+            placed.is_some() || over
         });
         let scope = placed.ok_or_else(|| {
-            format!(
-                "producer {pid} did not enter a scope under {}",
-                self.dir.display()
-            )
+            let how = if over {
+                "ended before it entered"
+            } else {
+                "did not enter"
+            };
+            format!("producer {pid} {how} a scope under {}", self.dir.display())
         })?;
         super::scope_kills::end_whole(&scope, deadline)?;
         Ok(scope)
+    }
+}
+
+/// Whether this process's child `pid` has ended, also while nobody has reaped it.
+pub(crate) fn ended(pid: u32) -> bool {
+    match std::fs::read(fastgate_base::proc::stat_path(pid)) {
+        Ok(stat) => fastgate_base::proc::Stat::parse_bytes(&stat)
+            .is_some_and(|stat| matches!(stat.state(), Some("Z" | "X"))),
+        Err(error) => fastgate_base::proc::vanished(&error),
     }
 }
 

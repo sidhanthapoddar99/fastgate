@@ -69,7 +69,10 @@ pub(in crate::process) fn launch_in(
         })
     });
     child.stdin.take();
-    if let Err(why) = result {
+    if let Err(mut why) = result {
+        if let Some(said) = last_words(&mut child) {
+            why.cause = format!("{}: {said}", why.cause);
+        }
         if let Err(cleanup) = super::reap(child) {
             block_launches();
             return Err(fault(&io::Error::other(format!(
@@ -80,6 +83,22 @@ pub(in crate::process) fn launch_in(
         return Err(why);
     }
     Ok(child)
+}
+
+/// What a child that ended by itself before its gate opened wrote to stderr, such as why systemd
+/// refused its scope. It takes what is there and never waits, because a helper of the child's may
+/// still hold the pipe.
+fn last_words(child: &mut Child) -> Option<String> {
+    use std::io::Read;
+    if !crate::isolation::systemd::scope::ended(child.id()) {
+        return None;
+    }
+    let mut stderr = child.stderr.take()?;
+    rustix::fs::fcntl_setfl(&stderr, rustix::fs::OFlags::NONBLOCK).ok()?;
+    let mut said = [0; 1024];
+    let read = stderr.read(&mut said).ok()?;
+    let said = String::from_utf8_lossy(&said[..read]).trim().to_owned();
+    (!said.is_empty()).then_some(said)
 }
 
 fn can_authorize(deadline: Option<std::time::Instant>) -> io::Result<()> {
@@ -268,6 +287,45 @@ fn reap_exited(children: &mut std::collections::BTreeSet<i32>) {
 /// Removes the run's private scratch, keeping its records when retirement was not proved.
 pub(super) fn clean_scratch(path: &std::path::Path, keep_records: bool) -> Result<(), String> {
     crate::scratch::clean_owned(path, keep_records).map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod last_word_tests {
+    use super::*;
+    use std::process::{Command, Stdio};
+
+    fn child(script: &str) -> Child {
+        Command::new("sh")
+            .args(["-c", script])
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("a child")
+    }
+
+    /// The helper keeps the pipe open for ten seconds, so a read that waits for its end is late.
+    #[test]
+    fn an_ended_child_is_quoted_without_waiting_for_its_helper() {
+        let began = std::time::Instant::now();
+        let mut refused = child("sleep 10 >/dev/null & echo ' no such property ' >&2; exit 1");
+        let over = crate::isolation::poll::wait(std::time::Duration::from_secs(5), || {
+            crate::isolation::systemd::scope::ended(refused.id())
+        });
+        assert!(over, "the child ends by itself");
+        assert_eq!(
+            last_words(&mut refused).as_deref(),
+            Some("no such property")
+        );
+        assert!(began.elapsed() < std::time::Duration::from_secs(8));
+        refused.wait().expect("reaped");
+    }
+
+    #[test]
+    fn a_running_child_is_not_quoted() {
+        let mut running = child("echo early >&2; exec sleep 10");
+        assert_eq!(last_words(&mut running), None);
+        running.kill().expect("killed");
+        running.wait().expect("reaped");
+    }
 }
 
 #[cfg(test)]

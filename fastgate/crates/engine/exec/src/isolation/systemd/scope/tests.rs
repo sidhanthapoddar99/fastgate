@@ -34,6 +34,19 @@ fn a_target_slice_nests_in_the_runs_and_each_scope_has_its_own_unit() {
 }
 
 #[test]
+fn a_producer_that_ended_before_its_scope_is_refused_at_once() {
+    let slice = run_slice("20261213-1500-ab").target(0);
+    let mut refused = Command::new("false").spawn().expect("a child that ends");
+    let began = Instant::now();
+    let why = slice
+        .producer_scope(refused.id(), Some(began + Duration::from_secs(60)))
+        .expect_err("it never had a scope");
+    assert!(began.elapsed() < Duration::from_secs(20), "{why}");
+    assert!(why.contains("ended before it entered a scope"), "{why}");
+    refused.wait().expect("reaped");
+}
+
+#[test]
 fn a_deep_capture_refuses_by_logical_name_before_recording_or_submitting() {
     let manager = Path::new("/sys/fs/cgroup/user-manager");
     let mut dir = manager.to_path_buf();
