@@ -323,45 +323,16 @@ impl Session {
         deadline: std::time::Instant,
     ) -> Result<Option<String>, String> {
         let mut emptied = BTreeSet::new();
-        let mut skip_note = None;
-        if reset_units {
-            let mut to_reset = std::mem::take(&mut self.pending_reset_units);
-            let mut folders = Vec::new();
-            for loc in &mut to_reset {
-                let _ = loc.ensure_resolved();
-                if let Some(folder) = loc.fingerprint_dir() {
-                    folders.push(folder);
-                }
-            }
-            let cargo_guard = cargo_lock::acquire_for_folders(&self.build_dir, &folders, deadline)?;
-            if let Some(cargo_guard) = cargo_guard {
-                for loc in to_reset {
-                    if let Some(folder) = loc.fingerprint_dir() {
-                        remove_fingerprint(&self.build_dir, &folder).map_err(|why| {
-                            format!("stale-build guard could not reset `{}`: {why}", loc.label)
-                        })?;
-                    }
-                    state::remove_unit_record(&self.build_dir, &loc.unit_key);
-                    self.compiled_invoked.remove(&loc.unit_key);
-                    self.recorded.remove(&loc.unit_key);
-                    emptied.insert(loc.unit_key);
-                }
-                drop(cargo_guard);
-            } else {
-                let note = "stale-build guard skipped removing Cargo fingerprints because Cargo's build lock could not be acquired before the deadline".to_owned();
-                self.flagged_files.insert(note.clone());
-                skip_note = Some(note);
-            }
-        } else {
-            self.pending_reset_units.clear();
+        let mut to_reset = std::mem::take(&mut self.pending_reset_units);
+        if !reset_units {
+            to_reset.clear();
             for (key, loc) in &mut self.call_untrusted {
-                loc.ensure_resolved()
-                    .map_err(|why| format!("stale-build guard: {why}"))?;
-                let Some(hash_file) = loc.hash_file.as_deref() else {
-                    return Err(format!(
-                        "stale-build guard: missing fingerprint hash file for `{}`",
-                        loc.label
-                    ));
+                let resolved = loc.ensure_resolved().is_ok();
+                let Some(hash_file) = loc.hash_file.as_deref().filter(|_| resolved) else {
+                    // A Cargo that was stopped halfway left this unit without all its files, and
+                    // still calls it fresh. Without its fingerprint Cargo builds it again.
+                    to_reset.push(loc.clone());
+                    continue;
                 };
                 empty_hash_file(&self.build_dir, hash_file).map_err(|why| {
                     format!(
@@ -372,6 +343,7 @@ impl Session {
                 emptied.insert(key.clone());
             }
         }
+        let skip_note = self.reset(to_reset, &mut emptied, deadline)?;
         self.emptied = emptied;
         if !self.emptied.is_empty() {
             self.emptied_at = state::touch_marker(&self.build_dir);
@@ -386,6 +358,41 @@ impl Session {
         self.pending_build_scripts.clear();
         self.live = LiveCache::new();
         Ok(skip_note)
+    }
+
+    /// Removes the fingerprints of `units` under Cargo's own lock and adds them to `emptied`.
+    /// Returns a note when the lock stayed busy until `deadline`, and then nothing is removed.
+    fn reset(
+        &mut self,
+        mut units: Vec<UnitLocation>,
+        emptied: &mut BTreeSet<PathBuf>,
+        deadline: std::time::Instant,
+    ) -> Result<Option<String>, String> {
+        let mut folders = Vec::new();
+        for loc in &mut units {
+            let _ = loc.ensure_resolved();
+            folders.extend(loc.fingerprint_dir());
+        }
+        let Some(cargo_guard) =
+            cargo_lock::acquire_for_folders(&self.build_dir, &folders, deadline)?
+        else {
+            let note = "stale-build guard skipped removing Cargo fingerprints because Cargo's build lock could not be acquired before the deadline".to_owned();
+            self.flagged_files.insert(note.clone());
+            return Ok(Some(note));
+        };
+        for loc in units {
+            if let Some(folder) = loc.fingerprint_dir() {
+                remove_fingerprint(&self.build_dir, &folder).map_err(|why| {
+                    format!("stale-build guard could not reset `{}`: {why}", loc.label)
+                })?;
+            }
+            state::remove_unit_record(&self.build_dir, &loc.unit_key);
+            self.compiled_invoked.remove(&loc.unit_key);
+            self.recorded.remove(&loc.unit_key);
+            emptied.insert(loc.unit_key);
+        }
+        drop(cargo_guard);
+        Ok(None)
     }
 
     /// Feeds the complete stdout of a retry call into this session before

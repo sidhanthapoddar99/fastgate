@@ -3,8 +3,8 @@
 //! unit's memo refresh wrote over. Also the target names and the doctest-only targets it must know.
 
 use super::{
-    FAILING_LIB, PASSING_LIB, commit_workspace, log_compile_count, target_entry, workspace,
-    write_crate, write_with_restored_mtime,
+    FAILING_LIB, PASSING_LIB, commit_workspace, log_compile_count, records, target_entry,
+    workspace, write_crate, write_with_restored_mtime,
 };
 use crate::common::Sample;
 use crate::execution::verdict_cache::rust::{Project, run_targets};
@@ -71,6 +71,46 @@ fn compiled_dependency_with_fresh_dependent_rebuilds_dependent_and_never_stores_
     let (rc3, r3) = run_targets(&project, &["--why"], &["leaf"], &[]);
     assert_eq!(rc3, 1, "{r3}");
     assert!(target_entry(&r3, "leaf").get("stale_build_guard").is_none());
+}
+
+/// A Cargo that is killed while it records a unit leaves some of its files out and still calls the
+/// unit fresh. Cargo then builds that unit again, and the next run needs nothing more.
+#[test]
+fn unit_that_a_killed_cargo_left_half_written_is_built_again() {
+    let project = workspace();
+    let root = project.sample.dir.path();
+    let target = root.join("target");
+    let (code, report) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+    assert_eq!(code, 0, "{report}");
+
+    let fingerprint = |pkg, prefix| find_hash_file(&target, pkg, prefix);
+    let leaf_unit = fingerprint("leaf", "test-lib-leaf");
+    let leaf_unit = leaf_unit.ancestors().nth(2).unwrap();
+    let leaf_files = fs::read_dir(leaf_unit.join("out")).unwrap().flatten();
+    let dep_info = leaf_files
+        .map(|file| file.path())
+        .find(|path| path.extension().is_some_and(|kind| kind == "d"));
+    let missing = [
+        fingerprint("mathlib", "lib-mathlib").with_extension("json"),
+        fingerprint("leaf", "test-lib-leaf").with_extension("json"),
+        dep_info.expect("the unit's dep-info"),
+    ];
+    for file in missing {
+        fs::remove_file(&file).unwrap();
+        for record in records(&target.join(".fastgate-build-guard")) {
+            fs::remove_file(record).unwrap();
+        }
+        let (code, report) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+        assert_eq!(code, 0, "without {}: {report}", file.display());
+        assert!(file.is_file(), "{} was not made again", file.display());
+        let (code, report) = run_targets(&project, &["--no-cache"], &["leaf"], &[]);
+        assert_eq!(code, 0, "{report}");
+        assert_eq!(log_compile_count(&report, "leaf"), 0, "{report}");
+    }
+
+    write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), FAILING_LIB);
+    let (code, report) = run_targets(&project, &[], &["leaf"], &[]);
+    assert_eq!(code, 1, "the guard still sees an old-time edit: {report}");
 }
 
 #[test]

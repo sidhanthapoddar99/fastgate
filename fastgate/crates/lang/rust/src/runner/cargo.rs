@@ -551,11 +551,12 @@ pub(super) fn guarded_build(
             }
             retry_lock = super::shared::wait_for(ctx, &lock_path, member, None, deadline)?;
         }
-        match session
+        // Bound first, because a lock taken in the `match` itself would be held in its arms too.
+        let prepared = session
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .prepare_retry(reset_units, deadline)
-        {
+            .prepare_retry(reset_units, deadline);
+        match prepared {
             Ok(Some(note)) => ctx.launcher.note(&note),
             Ok(None) => {}
             Err(why) => {
