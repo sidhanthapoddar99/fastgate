@@ -1,0 +1,4 @@
+# fastgate.toml for metro v0.88.2: the Jest suite. The project's test script builds first, which Jest does
+# not need here.
+[target.js]
+runner = "jest"

@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""The whole harness against a toy project and a fake fastgate: no build, no network, under two minutes.
+
+Usage: python3 -I scripts/bench/tests/test_harness.py [-v] [Class.test_name]...
+It needs a user systemd, as the harness does. Every test gets a lab of its own in /var/tmp, and the lab's
+processes are ended after it.
+"""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+SCRIPTS = HERE.parent
+os.environ["FG_LAB"] = "/nonexistent-lab"       # the modules below read it once; only their pure parts run here
+sys.path.insert(0, str(SCRIPTS))
+import sweep  # noqa: E402
+
+CONFIG = '[target.all]\nrunner = "command"\n'
+
+
+def until(condition, seconds, what):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if found := condition():
+            return found
+        time.sleep(0.1)
+    raise AssertionError(f"not within {seconds} s: {what}")
+
+
+class Lab(unittest.TestCase):
+    """A lab folder with the toy project, its adapter and the fake program."""
+
+    def setUp(self):
+        self.lab = Path(tempfile.mkdtemp(prefix="fastgate-bench-test.", dir="/var/tmp"))
+        self.addCleanup(shutil.rmtree, self.lab, ignore_errors=True)
+        # An empty slice outlives its processes, so the fake's is stopped by name, after the sweep.
+        self.addCleanup(subprocess.run, ["systemctl", "--user", "stop", f"app-fastgate_{self.lab.name.split('.')[-1]}.slice"],
+                        capture_output=True, check=False)
+        self.addCleanup(sweep.end, self.lab, grace=1)
+        source, private = self.lab / "src/toy", self.lab / "bench/private"
+        for folder in (source / "data", private / "repos", private / "configs", self.lab / "bin"):
+            folder.mkdir(parents=True)
+        for name in ("a", "b", "child"):
+            (source / "data" / name).write_text("fine\n")
+        (source / ".gitignore").write_text("data/dist\n")
+        for words in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                                                    "commit", "-q", "--no-verify", "-m", "toy"]):
+            subprocess.run(["git", "-C", str(source), *words], check=True)
+        shutil.copyfile(HERE / "toy.sh", private / "repos/toy.sh")
+        shutil.copy(HERE / "fake-fastgate.py", self.lab / "bin/fastgate")
+        self.config = private / "configs/toy.fastgate.toml"
+        self.config.write_text(CONFIG)
+        self.env = {**os.environ, "FG_LAB": str(self.lab), "FG_RESULTS": str(self.lab / "results"), "FG_REFERENCE": "0",
+                    "BENCH_PRIVATE_DIR": str(private), "FG_INSTANCE": "test", "PYTHONDONTWRITEBYTECODE": "1",
+                    "PATH": f"{self.lab}/bin:{os.environ['PATH']}"}
+
+    def misbehave(self, **how):
+        (self.lab / "fake.json").write_text(json.dumps(how))
+
+    def plan(self, scenarios, **more):
+        path = self.lab / "plan.json"
+        path.write_text(json.dumps([{"repo": "toy", "as_user": True, "scenarios": scenarios,
+                                     "samples": dict.fromkeys(scenarios, 1), **more}]))
+        return path
+
+    def run_plan(self, scenarios, **more):
+        done = subprocess.run([sys.executable, str(SCRIPTS / "runner.py"), str(self.plan(scenarios, **more))],
+                              env=self.env, text=True, capture_output=True, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertNotIn('"scenario-failed"', done.stdout)
+        self.assertNotIn('"setup-failed"', done.stdout)
+        return self.events()
+
+    def events(self):
+        path = self.lab / "results/progress.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def metrics(self, cell, tool="fastgate", sample="01"):
+        return json.loads((self.lab / "results/toy" / cell / tool / sample / "metrics.json").read_text())
+
+    def summarise(self, *more):
+        done = subprocess.run([sys.executable, "-I", str(SCRIPTS / "summarise.py"), "--results", str(self.lab / "results"),
+                               "--plan", str(self.lab / "plan.json"), *more],
+                              env=self.env, text=True, capture_output=True, check=False)
+        self.assertNotIn("Traceback", done.stderr)
+        return done.returncode, done.stdout
+
+    def calls(self):
+        return (self.lab / "calls.log").read_text().splitlines()
+
+
+class Cells(Lab):
+    def test_a_whole_plan_gives_one_table_per_language_and_every_number(self):
+        self.run_plan(["cold", "unchanged", "leaf-edit", "shared-edit", "fresh-worktree", "four-worktrees"])
+        code, text = self.summarise()
+        self.assertEqual(code, 0, text)
+        self.assertIn("## Toy", text)
+        self.assertIn("### toy: `own` against `fastgate`", text)
+        self.assertIn("1 of 1 targets", text)                      # unchanged: the whole target was reused
+        self.assertIn("3 pieces kept, 1 ran", text)                # leaf-edit
+        row = self.metrics("cold")
+        for key in ("wall_s", "bytes_written", "disk_kept_bytes", "config_sha256", "language", "own_tool", "limit_s"):
+            self.assertIsNotNone(row[key], key)
+        self.assertEqual(self.metrics("cold", "own")["own_cases"]["passed"], 4)
+        self.assertEqual(row["left_running"], {})
+
+    def test_the_cold_run_of_a_user_saves_its_passes_and_the_truth_run_reads_none(self):
+        self.run_plan(["cold", "broken-edit"], tools=["fastgate"])
+        calls = self.calls()
+        self.assertEqual(calls[0], "run --json --no-fail-fast --cache")
+        self.assertIn("run --json --no-fail-fast --cache --changed HEAD", calls)
+        self.assertIn("run --json --no-fail-fast --no-cache", calls)
+
+    def test_edits_change_code_and_are_put_back(self):
+        self.run_plan(["leaf-edit"])
+        self.assertEqual((self.lab / "tools/toy/fastgate/data/a").read_text(), "fine\n")
+        self.assertEqual(list((self.lab / "bench/edits").iterdir()), [])
+
+    def test_an_adapter_without_breaks_still_runs(self):
+        adapter = self.lab / "bench/private/repos/toy.sh"
+        adapter.write_text("".join(line for line in adapter.read_text().splitlines(True) if not line.startswith("BREAK")))
+        self.run_plan(["unchanged"])
+        self.assertEqual(self.summarise()[0], 0)
+        refused = subprocess.run([sys.executable, str(SCRIPTS / "runner.py"), str(self.plan(["broken-edit"])), "--check"],
+                                 env=self.env, text=True, capture_output=True, check=False)
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("names no BREAKS", refused.stderr)
+
+    def test_fewer_cases_than_the_own_command_fail_the_run(self):
+        self.misbehave(drop="data/b")
+        self.run_plan(["cold"])
+        code, text = self.summarise()
+        self.assertEqual(code, 1)
+        self.assertIn("toy/cold/fastgate/01: 3 cases passed, and the own command passed 4", text)
+
+    def test_an_earlier_run_gives_the_own_command_only_on_the_same_machine(self):
+        self.run_plan(["cold"], tools=["own"])
+        self.summarise()
+        shutil.move(self.lab / "summary.json", self.lab / "own.json")
+        self.run_plan(["cold"], tools=["fastgate"])
+        code, text = self.summarise("--own-from", str(self.lab / "own.json"))
+        self.assertEqual(code, 0, text)
+        self.assertIn("(1 own sample)", text)
+        rows = [{**row, "instance": "another"} for row in json.loads((self.lab / "own.json").read_text())]
+        (self.lab / "own.json").write_text(json.dumps(rows))
+        self.assertEqual(self.summarise("--own-from", str(self.lab / "own.json"))[0], 2)
+
+    def test_a_count_that_nothing_checks_fails_the_run(self):
+        self.run_plan(["cold"], tools=["fastgate"])
+        code, text = self.summarise()
+        self.assertEqual(code, 1)
+        self.assertIn("nothing to compare them with", text)
+
+
+class Plans(unittest.TestCase):
+    def test_every_plan_of_this_repo_names_only_what_exists(self):
+        for plan in sorted((SCRIPTS / "plans").glob("*.json")):
+            done = subprocess.run([sys.executable, str(SCRIPTS / "runner.py"), str(plan), "--check"], text=True,
+                                  env={key: value for key, value in os.environ.items() if key != "BENCH_PRIVATE_DIR"},
+                                  capture_output=True, check=False)
+            self.assertEqual(done.returncode, 0, f"{plan.name}: {done.stderr}")
+
+
+class BrokenEdit(Lab):
+    def test_a_tool_that_sees_every_break_is_ok(self):
+        self.run_plan(["broken-edit"], tools=["fastgate"])
+        code, text = self.summarise()
+        self.assertEqual(code, 0, text)
+        self.assertIn("Shapes proved here: child, dist.", text)
+        self.assertEqual((self.lab / "tools/toy/fastgate/data/dist").read_text(), "fine\n")
+
+    def test_a_tool_that_reuses_wrongly_is_caught(self):
+        self.misbehave(blind=["data/child"])
+        events = self.run_plan(["broken-edit"], tools=["fastgate"])
+        states = {(event["name"], event["role"]): event["state"] for event in events if event["event"] == "broken-edit"}
+        self.assertEqual(states[("child-data", "broken-edit")], "WRONG PASS")
+        self.assertEqual(states[("child-data", "broken-plain")], "WRONG PASS")
+        self.assertEqual(states[("dist-built", "broken-plain")], "ok")
+        code, text = self.summarise()
+        self.assertEqual(code, 1)
+        self.assertIn("- WRONG PASS: toy/fastgate, child-data", text)
+        self.assertIn("data/child", text)
+
+
+class Config(Lab):
+    def test_a_changed_config_is_installed_again_and_its_hash_recorded(self):
+        self.run_plan(["cold"], tools=["fastgate"])
+        before = self.metrics("cold")
+        self.config.write_text(CONFIG + "# changed\n")
+        events = self.run_plan(["cold"], tools=["fastgate"])
+        after = self.metrics("cold")
+        self.assertNotEqual(before["config_sha256"], after["config_sha256"])
+        self.assertEqual((self.lab / "tools/toy/fastgate/fastgate.toml").read_text(), CONFIG + "# changed\n")
+        self.assertEqual(events[-1]["event"], "done")
+
+    def test_a_config_that_changes_while_the_plan_runs_reaches_the_next_sample(self):
+        self.run_plan(["cold"], tools=["fastgate"])
+        checkout = self.lab / "tools/toy/fastgate"
+        self.config.write_text(CONFIG + "# later\n")
+        program = ("import sys; sys.path.insert(0, sys.argv[1]); import adapter; "
+                   "print(adapter.config_state('toy', 'fastgate', sys.argv[2])['config_reinstalled'])")
+        said = [subprocess.run([sys.executable, "-c", program, str(SCRIPTS), str(checkout)], env=self.env, text=True,
+                               capture_output=True, check=True).stdout.strip() for _ in range(2)]
+        self.assertEqual(said, ["True", "False"])
+        self.assertTrue((checkout / "fastgate.toml").read_text().endswith("# later\n"))
+
+
+class Limits(Lab):
+    def test_a_sample_over_its_limit_ends_with_what_it_started_and_keeps_its_output(self):
+        self.misbehave(hang=True)
+        events = self.run_plan(["cold"], tools=["fastgate"], limit_s={"cold": 3})
+        row = self.metrics("cold")
+        self.assertEqual((row["exit"], row["timed_out"]), (124, "over its limit of 3 s"))
+        self.assertLess(row["wall_s"], 30)
+        self.assertIn("a line before it hangs", (self.lab / "results/toy/cold/fastgate/01/stdout.log").read_text())
+        self.assertEqual(sweep.find(self.lab), {})                 # the helper in its own slice included
+        self.assertEqual([event["exit"] for event in events if event["event"] == "sample"], [124])
+        code, text = self.summarise()
+        self.assertEqual(code, 1)
+        self.assertIn("over its limit of 3 s", text)
+
+    def test_two_failures_in_a_row_drop_the_tool_and_the_others_go_on(self):
+        self.misbehave(hang=True)
+        events = self.run_plan(["cold"], limit_s={"cold": 1}, samples={"cold": 4})
+        samples = [event["tool"] for event in events if event["event"] == "sample"]
+        self.assertEqual((samples.count("fastgate"), samples.count("own")), (2, 4))
+        self.assertIn("tool-dropped", [event["event"] for event in events])
+
+
+class Stop(Lab):
+    """lab.sh as the server has it, with a unit of the test's own."""
+
+    def setUp(self):
+        super().setUp()
+        shutil.copytree(SCRIPTS, self.lab / "bench/scripts", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        (self.lab / "bench/runs").mkdir()
+        (self.lab / "bench/build.txt").write_text("fake\n")
+        (self.lab / "instance").write_text("test\n")
+        self.unit = f"fastgate-bench-test-{os.getpid()}"
+        self.env.update(FG_UNIT=self.unit, FG_INPUTS=str(self.lab), FG_BUSY="no-such-program")
+        self.addCleanup(subprocess.run, ["systemctl", "--user", "stop", self.unit], capture_output=True, check=False)
+
+    def lab_sh(self, *words):
+        return subprocess.run(["bash", str(SCRIPTS / "lab.sh"), *words], env=self.env, text=True, capture_output=True, check=False)
+
+    def hang(self):
+        self.misbehave(hang=True)
+        self.plan(["leaf-edit"], tools=["fastgate"])
+        started = self.lab_sh("start", "one")
+        self.assertEqual(started.returncode, 0, started.stderr)
+        until(lambda: len(sweep.find(self.lab)) >= 2, 40, "the sample and its helper run")
+        return self.lab_sh("idle")
+
+    def test_stop_ends_the_plan_the_sample_and_its_helpers(self):
+        self.assertIn("is running", self.hang().stderr)
+        stopped = self.lab_sh("stop")
+        self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+        self.assertEqual(sweep.find(self.lab), {})
+        self.assertEqual(self.lab_sh("idle").returncode, 0)
+        self.assertTrue(self.lab_sh("state").stdout.startswith("stopped one"))
+        self.assertEqual(self.lab_sh("stop").returncode, 0)        # nothing to stop is no error
+
+    def test_a_bare_systemctl_stop_ends_them_too(self):
+        self.hang()
+        subprocess.run(["systemctl", "--user", "stop", self.unit], check=True)
+        self.assertEqual(sweep.find(self.lab), {})
+
+    def test_stop_ends_what_an_earlier_plan_left_after_its_unit_is_gone(self):
+        folder = self.lab / "tools/toy"
+        folder.mkdir(parents=True)
+        left = subprocess.Popen(["systemd-run", "--user", "--scope", "--quiet", "sleep", "600"], cwd=folder)
+        until(lambda: sweep.find(self.lab), 10, "the left process is seen")
+        self.assertIn("processes of an earlier run", self.lab_sh("idle").stderr)
+        self.assertEqual(self.lab_sh("stop").returncode, 0)
+        left.wait(5)
+        self.assertEqual(self.lab_sh("idle").returncode, 0)
+
+    def test_a_plan_with_an_unknown_tool_does_not_start(self):
+        self.plan(["cold"], tools=["own", "ghost"])
+        refused = self.lab_sh("start", "two")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("the adapter names no tool ghost", refused.stderr)
+        self.assertFalse((self.lab / "bench/runs/two").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

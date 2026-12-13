@@ -4,7 +4,8 @@
 Columns: t (seconds since start), cpu_busy_pct for each core (cpu0..cpuN), iowait_pct,
 mem_used_bytes (MemTotal - MemAvailable), disk_write_bytes and disk_read_bytes in that second
 (the root device), the number of running processes, and user_slice_mem_bytes, what the processes of
-this user's slice hold. The run's phases show up as shapes:
+this user's slice held at most, looked at ten times a second, because a whole run may take one second.
+A last, shorter row is written at the stop. The run's phases show up as shapes:
 all cores busy while compiling, one core busy during a final link, idle cores while waiting.
 """
 
@@ -54,7 +55,7 @@ def slice_memory_used():
     try:
         rows = dict(line.split() for line in slice_memory.read_text().splitlines())
     except OSError:
-        return ""
+        return -1
     return int(rows["anon"]) + int(rows["shmem"])
 
 
@@ -77,7 +78,10 @@ with (out / "samples.csv").open("w") as csv:
     start = time.monotonic()
     before, (read0, write0) = cpu_times(), sectors()
     while not stopping:
-        time.sleep(1)
+        most, row_end = slice_memory_used(), time.monotonic() + 1
+        while not stopping and time.monotonic() < row_end:
+            time.sleep(0.1)
+            most = max(most, slice_memory_used())
         now, (read1, write1) = cpu_times(), sectors()
         busy, iowait_total, total_all = [], 0, 0
         for core in cores:
@@ -88,6 +92,6 @@ with (out / "samples.csv").open("w") as csv:
             total_all += total
         csv.write(f"{time.monotonic() - start:.1f}," + ",".join(f"{b:.0f}" for b in busy)
                   + f",{100 * iowait_total / total_all if total_all else 0:.1f},{memory_used()},"
-                  f"{(write1 - write0) * 512},{(read1 - read0) * 512},{running()},{slice_memory_used()}\n")
+                  f"{(write1 - write0) * 512},{(read1 - read0) * 512},{running()},{most if most >= 0 else ''}\n")
         csv.flush()
         before, read0, write0 = now, read1, write1

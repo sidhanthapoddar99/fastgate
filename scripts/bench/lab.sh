@@ -1,10 +1,13 @@
 #!/usr/bin/env bash
 # The half of `ctl aws` that runs on the server, from ~/inputs, which holds what `ctl aws push` sent.
-# Usage: lab.sh idle | has <repo> <commit> | push <label> | start <run id> | state
+# Usage: lab.sh idle | has <repo> <commit> | push <label> | start <run id> | stop | state
+# FG_LAB, FG_UNIT and FG_INPUTS move the lab folder, the plan's unit and the inputs, for a trial elsewhere.
 set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH" XDG_RUNTIME_DIR=/run/user/$(id -u)
-LAB=$HOME/fastgate-lab
-UNIT=fastgate-bench
+LAB=${FG_LAB:-$HOME/fastgate-lab}
+UNIT=${FG_UNIT:-fastgate-bench}
+INPUTS=${FG_INPUTS:-$HOME/inputs}
+SWEEP=$LAB/bench/scripts/sweep.py
 
 # A build or a second plan beside a timed run would change its numbers, so every job needs an idle server.
 # pgrep matches exact process names: a pattern over command lines would match this very ssh command.
@@ -13,9 +16,24 @@ idle() {
   if systemctl --user is-active --quiet "$UNIT"; then
     echo "refused: the plan $(cat "$LAB/bench/current" 2>/dev/null) is running" >&2; return 1
   fi
-  if jobs=$(pgrep -xl 'cargo|cargo-nextest|rustc|fastgate'); then
+  if [[ -f $SWEEP ]] && ! jobs=$(python3 -I "$SWEEP" list --lab "$LAB"); then
+    printf 'refused: processes of an earlier run are still there; `ctl aws stop` ends them:\n%s\n' "$jobs" >&2; return 1
+  fi
+  # A build outside the lab, such as one that a person started.
+  if jobs=$(pgrep -u "$(id -u)" -xl "${FG_BUSY:-cargo|cargo-nextest|rustc|fastgate|go|dotnet|ctest|cmake|ninja|bazel|node|bun|pytest}"); then
     printf 'refused: the server is busy:\n%s\n' "$jobs" >&2; return 1
   fi
+}
+
+# stop — end the plan and everything it started. The runner first puts an edited file back; then the sweep
+# ends the sample's scope and the units that fastgate made beside it, which no signal to the plan reaches.
+stop() {
+  local rc=0
+  systemctl --user stop "$UNIT" 2>/dev/null || true     # not loaded: no plan runs, and the sweep still may find its rest
+  [[ ! -f $SWEEP ]] || python3 -I "$SWEEP" end --lab "$LAB" || rc=1
+  if systemctl --user is-active --quiet "$UNIT"; then echo "the plan's unit $UNIT is still active" >&2; rc=1; fi
+  (( rc )) || echo "stopped: nothing of the benchmark runs"
+  return "$rc"
 }
 
 # has <repo> <commit> — whether the project's source is here already, so push need not send it again.
@@ -26,7 +44,7 @@ push() {
   idle
   mkdir -p "$LAB/bench/runs" "$LAB/src"
   cd "$LAB"
-  for archive in ~/inputs/source-*.tar.zst; do
+  for archive in "$INPUTS"/source-*.tar.zst; do
     [[ -f $archive ]] || continue
     repo=$(basename "$archive" .tar.zst); repo=${repo#source-}
     # Every tool's checkout is a Git worktree of the source, so it is never replaced under them.
@@ -36,8 +54,8 @@ push() {
     mv "src/.incoming/$repo" "src/$repo"
   done
   rm -rf bench/scripts bench/private bench/build.txt fastgate
-  zstd -dc ~/inputs/bench.tar.zst | tar -x -C bench
-  zstd -dc ~/inputs/fastgate.tar.zst | tar -x
+  zstd -dc "$INPUTS/bench.tar.zst" | tar -x -C bench
+  zstd -dc "$INPUTS/fastgate.tar.zst" | tar -x
   source bench/scripts/workspace.sh
   workspace=$(fastgate_workspace fastgate)
   # One target folder for every push, so the second build is short.
@@ -48,16 +66,21 @@ push() {
   cat bench/build.txt
 }
 
-start() {               # $1 = the run's id, safe in a path and in Bash; the plan is ~/inputs/plan.json
+start() {               # $1 = the run's id, safe in a path and in Bash; the plan is plan.json in the inputs
   local out=$LAB/bench/runs/$1 private=()
   idle
   cd "$LAB"
   [[ -f bench/build.txt ]] || { echo "refused: no finished push on this server" >&2; return 1; }
   [[ ! -d bench/private ]] || private=(--setenv=BENCH_PRIVATE_DIR="$LAB/bench/private")
+  # A wrong tool or config name would show only when its cell is reached, hours later.
+  env "${private[@]#--setenv=}" FG_LAB="$LAB" python3 bench/scripts/runner.py "$INPUTS/plan.json" --check || return 1
   mkdir "$out"
-  cp ~/inputs/plan.json bench/build.txt "$out/"
-  # A user unit, not a child of this ssh session, so the plan outlives the connection.
-  systemd-run --user --unit "$UNIT" --collect --setenv=FG_INSTANCE="$(cat ~/inputs/instance)" \
+  cp "$INPUTS/plan.json" bench/build.txt "$out/"
+  # A user unit, not a child of this ssh session, so the plan outlives the connection. However it ends, a
+  # bare `systemctl stop` included, ExecStopPost ends what the samples left outside the unit.
+  systemd-run --user --unit "$UNIT" --collect --setenv=FG_INSTANCE="$(cat "$INPUTS/instance")" --setenv=FG_LAB="$LAB" \
+    --setenv=FG_REFERENCE="${FG_REFERENCE:-1}" \
+    -p TimeoutStopSec=180 -p "ExecStopPost=/usr/bin/python3 -I $SWEEP end --lab $LAB" \
     --setenv=FG_RESULTS="$out/results" --setenv=PATH="$PATH" "${private[@]}" --working-directory="$LAB" \
     bash -lc "python3 bench/scripts/runner.py $out/plan.json > $out/runner.log 2>&1"
   echo "$1" > bench/current

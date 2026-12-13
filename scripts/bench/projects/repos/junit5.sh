@@ -4,6 +4,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 REPO=junit5
 URL=https://github.com/junit-team/junit-framework.git
 COMMIT=17dffc23ff11f082b8b700cd5017a925df527be5
+LANGUAGE=Java
 TOOLS=(gradle gradle-rerun fastgate fastgate-nocache)
 LEAF=jupiter-tests/src/test/java/org/junit/jupiter/api/AssertTrueAssertionsTests.java   # one test class
 SHARED=junit-platform-commons/src/main/java/org/junit/platform/commons/util/Preconditions.java  # used by every module
@@ -56,7 +57,8 @@ run_tool() {            # $1 = tool, $2 = checkout
   case $1 in
     gradle)       ./gradlew test -x :platform-tooling-support-tests:test --console=plain ;;
     gradle-rerun) ./gradlew test --rerun -x :platform-tooling-support-tests:test --console=plain ;;
-    fastgate|fastgate-nocache) fastgate_run "$1" ;;
+    fastgate*) fastgate_run "$1" ;;
+    *)         no_tool "$1" ;;
   esac
 }
 

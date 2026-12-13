@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write abseil-cpp.fastgate.toml from an abseil-cpp checkout with a configured CMake build.
+"""Write abseil-cpp-long.fastgate.toml from an abseil-cpp checkout with a configured CMake build.
 
 Usage: gen-abseil-cpp.py CHECKOUT OUT
 

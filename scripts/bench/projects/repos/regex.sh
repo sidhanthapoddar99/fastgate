@@ -4,6 +4,7 @@ source "$(dirname "${BASH_SOURCE[0]}")/_common.sh"
 REPO=regex
 URL=https://github.com/rust-lang/regex.git
 COMMIT=fde4946d4a3cb367338a21493ec91ec7106a12b4
+LANGUAGE="Rust on WebAssembly"
 TOOLS=(cargo-wasm fastgate)
 LEAF=regex-lite/src/lib.rs          # regex-lite is standalone: no other crate depends on it
 SHARED=regex-syntax/src/lib.rs      # the parser that regex-automata and regex are built on
@@ -40,7 +41,8 @@ run_tool() {            # $1 = tool, $2 = checkout
   cd "$2" || return
   case $1 in
     cargo-wasm) cargo test --target wasm32-wasip1 --locked --no-fail-fast "${PACKAGES[@]}" -- --skip "$NO_THREADS" ;;
-    fastgate|fastgate-nocache) fastgate_run "$1" ;;
+    fastgate*) fastgate_run "$1" ;;
+    *)         no_tool "$1" ;;
   esac
 }
 

@@ -16,7 +16,7 @@
 #   Configuration  setup [env] · check · status
 #   Worktrees      worktree create|list|remove|trim (named worktrees on a pool of warm slots in .worktrees/)
 #   Releases       merge · release status (what the release workflows on GitHub would publish)
-#   Benchmarks     aws up|status|push|run|pull|down|daily (one tagged server that ends by itself)
+#   Benchmarks     aws up|status|push|run|stop|pull|down|daily (one tagged server that ends by itself)
 #
 set -euo pipefail
 # The physical path (pwd -P): a checkout reached through a symlink still has one path, and builds,
@@ -64,6 +64,7 @@ ctl_help() {
   row "aws status"                      "the server's id, age, time left, cost so far and plan"
   row "aws push --commit REF | --slot NAME" "send that fastgate, the bench scripts and the private projects, and build there"
   row "aws run <plan>"                  "start one benchmark plan on the idle server"
+  row "aws stop"                        "end the running plan and everything it started; the server stays"
   row "aws pull [--to DIR]"             "copy every run's results here"
   row "aws down [--force]"              "pull the results, end the server, and prove that it and its disk are gone"
   row "aws daily --commit REF"          "up, push, run, pull and down in one go"
@@ -107,9 +108,9 @@ case "$cmd" in
   # ── benchmarks on AWS ────────────────────────────────────
   aws)      sub="${1:-}"
             case "$sub" in
-              up|status|push|run|pull|down|daily) shift; run "aws/$sub" "$@" ;;
-              ""|-h|--help) print_help aws "run benchmarks on one AWS server" 'aws up|status|push|run|pull|down|daily [-h]' \
-                $'Subcommands\n  up       start the server, and prove that it ends by itself\n  status   its id, age, time left, cost so far and plan\n  push     send a fastgate commit or worktree and the bench scripts, and build there\n  run      start one benchmark plan\n  pull     copy every run\'s results here\n  down     pull, end the server, and prove that it and its disk are gone\n  daily    all of these in one go\n\nSettings are in the AWS section of .env. Every subcommand takes --dry-run, which calls neither AWS nor ssh.' ;;
+              up|status|push|run|stop|pull|down|daily) shift; run "aws/$sub" "$@" ;;
+              ""|-h|--help) print_help aws "run benchmarks on one AWS server" 'aws up|status|push|run|stop|pull|down|daily [-h]' \
+                $'Subcommands\n  up       start the server, and prove that it ends by itself\n  status   its id, age, time left, cost so far and plan\n  push     send a fastgate commit or worktree and the bench scripts, and build there\n  run      start one benchmark plan\n  stop     end the running plan and everything it started\n  pull     copy every run\'s results here\n  down     pull, end the server, and prove that it and its disk are gone\n  daily    all of these in one go\n\nSettings are in the AWS section of .env. Every subcommand takes --dry-run, which calls neither AWS nor ssh.' ;;
               *) err "unknown aws subcommand: $sub"; say "run ${C_B}ctl aws --help${C_RESET}"; exit 1 ;;
             esac ;;
   # ── meta ─────────────────────────────────────────────────

@@ -74,7 +74,7 @@ const up = () => writeFile(join(fixture, "up"), "");
 
 const COMMANDS: Record<string, string[]> = {
   up: ["up"], status: ["status"], "push a commit": ["push", "--commit", "HEAD"], "push a worktree": ["push", "--slot", root],
-  run: ["run", "public"], pull: ["pull"], down: ["down"], daily: ["daily", "--commit", "HEAD", "--plan", "public"],
+  run: ["run", "public"], stop: ["stop"], pull: ["pull"], down: ["down"], daily: ["daily", "--commit", "HEAD", "--plan", "public"],
 };
 for (const [name, args] of Object.entries(COMMANDS)) {
   test(`a dry run of ${name} calls neither AWS nor ssh, and needs no settings`, async () => {
@@ -86,7 +86,7 @@ for (const [name, args] of Object.entries(COMMANDS)) {
 }
 
 test("every command explains itself, and ctl aws refuses an unknown one", async () => {
-  for (const command of ["up", "status", "push", "run", "pull", "down", "daily"]) {
+  for (const command of ["up", "status", "push", "run", "stop", "pull", "down", "daily"]) {
     const result = await aws([command, "--help"]);
     expect(result.code).toBe(0);
     expect(result.out).toContain(`ctl aws ${command}`);

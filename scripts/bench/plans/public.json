@@ -2,7 +2,7 @@
   {
     "repo": "ruff",
     "tools": [
-      "fastgate"
+      "fastgate-long"
     ],
     "scenarios": [
       "cold",
@@ -22,7 +22,7 @@
   {
     "repo": "vite",
     "tools": [
-      "fastgate"
+      "fastgate-long"
     ],
     "scenarios": [
       "cold",
@@ -42,7 +42,7 @@
   {
     "repo": "pydantic",
     "tools": [
-      "fastgate"
+      "fastgate-long"
     ],
     "scenarios": [
       "cold",
@@ -62,7 +62,7 @@
   {
     "repo": "prometheus",
     "tools": [
-      "fastgate"
+      "fastgate-long"
     ],
     "scenarios": [
       "cold",

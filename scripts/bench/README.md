@@ -6,8 +6,12 @@
 
 | Path | What it holds |
 |---|---|
-| `runner.py`, `measure.py`, `sampler.py` | run the cells, measure one command, sample the machine |
+| `runner.py`, `jobs.py` | the order of a plan's cells; one set-up, warm-up or sample, with its time limit |
+| `measure.py`, `sampler.py`, `sweep.py` | measure one command, sample the machine, find and end everything a sample started |
+| `adapter.py`, `checkouts.py`, `broken.py` | ask a project's adapter and prove its config; make the checkouts and worktrees; edit a checkout, and judge a broken edit |
 | `preflight.py`, `check-sample.py`, `summarise.py`, `shadow-summary.py` | refuse a bad setup, check a sample, sum up a run |
+| `samples.py`, `counts.py`, `compare.py` | read a sample's reports, read the case counts an own command prints, compare fastgate with the own command |
+| `tests/` | the harness against a toy project and a fake fastgate: `python3 -I scripts/bench/tests/test_harness.py` and `test_reading.py` |
 | `lab.sh` | the half of `ctl aws` that runs on the server |
 | `projects/repos/<repo>.sh`, `projects/configs/` | one adapter per public project, and the configs they use |
 | `plans/` | JSON plans; `runner.py` documents the format |
@@ -29,7 +33,25 @@ Projects that are not public stay out of this repo. `BENCH_PRIVATE_DIR` in `.env
 
 Downloaded dependencies (the Cargo registry, the pnpm store, Go modules, Maven artifacts, the uv cache) are shared, because no tool is judged on download speed.
 
+## The plans
+
+| Plan | What it is for |
+|---|---|
+| `v020-canary.json` | one sample per cell on every project, and every broken edit. It must be good before the long plan starts |
+| `v020.json` | the own command against fastgate, one project per language |
+| `public.json` | the older series: the long configs alone |
+
+`runner.py <plan> --check` proves in a second that every adapter, tool, config and scenario of a plan exists. `lab.sh start` runs it first.
+
+A sample has a time limit, from the plan's `limit_s` or `LIMITS` in `jobs.py`. At the limit, or after five minutes with next to no CPU use, it ends with everything it started and counts as a failure with its output. `ctl aws run` is ended by `lab.sh stop`, and a bare `systemctl --user stop fastgate-bench` ends the same processes.
+
+## The result
+
+`summarise.py` writes one table per language first: the own command against fastgate in each cell, the ratio, and `SLOWER` when fastgate's median is above the slowest sample of the own command. It lists wrong passes before anything else. The case counts of both must be equal, so a project whose own count could not be read fails the run. `--own-from <summary.json>` takes own samples from an earlier run on the same kind of machine.
+
 ## The functions
+
+Beside these, an adapter sets `LANGUAGE`, `CODE_EDIT` and `BREAKS`; `broken.py` documents the breaks. `LEAF_CODE_EDIT` and `SHARED_CODE_EDIT` replace `CODE_EDIT` for one file. `MORE_TOOLS` names tools that a plan may use and that the adapter does not run by default.
 
 ```bash
 # repos/ruff.sh — the example; every adapter defines all of these.
@@ -37,10 +59,12 @@ Downloaded dependencies (the Cargo registry, the pnpm store, Go modules, Maven a
 REPO=ruff
 URL=https://github.com/astral-sh/ruff.git
 COMMIT=b117d96a984357f7e7560e8672c4a382e203f5da
+LANGUAGE=Rust                                 # its table in the result
 TOOLS=(nextest fastgate cargo-test sccache)   # the own command first, then fastgate (and fastgate-nocache), then peers
 LEAF=crates/ruff_wasm/src/lib.rs              # a file nothing else depends on
 SHARED=crates/ruff_text_size/src/lib.rs       # a file many packages depend on
 COMMENT='//'                                  # the line-comment marker for both files
+CODE_EDIT='pub const FASTGATE_BENCH: &str = "{note}";'   # a line that changes what is built
 
 repo_setup() {          # $1 = checkout. Once per checkout, untimed: toolchains, installs, prebuilds.
   cd "$1" && mise trust -q && mise install -q && cargo fetch --locked
@@ -61,7 +85,8 @@ run_tool() {            # $1 = tool, $2 = checkout. Runs in the checkout; its ex
     nextest)    cargo nextest run --workspace --locked --build-jobs 8 --test-threads 8 ;;
     cargo-test) cargo test --workspace --locked -j 8 ;;
     sccache)    cargo nextest run --workspace --locked --build-jobs 8 --test-threads 8 ;;
-    fastgate)   fastgate run --json --no-fail-fast --config "$CONFIGS/ruff.fastgate.toml" --cache ;;
+    fastgate*)  fastgate_run "$1" ;;
+    *)          no_tool "$1" ;;      # without this line an unknown tool passes in no time
   esac
 }
 
@@ -85,27 +110,29 @@ An adapter may also define these; the runner calls each one only when it exists.
 | `after_sample <tool> <checkout>` | after every timed sample and every warm-up | nothing |
 | `before_warm <tool> <checkout>` | before a warm scenario's untimed warm-up run | nothing |
 | `want_full_run` | before a warm-up, so a change-selected tool runs everything once | nothing |
+| `truth_env` | before the fresh run that a broken edit is judged by, to turn off a cache that the language's own tool keeps | nothing |
 | `worktree_cleanup <worktree>` | after each fresh-worktree and four-worktree sample | `git worktree remove --force` |
 
 ## fastgate's own tools
 
-Every adapter runs two fastgate tools from one config, each with its own checkout and home. `fastgate` reuses a verified pass. `fastgate-nocache` runs the same selection fresh. `projects/repos/_common.sh` gives the helpers: `is_fastgate`, `fastgate_run` and `install_config`.
+Every adapter runs two fastgate tools from one config, each with its own checkout and home. `fastgate` reuses a verified pass. `fastgate-nocache` runs the same selection fresh. `projects/repos/_common.sh` gives the helpers: `is_fastgate`, `fastgate_run`, `install_config`, `config_name`, `no_tool`, and `phase build|test <command>`, which times the two halves of an own command.
 
 A name after `fastgate-` picks a variant, each with its own config, checkout and home:
 
 | Name | What it does |
 |---|---|
 | `fastgate-<label>` | any other config, with `--cache` |
+| `fastgate-long` | the hand-made config `<repo>-long.fastgate.toml`, with the reporter files it needs |
 | `fastgate-…-nocache` | every target fresh |
 | `fastgate-…-shadow` | `--cache-shadow`: every target runs, and the report says what would have been reused. `shadow-summary.py` sums it up |
 | `fastgate-arm-<x>` | a profile arm: the same target config as the other arms, and its own `[rust.test-profile]` from `configs/homes/<tool>.toml`. `preflight.py` refuses arms that differ in anything else |
 
-The runner sets `CELL` to the scenario as a plain shell variable, and `fastgate_run` reads it to pass `--no-cache` in the cold cell. An adapter that starts a new Bash must hand `CELL` on.
+The runner sets `CELL` to the scenario as a plain shell variable, and `fastgate_run` reads it to pass `--no-cache` in the cold cell. A block with `"as_user": true` runs the cold cell with `--cache` in its empty home, so fastgate pays for saving its passes as it does for a user, and its edits change code and not comments. An adapter that starts a new Bash must hand `CELL` on.
 
 ## Rules
 
 - `run_tool` runs the exact command a developer of that repo would run, with 8 workers where the tool takes a count.
 - `make_cold` never deletes downloaded dependencies or the toolchain, and never deletes `src/`.
-- An edit appends one comment line to `LEAF` or `SHARED`; the runner restores the original bytes after the sample and checks `git status` is clean.
+- An edit appends one line to `LEAF` or `SHARED`: a comment, or with `"as_user": true` the adapter's `CODE_EDIT`, because a comment leaves a Go or C test program as it was and so measures nothing; the runner restores the original bytes after the sample and checks `git status` is clean.
 - fastgate always runs with `--json`; the runner keeps `stdout.log` as its report.
 - A peer that cannot run in a scenario (for example `pytest-testmon` on a cold tree, which is just a full run) still runs; the result says what it did.

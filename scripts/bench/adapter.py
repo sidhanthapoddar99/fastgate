@@ -1,0 +1,102 @@
+"""The bridge from the bench scripts to one project's Bash adapter: where its files are, and how to ask it.
+
+Nothing here starts a timed run. runner.py and broken.py import it.
+"""
+
+import hashlib
+import os
+from pathlib import Path
+import shlex
+import subprocess
+
+LAB = Path(os.environ.get("FG_LAB") or Path.home() / "fastgate-lab")
+SCRIPTS = Path(__file__).resolve().parent
+RESULTS = Path(os.environ.get("FG_RESULTS") or LAB / "bench" / "results")
+PROJECTS = SCRIPTS / "projects"
+PRIVATE = os.environ.get("BENCH_PRIVATE_DIR")
+
+
+def sample_env(repo, tool):
+    """The one environment of a tool's warm-up and timed runs. A Rust pass key holds all of it, so a
+    variable that only one of the two sets makes every stored pass miss."""
+    return dict(os.environ, LC_ALL="C", BENCH_REPO=repo, BENCH_TOOL=tool)
+
+
+def project_root(repo):
+    """The folder whose repos/ holds the repo's adapter. Two adapters of one name are an error,
+    because picking one would hide which project ran."""
+    roots = [PROJECTS] + ([Path(PRIVATE)] if PRIVATE else [])
+    found = [root for root in roots if (root / "repos" / f"{repo}.sh").is_file()]
+    if len(found) != 1:
+        raise RuntimeError(f"{repo}: {len(found)} adapters in {', '.join(map(str, roots))}, not one")
+    return found[0]
+
+
+def with_adapter(repo, body):
+    """Bash text that loads the repo's adapter, then runs `body`."""
+    root = project_root(repo)
+    return (f"set -euo pipefail; export CONFIGS={shlex.quote(str(root / 'configs'))}; "
+            f"BENCH_COMMON={shlex.quote(str(PROJECTS / 'repos' / '_common.sh'))}; "
+            f"source {shlex.quote(str(root / 'repos' / (repo + '.sh')))}; {body}")
+
+
+def adapter_call(repo, body, cwd=None, check=True, capture=False, env=None):
+    """Run Bash with the repo's adapter sourced. `body` is Bash text. It has no time limit, so it is for
+    quick questions and clean-ups; anything that installs, builds or tests goes through limited() of jobs.py."""
+    return subprocess.run(["bash", "-c", with_adapter(repo, body)], cwd=cwd, check=check, text=True, env=env,
+                          capture_output=capture)
+
+
+def adapter_value(repo, expression):
+    """The words `expression` gives. They are split at NUL, because an edit may be several lines."""
+    return adapter_call(repo, f"printf '%s\\0' {expression}", capture=True).stdout.split("\0")[:-1]
+
+
+def tool_dir(repo, tool):
+    return LAB / "tools" / repo / tool
+
+
+def tool_home(repo, tool):
+    return LAB / "home" / repo / tool
+
+
+def is_fastgate(tool):
+    return tool == "fastgate" or tool.startswith("fastgate-")
+
+
+def sha256(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def git(checkout, *arguments):
+    return subprocess.run(["git", "-C", str(checkout), *arguments], check=True, text=True,
+                          capture_output=True).stdout
+
+
+def config_state(repo, tool, checkout):
+    """The config the next run of `tool` will read, proved to be the one that configs/ holds now.
+
+    install_config notes the config's name and its extra files in the checkout's Git folder. When configs/
+    has changed since, or the checkout's copy has, the config is installed again. Returns its name and
+    hash, and whether it was installed again. A fastgate tool with no note is an error, because nobody
+    could say which config it ran."""
+    note = Path(git(checkout, "rev-parse", "--path-format=absolute", "--git-path", "fastgate-bench-config").strip())
+    if not note.is_file():
+        if is_fastgate(tool):
+            raise RuntimeError(f"{repo}/{tool}: the adapter installed no config in {checkout}")
+        return {}
+    name, *extra = note.read_text().split()
+    configs = project_root(repo) / "configs"
+    pairs = [(configs / f"{name}.fastgate.toml", Path(checkout) / "fastgate.toml"),
+             *((configs / "files" / file, Path(checkout) / file) for file in extra)]
+
+    def stale():
+        differs = [there.name for here, there in pairs if not there.is_file() or sha256(here) != sha256(there)]
+        return differs or git(checkout, "status", "--porcelain", "--", *(there.name for _, there in pairs)).splitlines()
+
+    again = bool(stale())
+    if again:
+        adapter_call(repo, shlex.join(["install_config", str(checkout), name, *extra]), capture=True)
+        if left := stale():
+            raise RuntimeError(f"{repo}/{tool}: {left} in {checkout} still differs from {configs}")
+    return {"config": name, "config_sha256": sha256(pairs[0][0]), "config_reinstalled": again}

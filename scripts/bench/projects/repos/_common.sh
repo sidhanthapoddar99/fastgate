@@ -1,5 +1,10 @@
 # Helpers every adapter sources. CONFIGS is exported by the runner (or the prep scripts).
 
+# An adapter's breaks (broken.py says what each holds). Declared here, so that an adapter without one
+# gives an empty answer and not a Bash error.
+declare -gA BREAK_FILE=() BREAK_LINE=() BREAK_FIND=() BREAK_WHOLE=() BREAK_CASE=()
+declare -ga BREAKS=() MORE_TOOLS=()
+
 # Put the repo's fastgate config at the checkout root, where fastgate reads every path from, and
 # commit it in this checkout (a local commit on the instance only). An untracked or ignored config
 # is missing from HEAD, so `fastgate run --changed HEAD` sees "no earlier input state" for it and
@@ -7,7 +12,9 @@
 # checkout's HEAD carry the commit, so calling this again there commits nothing.
 # Extra files a config's commands need in the checkout, such as a retry reporter, go in with it:
 # an untracked file would count as a change. $3... = files under $CONFIGS/files/ to copy to the root.
-install_config() {      # $1 = checkout, $2 = repo, $3... = extra files
+# It notes the config's name and the extra files in the checkout's Git folder, so the runner can prove
+# before every run that the checkout still holds what configs/ holds now, and install it again if not.
+install_config() {      # $1 = checkout, $2 = the config's name, $3... = extra files
   local checkout=$1 repo=$2 file; shift 2
   cp "$CONFIGS/$repo.fastgate.toml" "$checkout/fastgate.toml"
   for file in "$@"; do cp "$CONFIGS/files/$file" "$checkout/$file"; done
@@ -16,6 +23,31 @@ install_config() {      # $1 = checkout, $2 = repo, $3... = extra files
     git -C "$checkout" -c user.name=fastgate-bench -c user.email=bench@localhost \
       commit -q --no-verify -m "fastgate config for the benchmark" -- fastgate.toml "$@"
   fi
+  printf '%s\n' "$repo" "$@" > "$(git -C "$checkout" rev-parse --path-format=absolute --git-path fastgate-bench-config)"
+}
+
+# The config a tool runs: <repo> for fastgate and for the own commands, <repo>-long for fastgate-long,
+# which is the hand-made config that the short one replaces.
+config_name() {         # $1 = repo, $2 = tool
+  local label=${2#fastgate}
+  is_fastgate "$2" || label=''
+  label=${label%-nocache}
+  printf '%s\n' "$1$label"
+}
+is_long() { [[ $1 == fastgate-long || $1 == fastgate-long-* ]]; }
+
+# An adapter's run_tool ends its `case` with this. A `case` without a match exits 0, so an unknown tool
+# would be the fastest pass of all.
+no_tool() { echo "$REPO: the adapter knows no tool $1" >&2; return 64; }
+
+# phase build|test <command…> — run one part of an own command and note its milliseconds for the sample.
+phase() {
+  local name=$1 start end rc=0; shift
+  start=$(date +%s%3N)
+  "$@" || rc=$?
+  end=$(date +%s%3N)
+  printf '%s %s\n' "$name" "$(( end - start ))" >> "${BENCH_PHASES:-/dev/null}"
+  return "$rc"
 }
 
 # Two fastgate tools share one config: `fastgate` runs with result reuse (--cache), and
@@ -25,14 +57,17 @@ install_config() {      # $1 = checkout, $2 = repo, $3... = extra files
 # A name ending in -shadow runs with --cache-shadow instead: every target runs fresh, and each
 # target's JSON row records whether a verified pass would have let the run skip it.
 # Rust targets reuse passes by default since 0.1.204, so a fresh run must say --no-cache. The cold
-# cell is always fresh. CELL is the runner's plain shell variable, never exported, because a Rust
-# pass key holds the whole environment and the cell's name would split it.
+# cell is always fresh. With AS_USER it keeps --cache: its home is empty, so it can reuse nothing, and it
+# pays for saving its passes as a user's first run does. The truth cell is the fresh run that a
+# broken-edit run is judged by. CELL and AS_USER are plain shell variables of the runner, never exported,
+# because a pass key may hold the whole environment, and the cell's name would split it.
 is_fastgate() { [[ $1 == fastgate || $1 == fastgate-* ]]; }
 fastgate_cache_flag() { # $1 = tool
   is_fastgate "$1" || return 0
   case $1:${CELL:-} in
     *-shadow:*) echo --cache-shadow ;;
-    *-nocache:*|*:cold) echo --no-cache ;;
+    *-nocache:*|*:truth) echo --no-cache ;;
+    *:cold) if [[ -n ${AS_USER:-} ]]; then echo --cache; else echo --no-cache; fi ;;
     *) echo --cache ;;
   esac
 }
@@ -85,7 +120,9 @@ fastgate_run() {        # $1 = tool
   # target's pass key holds fastgate's whole environment, so before 0.1.212, which strips it, no run
   # could match the last one; a shell an agent types into has no such variable.
   unset INVOCATION_ID
-  if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
+  # An adapter whose tool keeps a cache of its own, such as Go, turns it off here for the truth run.
+  if [[ ${CELL:-} == truth ]] && declare -F truth_env >/dev/null; then truth_env; fi
+  if [[ ${CELL:-} != truth && ${CELL:-} != broken-plain ]] && tree_dirty; then
     fastgate run --json --no-fail-fast $cache --changed HEAD
   else
     fastgate run --json --no-fail-fast $cache

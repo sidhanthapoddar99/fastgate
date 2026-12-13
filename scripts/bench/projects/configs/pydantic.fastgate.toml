@@ -1,37 +1,6 @@
-# fastgate.toml for pydantic 25159a9291: one pytest target over the repo's own test paths (tests/),
-# with a JUnit report so fastgate judges each case. fastgate has no Python import graph, so any
-# change to pydantic/ or tests/ runs the whole suite; docs-only changes run nothing.
-
-# fastgate 0.1.198 (5c2b3a57) asks for its whole memory budget on a first run, then waits for that
-# plus the reserve to be free, which an idle 32 GiB machine never has. 85% of the budget leaves room.
-[share]
-memory = "85%"
-
-[defaults]
+# fastgate.toml for pydantic 25159a9291: the root's pytest suite, as `pytest` runs it. pydantic-core/ has a
+# suite of its own, which that command does not run.
+# No rule ignores docs/, because tests/test_docs.py runs the examples there.
+[target.python]
+runner = "pytest"
 budget = "1m"
-
-[group.repo]
-reaches = ["@default"]
-description = "The project manifest, the lockfile and the Python version"
-
-[[rule]]
-paths = ["pyproject.toml", "uv.lock", ".python-version", "Makefile", "fastgate_pytest_retries.py"]
-owner = "repo"
-
-[[rule]]
-paths = ["docs/**", "*.md", ".github/**", "release/**", "mkdocs.yml", "build-docs.sh"]
-ignore = true
-
-# fastgate sets TMPDIR to a deep folder in its RAM scratch, which makes tests/types/test_path.py's
-# socket test fail ("AF_UNIX path too long", 108 bytes). pytest's temp folders go to a short
-# per-checkout folder under ~/.cache instead, so the suite passes as it does under plain pytest.
-# fastgate_pytest_retries.py is fastgate's pytest plugin: it gives every case fastgate.retries,
-# which result reuse needs. The adapter commits it beside this file, so `python -m pytest`
-# imports it from the checkout root. Reuse-eligible targets get no HOME, so the command sets it.
-[target.pytest]
-runner = "command"
-command = ["bash", "-c", "export HOME=\"$(getent passwd \"$(id -u)\" | cut -d: -f6)\"; mkdir -p \"$HOME/.cache/fg-pytest\" && exec uv run --frozen python -m pytest -p fastgate_pytest_retries --basetemp=\"$HOME/.cache/fg-pytest/$(pwd | md5sum | cut -c1-12)\" --junitxml=\"$FASTGATE_JUNIT\""]
-junit = true
-owns = ["pydantic/**", "tests/**", "pydantic-core/**"]
-cache-inputs = "declared"
-path-independent = true
