@@ -20,8 +20,6 @@ pub(crate) fn view(running: Vec<Running>, waiting: Vec<Waiting>) -> QueueView {
         },
         running,
         waiting,
-        held_projects: Vec::new(),
-        held_runs: Vec::new(),
         damaged: Vec::new(),
         memory_start_block: None,
     }

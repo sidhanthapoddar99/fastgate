@@ -156,8 +156,6 @@ fn view(s: &Snapshot, running: Vec<Running>, clock: Clock) -> QueueView {
         },
         running,
         waiting: s.waiting.iter().map(waiting).collect(),
-        held_projects: Vec::new(),
-        held_runs: Vec::new(),
         damaged: s
             .damaged
             .iter()

@@ -78,8 +78,6 @@ pub(super) fn queue() -> QueueView {
             ),
         ],
         waiting: vec![web(), fastgate()],
-        held_projects: Vec::new(),
-        held_runs: Vec::new(),
         damaged: Vec::new(),
         memory_start_block: None,
     }

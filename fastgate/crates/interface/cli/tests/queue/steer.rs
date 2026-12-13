@@ -56,13 +56,6 @@ fn cancelling_the_live_holder_frees_budget_for_a_waiter() {
         !s.runtime().join("fastgate/queue/v5/holds").exists(),
         "this generation has no holds folder"
     );
-    let (view, out) = s.json(&["status", "--machine"]);
-    assert_eq!(code(&out), 0);
-    assert_eq!(
-        view["status"]["queue"]["held_projects"],
-        serde_json::json!([])
-    );
-    assert_eq!(view["status"]["queue"]["held_runs"], serde_json::json!([]));
     launched(&s, "full");
     let (doc, out) = s.json(&["queue", "cancel", "full"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));

@@ -13,8 +13,6 @@ pub struct QueueView {
     pub budget: Budget,
     pub running: Vec<Running>,
     pub waiting: Vec<Waiting>,
-    pub held_projects: Vec<String>,
-    pub held_runs: Vec<String>,
     /// Live entries that cannot be read.
     pub damaged: Vec<Damaged>,
     /// Why running runs cannot start new work under the current memory reading.

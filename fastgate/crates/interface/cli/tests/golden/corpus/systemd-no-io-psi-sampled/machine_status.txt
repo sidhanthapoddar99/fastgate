@@ -48,8 +48,6 @@ exit: Some(0)
       },
       "running": [],
       "waiting": [],
-      "held_projects": [],
-      "held_runs": [],
       "damaged": [],
       "memory_start_block": null
     },

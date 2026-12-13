@@ -1041,8 +1041,6 @@
         "budget",
         "running",
         "waiting",
-        "held_projects",
-        "held_runs",
         "damaged",
         "memory_start_block"
       ],
@@ -1071,18 +1069,6 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/waiting"
-          }
-        },
-        "held_projects": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          }
-        },
-        "held_runs": {
-          "type": "array",
-          "items": {
-            "type": "string"
           }
         },
         "damaged": {
@@ -2068,8 +2054,6 @@
             "budget",
             "running",
             "waiting",
-            "held_projects",
-            "held_runs",
             "damaged",
             "memory_start_block"
           ],
@@ -2101,18 +2085,6 @@
               "type": "array",
               "items": {
                 "$ref": "#/$defs/waiting"
-              }
-            },
-            "held_projects": {
-              "type": "array",
-              "items": {
-                "type": "string"
-              }
-            },
-            "held_runs": {
-              "type": "array",
-              "items": {
-                "type": "string"
               }
             },
             "damaged": {
