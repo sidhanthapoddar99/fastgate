@@ -1,0 +1,58 @@
+//! What Rust's own test harness says about the one case it ran.
+
+use super::pretty;
+use fastgate_run::case::Reported;
+
+/// The outcome of the case `name`, from the one line libtest writes to its log file.
+pub(super) fn witness(
+    name: &str,
+    record: &[u8],
+    exit: Option<i32>,
+) -> Result<Reported, &'static str> {
+    if record.is_empty() {
+        return Err("libtest did not write the --logfile verdict witness");
+    }
+    let text = std::str::from_utf8(record).map_err(|_| "libtest's outcome was not UTF-8")?;
+    if !text.ends_with('\n') {
+        return Err("libtest did not complete an outcome record");
+    }
+    // A should-panic case that did not panic as it should has its reason, of one line or several,
+    // between the status and its name.
+    let reasoned = text
+        .strip_prefix("failed: ")
+        .and_then(|rest| rest.trim_end_matches('\n').strip_suffix(name))
+        .is_some_and(|reason| reason.ends_with(' '));
+    if reasoned && exit == Some(101) {
+        return Ok(Reported::Failed);
+    }
+    let mut rows = text.lines();
+    let (status, case) = rows
+        .next()
+        .and_then(|line| line.split_once(' '))
+        .ok_or("libtest did not report the requested case")?;
+    if case != name || rows.next().is_some() {
+        return Err("libtest did not report exactly the requested case");
+    }
+    match (status, exit) {
+        ("ok", Some(0)) => Ok(Reported::Passed),
+        ("failed", Some(101)) => Ok(Reported::Failed),
+        _ => Err("libtest's exit and outcome did not agree"),
+    }
+}
+
+/// The case's own time, from the summary libtest prints.
+pub(super) fn case_summary(stdout: &str, reported: Reported) -> Option<pretty::Summary> {
+    let mut summary_lines = stdout
+        .lines()
+        .filter(|line| line.starts_with("test result: "));
+    let summary = pretty::summary(summary_lines.next()?).ok()??;
+    // Nested harnesses may print their own summaries on the same inherited stdout.
+    // When this happens the outcome file still proves the case, but stdout proves no time.
+    if summary_lines.next().is_some() || summary.ignored != 0 || summary.measured != 0 {
+        return None;
+    }
+    match (reported, summary.passed, summary.failed) {
+        (Reported::Passed, 1, 0) | (Reported::Failed, 0, 1) => Some(summary),
+        _ => None,
+    }
+}

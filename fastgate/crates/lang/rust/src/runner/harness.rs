@@ -1,5 +1,7 @@
 //! Parse the inventory and the completed single-case transcript emitted by libtest.
 
+mod libtest;
+mod mimic;
 mod parallel;
 
 use super::{
@@ -13,6 +15,7 @@ use fastgate_run::case::{CaseId, CaseResult, Reported, output::Output};
 use fastgate_run::contract::{Filter, RunCtx};
 use fastgate_run::process::{Captured, NativeCase};
 use fastgate_workspace::config::project::RunIgnored;
+use libtest::{case_summary, witness};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,7 +23,8 @@ use std::time::{Duration, Instant};
 const CASE_CAPTURE: usize = 4 * 1024 * 1024;
 const CASE_OUTPUT: usize = 64 * 1024;
 const OUTCOME_FILE: &str = "libtest-outcome";
-const OUTCOME_LIMIT: usize = 64 * 1024;
+/// A harness may write the whole text of a failure to its log file.
+const OUTCOME_LIMIT: usize = CASE_CAPTURE;
 
 pub(super) struct Case {
     pub id: CaseId,
@@ -236,7 +240,7 @@ fn names(bytes: &[u8]) -> Result<BTreeSet<String>, &'static str> {
         match kind {
             "test" if names.insert(name.to_owned()) => {}
             "test" => return Err("libtest listed a case twice"),
-            "benchmark" => {}
+            "benchmark" | "bench" => {}
             _ => return Err("libtest listed an unsupported case kind"),
         }
     }
@@ -381,14 +385,30 @@ impl Case {
                     .unwrap_or(rest)
             });
         let wall = output.end.wall;
+        let record = match output.end.killed {
+            true => None,
+            false => folder
+                .read_bounded(OUTCOME_FILE, OUTCOME_LIMIT)
+                .map_err(|why| incomplete(ctx, why))?,
+        };
+        let record = record.unwrap_or_default();
+        let report = mimic::report(&record);
+        // A harness that reports to its log file leaves the text of a failure only there.
+        let stdout = match report {
+            Some(Ok(report)) => stdout + report,
+            _ => stdout,
+        };
         let (reported, duration) = if output.end.killed {
             (Reported::TimedOut, Some(wall))
         } else {
-            let record = folder
-                .read_bounded(OUTCOME_FILE, OUTCOME_LIMIT)
-                .map_err(|why| incomplete(ctx, why))?
-                .unwrap_or_default();
-            let reported = witness(&self.name, &record, output.end.exit).map_err(|why| {
+            let judged = match report {
+                Some(report) => report
+                    .and_then(|report| mimic::outcome(&self.name, report, output.end.exit))
+                    .map(|(reported, summary)| (reported, Some(summary))),
+                None => witness(&self.name, &record, output.end.exit)
+                    .map(|reported| (reported, case_summary(&stdout, reported))),
+            };
+            let (reported, summary) = judged.map_err(|why| {
                 let details = retained(&stdout, stderr).0;
                 incomplete(ctx, format!("test {}: {why}\n{details}", self.id))
             })?;
@@ -396,8 +416,7 @@ impl Case {
                 Reported::Passed if !forced_retirement => ctx.run.budget,
                 _ => None,
             };
-            let duration = case_summary(&stdout, reported)
-                .and_then(|summary| measured(&summary, wall, budget));
+            let duration = summary.and_then(|summary| measured(&summary, wall, budget));
             (reported, duration)
         };
         let mut row = CaseResult::new(self.id.clone(), reported, duration);
@@ -440,54 +459,6 @@ fn measured(
     // Stable libtest rounds its suite timing. Keep that value for history, but refuse to
     // decide a pass when rounding could put it on either side of the budget.
     (!budget.is_some_and(|budget| (fastest..slowest).contains(&budget))).then_some(elapsed)
-}
-
-fn witness(name: &str, record: &[u8], exit: Option<i32>) -> Result<Reported, &'static str> {
-    if record.is_empty() {
-        return Err("libtest did not write the --logfile verdict witness");
-    }
-    let text = std::str::from_utf8(record).map_err(|_| "libtest's outcome was not UTF-8")?;
-    if !text.ends_with('\n') {
-        return Err("libtest did not complete an outcome record");
-    }
-    // A should-panic case that did not panic as it should has its reason, of one line or several,
-    // between the status and its name.
-    let reasoned = text
-        .strip_prefix("failed: ")
-        .and_then(|rest| rest.trim_end_matches('\n').strip_suffix(name))
-        .is_some_and(|reason| reason.ends_with(' '));
-    if reasoned && exit == Some(101) {
-        return Ok(Reported::Failed);
-    }
-    let mut rows = text.lines();
-    let (status, case) = rows
-        .next()
-        .and_then(|line| line.split_once(' '))
-        .ok_or("libtest did not report the requested case")?;
-    if case != name || rows.next().is_some() {
-        return Err("libtest did not report exactly the requested case");
-    }
-    match (status, exit) {
-        ("ok", Some(0)) => Ok(Reported::Passed),
-        ("failed", Some(101)) => Ok(Reported::Failed),
-        _ => Err("libtest's exit and outcome did not agree"),
-    }
-}
-
-fn case_summary(stdout: &str, reported: Reported) -> Option<pretty::Summary> {
-    let mut summary_lines = stdout
-        .lines()
-        .filter(|line| line.starts_with("test result: "));
-    let summary = pretty::summary(summary_lines.next()?).ok()??;
-    // Nested harnesses may print their own summaries on the same inherited stdout.
-    // When this happens the outcome file still proves the case, but stdout proves no time.
-    if summary_lines.next().is_some() || summary.ignored != 0 || summary.measured != 0 {
-        return None;
-    }
-    match (reported, summary.passed, summary.failed) {
-        (Reported::Passed, 1, 0) | (Reported::Failed, 0, 1) => Some(summary),
-        _ => None,
-    }
 }
 
 #[cfg(test)]

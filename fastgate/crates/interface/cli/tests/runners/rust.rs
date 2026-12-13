@@ -10,6 +10,7 @@ mod cancelled;
 mod listing;
 #[cfg(target_os = "linux")]
 mod pooled;
+mod reporting;
 mod width;
 
 const TARGET: &str = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n";
