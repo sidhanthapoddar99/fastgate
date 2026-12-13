@@ -25,10 +25,9 @@
 //! - `build.lock`: locked by whichever member's funded build runs.
 //! - `building-g`: locked, beside `build.lock`, by the funded build of group `g`.
 
-use fastgate_base::fs::flock::{FileLock, open_lock_file};
+use fastgate_base::fs::flock::{FileLock, held, open_lock_file};
 use fastgate_run::folder::Folder;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs::TryLockError;
 use std::path::PathBuf;
 
 /// The run folder's child that holds one ledger per output folder. A target's name never starts
@@ -145,7 +144,7 @@ impl Ledger {
 
     fn exclusive(&self, name: &str) -> Result<FileLock, String> {
         let file = open_lock_file(&self.folder.path().join(name)).map_err(|why| why.to_string())?;
-        FileLock::try_exclusive(file).map_err(|_| format!("another process holds `{name}`"))
+        FileLock::past_looks(file).map_err(|_| format!("another process holds `{name}`"))
     }
 
     /// Whether a funded build of the folder may run now: its lock is held, or cannot be tried.
@@ -163,7 +162,7 @@ impl Ledger {
         named(member)?;
         let path = self.folder.path().join(format!("{USING}{member}"));
         let file = open_lock_file(&path).map_err(|why| why.to_string())?;
-        FileLock::try_exclusive(file)
+        FileLock::past_looks(file)
             .map_err(|_| format!("another process marks `{member}` as running its own work"))
     }
 
@@ -214,17 +213,6 @@ fn child(parent: &Folder, name: &str) -> Result<Folder, String> {
     Folder::open_private(&path)
         .or_else(|_| parent.claim_child(name))
         .or_else(|_| Folder::open_private(&path))
-}
-
-/// Whether someone holds the lock at `path`, or `None` when it cannot be told. A free lock is
-/// released at once, so a look never keeps it.
-fn held(path: &std::path::Path) -> Option<bool> {
-    let file = open_lock_file(path).ok()?;
-    match FileLock::try_exclusive(file) {
-        Ok(_free) => Some(false),
-        Err(TryLockError::WouldBlock) => Some(true),
-        Err(TryLockError::Error(_)) => None,
-    }
 }
 
 /// `name`, when it is one plain file name.

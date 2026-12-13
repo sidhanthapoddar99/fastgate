@@ -9,7 +9,7 @@ fn member(dir: &Path, width: usize) -> Member {
 }
 
 fn member_until(dir: &Path, width: usize, deadline: Instant) -> Member {
-    Member::enter(dir.to_owned(), width, deadline).expect("joined")
+    Member::enter(dir.to_owned(), unique_name(), width, deadline).expect("joined")
 }
 
 #[test]
@@ -26,6 +26,46 @@ fn a_new_member_holds_its_slots_so_nobody_borrows_them() {
         b.borrow().is_none(),
         "slot 0 is still a's and slot 1 is taken"
     );
+}
+
+/// Another target's look holds a file's lock for a moment. A member that gave up then would run
+/// alone, on its own width only, for the whole run.
+#[test]
+fn a_member_that_joins_waits_for_anothers_look_at_each_of_its_files() {
+    for file in ["busy", "member", "slot-0", "slot-1"] {
+        let dir = pool();
+        let path = dir.path().join(format!("new.{file}"));
+        let look = FileLock::exclusive(open_lock_file(&path).expect("file")).expect("look");
+        std::thread::scope(|scope| {
+            let deadline = Instant::now() + Duration::from_secs(60);
+            let at = dir.path().to_owned();
+            let joining = scope.spawn(move || Member::enter(at, "new".into(), 2, deadline));
+            std::thread::sleep(Duration::from_millis(50));
+            drop(look);
+            let joined = joining.join().expect("join");
+            assert!(joined.is_some(), "a look at `{file}` kept the member out");
+        });
+    }
+}
+
+/// A member's slots exist one by one while it joins. None is lent before it holds them all.
+#[test]
+fn a_member_that_still_joins_lends_nothing() {
+    let dir = pool();
+    let path = dir.path().join("new.slot-1");
+    let look = FileLock::exclusive(open_lock_file(&path).expect("file")).expect("look");
+    std::thread::scope(|scope| {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        let at = dir.path().to_owned();
+        let joining = scope.spawn(move || Member::enter(at, "new".into(), 2, deadline));
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            !lends(dir.path(), "new"),
+            "its second slot is not its own yet"
+        );
+        drop(look);
+        assert!(joining.join().expect("join").is_some());
+    });
 }
 
 #[test]
@@ -161,6 +201,29 @@ fn a_member_lingers_while_another_wants_a_slot() {
         Duration::ZERO,
         "a member that left waits for nothing"
     );
+}
+
+/// A borrower at its thread cap wants no further slot while it still has cases waiting, and goes
+/// on with them on the slots it has.
+#[test]
+fn a_member_lingers_while_a_borrower_that_wants_no_more_runs_on_its_slot() {
+    let dir = pool();
+    let (a, b) = (member(dir.path(), 2), member(dir.path(), 1));
+    b.wants(true);
+    a.give_all();
+    let lent = b.borrow().expect("lent");
+    b.wants(false);
+    std::thread::scope(|scope| {
+        let lingering = scope.spawn(|| a.linger(|| false));
+        std::thread::sleep(Duration::from_millis(80));
+        let stayed = !lingering.is_finished();
+        let next = lent.usable();
+        drop(lent);
+        lingering.join().expect("linger");
+        assert!(stayed, "a leaves only once b's case is off its slot");
+        assert!(next, "b's next case can start on the slot");
+    });
+    assert_eq!(a.linger(|| false), Duration::ZERO, "nobody uses a's slots");
 }
 
 #[test]

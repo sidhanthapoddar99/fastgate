@@ -394,6 +394,50 @@ fn a_finished_target_does_not_stay_for_a_target_that_cannot_borrow() {
     assert_eq!(lingered(&quick_log), None, "{quick_log}");
 }
 
+/// `busy` may run two cases at once and starts with one slot, so it reaches its cap on the slot
+/// `quick` lends. It wants no third slot then, but `quick` must stay: were it to leave, `busy` would
+/// run the rest of its queue one case at a time. `quick`'s build script waits for `busy`'s first
+/// case, so `busy` has its cases listed and waiting before `quick`'s own case can end.
+#[test]
+fn a_target_at_its_thread_cap_keeps_the_lent_slot_it_runs_on() {
+    let busy = sleepers(16, 1);
+    let sample = workspace(
+        "[share]\ncpu = '2'\n\
+         [target.quick]\nrunner = 'rust'\npackages = ['quick']\nthreads = 2\n\
+         [target.busy]\nrunner = 'rust'\npackages = ['busy']\nthreads = 2\n",
+        &[
+            (
+                "quick",
+                "#[test] fn quick() { std::thread::sleep(std::time::Duration::from_secs(2)); }\n",
+            ),
+            ("busy", busy.as_str()),
+        ],
+    );
+    fs::write(
+        sample.dir.path().join("quick/build.rs"),
+        r#"fn main() {
+    let marks = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../case-marks");
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(45);
+    while !marks.join("sleep-0").exists() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+"#,
+    )
+    .expect("build script");
+    let (doc, exit) = run(&sample, &["quick", "busy"]);
+    let (quick, busy) = (target(&doc, "quick"), target(&doc, "busy"));
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(busy["cases"]["passed"], 16, "{doc}");
+    let (quick_log, busy_log) = (log(quick), log(busy));
+    // `busy` has over ten seconds of cases left for its two slots when `quick`'s case ends.
+    let lent = lingered(&quick_log).unwrap_or(0.0);
+    assert!(
+        lent >= 3.0,
+        "quick lent for {lent} s: {quick_log}\n{busy_log}"
+    );
+}
+
 /// `quick` ends long before `busy` and lends its slot while `busy` still has cases waiting. That
 /// time is the run's, not `quick`'s, so `quick`'s report leaves it out.
 #[test]

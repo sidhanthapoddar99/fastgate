@@ -11,14 +11,19 @@ use std::time::{Duration, Instant};
 /// What a case's history says of when it should start: a recent failure, then its long time.
 type Rank = (bool, Option<Duration>);
 
-/// A case the queue holds, named by its ID.
+/// A case the queue holds, named by its ID and the test binary that runs it.
 pub(in crate::runner) trait Named: Clone {
     fn id(&self) -> &CaseId;
+    fn binary(&self) -> &str;
 }
 
 impl Named for std::sync::Arc<crate::runner::harness::Case> {
     fn id(&self) -> &CaseId {
         &self.id
+    }
+
+    fn binary(&self) -> &str {
+        &self.binary.id
     }
 }
 
@@ -30,6 +35,10 @@ pub(in crate::runner) struct Queue<'q, T> {
 
 struct State<T> {
     waiting: BinaryHeap<Waiting<T>>,
+    /// Cases added per `(binary, rank)` so each binary gets `first_rounds` interleaved turns even
+    /// if its cases arrive across multiple `add` calls or link late.
+    seen: BTreeMap<(String, Rank), usize>,
+    first_rounds: usize,
     open: bool,
     stopped: bool,
     added: u64,
@@ -37,6 +46,9 @@ struct State<T> {
 
 struct Waiting<T> {
     rank: Rank,
+    /// `Some(Reverse(round))` for a binary's first `first_rounds` cases at this rank, `None`
+    /// after those rounds so remaining cases drain in original inventory order.
+    first_round: Option<Reverse<usize>>,
     added: Reverse<u64>,
     case: T,
 }
@@ -57,16 +69,19 @@ impl<T> PartialOrd for Waiting<T> {
 
 impl<T> Ord for Waiting<T> {
     fn cmp(&self, other: &Self) -> Ordering {
-        (self.rank, self.added).cmp(&(other.rank, other.added))
+        (self.rank, self.first_round, self.added).cmp(&(other.rank, other.first_round, other.added))
     }
 }
 
 impl<'q, T: Named> Queue<'q, T> {
-    /// An empty queue, open for cases, ranked by `history`.
-    pub(in crate::runner) fn open(history: &'q [CasePriority]) -> Self {
+    /// An empty queue, open for cases, interleaving one case per binary for `first_rounds`
+    /// whenever cases share the same history rank.
+    pub(in crate::runner) fn open(history: &'q [CasePriority], first_rounds: usize) -> Self {
         Self {
             state: Mutex::new(State {
                 waiting: BinaryHeap::new(),
+                seen: BTreeMap::new(),
+                first_rounds: first_rounds.max(1),
                 open: true,
                 stopped: false,
                 added: 0,
@@ -82,11 +97,24 @@ impl<'q, T: Named> Queue<'q, T> {
     /// Adds cases in their inventory order.
     pub(in crate::runner) fn add(&self, cases: impl IntoIterator<Item = T>) {
         let mut state = self.state();
+        let first_rounds = state.first_rounds;
         for case in cases {
             let rank = self.history.get(case.id()).copied().unwrap_or_default();
+            let count = state
+                .seen
+                .entry((case.binary().to_owned(), rank))
+                .or_insert(0);
+            let round = *count;
+            *count += 1;
+            let first_round = (round < first_rounds).then_some(Reverse(round));
             let added = Reverse(state.added);
             state.added += 1;
-            state.waiting.push(Waiting { rank, added, case });
+            state.waiting.push(Waiting {
+                rank,
+                first_round,
+                added,
+                case,
+            });
         }
         self.changed.notify_all();
     }
@@ -135,10 +163,16 @@ impl<'q, T: Named> Queue<'q, T> {
         }
     }
 
-    /// Drops the waiting cases `keep` refuses.
-    pub(in crate::runner) fn retain(&self, keep: impl Fn(&T) -> bool) {
+    /// Drops the waiting cases `keep` refuses and resets round counters for any `reset_binaries`
+    /// whose stale early cases are being replaced.
+    pub(in crate::runner) fn retain(&self, keep: impl Fn(&T) -> bool, reset_binaries: &[&str]) {
         let mut state = self.state();
         state.waiting.retain(|waiting| keep(&waiting.case));
+        if !reset_binaries.is_empty() {
+            state
+                .seen
+                .retain(|(bin, _), _| !reset_binaries.contains(&bin.as_str()));
+        }
         self.changed.notify_all();
     }
 
@@ -181,10 +215,20 @@ mod tests {
         fn id(&self) -> &CaseId {
             self
         }
+
+        fn binary(&self) -> &str {
+            self.0.split_once(' ').map_or(self.0.as_str(), |(b, _)| b)
+        }
     }
 
     fn drained<'a>(queue: &Queue<'_, &'a CaseId>) -> Vec<&'a CaseId> {
         std::iter::from_fn(|| queue.claim()).collect()
+    }
+
+    fn bin_cases(binary: &str, count: usize) -> Vec<CaseId> {
+        (0..count)
+            .map(|i| CaseId(format!("{binary} c{i:03}")))
+            .collect()
     }
 
     #[test]
@@ -202,7 +246,7 @@ mod tests {
                 p95: Some(Duration::from_secs(8)),
             },
         ];
-        let queue = Queue::open(&priors);
+        let queue = Queue::open(&priors, 1);
         queue.add([&a, &b, &c, &d]);
         assert_eq!(drained(&queue), [&b, &d, &a, &c]);
     }
@@ -215,7 +259,7 @@ mod tests {
             last_failed: false,
             p95: Some(Duration::from_secs(9)),
         }];
-        let queue = Queue::open(&priors);
+        let queue = Queue::open(&priors, 1);
         queue.add([&short, &long]);
         assert_eq!(queue.claim(), Some(&short));
         queue.add([&later]);
@@ -225,7 +269,7 @@ mod tests {
     #[test]
     fn an_open_queue_waits_and_a_closed_or_stopped_one_ends() {
         let a = CaseId("a".into());
-        let queue = Queue::open(&[]);
+        let queue = Queue::open(&[], 1);
         let soon = Instant::now() + Duration::from_millis(30);
         assert_eq!(queue.claim_wait(soon), None, "the deadline ends the wait");
         assert!(!queue.finished());
@@ -241,12 +285,101 @@ mod tests {
             queue.claim_wait(Instant::now() + Duration::from_secs(30)),
             None
         );
-        let stopped = Queue::open(&[]);
+        let stopped = Queue::open(&[], 1);
         stopped.add([&a]);
         assert!(stopped.has_waiting());
         assert!(stopped.stop());
         assert!(!stopped.stop(), "only the first stop counts");
         assert!(stopped.finished() && !stopped.has_waiting());
         assert_eq!(stopped.claim(), None);
+    }
+
+    #[test]
+    fn first_rounds_interleave_one_case_per_binary_for_pool_slots() {
+        let a = bin_cases("bin_a", 100);
+        let b = bin_cases("bin_b", 5);
+        let c = bin_cases("bin_c", 1);
+        let queue = Queue::open(&[], 4);
+        queue.add(a.iter().chain(b.iter()).chain(c.iter()));
+        let got = drained(&queue);
+        // Round 0: one case from each binary in order.
+        assert_eq!(&got[0..3], &[&a[0], &b[0], &c[0]]);
+        // Rounds 1..3: remaining binaries take turns up to 4 rounds total.
+        assert_eq!(&got[3..9], &[&a[1], &b[1], &a[2], &b[2], &a[3], &b[3]]);
+        // After the 4 first rounds, remaining cases drain in original inventory order.
+        let mut rest: Vec<&CaseId> = a[4..].iter().collect();
+        rest.push(&b[4]);
+        assert_eq!(&got[9..], rest.as_slice());
+    }
+
+    #[test]
+    fn recent_failure_starts_before_every_first_round_case() {
+        let a = bin_cases("bin_a", 10);
+        let b = bin_cases("bin_b", 5);
+        let c = bin_cases("bin_c", 2);
+        let priors = [CasePriority {
+            case: a[7].clone(),
+            last_failed: true,
+            p95: None,
+        }];
+        let queue = Queue::open(&priors, 4);
+        queue.add(a.iter().chain(b.iter()));
+        assert_eq!(queue.claim(), Some(&a[7]));
+        // Even a late-linked binary's round-0 case stays behind a waiting recent failure.
+        let priors2 = [CasePriority {
+            case: b[4].clone(),
+            last_failed: true,
+            p95: None,
+        }];
+        let queue2 = Queue::open(&priors2, 4);
+        queue2.add(a.iter().chain(b.iter()));
+        queue2.add(c.iter());
+        assert_eq!(queue2.claim(), Some(&b[4]));
+        assert_eq!(queue2.claim(), Some(&a[0]));
+        assert_eq!(queue2.claim(), Some(&b[0]));
+        assert_eq!(queue2.claim(), Some(&c[0]));
+    }
+
+    #[test]
+    fn late_linked_binary_starts_its_first_case_before_remaining_first_binary_cases() {
+        let a = bin_cases("bin_a", 20);
+        let b = bin_cases("bin_b", 5);
+        let queue = Queue::open(&[], 4);
+        queue.add(a.iter());
+        // Claim past all 4 first rounds of binary A into its tail (`a[4], a[5]`).
+        for expected in &a[0..6] {
+            assert_eq!(queue.claim(), Some(expected));
+        }
+        // Binary B links late: its 4 first-round cases jump ahead of `a[6..20]`.
+        queue.add(b.iter());
+        let rest = drained(&queue);
+        assert_eq!(&rest[0..4], &[&b[0], &b[1], &b[2], &b[3]]);
+        assert_eq!(rest[4], &a[6]);
+        assert_eq!(rest.last().copied(), Some(&b[4]));
+    }
+
+    #[test]
+    fn same_history_and_inventory_produce_identical_total_order() {
+        let a = bin_cases("bin_a", 12);
+        let b = bin_cases("bin_b", 6);
+        let c = bin_cases("bin_c", 3);
+        let priors = [
+            CasePriority {
+                case: b[3].clone(),
+                last_failed: true,
+                p95: Some(Duration::from_millis(50)),
+            },
+            CasePriority {
+                case: a[9].clone(),
+                last_failed: false,
+                p95: Some(Duration::from_secs(5)),
+            },
+        ];
+        let run_once = || {
+            let q = Queue::open(&priors, 4);
+            q.add(a.iter().chain(b.iter().chain(c.iter())));
+            drained(&q)
+        };
+        assert_eq!(run_once(), run_once());
     }
 }

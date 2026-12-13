@@ -3,6 +3,10 @@
 use std::fs::{File, TryLockError};
 use std::io;
 use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// How long an owner waits for looks at its lock file to end. A look takes microseconds.
+const LOOKS_END: Duration = Duration::from_secs(2);
 
 /// Opens the lock file at `path` for locking, made if missing and never truncated, without
 /// following a link at its last name. Nobody reads its bytes, so a whole-file lock on it never
@@ -78,6 +82,21 @@ pub fn folder_lock_file(dir: super::dir::Dir) -> io::Result<File> {
     }
 }
 
+/// Whether an owner holds the lock file at `path`, or `None` when it cannot be told. The look shares
+/// the lock for a moment, so two looks never take each other for an owner, and an owner that may meet
+/// one takes its lock with [`FileLock::past_looks`].
+pub fn held(path: &Path) -> Option<bool> {
+    let file = open_lock_file(path).ok()?;
+    match file.try_lock_shared() {
+        Ok(()) => {
+            let _ = file.unlock();
+            Some(false)
+        }
+        Err(TryLockError::WouldBlock) => Some(true),
+        Err(TryLockError::Error(_)) => None,
+    }
+}
+
 #[derive(Debug)]
 pub struct FileLock(Option<File>);
 
@@ -90,6 +109,21 @@ impl FileLock {
     pub fn try_exclusive(file: File) -> Result<Self, TryLockError> {
         file.try_lock()?;
         Ok(Self::from_locked(file))
+    }
+
+    /// Takes a lock that others look at with [`held`]: waits a moment for a look to end, so it fails
+    /// only on another owner.
+    pub fn past_looks(file: File) -> Result<Self, TryLockError> {
+        let until = Instant::now() + LOOKS_END;
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self::from_locked(file)),
+                Err(TryLockError::WouldBlock) if Instant::now() < until => {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                Err(why) => return Err(why),
+            }
+        }
     }
 
     /// Take responsibility for releasing a flock already held by this file description.
@@ -128,6 +162,20 @@ impl Drop for FileLock {
 mod tests {
     use super::*;
     use crate::fs::dir::Dir;
+
+    #[test]
+    fn a_look_sees_an_owner_and_never_another_look() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("mark");
+        let look = open_lock_file(&path).expect("the file");
+        look.try_lock_shared().expect("a look");
+        assert_eq!(held(&path), Some(false), "two looks at once");
+        drop(look);
+        let owner = FileLock::past_looks(open_lock_file(&path).expect("the file")).expect("free");
+        assert_eq!(held(&path), Some(true));
+        drop(owner);
+        assert_eq!(held(&path), Some(false));
+    }
 
     /// A folder's lock is exclusive between two holders, and on Windows, where it is a file in the
     /// folder, that file cannot be removed while it is held.

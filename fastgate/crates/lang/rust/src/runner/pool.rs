@@ -125,8 +125,11 @@ impl Feed<'_, '_> {
 
     /// Drops the waiting cases of these binaries.
     pub(super) fn forget(&self, stale: &[Arc<Binary>]) {
-        self.queue
-            .retain(|case| !stale.iter().any(|binary| Arc::ptr_eq(binary, &case.binary)));
+        let names: Vec<&str> = stale.iter().map(|binary| binary.id.as_str()).collect();
+        self.queue.retain(
+            |case| !stale.iter().any(|binary| Arc::ptr_eq(binary, &case.binary)),
+            &names,
+        );
     }
 
     /// Whether the queue was stopped, by a failure under fail-fast, the deadline or a fault.
@@ -184,7 +187,7 @@ pub(super) fn execute_fed<R: Send>(
     feed: impl for<'s, 'e> FnOnce(&Feed<'s, 'e>) -> R + Send,
 ) -> Fed<R> {
     let mut run = Run::default();
-    let queue = Queue::open(pool.ctx.case_order);
+    let queue = Queue::open(pool.ctx.case_order, pool.cap);
     let counts = Counts::default();
     let mut reader = Reader::default();
     let mut result = None;

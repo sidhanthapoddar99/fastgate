@@ -130,3 +130,30 @@ fn a_worker_finds_no_ledger_the_coordinator_did_not_make() {
     let (_dir, run) = run();
     assert!(Ledger::find(&run, "key").is_err());
 }
+
+/// Another target's look holds a mark's lock for a moment. An owner that gave up then would fail
+/// its whole run.
+#[test]
+fn an_owner_waits_for_a_look_at_its_mark_to_end() {
+    let (_dir, folder) = run();
+    let ledger = Ledger::make(&folder, "out").expect("a ledger");
+    for (mark, take) in [
+        (
+            "using-m",
+            (&|| ledger.using("m")) as &(dyn Fn() -> _ + Sync),
+        ),
+        ("follows-g-m", &|| ledger.follows("m", "g")),
+        ("building-g", &|| ledger.builds("g")),
+    ] {
+        let path = ledger.folder.path().join(mark);
+        let look = open_lock_file(&path).expect("the mark");
+        look.try_lock_shared().expect("a look");
+        std::thread::scope(|scope| {
+            let taking = scope.spawn(take);
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            look.unlock().expect("the look ends");
+            let taken = taking.join().expect("no panic");
+            assert!(taken.is_ok(), "{mark}: {taken:?}");
+        });
+    }
+}

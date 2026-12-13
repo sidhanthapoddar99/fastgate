@@ -7,8 +7,9 @@
 //! ends, even when it ends abnormally. For a member `m`, the folder holds:
 //! - `m.member`: locked while `m` is in the pool. A member whose lock is free has gone.
 //! - `m.wants`: locked while `m` has a case waiting that it could start on a lent slot now: it
-//!   is under its thread cap and its gate is open. A finished member stays to lend only for such
-//!   a member, because no other can use what it lends.
+//!   is under its thread cap and its gate is open. A finished member stays to lend for such a
+//!   member, and while a case runs on a slot it lent: a borrower that reaches its thread cap wants
+//!   no further slot, but still needs the ones it runs on. No other can use what it lends.
 //! - `m.busy`: locked while `m` wants a slot, or takes one of its own back. Nobody starts a case
 //!   on a busy member's slots, so a slot it takes back is free once the case on it ends.
 //! - `m.left`: made when `m` starts to leave. Nobody starts a case on its slots after.
@@ -21,7 +22,7 @@
 //! for another target's build it may run its own early cases on its own lent slots, like any
 //! borrower, until it reclaims them.
 
-use fastgate_base::fs::flock::{FileLock, open_lock_file};
+use fastgate_base::fs::flock::{self, FileLock, open_lock_file};
 use fastgate_run::contract::RunCtx;
 use fastgate_run::folder::Folder;
 use std::fs::{File, TryLockError};
@@ -89,7 +90,8 @@ impl Member {
     /// was a pool, so a fault here only costs sharing.
     pub(in crate::runner) fn join(ctx: &RunCtx<'_>, deadline: Instant) -> Self {
         let width = ctx.width.max(1) as usize;
-        let joined = pool_folder(ctx.shared).and_then(|dir| Self::enter(dir, width, deadline));
+        let joined = pool_folder(ctx.shared)
+            .and_then(|dir| Self::enter(dir, unique_name(), width, deadline));
         joined.unwrap_or_else(|| Self::alone(width, deadline))
     }
 
@@ -107,18 +109,21 @@ impl Member {
         }
     }
 
-    fn enter(dir: PathBuf, width: usize, deadline: Instant) -> Option<Self> {
-        let name = unique_name();
-        let member =
-            FileLock::try_exclusive(open_lock_file(&dir.join(format!("{name}.member"))).ok()?)
-                .ok()?;
+    fn enter(dir: PathBuf, name: String, width: usize, deadline: Instant) -> Option<Self> {
+        // The run's other targets already look at these files. The member is busy until it holds every
+        // own slot, or another target would borrow one first and this one could not join.
+        let take = |what: &str| {
+            let file = open_lock_file(&dir.join(format!("{name}.{what}"))).ok()?;
+            FileLock::past_looks(file).ok()
+        };
+        let joining = take("busy")?;
+        let member = take("member")?;
         let wants = open_lock_file(&dir.join(format!("{name}.wants"))).ok()?;
-        let busy = open_lock_file(&dir.join(format!("{name}.busy"))).ok()?;
         let mut own = Vec::with_capacity(width);
         for slot in 0..width {
-            let file = open_lock_file(&dir.join(format!("{name}.slot-{slot}"))).ok()?;
-            own.push(Mutex::new(Own::Held(FileLock::try_exclusive(file).ok()?)));
+            own.push(Mutex::new(Own::Held(take(&format!("slot-{slot}"))?)));
         }
+        let busy = joining.unlock().ok()?;
         Some(Self {
             dir: Some(dir),
             name,
@@ -289,10 +294,11 @@ impl Member {
         None
     }
 
-    /// Stays in the pool while another member wants a slot, so its cases can still run on this
-    /// member's slots, until the target's deadline or a stop. A member with a case waiting that
-    /// it cannot start, at its thread cap or behind its closed gate, is not waited for. Gives the
-    /// time it stayed, or zero when it did not wait.
+    /// Stays in the pool while another member wants a slot or runs on one of this member's, so its
+    /// cases can still run on them, until the target's deadline or a stop. A member with a case
+    /// waiting that it cannot start, at its thread cap or behind its closed gate, is not waited for
+    /// unless it runs on a slot of this member. Gives the time it stayed, or zero when it did not
+    /// wait.
     pub(in crate::runner) fn linger(&self, stop: impl Fn() -> bool) -> Duration {
         let Some(dir) = self.dir.as_ref() else {
             return Duration::ZERO;
@@ -302,12 +308,25 @@ impl Member {
         }
         self.give_all();
         let mut started = None;
-        while Instant::now() < self.deadline && !stop() && another_waits(dir, &self.name) {
+        // The wants come first: a borrower takes a slot before it stops wanting one, so a slot
+        // taken between the two looks is seen by the second.
+        while Instant::now() < self.deadline
+            && !stop()
+            && (another_waits(dir, &self.name) || self.lent_in_use(dir))
+        {
             started.get_or_insert_with(Instant::now);
             fastgate_base::trace::record_poll_wakeup();
             std::thread::sleep(LINGER_TICK);
         }
         started.map_or(Duration::ZERO, |started| started.elapsed())
+    }
+
+    /// Whether another member runs on a slot this member lent.
+    fn lent_in_use(&self, dir: &Path) -> bool {
+        self.own.iter().enumerate().any(|(slot, own)| {
+            matches!(*lock(own), Own::Lent(_))
+                && held(dir, &self.name, &format!("slot-{slot}")) == Some(true)
+        })
     }
 
     /// Leaves the pool: no case starts on its slots after this, and it returns once every slot it
@@ -430,12 +449,7 @@ fn another_waits(dir: &Path, name: &str) -> bool {
 /// Whether someone holds `owner`'s lock `what`, or `None` when it cannot be told. A free lock is
 /// released at once, so a look never keeps it.
 fn held(dir: &Path, owner: &str, what: &str) -> Option<bool> {
-    let file = open_lock_file(&dir.join(format!("{owner}.{what}"))).ok()?;
-    match FileLock::try_exclusive(file) {
-        Ok(_free) => Some(false),
-        Err(TryLockError::WouldBlock) => Some(true),
-        Err(TryLockError::Error(_)) => None,
-    }
+    flock::held(&dir.join(format!("{owner}.{what}")))
 }
 
 /// The member and slot a slot file names.
