@@ -349,8 +349,6 @@
      402000
     ],
     "median_run_ms": 391000,
-    "cache_hits": 61,
-    "saved_ms": 5730000,
     "cpu_threads": null,
     "memory": null,
     "charged_runs": 1,
@@ -370,8 +368,6 @@
      181000
     ],
     "median_run_ms": 262000,
-    "cache_hits": null,
-    "saved_ms": null,
     "cpu_threads": 7.6,
     "memory": 9663676416,
     "charged_runs": 1,

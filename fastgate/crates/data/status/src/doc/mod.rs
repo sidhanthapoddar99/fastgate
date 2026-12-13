@@ -164,11 +164,6 @@ mod tests {
             budget.remove("lane_memory"),
             Some(serde_json::json!(queue.budget.lane_memory))
         );
-        let project = original["analytics"]["projects"][1]
-            .as_object_mut()
-            .expect("project without hit history");
-        assert_eq!(project.remove("cache_hits"), Some(serde_json::Value::Null));
-        assert_eq!(project.remove("saved_ms"), Some(serde_json::Value::Null));
         assert_eq!(back, original);
         assert_eq!(doc.format, FORMAT);
     }

@@ -1571,8 +1571,6 @@
         "failed",
         "run_ms",
         "median_run_ms",
-        "cache_hits",
-        "saved_ms",
         "cpu_threads",
         "memory",
         "charged_runs",
@@ -1602,28 +1600,6 @@
           }
         },
         "median_run_ms": {
-          "oneOf": [
-            {
-              "type": "integer",
-              "minimum": 0
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "cache_hits": {
-          "oneOf": [
-            {
-              "type": "integer",
-              "minimum": 0
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "saved_ms": {
           "oneOf": [
             {
               "type": "integer",

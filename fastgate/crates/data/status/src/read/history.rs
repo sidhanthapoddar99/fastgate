@@ -10,7 +10,7 @@ use crate::doc::{
 use fastgate_analytics::Reader;
 use fastgate_analytics::timings::{CaseStats, KnownFailures, RecentRun, Stats};
 use fastgate_base::time::millis;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// How many finished runs the history shows.
 pub const RUNS: usize = 100;
@@ -29,8 +29,8 @@ pub(crate) struct Read {
     pub projects: Vec<ProjectStats>,
 }
 
-/// Reads the newest runs, the targets' times and the cache hits. Every query runs in one
-/// snapshot of the store, so History, Timings and Analytics agree. `known` keeps the failed cases
+/// Reads the newest runs, and the targets' times. Every query runs in one snapshot
+/// of the store, so History, Timings and Analytics agree. `known` keeps the failed cases
 /// of runs read before, so a later read looks only at new runs' cases.
 pub(crate) fn read(
     reader: &Reader,
@@ -47,9 +47,8 @@ fn read_now(
 ) -> fastgate_diag::Result<Read> {
     let recent = fastgate_analytics::timings::recent_runs_known(reader, RUNS, known)?;
     let targets = fastgate_analytics::timings::all_target_stats(reader)?;
-    let hits = reader.cache_hits()?;
     Ok(Read {
-        projects: project_stats(&recent, hits.as_ref()),
+        projects: project_stats(&recent),
         history: History {
             runs: recent.iter().map(run_result).collect(),
             read_at_ms: now_ms,
@@ -165,21 +164,14 @@ fn case_times(project: &str, c: &CaseStats) -> CaseTimes {
     }
 }
 
-/// Per project: its kept runs, how they ended, their times, and its cache hits.
-fn project_stats(
-    recent: &[RecentRun],
-    hits: Option<&BTreeMap<String, (u64, u64)>>,
-) -> Vec<ProjectStats> {
+/// Per project: its kept runs, how they ended and their times.
+fn project_stats(recent: &[RecentRun]) -> Vec<ProjectStats> {
     let mut by: BTreeMap<&str, Vec<&RecentRun>> = BTreeMap::new();
     for r in recent {
         by.entry(&r.project).or_default().push(r);
     }
-    let mut names: BTreeSet<&str> = by.keys().copied().collect();
-    names.extend(hits.into_iter().flat_map(|h| h.keys().map(String::as_str)));
-    names
-        .into_iter()
-        .map(|project| {
-            let runs = by.get(project).map(Vec::as_slice).unwrap_or_default();
+    by.into_iter()
+        .map(|(project, runs)| {
             let failed = runs
                 .iter()
                 .filter(|r| r.targets.iter().any(|t| t.status == "failed"))
@@ -193,7 +185,6 @@ fn project_stats(
                 .rev()
                 .map(|r| r.targets.iter().map(|t| millis(t.wall)).sum())
                 .collect();
-            let hit = hits.and_then(|h| h.get(project).copied());
             ProjectStats {
                 project: project.to_owned(),
                 runs: count(runs.len()),
@@ -201,8 +192,6 @@ fn project_stats(
                 failed: count(failed),
                 median_run_ms: median(&run_ms),
                 run_ms,
-                cache_hits: hit.map(|(n, _)| n),
-                saved_ms: hit.map(|(_, ms)| ms),
                 cpu_threads: None,
                 memory: None,
                 charged_runs: 0,
@@ -261,8 +250,6 @@ fn live_only(row: &ShareRow) -> ProjectStats {
         failed: 0,
         run_ms: Vec::new(),
         median_run_ms: None,
-        cache_hits: None,
-        saved_ms: None,
         cpu_threads: None,
         memory: None,
         charged_runs: 0,
@@ -294,8 +281,6 @@ mod tests {
             failed: 0,
             run_ms: vec![10, 20, 30],
             median_run_ms: Some(20),
-            cache_hits: None,
-            saved_ms: None,
             cpu_threads: None,
             memory: None,
             charged_runs: 0,
