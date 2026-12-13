@@ -12,7 +12,7 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_exec::process::drain::Watch;
-use fastgate_run::contract::{RunCtx, SharedBuild};
+use fastgate_run::contract::{CompiledInputs, RunCtx, SharedBuild};
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::process::Captured;
 use fastgate_workspace::config::RustBuild;
@@ -44,6 +44,7 @@ pub(super) fn metadata(
     let mut args = vec!["cargo".to_owned()];
     args.extend(query.words().into_iter().map(str::to_owned));
     args.push(build.manifest.clone());
+    args.extend(super::args::build_dir_config_args(ctx, build));
     let result = super::shared::metadata(ctx, &args, deadline)?;
     log_lines(ctx, &result.stderr);
     if result.end.exit != Some(0) || result.end.killed {
@@ -247,6 +248,25 @@ pub(super) enum Build {
 pub(super) const GROUP: &str = "group";
 pub(super) const ALONE: &str = "alone";
 
+/// Result of a guarded Cargo build call, carrying the captured output, any stale-build guard
+/// report, and the observed first-party compiled/build-script inputs.
+pub(super) struct GuardedBuild {
+    pub captured: Captured,
+    pub compiler: Option<String>,
+    pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
+    pub observed_inputs: Option<crate::stale_guard::ObservedInputs>,
+}
+
+/// The target's built binaries plus its build mode, shared-build evidence, stale-build guard
+/// report, and observed compiled inputs.
+pub(super) struct BuiltTarget {
+    pub build: Build,
+    pub features: &'static str,
+    pub shared_build: Option<SharedBuild>,
+    pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
+    pub compiled_inputs: Option<CompiledInputs>,
+}
+
 /// The target's test binaries and the features they were built with: from its group's one build
 /// when it has a group and that build reached the target's tests, else from a build of its own.
 /// `funding` says how widely the run funds the target's builds beyond its own share.
@@ -256,17 +276,37 @@ pub(super) fn build(
     planned: &super::Planned<'_>,
     (member, stream): (&super::pool::slots::Member, Option<&Stream<'_>>),
     funding: Option<&Funding>,
-) -> fastgate_diag::Result<(Build, &'static str, Option<SharedBuild>)> {
+) -> fastgate_diag::Result<BuiltTarget> {
     if let Some(group) = &settings.group {
         let built = super::group::build(ctx, settings, group, planned, (member, stream), funding)?;
-        if let Some((built, shared_build)) = built {
-            return Ok((built, GROUP, shared_build));
+        if let Some(super::group::GroupBuild {
+            build,
+            shared,
+            stale_guard,
+            compiled_inputs,
+        }) = built
+        {
+            return Ok(BuiltTarget {
+                build,
+                features: GROUP,
+                shared_build: shared,
+                stale_guard,
+                compiled_inputs,
+            });
         }
         ctx.launcher
             .note("fastgate: building the target alone, with its own packages' features");
     }
     let funding = funding.and_then(Funding::outside_group);
-    alone(ctx, settings, planned, (member, stream, funding)).map(|built| (built, ALONE, None))
+    let (build, stale_guard, compiled_inputs) =
+        alone(ctx, settings, planned, (member, stream, funding))?;
+    Ok(BuiltTarget {
+        build,
+        features: ALONE,
+        shared_build: None,
+        stale_guard,
+        compiled_inputs,
+    })
 }
 
 /// A build of the target's own packages, as wide as the run funds it when its output folder does.
@@ -279,23 +319,34 @@ fn alone(
         Option<&Stream<'_>>,
         Option<&Funding>,
     ),
-) -> fastgate_diag::Result<Build> {
+) -> fastgate_diag::Result<(
+    Build,
+    Option<fastgate_diag::StaleBuildGuard>,
+    Option<CompiledInputs>,
+)> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
     let mut args = words(&["cargo", "test", "--no-run", "--message-format=json"]);
     args.extend(super::args::cargo_args(settings, "--profile"));
     args.extend(super::args::cargo_target_args(&settings.targets));
     let placed = super::args::test_command(ctx, args, planned.profile_config);
     let extra_env = super::shared::incremental_env_pair(planned.incremental_env);
-    // Waiting for the folder's other funded builds is no build time.
-    let funded = super::shared::funding::fund(ctx, (funding, None), member, deadline)?;
-    let result = {
-        let _compile = fastgate_base::trace::target_span("build_compile_link", ctx.target);
-        ctx.launcher.building(|| {
-            capture_streamed(
-                ctx, &placed, &extra_env, funded, deadline, MAX_OUTPUT, stream,
-            )
-        })?
-    };
+    let (target_dir, build_dir) = crate::stale_guard::output_dirs(ctx, settings, metadata);
+    let guarded = guarded_build(
+        ctx,
+        &placed,
+        &extra_env,
+        (funding, None),
+        (Some(member), stream),
+        (metadata, &target_dir, &build_dir),
+        planned.compiler,
+        false,
+        deadline,
+    )?;
+    let result = guarded.captured;
+    let stale_guard = guarded.stale_guard;
+    let compiled_inputs = guarded
+        .observed_inputs
+        .map(|obs| obs.into_compiled_inputs(&BTreeSet::new()));
     log_lines(ctx, &result.stderr);
     if result.end.killed {
         return Err(incomplete(ctx, "Cargo exceeded the Rust target deadline"));
@@ -308,13 +359,17 @@ fn alone(
             let error = parsed.first_error(|_| true).or_else(|| {
                 compile_error::printed(&result.stderr, &|text| ctx.launcher.redact(text))
             });
-            return Ok(Build::Failed(ToolError::explain(
-                error,
-                Diagnostic::error(
-                    &code::TARGET_FAILED,
-                    format!("target `{}`: Cargo failed to build the tests", ctx.target),
-                ),
-            )));
+            return Ok((
+                Build::Failed(ToolError::explain(
+                    error,
+                    Diagnostic::error(
+                        &code::TARGET_FAILED,
+                        format!("target `{}`: Cargo failed to build the tests", ctx.target),
+                    ),
+                )),
+                stale_guard,
+                compiled_inputs,
+            ));
         }
         _ => {
             return Err(incomplete(
@@ -323,7 +378,277 @@ fn alone(
             ));
         }
     }
-    parsed.ready(ctx, metadata, stream.map(|stream| stream.quiet), deadline)
+    parsed
+        .ready(ctx, metadata, stream.map(|stream| stream.quiet), deadline)
+        .map(|build| (build, stale_guard, compiled_inputs))
+}
+
+/// Runs a Cargo build command under the stale-build guard. Each JSON line is checked as it arrives
+/// before forwarding to `stream`; once any fresh first-party unit is untrusted, forwarding stops
+/// so no case starts from that unit or any unit after it, and Cargo runs once more after emptying
+/// each untrusted unit's fingerprint hash file.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn guarded_build(
+    ctx: &RunCtx<'_>,
+    argv: &[String],
+    extra_env: &[(String, String)],
+    funding: (Option<&Funding>, Option<&str>),
+    (member, stream): (Option<&super::pool::slots::Member>, Option<&Stream<'_>>),
+    (metadata, target_dir, build_dir): (&Metadata, &Path, &Path),
+    compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
+    followed_live: bool,
+    deadline: Instant,
+) -> fastgate_diag::Result<GuardedBuild> {
+    use crate::stale_guard::{MAX_CALLS, NextAction, Session};
+    use std::sync::{Arc, Mutex, PoisonError};
+
+    // Acquire Call 1's funding lock BEFORE probing `rustc -vV` or taking Step 1's snapshot so a
+    // group member that already marked itself in the folder ledger never stalls before acquiring
+    // the build lock and Step 1 always observes the prior funded build's settled records.
+    let first_funded = match member {
+        Some(member) => super::shared::funding::fund(ctx, funding, member, deadline)?,
+        None => super::shared::funding::Funded::own(),
+    };
+    let collect_observed = !matches!(
+        ctx.builder_compiler,
+        fastgate_run::contract::BuilderCompiler::Skip
+    );
+    let (compiler, mut raw_session) = if let Some(cached) = compiler_cell.get() {
+        let sess = Session::begin_without_compiler(
+            metadata,
+            target_dir.to_path_buf(),
+            build_dir.to_path_buf(),
+            ctx.invocation,
+            collect_observed,
+        );
+        (cached.clone(), sess)
+    } else {
+        std::thread::scope(|s| {
+            let cc = s.spawn(|| super::shared::resolve_compiler(ctx, followed_live, deadline));
+            let sess = Session::begin_without_compiler(
+                metadata,
+                target_dir.to_path_buf(),
+                build_dir.to_path_buf(),
+                ctx.invocation,
+                collect_observed,
+            );
+            let compiler = cc
+                .join()
+                .unwrap_or_else(|_| super::shared::resolve_compiler(ctx, followed_live, deadline));
+            if compiler.version.is_some() {
+                let _ = compiler_cell.set(compiler.clone());
+            }
+            (compiler, sess)
+        })
+    };
+    let compiler_version = compiler.version.clone();
+    raw_session.set_compiler(compiler);
+    let session = Arc::new(Mutex::new(raw_session));
+
+    let mut last_captured = if let Some(stream) = stream {
+        let partial = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let guard_ref = Arc::clone(&session);
+        let partial_ref = Arc::clone(&partial);
+        let downstream = Arc::clone(&stream.watch);
+        let watch: Watch = Arc::new(move |piece: &[u8]| {
+            let mut buf = partial_ref.lock().unwrap_or_else(PoisonError::into_inner);
+            for part in piece.split_inclusive(|b| *b == b'\n') {
+                buf.extend_from_slice(part);
+                if part.ends_with(b"\n") {
+                    let line = std::mem::take(&mut *buf);
+                    let forward = guard_ref
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .observe_line(&line);
+                    if forward {
+                        downstream(&line);
+                    }
+                }
+            }
+        });
+        let filtered = Stream {
+            watch,
+            quiet: stream.quiet,
+        };
+        let on_exit = |_captured: &Captured| {
+            let trailing = partial
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .split_off(0);
+            let mut guard = session.lock().unwrap_or_else(PoisonError::into_inner);
+            if !trailing.is_empty() {
+                guard.observe_line(&trailing);
+            }
+            guard.record_after_cargo_exit();
+        };
+        run_with_funded(
+            ctx,
+            argv,
+            extra_env,
+            first_funded,
+            Some(&filtered),
+            Some(&on_exit),
+            deadline,
+        )?
+    } else {
+        let on_exit = |captured: &Captured| {
+            let mut guard = session.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.observe_retry_output(&captured.stdout);
+            guard.record_after_cargo_exit();
+        };
+        run_with_funded(
+            ctx,
+            argv,
+            extra_env,
+            first_funded,
+            None,
+            Some(&on_exit),
+            deadline,
+        )?
+    };
+
+    let mut retry_lock = None;
+    for call_num in 1..=MAX_CALLS {
+        if last_captured.end.killed {
+            let report = session
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .report(ctx.root);
+            return Ok(GuardedBuild {
+                captured: last_captured,
+                compiler: compiler_version,
+                stale_guard: report,
+                observed_inputs: None,
+            });
+        }
+        let next = session
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .end_call(call_num);
+        let reset_units = match next {
+            NextAction::Done => break,
+            NextAction::Failed(why) => {
+                session
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .record();
+                return Err(incomplete(ctx, why));
+            }
+            NextAction::Retry { reset_units } => reset_units,
+        };
+
+        // Hold one exclusive retry lock per build folder strictly around emptying/resetting and
+        // retry Cargo calls so concurrent builds never empty each other's units in turns. Call 1
+        // never takes this lock and releases Cargo's lock before reaching here, so lock order is
+        // strictly `retry.lock -> folder.lock -> .cargo-lock` (no cycle possible).
+        if retry_lock.is_none() {
+            let lock_path = session
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .retry_lock_path();
+            if let Some(parent) = lock_path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            retry_lock = super::shared::wait_for(ctx, &lock_path, member, None, deadline)?;
+        }
+        match session
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .prepare_retry(reset_units, deadline)
+        {
+            Ok(Some(note)) => ctx.launcher.note(&note),
+            Ok(None) => {}
+            Err(why) => {
+                session
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .record();
+                return Err(incomplete(ctx, why));
+            }
+        }
+
+        // During retries, keep the quiet gate if early cases from earlier trusted units may be
+        // running, but forward no output lines so no untrusted unit can start early cases.
+        let retry_stream = stream.map(|s| Stream {
+            watch: Arc::new(|_: &[u8]| {}),
+            quiet: s.quiet,
+        });
+        let on_exit = |captured: &Captured| {
+            let mut guard = session.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.observe_retry_output(&captured.stdout);
+            guard.record_after_cargo_exit();
+        };
+        last_captured = run_funded_build(
+            ctx,
+            argv,
+            extra_env,
+            funding,
+            (member, retry_stream.as_ref()),
+            Some(&on_exit),
+            deadline,
+        )?;
+    }
+
+    let mut guard = session.lock().unwrap_or_else(PoisonError::into_inner);
+    guard.record();
+    drop(retry_lock);
+    let stale_guard = guard.report(ctx.root);
+    let observed_inputs = collect_observed.then(|| guard.observed_inputs());
+    Ok(GuardedBuild {
+        captured: last_captured,
+        compiler: compiler_version,
+        stale_guard,
+        observed_inputs,
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_funded_build(
+    ctx: &RunCtx<'_>,
+    argv: &[String],
+    extra_env: &[(String, String)],
+    funding: (Option<&Funding>, Option<&str>),
+    (member, stream): (Option<&super::pool::slots::Member>, Option<&Stream<'_>>),
+    on_cargo_exit: Option<&dyn Fn(&Captured)>,
+    deadline: Instant,
+) -> fastgate_diag::Result<Captured> {
+    let funded = match member {
+        Some(member) => super::shared::funding::fund(ctx, funding, member, deadline)?,
+        None => super::shared::funding::Funded::own(),
+    };
+    run_with_funded(
+        ctx,
+        argv,
+        extra_env,
+        funded,
+        stream,
+        on_cargo_exit,
+        deadline,
+    )
+}
+
+fn run_with_funded(
+    ctx: &RunCtx<'_>,
+    argv: &[String],
+    extra_env: &[(String, String)],
+    funded: super::shared::funding::Funded,
+    stream: Option<&Stream<'_>>,
+    on_cargo_exit: Option<&dyn Fn(&Captured)>,
+    deadline: Instant,
+) -> fastgate_diag::Result<Captured> {
+    let _compile = fastgate_base::trace::target_span("build_compile_link", ctx.target);
+    ctx.launcher.building(|| {
+        capture_streamed_with_hook(
+            ctx,
+            argv,
+            extra_env,
+            funded,
+            deadline,
+            MAX_OUTPUT,
+            stream,
+            on_cargo_exit,
+        )
+    })
 }
 
 impl BuildMessages {
@@ -699,13 +1024,33 @@ pub(super) fn capture_streamed(
     bytes: usize,
     stream: Option<&Stream<'_>>,
 ) -> fastgate_diag::Result<Captured> {
+    capture_streamed_with_hook(ctx, args, extra_env, funded, deadline, bytes, stream, None)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn capture_streamed_with_hook(
+    ctx: &RunCtx<'_>,
+    args: &[String],
+    extra_env: &[(String, String)],
+    funded: super::shared::funding::Funded,
+    deadline: Instant,
+    bytes: usize,
+    stream: Option<&Stream<'_>>,
+    on_cargo_exit: Option<&dyn Fn(&Captured)>,
+) -> fastgate_diag::Result<Captured> {
     let mut env = funded.env();
     env.extend_from_slice(extra_env);
     let Some(stream) = stream else {
         // `capture` ends in an error whenever Cargo's tree is not shown retired.
         let captured = capture(ctx, args, &env, deadline, bytes);
-        if captured.is_err() {
-            funded.keep();
+        match &captured {
+            Ok(result) if !result.end.killed => {
+                if let Some(hook) = on_cargo_exit {
+                    hook(result);
+                }
+            }
+            Err(_) => funded.keep(),
+            _ => {}
         }
         return captured;
     };
@@ -725,6 +1070,11 @@ pub(super) fn capture_streamed(
             return Err(why);
         }
     };
+    if !result.end.killed
+        && let Some(hook) = on_cargo_exit
+    {
+        hook(&result);
+    }
     let funded = funded.after(&result.end);
     let (closed, _) = stream.quiet.close(deadline);
     let retired = ctx.launcher.freeze();

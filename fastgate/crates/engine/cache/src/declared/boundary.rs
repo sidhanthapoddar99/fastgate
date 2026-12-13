@@ -1,3 +1,4 @@
+use super::listing::{Listing, Unusual};
 use super::refusal;
 use crate::Unkeyable;
 use std::{fs, io, path::Path};
@@ -41,7 +42,7 @@ pub(super) fn verify_repo_prefix(root: &Path, relative: &Path) -> Result<(), Unk
     Ok(())
 }
 
-fn verify_repo_boundary(dir: &Path) -> Result<(), Unkeyable> {
+pub(super) fn verify_repo_boundary(dir: &Path) -> Result<(), Unkeyable> {
     match dir.join(".git").symlink_metadata() {
         Ok(_) => Err(refusal(
             "an input glob crosses into a nested Git repository",
@@ -59,36 +60,20 @@ fn verify_repo_boundary(dir: &Path) -> Result<(), Unkeyable> {
 pub(super) fn verify_derived_folders(
     root: &Path,
     folders: &[std::path::PathBuf],
+    listing: &Listing<'_>,
     inventory: &[String],
 ) -> Result<(), Unkeyable> {
     for folder in folders {
         verify_repo_prefix(root, folder)?;
+        let unusual = listing.unusual(root, folder, inventory)?;
+        if unusual
+            .iter()
+            .any(|(_, entry)| matches!(entry, Unusual::Folder))
+        {
+            return Err(refusal(
+                "a derived input folder holds a nested Git repository",
+            ));
+        }
     }
-    let nested = inventory
-        .iter()
-        .filter(|entry| {
-            folders
-                .iter()
-                .any(|folder| Path::new(entry).starts_with(folder))
-        })
-        .find_map(|entry| {
-            if entry.ends_with('/') {
-                return Some(Ok(()));
-            }
-            match root.join(entry).symlink_metadata() {
-                Ok(meta) if meta.is_dir() => Some(Ok(())),
-                Ok(_) => None,
-                Err(why) if why.kind() == io::ErrorKind::NotFound => None,
-                Err(_) => Some(Err(())),
-            }
-        });
-    match nested {
-        None => Ok(()),
-        Some(Ok(())) => Err(refusal(
-            "a derived input folder holds a nested Git repository",
-        )),
-        Some(Err(())) => Err(refusal(
-            "a derived input folder's Git boundary could not be verified",
-        )),
-    }
+    Ok(())
 }

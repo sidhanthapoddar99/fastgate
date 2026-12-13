@@ -15,7 +15,7 @@
   "$defs": {
     "unit": {
       "$ref": "envelope.json#/$defs/native-unit",
-      "properties": { "tool": { "enum": ["ruff", "oxlint", "oxfmt"] } }
+      "properties": { "tool": { "enum": ["ruff", "oxlint", "oxfmt", "clippy", "rustfmt"] } }
     },
     "finding": { "$ref": "envelope.json#/$defs/native-finding" }
   }

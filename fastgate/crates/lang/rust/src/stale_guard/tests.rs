@@ -1,0 +1,292 @@
+//! Unit tests for the Rust stale-build guard: fingerprint hash-file emptying, compact record
+//! persistence, clock-backwards clearing, first-party package IDs, and report caps.
+
+use super::*;
+use fastgate_base::fs::inspect::Identity;
+use state::InputRecord;
+use std::fs;
+
+#[test]
+fn empty_hash_file_truncates_without_deleting_and_rejects_outside_or_symlink() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("target");
+    let fp = out.join("debug/build/a/deadbeef01234567/fingerprint");
+    fs::create_dir_all(&fp).unwrap();
+    let hash_file = fp.join("lib-a");
+    fs::write(&hash_file, "0123456789abcdef").unwrap();
+
+    deps::cargo_lock::empty_hash_file(&out, &hash_file).unwrap();
+    assert!(hash_file.exists(), "hash file must not be deleted");
+    assert_eq!(fs::read(&hash_file).unwrap(), b"");
+
+    // Outside output_dir is refused.
+    let outside = dir.path().join("outside");
+    fs::write(&outside, "keep").unwrap();
+    assert!(deps::cargo_lock::empty_hash_file(&out, &outside).is_err());
+    assert_eq!(fs::read(&outside).unwrap(), b"keep");
+
+    // Non-fingerprint folder inside output_dir is refused.
+    let other = out.join("debug/other/lib-a");
+    fs::create_dir_all(other.parent().unwrap()).unwrap();
+    fs::write(&other, "keep").unwrap();
+    assert!(deps::cargo_lock::empty_hash_file(&out, &other).is_err());
+    assert_eq!(fs::read(&other).unwrap(), b"keep");
+}
+
+#[test]
+fn compact_unit_record_round_trips_every_variant_and_special_paths() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("target");
+    let stat = Identity::from_parts(
+        7,
+        99,
+        123,
+        (1_700_000_000, 456),
+        Some((1_700_000_001, 789)),
+        0o644,
+    );
+    let mut inputs = BTreeMap::new();
+    inputs.insert(PathBuf::from("/tmp/ws/a\tb\\c.rs"), InputRecord::Absent);
+    inputs.insert(PathBuf::from("/tmp/ws/cases"), InputRecord::Dir);
+    inputs.insert(PathBuf::from("/tmp/ws/pipe"), InputRecord::Unreadable);
+    inputs.insert(
+        PathBuf::from("/tmp/ws/link"),
+        InputRecord::Link {
+            target: "../docs\tdir".to_owned(),
+        },
+    );
+    inputs.insert(
+        PathBuf::from("/tmp/ws/src/lib.rs"),
+        InputRecord::File {
+            link_target: None,
+            stat: stat.clone(),
+            sha256: "abcdef0123456789".to_owned(),
+        },
+    );
+    inputs.insert(
+        PathBuf::from("/tmp/ws/src/sym.rs"),
+        InputRecord::File {
+            link_target: Some("real.rs".to_owned()),
+            stat: stat.clone(),
+            sha256: "0123456789abcdef".to_owned(),
+        },
+    );
+    let rec = UnitRecord {
+        unit_key: PathBuf::from("debug/build/a/1111111111111111"),
+        invoked: (2_000_000_000, 123),
+        package_root: dir.path().join("a"),
+        compiler: "rustc 1.100.1\ncommit-hash: abc\n".to_owned(),
+        wrappers: "w=/usr/bin/sccache|1|2|3|4.5|6.7|493".to_owned(),
+        dep_info: Some((out.join("debug/build/a/1111111111111111/out/a.d"), stat)),
+        inputs,
+        env: BTreeSet::from(["NAME\twith tab".to_owned(), "PLAIN".to_owned()]),
+    };
+    state::save_unit(&out, &rec);
+    assert_eq!(state::load_unit(&out, &rec.unit_key), Some(rec));
+}
+
+#[test]
+fn clock_going_backwards_forgets_only_that_checkouts_records_in_shared_build_dir() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path().join("shared-target");
+    let ws_a = dir.path().join("checkout-a");
+    let ws_b = dir.path().join("checkout-b");
+    let rec_a = UnitRecord {
+        unit_key: PathBuf::from("debug/build/a/1111111111111111"),
+        invoked: (2_000_000_000, 123),
+        package_root: ws_a.join("a"),
+        compiler: "rustc 1.100.1\n".to_owned(),
+        wrappers: String::new(),
+        dep_info: None,
+        inputs: BTreeMap::new(),
+        env: BTreeSet::new(),
+    };
+    let rec_b = UnitRecord {
+        unit_key: PathBuf::from("debug/build/a/2222222222222222"),
+        invoked: (2_000_000_000, 456),
+        package_root: ws_b.join("a"),
+        compiler: "rustc 1.100.1\n".to_owned(),
+        wrappers: String::new(),
+        dep_info: None,
+        inputs: BTreeMap::new(),
+        env: BTreeSet::new(),
+    };
+    state::save_unit(&out, &rec_a);
+    state::save_unit(&out, &rec_b);
+    state::update_max_invoked(&out, &ws_a, rec_a.invoked);
+    state::update_max_invoked(&out, &ws_b, rec_b.invoked);
+    assert!(state::load_unit(&out, &rec_a.unit_key).is_some());
+    assert!(state::load_unit(&out, &rec_b.unit_key).is_some());
+    assert_eq!(
+        state::load_max_invoked(&out, &ws_a),
+        Some((2_000_000_000, 123))
+    );
+    assert_eq!(
+        state::load_max_invoked(&out, &ws_b),
+        Some((2_000_000_000, 456))
+    );
+
+    let roots_a = BTreeSet::from([ws_a.join("a")]);
+    state::forget_checkout(&out, &ws_a, &roots_a);
+    assert!(state::load_unit(&out, &rec_a.unit_key).is_none());
+    assert!(state::load_max_invoked(&out, &ws_a).is_none());
+    // Checkout B in the same shared build folder is untouched.
+    assert!(state::load_unit(&out, &rec_b.unit_key).is_some());
+    assert_eq!(
+        state::load_max_invoked(&out, &ws_b),
+        Some((2_000_000_000, 456))
+    );
+}
+
+#[test]
+fn report_caps_files_and_units_at_twenty_while_preserving_totals() {
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().to_path_buf();
+    let meta = Metadata {
+        packages: Vec::new(),
+        workspace_members: BTreeSet::new(),
+        workspace_default_members: Vec::new(),
+        workspace_root: ws.clone(),
+        target_directory: ws.join("target"),
+        build_directory: None,
+    };
+    let mut session = Session::begin(
+        &meta,
+        ws.join("target"),
+        ws.join("target"),
+        CompilerStamp {
+            version: Some("rustc 1.100.1\n".to_owned()),
+            wrappers: String::new(),
+        },
+        "",
+    );
+    for i in 0..35 {
+        session.flagged_units.insert(format!("crate-{i:02} (lib)"));
+        session.flagged_files.insert(
+            ws.join(format!("crates/c{i:02}/src/lib.rs"))
+                .display()
+                .to_string(),
+        );
+    }
+    session.retried = true;
+    let report = session.report(&ws).expect("report");
+    assert_eq!(report.units.len(), 20);
+    assert_eq!(report.total_units, 35);
+    assert_eq!(report.files.len(), 20);
+    assert_eq!(report.total_files, 35);
+    assert!(report.retried);
+}
+
+#[test]
+fn path_package_id_distinguishes_first_party_and_parses_root() {
+    assert!(messages::is_first_party_id(
+        "path+file:///tmp/ws/crates/a#0.1.0"
+    ));
+    assert!(messages::is_first_party_id(
+        "a 0.1.0 (path+file:///tmp/ws/a)"
+    ));
+    assert!(!messages::is_first_party_id(
+        "registry+https://github.com/rust-lang/crates.io-index#serde@1.0.0"
+    ));
+    assert!(!messages::is_first_party_id(
+        "git+https://example.com/repo.git#foo@0.1.0"
+    ));
+    assert_eq!(
+        messages::package_root_from_id("path+file:///tmp/my%20ws/crates/a#0.1.0"),
+        Some(PathBuf::from("/tmp/my ws/crates/a"))
+    );
+}
+
+#[test]
+fn last_reset_waits_for_cargo_lock_and_skips_if_busy_past_deadline() {
+    use fastgate_base::fs::flock::{FileLock, open_lock_file};
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let ws = dir.path().to_path_buf();
+    let target = ws.join("target");
+    let profile = target.join("debug");
+    let unit_dir = profile.join("build/mathlib/deadbeef01234567");
+    let fp_dir = unit_dir.join("fingerprint");
+    fs::create_dir_all(&fp_dir).unwrap();
+    let hash_file = fp_dir.join("lib-mathlib");
+    let invoked_path = fp_dir.join("invoked.timestamp");
+    fs::write(&hash_file, "0123456789abcdef").unwrap();
+    fs::write(&invoked_path, "").unwrap();
+    let binary = unit_dir.join("out/mathlib-deadbeef01234567");
+    fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    fs::write(&binary, "").unwrap();
+    let cargo_lock_file = profile.join(".cargo-build-lock");
+    let held_lock = FileLock::try_exclusive(open_lock_file(&cargo_lock_file).unwrap()).unwrap();
+
+    let meta = Metadata {
+        packages: Vec::new(),
+        workspace_members: BTreeSet::new(),
+        workspace_default_members: Vec::new(),
+        workspace_root: ws.clone(),
+        target_directory: target.clone(),
+        build_directory: None,
+    };
+    let mut session = Session::begin(
+        &meta,
+        target.clone(),
+        target.clone(),
+        CompilerStamp {
+            version: Some("rustc 1.100.1\n".to_owned()),
+            wrappers: String::new(),
+        },
+        "",
+    );
+    let loc = locate::UnitLocation {
+        unit_key: PathBuf::from("debug/build/mathlib/deadbeef01234567"),
+        package_root: ws.join("mathlib"),
+        crate_name: "mathlib".into(),
+        label: "mathlib (lib)".into(),
+        can_be_dep: true,
+        is_build_script: false,
+        unit_dir: Some(unit_dir.clone()),
+        invoked_path: invoked_path.clone(),
+        hash_file: Some(hash_file.clone()),
+        fp_json: None,
+        dep_info: None,
+    };
+    session.pending_reset_units = vec![loc.clone()];
+
+    // While Cargo holds `.cargo-build-lock` past deadline, the removal must be skipped.
+    let note = session
+        .prepare_retry(true, Instant::now() + Duration::from_millis(60))
+        .expect("busy lock skips removal cleanly");
+    assert!(
+        note.as_deref()
+            .is_some_and(|n| n.contains("skipped removing Cargo fingerprints")),
+        "expected skip note, got {note:?}"
+    );
+    assert!(
+        fp_dir.is_dir(),
+        "a fingerprint must never be removed while Cargo's lock is held"
+    );
+
+    // Once Cargo releases its lock, the reset removes the fingerprint and releases the lock. The test binary
+    // stays, because another run may be about to start it.
+    drop(held_lock);
+    session.pending_reset_units = vec![loc];
+    let note = session
+        .prepare_retry(true, Instant::now() + Duration::from_secs(2))
+        .expect("removal succeeds once lock is free");
+    assert!(note.is_none(), "unexpected skip note: {note:?}");
+    assert!(!fp_dir.exists(), "fingerprint must be removed under lock");
+    assert!(binary.is_file(), "a built output must stay");
+
+    // A check waits for another build's retries only until its own limit.
+    let other = session.take_retry_lock(Instant::now()).unwrap();
+    let late = Instant::now() + Duration::from_millis(60);
+    let why = session.take_retry_lock(late).unwrap_err();
+    assert!(why.contains("past the time limit"), "{why}");
+    assert!(Instant::now() >= late);
+    drop(other);
+    session.take_retry_lock(Instant::now()).unwrap();
+
+    // Cargo can immediately re-acquire its own lock right after prepare_retry returns.
+    let _reacquired = FileLock::try_exclusive(open_lock_file(&cargo_lock_file).unwrap())
+        .expect("Cargo lock must be released before starting Cargo");
+}

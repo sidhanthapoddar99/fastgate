@@ -6,9 +6,11 @@
 //! earlier selection mapping when the model is the same and the fresh file list is equal.
 
 use super::excludes::{Entries, GitIgnored};
+use super::refusal;
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
 use crate::inventory::{Reached, map_paths, reached_by, text, unit_paths};
+use fastgate_base::fs::file::is_absent;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Compiled;
 use std::collections::btree_map::Entry;
@@ -17,9 +19,38 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
+/// An entry of the checkout's list that is no plain file.
+#[derive(Clone, Copy)]
+pub(super) enum Unusual {
+    Link,
+    /// A submodule or a nested repository, none of whose files the checkout lists.
+    Folder,
+}
+
+type Unusuals = Arc<Vec<(PathBuf, Unusual)>>;
+type UnusualCell = Arc<OnceLock<Result<Unusuals, Unkeyable>>>;
 type StampKey = (PathBuf, PathBuf, InputKind);
-pub(super) type StampCell = Arc<OnceLock<Result<InputStamp, Unkeyable>>>;
+pub(crate) type StampCell = Arc<OnceLock<Result<InputStamp, Unkeyable>>>;
 type Mapped = Arc<(BTreeSet<String>, Reached)>;
+
+/// The entries of `inventory`, the files Git lists with `/` between names, that are `folder` or lie
+/// below it. A workspace has a folder per package, so each entry costs one text comparison.
+pub(super) fn below<'i>(
+    inventory: &'i [String],
+    folder: &Path,
+) -> impl Iterator<Item = &'i String> {
+    let names = folder.components().map(|name| name.as_os_str().to_str());
+    let folder = names
+        .collect::<Option<Vec<_>>>()
+        .map(|names| names.join("/"));
+    inventory.iter().filter(move |entry| {
+        // A folder whose name is not text holds no entry of the list, which is all text.
+        folder.as_ref().is_some_and(|folder| {
+            let rest = entry.strip_prefix(folder.as_str());
+            folder.is_empty() || rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        })
+    })
+}
 
 /// The inputs one snapshot claimed from a listing: those it was first to register (`owned`) and
 /// those another snapshot already registered (`shared`), plus a turn index that spreads concurrent
@@ -43,6 +74,8 @@ pub struct Listing<'a> {
     reached: OnceLock<Result<Mapped, Unkeyable>>,
     inventory: OnceLock<Result<Inventory, Unkeyable>>,
     ignored: OnceLock<(Repo, Result<Entries, Unkeyable>)>,
+    /// The links and nested repositories in each folder that targets derived, by resolved root.
+    unusual: Mutex<BTreeMap<(PathBuf, PathBuf), UnusualCell>>,
     /// One cell per resolved root, path and kind, so concurrent snapshots share each stamp without
     /// stamping any file twice.
     stamps: Mutex<BTreeMap<StampKey, StampCell>>,
@@ -153,6 +186,37 @@ impl<'a> Listing<'a> {
         }
     }
 
+    /// The links and nested repositories that `inventory`, the list of the files at `root`, holds
+    /// below `folder`. Each folder is looked at once, however many targets derive it.
+    pub(super) fn unusual(
+        &self,
+        root: &Path,
+        folder: &Path,
+        inventory: &[String],
+    ) -> Result<Unusuals, Unkeyable> {
+        let key = (root.to_owned(), folder.to_owned());
+        let cell = {
+            let mut folders = self.unusual.lock().unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(folders.entry(key).or_default())
+        };
+        cell.get_or_init(|| {
+            let mut found = Vec::new();
+            for entry in below(inventory, folder).map(Path::new) {
+                match root.join(entry).symlink_metadata() {
+                    Ok(meta) if meta.is_symlink() => found.push((entry.into(), Unusual::Link)),
+                    Ok(meta) if meta.is_dir() => found.push((entry.into(), Unusual::Folder)),
+                    Ok(_) => {}
+                    Err(why) if is_absent(&why) => {}
+                    Err(_) => {
+                        return Err(refusal("a derived input folder could not be looked at"));
+                    }
+                }
+            }
+            Ok(Arc::new(found))
+        })
+        .clone()
+    }
+
     /// The ignored entries Git lists for `repo`, listed once. Another checkout's are listed on
     /// their own.
     pub(super) fn ignored(&self, repo: &Repo) -> Result<Entries, Unkeyable> {
@@ -198,6 +262,12 @@ impl<'a> Listing<'a> {
             shared,
             turn,
         }
+    }
+
+    /// The one cell of `path` in this listing.
+    pub(crate) fn cell(&self, root: &Path, path: PathBuf, kind: InputKind) -> StampCell {
+        let mut stamps = self.stamps.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::clone(stamps.entry((root.to_owned(), path, kind)).or_default())
     }
 
     /// Initializes `cell` once for this listing and returns a copy of its result.

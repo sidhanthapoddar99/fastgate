@@ -243,7 +243,7 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
         Some(list_calls + 3),
         "{counts:?}"
     );
-    assert_eq!(counts["git_processes"].as_u64(), Some(44), "{counts:?}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(45), "{counts:?}");
     assert!(
         counts["child_processes"].as_u64().unwrap_or(0) >= 10,
         "{counts:?}"

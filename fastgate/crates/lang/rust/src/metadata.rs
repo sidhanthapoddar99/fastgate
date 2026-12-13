@@ -116,6 +116,8 @@ pub mod lint {
         pub name: String,
         pub manifest_path: PathBuf,
         pub edition: String,
+        #[serde(default)]
+        pub dependencies: Vec<super::runner::Dependency>,
         pub targets: Vec<Target>,
     }
 
@@ -144,6 +146,9 @@ pub mod runner {
         pub workspace_root: PathBuf,
         /// Cargo's output folder when no command-line flag moves it.
         pub target_directory: PathBuf,
+        /// Cargo's intermediate build folder when `build.build-dir` moves it, if Cargo reports it.
+        #[serde(default)]
+        pub build_directory: Option<PathBuf>,
     }
 
     /// One package of the workspace.
@@ -153,7 +158,16 @@ pub mod runner {
         pub name: String,
         pub version: String,
         pub manifest_path: PathBuf,
+        #[serde(default)]
+        pub dependencies: Vec<Dependency>,
         pub targets: Vec<Target>,
+    }
+
+    /// A package's declared dependency (path only, for finding external first-party roots).
+    #[derive(Deserialize)]
+    pub struct Dependency {
+        #[serde(default)]
+        pub path: Option<PathBuf>,
     }
 
     /// One build target of a package.

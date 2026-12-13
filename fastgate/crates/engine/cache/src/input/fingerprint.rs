@@ -4,6 +4,7 @@ use sha1::Sha1;
 use std::time::Duration;
 
 mod absent;
+pub(in crate::input) mod compiled;
 
 /// A file's stat vouches for its bytes only once its change and modification times are older
 /// than this window and not in the future. A same-size rewrite in place within one filesystem
@@ -146,6 +147,12 @@ pub(super) fn capture_at(
     hint: Option<(&Memo, [u8; 32])>,
     now: SystemTime,
 ) -> io::Result<Snapshot> {
+    match kind {
+        InputKind::CompiledBytes => return compiled::capture_compiled_bytes(path, hint, now),
+        InputKind::CompiledDir => return compiled::capture_compiled_dir(root, path, hint, now),
+        InputKind::CompiledLink => return compiled::capture_compiled_link(path),
+        _ => {}
+    }
     if !path.is_absolute() || forbidden(path) {
         return Err(io::ErrorKind::PermissionDenied.into());
     }

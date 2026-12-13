@@ -1,6 +1,7 @@
 //! A sampled disagreement's marker refuses every later lookup, pass and sample of its target.
 
 use super::*;
+use crate::declared::Listing;
 use crate::input::compare_inputs;
 
 /// One verdict target over a single declared file, with a report that stays unchanged.
@@ -63,7 +64,14 @@ impl Verdict {
     /// The lookup's decision even when it binds no attempt, as for a disabled target.
     fn decision(&self, key: &VerdictKey, inputs: &[InputStamp]) -> Lookup<VerdictPass> {
         self.store
-            .lookup_verdict(&self.root, "t", key, inputs, SampleRate(0))
+            .lookup_verdict(
+                &self.root,
+                "t",
+                key,
+                inputs,
+                &Listing::default(),
+                SampleRate(0),
+            )
             .decision()
     }
 
@@ -71,7 +79,14 @@ impl Verdict {
     fn sample(&self, key: &VerdictKey, inputs: &[InputStamp], origin: &str) -> Attempt {
         let (attempt, sampled) = self
             .store
-            .lookup_verdict(&self.root, "t", key, inputs, SampleRate(10_000))
+            .lookup_verdict(
+                &self.root,
+                "t",
+                key,
+                inputs,
+                &Listing::default(),
+                SampleRate(10_000),
+            )
             .into_attempt()
             .unwrap();
         assert!(matches!(sampled, Lookup::Sample(pass) if pass.origin == origin));
@@ -83,7 +98,14 @@ impl Verdict {
         assert!(matches!(self.decision(key, inputs), Lookup::Disabled));
         assert!(
             self.store
-                .lookup_verdict(&self.root, "t", key, inputs, SampleRate(0))
+                .lookup_verdict(
+                    &self.root,
+                    "t",
+                    key,
+                    inputs,
+                    &Listing::default(),
+                    SampleRate(0)
+                )
                 .into_attempt()
                 .is_err(),
             "a disabled target bound an attempt"
@@ -119,7 +141,14 @@ impl Verdict {
 
     fn lookup(&self, key: &VerdictKey, inputs: &[InputStamp], rate: u16) -> Lookup<VerdictPass> {
         self.store
-            .lookup_verdict(&self.root, "t", key, inputs, SampleRate(rate))
+            .lookup_verdict(
+                &self.root,
+                "t",
+                key,
+                inputs,
+                &Listing::default(),
+                SampleRate(rate),
+            )
             .into_attempt()
             .unwrap()
             .1
@@ -133,7 +162,7 @@ impl Verdict {
         during: impl FnOnce(),
     ) -> Lookup {
         let saved = self.store.receipt(&key.selector);
-        let candidate = lookup::verified_receipt(saved, &self.root, |prior| {
+        let candidate = lookup::verified_receipt(saved, &self.root, &Listing::default(), |prior| {
             during();
             compare_inputs(&prior, inputs)
         });

@@ -1,6 +1,6 @@
 //! Config resolution for Cargo, Clippy, and rustfmt.
 
-mod cargo;
+pub(crate) mod cargo;
 mod format;
 mod packages;
 

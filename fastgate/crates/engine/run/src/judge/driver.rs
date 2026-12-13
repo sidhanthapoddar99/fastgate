@@ -50,6 +50,10 @@ pub struct Driven {
     pub shared_build: Option<crate::contract::SharedBuild>,
     /// The test executables the runner built, as `Executed` names them.
     pub binaries: Vec<crate::contract::BuiltBinary>,
+    /// What the stale-build guard emptied and rebuilt, when any fresh unit was untrusted.
+    pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
+    /// First-party compiled and build-script inputs observed during this target's build.
+    pub compiled_inputs: Option<crate::contract::CompiledInputs>,
 }
 
 /// The sink that keeps streamed results as the runner gave them, for the judge, and passes each
@@ -131,6 +135,8 @@ pub fn drive<R: Runner + ?Sized>(
         build_mode,
         shared_build,
         binaries: executed.binaries,
+        stale_guard: executed.stale_guard,
+        compiled_inputs: executed.compiled_inputs,
     }
 }
 

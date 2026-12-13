@@ -310,3 +310,51 @@ fn a_package_folder_that_holds_a_submodule_is_refused() {
     let why = refusal(&fixture, "shared");
     assert!(why.contains("nested Git repository"), "{why}");
 }
+
+/// `a/pages` leads to `docs`, and `docs/more` on to `extra`.
+#[cfg(unix)]
+fn linked_folders(fixture: &Fixture) {
+    use std::os::unix::fs::symlink;
+    let root = &fixture.main.root;
+    fixture.main.write("docs/page.md", "one\n");
+    fixture.main.write("extra/deep.md", "one\n");
+    fixture
+        .main
+        .write(".gitignore", "/docs/private\n/extra/clone\n");
+    symlink("../docs", root.join("a/pages")).unwrap();
+    symlink("../extra", root.join("docs/more")).unwrap();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_file_behind_one_link_or_two_changes_the_key() {
+    let fixture = Fixture::new();
+    linked_folders(&fixture);
+    assert!(fixture.moves(|c| c.write("docs/page.md", "two\n")));
+    assert!(fixture.moves(|c| c.write("extra/deep.md", "two\n")));
+    assert!(fixture.moves(|c| c.write("extra/new.md", "new\n")));
+}
+
+/// Only the files Git tracks or would add count behind a link, as in the package itself.
+#[cfg(unix)]
+#[test]
+fn what_git_ignores_behind_a_link_neither_counts_nor_refuses() {
+    let fixture = Fixture::new();
+    linked_folders(&fixture);
+    assert!(!fixture.moves(|c| {
+        c.write("docs/private/credentials.json", "{}\n");
+        c.write("extra/clone/lib.rs", "\n");
+        git(&c.root.join("extra/clone"), &["init", "-q"]);
+    }));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_second_link_that_leaves_the_checkout_is_refused() {
+    let fixture = Fixture::new();
+    linked_folders(&fixture);
+    let outside = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink(outside.path(), fixture.main.root.join("extra/out")).unwrap();
+    let why = refusal(&fixture, "a");
+    assert_eq!(why, "symlink `extra/out` leads outside the checkout");
+}

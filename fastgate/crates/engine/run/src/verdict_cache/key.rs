@@ -143,6 +143,25 @@ pub(super) fn effective_environment(
     effective_environment_with(environment, rust, metered_tmpdir)
 }
 
+/// Whether `name` is excluded from [`effective_environment`] so a build script watching it with
+/// `rerun-if-env-changed` cannot safely reuse a cached pass.
+pub(super) fn env_is_unkeyed(name: &str, rust: bool) -> bool {
+    let metered_tmpdir = std::env::var_os(TEMP_CONTROL_ENV).is_some();
+    !env_kept_in_key(name, rust, metered_tmpdir)
+}
+
+fn env_kept_in_key(name: &str, rust: bool, metered_tmpdir: bool) -> bool {
+    match name {
+        "TMPDIR" | TEMP_CONTROL_ENV => !metered_tmpdir,
+        RUN_DIR_ENV | JUNIT_ENV | LEASE_ENV => false,
+        name => {
+            !(rust
+                && (LEASE_ENV_NAMES.contains(&name)
+                    || matches!(name, CASE_LEASE_ENV | "OLDPWD" | "_")))
+        }
+    }
+}
+
 fn effective_environment_with(
     environment: &BTreeMap<String, String>,
     rust: bool,
@@ -150,15 +169,7 @@ fn effective_environment_with(
 ) -> Vec<(OsString, OsString)> {
     environment
         .iter()
-        .filter(|(name, _)| match name.as_str() {
-            "TMPDIR" | TEMP_CONTROL_ENV => !metered_tmpdir,
-            RUN_DIR_ENV | JUNIT_ENV | LEASE_ENV => false,
-            name => {
-                !(rust
-                    && (LEASE_ENV_NAMES.contains(&name)
-                        || matches!(name, CASE_LEASE_ENV | "OLDPWD" | "_")))
-            }
-        })
+        .filter(|(name, _)| env_kept_in_key(name.as_str(), rust, metered_tmpdir))
         .map(|(name, value)| (name.into(), value.into()))
         .collect()
 }

@@ -10,10 +10,11 @@ use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_run::contract::{
-    Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, ToolObservation,
+    CompiledInputs, Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, ToolObservation,
 };
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_workspace::config::{RustBuild, RustTest, project::RunIgnored};
+use std::collections::BTreeSet;
 use std::time::Instant;
 
 pub(super) fn is_doc(id: &CaseId) -> bool {
@@ -75,6 +76,8 @@ pub(super) fn run(
             deadline: planned.deadline,
             profile_config: planned.profile_config,
             incremental_env: planned.incremental_env,
+            metadata: planned.metadata,
+            compiler: planned.compiler,
         };
         let package_result = run_package(settings, ctx, package, step, sink)
             .unwrap_or_else(|why| Executed::stopped(*why));
@@ -95,6 +98,8 @@ struct Step<'a> {
     deadline: Instant,
     profile_config: Option<&'a str>,
     incremental_env: Option<&'static str>,
+    metadata: &'a crate::metadata::runner::Metadata,
+    compiler: &'a std::sync::OnceLock<crate::toolchain::CompilerStamp>,
 }
 
 fn run_package(
@@ -104,24 +109,7 @@ fn run_package(
     step: Step<'_>,
     sink: &mut dyn ResultSink,
 ) -> fastgate_diag::Result<Executed> {
-    let cap = step
-        .deadline
-        .checked_duration_since(Instant::now())
-        .filter(|cap| !cap.is_zero())
-        .ok_or_else(|| {
-            problem(
-                &code::NOT_RUN,
-                ctx.target,
-                &package.name,
-                "the target deadline elapsed before doctests started",
-            )
-        })?;
-    let mut scan = scan::Scan::new(
-        step.prefix,
-        step.selection,
-        settings.run_ignored,
-        ctx.run.budget,
-    );
+    use crate::stale_guard::{MAX_CALLS, NextAction, Session};
     let argv = super::args::test_command(
         ctx,
         command(
@@ -136,24 +124,71 @@ fn run_package(
     let mut environment = vec![("RUST_TEST_NOCAPTURE".into(), "0".into())];
     environment.extend(step.jobs.map(crate::jobs::variable));
     environment.extend(super::shared::incremental_env_pair(step.incremental_env));
-    let captured = ctx.launcher.testing(|| {
-        super::lock_wait::watched(ctx, |watch| {
-            ctx.launcher
-                .run_bounded_watched(&argv, &environment, cap, MAX_OUTPUT, watch)
-        })
-    })?;
+    let (target_dir, build_dir) =
+        crate::stale_guard::output_dirs(ctx, &settings.build, step.metadata);
+    let compiler = step
+        .compiler
+        .get_or_init(|| super::shared::resolve_compiler(ctx, false, step.deadline))
+        .clone();
+    let mut guard = Session::begin(
+        step.metadata,
+        target_dir,
+        build_dir,
+        compiler,
+        ctx.invocation,
+    );
+
+    let mut captured = run_doc_once(ctx, package, &argv, &environment, step.deadline)?;
+    let mut retirement = freeze_doctest(ctx, package, captured.end.killed);
+    let mut retry_lock = None;
+    for call_num in 1..=MAX_CALLS {
+        if captured.end.killed || retirement.is_some() {
+            break;
+        }
+        guard.observe_retry_output(&captured.stdout);
+        match guard.end_call(call_num) {
+            NextAction::Done => break,
+            NextAction::Failed(why) => {
+                guard.record();
+                return Err(problem(&code::NOT_RUN, ctx.target, &package.name, &why));
+            }
+            NextAction::Retry { reset_units } => {
+                if retry_lock.is_none() {
+                    let lock_path = guard.retry_lock_path();
+                    if let Some(parent) = lock_path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    retry_lock =
+                        super::shared::wait_for(ctx, &lock_path, None, None, step.deadline)?;
+                }
+                match guard.prepare_retry(reset_units, step.deadline) {
+                    Ok(Some(note)) => ctx.launcher.note(&note),
+                    Ok(None) => {}
+                    Err(why) => {
+                        guard.record();
+                        return Err(problem(&code::NOT_RUN, ctx.target, &package.name, &why));
+                    }
+                }
+                captured = run_doc_once(ctx, package, &argv, &environment, step.deadline)?;
+                retirement = freeze_doctest(ctx, package, captured.end.killed);
+            }
+        }
+    }
+    guard.record();
+    drop(retry_lock);
+    let stale_guard = guard.report(ctx.root);
+    let compiled_inputs = Some(
+        guard
+            .observed_inputs()
+            .into_compiled_inputs(&BTreeSet::new()),
+    );
     let end = captured.end;
-    let retirement = match ctx.launcher.freeze() {
-        Ok(Retire::Clean) => None,
-        Ok(_) if end.killed => None,
-        Ok(_) => Some(*problem(
-            &code::NOT_RUN,
-            ctx.target,
-            &package.name,
-            "the doctest process tree did not retire cleanly",
-        )),
-        Err(why) => Some(*why),
-    };
+    let mut scan = scan::Scan::new(
+        step.prefix,
+        step.selection,
+        settings.run_ignored,
+        ctx.run.budget,
+    );
     for line in String::from_utf8_lossy(&captured.stderr).lines() {
         ctx.launcher.note(line);
     }
@@ -186,10 +221,52 @@ fn run_package(
         }
     }
     let mut executed = evidence(rows, end.exit, end.killed, fault);
+    executed.stale_guard = stale_guard;
+    executed.compiled_inputs = compiled_inputs;
     if let Some(why) = retirement {
         executed.faults.push(why);
     }
     Ok(executed)
+}
+
+fn run_doc_once(
+    ctx: &RunCtx<'_>,
+    package: &DocPackage,
+    argv: &[String],
+    environment: &[(String, String)],
+    deadline: Instant,
+) -> fastgate_diag::Result<fastgate_run::process::Captured> {
+    let cap = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|cap| !cap.is_zero())
+        .ok_or_else(|| {
+            problem(
+                &code::NOT_RUN,
+                ctx.target,
+                &package.name,
+                "the target deadline elapsed before doctests started",
+            )
+        })?;
+    ctx.launcher.testing(|| {
+        super::lock_wait::watched(ctx, |watch| {
+            ctx.launcher
+                .run_bounded_watched(argv, environment, cap, MAX_OUTPUT, watch)
+        })
+    })
+}
+
+fn freeze_doctest(ctx: &RunCtx<'_>, package: &DocPackage, killed: bool) -> Option<Diagnostic> {
+    match ctx.launcher.freeze() {
+        Ok(Retire::Clean) => None,
+        Ok(_) if killed => None,
+        Ok(_) => Some(*problem(
+            &code::NOT_RUN,
+            ctx.target,
+            &package.name,
+            "the doctest process tree did not retire cleanly",
+        )),
+        Err(why) => Some(*why),
+    }
 }
 
 fn unsupported(ctx: &RunCtx<'_>, why: &str) -> Executed {
@@ -280,12 +357,16 @@ fn evidence(
         build_mode: None,
         shared_build: None,
         binaries: Vec::new(),
+        stale_guard: None,
+        compiled_inputs: None,
     }
 }
 
 pub(super) fn append(ctx: &RunCtx<'_>, native: &mut Executed, mut docs: Executed) {
     native.faults.append(&mut docs.faults);
     native.warnings.append(&mut docs.warnings);
+    merge_guard(&mut native.stale_guard, docs.stale_guard);
+    merge_compiled_inputs(&mut native.compiled_inputs, docs.compiled_inputs);
     let Listing::Cases(mut ids) = docs.inventory else {
         match docs.inventory {
             Listing::Unknown(why) | Listing::Unbuilt(why) | Listing::Missed(why) => {
@@ -326,6 +407,41 @@ pub(super) fn append(ctx: &RunCtx<'_>, native: &mut Executed, mut docs: Executed
     native_end.killed |= docs_end.killed;
     native_end.crashed |= docs_end.crashed;
     native_end.no_cases &= docs_end.no_cases;
+}
+
+fn merge_guard(
+    target: &mut Option<fastgate_diag::StaleBuildGuard>,
+    doc_guard: Option<fastgate_diag::StaleBuildGuard>,
+) {
+    let Some(doc_guard) = doc_guard else {
+        return;
+    };
+    let Some(existing) = target.as_mut() else {
+        *target = Some(doc_guard);
+        return;
+    };
+    existing.retried |= doc_guard.retried;
+    existing.total_files += doc_guard.total_files;
+    existing.total_units += doc_guard.total_units;
+    for f in doc_guard.files {
+        if existing.files.len() < 20 && !existing.files.contains(&f) {
+            existing.files.push(f);
+        }
+    }
+    for u in doc_guard.units {
+        if existing.units.len() < 20 && !existing.units.contains(&u) {
+            existing.units.push(u);
+        }
+    }
+}
+
+/// Adds what the doctests' build read to what the target's build read.
+fn merge_compiled_inputs(target: &mut Option<CompiledInputs>, doc_inputs: Option<CompiledInputs>) {
+    match (target.as_mut(), doc_inputs) {
+        (Some(target), Some(doc_inputs)) => target.merge(doc_inputs),
+        (None, doc_inputs) => *target = doc_inputs,
+        (Some(_), None) => {}
+    }
 }
 
 #[cfg(test)]

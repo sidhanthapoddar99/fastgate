@@ -257,7 +257,7 @@ impl<'a> Run<'a> {
         });
         let mut matched = Vec::new();
         for (job, outcome) in jobs.into_iter().zip(taken) {
-            match self.finish_lookup(job, outcome, snapshots) {
+            match self.finish_lookup(job, outcome, &lookups, snapshots) {
                 Ok(Some(found)) => matched.push(found),
                 Ok(None) => {}
                 Err((target, why)) => self.refuse(&target, why),
@@ -297,10 +297,19 @@ impl<'a> Run<'a> {
         }
         // One config check after every second look covers each of them.
         let config = !confirmed.is_empty() && self.config_matches();
-        for found in confirmed {
-            if !config || !self.store.confirm_verdict(&found.looked.attempt) {
-                let why = "the config or cache generation changed during lookup";
-                self.refuse(&found.looked.target, why);
+        let (store, root) = (&self.store, &self.loaded.root);
+        let outcomes = run_parallel(&confirmed, self.snapshot_width(), |found| {
+            if !config {
+                return Err(Unkeyable("the config changed during lookup".into()));
+            }
+            let looked = &found.looked;
+            store
+                .confirm_verdict_at(root, &looked.key, &looked.attempt, &confirmations)
+                .map_err(Unkeyable)
+        });
+        for (found, outcome) in confirmed.into_iter().zip(outcomes) {
+            if let Err(why) = outcome {
+                self.refuse(&found.looked.target, why.0);
                 continue;
             }
             let target = found.looked.target.clone();
@@ -325,6 +334,7 @@ impl<'a> Run<'a> {
         &mut self,
         job: LookupJob,
         outcome: Result<Snapshot, Unkeyable>,
+        listing: &Listing<'_>,
         snapshots: &mut BTreeMap<String, String>,
     ) -> Result<Option<Matched>, (String, String)> {
         let LookupJob {
@@ -365,6 +375,7 @@ impl<'a> Run<'a> {
                 &target,
                 &key,
                 before.inputs.stamps(),
+                listing,
                 self.sample,
             )
             .into_attempt()

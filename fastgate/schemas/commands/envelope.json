@@ -279,6 +279,19 @@
       "if": { "properties": { "ok": { "const": true } } },
       "then": { "required": ["root", "outcome", "summary", "units", "skipped_units"] }
     },
+    "stale-build-guard": {
+      "type": "object",
+      "description": "Present when the Rust stale-build guard emptied Cargo fingerprint hash files and ran Cargo once more because fresh first-party units could not be verified against their recorded inputs.",
+      "required": ["files", "total_files", "units", "total_units"],
+      "additionalProperties": false,
+      "properties": {
+        "files": { "type": "array", "items": { "type": "string" } },
+        "total_files": { "type": "integer", "minimum": 0 },
+        "units": { "type": "array", "items": { "type": "string" } },
+        "total_units": { "type": "integer", "minimum": 0 },
+        "retried": { "type": "boolean" }
+      }
+    },
     "native-unit": {
       "type": "object",
       "required": ["name", "tool", "status", "version", "findings", "files", "checked", "millis"],
@@ -294,7 +307,8 @@
           "$ref": "#/$defs/check-count",
           "description": "How many modules mypy took from the cache it keeps between runs, the standard library's among them. Absent when none."
         },
-        "millis": { "$ref": "#/$defs/check-count" }
+        "millis": { "$ref": "#/$defs/check-count" },
+        "stale_build_guard": { "$ref": "#/$defs/stale-build-guard" }
       }
     },
     "native-finding": {

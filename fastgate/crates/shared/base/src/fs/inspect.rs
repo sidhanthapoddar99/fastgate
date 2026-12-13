@@ -105,6 +105,48 @@ impl Identity {
             Self::from_file(&file::open_windows(path, false, false)?)
         }
     }
+
+    pub const fn device(&self) -> u64 {
+        self.device
+    }
+
+    pub const fn inode(&self) -> u64 {
+        self.inode
+    }
+
+    pub const fn size(&self) -> u64 {
+        self.size
+    }
+
+    pub const fn modified(&self) -> (i64, i64) {
+        self.modified
+    }
+
+    pub const fn changed(&self) -> Option<(i64, i64)> {
+        self.changed
+    }
+
+    pub const fn mode(&self) -> u32 {
+        self.mode
+    }
+
+    pub const fn from_parts(
+        device: u64,
+        inode: u64,
+        size: u64,
+        modified: (i64, i64),
+        changed: Option<(i64, i64)>,
+        mode: u32,
+    ) -> Self {
+        Self {
+            device,
+            inode,
+            size,
+            modified,
+            changed,
+            mode,
+        }
+    }
 }
 
 #[cfg(unix)]

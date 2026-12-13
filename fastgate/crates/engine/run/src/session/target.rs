@@ -255,6 +255,8 @@ pub(super) fn run(
         build_mode: pass.build_mode,
         shared_build: pass.shared_build,
         binaries: pass.binaries,
+        stale_guard: pass.stale_guard,
+        compiled_inputs: pass.compiled_inputs,
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
         peak_bytes,
@@ -299,6 +301,8 @@ pub(super) struct Pass {
     build_mode: Option<&'static str>,
     shared_build: Option<crate::contract::SharedBuild>,
     binaries: Vec<crate::contract::BuiltBinary>,
+    stale_guard: Option<fastgate_diag::StaleBuildGuard>,
+    compiled_inputs: Option<crate::contract::CompiledInputs>,
     pub peak_bytes: Option<u64>,
     pub busy: Option<crate::process::busy::Busy>,
     build: Build,
@@ -341,6 +345,8 @@ pub(super) fn judged(
         build_mode: driven.build_mode,
         shared_build: driven.shared_build,
         binaries: driven.binaries,
+        stale_guard: driven.stale_guard,
+        compiled_inputs: driven.compiled_inputs,
         peak_bytes: finished.peak_bytes,
         busy,
         build: match evidence.selection {
@@ -426,6 +432,8 @@ fn drive(
             build_mode: None,
             shared_build: None,
             binaries: Vec::new(),
+            stale_guard: None,
+            compiled_inputs: None,
         }
     }
 }

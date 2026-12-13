@@ -34,6 +34,8 @@ pub struct UnitResult {
     #[serde(skip_serializing_if = "is_zero")]
     pub cached: usize,
     pub millis: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stale_build_guard: Option<Box<crate::StaleBuildGuard>>,
     #[serde(skip)]
     covered_paths: BTreeSet<String>,
     #[serde(skip)]
@@ -58,6 +60,7 @@ impl UnitResult {
             checked: 0,
             cached: 0,
             millis: 0,
+            stale_build_guard: None,
             covered_paths: BTreeSet::new(),
             input_witness: BTreeSet::new(),
             problems: Vec::new(),
@@ -67,6 +70,11 @@ impl UnitResult {
     pub fn not_run(mut self, problem: Diagnostic) -> Self {
         self.problems.push(problem);
         self.status = Status::NotRun;
+        self
+    }
+
+    pub fn with_stale_build_guard(mut self, guard: Option<crate::StaleBuildGuard>) -> Self {
+        self.stale_build_guard = guard.map(Box::new);
         self
     }
 
@@ -266,6 +274,10 @@ impl Evidence {
 
     pub fn witness(&mut self, paths: impl IntoIterator<Item = String>) {
         self.unit.input_witness.extend(paths);
+    }
+
+    pub fn stale_build_guard(&mut self, guard: crate::StaleBuildGuard) {
+        self.unit.stale_build_guard = Some(Box::new(guard));
     }
 
     pub fn finish(self) -> UnitResult {

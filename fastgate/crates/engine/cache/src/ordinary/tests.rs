@@ -1,4 +1,5 @@
 use super::*;
+use crate::declared::Listing;
 use crate::input::{InputKind, declared_input};
 use std::fs;
 
@@ -40,7 +41,7 @@ fn counts() -> PassCounts {
 /// The attempt a lookup binds, whatever it decided.
 fn attempt(store: &Results, root: &Path, target: &str, key: &VerdictKey) -> Attempt {
     let (attempt, _) = store
-        .lookup_verdict(root, target, key, &[], SampleRate(0))
+        .lookup_verdict(root, target, key, &[], &Listing::default(), SampleRate(0))
         .into_attempt()
         .unwrap();
     attempt
@@ -92,6 +93,7 @@ fn sampled_verdict_agreement_is_bound_to_its_target() {
             "t",
             &selectors[0],
             &[stamp.relative_to(root)],
+            &Listing::default(),
             SampleRate(10_000),
         )
         .into_attempt()
@@ -274,7 +276,14 @@ fn settings_enters_its_own_part_and_coexists_with_v4_receipts() {
         .unwrap();
 
     let (_, hit_v5) = store
-        .lookup_verdict(root, "t", &key_a, std::slice::from_ref(&rel), SampleRate(0))
+        .lookup_verdict(
+            root,
+            "t",
+            &key_a,
+            std::slice::from_ref(&rel),
+            &Listing::default(),
+            SampleRate(0),
+        )
         .into_attempt()
         .unwrap();
     assert!(matches!(hit_v5, Lookup::Hit(p) if p.origin == "v5-run"));
@@ -284,13 +293,21 @@ fn settings_enters_its_own_part_and_coexists_with_v4_receipts() {
             "t",
             &v4_key,
             std::slice::from_ref(&rel),
+            &Listing::default(),
             SampleRate(0),
         )
         .into_attempt()
         .unwrap();
     assert!(matches!(hit_v4, Lookup::Hit(p) if p.origin == "v4-run"));
     let (_, miss_b) = store
-        .lookup_verdict(root, "t", &key_b, std::slice::from_ref(&rel), SampleRate(0))
+        .lookup_verdict(
+            root,
+            "t",
+            &key_b,
+            std::slice::from_ref(&rel),
+            &Listing::default(),
+            SampleRate(0),
+        )
         .into_attempt()
         .unwrap();
     assert!(matches!(miss_b, Lookup::Miss(_)));
@@ -324,7 +341,7 @@ fn a_pass_a_power_cut_tore_is_no_pass() {
     };
     let hit = || {
         let (_, found) = store
-            .lookup_verdict(root, "t", &key, &inputs, SampleRate(0))
+            .lookup_verdict(root, "t", &key, &inputs, &Listing::default(), SampleRate(0))
             .into_attempt()
             .unwrap();
         matches!(found, Lookup::Hit(_))

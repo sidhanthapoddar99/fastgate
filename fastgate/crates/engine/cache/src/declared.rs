@@ -3,6 +3,7 @@
 mod boundary;
 mod excludes;
 mod explicit;
+mod links;
 mod listing;
 mod verdict_tools;
 
@@ -232,7 +233,8 @@ fn collect_inputs_in(
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
     let folders = inside(&root, folders)?;
     let (repo, inventory) = listing.inventory(&root, request.repo)?;
-    boundary::verify_derived_folders(&root, &folders, &inventory)?;
+    let folders = links::linked_folders(&root, folders, listing, &inventory)?;
+    boundary::verify_derived_folders(&root, &folders, listing, &inventory)?;
     let walked = explicit::paths(request, (&root, until), &repo, &inventory, listing)?;
     let (mut paths, stores) = walked;
     paths.extend(

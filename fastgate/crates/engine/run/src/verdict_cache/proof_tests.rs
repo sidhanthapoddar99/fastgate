@@ -39,6 +39,8 @@ fn passed(cases: Vec<crate::verdict::Judged>) -> TargetReport {
         build_mode: None,
         shared_build: None,
         binaries: Vec::new(),
+        stale_guard: None,
+        compiled_inputs: None,
         phases: Default::default(),
     }
 }
@@ -138,7 +140,7 @@ fn a_pass_built_alone_is_never_stored_under_its_group_key() {
     assert!(!built_other_than_keyed(None, None));
 }
 
-fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Snapshot {
+pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Snapshot {
     use fastgate_cache::declared::{Request, collect_verdict};
     use fastgate_workspace::config::load::{Find, LoadOptions, load};
     use std::time::{Duration, Instant};

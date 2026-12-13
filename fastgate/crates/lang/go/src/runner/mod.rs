@@ -261,5 +261,7 @@ fn execution(inventory: Listing, end: Option<RunEnd>, faults: Vec<Diagnostic>) -
         build_mode: None,
         shared_build: None,
         binaries: Vec::new(),
+        stale_guard: None,
+        compiled_inputs: None,
     }
 }

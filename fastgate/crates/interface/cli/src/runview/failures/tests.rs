@@ -135,6 +135,8 @@ fn failed_target(case: &str) -> TargetReport {
         build_mode: None,
         shared_build: None,
         binaries: Vec::new(),
+        stale_guard: None,
+        compiled_inputs: None,
         wall: std::time::Duration::ZERO,
         peak_bytes: None,
         build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),

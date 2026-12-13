@@ -1,6 +1,6 @@
 //! The native Rust runner: let Cargo build, then run each selected libtest case in its own tree.
 
-mod args;
+pub(crate) mod args;
 mod cargo;
 mod docs;
 mod early;
@@ -97,6 +97,7 @@ struct Planned<'p> {
     deadline: Instant,
     profile_config: Option<&'p str>,
     incremental_env: Option<&'static str>,
+    compiler: &'p std::sync::OnceLock<crate::toolchain::CompilerStamp>,
 }
 
 pub(super) struct DocPackage {
@@ -145,6 +146,7 @@ impl RustRunner<'_> {
             let _meta = fastgate_base::trace::target_span("metadata", ctx.target);
             cargo::metadata(ctx, &self.settings.build, deadline)?
         };
+        let compiler_cell = std::sync::OnceLock::new();
         let (automatic_docs, doc_packages, profile_config) = {
             let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
             let automatic_docs = (self.settings.doc_only
@@ -161,7 +163,13 @@ impl RustRunner<'_> {
             } else {
                 Vec::new()
             };
-            let profile = test_profile::prepare(ctx, &self.settings.build, &metadata, deadline)?;
+            let profile = test_profile::prepare(
+                ctx,
+                &self.settings.build,
+                &metadata,
+                &compiler_cell,
+                deadline,
+            )?;
             (automatic_docs, doc_packages, profile)
         };
         let planned = Planned {
@@ -172,6 +180,7 @@ impl RustRunner<'_> {
             deadline,
             profile_config: profile_config.config_arg.as_deref(),
             incremental_env: profile_config.incremental_env,
+            compiler: &compiler_cell,
         };
         if self.settings.doc_only
             || automatic_docs && matches!(filter, Some(Filter::Case(id)) if is_doc(id))
@@ -344,6 +353,8 @@ fn unbuilt(why: Diagnostic, features: &'static str) -> Executed {
         build_mode: Some(features),
         shared_build: None,
         binaries: Vec::new(),
+        stale_guard: None,
+        compiled_inputs: None,
     }
 }
 
@@ -368,6 +379,8 @@ fn result(ids: Vec<CaseId>, rows: Vec<CaseResult>, faults: Vec<Diagnostic>) -> E
         build_mode: None,
         shared_build: None,
         binaries: Vec::new(),
+        stale_guard: None,
+        compiled_inputs: None,
     }
 }
 

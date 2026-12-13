@@ -43,6 +43,10 @@ pub struct Launch {
 }
 
 impl Launch {
+    pub(crate) fn rustc(&self) -> PathBuf {
+        self.bin.join("rustc")
+    }
+
     fn installed(&self, tool: Tool) -> Vec<PathBuf> {
         let names: &[&str] = match tool {
             Tool::Clippy => &["cargo", "cargo-clippy", "clippy-driver", "rustc"],
@@ -149,6 +153,162 @@ fn pin(cwd: &Path) -> Option<String> {
 
 fn user_home() -> Option<PathBuf> {
     std::env::var_os("HOME").map(PathBuf::from)
+}
+
+/// Resolved compiler version and active wrapper identities for a Cargo build.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct CompilerStamp {
+    /// `rustc -vV` stdout from the compiler Cargo actually invokes.
+    pub version: Option<String>,
+    /// Canonical path + file identity of active `rustc-wrapper` / `rustc-workspace-wrapper`,
+    /// empty when no wrapper is active.
+    pub wrappers: String,
+}
+
+/// Resolves Cargo's effective compiler (`RUSTC`, `CARGO_BUILD_RUSTC`, `build.rustc` in Cargo's
+/// config merge order, else `rustc` on PATH) and active wrappers (`RUSTC_WRAPPER`,
+/// `CARGO_BUILD_RUSTC_WRAPPER`, `build.rustc-wrapper`, and the workspace wrapper).
+///
+/// Reuses `known_version` when the verdict cache already asked the exact same compiler.
+pub(crate) fn resolve_cargo_compiler(
+    cwd: &Path,
+    get: impl Fn(&str) -> Option<OsString>,
+    extra_env: &[(String, String)],
+    known_version: Option<&str>,
+) -> CompilerStamp {
+    let mut cfg_rustc: Option<String> = None;
+    let mut cfg_wrapper: Option<String> = None;
+    let mut cfg_ws_wrapper: Option<String> = None;
+    let mut sources = crate::inputs::cargo::Sources::default();
+    let _ = sources.collect(cwd, &get, |path, doc| {
+        let base = path.parent().and_then(Path::parent).unwrap_or(cwd);
+        if let Some(build) = doc.get("build").and_then(toml::Value::as_table) {
+            if let Some(val) = build.get("rustc").and_then(toml::Value::as_str) {
+                cfg_rustc = Some(resolve_config_prog(base, val));
+            }
+            if let Some(val) = build.get("rustc-wrapper").and_then(toml::Value::as_str) {
+                cfg_wrapper = Some(resolve_config_prog(base, val));
+            }
+            if let Some(val) = build
+                .get("rustc-workspace-wrapper")
+                .and_then(toml::Value::as_str)
+            {
+                cfg_ws_wrapper = Some(resolve_config_prog(base, val));
+            }
+        }
+        Ok(())
+    });
+
+    let env_non_empty = |name: &str| {
+        get(name)
+            .and_then(|v| v.into_string().ok())
+            .filter(|s| !s.is_empty())
+    };
+    let env_opt = |name: &str| get(name).and_then(|v| v.into_string().ok());
+
+    let rustc_from_env = env_non_empty("RUSTC").or_else(|| env_non_empty("CARGO_BUILD_RUSTC"));
+    let cfg_rustc = cfg_rustc.filter(|s| !s.is_empty());
+    let rustc_prog = rustc_from_env
+        .clone()
+        .or_else(|| cfg_rustc.clone())
+        .unwrap_or_else(|| "rustc".to_owned());
+
+    let wrapper = env_opt("RUSTC_WRAPPER")
+        .or_else(|| env_opt("CARGO_BUILD_RUSTC_WRAPPER"))
+        .or(cfg_wrapper)
+        .filter(|s| !s.is_empty());
+    let ws_wrapper = env_opt("RUSTC_WORKSPACE_WRAPPER")
+        .or_else(|| env_opt("CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"))
+        .or(cfg_ws_wrapper)
+        .filter(|s| !s.is_empty());
+
+    let path_env = get("PATH").unwrap_or_default();
+    let wrappers = format_wrappers(cwd, &path_env, wrapper.as_deref(), ws_wrapper.as_deref());
+
+    let version = if let Some(known) = known_version
+        && (rustc_from_env.is_some() || cfg_rustc.is_none())
+    {
+        Some(known.to_owned())
+    } else {
+        query_rustc_version(cwd, &rustc_prog, extra_env)
+    };
+
+    CompilerStamp { version, wrappers }
+}
+
+fn resolve_config_prog(base: &Path, value: &str) -> String {
+    if value.is_empty() {
+        return String::new();
+    }
+    let has_sep = value.contains('/') || (cfg!(windows) && value.contains('\\'));
+    if has_sep && !Path::new(value).is_absolute() {
+        base.join(value).to_string_lossy().into_owned()
+    } else {
+        value.to_owned()
+    }
+}
+
+fn format_wrappers(
+    cwd: &Path,
+    path_env: &std::ffi::OsStr,
+    wrapper: Option<&str>,
+    ws_wrapper: Option<&str>,
+) -> String {
+    let mut parts = Vec::new();
+    for (tag, prog) in [("w", wrapper), ("ww", ws_wrapper)] {
+        let Some(prog) = prog else {
+            continue;
+        };
+        parts.push(stamp_wrapper(tag, cwd, path_env, prog));
+    }
+    parts.join(";")
+}
+
+fn stamp_wrapper(tag: &str, cwd: &Path, path_env: &std::ffi::OsStr, prog: &str) -> String {
+    let found = fastgate_base::executable::candidates(cwd, path_env, prog)
+        .find(|p| fastgate_base::executable::is_executable(p));
+    let Some(path) = found else {
+        return format!("{tag}={prog}|missing");
+    };
+    let canon = fastgate_base::path::canonical(&path).unwrap_or(path);
+    let Ok(meta) = std::fs::metadata(&canon) else {
+        return format!("{tag}={}|unreadable", canon.display());
+    };
+    let Ok(id) = fastgate_base::fs::inspect::Identity::from_path(&canon, &meta) else {
+        return format!("{tag}={}|unreadable", canon.display());
+    };
+    let (ms, mn) = id.modified();
+    let (cs, cn) = id.changed().unwrap_or((0, 0));
+    format!(
+        "{tag}={}|{}|{}|{}|{ms}.{mn}|{cs}.{cn}|{}",
+        canon.display(),
+        id.device(),
+        id.inode(),
+        id.size(),
+        id.mode(),
+    )
+}
+
+fn query_rustc_version(
+    cwd: &Path,
+    program: &str,
+    extra_env: &[(String, String)],
+) -> Option<String> {
+    let mut cmd = Command::new(program);
+    cmd.arg("-vV")
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+    for (k, v) in extra_env {
+        cmd.env(k, v);
+    }
+    let out = fastgate_base::launch::output(&mut cmd).ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(out.stdout).ok()?;
+    (!text.trim().is_empty()).then_some(text)
 }
 
 #[cfg(test)]

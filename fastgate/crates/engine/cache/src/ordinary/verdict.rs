@@ -5,6 +5,7 @@ use super::{
     VerdictEvidence, feed, lookup, recipe,
 };
 use crate::Unkeyable;
+use crate::declared::Listing;
 use crate::input::{InputKind, InputStamp};
 use crate::maintenance::{LockMode, record_disable_locked, with_ordinary};
 use fastgate_base::hex;
@@ -15,7 +16,7 @@ use std::{collections::BTreeMap, ffi::OsString, fs, io, path::Path};
 
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
 // regardless of the product version on disk.
-const FORMAT: &str = "declared-verdict-v5";
+const FORMAT: &str = "declared-verdict-v6";
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct VerdictKey {
@@ -62,12 +63,13 @@ impl Results {
         target: &str,
         key: &VerdictKey,
         inputs: &[InputStamp],
+        listing: &Listing<'_>,
         sample: SampleRate,
     ) -> BoundLookup<VerdictPass> {
         let saved = self.receipt(&key.selector).filter(|row| {
             row.counts.is_some() && row.verdict.as_ref().is_some_and(|v| v.target == target)
         });
-        let candidate = lookup::verified_receipt(saved, root, |prior| {
+        let candidate = lookup::verified_receipt(saved, root, listing, |prior| {
             crate::input::compare_inputs(&prior, inputs)
         });
         self.bind_lookup(target, candidate, |row| {
@@ -93,6 +95,25 @@ impl Results {
         inputs: Vec<InputStamp>,
         report: Option<InputStamp>,
     ) -> Result<(), Unkeyable> {
+        self.remember_verdict_with_artifacts(
+            root,
+            attempt,
+            key,
+            pass,
+            inputs,
+            report.into_iter().collect(),
+        )
+    }
+
+    pub fn remember_verdict_with_artifacts(
+        &self,
+        root: &Path,
+        attempt: &Attempt,
+        key: &VerdictKey,
+        pass: VerdictPass,
+        inputs: Vec<InputStamp>,
+        artifacts: Vec<InputStamp>,
+    ) -> Result<(), Unkeyable> {
         self.write_pass(
             root,
             attempt,
@@ -100,7 +121,7 @@ impl Results {
             &pass.origin,
             inputs,
             PassEvidence {
-                artifacts: report.into_iter().collect(),
+                artifacts,
                 counts: Some(pass.counts),
                 verdict: Some(VerdictEvidence {
                     target: attempt.target.clone(),
@@ -139,6 +160,25 @@ impl Results {
                 !lookup::disabled(marker)
             })
             .unwrap_or(false)
+    }
+
+    /// Confirms that the target is still enabled and that each compiled input the pass recorded
+    /// is the same on the second look, which `listing` holds.
+    pub fn confirm_verdict_at(
+        &self,
+        root: &Path,
+        key: &VerdictKey,
+        attempt: &Attempt,
+        listing: &Listing<'_>,
+    ) -> Result<(), String> {
+        let receipt = self
+            .confirm_verdict(attempt)
+            .then(|| self.receipt(&key.selector))
+            .flatten()
+            .ok_or("the cache generation changed during lookup")?;
+        let mut artifacts = receipt.artifacts;
+        artifacts.retain(|stamp| stamp.key().1.is_compiled());
+        lookup::verify_artifacts(root, listing, artifacts)
     }
 
     pub fn tree_prior(&self, root: &Path, target: &str, tree: &str) -> Vec<InputStamp> {

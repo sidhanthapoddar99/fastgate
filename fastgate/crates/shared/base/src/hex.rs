@@ -17,6 +17,17 @@ pub fn push(out: &mut String, bytes: impl AsRef<[u8]>) {
     }
 }
 
+/// The 32 bytes that 64 hex digits write, or `None` for any other text.
+pub fn decode32(text: &str) -> Option<[u8; 32]> {
+    let mut digits = text.chars().map(|digit| digit.to_digit(16));
+    let mut out = [0; 32];
+    for byte in &mut out {
+        let (high, low) = (digits.next()??, digits.next()??);
+        *byte = u8::try_from(high << 4 | low).ok()?;
+    }
+    digits.next().is_none().then_some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -27,6 +38,16 @@ mod tests {
         let expected: String = all.iter().map(|b| format!("{b:02x}")).collect();
         assert_eq!(encode(&all), expected);
         assert_eq!(encode([]), "");
+    }
+
+    #[test]
+    fn thirty_two_bytes_come_back_and_nothing_else_decodes() {
+        let bytes: [u8; 32] = std::array::from_fn(|at| at as u8 * 7);
+        let text = encode(bytes);
+        assert_eq!(decode32(&text), Some(bytes));
+        for wrong in ["", &text[1..], &format!("{text}0"), &text.replace('0', "g")] {
+            assert_eq!(decode32(wrong), None, "{wrong}");
+        }
     }
 
     #[test]

@@ -1,6 +1,7 @@
 //! The run's reused verdicts: Rust targets by default, and command targets whose inputs are
 //! declared when the run asks. No cache fault can replace the runner's judgment.
 
+mod compiled;
 mod decide;
 mod key;
 mod proof;
@@ -491,6 +492,16 @@ impl<'a> Run<'a> {
             }
             return Ok(why);
         }
+        let extra_stamps = match &target.compiled_inputs {
+            Some(compiled) => compiled::extra_compiled_stamps(
+                compiled,
+                &self.loaded.root,
+                &after.inputs,
+                &pending.launched,
+            )
+            .map_err(Unkeyable)?,
+            None => Vec::new(),
+        };
         let pass = self.proved_pass(target);
         let agreed = pending.sampled.as_ref().map(|sampled| {
             pass.as_ref().is_some_and(|(now, _)| {
@@ -514,13 +525,15 @@ impl<'a> Run<'a> {
         }
         if let Some((pass, report)) = pass {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
-            let saved = self.store.remember_verdict(
+            let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
+            artifacts.extend(extra_stamps);
+            let saved = self.store.remember_verdict_with_artifacts(
                 &self.loaded.root,
                 &pending.attempt,
                 &pending.key,
                 pass,
                 after.inputs.into_stamps(),
-                report,
+                artifacts,
             );
             if saved.is_ok()
                 && let Some(tree) = &self.tree
@@ -749,6 +762,8 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
     }
 }
 
+#[cfg(test)]
+mod compiled_tests;
 #[cfg(test)]
 mod decide_tests;
 #[cfg(test)]

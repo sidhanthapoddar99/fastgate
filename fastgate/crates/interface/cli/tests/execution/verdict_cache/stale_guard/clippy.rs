@@ -1,0 +1,205 @@
+//! Permanent proofs for the Rust stale-build guard on Clippy (`fastgate lint` and `fastgate
+//! typecheck`): restored-mtime warnings and cross-crate type errors must rebuild and fail,
+//! JSON output must validate against `lint.json`/`typecheck.json`, and unchanged reruns must
+//! stay clean without spurious retries.
+
+use super::{commit_workspace, write_crate, write_with_restored_mtime};
+use crate::commands::schemas::{bundled, check, validator};
+use crate::common::{self, Sample};
+use serde_json::Value;
+use std::fs;
+use std::path::PathBuf;
+
+const CLIPPY_CONFIG: &str = r#"
+[share]
+cpu = "2"
+memory = "1GiB"
+
+[target.test]
+runner = "command"
+command = ["true"]
+owns = ["mathlib/**", "leaf/**", "Cargo*", "rust-toolchain.toml", "fastgate.toml", ".gitignore"]
+
+[target.clippy]
+runner = "clippy"
+rung = "lint"
+follows = ["test"]
+timeout = "30s"
+version = "0.1.100"
+
+[target.rust-types]
+runner = "clippy"
+rung = "typecheck"
+follows = ["test"]
+timeout = "30s"
+version = "0.1.100"
+"#;
+
+fn host_rustup_home() -> String {
+    std::env::var_os("RUSTUP_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".rustup")))
+        .expect("host RUSTUP_HOME or HOME")
+        .to_string_lossy()
+        .into_owned()
+}
+
+fn clippy_workspace(mathlib_src: &str, leaf_src: &str) -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    fs::write(root.join("fastgate.toml"), CLIPPY_CONFIG).unwrap();
+    fs::write(
+        root.join("rust-toolchain.toml"),
+        "[toolchain]\nchannel = \"1.100.1\"\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("Cargo.toml"),
+        "[workspace]\nresolver = '3'\nmembers = ['mathlib', 'leaf']\n",
+    )
+    .unwrap();
+    fs::write(root.join(".gitignore"), "/target\n").unwrap();
+    write_crate(root, "mathlib", "", mathlib_src);
+    write_crate(
+        root,
+        "leaf",
+        "[dependencies]\nmathlib = { path = '../mathlib' }\n",
+        leaf_src,
+    );
+    commit_workspace(root);
+    sample
+}
+
+fn run_native_json(sample: &Sample, args: &[&str]) -> (i32, Value) {
+    let rustup = host_rustup_home();
+    let env = [
+        common::LIGHT_JOBS,
+        ("RUSTUP_HOME", rustup.as_str()),
+        ("CARGO_BUILD_JOBS", "2"),
+    ];
+    let mut full: Vec<&str> = args.to_vec();
+    full.push("--json");
+    let out = sample.run_env(&full, &env);
+    let code = common::code(&out);
+    let stdout = common::stdout(&out);
+    let doc: Value = serde_json::from_str(&stdout).unwrap_or_else(|why| {
+        panic!(
+            "invalid JSON ({why}):\nstdout: {stdout}\nstderr: {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
+    (code, doc)
+}
+
+fn run_native_text(sample: &Sample, args: &[&str]) -> (i32, String) {
+    let rustup = host_rustup_home();
+    let env = [
+        common::LIGHT_JOBS,
+        ("RUSTUP_HOME", rustup.as_str()),
+        ("CARGO_BUILD_JOBS", "2"),
+    ];
+    let out = sample.run_env(args, &env);
+    (common::code(&out), common::stdout(&out))
+}
+
+#[test]
+fn clippy_lint_restored_mtime_warning_is_caught_and_unchanged_rerun_stays_clean() {
+    let clean_math = "pub fn value(x: i32) -> i32 { x + 1 }\n";
+    let warn_math = "pub fn value(x: i32) -> i32 { x + 0 }\n";
+    let clean_leaf = "pub fn check() -> i32 { mathlib::value(2) }\n";
+    let sample = clippy_workspace(clean_math, clean_leaf);
+    let root = sample.dir.path();
+
+    let (rc1, r1) = run_native_json(&sample, &["lint", "clippy", "--changed", "HEAD~1"]);
+    assert_eq!(rc1, 0, "clean lint run 1 failed: {r1}");
+    check(&validator(&bundled("lint.json")), &r1, "lint.json clean");
+    assert!(r1["units"][0].get("stale_build_guard").is_none(), "{r1}");
+
+    // Unchanged rerun must trust recorded check units with zero retries.
+    let (rc2, r2) = run_native_json(&sample, &["lint", "clippy", "--changed", "HEAD~1"]);
+    assert_eq!(rc2, 0, "clean lint run 2 failed: {r2}");
+    assert!(
+        r2["units"][0].get("stale_build_guard").is_none(),
+        "unchanged Clippy rerun must not trigger guard retry: {r2}"
+    );
+
+    // Same-length edit introducing `clippy::identity_op` with mtime restored.
+    write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), warn_math);
+
+    let (rc3, r3) = run_native_json(&sample, &["lint", "clippy", "--changed", "HEAD~1"]);
+    assert_eq!(
+        rc3, 1,
+        "restored-mtime Clippy warning must fail lint, not pass stale: {r3}"
+    );
+    check(
+        &validator(&bundled("lint.json")),
+        &r3,
+        "lint.json with guard",
+    );
+    let guard = &r3["units"][0]["stale_build_guard"];
+    assert_eq!(guard["retried"], Value::Bool(true), "{r3}");
+    assert!(guard["total_units"].as_u64().unwrap_or(0) >= 1, "{r3}");
+    assert!(
+        guard["files"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == "mathlib/src/lib.rs")),
+        "guard should name mathlib/src/lib.rs: {r3}"
+    );
+
+    // Repeat run without further edits still fails cleanly with no guard retry.
+    let (rc4, r4) = run_native_json(&sample, &["lint", "clippy", "--changed", "HEAD~1"]);
+    assert_eq!(rc4, 1, "{r4}");
+    assert!(r4["units"][0].get("stale_build_guard").is_none(), "{r4}");
+}
+
+#[test]
+fn clippy_typecheck_restored_mtime_dependency_type_error_is_caught_and_reported_in_text() {
+    let clean_math = "pub fn value() -> i32 { 3 }\n";
+    let broken_math = "pub fn value() -> u32 { 3 }\n";
+    let clean_leaf = "pub fn check() -> i32 { mathlib::value() }\n";
+    let sample = clippy_workspace(clean_math, clean_leaf);
+    let root = sample.dir.path();
+
+    let (rc1, r1) = run_native_json(&sample, &["typecheck", "rust-types", "--changed", "HEAD~1"]);
+    assert_eq!(rc1, 0, "clean typecheck run 1 failed: {r1}");
+    check(
+        &validator(&bundled("typecheck.json")),
+        &r1,
+        "typecheck.json clean",
+    );
+    assert!(r1["units"][0].get("stale_build_guard").is_none(), "{r1}");
+
+    // Same-length type change (`i32` -> `u32`) in dependency with mtime restored breaks `leaf`.
+    write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), broken_math);
+
+    let (rc2, r2) = run_native_json(&sample, &["typecheck", "rust-types", "--changed", "HEAD~1"]);
+    assert_eq!(
+        rc2, 1,
+        "restored-mtime type error in dep must fail typecheck: {r2}"
+    );
+    check(
+        &validator(&bundled("typecheck.json")),
+        &r2,
+        "typecheck.json with guard",
+    );
+    let guard = &r2["units"][0]["stale_build_guard"];
+    assert_eq!(guard["retried"], Value::Bool(true), "{r2}");
+    assert!(
+        guard["files"]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|v| v == "mathlib/src/lib.rs")),
+        "guard should name mathlib/src/lib.rs: {r2}"
+    );
+
+    // Restore clean code, run once to record, then repeat restored-mtime break and check text output.
+    fs::write(root.join("mathlib/src/lib.rs"), clean_math).unwrap();
+    let (rc3, _) = run_native_json(&sample, &["typecheck", "rust-types", "--changed", "HEAD~1"]);
+    assert_eq!(rc3, 0);
+    write_with_restored_mtime(&root.join("mathlib/src/lib.rs"), broken_math);
+    let (rc4, text) = run_native_text(&sample, &["typecheck", "rust-types", "--changed", "HEAD~1"]);
+    assert_eq!(rc4, 1, "{text}");
+    assert!(
+        text.contains("stale-build guard:"),
+        "plain text output should mention stale-build guard:\n{text}"
+    );
+}

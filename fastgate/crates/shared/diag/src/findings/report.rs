@@ -82,8 +82,26 @@ pub fn write_text(out: &mut impl Write, results: &[UnitResult], verb: &str) -> s
     findings_text(out, results)?;
     for r in results {
         writeln!(out, "{}", unit_line(r))?;
+        if let Some(guard) = &r.stale_build_guard {
+            let suffix = if guard.retried { " (retried)" } else { "" };
+            let units = capped_list(&guard.units, guard.total_units);
+            let files = capped_list(&guard.files, guard.total_files);
+            writeln!(
+                out,
+                "  stale-build guard: rebuilt {units} for {files}{suffix}"
+            )?;
+        }
     }
     writeln!(out, "{}", verdict(&Summary::of(results), verb))
+}
+
+fn capped_list(items: &[String], total: usize) -> String {
+    let shown = items.join(", ");
+    if total > items.len() {
+        format!("{shown} (+{} more)", total - items.len())
+    } else {
+        shown
+    }
 }
 
 fn findings_text(out: &mut impl Write, results: &[UnitResult]) -> std::fmt::Result {

@@ -211,7 +211,8 @@ impl Results {
             .iter()
             .any(|stamp| {
                 let (path, kind) = stamp.key();
-                kind == crate::input::InputKind::FileBytes && path.is_absolute()
+                (kind == crate::input::InputKind::FileBytes || kind.is_compiled())
+                    && path.is_absolute()
             })
             .then(|| checkout_id(&physical));
         with_ordinary(&self.entry(selector), LockMode::Shared, |path| {

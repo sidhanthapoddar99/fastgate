@@ -82,6 +82,8 @@ mod tests {
             build_mode: None,
             shared_build: None,
             binaries: Vec::new(),
+            stale_guard: None,
+            compiled_inputs: None,
             name: "api".into(),
             status: TargetStatus::Passed,
             cases: Vec::new(),

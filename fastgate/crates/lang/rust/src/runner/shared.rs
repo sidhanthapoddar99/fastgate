@@ -18,10 +18,13 @@
 pub(super) mod funding;
 mod globs;
 
-use super::cargo::{Stream, capture_streamed};
+use super::cargo::{Stream, capture_streamed, guarded_build};
 use super::pool::slots::Member;
 use crate::jobs::Funding;
+use crate::metadata::runner::Metadata;
+use crate::stale_guard::ObservedInputs;
 use fastgate_base::fs::flock::FileLock;
+use fastgate_diag::StaleBuildGuard;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_exec::process::drain::Watch;
 use fastgate_run::contract::{BuilderCompiler, RunCtx, SharedBuild};
@@ -55,12 +58,28 @@ struct Record {
     /// The compiler version answer the builder used, when recorded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compiler: Option<String>,
+    /// What the stale-build guard rebuilt during this build, when it fired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stale_guard: Option<StaleBuildGuard>,
+    /// First-party inputs observed per canonical package root during this build.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    observed_inputs: Option<ObservedInputs>,
 }
 
-/// Output of a shared Cargo call, plus whether this target used another target's build.
+/// Output of a shared Cargo call, plus whether this target used another target's build, any
+/// stale-build guard report, and the observed per-package inputs.
 pub(super) struct Built {
     pub captured: Captured,
     pub shared_build: Option<SharedBuild>,
+    pub stale_guard: Option<StaleBuildGuard>,
+    pub observed_inputs: Option<ObservedInputs>,
+}
+
+struct CachedRecord {
+    captured: Captured,
+    compiler: Option<String>,
+    stale_guard: Option<StaleBuildGuard>,
+    observed_inputs: Option<ObservedInputs>,
 }
 
 /// Builds the extra-env list for `CARGO_INCREMENTAL` when fastgate overrides incremental mode.
@@ -82,25 +101,32 @@ struct Shared<'a> {
     keeps: fn(&Captured) -> bool,
     reused: Option<&'static str>,
     prune: bool,
-    /// The call is the target's build, so its time counts in the target's build phase; reading
-    /// another target's record back builds nothing and counts nothing.
-    build: bool,
+    /// Present for guarded test builds (metadata, target_dir, build_dir, shared compiler cell).
+    guard: Option<(
+        &'a Metadata,
+        &'a Path,
+        &'a Path,
+        &'a std::sync::OnceLock<crate::toolchain::CompilerStamp>,
+    )>,
 }
 
 /// Cargo's build output for `argv`: read back from an earlier target of this run when it is still
 /// sure, else from a new Cargo call as wide as `funding` funds it, which the next target of the
-/// run can read back. `outputs` is the folder Cargo writes to.
+/// run can read back. `outputs` is `(target_dir, build_dir)`.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn build(
     ctx: &RunCtx<'_>,
     argv: &[String],
     extra_env: &[(String, String)],
     funding: Option<&Funding>,
-    outputs: &Path,
+    metadata: &Metadata,
+    (target_dir, build_dir): (&Path, &Path),
+    compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
     (member, stream): (&Member, Option<&Stream<'_>>),
     deadline: Instant,
 ) -> fastgate_diag::Result<Built> {
     let call = Shared {
-        folder: outputs.join(FOLDER),
+        folder: build_dir.join(FOLDER),
         argv,
         extra_env,
         funding,
@@ -108,7 +134,7 @@ pub(super) fn build(
         keeps: |built| !built.end.killed,
         reused: Some("fastgate: reused this run's Cargo build of the target's group"),
         prune: true,
-        build: true,
+        guard: Some((metadata, target_dir, build_dir, compiler_cell)),
     };
     shared(ctx, &call, (Some(member), stream), deadline)
 }
@@ -123,7 +149,17 @@ pub(super) fn metadata(
     deadline: Instant,
 ) -> fastgate_diag::Result<Captured> {
     let Some(run) = ctx.folder.path().parent() else {
-        return fresh(ctx, argv, &[], (None, None), (None, None), false, deadline);
+        return fresh(
+            ctx,
+            argv,
+            &[],
+            (None, None),
+            (None, None),
+            None,
+            false,
+            deadline,
+        )
+        .map(|built| built.captured);
     };
     let call = Shared {
         folder: run.join(METADATA),
@@ -134,7 +170,7 @@ pub(super) fn metadata(
         keeps: |answer| answer.end.exit == Some(0) && !answer.end.killed,
         reused: None,
         prune: false,
-        build: false,
+        guard: None,
     };
     shared(ctx, &call, (None, None), deadline).map(|built| built.captured)
 }
@@ -148,6 +184,7 @@ fn shared(
     deadline: Instant,
 ) -> fastgate_diag::Result<Built> {
     let argv = call.argv;
+    let is_build = call.guard.is_some();
     // A call no record can hold runs Cargo for this target alone.
     let unshared = || {
         let funding = (call.funding, None);
@@ -157,12 +194,15 @@ fn shared(
             call.extra_env,
             funding,
             (member, stream),
-            call.build,
+            call.guard,
+            false,
             deadline,
         )
-        .map(|captured| Built {
-            captured,
+        .map(|out| Built {
+            captured: out.captured,
             shared_build: None,
+            stale_guard: out.stale_guard,
+            observed_inputs: out.observed_inputs,
         })
     };
     if ctx.invocation.is_empty() {
@@ -211,32 +251,27 @@ fn shared(
     let followed_live = tail.as_ref().is_some_and(|tail| tail.read > 0);
     let path = folder.join(format!("{name}.json"));
     let cached = {
-        let _record = call
-            .build
-            .then(|| fastgate_base::trace::target_span("build_record", ctx.target));
+        let _record =
+            is_build.then(|| fastgate_base::trace::target_span("build_record", ctx.target));
         read(&path, argv, call.stamps)
     };
-    if let Some((captured, compiler)) = cached {
+    if let Some(cached) = cached {
         if let Some(note) = call.reused {
             ctx.launcher.note(note);
         }
         return Ok(Built {
-            captured,
-            shared_build: call.build.then_some(SharedBuild { compiler }),
+            captured: cached.captured,
+            shared_build: is_build.then_some(SharedBuild {
+                compiler: cached.compiler,
+            }),
+            stale_guard: cached.stale_guard,
+            observed_inputs: cached.observed_inputs,
         });
     }
     let shown = stream.map(|stream| Stream {
         watch: copied(&live, &stream.watch),
         quiet: stream.quiet,
     });
-    // Asked before the build. A command's end settles the target's whole process tree, so a question
-    // after it would stop the cases that the build's output already started. Such cases run here too
-    // when the target followed a build that left no record, and then nothing is asked.
-    let compiler = match ctx.builder_compiler {
-        BuilderCompiler::Known(answer) if call.build => Some(answer.to_owned()),
-        BuilderCompiler::Probe if call.build && !followed_live => builder_compiler(ctx, deadline),
-        _ => None,
-    };
     let funding = (call.funding, Some(name.as_str()));
     let made = fresh(
         ctx,
@@ -244,25 +279,35 @@ fn shared(
         call.extra_env,
         funding,
         (member, shown.as_ref()),
-        call.build,
+        call.guard,
+        followed_live,
         deadline,
     );
     if shown.is_some() {
         let _ = std::fs::remove_file(&live);
     }
     let made = made?;
-    if (call.keeps)(&made) {
-        let _record = call
-            .build
-            .then(|| fastgate_base::trace::target_span("build_record", ctx.target));
-        keep(&path, argv, &made, compiler.as_deref(), call.stamps);
+    if (call.keeps)(&made.captured) {
+        let _record =
+            is_build.then(|| fastgate_base::trace::target_span("build_record", ctx.target));
+        keep(
+            &path,
+            argv,
+            &made.captured,
+            made.compiler.as_deref(),
+            made.stale_guard.as_ref(),
+            made.observed_inputs.as_ref(),
+            call.stamps,
+        );
         if call.prune {
             prune(folder);
         }
     }
     Ok(Built {
-        captured: made,
-        shared_build: (call.build && followed_live).then_some(SharedBuild { compiler: None }),
+        captured: made.captured,
+        shared_build: (is_build && followed_live).then_some(SharedBuild { compiler: None }),
+        stale_guard: made.stale_guard,
+        observed_inputs: made.observed_inputs,
     })
 }
 
@@ -333,29 +378,48 @@ impl<'w> Tail<'w> {
     }
 }
 
-/// A new Cargo call for `argv`, as wide as `funding` funds it. When `build` says the call is the
-/// target's own build, Cargo's time counts in the target's build phase; the wait for funding
-/// before it does not.
+/// A new Cargo call for `argv`, as wide as `funding` funds it. When `guard` is `Some`, runs under
+/// the stale-build guard and counts time in the target's build phase.
+#[allow(clippy::too_many_arguments)]
 fn fresh(
     ctx: &RunCtx<'_>,
     argv: &[String],
     extra_env: &[(String, String)],
     funding: (Option<&Funding>, Option<&str>),
     (member, stream): (Option<&Member>, Option<&Stream<'_>>),
-    build: bool,
+    guard: Option<(
+        &Metadata,
+        &Path,
+        &Path,
+        &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
+    )>,
+    followed_live: bool,
     deadline: Instant,
-) -> fastgate_diag::Result<Captured> {
+) -> fastgate_diag::Result<super::cargo::GuardedBuild> {
+    if let Some((metadata, target_dir, build_dir, compiler_cell)) = guard {
+        return guarded_build(
+            ctx,
+            argv,
+            extra_env,
+            funding,
+            (member, stream),
+            (metadata, target_dir, build_dir),
+            compiler_cell,
+            followed_live,
+            deadline,
+        );
+    }
     let funded = match member {
         Some(member) => funding::fund(ctx, funding, member, deadline)?,
         None => funding::Funded::own(),
     };
-    let call = || capture_streamed(ctx, argv, extra_env, funded, deadline, MAX_OUTPUT, stream);
-    if build {
-        let _compile = fastgate_base::trace::target_span("build_compile_link", ctx.target);
-        ctx.launcher.building(call)
-    } else {
-        call()
-    }
+    let captured = capture_streamed(ctx, argv, extra_env, funded, deadline, MAX_OUTPUT, stream)?;
+    Ok(super::cargo::GuardedBuild {
+        captured,
+        compiler: None,
+        stale_guard: None,
+        observed_inputs: None,
+    })
 }
 
 /// Waits for the record's lock until the target's own deadline; `None` when the lock file cannot
@@ -476,14 +540,14 @@ fn read(
     path: &Path,
     argv: &[String],
     stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
-) -> Option<(Captured, Option<String>)> {
+) -> Option<CachedRecord> {
     let bytes = fastgate_base::fs::regular::read(path, 3 * MAX_OUTPUT).ok()??;
     let record: Record = serde_json::from_slice(&bytes).ok()?;
     if record.argv != argv || record.files != stamps(&record.stdout)? {
         return None;
     }
-    Some((
-        Captured {
+    Some(CachedRecord {
+        captured: Captured {
             end: Ended {
                 exit: record.exit,
                 signal: None,
@@ -493,8 +557,10 @@ fn read(
             stdout: record.stdout.into_bytes(),
             stderr: record.stderr.into_bytes(),
         },
-        record.compiler,
-    ))
+        compiler: record.compiler,
+        stale_guard: record.stale_guard,
+        observed_inputs: record.observed_inputs,
+    })
 }
 
 /// Keeps a finished call for the run's later targets. A call that cannot be kept is only not
@@ -504,6 +570,8 @@ fn keep(
     argv: &[String],
     captured: &Captured,
     compiler: Option<&str>,
+    stale_guard: Option<&StaleBuildGuard>,
+    observed_inputs: Option<&ObservedInputs>,
     stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
 ) {
     let Ok(stdout) = String::from_utf8(captured.stdout.clone()) else {
@@ -519,16 +587,23 @@ fn keep(
         stdout,
         files,
         compiler: compiler.map(str::to_owned),
+        stale_guard: stale_guard.cloned(),
+        observed_inputs: observed_inputs.cloned(),
     };
     if let Ok(bytes) = serde_json::to_vec(&record) {
         let _ = fastgate_base::fs::atomic::write_unflushed(path, &bytes);
     }
 }
 
-/// The compiler's host target triple from `rustc -vV`, when available.
-pub(super) fn host_triple(ctx: &RunCtx<'_>, deadline: Instant) -> Option<String> {
-    let report = builder_compiler(ctx, deadline)?;
-    report.lines().find_map(|line| {
+/// The compiler's host target triple from `rustc -vV`, reusing `compiler_cell` so a run never
+/// starts `rustc -vV` twice.
+pub(super) fn host_triple(
+    ctx: &RunCtx<'_>,
+    compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
+    deadline: Instant,
+) -> Option<String> {
+    let stamp = compiler_cell.get_or_init(|| resolve_compiler(ctx, false, deadline));
+    stamp.version.as_deref()?.lines().find_map(|line| {
         line.strip_prefix("host:")
             .map(str::trim)
             .filter(|host| !host.is_empty())
@@ -536,24 +611,39 @@ pub(super) fn host_triple(ctx: &RunCtx<'_>, deadline: Instant) -> Option<String>
     })
 }
 
-/// The compiler version report for a builder that did not already snapshot it, or `None` if it
-/// cannot be read.
-fn builder_compiler(ctx: &RunCtx<'_>, deadline: Instant) -> Option<String> {
-    let program = ctx
-        .launcher
-        .configured_environment("RUSTC")
-        .or_else(|| ctx.launcher.configured_environment("CARGO_BUILD_RUSTC"))
-        .map(str::to_owned)
-        .or_else(|| std::env::var("RUSTC").ok())
-        .or_else(|| std::env::var("CARGO_BUILD_RUSTC").ok())
-        .unwrap_or_else(|| "rustc".to_owned());
-    let argv = [program, "-vV".to_owned()];
-    let out = super::cargo::capture(ctx, &argv, &[], deadline, 64 * 1024).ok()?;
-    if out.end.exit != Some(0) || out.end.killed {
-        return None;
+/// Resolves Cargo's effective compiler (`RUSTC`, `CARGO_BUILD_RUSTC`, `build.rustc` in Cargo's
+/// config merge order, else `rustc` on PATH) and active wrapper identities once before a build,
+/// reusing the verdict cache's `rustc -vV` answer when it asked the exact same compiler.
+pub(super) fn resolve_compiler(
+    ctx: &RunCtx<'_>,
+    followed_live: bool,
+    _deadline: Instant,
+) -> crate::toolchain::CompilerStamp {
+    let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
+    let known = match ctx.builder_compiler {
+        BuilderCompiler::Known(answer) => Some(answer),
+        BuilderCompiler::Probe | BuilderCompiler::Skip => None,
+    };
+    if followed_live && known.is_none() {
+        return crate::toolchain::CompilerStamp::default();
     }
-    let text = String::from_utf8(out.stdout).ok()?;
-    (!text.trim().is_empty()).then_some(text)
+    let extra_env: Vec<(String, String)> = ctx
+        .run
+        .env
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    crate::toolchain::resolve_cargo_compiler(
+        cwd,
+        |name| {
+            ctx.launcher
+                .configured_environment(name)
+                .map(OsString::from)
+                .or_else(|| std::env::var_os(name))
+        },
+        &extra_env,
+        known,
+    )
 }
 
 /// The identity of every executable Cargo's build messages name, or `None` when one cannot be read.

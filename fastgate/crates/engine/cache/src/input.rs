@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     cmp::Ordering,
+    collections::BTreeMap,
     fs::{self, File, Metadata},
     io::{self, Read},
     path::{Path, PathBuf},
@@ -13,8 +14,10 @@ use std::{
 };
 
 mod fingerprint;
+pub use fingerprint::compiled::{ResolvedCompiled, WatchedEntry, resolve_compiled_links};
 use fingerprint::{Memo, Revision, capture_at};
 mod recheck;
+pub(crate) use recheck::verify_shared;
 pub use recheck::{
     compare_inputs, inputs_match, refresh_inputs, refresh_inputs_at, verify_inputs_at,
 };
@@ -27,9 +30,24 @@ pub enum InputKind {
     NativeContent,
     Executable,
     FileBytes,
+    /// A compiled or build-script file (or absent path) stamped directly from the build record.
+    CompiledBytes,
+    /// A watched folder stamped as a whole tree (names, kinds, symlinks, and file bytes).
+    CompiledDir,
+    /// One symlink hop on the way to a compiled file or watched folder, keyed by its target text.
+    CompiledLink,
     Metadata,
     DirectoryListing,
     WorkingDirectory,
+}
+
+impl InputKind {
+    pub fn is_compiled(self) -> bool {
+        matches!(
+            self,
+            Self::CompiledBytes | Self::CompiledDir | Self::CompiledLink
+        )
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -85,6 +103,9 @@ impl InputStamp {
             InputKind::Metadata => 4,
             InputKind::DirectoryListing => 5,
             InputKind::WorkingDirectory => 6,
+            InputKind::CompiledBytes => 7,
+            InputKind::CompiledDir => 8,
+            InputKind::CompiledLink => 9,
         };
         hash.update([kind]);
         hash.update(self.digest);
@@ -103,6 +124,49 @@ impl InputStamp {
             self.path = relative.to_owned();
         }
         self
+    }
+
+    /// Stamps the compiled or build-script file at `path` as it is now, its absence included, and
+    /// returns the hash of its bytes, so the caller can refuse a file that is not the one its
+    /// build read.
+    pub fn compiled_file(path: PathBuf) -> io::Result<(Self, Option<[u8; 32]>)> {
+        let (bytes, memo) = fingerprint::compiled::read_file(&path, SystemTime::now())?;
+        let stamp = Self {
+            path,
+            kind: InputKind::CompiledBytes,
+            digest: fingerprint::compiled::file_digest(bytes.as_ref()),
+            memo,
+            observation: None,
+        };
+        Ok((stamp, bytes))
+    }
+
+    /// Stamps the watched folder at `path` as it is now, and lists what it holds by path below
+    /// it, so the caller can refuse a folder that is not the one its build read.
+    pub fn compiled_dir(
+        root: &Path,
+        path: PathBuf,
+    ) -> Result<(Self, BTreeMap<PathBuf, WatchedEntry>), String> {
+        let look = fingerprint::compiled::read_dir(root, &path, SystemTime::now())?;
+        let stamp = Self {
+            path,
+            kind: InputKind::CompiledDir,
+            digest: look.digest,
+            memo: look.memo,
+            observation: None,
+        };
+        Ok((stamp, look.entries))
+    }
+
+    /// Stamps one symlink hop on the way to a compiled input by its own path and raw target text.
+    pub fn compiled_link(path: PathBuf, target: &std::ffi::OsStr) -> Self {
+        Self {
+            path,
+            kind: InputKind::CompiledLink,
+            digest: fingerprint::compiled::compiled_link_digest(target),
+            memo: None,
+            observation: None,
+        }
     }
 }
 

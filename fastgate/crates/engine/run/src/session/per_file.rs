@@ -276,6 +276,8 @@ fn report(
         build_mode: None,
         shared_build: None,
         binaries: Vec::new(),
+        stale_guard: None,
+        compiled_inputs: None,
         wall: samples.wall,
         peak_bytes: samples.peak,
         peak_scope: super::peak_scope(samples.peak),

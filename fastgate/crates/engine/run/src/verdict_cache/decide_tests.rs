@@ -97,6 +97,8 @@ fn passing_report(names: &[&str]) -> Report {
                 busy: None,
                 log: format!("{name}.log").into(),
                 parts: Vec::new(),
+                stale_guard: None,
+                compiled_inputs: None,
                 build_mode: None,
                 shared_build: None,
                 binaries: Vec::new(),

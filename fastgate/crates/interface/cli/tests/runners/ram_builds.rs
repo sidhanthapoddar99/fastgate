@@ -87,6 +87,27 @@ fn the_targets_of_a_run_share_one_build_in_the_ram_folder() {
 }
 
 #[test]
+fn an_edit_that_keeps_the_old_file_time_is_built_again_in_ram() {
+    let Some(sample) = project() else { return };
+    let words = ["run", "alpha", "beta"];
+    let (exit, doc) = finish(command(&sample, None, &words));
+    assert_eq!(exit, 0, "{doc:#}");
+    let source = sample.dir.path().join("beta/src/lib.rs");
+    let built = fs::metadata(&source).and_then(|meta| meta.modified());
+    let built = built.expect("the time Cargo built from");
+    fs::write(&source, "#[test]\nfn beta() { panic!() }\n").expect("edit");
+    let file = fs::File::options().write(true).open(&source);
+    let kept = file.and_then(|file| file.set_modified(built));
+    kept.expect("the old time");
+    let (exit, doc) = finish(command(&sample, None, &words));
+    assert_eq!(exit, 1, "Cargo calls the old program fresh: {doc:#}");
+    // The failure can stop the run before the other target starts.
+    assert_eq!(placements(&doc)[1], ("ram", ""), "{doc:#}");
+    let rebuilt = &doc["targets"][1]["stale_build_guard"]["files"];
+    assert_eq!(*rebuilt, serde_json::json!(["beta/src/lib.rs"]), "{doc:#}");
+}
+
+#[test]
 fn a_run_whose_checkout_builds_elsewhere_puts_every_target_on_disk() {
     let Some(sample) = project() else { return };
     let words = ["run", "alpha", "beta"];

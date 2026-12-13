@@ -8,6 +8,7 @@ mod memory_cap;
 mod rust;
 mod shadow;
 mod shadow_builds;
+mod stale_guard;
 
 use crate::common::{Sample, code, stdout};
 use serde_json::Value;

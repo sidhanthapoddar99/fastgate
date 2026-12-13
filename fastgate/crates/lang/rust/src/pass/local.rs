@@ -3,25 +3,28 @@
 //! packages are pinned by the lockfile, so only local packages need folders. A local package the
 //! answer cannot follow, or one the lockfile holds and no manifest places, is an error.
 
-use crate::metadata::graph::{Metadata, Package};
+use crate::metadata::graph::{Metadata, Package, Target};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
+/// The workspace's members, by resolved folder. One look at a target resolves them once.
+pub(super) type Members<'a> = BTreeMap<PathBuf, &'a Package>;
+
 /// Adds to `folders` the folder of each package the target tests and of each local package they
 /// depend on. `manifest` is the target's resolved manifest and `specs` its `packages`.
 pub(super) fn packages(
     metadata: &Metadata,
+    members: &Members<'_>,
     manifest: &Path,
     specs: &[String],
     folders: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
     let workspace = super::canonical(&metadata.workspace_root)?;
-    let members = members(metadata)?;
     let mut outside = BTreeMap::new();
     patches(&workspace, &mut outside)?;
-    let mut pending = selected(metadata, &members, &workspace, manifest, specs)?;
+    let mut pending = selected(metadata, members, &workspace, manifest, specs)?;
     let mut seen = BTreeSet::new();
     while let Some(package) = pending.pop() {
         if !seen.insert(package.id.as_str()) {
@@ -60,34 +63,59 @@ pub(super) fn packages(
     locked(&workspace.join("Cargo.lock"), &names)
 }
 
-/// One line per build target of the packages `specs` name, `package target kinds`, sorted, apart
-/// from build scripts, which no kind flag selects. With the manifests, these decide which test
-/// harnesses a call's kind flags select in each package.
-pub(super) fn targets(
+/// The build targets of the group's packages `specs`, which decide the test harnesses a call's kind
+/// flags select in each package. No flag selects a build script, so another member's is left out.
+pub(super) fn group_targets(
     metadata: &Metadata,
+    members: &Members<'_>,
     manifest: &Path,
     specs: &[String],
 ) -> Result<String, String> {
     let workspace = super::canonical(&metadata.workspace_root)?;
-    let members = members(metadata)?;
-    let mut lines: Vec<String> = selected(metadata, &members, &workspace, manifest, specs)?
+    let packages = selected(metadata, members, &workspace, manifest, specs)?;
+    Ok(lines(packages, |target| {
+        target.kind.iter().all(|kind| kind != "custom-build")
+    }))
+}
+
+/// The build targets of the members in `folders`, and which other folders there hold a build
+/// script. Cargo finds most of them by file name, so a file that Git ignores, and that the
+/// folder's list lacks, can still add or replace one.
+pub(super) fn build_targets(members: &Members<'_>, folders: &BTreeSet<PathBuf>) -> String {
+    let outside = folders
+        .iter()
+        .filter(|folder| !members.contains_key(*folder))
+        .map(|folder| folder.join("build.rs"))
+        .filter(|script| script.is_file())
+        .map(|script| script.display().to_string());
+    let mut found: Vec<String> = outside.collect();
+    let inside = members
+        .iter()
+        .filter(|(folder, _)| folders.contains(*folder))
+        .map(|(_, package)| *package);
+    found.push(lines(inside, |_| true));
+    found.join("\n")
+}
+
+/// One sorted line per build target to `keep`, `package target kinds`.
+fn lines<'a>(
+    packages: impl IntoIterator<Item = &'a Package>,
+    keep: impl Fn(&Target) -> bool,
+) -> String {
+    let mut lines: Vec<String> = packages
         .into_iter()
-        .flat_map(|package| {
-            package
-                .targets
-                .iter()
-                .filter(|target| target.kind.iter().all(|kind| kind != "custom-build"))
-                .map(move |target| {
-                    format!("{} {} {}", package.name, target.name, target.kind.join(","))
-                })
+        .flat_map(|package| package.targets.iter().map(move |target| (package, target)))
+        .filter(|(_, target)| keep(target))
+        .map(|(package, target)| {
+            format!("{} {} {}", package.name, target.name, target.kind.join(","))
         })
         .collect();
     lines.sort();
-    Ok(lines.join("\n"))
+    lines.join("\n")
 }
 
 /// The workspace's members, by folder.
-fn members(metadata: &Metadata) -> Result<BTreeMap<PathBuf, &Package>, String> {
+pub(super) fn members(metadata: &Metadata) -> Result<Members<'_>, String> {
     let mut members = BTreeMap::new();
     for package in &metadata.packages {
         if metadata.workspace_members.contains(&package.id) {
@@ -105,7 +133,7 @@ fn members(metadata: &Metadata) -> Result<BTreeMap<PathBuf, &Package>, String> {
 /// member, which keys more than the target reads, never less.
 fn selected<'a>(
     metadata: &Metadata,
-    members: &BTreeMap<PathBuf, &'a Package>,
+    members: &Members<'a>,
     workspace: &Path,
     manifest: &Path,
     specs: &[String],

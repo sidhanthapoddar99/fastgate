@@ -643,6 +643,7 @@
           "enum": ["group", "alone"],
           "description": "The features a Rust target's test binaries were built with: `group`, every package of its build group in one Cargo call, or `alone`, its own packages, also when its group's build failed before it reached the target. Absent when the target stopped before its build, or reused an earlier pass."
         },
+        "stale_build_guard": { "$ref": "envelope.json#/$defs/stale-build-guard" },
         "cache": { "$ref": "#/$defs/verdict_cache" },
         "shadow": { "$ref": "#/$defs/shadow" },
         "reused": {

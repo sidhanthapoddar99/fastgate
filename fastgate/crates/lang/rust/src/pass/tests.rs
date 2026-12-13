@@ -51,7 +51,6 @@ impl Workspace {
                 "name": name, "version": "0.1.0", "source": null,
                 "manifest_path": root.join(name).join("Cargo.toml"),
                 "dependencies": deps,
-                // A build script is a target too, which no kind flag selects.
                 "targets": [
                     {"name": name, "kind": ["lib"], "src_path": folder.join("src/lib.rs")},
                     {"name": "build-script-build", "kind": ["custom-build"],
@@ -160,7 +159,12 @@ fn a_package_keys_its_own_folder_and_its_local_dependencies_only() {
     assert!(found.files.contains(&root.join("Cargo.toml")));
     assert!(found.files.contains(&root.join("Cargo.lock")));
     let names: Vec<_> = found.facts.iter().map(|(name, _)| name.as_str()).collect();
-    assert_eq!(names[..2], ["cargo", "rustc"]);
+    assert_eq!(names[..3], ["cargo", "rustc", "build targets"]);
+    assert_eq!(
+        found.facts[2].1,
+        "a a lib\na build-script-build custom-build\n\
+         shared build-script-build custom-build\nshared shared lib"
+    );
     assert!(
         found.facts.iter().any(|(name, value)| name == "absent settings"
             && value.contains("rust-toolchain.toml")),
@@ -259,13 +263,20 @@ fn a_local_package_outside_the_workspace_is_keyed_when_it_reaches_no_other() {
         "Cargo.lock",
         &format!("{LOCK}\n[[package]]\nname = 'leaf'\nversion = '0.1.0'\n"),
     );
-    let (found, _) = workspace
-        .inputs(&["a"], &[("leaf", "vendor/leaf")], &[])
-        .unwrap();
+    let inputs = || {
+        let (found, _) = workspace
+            .inputs(&["a"], &[("leaf", "vendor/leaf")], &[])
+            .unwrap();
+        found
+    };
+    let found = inputs();
     assert_eq!(
         workspace.relative(&found.folders),
         ["a", "shared", "vendor/leaf"]
     );
+    // Cargo finds a build script by its name, so its appearance counts even when Git ignores it.
+    workspace.write("vendor/leaf/build.rs", "fn main() {}\n");
+    assert_ne!(inputs().facts, found.facts);
 }
 
 #[test]
@@ -316,6 +327,54 @@ fn a_cargo_config_that_names_its_own_compiler_is_refused() {
     );
     let refused = workspace.inputs(&["a"], &[], &[]);
     assert!(refused.unwrap_err().contains("names a compiler"));
+}
+
+#[test]
+fn programs_around_the_compiler_and_the_tests_are_keyed() {
+    let workspace = Workspace::new();
+    for name in [
+        "tools/wrap",
+        "my tools/outer",
+        "tools/run",
+        "tools/run.sh",
+        "bin/doc",
+    ] {
+        workspace.write(name, "");
+    }
+    workspace.write(
+        ".cargo/config.toml",
+        "[build]\nrustc-wrapper = 'my tools/outer'\nrustdoc = 'doc'\n\
+         [target.'cfg(unix)']\nrunner = ['sh', 'tools/run.sh']\n\
+         [target.wasm32-unknown-unknown]\nrunner = 'not-installed --flag'\n",
+    );
+    let root = workspace.root();
+    let path = root.join("bin").display().to_string();
+    let env = [
+        ("PATH", path.as_str()),
+        ("RUSTC_WORKSPACE_WRAPPER", "tools/wrap"),
+        (
+            "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER",
+            "tools/run -q",
+        ),
+    ];
+    let (found, _) = workspace.inputs(&["a"], &[], &env).unwrap();
+    for name in [
+        "tools/wrap",
+        "my tools/outer",
+        "tools/run",
+        "tools/run.sh",
+        "bin/doc",
+    ] {
+        assert!(found.files.contains(&root.join(name)), "{name}: {found:?}");
+    }
+    let programs = |found: &PassInputs| {
+        let fact = found.facts.iter().find(|(name, _)| name == "programs");
+        fact.unwrap().1.clone()
+    };
+    assert!(programs(&found).contains("not-installed is absent"));
+    workspace.write("bin/not-installed", "");
+    let (later, _) = workspace.inputs(&["a"], &[], &env).unwrap();
+    assert_ne!(programs(&found), programs(&later));
 }
 
 #[test]

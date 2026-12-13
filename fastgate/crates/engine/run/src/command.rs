@@ -103,6 +103,8 @@ impl Runner for CommandRunner<'_> {
             build_mode: None,
             shared_build: None,
             binaries: Vec::new(),
+            stale_guard: None,
+            compiled_inputs: None,
         }
     }
 }

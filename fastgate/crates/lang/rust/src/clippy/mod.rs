@@ -4,13 +4,15 @@ mod dependencies;
 pub mod report;
 
 use crate::metadata::lint::{Metadata as Workspace, Package};
+use fastgate_diag::StaleBuildGuard;
 use fastgate_diag::findings::finding::{Finding, Level, Place};
 use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, UnitResult};
 use fastgate_lint::run::{BuildDirFault, Ctx, Watch, build_dir as build_dir_named, invoke};
 use fastgate_workspace::check::{Tool, Unit};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// Checks the unit's selected Cargo packages with Clippy and records what Cargo built.
 pub fn run(
@@ -45,7 +47,8 @@ pub fn run(
     let mut environment = argv.env;
     environment.push(("CARGO_TARGET_DIR".into(), target_dir.clone()));
     environment.push(("CARGO_BUILD_BUILD_DIR".into(), target_dir.clone()));
-    let out = invoke::call(unit, ctx, &words, &environment)?;
+    let (out, guard_report) =
+        guarded_clippy(unit, ctx, &workspace, &target_dir, &words, &environment)?;
     let mut report = report::read(
         &out.stdout,
         Place {
@@ -57,7 +60,15 @@ pub fn run(
     .map_err(|why| invoke::unreadable(unit, &why))?;
     report.findings.extend(stderr_warnings(&out.stderr));
     if out.code == Some(101) && !report.success {
-        return failed_build(unit, ctx, watch, result, report.findings, &out.stderr);
+        return failed_build(
+            unit,
+            ctx,
+            watch,
+            result,
+            guard_report,
+            report.findings,
+            &out.stderr,
+        );
     }
     let denied_warnings = out.code == Some(101)
         && report
@@ -86,7 +97,79 @@ pub fn run(
         &report.artifacts,
     )
     .map_err(|why| invoke::unreadable(unit, &why))?;
-    record(unit, ctx, watch, result, inputs, report.findings)
+    record(
+        unit,
+        ctx,
+        watch,
+        result,
+        guard_report,
+        inputs,
+        report.findings,
+    )
+}
+
+fn guarded_clippy(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    workspace: &Workspace,
+    target_dir: &str,
+    words: &[String],
+    environment: &[(String, String)],
+) -> invoke::Result<(
+    fastgate_exec::process::capture::Output,
+    Option<StaleBuildGuard>,
+)> {
+    use crate::stale_guard::{MAX_CALLS, NextAction, Session};
+
+    let compiler = clippy_compiler(unit, ctx);
+    let mut guard = Session::begin_for_clippy(workspace, PathBuf::from(target_dir), compiler);
+    let mut out = invoke::call(unit, ctx, words, environment)?;
+    let mut retry_lock = None;
+    for call_num in 1..=MAX_CALLS {
+        guard.observe_retry_output(out.stdout.as_bytes());
+        match guard.end_call(call_num) {
+            NextAction::Done => break,
+            NextAction::Failed(why) => {
+                guard.record();
+                return Err(invoke::unreadable(unit, &why));
+            }
+            NextAction::Retry { reset_units } => {
+                if retry_lock.is_none() {
+                    let lock = guard.take_retry_lock(Instant::now() + ctx.limit);
+                    retry_lock = Some(lock.map_err(|why| invoke::unreadable(unit, &why))?);
+                }
+                let lock_deadline = Instant::now() + Duration::from_secs(30);
+                if let Err(why) = guard.prepare_retry(reset_units, lock_deadline) {
+                    guard.record();
+                    return Err(invoke::unreadable(unit, &why));
+                }
+                out = invoke::call(unit, ctx, words, environment)?;
+            }
+        }
+    }
+    guard.record();
+    drop(retry_lock);
+    let report = guard.report(ctx.root);
+    Ok((out, report))
+}
+
+fn clippy_compiler(unit: &Unit, ctx: &Ctx<'_>) -> crate::toolchain::CompilerStamp {
+    let program = crate::toolchain::launch(unit, ctx.root)
+        .ok()
+        .map(|launch| launch.rustc())
+        .unwrap_or_else(|| PathBuf::from("rustc"));
+    let mut cmd = std::process::Command::new(program);
+    cmd.arg("-vV").current_dir(unit.cwd(ctx.root));
+    let version = fastgate_base::launch::output(&mut cmd)
+        .ok()
+        .filter(|out| out.status.success())
+        .and_then(|out| String::from_utf8(out.stdout).ok())
+        .filter(|text| !text.trim().is_empty());
+    // Clippy's toolchain launcher explicitly clears `RUSTC_WRAPPER` and `RUSTC_WORKSPACE_WRAPPER`.
+    crate::toolchain::CompilerStamp {
+        version,
+        wrappers: String::new(),
+    }
 }
 
 fn failed_build(
@@ -94,6 +177,7 @@ fn failed_build(
     ctx: &Ctx<'_>,
     watch: &Watch,
     result: &UnitResult,
+    guard: Option<StaleBuildGuard>,
     mut findings: Vec<Finding>,
     stderr: &str,
 ) -> invoke::Result<Evidence> {
@@ -110,7 +194,12 @@ fn failed_build(
         .filter_map(|finding| finding.file.clone())
         .collect();
     watch.require(unit, ctx, &reported_files)?;
-    Evidence::native_failure(result.clone(), findings).map_err(|why| invoke::unreadable(unit, why))
+    let mut evidence = Evidence::native_failure(result.clone(), findings)
+        .map_err(|why| invoke::unreadable(unit, why))?;
+    if let Some(guard) = guard {
+        evidence.stale_build_guard(guard);
+    }
+    Ok(evidence)
 }
 
 fn deny_warnings(findings: &mut Vec<Finding>) {
@@ -202,6 +291,7 @@ fn record(
     ctx: &Ctx<'_>,
     watch: &Watch,
     result: &UnitResult,
+    guard: Option<StaleBuildGuard>,
     inputs: dependencies::Inputs,
     findings: Vec<Finding>,
 ) -> invoke::Result<Evidence> {
@@ -214,6 +304,9 @@ fn record(
     // Only module files count as checked. A file read as text is an input, not checked Rust.
     let files = inputs.checked;
     let mut evidence = Evidence::files(result.clone(), &files);
+    if let Some(guard) = guard {
+        evidence.stale_build_guard(guard);
+    }
     let exit = if findings.iter().any(|finding| finding.level == Level::Error) {
         InvocationExit::Findings
     } else {

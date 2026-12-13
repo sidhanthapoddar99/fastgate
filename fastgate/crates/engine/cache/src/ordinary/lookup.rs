@@ -1,7 +1,8 @@
 //! Decide reuse and check the target's disable marker under the same cache lock.
 
 use super::{Attempt, Receipt, Results, checkout_id};
-use crate::input::{InputStamp, verify_inputs_at};
+use crate::declared::Listing;
+use crate::input::{InputStamp, verify_inputs_at, verify_shared};
 use crate::maintenance::{LockMode, with_ordinary};
 use crate::probe;
 use fastgate_base::fs::regular;
@@ -80,6 +81,7 @@ impl Results {
 pub(super) fn verified_receipt(
     receipt: Option<Receipt>,
     root: &Path,
+    listing: &Listing<'_>,
     verify: impl FnOnce(Vec<InputStamp>) -> Result<(), String>,
 ) -> Result<Receipt, String> {
     let mut receipt = receipt.ok_or("no previous pass for this command, tools and environment")?;
@@ -92,19 +94,42 @@ pub(super) fn verified_receipt(
             "the recorded executables belong to a checkout that could not be matched".into(),
         );
     }
-    verify_artifacts(root, std::mem::take(&mut receipt.artifacts))?;
+    verify_artifacts(root, listing, std::mem::take(&mut receipt.artifacts))?;
     verify(std::mem::take(&mut receipt.inputs))?;
     Ok(receipt)
 }
 
-fn verify_artifacts(root: &Path, mut artifacts: Vec<InputStamp>) -> Result<(), String> {
+/// Checks what the pass recorded beside its inventory. A compiled input is looked at once per
+/// `listing`, however many targets' passes name it.
+pub(super) fn verify_artifacts(
+    root: &Path,
+    listing: &Listing<'_>,
+    artifacts: Vec<InputStamp>,
+) -> Result<(), String> {
     if artifacts.is_empty() {
         return Ok(());
     }
-    let root = root.to_owned();
+    let root = fastgate_base::path::canonical(root)
+        .map_err(|error| format!("the input root could not be resolved ({error})"))?;
+    let (compiled, mut own): (Vec<_>, Vec<_>) = artifacts
+        .into_iter()
+        .partition(|stamp| stamp.key().1.is_compiled());
+    let compiled: Vec<_> = compiled
+        .into_iter()
+        .map(|stamp| {
+            let (path, kind) = stamp.key();
+            let cell = listing.cell(&root, root.join(path), kind);
+            (stamp, cell)
+        })
+        .collect();
     let until = Instant::now() + Duration::from_secs(2);
     probe::within(until, move || {
-        verify_inputs_at(&root, &mut artifacts, until, SystemTime::now()).map(|_| ())
+        if !own.is_empty() {
+            verify_inputs_at(&root, &mut own, until, SystemTime::now())?;
+        }
+        compiled
+            .iter()
+            .try_for_each(|(stamp, cell)| verify_shared(&root, stamp, cell, until))
     })
     .map_err(|error| format!("the recorded artifacts could not be rechecked ({error})"))?
 }

@@ -58,7 +58,7 @@ Each rung ends `passed`, `failed`, `could-not-run`, `interrupted` or `no-work`, 
 
 The lint and typecheck rungs each need a unit in the config, or the rung is `could-not-run` with FG9014 (`SKILL.md` § Which command proves a change). Selected checks run fresh by default, apart from Rust test targets, which reuse a verified pass as `run` does. `--cache` also enables verified pass reuse for eligible command test targets, and `--no-cache` runs every test target fresh and turns off mypy's cache. `--test-target <name>` runs only that suite under the native gate’s queue and checkout lock. `--test-all` runs the default and affected test suites.
 
-`fastgate --git <worktree>` is short for `fastgate gate --git <worktree>`. Bare `fastgate` opens the live view or prints the help.
+Bare `fastgate` opens the live view or prints the help.
 
 `--git <name>` gates one of this repository's worktrees from anywhere in the repository, as if fastgate ran inside it. `fastgate --git <name>` is short for `fastgate gate --git <name>`.
 

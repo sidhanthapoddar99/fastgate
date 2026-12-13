@@ -47,6 +47,7 @@ pub(super) fn prepare(
     ctx: &RunCtx<'_>,
     build: &RustBuild,
     metadata: &runner_meta::Metadata,
+    compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
     deadline: Instant,
 ) -> fastgate_diag::Result<PreparedProfile> {
     let has_strict = !ctx.run.strict_profile_packages.is_empty();
@@ -62,7 +63,7 @@ pub(super) fn prepare(
     let needs_resolved = !profile.dependencies.is_empty() || pkg_hits_ws;
 
     let mut graph = if needs_resolved {
-        let platforms = resolve_platforms(ctx, cwd, &env, deadline);
+        let platforms = resolve_platforms(ctx, cwd, &env, compiler_cell, deadline);
         let resolved = resolved_metadata(ctx, build, &platforms, deadline)?;
         CrateGraph::from_resolved(&resolved)
     } else {
@@ -73,7 +74,7 @@ pub(super) fn prepare(
         let (mut known, lock_notes) =
             collect_known_crates(ctx, metadata, current_lock_pkgs, &graph);
         if current_lock_pkgs.is_none() && !needs_resolved && has_unknown_strict(ctx, &known) {
-            let platforms = resolve_platforms(ctx, cwd, &env, deadline);
+            let platforms = resolve_platforms(ctx, cwd, &env, compiler_cell, deadline);
             let resolved = resolved_metadata(ctx, build, &platforms, deadline)?;
             graph = CrateGraph::from_resolved(&resolved);
             for c in &graph.crates {
@@ -243,6 +244,7 @@ fn resolve_platforms(
     ctx: &RunCtx<'_>,
     cwd: &Path,
     env: &Environment,
+    compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
     deadline: Instant,
 ) -> Vec<String> {
     let mut platforms = if let Some(target) = env
@@ -264,7 +266,7 @@ fn resolve_platforms(
         );
         configured
     };
-    if let Some(host) = super::shared::host_triple(ctx, deadline)
+    if let Some(host) = super::shared::host_triple(ctx, compiler_cell, deadline)
         && !platforms.iter().any(|p| p == &host)
     {
         platforms.push(host);

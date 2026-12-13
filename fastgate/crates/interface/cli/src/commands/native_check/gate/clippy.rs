@@ -41,6 +41,10 @@ impl<'a> SharedClippy<'a> {
     ) {
         units.retain(|unit| {
             unit.status() == Status::Passed
+                && unit
+                    .stale_build_guard
+                    .as_ref()
+                    .is_none_or(|guard| !guard.retried)
                 && self.aliases.values().any(|name| *name == unit.name())
         });
         if !units.is_empty() {

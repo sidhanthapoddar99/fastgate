@@ -217,6 +217,23 @@ pub fn exit_code(diagnostics: &[Diagnostic]) -> u8 {
         .unwrap_or(0)
 }
 
+/// Report attached to a target when the Rust stale-build guard found untrusted fresh units and
+/// forced Cargo to compile them again. Names at most 20 files and 20 units, with totals.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct StaleBuildGuard {
+    /// Up to 20 input files (or reasons) that made fresh units untrusted.
+    pub files: Vec<String>,
+    /// Total number of distinct input files (or reasons) that triggered rebuilds.
+    pub total_files: usize,
+    /// Up to 20 Cargo units whose fingerprint hash files were emptied.
+    pub units: Vec<String>,
+    /// Total number of Cargo units whose fingerprint hash files were emptied.
+    pub total_units: usize,
+    /// True when the guard emptied untrusted units and ran Cargo once more.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub retried: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

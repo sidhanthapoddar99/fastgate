@@ -1,19 +1,25 @@
 //! What a Rust target's tests can see, so a pass of the target is reused only while all of it
 //! holds: the folders of the packages it tests and of every local package they depend on, the
-//! workspace's manifest and lockfile, Cargo's configs and the toolchain files from the target's
-//! folder up, and the reports of the compiler and Cargo that build it. Whatever this cannot place
-//! is an error, so the target runs fresh.
+//! workspace's manifest and lockfile, Cargo's configs with the programs they name and the toolchain
+//! files from the target's folder up, and the reports of the compiler and Cargo that build it.
+//! Whatever this cannot place is an error, so the target runs fresh.
 
 mod local;
 
 use crate::metadata::{Query, graph::Metadata};
+use fastgate_base::executable::candidates;
 use fastgate_run::language::{PassInputs, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
 /// The files rustup reads to pick a toolchain, in each folder from the target's folder up.
 const TOOLCHAIN_FILES: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
+
+/// The keys of a config's `build` table, also read from the environment, that name a program Cargo
+/// runs around the compiler or for doctests.
+const BUILD_PROGRAMS: [&str; 3] = ["rustc-wrapper", "rustc-workspace-wrapper", "rustdoc"];
 
 /// What a pass of the Rust target `run` depends on. `ask` runs Cargo or the compiler in the
 /// target's environment `env`.
@@ -46,8 +52,10 @@ pub fn inputs(
         serde_json::from_str(&text).map_err(|_| "Cargo metadata could not be read")?;
     let mut found = Found::default();
     let workspace = canonical(&metadata.workspace_root)?;
+    let members = local::members(&metadata)?;
     local::packages(
         &metadata,
+        &members,
         &manifest,
         &test.build.packages,
         &mut found.folders,
@@ -56,7 +64,9 @@ pub fn inputs(
         found.file(&workspace.join(name), true)?;
     }
     let group = match &test.build.group {
-        Some(group) => Some(group_inputs(&metadata, &manifest, group, &mut found)?),
+        Some(group) => Some(group_inputs(
+            &metadata, &members, &manifest, group, &mut found,
+        )?),
         None => None,
     };
     settings(&cwd, env, &mut found)?;
@@ -68,7 +78,15 @@ pub fn inputs(
         ("cargo".to_owned(), version(ask, "cargo", &cwd)?),
         ("rustc".to_owned(), version(ask, compiler, &cwd)?),
     ];
+    facts.push((
+        "build targets".to_owned(),
+        local::build_targets(&members, &found.folders),
+    ));
     facts.extend(group.map(|targets| ("group targets".to_owned(), targets)));
+    if !found.programs.is_empty() {
+        let programs: Vec<_> = found.programs.into_iter().collect();
+        facts.push(("programs".to_owned(), programs.join("\n")));
+    }
     if !found.absent.is_empty() {
         let absent: Vec<_> = found.absent.iter().map(|p| p.to_string_lossy()).collect();
         facts.push(("absent settings".to_owned(), absent.join("\n")));
@@ -80,12 +98,14 @@ pub fn inputs(
     })
 }
 
-/// The files and folders found so far, and the settings files looked for and absent.
+/// The files and folders found so far, the settings files looked for and absent, and where each
+/// program that the settings name was found.
 #[derive(Default)]
 struct Found {
     folders: BTreeSet<PathBuf>,
     files: BTreeSet<PathBuf>,
     absent: BTreeSet<PathBuf>,
+    programs: BTreeSet<String>,
 }
 
 impl Found {
@@ -110,6 +130,28 @@ impl Found {
         }
         Ok(())
     }
+
+    /// Records the file that each word of a program's setting leads to from `folder`, because an
+    /// argument can be the script that the program runs, or that the word leads to none.
+    fn program<'w>(
+        &mut self,
+        folder: &Path,
+        search: &OsStr,
+        words: impl IntoIterator<Item = &'w str>,
+    ) -> Result<(), String> {
+        for word in words.into_iter().filter(|word| !word.is_empty()) {
+            let place = candidates(folder, search, word).find(|path| path.is_file());
+            let place = place.map(|path| canonical(&path)).transpose()?;
+            self.programs.insert(match &place {
+                Some(path) => format!("{word} is {}", path.display()),
+                None => format!("{word} is absent"),
+            });
+            if let Some(path) = place {
+                self.file(&path, true)?;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// What a target built in its group's one call reads beyond its own packages: the manifest of
@@ -119,22 +161,34 @@ impl Found {
 /// group itself, with every member's packages, features and kinds, is in its key's settings.
 fn group_inputs(
     metadata: &Metadata,
+    members: &local::Members<'_>,
     manifest: &Path,
     group: &fastgate_workspace::config::RustGroup,
     found: &mut Found,
 ) -> Result<String, String> {
     let mut reached = BTreeSet::new();
-    local::packages(metadata, manifest, &group.packages, &mut reached)?;
+    local::packages(metadata, members, manifest, &group.packages, &mut reached)?;
     for folder in reached {
         found.file(&folder.join("Cargo.toml"), true)?;
     }
-    local::targets(metadata, manifest, &group.packages)
+    local::group_targets(metadata, members, manifest, &group.packages)
 }
 
 /// Cargo's configs and rustup's toolchain files, from the target's folder up and in the Cargo home
-/// the target's environment `env` gives. A config that names its own compiler, overrides package paths or patches dependencies is
-/// refused, because what it points at is not keyed.
+/// the target's environment `env` gives, with the programs that they or `env` put around the
+/// compiler and the tests. A config that names its own compiler, overrides package paths or patches
+/// dependencies is refused, because what it points at is not keyed.
 fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Result<(), String> {
+    let search = OsStr::new(crate::toolchain::configured(env, "PATH").unwrap_or_default());
+    for (name, value) in env {
+        let name = name.to_ascii_lowercase().replace('_', "-");
+        let setting = name.strip_prefix("cargo-build-").unwrap_or(&name);
+        if BUILD_PROGRAMS.contains(&setting) {
+            found.program(cwd, search, [value.as_str()])?;
+        } else if name.starts_with("cargo-target-") && name.ends_with("-runner") {
+            found.program(cwd, search, value.split_whitespace())?;
+        }
+    }
     for config in crate::inputs::cargo_configs(cwd, env)? {
         found.file(&config, false)?;
         if !found.files.contains(&config) {
@@ -148,6 +202,9 @@ fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Re
                 config.display()
             ));
         }
+        // Cargo reads a path in a config from the folder that holds the config's own folder.
+        let base = config.parent().and_then(Path::parent).unwrap_or(cwd);
+        found.program(base, search, programs(&doc))?;
     }
     for folder in cwd.ancestors() {
         for name in TOOLCHAIN_FILES {
@@ -155,6 +212,26 @@ fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Re
         }
     }
     Ok(())
+}
+
+/// The words of each setting in one Cargo config that names a program to run around the compiler or
+/// a test. Only a runner can have arguments.
+fn programs(config: &toml::Value) -> Vec<&str> {
+    let build = BUILD_PROGRAMS
+        .iter()
+        .filter_map(|name| config.get("build")?.get(*name)?.as_str());
+    let targets = config.get("target").and_then(toml::Value::as_table);
+    let runners = targets
+        .into_iter()
+        .flat_map(|targets| targets.values())
+        .filter_map(|target| target.get("runner"));
+    let words = runners.flat_map(|runner| match runner.as_array() {
+        Some(words) => words.iter().filter_map(toml::Value::as_str).collect(),
+        None => runner
+            .as_str()
+            .map_or_else(Vec::new, |text| text.split_whitespace().collect()),
+    });
+    build.chain(words).collect()
 }
 
 /// What a tool says about its own version, with its build's commit when it gives one.

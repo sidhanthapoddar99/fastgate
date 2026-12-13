@@ -244,3 +244,18 @@ fn a_timed_out_target_does_not_fail_another_sharing_the_listing() {
     assert_eq!(ok.len(), 3);
     assert_eq!(listing.stamp_calls(), 3);
 }
+
+/// The text comparison keeps exactly the entries whose path starts with the folder.
+#[test]
+fn a_folder_holds_its_own_entries_and_none_of_a_neighbour_with_a_longer_name() {
+    let listed = ["a", "a-b/x", "a/", "a/b/x", "a/bc", "ab/x", "b/a/x", "x"].map(str::to_owned);
+    for folder in ["", "a", "a/b", "ab", "b", "x", "none"] {
+        let folder = Path::new(folder);
+        let kept: Vec<_> = crate::declared::listing::below(&listed, folder).collect();
+        let meant: Vec<_> = listed
+            .iter()
+            .filter(|entry| Path::new(entry).starts_with(folder))
+            .collect();
+        assert_eq!(kept, meant, "{}", folder.display());
+    }
+}

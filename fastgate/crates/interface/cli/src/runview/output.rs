@@ -119,6 +119,18 @@ pub(crate) fn outcome(s: &Shown<'_>) -> Outcome {
             let _ = writeln!(body, "  build cache {detail}");
         }
         body.push_str(&target_line(t, c));
+        if let Some(guard) = &t.stale_guard {
+            let _ = writeln!(
+                body,
+                "  stale-build guard rebuilt {} of {} unit(s) for {} of {} file(s): {} <- {}",
+                guard.units.len(),
+                guard.total_units,
+                guard.files.len(),
+                guard.total_files,
+                guard.units.join(", "),
+                guard.files.join(", "),
+            );
+        }
         for part in &t.parts {
             let _ = writeln!(body, "  {}  {}", part.status_name(), part.name());
         }
@@ -332,6 +344,9 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
     if let Some(build) = t.build_mode {
         doc["rust_build"] = json!(build);
     }
+    if let Some(guard) = &t.stale_guard {
+        doc["stale_build_guard"] = json!(guard);
+    }
     if let Some(reused) = &t.reused {
         doc["reused"] = json!(reused);
     }
@@ -454,6 +469,8 @@ mod tests {
             build_mode: None,
             shared_build: None,
             binaries: Vec::new(),
+            stale_guard: None,
+            compiled_inputs: None,
             wall: std::time::Duration::from_millis(1_250),
             peak_bytes: Some(peak),
             build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),

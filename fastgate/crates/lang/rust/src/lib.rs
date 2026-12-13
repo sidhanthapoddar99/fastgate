@@ -6,6 +6,7 @@
 pub mod builds;
 pub mod cargo;
 pub mod clippy;
+pub(crate) mod dep_info;
 pub mod inputs;
 pub mod jobs;
 pub mod language;
@@ -14,4 +15,5 @@ pub mod metadata;
 pub mod pass;
 pub mod runner;
 pub mod rustfmt;
+pub(crate) mod stale_guard;
 pub mod toolchain;

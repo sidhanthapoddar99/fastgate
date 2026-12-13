@@ -47,6 +47,30 @@ pub(super) fn cargo_target_args(targets: &RustTargets) -> impl Iterator<Item = S
     )
 }
 
+/// Single hook for build-lane `build.build-dir` overrides: every Cargo call (`cargo metadata`,
+/// `cargo test`, `cargo test --doc`) and `stale_guard::output_dirs` read this one place.
+pub(crate) fn build_dir_override(
+    _ctx: &fastgate_run::contract::RunCtx<'_>,
+    _settings: &RustBuild,
+) -> Option<std::path::PathBuf> {
+    None
+}
+
+/// `--config build.build-dir=…` words matching [`build_dir_override`] for `cargo metadata` and
+/// test builds.
+pub(super) fn build_dir_config_args(
+    ctx: &fastgate_run::contract::RunCtx<'_>,
+    settings: &RustBuild,
+) -> Vec<String> {
+    build_dir_override(ctx, settings)
+        .and_then(|dir| dir.to_str().map(str::to_owned))
+        .map(|dir| {
+            let escaped = dir.replace('\\', "\\\\").replace('"', "\\\"");
+            vec!["--config".into(), format!("build.build-dir=\"{escaped}\"")]
+        })
+        .unwrap_or_default()
+}
+
 /// Place Cargo's profile config before the harness's own arguments.
 pub(super) fn test_command(
     ctx: &fastgate_run::contract::RunCtx<'_>,

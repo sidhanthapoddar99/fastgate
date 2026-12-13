@@ -99,6 +99,10 @@ pub struct TargetReport {
     pub shared_build: Option<crate::contract::SharedBuild>,
     /// The test executables the runner built and ran, as each was when its build ended.
     pub binaries: Vec<crate::contract::BuiltBinary>,
+    /// What the stale-build guard emptied and rebuilt, when it fired.
+    pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
+    /// First-party compiled and build-script inputs observed during this target's build.
+    pub compiled_inputs: Option<crate::contract::CompiledInputs>,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
     pub build_placement: crate::placement::Placement,
@@ -752,6 +756,8 @@ pub fn reused_report(
         build_mode: None,
         shared_build: None,
         binaries: Vec::new(),
+        stale_guard: None,
+        compiled_inputs: None,
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::placement::Placement::Disk("reused verdict".into()),
@@ -805,6 +811,8 @@ fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
         build_mode: None,
         shared_build: None,
         binaries: Vec::new(),
+        stale_guard: None,
+        compiled_inputs: None,
         wall: Duration::ZERO,
         peak_bytes: None,
         build_placement: crate::placement::Placement::Disk("no workload started".into()),

@@ -34,6 +34,14 @@ pub fn no_follow(
     }
 }
 
+/// Whether `why` says that nothing is at the path, which is also so when a parent in it is a file.
+pub fn is_absent(why: &io::Error) -> bool {
+    matches!(
+        why.kind(),
+        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+    )
+}
+
 /// Identity of this exact open handle, even if its name has been replaced.
 #[cfg(unix)]
 pub fn id_from_file(file: &File) -> io::Result<FileId> {

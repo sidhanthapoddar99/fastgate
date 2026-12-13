@@ -204,12 +204,12 @@ pub(super) fn headline(f: &Failure) -> String {
 /// The agent's end: the verdict line, the failures that fit under `max` lines with the start line
 /// counted, `next`, and the log. Diagnostics stay on stderr only when no log keeps them.
 pub(super) fn end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&str>) {
-    let mut lines = vec![verdict_line(doc)];
-    let warnings = warning_lines(doc);
-    let warning_count = warnings.len();
-    lines.extend(warnings);
+    let mut lines = stale_guard_lines(doc);
+    lines.push(verdict_line(doc));
+    lines.extend(warning_lines(doc));
+    let before = lines.len();
     let next = doc["next_action"].as_object().map(|_| next_line(doc));
-    let fixed = 2 + warning_count + usize::from(next.is_some()) + usize::from(kept.is_some());
+    let fixed = 1 + before + usize::from(next.is_some()) + usize::from(kept.is_some());
     lines.extend(failure_lines(doc, max.saturating_sub(fixed)));
     lines.extend(next);
     if let Some(log) = kept {
@@ -217,6 +217,39 @@ pub(super) fn end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&
         printed.stderr.clear();
     }
     printed.stdout = lines.join("\n") + "\n";
+}
+
+/// Run-level warnings that must appear in the compact plain-text report even when a log is kept.
+fn stale_guard_lines(doc: &Value) -> Vec<String> {
+    let Some(targets) = doc["targets"].as_array() else {
+        return Vec::new();
+    };
+    targets
+        .iter()
+        .filter_map(|target| {
+            let guard = target.get("stale_build_guard")?.as_object()?;
+            let name = target["name"].as_str().unwrap_or("target");
+            let units = guard
+                .get("units")?
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let files = guard
+                .get("files")?
+                .as_array()?
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(", ");
+            let total_units = guard.get("total_units").and_then(Value::as_u64).unwrap_or(0);
+            let total_files = guard.get("total_files").and_then(Value::as_u64).unwrap_or(0);
+            Some(single_line(&format!(
+                "stale-build guard ({name}): rebuilt {total_units} unit(s) ({units}) for {total_files} file(s) ({files})"
+            )))
+        })
+        .collect()
 }
 
 /// Run-level warnings that must appear in the compact plain-text report even when a log is kept.

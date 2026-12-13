@@ -1,7 +1,9 @@
 use super::{InputStamp, fingerprint::missing_digest, forbidden, recheck_input_at};
+use crate::Unkeyable;
 use std::{
     cmp::Ordering,
     path::Path,
+    sync::OnceLock,
     time::{Instant, SystemTime},
 };
 
@@ -85,13 +87,7 @@ pub fn verify_inputs_at(
             .and_then(|_| {
                 recheck_input_at(&root, root.join(&input.path), input.kind, Some(input), now)
             })
-            .map_err(|error| {
-                format!(
-                    "{} could not be rechecked (old {}, new unknown, {error})",
-                    label(input),
-                    state(input)
-                )
-            })?;
+            .map_err(|error| unknown(input, &error))?;
         if current.digest != input.digest {
             return Err(changed(input, &current));
         }
@@ -99,6 +95,35 @@ pub fn verify_inputs_at(
         input.memo = current.memo;
     }
     Ok(updated)
+}
+
+/// Checks `input` against the look at its path that `cell` keeps, or makes that look. Passes of
+/// several targets that name one compiled file or watched folder so read it once per moment.
+pub(crate) fn verify_shared(
+    root: &Path,
+    input: &InputStamp,
+    cell: &OnceLock<Result<InputStamp, Unkeyable>>,
+    until: Instant,
+) -> Result<(), String> {
+    crate::probe::remaining(until).map_err(|error| unknown(input, &error))?;
+    let look = cell.get_or_init(|| {
+        let path = root.join(&input.path);
+        recheck_input_at(root, path, input.kind, Some(input), SystemTime::now())
+            .map_err(|error| Unkeyable(error.to_string()))
+    });
+    match look {
+        Ok(current) if current.digest == input.digest => Ok(()),
+        Ok(current) => Err(changed(input, current)),
+        Err(why) => Err(unknown(input, &why.0)),
+    }
+}
+
+fn unknown(input: &InputStamp, why: &dyn std::fmt::Display) -> String {
+    format!(
+        "{} could not be rechecked (old {}, new unknown, {why})",
+        label(input),
+        state(input)
+    )
 }
 
 pub fn inputs_match(root: &Path, inputs: &[InputStamp], until: Instant) -> bool {
