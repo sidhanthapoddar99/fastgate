@@ -15,7 +15,9 @@ fn scan<'a>(
     policy: RunIgnored,
     budget: Option<Duration>,
 ) -> scan::Scan<'a> {
-    let mut scan = scan::Scan::new("rustdoc/example", selection, policy, budget);
+    static GROUP: std::sync::LazyLock<[String; 1]> =
+        std::sync::LazyLock::new(|| ["rustdoc/example".to_owned()]);
+    let mut scan = scan::Scan::new(&*GROUP, false, selection, policy, budget);
     for line in lines {
         scan.line(line);
     }
@@ -156,12 +158,120 @@ fn filters_and_ignored_policy_are_checked_against_the_rows() {
     ));
 }
 
+/// What one call over the packages `a` and `b` proves from `lines`.
+fn placed(lines: &[&str], exit: i32) -> scan::Evidence {
+    let groups = ["rustdoc/a".to_owned(), "rustdoc/b".to_owned()];
+    let mut scan = scan::Scan::new(&groups, true, None, RunIgnored::Default, None);
+    for line in lines {
+        scan.line(line);
+    }
+    scan.finish(Some(exit), false)
+}
+
+const A: &str = "fastgate: doctests of package 0";
+const B: &str = "fastgate: doctests of package 1";
+const ONE: &str = "running 1 test";
+const CASE: &str = "test src/lib.rs - f (line 1) ... ok";
+
+#[test]
+fn one_call_gives_each_case_to_the_package_that_opened_its_suite() {
+    let lines = [
+        BUILD,
+        B,
+        ONE,
+        CASE,
+        PASS,
+        "running 0 tests",
+        EMPTY,
+        A,
+        ONE,
+        CASE,
+        PASS,
+    ];
+    let scan::Evidence::Cases(rows) = placed(&lines, 0) else {
+        panic!("expected complete doctests")
+    };
+    let ids: Vec<&str> = rows.iter().map(|row| row.id.0.as_str()).collect();
+    assert_eq!(
+        ids,
+        [
+            "rustdoc/b src/lib.rs - f (line 1)",
+            "rustdoc/a src/lib.rs - f (line 1)"
+        ]
+    );
+}
+
+#[test]
+fn one_call_that_leaves_a_package_out_is_no_evidence() {
+    for (why, lines) in [
+        ("b never opened", vec![BUILD, A, ONE, CASE, PASS]),
+        ("a closed no suite", vec![BUILD, A, B, ONE, CASE, PASS]),
+        ("b closed no suite", vec![BUILD, A, ONE, CASE, PASS, B]),
+        (
+            "a is cut off",
+            vec![BUILD, A, ONE, CASE, B, ONE, CASE, PASS],
+        ),
+        (
+            "a opened twice",
+            vec![
+                BUILD,
+                A,
+                ONE,
+                CASE,
+                PASS,
+                A,
+                "running 0 tests",
+                EMPTY,
+                B,
+                ONE,
+                CASE,
+                PASS,
+            ],
+        ),
+        (
+            "an unknown package",
+            vec![
+                BUILD,
+                A,
+                ONE,
+                CASE,
+                PASS,
+                B,
+                ONE,
+                CASE,
+                PASS,
+                "fastgate: doctests of package 2",
+            ],
+        ),
+    ] {
+        assert!(
+            matches!(placed(&lines, 0), scan::Evidence::Incomplete(..)),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+fn suites_that_nothing_opened_are_not_placed() {
+    let unopened = [BUILD, ONE, CASE, PASS];
+    for lines in [&unopened[..], &[BUILD]] {
+        assert!(matches!(placed(lines, 0), scan::Evidence::Unplaced));
+    }
+    // A build that failed started no rustdoc at all, so it needs no second look.
+    let failed = r#"{"reason":"build-finished","success":false}"#;
+    assert!(matches!(
+        placed(&[failed], 101),
+        scan::Evidence::BuildFailed
+    ));
+    assert!(matches!(placed(&[], 101), scan::Evidence::Incomplete(..)));
+}
+
 #[test]
 fn cargo_arguments_keep_the_exact_package_and_pass_literal_case_arguments() {
     let build = RustBuild {
         manifest: "Cargo.toml".to_owned(),
         manifest_declared: "Cargo.toml".into(),
-        packages: vec!["all-old-packages".to_owned()],
+        packages: vec!["one@1.2.3".to_owned()],
         features: vec!["optional".to_owned()],
         profile: Some("checked".to_owned()),
         settings: Default::default(),
@@ -169,19 +279,14 @@ fn cargo_arguments_keep_the_exact_package_and_pass_literal_case_arguments() {
         targets: Default::default(),
         group: None,
     };
-    let words = command(
-        &build,
-        "one@1.2.3",
-        RunIgnored::All,
-        4,
-        Some("--literal-case"),
-    );
+    let words = command(&build, RunIgnored::All, 4, Some("--literal-case"));
     assert_eq!(
         words,
         [
             "cargo",
             "test",
             "--doc",
+            "--no-fail-fast",
             "--color",
             "never",
             "--message-format",

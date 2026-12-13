@@ -91,3 +91,156 @@ fn doctest_only_uses_stable_rustdoc_and_applies_the_cli_filter() {
         assert!(!log.contains("Doc-tests"), "{log}");
     }
 }
+
+/// A workspace whose packages `a` and `b` need `shared` with other features, so a call for one of
+/// them alone builds `shared` again. `quiet` turns its doctests off, and they fail when they run.
+fn workspace() -> Sample {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let write = |path: &str, text: &str| {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    let names = ["a", "b", "quiet", "shared"];
+    let mut lock = "version = 4\n".to_owned();
+    for name in names {
+        let shared = match name {
+            "a" => "shared = { path = '../shared', features = ['extra'] }\n",
+            "b" => "shared = { path = '../shared' }\n",
+            _ => "",
+        };
+        let more = match name {
+            "quiet" => "[lib]\ndoctest = false\n",
+            "shared" => "[features]\nextra = []\n",
+            _ => "",
+        };
+        write(
+            &format!("{name}/Cargo.toml"),
+            &format!(
+                "[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n[dependencies]\n{shared}{more}"
+            ),
+        );
+        lock += &format!("\n[[package]]\nname = \"{name}\"\nversion = \"0.1.0\"\n");
+        if !shared.is_empty() {
+            lock += "dependencies = [\n \"shared\",\n]\n";
+        }
+    }
+    write("Cargo.lock", &lock);
+    write(
+        "Cargo.toml",
+        "[workspace]\nresolver = '3'\nmembers = ['a', 'b', 'quiet', 'shared']\n",
+    );
+    write(
+        "fastgate.toml",
+        "[target.all]\nrunner = 'rust'\nbudget = '20s'\n",
+    );
+    // One path on every package's own lines, so only the package tells the cases apart.
+    write("README.md", "```\nassert!(true);\n```\n");
+    let library = |doctest: &str, body: &str| {
+        format!(
+            "#![doc = include_str!(\"../../README.md\")]\n/// ```\n/// {doctest}\n/// ```\npub fn f() {{ {body} }}\n#[test] fn unit() {{}}\n"
+        )
+    };
+    write("a/src/lib.rs", &library("a::f();", "shared::extra();"));
+    write(
+        "b/src/lib.rs",
+        &library(
+            "assert!(std::env::var_os(\"FIXTURE_DOC_FAIL\").is_none());",
+            "shared::f();",
+        ),
+    );
+    write("quiet/src/lib.rs", &library("panic!(\"turned off\");", ""));
+    write(
+        "shared/src/lib.rs",
+        &(library("shared::f();", "") + "#[cfg(feature = \"extra\")] pub fn extra() {}\n"),
+    );
+    sample
+}
+
+/// The exit code, the document and the target's log of a run over `sample`.
+fn run_all(sample: &Sample, env: &[(&str, &str)]) -> (i32, serde_json::Value, String) {
+    let home = sample.home.path().join("fastgate");
+    let output = fixture::run(sample.dir.path(), &home, &["run", "--json"], env);
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|why| panic!("{why}: {}", stdout(&output)));
+    let log = fs::read_to_string(json["targets"][0]["log"].as_str().unwrap()).unwrap();
+    (code(&output), json, log)
+}
+
+/// Four unit cases and two doctests in each of the three packages that have doctests.
+const ALL: u32 = 4 + 2 * 3;
+const OPENS: &str = "fastgate: doctests of package ";
+
+#[test]
+fn one_call_runs_every_packages_doctests_and_builds_no_package_again() {
+    let sample = workspace();
+    let (exit, json, log) = run_all(&sample, &[]);
+    assert_eq!(exit, 0, "{json}");
+    assert_eq!(json["cases"]["passed"], ALL, "{json}");
+    assert_eq!(
+        log.matches("\"reason\":\"build-finished\"").count(),
+        1,
+        "{log}"
+    );
+    assert_eq!(log.matches(OPENS).count(), 3, "{log}");
+    assert!(log.contains("\"fresh\":true"), "{log}");
+    // Nothing needs the library of `quiet`, so the target's build made only its test binary. It is
+    // the one thing the call still builds.
+    let mut built = log.lines().filter(|line| line.contains("\"fresh\":false"));
+    assert!(built.all(|line| line.contains("/quiet#")), "{log}");
+    assert!(!log.contains("test quiet/"), "{log}");
+}
+
+#[test]
+fn a_failing_doctest_hides_no_other_package() {
+    let sample = workspace();
+    let (exit, json, _) = run_all(&sample, &[("FIXTURE_DOC_FAIL", "1")]);
+    assert_eq!(exit, 1, "{json}");
+    assert_eq!(json["cases"]["passed"], ALL - 1, "{json}");
+    let case = json["failures"][0]["case"].as_str().unwrap();
+    assert!(
+        case.starts_with("rustdoc/b b/src/lib.rs - f (line "),
+        "{case}"
+    );
+}
+
+#[test]
+fn a_package_gets_its_own_call_where_fastgate_cannot_stand_in_for_rustdoc() {
+    let tools = tempfile::tempdir().unwrap();
+    let drops = "unset RUSTDOC FASTGATE_DOCTEST_PACKAGES\n";
+    let path = fixture::cargo_shim(tools.path(), drops);
+    for (env, calls) in [
+        // The project's own rustdoc keeps its place.
+        (("RUSTDOC", "rustdoc"), 3),
+        // A wrapper around Cargo drops the stand-in: the one call is made, and then three more.
+        (("PATH", path.as_str()), 4),
+    ] {
+        let sample = workspace();
+        let (exit, json, log) = run_all(&sample, &[env]);
+        assert_eq!(exit, 0, "{env:?}: {json}");
+        assert_eq!(json["cases"]["passed"], ALL, "{env:?}: {json}");
+        let made = log.matches("\"reason\":\"build-finished\"").count();
+        assert_eq!(made, calls, "{env:?}: {log}");
+        assert!(!log.contains(OPENS), "{env:?}: {log}");
+    }
+}
+
+#[test]
+fn doctests_whose_output_is_cut_off_never_pass() {
+    let tools = tempfile::tempdir().unwrap();
+    for (cut, want) in [
+        // The wrapper alone changes nothing.
+        ("", 0),
+        ("/^test result/d", 3),
+        ("/package 2/,$d", 3),
+    ] {
+        let out = tools.path().join("out").display().to_string();
+        let body = format!(
+            "case \" $* \" in *' --doc '*) \"$real\" \"$@\" > '{out}'; sed '{cut}' '{out}'; exit 0;; esac"
+        );
+        let path = fixture::cargo_shim(tools.path(), &body);
+        let (exit, json, log) = run_all(&workspace(), &[("PATH", &path)]);
+        assert_eq!(exit, want, "{cut:?}: {json}\n{log}");
+    }
+}

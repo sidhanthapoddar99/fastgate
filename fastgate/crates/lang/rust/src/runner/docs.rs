@@ -1,6 +1,9 @@
-//! One guarded Cargo doctest step per selected package.
+//! A target's doctests: one guarded Cargo call over the target's own packages, so it uses the
+//! libraries that the target's build left. Where fastgate cannot place its suites, one call for
+//! each package.
 
 mod scan;
+pub(super) mod stand_in;
 
 use super::cargo::compile_error;
 use super::ids::RUSTDOC_PREFIX;
@@ -63,24 +66,49 @@ pub(super) fn run(
     if selection.is_some_and(|text| text.contains(char::is_whitespace)) && !packages.is_empty() {
         return unsupported(ctx, "stable rustdoc splits doctest filters at whitespace");
     }
-    let jobs = width.funded;
-    let width = fastgate_run::width::test_width(settings.threads, width.tests());
-    for package in packages {
-        let prefix = format!("{RUSTDOC_PREFIX}{}", package.name);
-        let step = Step {
-            prefix: &prefix,
-            selection,
-            width,
-            jobs,
-            deadline: planned.deadline,
-            profile_config: planned.profile_config,
-            incremental_env: planned.incremental_env,
-            metadata: planned.metadata,
-            compiler: planned.compiler,
+    if packages.is_empty() {
+        return result;
+    }
+    let step = Step {
+        selection,
+        width: fastgate_run::width::test_width(settings.threads, width.tests()),
+        jobs: width.funded,
+        deadline: planned.deadline,
+        profile_config: planned.profile_config,
+        incremental_env: planned.incremental_env,
+        metadata: planned.metadata,
+        compiler: planned.compiler,
+    };
+    if let Some(stand_in) = stand_in::environment(ctx, packages) {
+        let whole = Call {
+            build: settings.build.clone(),
+            packages,
+            stand_in: &stand_in,
         };
-        let package_result = run_package(settings, ctx, package, step, sink)
+        match run_call(settings, ctx, &whole, &step, sink).transpose() {
+            Some(executed) => {
+                let executed = executed.unwrap_or_else(|why| Executed::stopped(*why));
+                append(ctx, &mut result, executed);
+                return result;
+            }
+            None => ctx.launcher.note(
+                "fastgate: the doctests run again with one Cargo call for each package, because \
+                 Cargo did not start fastgate in place of rustdoc",
+            ),
+        }
+    }
+    for package in packages {
+        let mut build = settings.build.clone();
+        build.packages = vec![package.spec.clone()];
+        let one = Call {
+            build,
+            packages: std::slice::from_ref(package),
+            stand_in: &[],
+        };
+        let executed = run_call(settings, ctx, &one, &step, sink)
+            .map(|executed| executed.expect("a call without the stand-in places every suite"))
             .unwrap_or_else(|why| Executed::stopped(*why));
-        append(ctx, &mut result, package_result);
+        append(ctx, &mut result, executed);
         if !result.faults.is_empty() {
             break;
         }
@@ -88,8 +116,33 @@ pub(super) fn run(
     result
 }
 
+/// One Cargo call and the packages whose doctests it runs.
+struct Call<'a> {
+    /// The target's build settings, with the packages that Cargo selects.
+    build: RustBuild,
+    packages: &'a [DocPackage],
+    /// The variables that make Cargo start the stand-in for rustdoc, or none.
+    stand_in: &'a [(String, String)],
+}
+
+impl Call<'_> {
+    /// A problem of the call, about the package at `place` or the only one.
+    fn problem(
+        &self,
+        code: &'static fastgate_diag::Code,
+        target: &str,
+        place: Option<usize>,
+        why: &str,
+    ) -> Box<Diagnostic> {
+        let only = (self.packages.len() == 1).then_some(0);
+        let package = place.or(only).map(|place| &self.packages[place].name);
+        let package = package.map_or_else(String::new, |name| format!(", package `{name}`"));
+        Diagnostic::error(code, format!("target `{target}`{package}: {why}")).boxed()
+    }
+}
+
+/// What every call of one doctest pass shares.
 struct Step<'a> {
-    prefix: &'a str,
     selection: Option<&'a str>,
     width: u32,
     /// The compiler jobs the run funds, when more than the target's own share.
@@ -101,19 +154,20 @@ struct Step<'a> {
     compiler: &'a std::sync::OnceLock<crate::toolchain::CompilerStamp>,
 }
 
-fn run_package(
+/// Runs one call and reads its cases. `None` when Cargo never started the stand-in it was given, so
+/// nothing says which package a case belongs to.
+fn run_call(
     settings: &RustTest,
     ctx: &RunCtx<'_>,
-    package: &DocPackage,
-    step: Step<'_>,
+    call: &Call<'_>,
+    step: &Step<'_>,
     sink: &mut dyn ResultSink,
-) -> fastgate_diag::Result<Executed> {
+) -> fastgate_diag::Result<Option<Executed>> {
     use crate::stale_guard::{MAX_CALLS, NextAction, Session};
     let argv = super::args::test_command(
         ctx,
         command(
-            &settings.build,
-            &package.spec,
+            &call.build,
             settings.run_ignored,
             step.width,
             step.selection,
@@ -121,10 +175,10 @@ fn run_package(
         step.profile_config,
     );
     let mut environment = vec![("RUST_TEST_NOCAPTURE".into(), "0".into())];
+    environment.extend_from_slice(call.stand_in);
     environment.extend(step.jobs.map(crate::jobs::variable));
     environment.extend(super::shared::incremental_env_pair(step.incremental_env));
-    let (target_dir, build_dir) =
-        crate::stale_guard::output_dirs(ctx, &settings.build, step.metadata);
+    let (target_dir, build_dir) = crate::stale_guard::output_dirs(ctx, &call.build, step.metadata);
     let compiler = step
         .compiler
         .get_or_init(|| super::shared::resolve_compiler(ctx, false))
@@ -133,10 +187,10 @@ fn run_package(
     let mut guard = Session::begin(step.metadata, folders, ctx.invocation, true);
     guard.compiler = compiler;
 
-    let not_run = |why: String| problem(&code::NOT_RUN, ctx.target, &package.name, &why);
+    let not_run = |why: String| call.problem(&code::NOT_RUN, ctx.target, None, &why);
     let began = Instant::now();
-    let mut captured = run_doc_once(ctx, package, &argv, &environment, step.deadline)?;
-    let mut retirement = freeze_doctest(ctx, package, captured.end.killed);
+    let mut captured = run_doc_once(ctx, call, &argv, &environment, step.deadline)?;
+    let mut retirement = freeze_doctest(ctx, call, captured.end.killed);
     let mut retry_lock = None;
     for call_num in 1..=MAX_CALLS {
         if captured.end.killed || retirement.is_some() {
@@ -155,8 +209,8 @@ fn run_package(
                 if let Some(note) = prepared.map_err(not_run)? {
                     ctx.launcher.note(&note);
                 }
-                captured = run_doc_once(ctx, package, &argv, &environment, step.deadline)?;
-                retirement = freeze_doctest(ctx, package, captured.end.killed);
+                captured = run_doc_once(ctx, call, &argv, &environment, step.deadline)?;
+                retirement = freeze_doctest(ctx, call, captured.end.killed);
             }
         }
     }
@@ -169,8 +223,14 @@ fn run_package(
             .into_compiled_inputs(&BTreeSet::new()),
     );
     let end = captured.end;
+    let groups: Vec<String> = call
+        .packages
+        .iter()
+        .map(|package| format!("{RUSTDOC_PREFIX}{}", package.name))
+        .collect();
     let mut scan = scan::Scan::new(
-        step.prefix,
+        &groups,
+        !call.stand_in.is_empty(),
         step.selection,
         settings.run_ignored,
         ctx.run.budget,
@@ -182,6 +242,7 @@ fn run_package(
         scan.line(line);
         ctx.launcher.note(line);
     }
+    let subject = scan.subject();
     let found = scan.finish(end.exit, end.killed);
     if let Some(Placement::Lane(lane)) = ctx.placement {
         let built = !end.killed && !matches!(found, scan::Evidence::BuildFailed);
@@ -189,21 +250,22 @@ fn run_package(
     }
     let (rows, fault) = match found {
         scan::Evidence::Cases(rows) => (rows, None),
+        scan::Evidence::Unplaced => return Ok(None),
         scan::Evidence::BuildFailed => (
             Vec::new(),
             Some(ToolError::explain(
                 compile_error::printed(&captured.stderr, &|text| ctx.launcher.redact(text)),
-                *problem(
+                *call.problem(
                     &code::TARGET_FAILED,
                     ctx.target,
-                    &package.name,
+                    None,
                     "the doctest package failed to build",
                 ),
             )),
         ),
         scan::Evidence::Incomplete(rows, why) => (
             rows,
-            Some(*problem(&code::NOT_RUN, ctx.target, &package.name, why)),
+            Some(*call.problem(&code::NOT_RUN, ctx.target, subject, why)),
         ),
     };
     for case in &rows {
@@ -217,12 +279,12 @@ fn run_package(
     if let Some(why) = retirement {
         executed.faults.push(why);
     }
-    Ok(executed)
+    Ok(Some(executed))
 }
 
 fn run_doc_once(
     ctx: &RunCtx<'_>,
-    package: &DocPackage,
+    call: &Call<'_>,
     argv: &[String],
     environment: &[(String, String)],
     deadline: Instant,
@@ -231,10 +293,10 @@ fn run_doc_once(
         .checked_duration_since(Instant::now())
         .filter(|cap| !cap.is_zero())
         .ok_or_else(|| {
-            problem(
+            call.problem(
                 &code::NOT_RUN,
                 ctx.target,
-                &package.name,
+                None,
                 "the target deadline elapsed before doctests started",
             )
         })?;
@@ -246,14 +308,14 @@ fn run_doc_once(
     })
 }
 
-fn freeze_doctest(ctx: &RunCtx<'_>, package: &DocPackage, killed: bool) -> Option<Diagnostic> {
+fn freeze_doctest(ctx: &RunCtx<'_>, call: &Call<'_>, killed: bool) -> Option<Diagnostic> {
     match ctx.launcher.freeze() {
         Ok(Retire::Clean) => None,
         Ok(_) if killed => None,
-        Ok(_) => Some(*problem(
+        Ok(_) => Some(*call.problem(
             &code::NOT_RUN,
             ctx.target,
-            &package.name,
+            None,
             "the doctest process tree did not retire cleanly",
         )),
         Err(why) => Some(*why),
@@ -267,32 +329,17 @@ fn unsupported(ctx: &RunCtx<'_>, why: &str) -> Executed {
     )
 }
 
-fn problem(
-    code: &'static fastgate_diag::Code,
-    target: &str,
-    package: &str,
-    why: &str,
-) -> Box<Diagnostic> {
-    Diagnostic::error(
-        code,
-        format!("target `{target}`, package `{package}`: {why}"),
-    )
-    .boxed()
-}
-
 fn command(
     build: &RustBuild,
-    package: &str,
     policy: RunIgnored,
     width: u32,
     selection: Option<&str>,
 ) -> Vec<String> {
-    let mut build = build.clone();
-    build.packages = vec![package.to_owned()];
     let mut argv = [
         "cargo",
         "test",
         "--doc",
+        "--no-fail-fast",
         "--color",
         "never",
         "--message-format",
@@ -300,7 +347,7 @@ fn command(
     ]
     .map(str::to_owned)
     .to_vec();
-    argv.extend(super::args::cargo_args(&build));
+    argv.extend(super::args::cargo_args(build));
     argv.extend([
         "--".into(),
         "--format=pretty".into(),

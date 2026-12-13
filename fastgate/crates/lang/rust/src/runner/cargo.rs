@@ -105,6 +105,11 @@ impl Metadata {
             .map(|package| DocPackage {
                 spec: package.id.clone(),
                 name: package.name.clone(),
+                folder: package
+                    .manifest_path
+                    .parent()
+                    .unwrap_or(Path::new(""))
+                    .to_owned(),
             })
             .collect::<Vec<_>>();
         Ok(picked)

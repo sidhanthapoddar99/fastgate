@@ -138,7 +138,7 @@ No web frontend. The terminal view's palettes live in `fastgate/crates/interface
 | Test reports | quick-xml 0.42.0, for the JUnit files runners write |
 | JSON Schemas | schemars 1.2.3, generated from the config types |
 | Test helpers | tempfile 3.27.0; regex 1.13.2, which checks the duration and name patterns against their checks; jsonschema 0.63.2, which checks sample documents against the committed schemas and the loader |
-| Product Rust runner | Cargo builds and lists libtest harnesses for one process per case. Each native case has a process group under its target's allocation on Linux. Cargo runs doctests once per selected package. |
+| Product Rust runner | Cargo builds and lists libtest harnesses for one process per case. Each native case has a process group under its target's allocation on Linux. One Cargo call over the target's packages runs the doctests, with fastgate standing in for `rustdoc` to say whose suite follows. |
 | Config | `.env` from `.env.template` |
 | Terminal view | ratatui 0.30.2 with crossterm 0.29 through its `crossterm_0_29` feature |
 | Settings writer | toml_edit 0.25.21, which saves the view's theme in `tui.toml` and keeps the file's comments |

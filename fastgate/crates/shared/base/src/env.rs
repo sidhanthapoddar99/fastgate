@@ -166,8 +166,12 @@ pub const DB_NAME_ENV: &str = "FASTGATE_DB_NAME";
 /// A hook's schemas, space-separated.
 pub const DB_SCHEMAS_ENV: &str = "FASTGATE_DB_SCHEMAS";
 
+/// The folders of the packages whose doctests one Cargo call runs, one in each line. A fastgate that
+/// Cargo starts with it stands in for rustdoc.
+pub const DOCTEST_PACKAGES_ENV: &str = "FASTGATE_DOCTEST_PACKAGES";
+
 /// Every fastgate variable above, for a check that all are distinct and share [`PREFIX`].
-pub const ALL: [&str; 34] = [
+pub const ALL: [&str; 35] = [
     LEASE_ENV,
     SLOTS_ENV,
     THREADS_ENV,
@@ -202,6 +206,7 @@ pub const ALL: [&str; 34] = [
     DB_BASE_URL_ENV,
     DB_NAME_ENV,
     DB_SCHEMAS_ENV,
+    DOCTEST_PACKAGES_ENV,
 ];
 
 /// A variable name in the one spelling the platform compares: Windows reads names without regard

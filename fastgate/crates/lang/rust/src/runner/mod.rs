@@ -104,6 +104,13 @@ struct Planned<'p> {
 pub(super) struct DocPackage {
     pub spec: String,
     pub name: String,
+    /// The folder of its manifest, as Cargo writes it.
+    pub folder: std::path::PathBuf,
+}
+
+/// Runs this process as the rustdoc that Cargo started for a target's doctests, when it is one.
+pub fn stand_in_for_rustdoc() -> Option<std::process::ExitCode> {
+    docs::stand_in::dispatch()
 }
 
 impl Runner for RustRunner<'_> {

@@ -1,5 +1,6 @@
 //! Validate the stable rustdoc transcript before publishing its case results.
 
+use super::stand_in::OPENS;
 use crate::runner::pretty::{self, Summary};
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_workspace::config::project::RunIgnored;
@@ -10,13 +11,20 @@ const MAX_CASES: usize = 100_000;
 const MAX_NAME_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) struct Scan<'a> {
-    group: &'a str,
+    /// The group that holds each package's cases.
+    groups: &'a [String],
+    /// Whether the stand-in for rustdoc opens each package's output with a line. Without it the
+    /// output is that of the one package.
+    stands_in: bool,
+    /// The packages it opened so far.
+    places: BTreeSet<usize>,
+    /// The package whose output is read, and how many suites of it have closed.
+    package: Option<(usize, usize)>,
     selection: Option<&'a str>,
     policy: RunIgnored,
     budget: Option<Duration>,
     build: Option<bool>,
     current: Option<Suite>,
-    closed: usize,
     names: BTreeSet<String>,
     name_bytes: usize,
     rows: Vec<CaseResult>,
@@ -48,24 +56,29 @@ impl Suite {
 pub(super) enum Evidence {
     Cases(Vec<CaseResult>),
     BuildFailed,
+    /// The stand-in for rustdoc never started, so no suite can be placed.
+    Unplaced,
     Incomplete(Vec<CaseResult>, &'static str),
 }
 
 impl<'a> Scan<'a> {
     pub(super) fn new(
-        group: &'a str,
+        groups: &'a [String],
+        stands_in: bool,
         selection: Option<&'a str>,
         policy: RunIgnored,
         budget: Option<Duration>,
     ) -> Self {
         Self {
-            group,
+            groups,
+            stands_in,
+            places: BTreeSet::new(),
+            package: (!stands_in).then_some((0, 0)),
             selection,
             policy,
             budget,
             build: None,
             current: None,
-            closed: 0,
             names: BTreeSet::new(),
             name_bytes: 0,
             rows: Vec::new(),
@@ -90,6 +103,9 @@ impl<'a> Scan<'a> {
         }
         if let Some(summary) = summary? {
             return self.close(summary);
+        }
+        if let Some(place) = line.strip_prefix(OPENS).filter(|_| self.stands_in) {
+            return self.open(place);
         }
         if let Some(expected) = pretty::suite_size(line)? {
             if self.build != Some(true) || self.current.is_some() {
@@ -128,7 +144,31 @@ impl<'a> Scan<'a> {
         Ok(())
     }
 
+    /// Takes the next package from the stand-in. Cargo runs each package once, and the package
+    /// before it must have reported.
+    fn open(&mut self, place: &str) -> Result<(), &'static str> {
+        let place = place.parse().ok().filter(|at| *at < self.groups.len());
+        let place: usize = place.ok_or("an unknown package reported doctests")?;
+        if self.current.is_some() || self.silent() {
+            return Err("rustdoc did not finish reporting the doctests of one package");
+        }
+        if !self.places.insert(place) {
+            return Err("rustdoc reported the doctests of one package twice");
+        }
+        self.package = Some((place, 0));
+        Ok(())
+    }
+
+    /// Whether the open package has closed no suite yet.
+    fn silent(&self) -> bool {
+        self.package.is_some_and(|(_, closed)| closed == 0)
+    }
+
     fn case(&mut self, row: &str) -> Result<(), &'static str> {
+        let group = self
+            .package
+            .map(|(place, _)| &self.groups[place])
+            .ok_or("rustdoc reported a case of no package")?;
         let suite = self
             .current
             .as_mut()
@@ -156,10 +196,11 @@ impl<'a> Scan<'a> {
         if self.name_bytes > MAX_NAME_BYTES || suite.rows.len() >= suite.expected {
             return Err("rustdoc exceeded the declared case or name limit");
         }
-        if !self.names.insert(name.to_owned()) {
+        let id = format!("{group} {name}");
+        if !self.names.insert(id.clone()) {
             return Err("rustdoc reported a case twice");
         }
-        let mut case = CaseResult::new(CaseId(format!("{} {name}", self.group)), outcome, None);
+        let mut case = CaseResult::new(CaseId(id), outcome, None);
         case.retries = Some(0);
         suite.rows.push(case);
         Ok(())
@@ -182,8 +223,19 @@ impl<'a> Scan<'a> {
             }
         }
         self.rows.append(&mut suite.rows);
-        self.closed += 1;
+        if let Some((_, closed)) = &mut self.package {
+            *closed += 1;
+        }
         Ok(())
+    }
+
+    /// The package that the output was about when it stopped, for a message about what is missing.
+    pub(super) fn subject(&self) -> Option<usize> {
+        let missing = || (0..self.groups.len()).find(|place| !self.places.contains(place));
+        let open = self
+            .package
+            .filter(|_| self.current.is_some() || self.silent());
+        open.map(|(place, _)| place).or_else(missing)
     }
 
     pub(super) fn finish(self, exit: Option<i32>, killed: bool) -> Evidence {
@@ -193,17 +245,21 @@ impl<'a> Scan<'a> {
                 "the doctest package exceeded its target deadline",
             );
         }
+        if self.stands_in && self.places.is_empty() && self.build == Some(true) {
+            return Evidence::Unplaced;
+        }
         if let Some(fault) = self.fault {
             return Evidence::Incomplete(self.rows, fault);
         }
         if exit == Some(101)
             && self.build == Some(false)
             && self.current.is_none()
-            && self.closed == 0
+            && self.package.is_none_or(|(_, closed)| closed == 0)
         {
             return Evidence::BuildFailed;
         }
-        if self.build != Some(true) || self.current.is_some() || self.closed == 0 {
+        let unopened = self.stands_in && self.places.len() < self.groups.len();
+        if self.build != Some(true) || self.current.is_some() || self.silent() || unopened {
             return Evidence::Incomplete(self.rows, "Cargo did not finish reporting doctests");
         }
         let failed = self.rows.iter().any(|row| row.reported == Reported::Failed);

@@ -51,8 +51,12 @@ offers a separate stable verdict channel.
 Changed selections use Cargo metadata. A leaf edit can build one package, an
 integration-test edit can build one named harness, and a shared crate edit can
 build its dependent packages. Changes to manifests or an uncertain mapping keep
-the configured selection. Default Rust runs also invoke Cargo once per selected
-doctest package. Use a single-token `--filter` for a doctest name fragment.
+the configured selection. Default Rust runs also run the doctests, in one Cargo
+call over the same packages, so Cargo uses the libraries it already built. For
+that call fastgate stands in for `rustdoc`: it skips the packages that turn
+doctests off and says whose suite follows. A project that names its own
+`rustdoc` gets one call per package. Use a single-token `--filter` for a doctest
+name fragment.
 
 For compile-only WASM work, use a command target that passes
 `--target wasm32-unknown-unknown` to Cargo. Cargo writes that build below its
