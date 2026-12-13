@@ -118,6 +118,11 @@ pub fn cpu_ticks() -> Result<fastgate_base::kernel_files::CpuTicks> {
     )
 }
 
+/// This platform does not say how many threads run at this moment.
+pub fn running_threads() -> Option<u32> {
+    None
+}
+
 /// The machine's CPU time so far. This platform keeps no counters in the form a lease's share is
 /// measured against, so the reading fails rather than guess.
 #[cfg(not(windows))]

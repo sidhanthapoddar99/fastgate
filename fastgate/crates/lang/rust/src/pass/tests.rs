@@ -89,7 +89,7 @@ impl Workspace {
         env: &[(&str, &str)],
     ) -> Result<(PassInputs, Vec<ToolQuery>), String> {
         let metadata = self.metadata(extra);
-        let mut asked = Vec::new();
+        let asked = std::sync::Mutex::new(Vec::new());
         // A home inside the fixture, so the account's own Cargo config never joins a test.
         let home = self.root().join("home").display().to_string();
         let env = [("HOME", home.as_str())]
@@ -97,14 +97,17 @@ impl Workspace {
             .chain(env)
             .map(|(k, v)| ((*k).into(), (*v).into()))
             .collect();
-        let found = inputs(&self.root(), run, &env, &mut |query| {
-            asked.push(query.clone());
+        let found = inputs(&self.root(), run, &env, &|query| {
+            asked.lock().unwrap().push(query.clone());
             Ok(if query.program == "cargo" && query.args[0] == "metadata" {
                 metadata.clone()
             } else {
                 format!("{} 1.100.1 (fixture)\n", query.program)
             })
         })?;
+        // Cargo's description of the workspace first: the tools are asked side by side.
+        let mut asked = asked.into_inner().unwrap();
+        asked.sort_by_key(|query| query.args[0] != "metadata");
         Ok((found, asked))
     }
 
@@ -380,12 +383,9 @@ fn programs_around_the_compiler_and_the_tests_are_keyed() {
 #[test]
 fn a_tool_that_cannot_answer_refuses_the_key() {
     let workspace = Workspace::new();
-    let refused = inputs(
-        &workspace.root(),
-        &rust(&["a"]),
-        &BTreeMap::new(),
-        &mut |_| Err("cargo could not start".into()),
-    );
+    let refused = inputs(&workspace.root(), &rust(&["a"]), &BTreeMap::new(), &|_| {
+        Err("cargo could not start".into())
+    });
     assert_eq!(refused.unwrap_err(), "cargo could not start");
 }
 
@@ -420,7 +420,7 @@ fn an_environment_that_places_no_cargo_home_is_refused() {
         &workspace.root(),
         &rust(&["a"]),
         &BTreeMap::new(),
-        &mut |query| {
+        &|query| {
             Ok(if query.args[0] == "metadata" {
                 metadata.clone()
             } else {

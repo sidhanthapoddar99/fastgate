@@ -49,6 +49,15 @@ pub fn cpu_stat(text: &str) -> Option<CpuTicks> {
     })
 }
 
+/// The threads that run or wait for a CPU at this moment, from `/proc/stat`.
+pub fn running_threads(text: &str) -> Option<u32> {
+    text.lines()
+        .find_map(|line| line.strip_prefix("procs_running "))?
+        .trim()
+        .parse()
+        .ok()
+}
+
 /// CPU time from `/proc/stat`, in clock ticks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CpuTicks {
@@ -157,5 +166,7 @@ mod tests {
         );
         assert_eq!(cpu_stat("cpu  1 2 3\n"), None, "too few fields");
         assert_eq!(cpu_stat("intr 1\n"), None);
+        assert_eq!(running_threads("cpu  1\nprocs_running 7\n"), Some(7));
+        assert_eq!(running_threads("procs_running\n"), None);
     }
 }

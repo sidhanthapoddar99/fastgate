@@ -244,7 +244,7 @@ impl<'a> Run<'a> {
             pending: BTreeMap::new(),
             decisions: BTreeMap::new(),
             shadow: run.shadow.then(shadow::Ledger::default),
-            sample: SampleRate::DEFAULT,
+            sample: decide::first_rate(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
@@ -635,7 +635,7 @@ impl Reader<'_> {
             RunKind::Rust(_) => {
                 let derived = self
                     .languages
-                    .pass_inputs(&loaded.root, run, launched, &mut |query| {
+                    .pass_inputs(&loaded.root, run, launched, &|query| {
                         self.answers.ask(query, environment, launched)
                     })
                     .ok_or_else(|| Unkeyable("the language gives no pass proof".into()))?

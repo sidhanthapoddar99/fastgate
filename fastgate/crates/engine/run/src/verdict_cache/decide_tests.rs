@@ -5,7 +5,7 @@
 
 use super::{Mode, Run, Scope};
 use crate::contract::{Runner, Schedule};
-use crate::language::{Language, Languages, PassInputs, ToolQuery};
+use crate::language::{Ask, Language, Languages, PassInputs, ToolQuery};
 use crate::session::{Report, TargetReport};
 use crate::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus};
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -250,7 +250,7 @@ impl Language for StubRust {
         root: &Path,
         run: &TargetConfig,
         _env: &BTreeMap<String, String>,
-        ask: &mut dyn FnMut(&ToolQuery) -> Result<String, String>,
+        ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
         let RunKind::Rust(rust) = &run.kind else {
             return None;

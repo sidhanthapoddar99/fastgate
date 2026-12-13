@@ -18,7 +18,7 @@ use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Listing;
 use fastgate_cache::input::InputStamp;
 use fastgate_cache::ordinary::{
-    KeyedRun, Lookup, VerdictNote, VerdictPass, VerdictScope, VerdictState,
+    KeyedRun, Lookup, SampleRate, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
 use fastgate_workspace::config::RunKind;
 use std::collections::{BTreeMap, BTreeSet};
@@ -127,12 +127,21 @@ fn run_with_helpers<T: Sync, R: Send>(
         .collect()
 }
 
+/// The rate a run starts with. A test's run draws nothing by chance, so a test knows which targets
+/// are reused.
+pub(super) fn first_rate() -> SampleRate {
+    #[cfg(feature = "test-sample")]
+    if std::env::var_os("FG_TEST_RUNTIME").is_some() {
+        return SampleRate::NEVER;
+    }
+    SampleRate::DEFAULT
+}
+
 impl<'a> Run<'a> {
     /// In a test build, draws every match for a verification sample while the file that
     /// `FG_TEST_DRAW_SAMPLES` names exists, so a test can follow a drawn target to the worker that
     /// verifies it. The test keeps the variable's value the same on every run, because a Rust
-    /// target's key holds every variable, and makes or removes the file instead. Every other
-    /// build draws at the default rate.
+    /// target's key holds every variable, and makes or removes the file instead.
     pub fn draw_test_samples(&mut self) {
         #[cfg(feature = "test-sample")]
         if std::env::var_os("FG_TEST_RUNTIME").is_some()

@@ -8,7 +8,7 @@ mod local;
 
 use crate::metadata::{Query, graph::Metadata};
 use fastgate_base::executable::candidates;
-use fastgate_run::language::{PassInputs, ToolQuery};
+use fastgate_run::language::{Ask, PassInputs, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -27,7 +27,7 @@ pub fn inputs(
     root: &Path,
     run: &Run,
     env: &BTreeMap<String, String>,
-    ask: &mut dyn FnMut(&ToolQuery) -> Result<String, String>,
+    ask: &Ask<'_>,
 ) -> Result<PassInputs, String> {
     let RunKind::Rust(test) = &run.kind else {
         return Err("the target is not a Rust target".into());
@@ -43,13 +43,23 @@ pub fn inputs(
     .map(str::to_owned)
     .collect();
     args.push(manifest.to_string_lossy().into_owned());
-    let text = ask(&ToolQuery {
+    let query = ToolQuery {
         program: "cargo".into(),
         args,
         cwd: cwd.clone(),
-    })?;
+    };
+    let compiler = env
+        .get("RUSTC")
+        .or_else(|| env.get("CARGO_BUILD_RUSTC"))
+        .map_or("rustc", String::as_str);
+    // Each answer takes a tool's start, so the three are asked at the same moment.
+    let (text, cargo, rustc) = std::thread::scope(|threads| {
+        let cargo = threads.spawn(|| version(ask, "cargo", &cwd));
+        let rustc = threads.spawn(|| version(ask, compiler, &cwd));
+        (ask(&query), joined(cargo), joined(rustc))
+    });
     let metadata: Metadata =
-        serde_json::from_str(&text).map_err(|_| "Cargo metadata could not be read")?;
+        serde_json::from_str(&text?).map_err(|_| "Cargo metadata could not be read")?;
     let mut found = Found::default();
     let workspace = canonical(&metadata.workspace_root)?;
     let members = local::members(&metadata)?;
@@ -70,14 +80,7 @@ pub fn inputs(
         None => None,
     };
     settings(&cwd, env, &mut found)?;
-    let compiler = env
-        .get("RUSTC")
-        .or_else(|| env.get("CARGO_BUILD_RUSTC"))
-        .map_or("rustc", String::as_str);
-    let mut facts = vec![
-        ("cargo".to_owned(), version(ask, "cargo", &cwd)?),
-        ("rustc".to_owned(), version(ask, compiler, &cwd)?),
-    ];
+    let mut facts = vec![("cargo".to_owned(), cargo?), ("rustc".to_owned(), rustc?)];
     facts.push((
         "build targets".to_owned(),
         local::build_targets(&members, &found.folders),
@@ -235,11 +238,7 @@ fn programs(config: &toml::Value) -> Vec<&str> {
 }
 
 /// What a tool says about its own version, with its build's commit when it gives one.
-fn version(
-    ask: &mut dyn FnMut(&ToolQuery) -> Result<String, String>,
-    program: &str,
-    cwd: &Path,
-) -> Result<String, String> {
+fn version(ask: &Ask<'_>, program: &str, cwd: &Path) -> Result<String, String> {
     let report = ask(&ToolQuery {
         program: program.to_owned(),
         args: vec!["-vV".to_owned()],
@@ -249,6 +248,13 @@ fn version(
         return Err(format!("{program} gave no version report"));
     }
     Ok(report)
+}
+
+/// A thread's answer. A panic in it goes on in the caller.
+fn joined<T>(thread: std::thread::ScopedJoinHandle<'_, T>) -> T {
+    thread
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
 }
 
 fn canonical(path: &Path) -> Result<PathBuf, String> {

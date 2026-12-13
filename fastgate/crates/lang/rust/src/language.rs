@@ -4,7 +4,7 @@
 use crate::{builds, jobs, runner};
 use fastgate_run::CaseId;
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::{Builds, CaseMemory, Language, PassInputs, ToolQuery};
+use fastgate_run::language::{Ask, Builds, CaseMemory, Language, PassInputs};
 use fastgate_run::machine::Share;
 use fastgate_run::placement::Placement;
 use fastgate_workspace::config::{Run, RunKind};
@@ -82,7 +82,7 @@ impl Language for Rust {
         root: &Path,
         run: &Run,
         env: &BTreeMap<String, String>,
-        ask: &mut dyn FnMut(&ToolQuery) -> Result<String, String>,
+        ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
         self.runs(run)
             .then(|| crate::pass::inputs(root, run, env, ask))

@@ -135,17 +135,19 @@ impl Queue {
     }
 
     /// The machine now, with the CPU it kept busy over the last window, and each lease's own CPU
-    /// set in `scan`. A fixed machine keeps its numbers. A host with no CPU counters measures no
-    /// lease's CPU, so the whole machine's load would count fastgate's own runs as outside work a
-    /// second time; there admission plans by the ledger and the reserve alone.
+    /// set in `scan`. `spare` threads busy with other work change nothing for the caller, so that
+    /// many need no measuring. A fixed machine keeps its numbers. A host with no CPU counters
+    /// measures no lease's CPU, so the whole machine's load would count fastgate's own runs as
+    /// outside work a second time; there admission plans by the ledger and the reserve alone.
     pub(crate) fn measured(
         &self,
         a: &Admission,
         scan: &mut Scan,
+        spare: Option<u32>,
     ) -> fastgate_diag::Result<Machine> {
         let mut machine = self.machine()?;
         if matches!(self.probe, Probe::Live) && machine::CPU_COUNTERS {
-            machine.busy_threads = self.store.sample_cpu(a, &mut scan.leases)?;
+            machine.busy_threads = self.store.sample_cpu(a, &mut scan.leases, spare)?;
         }
         Ok(machine)
     }
@@ -349,7 +351,9 @@ impl Queue {
         tickets.extend(scan.returned_tickets());
         tickets.push(own.clone());
         self.store.sample_child_rooms(&mut scan, &tickets);
-        let machine = self.measured(a, &mut scan)?;
+        let spare = |t: &Ticket| t.policy.map_or(0, |policy| policy.kept.threads);
+        let spare = tickets.iter().map(spare).min();
+        let machine = self.measured(a, &mut scan, spare)?;
         if matches!(self.probe, Probe::Live) {
             self.store.observe_pressure(machine.memory_full10)?;
         }

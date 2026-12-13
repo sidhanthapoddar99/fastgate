@@ -26,6 +26,10 @@ pub struct ToolQuery {
     pub cwd: PathBuf,
 }
 
+/// Runs a language's question and gives what the tool printed. Questions may be asked from several
+/// threads at once.
+pub type Ask<'a> = dyn Fn(&ToolQuery) -> Result<String, String> + Sync + 'a;
+
 /// What a passing run of a target depends on beyond its declared inputs, as its language derives
 /// it.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -95,7 +99,7 @@ pub trait Language: Sync {
         _root: &Path,
         _run: &Run,
         _env: &BTreeMap<String, String>,
-        _ask: &mut dyn FnMut(&ToolQuery) -> Result<String, String>,
+        _ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
         None
     }
@@ -180,7 +184,7 @@ impl<'a> Languages<'a> {
         root: &Path,
         run: &Run,
         env: &BTreeMap<String, String>,
-        ask: &mut dyn FnMut(&ToolQuery) -> Result<String, String>,
+        ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
         self.of(run)?.pass_inputs(root, run, env, ask)
     }

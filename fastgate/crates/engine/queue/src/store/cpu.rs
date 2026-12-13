@@ -2,7 +2,8 @@
 //! seconds: the one-minute load average lags, and a reserve read from it can be overcommitted for
 //! a minute. So every admission reads `/proc/stat` and each running lease's cgroup CPU time, keeps
 //! the reading in a short ring in `cpu.json`, and measures against the newest reading at least a
-//! second old. With none old enough, it measures a fresh quarter second.
+//! second old. With none old enough, it measures a fresh quarter second, unless so few threads run
+//! that the reserve already leaves room for them.
 
 use super::{Admission, Store, io};
 use crate::clock::boot_ms;
@@ -20,6 +21,9 @@ const WINDOW_MS: u64 = 1_000;
 const MIN_MS: u64 = 200;
 /// The fresh window measured when the ring holds nothing old enough.
 const FRESH_MS: u64 = 250;
+/// How often the running threads are counted before that window is left out, and how far apart.
+const COUNTS: u32 = 5;
+const APART: Duration = Duration::from_millis(2);
 /// Readings older than this are dropped.
 const KEEP_MS: u64 = 10_000;
 /// A new reading joins the ring only this long after the newest one.
@@ -45,14 +49,20 @@ struct Ring {
 
 impl Store {
     /// Measures the CPU over the last window: sets each lease's `cpu_threads`, and returns the
-    /// threads the whole machine kept busy.
-    pub fn sample_cpu(&self, _: &Admission, leases: &mut [Live]) -> fastgate_diag::Result<f64> {
+    /// threads the whole machine kept busy. `spare` is how many of them every waiting run leaves
+    /// to other work anyway. A caller that shows the number gives none, so it is always measured.
+    pub fn sample_cpu(
+        &self,
+        _: &Admission,
+        leases: &mut [Live],
+        spare: Option<u32>,
+    ) -> fastgate_diag::Result<f64> {
         let boot = super::boot_id()?;
         let stored = self.read_stored();
         let mut ring = parse_ring(stored.as_deref(), boot);
         ring.format = fastgate_schedule::model::FORMAT;
         ring.boot_id = boot.to_owned();
-        let busy = measure(&mut ring, leases)?;
+        let busy = measure(&mut ring, leases, spare)?;
         self.write_ring(&ring, stored.as_deref())?;
         Ok(busy)
     }
@@ -192,7 +202,7 @@ impl CpuWindow {
                 ..Ring::default()
             };
         }
-        measure(&mut self.ring, leases)
+        measure(&mut self.ring, leases, None)
     }
 
     /// The threads the whole machine kept busy since this reader's last look.
@@ -201,13 +211,35 @@ impl CpuWindow {
     }
 }
 
+/// The most threads that ran beside this one in a few counts, when that is no more than `spare`.
+/// Other work shrinks the plan only by what it uses past the reserve, so a measured rate would
+/// change nothing then. Work that happens to pause during every count costs time, never a result.
+fn few_running(spare: u32, mut count: impl FnMut() -> Option<u32>) -> Option<u32> {
+    let mut most = 0;
+    for n in 0..COUNTS {
+        if n > 0 {
+            std::thread::sleep(APART);
+        }
+        most = most.max(count()?.saturating_sub(1));
+        if most > spare {
+            return None;
+        }
+    }
+    Some(most)
+}
+
 /// Measures against the ring's reference, or a fresh window when it has none, and keeps the
 /// new reading.
-fn measure(ring: &mut Ring, leases: &mut [Live]) -> fastgate_diag::Result<f64> {
+fn measure(ring: &mut Ring, leases: &mut [Live], spare: Option<u32>) -> fastgate_diag::Result<f64> {
     let mut now = reading(leases)?;
     let reference = match pick(&ring.readings, now.boot_ms) {
         Some(r) => r.clone(),
         None => {
+            let few = spare.and_then(|spare| few_running(spare, machine::running_threads));
+            if let Some(running) = few {
+                keep(ring, now);
+                return Ok(f64::from(running));
+            }
             let first = now;
             std::thread::sleep(Duration::from_millis(FRESH_MS));
             now = reading(leases)?;

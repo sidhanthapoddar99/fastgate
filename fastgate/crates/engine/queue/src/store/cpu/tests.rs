@@ -23,6 +23,19 @@ fn the_newest_reading_a_window_old_is_the_reference() {
 }
 
 #[test]
+fn only_a_count_within_the_reserve_replaces_the_fresh_window() {
+    let counted = |spare, counts: &[u32]| {
+        let mut left = counts.iter().copied();
+        few_running(spare, || left.next())
+    };
+    assert_eq!(counted(2, &[1, 3, 1, 2, 1]), Some(2), "this thread is one");
+    assert_eq!(counted(2, &[1, 1, 1, 1, 4]), None, "the last count decides");
+    assert_eq!(counted(0, &[1; 5]), Some(0), "nothing else runs");
+    assert_eq!(counted(0, &[2]), None, "no reserve leaves room for none");
+    assert_eq!(counted(8, &[1, 1]), None, "a count that cannot be read");
+}
+
+#[test]
 fn busy_threads_are_the_busy_share_of_every_cpu() {
     let busy = rates(&at(0, 1_000, 10_000), &at(1_000, 1_800, 13_200), &mut []);
     assert!((busy - 8.0).abs() < 1e-9, "{busy}");
@@ -177,11 +190,39 @@ mod machine_counters {
     }
 
     #[test]
+    fn a_reserve_that_covers_the_running_threads_waits_for_no_window() {
+        let temp = tempfile::tempdir().expect("temp");
+        let store = Store::at(&temp.path().join("queue")).expect("store");
+        let admission = store.admission().expect("admission");
+        let timed = |spare| {
+            store.forget_cpu().expect("no readings");
+            let started = std::time::Instant::now();
+            store
+                .sample_cpu(&admission, &mut [], spare)
+                .expect("a look");
+            started.elapsed()
+        };
+        let window = Duration::from_millis(FRESH_MS);
+        // No host runs this many threads at once, so the count always fits.
+        assert!(timed(Some(u32::MAX)) < window);
+        let boot = crate::store::boot_id().expect("boot");
+        let kept = parse_ring(store.read_stored().as_deref(), boot);
+        assert_eq!(
+            kept.readings.len(),
+            1,
+            "the next look can measure from here"
+        );
+        assert!(timed(None) >= window, "a shown number is measured");
+    }
+
+    #[test]
     fn looks_closer_together_than_the_spacing_do_not_rewrite_the_file() {
         let temp = tempfile::tempdir().expect("temp");
         let store = Store::at(&temp.path().join("queue")).expect("store");
         let admission = store.admission().expect("admission");
-        store.sample_cpu(&admission, &mut []).expect("first look");
+        store
+            .sample_cpu(&admission, &mut [], None)
+            .expect("first look");
         let boot = crate::store::boot_id().expect("boot");
         let kept = parse_ring(store.read_stored().as_deref(), boot);
         assert!(!kept.readings.is_empty(), "the next look can use them");
@@ -189,7 +230,7 @@ mod machine_counters {
         let started = std::time::Instant::now();
         let looks = 20;
         for _ in 0..looks {
-            store.sample_cpu(&admission, &mut []).expect("look");
+            store.sample_cpu(&admission, &mut [], None).expect("look");
         }
         let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
         let written = u64::try_from(writes() - before).expect("small");
