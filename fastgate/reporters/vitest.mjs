@@ -1,0 +1,135 @@
+// Reports each Vitest case to fastgate as it ends. For Vitest 3 and newer.
+import { existsSync, openSync, readFileSync, writeSync } from "node:fs";
+import { join, relative, resolve, sep } from "node:path";
+
+const MESSAGE = 8 << 10;
+const OUTPUT = 64 << 10;
+
+export default class FastgateReporter {
+  #events = process.env.FASTGATE_EVENTS;
+  #root = process.env.FASTGATE_ROOT;
+  #lines = 0;
+  #left = 0;
+  #names = new Map();
+  #logs = new Map();
+  #ended = new Set();
+
+  onInit(vitest) {
+    // Tests run in child processes and threads, which copy the environment later.
+    delete process.env.FASTGATE_EVENTS;
+    delete process.env.FASTGATE_ROOT;
+    this.vitest = vitest;
+    this.fd = openSync(this.#events, "a");
+    this.#put("start", { v: 1, tool: "vitest", version: vitest.version, root: this.#root });
+  }
+
+  onTestRunStart(files) {
+    this.began = Date.now();
+    this.#left = files.length;
+  }
+
+  onUserConsoleLog({ taskId, content }) {
+    const before = this.#logs.get(taskId) ?? "";
+    if (before.length <= OUTPUT) this.#logs.set(taskId, before + content);
+  }
+
+  onTestCaseReady(test) {
+    this.#put("begin", this.#key(test));
+  }
+
+  onTestCaseResult(test) {
+    const { state, errors, note } = test.result();
+    if (state === "pending") return false;
+    if (this.#ended.has(test)) return true;
+    this.#ended.add(test);
+    const ms = test.diagnostic()?.duration ?? 0;
+    const told = state === "failed" ? failure(errors, this.#logs.get(test.id)) : { message: note };
+    this.#logs.delete(test.id);
+    this.#put("case", { ...this.#key(test), outcome: state, ms, attempts: attempts(test), ...told });
+    return true;
+  }
+
+  onTestModuleEnd(module) {
+    const { file, project } = this.#place(module);
+    const tests = [...module.children.allTests()];
+    // A cancelled or skipped case can end without an event of its own.
+    const left = tests.filter((test) => !this.onTestCaseResult(test)).length;
+    // An error of a file or of a hook around a suite belongs to no case.
+    const errors = [module, ...module.children.allSuites()].flatMap((part) => part.errors());
+    if (errors.length) this.#put("case", { file, project, outcome: "failed", attempts: 1, ...failure(errors) });
+    const ms = Object.entries(module.diagnostic()).reduce((sum, [key, n]) => (/duration$/i.test(key) ? sum + n : sum), 0);
+    this.#put("file", { file, project, ms, finished: !left });
+    this.#left += left - 1;
+  }
+
+  onTestRunEnd(modules, errors, reason) {
+    if (!this.vitest.config.dangerouslyIgnoreUnhandledErrors)
+      for (const error of errors) this.#put("fault", { message: `${error.type ?? "Unhandled error"}: ${failure([error]).output}` });
+    for (const module of modules) this.#loaded(module);
+    const left = reason === "interrupted" ? Math.max(this.#left, 1) : this.#left;
+    this.#put("end", { lines: this.#lines, left });
+  }
+
+  // Vitest 5.1 and newer can keep a record of the modules that each file loaded.
+  #loaded(module) {
+    const { config, vite } = this.vitest;
+    const path = join((this.vitest.viteConfig ?? vite.config).cacheDir, "dependencies.json");
+    if (!config.experimental?.recordDependencies || !existsSync(path)) return;
+    this.record ??= JSON.parse(readFileSync(path, "utf8"));
+    const project = this.record.version === 2 ? this.record.projects[module.project.name] : undefined;
+    const own = project?.files[relative(config.root, module.moduleId).replaceAll(sep, "/")];
+    // A run of a part of a file keeps the record of an older run.
+    if (!own || own.at < this.began) return;
+    const paths = own.deps.map((index) => this.#path(resolve(config.root, project.modules[index])));
+    this.#put("modules", { file: this.#place(module).file, paths });
+  }
+
+  #path(path) {
+    return relative(this.#root, path).replaceAll(sep, "/");
+  }
+
+  #place(module) {
+    return { file: this.#path(module.moduleId), project: module.project.name || undefined };
+  }
+
+  // Two cases of one file can share a name. They are numbered in the order of the file.
+  #key(test) {
+    if (!this.#names.has(test)) {
+      const seen = new Map();
+      for (const other of test.module.children.allTests()) {
+        const count = (seen.get(other.fullName) ?? 0) + 1;
+        seen.set(other.fullName, count);
+        this.#names.set(other, count === 1 ? other.fullName : `${other.fullName}#${count}`);
+      }
+    }
+    return { ...this.#place(test.module), name: this.#names.get(test) };
+  }
+
+  #put(t, fields) {
+    const line = Buffer.from(`${JSON.stringify({ t, ...fields }, clean)}\n`);
+    if (writeSync(this.fd, line) !== line.length) throw new Error("fastgate's event file took only a part of a line");
+    this.#lines++;
+  }
+}
+
+function attempts(test) {
+  const ran = test.attempts?.();
+  if (ran?.length) return 1 + ran.filter((attempt) => attempt.retryIndex > 0).length;
+  // Before Vitest 5.1 a repeat wipes the retries of the repeat before it, so the count proves nothing.
+  if (test.options.retry && test.options.repeats) return undefined;
+  return 1 + (test.diagnostic()?.retryCount ?? 0);
+}
+
+function failure(errors, log = "") {
+  const told = errors.map((error) => [error.stack ?? error.message ?? String(error), error.diff].filter(Boolean).join("\n"));
+  const output = told.join("\n\n") + (log && `\n--- console ---\n${log}`);
+  const message = errors[0]?.message ?? String(errors[0]);
+  return { message: message.slice(0, MESSAGE), output: output.slice(0, OUTPUT), dropped: Math.max(0, output.length - OUTPUT) };
+}
+
+// Rust's strings cannot hold half of a surrogate pair, so it is written out.
+function clean(_, value) {
+  if (typeof value !== "string") return value;
+  const half = /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g;
+  return value.replace(half, (unit) => `\\u${unit.charCodeAt(0).toString(16)}`);
+}

@@ -1,0 +1,266 @@
+"""Gives a pytest process its own files and reports each case to fastgate as it ends."""
+
+import json
+import os
+import sys
+from time import perf_counter
+
+import pytest
+
+# Bound here, because a test may replace them.
+clock, dumps, pid, real, write = perf_counter, json.dumps, os.getpid, os.path.realpath, os.write
+MESSAGE, OUTPUT = 8 << 10, 64 << 10
+# Plugins that run a case again without a report of each attempt.
+SILENT = ("flaky", "pytest_retry", "pytest-retry")
+
+
+class Case:
+    def __init__(self, file, name):
+        self.file, self.name, self.began = file, name, clock()
+        self.outcome, self.seconds, self.setups, self.reruns = None, 0.0, 0, 0
+        self.message, self.output = "", ""
+
+
+class Plugin:
+    def __init__(self, events, job):
+        flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, "O_BINARY", 0)
+        self.fd, self.pid, self.lines = os.open(events, flags, 0o600), pid(), 0
+        self.root, self.prefix = real(job["root"]) + os.sep, real(sys.prefix) + os.sep
+        self.mine = None if job.get("mine") is None else set(job["mine"])
+        self.others = set(job.get("others") or ())
+        self.cases, self.worker = job.get("cases"), job.get("worker")
+        self.numbers, self.keys, self.open, self.origins = {}, {}, {}, set()
+        # Per file: planned cases that have not ended, seconds spent, fixture names its cases use.
+        self.left, self.spent, self.uses = {}, {}, {}
+        self.collected, self.file, self.session_fixtures = False, None, set()
+        version, root = pytest.__version__, real(job["root"])
+        self.send("start", v=1, tool="pytest", version=version, root=root)
+
+    def send(self, kind, **fields):
+        # A child that a test forked holds this plugin too. Its results are not this process's.
+        if pid() != self.pid:
+            return
+        line = dumps({"t": kind, **{k: clean(v) for k, v in fields.items() if v is not None}}) + "\n"
+        if write(self.fd, line.encode()) != len(line):
+            raise OSError("fastgate's event file took only a part of a line")
+        self.lines += 1
+
+    def path(self, path):
+        """`path` relative to the root. A file behind a link keeps the name that pytest used."""
+        path = str(path)
+        if not path.startswith(self.root):
+            path = real(path)
+        return (path[len(self.root) :] if path.startswith(self.root) else path).replace(os.sep, "/")
+
+    def owns(self, file):
+        # The group without a list takes all that no other group got, so no file is lost.
+        return file not in self.others if self.mine is None else file in self.mine
+
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_sessionstart(self, session):
+        self.plugins, self.base = session.config.pluginmanager, str(session.config.rootpath)
+        self.controller = self.plugins.hasplugin("dsession")
+        if self.controller and (self.mine is not None or self.others or self.cases is not None):
+            raise pytest.UsageError("fastgate cannot choose files or cases under pytest-xdist")
+        # Code that asks for its worker finds it here, as under xdist. Not before: a plugin that
+        # looks while pytest is configured would also expect entries that only xdist can give.
+        if self.worker:
+            session.config.workerinput = dict(self.worker)
+
+    def pytest_ignore_collect(self, collection_path):
+        # pytest 7 makes a package from its `__init__.py`; cases in it are left out later.
+        if collection_path.name in ("conftest.py", "__init__.py") or collection_path.is_dir():
+            return None
+        return None if self.owns(self.path(collection_path)) else True
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_make_collect_report(self, collector):
+        began, file = clock(), self.path(collector.path)
+        module = isinstance(collector, pytest.File) and not isinstance(collector, pytest.Package)
+        if module:
+            self.modules(None)
+        report = (yield).get_result()
+        if module and not self.owns(file):
+            return
+        if module:
+            self.spent[file] = self.spent.get(file, 0.0) + clock() - began
+            self.left.setdefault(file, 0)
+            self.modules(file)
+        if not report.passed:
+            name = self.number(collector, file, "")[1] or None
+            message, output = told(report)
+            self.send(
+                "case", file=file, name=name, outcome=report.outcome, ms=0.0, attempts=1,
+                message=message[:MESSAGE], output=output[:OUTPUT],
+            )  # fmt: skip
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_modifyitems(self, config, items):
+        mine = [(self.key(item), item) for item in items]
+        mine = [(key, item) for key, item in mine if self.owns(key[0])]
+        if self.cases is not None:
+            asked = {tuple(case) for case in self.cases}
+            config.hook.pytest_deselected(items=[item for key, item in mine if key not in asked])
+            mine = [(key, item) for key, item in mine if key in asked]
+            for file, name in sorted(asked - {key for key, _ in mine}):
+                self.send("fault", message="pytest found no case %s in %s" % (name, file))
+        items[:] = [item for _, item in mine]
+
+    def key(self, item):
+        """The file and the rest of the ID, from pytest's own nodes and never by a cut at `::`."""
+        module = item.getparent(pytest.File)
+        name = item.nodeid[len(module.nodeid) :] if module else item.nodeid
+        file = self.path(module.path if module else item.path)
+        return self.number(item, file, name[2:] if name.startswith("::") else name)
+
+    def number(self, node, file, name):
+        nodes = self.numbers.setdefault((file, name), [])
+        if not any(node is other for other in nodes):
+            nodes.append(node)
+        number = next(i for i, other in enumerate(nodes, 1) if node is other)
+        return file, name if number == 1 else "%s#%d" % (name, number)
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_collection_finish(self, session):
+        for item in session.items:
+            file = self.key(item)[0]
+            self.uses.setdefault(file, set()).update(getattr(item, "fixturenames", ()))
+            self.left[file] = self.left.get(file, 0) + 1
+        self.collected = True
+        for file in [file for file, left in self.left.items() if not left]:
+            self.end_file(file, True)
+
+    @pytest.hookimpl(optionalhook=True)
+    def pytest_xdist_node_collection_finished(self, ids):
+        if not self.collected:
+            for nodeid in ids:
+                file = self.split(nodeid)[0]
+                self.left[file] = self.left.get(file, 0) + 1
+        self.collected = True
+
+    def split(self, nodeid):
+        """xdist's controller has the text of an ID and no node."""
+        file, _, name = nodeid.partition("::")
+        return self.path(os.path.join(self.base, file)), name
+
+    @pytest.hookimpl(hookwrapper=True, tryfirst=True)
+    def pytest_runtest_protocol(self, item):
+        self.keys[item.nodeid] = self.key(item)
+        yield
+
+    def pytest_runtest_logstart(self, nodeid):
+        case = self.open[nodeid] = Case(*(self.keys.get(nodeid) or self.split(nodeid)))
+        self.file = case.file
+        self.send("begin", file=case.file, name=case.name)
+
+    def pytest_runtest_logreport(self, report):
+        if report.nodeid not in self.open:
+            self.pytest_runtest_logstart(report.nodeid)
+        case = self.open[report.nodeid]
+        case.seconds += getattr(report, "duration", 0.0)
+        if report.when == "setup":
+            case.setups, case.outcome = case.setups + 1, None
+        if report.outcome not in ("passed", "failed", "skipped"):
+            case.reruns, case.outcome = case.reruns + 1, "failed"
+        elif case.outcome != "failed":
+            case.outcome = verdict(report, case.outcome)
+        if report.outcome != "passed":
+            message, case.output = told(report)
+            case.message = case.message or message
+
+    def pytest_runtest_logfinish(self, nodeid):
+        case = self.open.get(nodeid)
+        if case is None or case.outcome is None:
+            return
+        del self.open[nodeid]
+        output = case.output if case.outcome == "failed" else ""
+        self.send(
+            "case", file=case.file, name=case.name, outcome=case.outcome, ms=case.seconds * 1000,
+            attempts=max(case.setups, case.reruns + 1) if self.told_retries() else None,
+            message=case.message[:MESSAGE] or None,
+            output=output[:OUTPUT] or None, dropped=len(output[OUTPUT:]) or None,
+        )  # fmt: skip
+        self.spent[case.file] = self.spent.get(case.file, 0.0) + clock() - case.began
+        self.left[case.file] = self.left.get(case.file, 1) - 1
+        if not self.left[case.file]:
+            self.end_file(case.file, True)
+
+    def told_retries(self):
+        """Whether every attempt has a report. A wrapper around the protocol runs a case once."""
+        hooks = self.plugins.hook.pytest_runtest_protocol.get_hookimpls()
+        names = [getattr(h.plugin, "__name__", "") for h in hooks if not wraps(h)]
+        known = all(name.startswith("_pytest.") or name == "pytest_rerunfailures" for name in names)
+        return known and not any(self.plugins.hasplugin(name) for name in SILENT)
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_fixture_setup(self, fixturedef):
+        began = clock()
+        yield
+        if fixturedef.scope == "session":
+            self.session_fixtures.add(fixturedef.argname)
+            ms = (clock() - began) * 1000
+            self.send("fixture", name=fixturedef.argname, file=self.file, ms=ms)
+
+    def end_file(self, file, finished):
+        self.modules(file)
+        del self.left[file]
+        fixtures, ms = self.session_fixtures & self.uses.get(file, set()), self.spent.get(file, 0.0) * 1000
+        self.send("file", file=file, ms=ms, finished=finished, fixtures=sorted(fixtures))
+
+    def modules(self, file):
+        """The project's files that became modules since the last call."""
+        origins = {origin(module) for module in list(sys.modules.values())} - self.origins
+        self.origins |= origins
+        paths = {real(path) for path in origins if isinstance(path, str)}
+        paths = {p for p in paths if p.startswith(self.root) and not p.startswith(self.prefix)}
+        # The modules of xdist's controller say nothing about its workers.
+        if paths and not self.controller:
+            self.send("modules", file=file, paths=sorted(map(self.path, paths)))
+
+    def pytest_internalerror(self, excrepr):
+        self.send("fault", message="pytest stopped on an internal error: " + str(excrepr)[-MESSAGE:])
+
+    @pytest.hookimpl(trylast=True)
+    def pytest_sessionfinish(self):
+        # xdist reports a case whose worker died, and never finishes it.
+        for nodeid in list(self.open):
+            self.pytest_runtest_logfinish(nodeid)
+        left = sum(max(left, 1) for left in self.left.values()) + (not self.collected)
+        for file in list(self.left):
+            self.end_file(file, False)
+        self.modules(None)
+        self.send("end", lines=self.lines, left=left)
+
+
+def wraps(hook):
+    return hook.hookwrapper or getattr(hook, "wrapper", False)
+
+
+def origin(module):
+    try:  # A lazy module loads itself when it is asked in the usual way.
+        return object.__getattribute__(module, "__dict__").get("__file__")
+    except AttributeError:
+        return None
+
+
+def verdict(report, before):
+    if hasattr(report, "wasxfail"):
+        return "xfailed" if report.skipped else "xpassed"
+    # A teardown that passed changes nothing.
+    return before if report.when == "teardown" and report.passed else report.outcome
+
+
+def told(report):
+    """A report's short message, and all that a failure view needs."""
+    long = report.longrepr
+    text = str(long[2] if isinstance(long, tuple) else long or "")
+    crash = getattr(getattr(long, "reprcrash", None), "message", None)
+    sections = "".join("\n--- %s ---\n%s" % part for part in report.sections)
+    return str(getattr(report, "wasxfail", None) or crash or text), text + sections
+
+
+def clean(value):
+    """JSON has no word for half of a surrogate pair, so it is written out."""
+    if isinstance(value, str):
+        return value.encode("utf-8", "backslashreplace").decode()
+    return [clean(part) for part in value] if isinstance(value, list) else value

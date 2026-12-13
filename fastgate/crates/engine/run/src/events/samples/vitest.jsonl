@@ -1,0 +1,39 @@
+{"t":"start","v":1,"tool":"vitest","version":"5.1.2","root":"/checkout"}
+{"t":"case","file":"lost.test.js","outcome":"failed","attempts":1,"message":"Cannot find module './lost.js' imported from /checkout/lost.test.js","output":"Error: Cannot find module './lost.js' imported from /checkout/lost.test.js\n    at reviveInvokeError (file:///tools/node_modules/vite/dist/node/module-runner.js:825:14)\n    at Object.invoke (file:///tools/node_modules/vite/dist/node/module-runner.js:841:33)\n    at process.processTicksAndRejections (node:internal/process/task_queues:104:5)\n    at async VitestModuleRunner.getModuleInformation (file:///tools/node_modules/vite/dist/node/module-runner.js:1525:7)\n    at async request (file:///tools/node_modules/vite/dist/node/module-runner.js:1542:83)\n    at async /checkout/lost.test.js:1:1\n    at async VitestModuleEvaluator._runInlinedModule (file:///tools/node_modules/vitest/dist/module-evaluator.js:261:4)\n    at async VitestModuleRunner.directRequest (file:///tools/node_modules/vite/dist/node/module-runner.js:1581:64)\n    at async VitestModuleRunner.cachedRequest (file:///tools/node_modules/vite/dist/node/module-runner.js:1492:73)\n    at async VitestModuleRunner.import (file:///tools/node_modules/vite/dist/node/module-runner.js:1436:69)","dropped":0}
+{"t":"file","file":"lost.test.js","ms":2.104516000000004,"finished":true}
+{"t":"begin","file":"cases.test.js","name":"ok"}
+{"t":"case","file":"cases.test.js","name":"ok","outcome":"passed","ms":1.4156660000000016,"attempts":1}
+{"t":"begin","file":"cases.test.js","name":"same"}
+{"t":"case","file":"cases.test.js","name":"same","outcome":"passed","ms":0.13603099999998847,"attempts":1}
+{"t":"begin","file":"cases.test.js","name":"same#2"}
+{"t":"case","file":"cases.test.js","name":"same#2","outcome":"passed","ms":0.12418900000000122,"attempts":1}
+{"t":"begin","file":"cases.test.js","name":"odd a > b"}
+{"t":"case","file":"cases.test.js","name":"odd a > b","outcome":"passed","ms":0.14598900000000015,"attempts":1}
+{"t":"begin","file":"cases.test.js","name":"odd new\nline"}
+{"t":"case","file":"cases.test.js","name":"odd new\nline","outcome":"passed","ms":0.14815199999999606,"attempts":1}
+{"t":"begin","file":"cases.test.js","name":"odd ]"}
+{"t":"case","file":"cases.test.js","name":"odd ]","outcome":"passed","ms":0.10205200000000048,"attempts":1}
+{"t":"begin","file":"cases.test.js","name":"odd 😀"}
+{"t":"case","file":"cases.test.js","name":"odd 😀","outcome":"passed","ms":0.10320500000000266,"attempts":1}
+{"t":"begin","file":"cases.test.js","name":"odd \\ud800"}
+{"t":"case","file":"cases.test.js","name":"odd \\ud800","outcome":"passed","ms":0.11666599999999505,"attempts":1}
+{"t":"begin","file":"cases.test.js","name":"sees nothing of fastgate"}
+{"t":"case","file":"cases.test.js","name":"sees nothing of fastgate","outcome":"passed","ms":0.8585209999999961,"attempts":1}
+{"t":"begin","file":"cases.test.js","name":"fails"}
+{"t":"case","file":"cases.test.js","name":"fails","outcome":"failed","ms":5.684635999999998,"attempts":1,"message":"expected 1 to be 2 // Object.is equality","output":"AssertionError: expected 1 to be 2 // Object.is equality\n    at /checkout/cases.test.js:13:13\n    at file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1695:35\n    at file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2864:26\n    at file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3402:20\n    at new Promise (<anonymous>)\n    at runWithCancel (file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3397:10)\n    at file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3381:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3339:10)\n    at file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3989:64\n- Expected\n+ Received\n\n- 2\n+ 1\n--- console ---\ntold �\n","dropped":0}
+{"t":"begin","file":"cases.test.js","name":"flaky"}
+{"t":"case","file":"cases.test.js","name":"flaky","outcome":"passed","ms":0.6948039999999907,"attempts":2}
+{"t":"begin","file":"cases.test.js","name":"repeats"}
+{"t":"case","file":"cases.test.js","name":"repeats","outcome":"passed","ms":0.17720800000000736,"attempts":1}
+{"t":"begin","file":"cases.test.js","name":"skipped"}
+{"t":"case","file":"cases.test.js","name":"skipped","outcome":"skipped","ms":0,"attempts":1}
+{"t":"begin","file":"cases.test.js","name":"later"}
+{"t":"case","file":"cases.test.js","name":"later","outcome":"skipped","ms":0,"attempts":1}
+{"t":"begin","file":"cases.test.js","name":"known"}
+{"t":"case","file":"cases.test.js","name":"known","outcome":"passed","ms":0.23771200000000192,"attempts":1}
+{"t":"case","file":"cases.test.js","name":"hook > never","outcome":"skipped","ms":0,"attempts":1}
+{"t":"case","file":"cases.test.js","outcome":"failed","attempts":1,"message":"the hook broke","output":"Error: the hook broke\n    at /checkout/cases.test.js:27:11\n    at wrapper (file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2219:28)\n    at file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1690:11\n    at file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2231:5\n    at file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3381:20\n    at new Promise (<anonymous>)\n    at runWithTimeout (file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3339:10)\n    at file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3669:52\n    at run (file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1400:20)\n    at limiterFn (file:///tools/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1410:59)","dropped":0}
+{"t":"file","file":"cases.test.js","ms":28.02902100000002,"finished":true}
+{"t":"modules","file":"cases.test.js","paths":["cases.test.js","dep.js"]}
+{"t":"modules","file":"lost.test.js","paths":["lost.test.js"]}
+{"t":"end","lines":38,"left":0}

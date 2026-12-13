@@ -1,0 +1,40 @@
+{"t": "start", "v": 1, "tool": "pytest", "version": "9.2.0", "root": "/checkout"}
+{"t": "modules", "paths": ["tests/conftest.py"]}
+{"t": "modules", "file": "tests/test_cases.py", "paths": ["tests/test_cases.py"]}
+{"t": "case", "file": "tests/test_lost.py", "outcome": "failed", "ms": 0.0, "attempts": 1, "message": "ImportError while importing test module '/checkout/tests/test_lost.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n/tools/python3.14/importlib/__init__.py:88: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_lost.py:1: in <module>\n    import lost_module\nE   ModuleNotFoundError: No module named 'lost_module'", "output": "ImportError while importing test module '/checkout/tests/test_lost.py'.\nHint: make sure your test modules/packages have valid Python names.\nTraceback:\n/tools/python3.14/importlib/__init__.py:88: in import_module\n    return _bootstrap._gcd_import(name[level:], package, level)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\ntests/test_lost.py:1: in <module>\n    import lost_module\nE   ModuleNotFoundError: No module named 'lost_module'"}
+{"t": "file", "file": "tests/test_lost.py", "ms": 5.479785992065445, "finished": true, "fixtures": []}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_ok"}
+{"t": "fixture", "name": "database", "file": "tests/test_cases.py", "ms": 0.021598010789602995}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_ok", "outcome": "passed", "ms": 0.19606397836469114, "attempts": 1}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_prints_a_forged_line"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_prints_a_forged_line", "outcome": "passed", "ms": 0.11847802670672536, "attempts": 1}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_fails"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_fails", "outcome": "failed", "ms": 0.23231899831444025, "attempts": 1, "message": "assert 1 == 2", "output": "def test_fails():\n        print(\"told \u00e9\")\n        sys.stderr.write(\"half \\udcff\")\n>       assert 1 == 2\nE       assert 1 == 2\n\ntests/test_cases.py:23: AssertionError\n--- Captured stdout call ---\ntold \u00e9\n\n--- Captured stderr call ---\nhalf ?"}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_skip"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_skip", "outcome": "skipped", "ms": 0.06477697752416134, "attempts": 1, "message": "Skipped: no need"}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_xfail"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_xfail", "outcome": "xfailed", "ms": 0.10598896187730134, "attempts": 1, "message": "known"}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_xpass"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_xpass", "outcome": "xpassed", "ms": 0.08433201583102345, "attempts": 1}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_odd[a::b]"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_odd[a::b]", "outcome": "passed", "ms": 0.14757298049516976, "attempts": 1}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_odd[new\\nline]"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_odd[new\\nline]", "outcome": "passed", "ms": 0.11628601350821555, "attempts": 1}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_odd[]]"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_odd[]]", "outcome": "passed", "ms": 0.11063198326155543, "attempts": 1}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_odd[\\U0001f600]"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_odd[\\U0001f600]", "outcome": "passed", "ms": 0.10953200398944318, "attempts": 1}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_odd[\\ud800]"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_odd[\\ud800]", "outcome": "passed", "ms": 0.11516700033098459, "attempts": 1}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_odd[ x y ]"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_odd[ x y ]", "outcome": "passed", "ms": 0.10806601494550705, "attempts": 1}
+{"t": "begin", "file": "tests/test_cases.py", "name": "TestClass::test_teardown"}
+{"t": "case", "file": "tests/test_cases.py", "name": "TestClass::test_teardown", "outcome": "failed", "ms": 0.0889579823706299, "attempts": 1, "message": "ZeroDivisionError: division by zero", "output": ">   request.addfinalizer(lambda: 1 / 0)\n                                 ^^^^^\nE   ZeroDivisionError: division by zero\n\ntests/test_cases.py:48: ZeroDivisionError"}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_sees_nothing_of_fastgate"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_sees_nothing_of_fastgate", "outcome": "passed", "ms": 0.12032102677039802, "attempts": 1}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_spawns"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_spawns", "outcome": "passed", "ms": 75.97331699798815, "attempts": 1}
+{"t": "begin", "file": "tests/test_cases.py", "name": "test_forks"}
+{"t": "case", "file": "tests/test_cases.py", "name": "test_forks", "outcome": "passed", "ms": 42.87452797871083, "attempts": 1}
+{"t": "file", "file": "tests/test_cases.py", "ms": 131.73089400515892, "finished": true, "fixtures": ["database"]}
+{"t": "end", "lines": 39, "left": 0}

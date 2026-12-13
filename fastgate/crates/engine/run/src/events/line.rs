@@ -1,0 +1,137 @@
+//! The records of the stream, one per line.
+
+use crate::{CaseId, CaseResult, Reported};
+use serde::Deserialize;
+use std::time::Duration;
+
+/// One line. Every path is relative to the root with `/` on every system, unless it lies outside.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+pub enum Event {
+    Start(Start),
+    /// A case started. Jest reports none.
+    Begin(CaseKey),
+    Case(Case),
+    File(FileEnd),
+    /// A session fixture was set up, for the file that asked for it first.
+    Fixture {
+        name: String,
+        file: Option<String>,
+        ms: f64,
+    },
+    /// Project modules first loaded while `file` was collected or ran, or outside any file.
+    Modules {
+        file: Option<String>,
+        paths: Vec<String>,
+    },
+    /// An error that belongs to no case, such as a crash in the tool or an unhandled rejection.
+    Fault {
+        message: String,
+    },
+    End(End),
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Start {
+    pub(super) v: u32,
+    pub tool: String,
+    pub version: String,
+    pub root: String,
+}
+
+/// What names one case. Two cases of a file with one name are told apart by `#2`, `#3`.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize)]
+pub struct CaseKey {
+    pub file: String,
+    /// The tool's own project, when one run holds several and a file can be in two.
+    pub project: Option<String>,
+    /// Absent when the result belongs to the whole file, such as a failed import.
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Outcome {
+    Passed,
+    Failed,
+    Skipped,
+    /// The case failed and was marked to fail.
+    Xfailed,
+    /// The case was marked to fail, passed, and the project allows that.
+    Xpassed,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Case {
+    #[serde(flatten)]
+    pub key: CaseKey,
+    pub outcome: Outcome,
+    pub ms: Option<f64>,
+    /// How often the case ran. Absent when the tool cannot prove it.
+    pub attempts: Option<u32>,
+    pub message: Option<String>,
+    /// What a failed case printed, cut at the reporter's limit.
+    #[serde(default)]
+    pub output: String,
+    /// How many bytes of the output were cut.
+    #[serde(default)]
+    pub dropped: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct FileEnd {
+    pub file: String,
+    pub project: Option<String>,
+    /// The file's wall time: loading it and running its cases with their setup.
+    pub ms: f64,
+    /// Every planned case of the file ended.
+    pub finished: bool,
+    /// The session fixtures its cases use.
+    #[serde(default)]
+    pub fixtures: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+pub struct End {
+    pub(super) lines: u64,
+    /// Planned cases, or files when the tool knows no more, that did not run.
+    pub left: u64,
+}
+
+impl CaseKey {
+    /// The case's ID in fastgate: its file, a space, its project when it has one, and its name.
+    /// A result of the whole file has the file's name alone.
+    pub fn id(&self) -> CaseId {
+        let mut id = self.file.clone();
+        if let Some(project) = &self.project {
+            id.push_str(&format!(" |{project}|"));
+        }
+        if let Some(name) = &self.name {
+            id.push(' ');
+            id.push_str(name);
+        }
+        CaseId(id)
+    }
+}
+
+impl Case {
+    /// A case that failed as it was marked to counts as skipped, as in pytest's own report.
+    pub fn result(self) -> CaseResult {
+        let reported = match self.outcome {
+            Outcome::Passed | Outcome::Xpassed => Reported::Passed,
+            Outcome::Failed => Reported::Failed,
+            Outcome::Skipped | Outcome::Xfailed => Reported::Skipped,
+        };
+        let took = self
+            .ms
+            .and_then(|ms| Duration::try_from_secs_f64(ms / 1000.0).ok());
+        let mut result = CaseResult::new(self.key.id(), reported, took);
+        result.retries = self.attempts.map(|n| n as usize - 1);
+        result.retry_count_unknown = self.attempts.is_none();
+        result.earlier = vec![None; result.retries.unwrap_or(0)];
+        result.message = self.message;
+        result.output = self.output;
+        result.output_bytes_dropped = self.dropped;
+        result
+    }
+}

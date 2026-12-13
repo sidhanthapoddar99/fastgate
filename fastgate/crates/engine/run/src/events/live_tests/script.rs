@@ -1,0 +1,153 @@
+use super::*;
+use crate::Reported::Failed;
+use crate::events::tests::samples::{JEST, VITEST, loaded, script_sample};
+
+/// One run of Vitest or Jest over these files.
+fn node(modules: &str, script: &str, files: &[(&str, &str)], args: &[&str]) -> Ran {
+    let modules = tool(modules);
+    let project = Project::beside(&modules, files);
+    let events = project.0.path().join("events");
+    let mut command = Command::new("node");
+    command
+        .arg(modules.join(script))
+        .args(args)
+        .env(ROOT_ENV, project.root());
+    ended((project.start(command, &events), events))
+}
+
+fn vitest(files: &[(&str, &str)], args: &[&str]) -> Ran {
+    let config = [
+        ("vitest.config.js", "export default { cacheDir: './cache' }"),
+        ("package.json", "{ \"type\": \"module\" }"),
+    ];
+    let reporter = format!("--reporter={REPORTERS}/vitest.mjs");
+    let args = [
+        &["run", &reporter, "--experimental.recordDependencies"],
+        args,
+    ]
+    .concat();
+    node(
+        "FG_EVENTS_VITEST",
+        "vitest/vitest.mjs",
+        &[&config, files].concat(),
+        &args,
+    )
+}
+
+fn jest(files: &[(&str, &str)], args: &[&str]) -> Ran {
+    let reporter = format!("--reporters={REPORTERS}/jest.cjs");
+    let args = [&[reporter.as_str(), "--cacheDirectory=../cache"], args].concat();
+    node(
+        "FG_EVENTS_JEST",
+        "jest/bin/jest.js",
+        &[&[("package.json", "{}")], files].concat(),
+        &args,
+    )
+}
+
+#[test]
+#[ignore = "requires node and FG_EVENTS_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn vitest_reports_each_case() {
+    let files = [
+        ("cases.test.js", include_str!("../samples/vitest_cases.js")),
+        ("dep.js", "export const x = 1;"),
+        ("lost.test.js", "import './lost.js';"),
+    ];
+    let ran = vitest(&files, &[]);
+    assert_eq!((ran.end, ran.success), (Ok(ran_end(&ran.events)), false));
+    script_sample(&ran.events, &VITEST);
+    // Vitest keeps a record of loaded modules since 5.1.
+    let found = loaded(&ran.events);
+    assert!(
+        found.is_empty() || found == ["cases.test.js", "dep.js", "lost.test.js"],
+        "{found:?}"
+    );
+}
+
+#[test]
+#[ignore = "requires node and FG_EVENTS_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn an_error_that_belongs_to_no_vitest_case_is_a_fault() {
+    let import = "import { expect, test } from 'vitest';\n";
+    let with = |test: &str| format!("{import}{test}");
+    let late = with("test('a', () => { Promise.reject(new Error('nobody waits')); });");
+    vitest(&[("a.test.js", &late)], &[]).faulty("nobody waits");
+    // The whole tool dies while a case runs.
+    let dies = with(
+        "test('a', async () => { await new Promise((go) => setTimeout(go, 900)); process.kill(process.ppid, 'SIGKILL'); await new Promise(() => {}); });",
+    );
+    let ran = vitest(&[("a.test.js", &dies)], &["--pool=forks"]);
+    assert_eq!(ran.end, Err(Fault::NoEnd));
+    // Vitest 4 can hold back the news of a started case until the next one ends.
+    let four = matches!(&ran.events[0], Event::Start(start) if start.version.starts_with("4."));
+    assert!(ran.running == ["a.test.js a"] || four && ran.running.is_empty());
+}
+
+#[test]
+#[ignore = "requires node and FG_EVENTS_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn vitest_projects_keep_the_cases_of_one_file_apart() {
+    let config =
+        "export default { test: { projects: [{ test: { name: 'x' } }, { test: { name: 'y' } }] } }";
+    let test = "import { test } from 'vitest';\ntest('a', () => {});";
+    let ran = vitest(
+        &[("a.test.js", test), ("both.config.js", config)],
+        &["--config=both.config.js"],
+    );
+    assert!(ran.end.is_ok());
+    let mut ids: Vec<_> = results(&ran.events)
+        .into_iter()
+        .map(|case| case.0)
+        .collect();
+    ids.sort();
+    assert_eq!(ids, ["a.test.js |x| a", "a.test.js |y| a"]);
+}
+
+#[test]
+#[ignore = "requires node and FG_EVENTS_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn a_vitest_run_that_is_cancelled_is_a_fault() {
+    let cancels = "export default class {\n  onInit(vitest) { this.vitest = vitest; }\n\
+        onTestModuleEnd() { this.vitest.cancelCurrentRun('keyboard-input'); }\n}";
+    let test = "import { test } from 'vitest';\ntest('a', () => new Promise((go) => setTimeout(go, 300)));";
+    let files = [
+        ("stop.js", cancels),
+        ("a.test.js", test),
+        ("b.test.js", test),
+        ("c.test.js", test),
+    ];
+    let ran = vitest(&files, &["--reporter=./stop.js", "--no-file-parallelism"]);
+    assert!(results(&ran.events).iter().all(|case| case.1 != Failed));
+    ran.faulty("stopped early");
+}
+
+#[test]
+#[ignore = "requires node and FG_EVENTS_JEST, a node_modules folder with Jest 29 or 30"]
+fn jest_reports_each_case() {
+    let files = [
+        ("cases.test.js", include_str!("../samples/jest_cases.js")),
+        ("retry.test.js", include_str!("../samples/jest_retry.js")),
+        ("lost.test.js", "require('./lost.js');"),
+    ];
+    let ran = jest(&files, &[]);
+    assert_eq!((ran.end, ran.success), (Ok(ran_end(&ran.events)), false));
+    script_sample(&ran.events, &JEST);
+}
+
+#[test]
+#[ignore = "requires node and FG_EVENTS_JEST, a node_modules folder with Jest 29 or 30"]
+fn a_jest_that_stops_early_is_a_fault_or_a_failure() {
+    let ok = "test('a', () => {});";
+    // The whole tool dies with its first test file.
+    let ran = jest(
+        &[(
+            "a.test.js",
+            "test('a', () => process.kill(process.pid, 'SIGKILL'));",
+        )],
+        &["-i"],
+    );
+    assert_eq!(ran.end, Err(Fault::NoEnd));
+    let failing = ("a.test.js", "test('a', () => { throw new Error(); });");
+    let ran = jest(
+        &[failing, ("b.test.js", ok), ("c.test.js", ok)],
+        &["-i", "--bail"],
+    );
+    assert!(!ran.success && results(&ran.events).iter().any(|case| case.1 == Failed));
+}
