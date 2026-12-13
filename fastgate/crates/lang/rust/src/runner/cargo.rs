@@ -1,6 +1,7 @@
 //! Cargo supplies build completion, compiled harnesses, package roots and runtime paths.
 
 pub(super) mod compile_error;
+mod loader;
 
 use super::ids::rust_binary_id;
 use super::{DocPackage, incomplete, remaining};
@@ -336,7 +337,7 @@ impl BuildMessages {
 
     /// Whether the binaries load Rust's dynamic runtime, which only a rustc call can place.
     pub(super) fn needs_runtime(&self, ctx: &RunCtx<'_>) -> bool {
-        self.dynamic_runtime || prefers_dynamic(ctx)
+        self.libraries.need_runtime() || prefers_dynamic(ctx)
     }
 
     /// The test binaries of every kept artifact, for binaries that need no dynamic runtime.
@@ -412,8 +413,7 @@ fn configured(ctx: &RunCtx<'_>, name: &str) -> Option<String> {
 pub(super) struct BuildMessages {
     pub finished: Option<bool>,
     pub artifacts: Vec<Artifact>,
-    linked: BTreeSet<PathBuf>,
-    dynamic_runtime: bool,
+    libraries: loader::Libraries,
     /// The packages whose code Cargo reported an error in, each with its first one.
     pub broken: BTreeMap<String, ToolError>,
 }
@@ -434,6 +434,8 @@ pub(super) struct Artifact {
     pub target: Target,
     profile: Profile,
     executable: Option<PathBuf>,
+    #[serde(default)]
+    filenames: Vec<PathBuf>,
     /// The features Cargo built the package with for this artifact.
     #[serde(default)]
     features: Vec<String>,
@@ -493,11 +495,14 @@ impl BuildMessages {
             Some("compiler-artifact") => {
                 let artifact: Artifact = serde_json::from_value(message)
                     .map_err(|why| incomplete(ctx, format!("invalid Cargo artifact: {why}")))?;
-                build.dynamic_runtime |= artifact
+                if artifact
                     .target
                     .crate_types
                     .iter()
-                    .any(|kind| kind == "dylib");
+                    .any(|kind| kind == "dylib")
+                {
+                    build.libraries.add_crate(&artifact.filenames);
+                }
                 if artifact.executable.is_some() {
                     build.artifacts.push(artifact);
                 }
@@ -520,19 +525,8 @@ impl BuildMessages {
             Some("build-script-executed") => {
                 if let Some(paths) = message["linked_paths"].as_array() {
                     build
-                        .linked
-                        .extend(paths.iter().filter_map(Value::as_str).filter_map(|path| {
-                            let path = path
-                                .split_once('=')
-                                .filter(|(kind, _)| {
-                                    matches!(
-                                        *kind,
-                                        "native" | "dependency" | "crate" | "framework" | "all"
-                                    )
-                                })
-                                .map_or(path, |(_, path)| path);
-                            Path::new(path).is_absolute().then(|| PathBuf::from(path))
-                        }));
+                        .libraries
+                        .add_linked(paths.iter().filter_map(Value::as_str));
                 }
             }
             Some("build-finished") => {
@@ -561,7 +555,6 @@ impl BuildMessages {
     ) -> fastgate_diag::Result<Vec<Binary>> {
         let mut tools = BTreeMap::new();
         let mut tests = BTreeMap::new();
-        let mut build_paths = BTreeSet::new();
         let mut profiles = BTreeSet::new();
         for artifact in self.artifacts {
             let test = artifact.is_test();
@@ -602,17 +595,7 @@ impl BuildMessages {
             let Some(dir) = executable.parent() else {
                 return Err(incomplete(ctx, "a Cargo executable has no build directory"));
             };
-            let profile = if dir.file_name().is_some_and(|name| name == "deps") {
-                dir.parent().ok_or_else(|| {
-                    incomplete(ctx, "a Cargo test artifact has no profile directory")
-                })?
-            } else {
-                dir
-            };
-            profiles.insert(profile.to_owned());
-            build_paths.insert(profile.join("deps"));
-            build_paths.insert(profile.to_owned());
-            build_paths.insert(dir.to_owned());
+            profiles.insert(loader::profile(dir).to_owned());
             if !test {
                 let key = (&package.id, artifact.target.name);
                 if let Some(prior) = tools.insert(key, executable.clone())
@@ -632,30 +615,20 @@ impl BuildMessages {
                     format!("unknown Cargo test target kind {kind:?}"),
                 ));
             }
-            if tests.insert(id.clone(), (executable, package)).is_some() {
+            if tests
+                .insert(id.clone(), (executable, package, kind.to_owned()))
+                .is_some()
+            {
                 return Err(incomplete(
                     ctx,
                     format!("Cargo gave two test executables for {id:?}"),
                 ));
             }
         }
-        // Cargo includes build-script search paths from the active output location.
-        // Resolve both sides so a symlink under that tree cannot introduce a new search root.
-        let approved: Vec<_> = profiles
-            .iter()
-            .filter_map(|path| fastgate_base::path::canonical(path).ok())
-            .collect();
-        build_paths.extend(
-            self.linked
-                .into_iter()
-                .filter_map(|path| fastgate_base::path::canonical(path).ok())
-                .filter(|path| approved.iter().any(|root| path.starts_with(root))),
-        );
-        build_paths.extend(runtime_libdir);
-        let loader = loader_env(ctx, build_paths)?;
+        let loader = self.libraries.env(ctx, &profiles, runtime_libdir)?;
         tests
             .into_iter()
-            .map(|(id, (executable, package))| {
+            .map(|(id, (executable, package, kind))| {
                 let cwd = package.cwd(ctx)?.to_owned();
                 let mut env = loader.clone();
                 env.extend([
@@ -663,8 +636,10 @@ impl BuildMessages {
                     ("CARGO_PKG_NAME".into(), package.name.clone()),
                     ("CARGO_PKG_VERSION".into(), package.version.clone()),
                 ]);
+                // Cargo builds a package's programs for these kinds only, and names them to no other.
+                let uses_tools = matches!(kind.as_str(), "test" | "bench");
                 for ((owner, name), path) in &tools {
-                    if *owner == &package.id {
+                    if uses_tools && *owner == &package.id {
                         env.push((format!("CARGO_BIN_EXE_{name}"), path_text(ctx, path)?));
                     }
                 }
@@ -677,44 +652,6 @@ impl BuildMessages {
             })
             .collect()
     }
-}
-
-fn loader_env(
-    ctx: &RunCtx<'_>,
-    paths: BTreeSet<PathBuf>,
-) -> fastgate_diag::Result<Vec<(String, String)>> {
-    if paths.is_empty() {
-        return Ok(Vec::new());
-    }
-    let key = if cfg!(windows) {
-        "PATH"
-    } else if cfg!(target_os = "macos") {
-        "DYLD_FALLBACK_LIBRARY_PATH"
-    } else {
-        "LD_LIBRARY_PATH"
-    };
-    let previous = ctx
-        .launcher
-        .configured_environment(key)
-        .map(Into::into)
-        .or_else(|| {
-            (!ctx.launcher.is_isolated())
-                .then(|| std::env::var_os(key))
-                .flatten()
-        });
-    let combined = std::env::join_paths(
-        paths.into_iter().chain(
-            previous
-                .as_ref()
-                .into_iter()
-                .flat_map(std::env::split_paths),
-        ),
-    )
-    .map_err(|why| incomplete(ctx, format!("Cargo's loader paths are not usable: {why}")))?;
-    let value = combined
-        .into_string()
-        .map_err(|_| incomplete(ctx, "Cargo's loader paths are not UTF-8"))?;
-    Ok(vec![(key.to_owned(), value)])
 }
 
 pub(super) fn path_text(ctx: &RunCtx<'_>, path: &Path) -> fastgate_diag::Result<String> {
