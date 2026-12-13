@@ -3,10 +3,9 @@
 
 use super::held;
 use fastgate_base::RunId;
-use fastgate_base::amount::Amount;
 use fastgate_queue::{Probe, Queue, Store};
 use fastgate_schedule::Machine;
-use fastgate_schedule::{Ask, Cap, Class, Limits, Request, Wait};
+use fastgate_schedule::{Class, Limits, Request, Wait};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -16,14 +15,8 @@ pub(super) const GIB: u64 = 1 << 30;
 
 /// 8 threads and 64 GiB, all free; no reserve, so the budget is 8 threads.
 pub(super) fn queue(root: &Path) -> Queue {
-    let limits = Limits {
-        reserve_cpu: Amount::Count(0),
-        reserve_memory: Some(Amount::Count(0)),
-        memory_floor: Amount::Count(GIB),
-        disk_floor: Amount::Count(0),
-        starve_after: Duration::from_secs(600),
-    };
-    let mut q = Queue::new(Store::at(&root.join("queue")).expect("store"), limits);
+    let store = Store::at(&root.join("queue")).expect("store");
+    let mut q = Queue::new(store, Limits::fixture(GIB));
     q.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
     let mut private_probe = OsString::from(fastgate_base::env::PRIVATE_QUEUE_ENV);
     private_probe.push("=");
@@ -65,24 +58,9 @@ pub(super) fn launcher() -> Vec<OsString> {
 
 pub(super) fn request(run: &str, project: &str, class: Class, threads: u32) -> Request {
     Request {
-        run: RunId::new(run).expect("id"),
         project: project.into(),
-        worktree: PathBuf::from("/w"),
-        target: "t".into(),
         class,
-        ask: Ask {
-            threads_min: threads,
-            threads_max: threads,
-            memory: GIB,
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
-        },
-        cap: Cap::default(),
-        expected_ms: None,
-        memory_estimate: None,
-        checkout_cap: Cap::default(),
+        ..Request::fixture(run, threads, GIB)
     }
 }
 
@@ -294,6 +272,17 @@ pub(super) fn helper_command(
     (argv, vars.map(|(k, v)| (k.to_owned(), v)).to_vec())
 }
 
+/// The launch, which nothing asked to cancel.
+#[track_caller]
+pub(super) fn started(
+    launch: fastgate_diag::Result<fastgate_queue::Launch>,
+) -> Box<fastgate_queue::Started> {
+    match launch.expect("the launch starts") {
+        fastgate_queue::Launch::Started(started) => started,
+        fastgate_queue::Launch::Cancelled => panic!("cancelled, though nothing asked for it"),
+    }
+}
+
 /// Waits until `root/<name>` exists, and returns what it holds.
 pub(super) fn await_file(root: &Path, name: &str) -> String {
     let path = root.join(name);
@@ -386,30 +375,25 @@ pub(super) fn run_helper() {
     let write = |name: &str, text: &str| std::fs::write(root.join(name), text).expect("signal");
     match mode.as_str() {
         "InterruptAtGate" => {
+            use fastgate_queue::Ended;
             use fastgate_queue::launch::{Interrupt, StartWait};
-            use fastgate_queue::{Ended, Launch};
 
             let mut lease = q
                 .enclosing()
                 .expect("look up parent")
                 .expect("inherited lease");
             let interrupt = Interrupt::catch().expect("catch foreground interrupt");
-            let Launch::Started(started) = lease
-                .launch_observed(
-                    &[
-                        "touch".into(),
-                        root.join("unexpected-payload").into_os_string(),
-                    ],
-                    StartWait::Unlimited,
-                    &interrupt,
-                    |cmd| {
-                        cmd.env("FGQ_PAUSE_PAYLOAD", &root);
-                    },
-                )
-                .expect("launcher starts")
-            else {
-                panic!("the already-started launcher must report cancellation");
-            };
+            let started = started(lease.launch_observed(
+                &[
+                    "touch".into(),
+                    root.join("unexpected-payload").into_os_string(),
+                ],
+                StartWait::Unlimited,
+                &interrupt,
+                |cmd| {
+                    cmd.env("FGQ_PAUSE_PAYLOAD", &root);
+                },
+            ));
             let finished = started
                 .wait_observed(&interrupt, |_| {})
                 .expect("wait for retirement");
@@ -420,19 +404,14 @@ pub(super) fn run_helper() {
         }
         "WaitMemory" => {
             let mut lease = q.admit(req, Wait::No, &mut |_| {}).expect("admitted");
-            let result = lease
-                .launch_with_memory_wait(
-                    &[
-                        "touch".into(),
-                        root.join("payload-started").into_os_string(),
-                    ],
-                    fastgate_queue::launch::StartWait::Unlimited,
-                    |_| {},
-                )
-                .expect("staged");
-            let fastgate_queue::Launch::Started(started) = result else {
-                panic!("unexpected cancellation");
-            };
+            let started = started(lease.launch_with_memory_wait(
+                &[
+                    "touch".into(),
+                    root.join("payload-started").into_os_string(),
+                ],
+                fastgate_queue::launch::StartWait::Unlimited,
+                |_| {},
+            ));
             let _ = started.wait();
         }
         "Admission" => {
@@ -447,12 +426,7 @@ pub(super) fn run_helper() {
             std::fs::write(&fake, "#!/bin/sh\nexit 99\n").expect("manager client restored");
             std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o700))
                 .expect("client");
-            let fastgate_queue::Launch::Started(started) = lease
-                .launch(&["/bin/true".into()], |_| {})
-                .expect("planned fallback starts")
-            else {
-                panic!("unexpected cancel")
-            };
+            let started = started(lease.launch(&["/bin/true".into()], |_| {}));
             assert!(matches!(started.wait().expect("settled").ended,
                 fastgate_queue::Ended::Exited(s) if s.success()));
         }

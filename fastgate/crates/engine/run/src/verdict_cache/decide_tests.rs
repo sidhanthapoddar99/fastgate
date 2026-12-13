@@ -10,7 +10,7 @@ use crate::session::{Report, TargetReport};
 use crate::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::ordinary::{SampleRate, VerdictState};
-use fastgate_store::{Home, Located, ProjectId, Source};
+use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, Run as TargetConfig, RunKind, load};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -41,14 +41,6 @@ fn copy_dir(from: &Path, to: &Path) {
             fs::copy(&src, &dst).unwrap();
         }
     }
-}
-
-fn open_home(dir: &Path) -> Home {
-    let located = Located {
-        path: dir.to_path_buf(),
-        source: Source::Variable,
-    };
-    Home::open(&located).unwrap()
 }
 
 fn stub_cargo_env(dir: &Path) -> BTreeMap<String, String> {
@@ -155,7 +147,7 @@ impl Checkout {
         let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         Self {
             names,
-            home: open_home(&dir.path().join("home")),
+            home: Home::fixture(dir.path().join("home")),
             project: ProjectId::from_git_common_dir(&loaded.root.join(".git")),
             env: stub_cargo_env(dir.path()),
             loaded,
@@ -323,7 +315,7 @@ fn parallel_decision_matches_single_thread_results_and_notes() {
     let decide = |width: usize| {
         let home = checkout.dir.path().join(format!("home-{width}"));
         copy_dir(&checkout.dir.path().join("home"), &home);
-        let home = open_home(&home);
+        let home = Home::fixture(&home);
         let lang = StubRust::default();
         let languages = Languages::new().with(&lang);
         let run_dir = checkout.claim(&format!("run-{width}"));

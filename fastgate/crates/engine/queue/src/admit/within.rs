@@ -223,15 +223,7 @@ mod tests {
     use fastgate_schedule::model::{LockMode, Slot};
 
     fn ask() -> Ask {
-        Ask {
-            threads_min: 1,
-            threads_max: 1,
-            memory: 1,
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
-        }
+        Ask::resources(1, 1)
     }
 
     #[test]

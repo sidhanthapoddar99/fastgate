@@ -206,22 +206,5 @@ fn the_run_slice_and_launcher_scope_send_the_pinned_words() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/isolation/systemd/lease/ownership/argv_snapshot")
         .join(format!("{io}.txt"));
-    let now = snapshot();
-    if std::env::var_os("FASTGATE_WRITE_GOLDEN").is_some() {
-        std::fs::create_dir_all(path.parent().expect("folder")).expect("snapshot folder");
-        std::fs::write(&path, &now).expect("write the snapshot");
-        return;
-    }
-    let committed = std::fs::read_to_string(&path).unwrap_or_else(|why| {
-        panic!(
-            "no argv snapshot for a manager with these facts ({}): {why}. Record it on unchanged \
-             code with FASTGATE_WRITE_GOLDEN=1",
-            path.display()
-        )
-    });
-    assert!(
-        committed == now,
-        "the words sent to the user manager changed from {}:\n{now}",
-        path.display()
-    );
+    crate::snapshot::check(path, &snapshot(), "the words sent to the user manager");
 }

@@ -222,10 +222,7 @@ mod tests {
     fn queue(dir: &Path, reserve_cpu: u64) -> Queue {
         let limits = super::Limits {
             reserve_cpu: Amount::Count(reserve_cpu),
-            reserve_memory: Some(Amount::Count(0)),
-            memory_floor: Amount::Count(1),
-            disk_floor: Amount::Count(0),
-            starve_after: Duration::from_secs(600),
+            ..super::Limits::fixture(1)
         };
         let mut q = Queue::new(Store::at(&dir.join("queue")).expect("store"), limits);
         q.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));

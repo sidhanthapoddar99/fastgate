@@ -5,11 +5,10 @@
 
 use super::floor::{OOM_CAP, wait_for_start_receipt};
 use super::{held, helper, serial};
-use fastgate_base::RunId;
-use fastgate_queue::{Ended, Launch};
+use fastgate_queue::Ended;
 use fastgate_schedule::{Class, Wait};
 use rustix::fs::{XattrFlags, setxattr};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -23,17 +22,25 @@ fn mark(scope: &Path) {
     }
 }
 
-/// Only the mark is written here: the watches must end the scope on it.
-#[test]
-fn an_oomd_mark_ends_the_launcher_scope_as_a_memory_retirement() {
-    const RUN: &str = "oomd-launcher";
-    let _one = serial();
+/// A held command whose launcher runs in a scope of its own, in the run's slice.
+struct HeldInScope {
+    // Dropped first, so a failed test ends the slice before it waits for the run.
+    _cleanup: held::SliceCleanup,
+    run: helper::HeldLaunch,
+    slice: PathBuf,
+    scope: PathBuf,
+    _lease: fastgate_queue::Lease,
+    _root: tempfile::TempDir,
+}
+
+/// Starts run `name` and leaves its gate closed; `None` where scopes are missing.
+fn held_in_scope(name: &str) -> Option<HeldInScope> {
     let root = tempfile::tempdir().expect("fixture");
     let q = helper::queue(root.path());
     if !q.scopes || !fastgate_queue::scope::available() {
-        return;
+        return None;
     }
-    let mut request = helper::request(RUN, "p", Class::Suite, 1);
+    let mut request = helper::request(name, "p", Class::Suite, 1);
     request.ask.memory = OOM_CAP;
     let mut lease = q.admit(request, Wait::No, &mut |_| {}).expect("lease");
     let (gate, input) = held::Gate::new();
@@ -42,27 +49,39 @@ fn an_oomd_mark_ends_the_launcher_scope_as_a_memory_retirement() {
         "-c".into(),
         format!("{}\nexec sleep 30", held::hold_script()).into(),
     ];
-    let Launch::Started(started) = lease
-        .launch(&command, |cmd| {
-            cmd.stdin(input);
-        })
-        .expect("launch")
-    else {
-        panic!("the command did not start");
-    };
+    let started = helper::started(lease.launch(&command, |cmd| {
+        cmd.stdin(input);
+    }));
     let run = helper::HeldLaunch::new(started, gate);
     wait_for_start_receipt(run.started());
-    let id = RunId::new(RUN).expect("id");
     let record = q
         .store
-        .launch_record(&id)
+        .launch_record(lease.run())
         .expect("read launch")
         .expect("launch record");
-    let dir = record.slice_dir.expect("owned slice");
-    let scope = dir.join(record.scope.expect("launcher scope"));
-    let mut cleanup = held::SliceCleanup::new(q.store.lease_path(&id).with_extension("run"));
+    let slice = record.slice_dir.expect("owned slice");
+    let record_path = q.store.lease_path(lease.run()).with_extension("run");
+    let mut cleanup = held::SliceCleanup::new(record_path);
     cleanup.remember();
-    run.gate.release();
+    Some(HeldInScope {
+        run,
+        scope: slice.join(record.scope.expect("launcher scope")),
+        slice,
+        _cleanup: cleanup,
+        _lease: lease,
+        _root: root,
+    })
+}
+
+/// Only the mark is written here: the watches must end the scope on it.
+#[test]
+fn an_oomd_mark_ends_the_launcher_scope_as_a_memory_retirement() {
+    let _one = serial();
+    let Some(fixture) = held_in_scope("oomd-launcher") else {
+        return;
+    };
+    fixture.run.gate.release();
+    let scope = fixture.scope;
     let (done, ended) = mpsc::channel::<()>();
     let oomd = std::thread::spawn(move || {
         std::thread::sleep(WAITER_STARTS);
@@ -74,7 +93,7 @@ fn an_oomd_mark_ends_the_launcher_scope_as_a_memory_retirement() {
         }
         true
     });
-    let finished = run.wait();
+    let finished = fixture.run.wait();
     let _ = done.send(());
     let watched = oomd.join().expect("the oomd stand-in");
     let finished = finished.expect("a lost launcher with an oomd mark is judged");
@@ -83,7 +102,7 @@ fn an_oomd_mark_ends_the_launcher_scope_as_a_memory_retirement() {
         panic!("{finished:?}");
     };
     assert!(why.contains("OOM kill in the launcher scope"), "{why}");
-    assert!(!dir.exists(), "the original cgroup must be gone");
+    assert!(!fixture.slice.exists(), "the original cgroup must be gone");
 }
 
 /// The launcher's own watch runs inside its scope, so it ends with the launcher when the kernel
@@ -94,45 +113,14 @@ fn an_oomd_mark_ends_the_launcher_scope_as_a_memory_retirement() {
 fn a_waiter_ends_a_marked_launcher_scope_and_its_slice_without_the_grace() {
     use rustix::process::{Signal, pidfd_send_signal};
 
-    const RUN: &str = "oomd-stopped-launcher";
     let _one = serial();
-    let root = tempfile::tempdir().expect("fixture");
-    let q = helper::queue(root.path());
-    if !q.scopes || !fastgate_queue::scope::available() {
+    let Some(mut fixture) = held_in_scope("oomd-stopped-launcher") else {
         return;
-    }
-    let mut request = helper::request(RUN, "p", Class::Suite, 1);
-    request.ask.memory = OOM_CAP;
-    let mut lease = q.admit(request, Wait::No, &mut |_| {}).expect("lease");
-    let (gate, input) = held::Gate::new();
-    let command = [
-        "/bin/bash".into(),
-        "-c".into(),
-        format!("{}\nexec sleep 30", held::hold_script()).into(),
-    ];
-    let Launch::Started(started) = lease
-        .launch(&command, |cmd| {
-            cmd.stdin(input);
-        })
-        .expect("launch")
-    else {
-        panic!("the command did not start");
     };
-    let mut run = helper::HeldLaunch::new(started, gate);
-    let proof = run.gate.ready().duplicate();
-    wait_for_start_receipt(run.started());
-    let id = RunId::new(RUN).expect("id");
-    let record = q
-        .store
-        .launch_record(&id)
-        .expect("read launch")
-        .expect("launch record");
-    let dir = record.slice_dir.expect("owned slice");
-    let scope = dir.join(record.scope.expect("launcher scope"));
-    let mut cleanup = held::SliceCleanup::new(q.store.lease_path(&id).with_extension("run"));
-    cleanup.remember();
-    let mut sibling = sibling_scope(&dir);
-    run.gate.release();
+    let proof = fixture.run.gate.ready().duplicate();
+    let mut sibling = sibling_scope(&fixture.slice);
+    fixture.run.gate.release();
+    let scope = fixture.scope;
     let (done, ended) = mpsc::channel::<()>();
     let oomd = std::thread::spawn(move || {
         std::thread::sleep(WAITER_STARTS);
@@ -145,7 +133,7 @@ fn a_waiter_ends_a_marked_launcher_scope_and_its_slice_without_the_grace() {
         }
         marked
     });
-    let finished = run.wait();
+    let finished = fixture.run.wait();
     let settled = Instant::now();
     let _ = done.send(());
     let marked = oomd.join().expect("the oomd stand-in");
@@ -163,7 +151,7 @@ fn a_waiter_ends_a_marked_launcher_scope_and_its_slice_without_the_grace() {
         sibling.try_wait().expect("the sibling").is_some(),
         "the slice was stopped with the sibling in it"
     );
-    assert!(!dir.exists(), "the original cgroup must be gone");
+    assert!(!fixture.slice.exists(), "the original cgroup must be gone");
 }
 
 /// A sleeper in its own scope in the run's slice, beside the launcher's scope.

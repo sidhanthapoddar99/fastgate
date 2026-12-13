@@ -76,24 +76,7 @@ fn a_target_scope_starts_with_the_pinned_words() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/isolation/systemd/scope/argv_snapshot")
         .join(format!("{io}.txt"));
-    let now = snapshot();
-    if std::env::var_os("FASTGATE_WRITE_GOLDEN").is_some() {
-        std::fs::create_dir_all(path.parent().expect("folder")).expect("snapshot folder");
-        std::fs::write(&path, &now).expect("write the snapshot");
-        return;
-    }
-    let committed = std::fs::read_to_string(&path).unwrap_or_else(|why| {
-        panic!(
-            "no argv snapshot for a manager with these facts ({}): {why}. Record it on unchanged \
-             code with FASTGATE_WRITE_GOLDEN=1",
-            path.display()
-        )
-    });
-    assert!(
-        committed == now,
-        "the words a target scope starts with changed from {}:\n{now}",
-        path.display()
-    );
+    crate::snapshot::check(path, &snapshot(), "the words a target scope starts with");
 }
 
 /// The run slice's start call as words, with its live values masked.
@@ -122,21 +105,5 @@ fn run_slice_snapshot() -> String {
 fn the_run_slice_starts_with_the_pinned_busctl_call() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("src/isolation/systemd/scope/argv_snapshot/run-slice.txt");
-    let now = run_slice_snapshot();
-    if std::env::var_os("FASTGATE_WRITE_GOLDEN").is_some() {
-        std::fs::write(&path, &now).expect("write the snapshot");
-        return;
-    }
-    let committed = std::fs::read_to_string(&path).unwrap_or_else(|why| {
-        panic!(
-            "no run slice argv snapshot ({}): {why}. Record it on unchanged code with \
-             FASTGATE_WRITE_GOLDEN=1",
-            path.display()
-        )
-    });
-    assert!(
-        committed == now,
-        "the run slice start call changed from {}:\n{now}",
-        path.display()
-    );
+    crate::snapshot::check(path, &run_slice_snapshot(), "the run slice start call");
 }

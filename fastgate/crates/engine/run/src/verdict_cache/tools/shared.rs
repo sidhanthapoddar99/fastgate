@@ -204,7 +204,7 @@ fn metadata_manifests(query: &ToolQuery, answer: &str) -> Option<Vec<(PathBuf, I
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_store::{Home, Located, Source};
+    use fastgate_store::Home;
     use std::fs;
 
     fn make_executable(path: &Path, body: &str) {
@@ -221,11 +221,7 @@ mod tests {
     }
 
     fn test_keys(dir: &Path) -> CaseKeys {
-        let located = Located {
-            path: dir.to_path_buf(),
-            source: Source::Variable,
-        };
-        Home::open(&located).unwrap().case_keys().unwrap()
+        Home::fixture(dir).case_keys().unwrap()
     }
 
     fn metadata_fixture(dir: &Path) -> (PathBuf, PathBuf, String) {

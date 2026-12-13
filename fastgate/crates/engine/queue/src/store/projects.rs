@@ -18,51 +18,19 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_base::RunId;
-    use fastgate_schedule::model::{Ask, Cap, Class, FORMAT, Grant, Lease, Priority, Ticket, Who};
+    use fastgate_schedule::model::{Lease, Ticket};
 
     fn ticket(run: &str, project: &str, worktree: &str) -> Ticket {
-        Ticket {
-            format: FORMAT,
-            run: RunId::new(run).unwrap(),
-            who: Who {
-                project: project.into(),
-                worktree: PathBuf::from(worktree),
-                target: "t".into(),
-                class: Class::Suite,
-                priority: Priority::Normal,
-                pid: std::process::id(),
-                pid_start: 1,
-                boot_id: None,
-            },
-            ask: Ask::resources(1, 1 << 20),
-            cap: Cap::default(),
-            checkout_cap: Cap::default(),
-            bounds: Vec::new(),
-            disk: None,
-            asked_at_ms: fastgate_base::time::now_ms(),
-            seq: 0,
-            ledger_root: None,
-            registered_tick: None,
-            expected_ms: None,
-            memory_estimate: None,
-            policy: None,
-            parent: None,
-            needs: Vec::new(),
-        }
+        let mut ticket = Ticket::fixture(run, 1, 1 << 20);
+        ticket.who.project = project.into();
+        ticket.who.worktree = PathBuf::from(worktree);
+        ticket.who.pid = std::process::id();
+        ticket.asked_at_ms = fastgate_base::time::now_ms();
+        ticket
     }
 
     fn lease(run: &str, project: &str, worktree: &str) -> Lease {
-        Lease {
-            ticket: ticket(run, project, worktree),
-            grant: Grant {
-                threads: 1,
-                memory: 1 << 20,
-                at_ms: 0,
-                order: None,
-            },
-            kept: None,
-        }
+        Lease::fixture(ticket(run, project, worktree), 1)
     }
 
     #[test]

@@ -17,25 +17,8 @@ use fastgate_exec::producer::texts as home_texts;
 use std::fmt::Write as _;
 
 fn golden(name: &str, now: &str) {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("src/process/pins")
-        .join(name);
-    if std::env::var_os("FASTGATE_WRITE_GOLDEN").is_some() {
-        std::fs::create_dir_all(path.parent().expect("folder")).expect("pins folder");
-        std::fs::write(&path, now).expect("write the pin");
-        return;
-    }
-    let committed = std::fs::read_to_string(&path).unwrap_or_else(|why| {
-        panic!(
-            "no pin {}: {why}. Record it on unchanged code with FASTGATE_WRITE_GOLDEN=1",
-            path.display()
-        )
-    });
-    assert!(
-        committed == now,
-        "the pin {} changed:\n{now}",
-        path.display()
-    );
+    let pins = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/process/pins");
+    fastgate_exec::snapshot::check(pins.join(name), now, "the pin");
 }
 
 fn fixture_launcher(slice: Option<Slice>) -> Launcher {

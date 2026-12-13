@@ -119,11 +119,7 @@ impl Fixture {
             ],
         );
         let temp = tempfile::tempdir().unwrap();
-        let home = Home::open(&fastgate_store::Located {
-            path: temp.path().into(),
-            source: fastgate_store::Source::Default,
-        })
-        .unwrap();
+        let home = Home::fixture(temp.path());
         Self {
             _dirs: [repo, temp],
             home,

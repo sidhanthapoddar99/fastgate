@@ -15,6 +15,7 @@ use crate::isolation::spec::UnitSpec;
 use crate::isolation::{Backend, Unit};
 use crate::process::Retire;
 use crate::process::owned::{self, WorkPhase};
+use crate::rerun;
 use std::io::Read;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -27,9 +28,9 @@ const GRACE: Duration = Duration::from_millis(500);
 /// Runs test `name` once for each selection, each in a fresh process of this binary.
 fn each(name: &str, selections: &[&str]) {
     for selection in selections {
-        let mut command = std::process::Command::new(std::env::current_exe().expect("test binary"));
+        let mut command = rerun::again(module_path!(), name);
         command
-            .args(["--exact", name, "--nocapture", "--test-threads", "1"])
+            .args(["--test-threads", "1"])
             .env(CHILD_ENV, selection)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
@@ -37,13 +38,7 @@ fn each(name: &str, selections: &[&str]) {
             .expect("the child test starts")
             .wait_with_output()
             .expect("the child test ends");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "{name} under {selection}: {}\n{stdout}{}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
+        rerun::passed(&output, selection);
     }
 }
 
@@ -168,7 +163,7 @@ fn producer_calls(id: u64) -> Vec<Call> {
 
 #[test]
 fn each_profile_starts_a_producer_in_the_order_its_platform_places_one() {
-    let name = "producer::home::fake::tests::each_profile_starts_a_producer_in_the_order_its_platform_places_one";
+    let name = "each_profile_starts_a_producer_in_the_order_its_platform_places_one";
     let Some(driver) = selected() else {
         return each(name, &PROFILES);
     };
@@ -211,7 +206,7 @@ fn each_profile_starts_a_producer_in_the_order_its_platform_places_one() {
 
 #[test]
 fn under_macos_a_refused_handoff_starts_nothing() {
-    let name = "producer::home::fake::tests::under_macos_a_refused_handoff_starts_nothing";
+    let name = "under_macos_a_refused_handoff_starts_nothing";
     let Some(driver) = selected() else {
         return each(name, &["fake:macos"]);
     };
@@ -262,8 +257,7 @@ fn under_macos_a_refused_handoff_starts_nothing() {
 /// home places them, and it reports exactly the measures that platform declares.
 #[test]
 fn each_fake_places_and_measures_as_its_platform_declares() {
-    let name =
-        "producer::home::fake::tests::each_fake_places_and_measures_as_its_platform_declares";
+    let name = "each_fake_places_and_measures_as_its_platform_declares";
     let Some(driver) = selected() else {
         return each(name, &PROFILES);
     };
@@ -296,7 +290,7 @@ fn each_fake_places_and_measures_as_its_platform_declares() {
 
 #[test]
 fn a_kill_at_the_cap_reaches_the_producer() {
-    let name = "producer::home::fake::tests::a_kill_at_the_cap_reaches_the_producer";
+    let name = "a_kill_at_the_cap_reaches_the_producer";
     let Some(driver) = selected() else {
         return each(
             name,
@@ -312,7 +306,7 @@ fn a_kill_at_the_cap_reaches_the_producer() {
 
 #[test]
 fn a_kill_from_the_home_ends_a_running_producer() {
-    let name = "producer::home::fake::tests::a_kill_from_the_home_ends_a_running_producer";
+    let name = "a_kill_from_the_home_ends_a_running_producer";
     let Some(driver) = selected() else {
         return each(name, &PROFILES);
     };
@@ -336,7 +330,7 @@ fn a_kill_from_the_home_ends_a_running_producer() {
 
 #[test]
 fn a_retirement_that_cannot_be_read_is_unknown_and_blocks_later_starts() {
-    let name = "producer::home::fake::tests::a_retirement_that_cannot_be_read_is_unknown_and_blocks_later_starts";
+    let name = "a_retirement_that_cannot_be_read_is_unknown_and_blocks_later_starts";
     let Some(driver) = selected() else {
         return each(name, &["fake:windows,retire-unknown"]);
     };
@@ -354,7 +348,7 @@ fn a_retirement_that_cannot_be_read_is_unknown_and_blocks_later_starts() {
 
 #[test]
 fn a_producer_process_that_leaves_its_session_is_flagged_and_retired() {
-    let name = "producer::home::fake::tests::a_producer_process_that_leaves_its_session_is_flagged_and_retired";
+    let name = "a_producer_process_that_leaves_its_session_is_flagged_and_retired";
     let Some(driver) = selected() else {
         return each(name, &["fake:macos,escape-one"]);
     };

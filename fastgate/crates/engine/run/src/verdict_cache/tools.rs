@@ -196,17 +196,13 @@ fn run(query: &ToolQuery, env: &BTreeMap<String, String>) -> Result<String, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_store::{Home, Located, Source};
+    use fastgate_store::Home;
     use std::sync::Barrier;
 
     #[test]
     fn many_threads_asking_the_same_question_run_the_tool_once() {
         let dir = tempfile::tempdir().unwrap();
-        let located = Located {
-            path: dir.path().join("home"),
-            source: Source::Variable,
-        };
-        let keys = Home::open(&located).unwrap().case_keys().unwrap();
+        let keys = Home::fixture(dir.path().join("home")).case_keys().unwrap();
 
         let query = ToolQuery {
             program: "git".into(),

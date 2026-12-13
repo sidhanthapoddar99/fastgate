@@ -4,7 +4,7 @@
 
 use super::{held, helper, id, serial};
 use fastgate_queue::machine::procs;
-use fastgate_queue::{Ended, Launch, TreeState};
+use fastgate_queue::{Ended, TreeState};
 use fastgate_schedule::{Class, Wait};
 use helper::{Mode, await_file, spawn_env};
 use std::path::Path;
@@ -94,9 +94,7 @@ fn a_runs_command_starts_once() {
             &mut |_| {},
         )
         .expect("a lease");
-    let Launch::Started(s) = lease.launch(&["true".into()], |_| {}).expect("launch") else {
-        panic!("no cancel was asked for");
-    };
+    let s = helper::started(lease.launch(&["true".into()], |_| {}));
     s.wait().expect("ends");
     let again = lease.launch(&["true".into()], |_| {});
     let d = again.expect_err("an ended run does not start again");
@@ -127,14 +125,9 @@ fn a_launcher_cannot_start_the_command_after_its_registration_has_been_reclaimed
         .admit(req(), Wait::No, &mut |_| {})
         .expect("first registration");
     let command = ["sh".into(), "-c".into(), "echo ran > ran".into()];
-    let Launch::Started(pending) = old
-        .launch(&command, |cmd| {
-            cmd.current_dir(root);
-        })
-        .expect("spawn pending launcher")
-    else {
-        panic!("unexpected cancellation");
-    };
+    let pending = helper::started(old.launch(&command, |cmd| {
+        cmd.current_dir(root);
+    }));
     await_file(root, "attaching");
     old.release().expect("release the first lease lock");
     let successor = q.admit(req(), Wait::No, &mut |_| {});
@@ -170,18 +163,13 @@ fn blocked_launch(
     std::fs::write(&queue.meminfo, "MemAvailable: 524288 kB\n").expect("below the floor");
     let request = helper::request("memory-gate", "p", Class::Suite, 1);
     let mut lease = queue.admit(request, Wait::No, &mut |_| {}).expect("lease");
-    let Launch::Started(launch) = lease
-        .launch_with_memory_wait(
-            &["touch".into(), "started".into()],
-            StartWait::For(cap),
-            |cmd| {
-                cmd.current_dir(root);
-            },
-        )
-        .expect("launch the supervisor")
-    else {
-        panic!("unexpected cancellation");
-    };
+    let launch = helper::started(lease.launch_with_memory_wait(
+        &["touch".into(), "started".into()],
+        StartWait::For(cap),
+        |cmd| {
+            cmd.current_dir(root);
+        },
+    ));
     let record = queue
         .store
         .launch_record(lease.run())
@@ -285,14 +273,9 @@ fn a_group_is_supervised_after_its_command_exits() {
         "-c".into(),
         r#"sh -c 'trap "" TERM; while :; do sleep 1; done' & echo $! > descendant"#.into(),
     ];
-    let Launch::Started(started) = lease
-        .launch(&command, |cmd| {
-            cmd.current_dir(dir.path());
-        })
-        .expect("launch")
-    else {
-        panic!("unexpected cancellation");
-    };
+    let started = helper::started(lease.launch(&command, |cmd| {
+        cmd.current_dir(dir.path());
+    }));
     let pid = await_line(&dir.path().join("descendant"));
     let finished = started.wait().expect("group is gone");
     assert!(finished.left >= 1, "the remaining processes were counted");
@@ -317,14 +300,9 @@ fn fallback_cleans_detached_descendants() {
         )
         .expect("lease");
     let (argv, vars) = helper::helper_command(root, Mode::Detached, "inner", "p", Class::Suite, 1);
-    let Launch::Started(started) = lease
-        .launch(&argv, |cmd| {
-            cmd.envs(vars);
-        })
-        .expect("launch")
-    else {
-        panic!("unexpected cancellation");
-    };
+    let started = helper::started(lease.launch(&argv, |cmd| {
+        cmd.envs(vars);
+    }));
     let _detached = await_line(&root.join("detached-pid"));
     let finished = started.wait().expect("the fallback completes");
     assert_eq!(finished.left, 1, "the subreaper found the separate session");
@@ -348,14 +326,9 @@ fn an_interrupted_command_can_never_pass_even_if_it_exits_zero() {
         "-c".into(),
         "trap 'exit 0' TERM; echo ready > ready; while :; do sleep 1; done".into(),
     ];
-    let Launch::Started(started) = lease
-        .launch(&command, |cmd| {
-            cmd.current_dir(dir.path());
-        })
-        .expect("start")
-    else {
-        panic!("unexpected cancellation");
-    };
+    let started = helper::started(lease.launch(&command, |cmd| {
+        cmd.current_dir(dir.path());
+    }));
     await_file(dir.path(), "ready");
     let pid = started.pid();
     let sent = procs::signal_pinned(pid, procs::start_of(pid).expect("launcher identity"));
@@ -377,9 +350,7 @@ fn a_cancel_after_finished_launcher_does_not_rewrite_success() {
             &mut |_| {},
         )
         .expect("lease");
-    let Launch::Started(started) = lease.launch(&["true".into()], |_| {}).expect("start") else {
-        panic!("unexpected cancellation");
-    };
+    let started = helper::started(lease.launch(&["true".into()], |_| {}));
     let pid = procs::pin(started.pid()).expect("pin launcher");
     assert_eq!(
         procs::exited_within(&pid, Duration::from_secs(10)),
@@ -405,12 +376,7 @@ fn a_legacy_ended_group_with_live_members_can_still_be_cancelled() {
             &mut |_| {},
         )
         .expect("lease");
-    let Launch::Started(started) = lease
-        .launch(&["sleep".into(), "60".into()], |_| {})
-        .expect("start")
-    else {
-        panic!("unexpected cancellation");
-    };
+    let started = helper::started(lease.launch(&["sleep".into(), "60".into()], |_| {}));
     helper::command_pid(&started);
     let path = q.store.lease_path(lease.run()).with_extension("run");
     let a = q.store.admission().expect("lock");
@@ -476,9 +442,7 @@ fn no_lease_descriptor_reaches_the_command_or_a_program_started_beside_it() {
             begin.send(()).expect("start peer");
         });
         drop(begin);
-        let Launch::Started(started) = launch.expect("launch") else {
-            panic!("no cancel was asked for");
-        };
+        let started = helper::started(launch);
         (
             helper::HeldLaunch::new(started, gate),
             peer.join().expect("peer launcher"),
@@ -514,12 +478,7 @@ fn a_cancel_reaches_every_process_in_the_runs_slice() {
         r#"d=/sys/fs/cgroup$(dirname "$(cut -d: -f3 /proc/self/cgroup)")/extra; mkdir "$d" && (echo 0 > "$d/cgroup.procs" && echo $(sh -c 'echo $PPID') > {m}; exec sleep 600) & exec sleep 600"#,
         m = marker.display()
     );
-    let Launch::Started(s) = lease
-        .launch(&["sh".into(), "-c".into(), script.into()], |_| {})
-        .expect("launch")
-    else {
-        panic!("no cancel was asked for");
-    };
+    let s = helper::started(lease.launch(&["sh".into(), "-c".into(), script.into()], |_| {}));
     let second = await_line(&marker);
     let reached = q.cancel(&id("wide")).expect("cancelled");
     assert!(
@@ -573,14 +532,9 @@ fn cancel_at_handoff(by_project: bool) {
         )
         .expect("lease");
     let command = ["touch".into(), root.join("ran").into_os_string()];
-    let Launch::Started(started) = lease
-        .launch(&command, |cmd| {
-            cmd.current_dir(root);
-        })
-        .expect("starts the launcher")
-    else {
-        panic!("unexpected cancellation")
-    };
+    let started = helper::started(lease.launch(&command, |cmd| {
+        cmd.current_dir(root);
+    }));
     await_file(root, "attaching");
     let reached = if by_project {
         q.cancel_project("race-project")
@@ -649,14 +603,9 @@ fn cancel_during_payload_authorization(by_project: bool) {
         )
         .expect("lease");
     let command = ["sleep".into(), "60".into()];
-    let Launch::Started(started) = lease
-        .launch(&command, |cmd| {
-            cmd.current_dir(root);
-        })
-        .expect("launcher spawned")
-    else {
-        panic!("unexpected cancellation");
-    };
+    let started = helper::started(lease.launch(&command, |cmd| {
+        cmd.current_dir(root);
+    }));
 
     // Being placed does not authorize the payload. A cancel can commit while the gate
     // waits for its peer. The final check must then refuse the payload.
@@ -727,14 +676,9 @@ IFS= read -r ready < armed
 [ "$ready" = armed ]"#
             .into(),
     ];
-    let Launch::Started(started) = lease
-        .launch(&command, |cmd| {
-            cmd.current_dir(dir.path());
-        })
-        .expect("launch")
-    else {
-        panic!("unexpected cancel")
-    };
+    let started = helper::started(lease.launch(&command, |cmd| {
+        cmd.current_dir(dir.path());
+    }));
     await_file(dir.path(), "cleaning");
     assert!(matches!(
         q.cancel(lease.run()).expect("reached").reached,
@@ -833,24 +777,19 @@ fn the_absolute_deadline_bounds_the_launchers_first_admission_lock() {
     let request = helper::request("late-first-lock", "p", Class::Suite, 1);
     let mut lease = queue.admit(request, Wait::No, &mut |_| {}).expect("lease");
     let mut lock = None;
-    let Launch::Started(launch) = lease
-        .launch_with_memory_wait(
-            &["touch".into(), "ran".into()],
-            StartWait::For(Duration::from_secs(1)),
-            |cmd| {
-                lock = Some(
-                    queue
-                        .store
-                        .admission()
-                        .expect("hold the launcher's admission lock"),
-                );
-                cmd.current_dir(root);
-            },
-        )
-        .expect("staged")
-    else {
-        panic!("unexpected cancellation")
-    };
+    let launch = helper::started(lease.launch_with_memory_wait(
+        &["touch".into(), "ran".into()],
+        StartWait::For(Duration::from_secs(1)),
+        |cmd| {
+            lock = Some(
+                queue
+                    .store
+                    .admission()
+                    .expect("hold the launcher's admission lock"),
+            );
+            cmd.current_dir(root);
+        },
+    ));
     let receipt = receipt_for(&queue, &lease);
     await_receipt(&receipt, |line| {
         line.starts_with("failed ") && line.contains("deadline expired")
@@ -873,19 +812,14 @@ fn pressure_that_rises_during_gate_placement_blocks_the_payload() {
     let queue = unscoped_healthy(root);
     let request = helper::request("recheck-handoff", "p", Class::Suite, 1);
     let mut lease = queue.admit(request, Wait::No, &mut |_| {}).expect("lease");
-    let Launch::Started(launch) = lease
-        .launch_with_memory_wait(
-            &["touch".into(), "ran".into()],
-            StartWait::For(Duration::from_secs(10)),
-            |cmd| {
-                cmd.current_dir(root)
-                    .env("FGQ_LOWER_MEMORY_AT_HANDOFF", &queue.meminfo);
-            },
-        )
-        .expect("staged")
-    else {
-        panic!("unexpected cancellation")
-    };
+    let launch = helper::started(lease.launch_with_memory_wait(
+        &["touch".into(), "ran".into()],
+        StartWait::For(Duration::from_secs(10)),
+        |cmd| {
+            cmd.current_dir(root)
+                .env("FGQ_LOWER_MEMORY_AT_HANDOFF", &queue.meminfo);
+        },
+    ));
     await_receipt(&receipt_for(&queue, &lease), |line| {
         line == "waiting-memory"
     });
@@ -1009,14 +943,9 @@ fn an_unwinding_fixture_reaps_its_direct_launcher() {
         .expect("lease");
     let (gate, input) = held::Gate::new();
     let command = ["/bin/bash".into(), "-c".into(), held::hold_script().into()];
-    let Launch::Started(started) = lease
-        .launch(&command, |cmd| {
-            cmd.stdin(input);
-        })
-        .expect("launch")
-    else {
-        panic!("unrequested cancel");
-    };
+    let started = helper::started(lease.launch(&command, |cmd| {
+        cmd.stdin(input);
+    }));
     let mut run = helper::HeldLaunch::new(started, gate);
     let proof = run.gate.ready().duplicate();
     let unwind = std::panic::catch_unwind(move || {

@@ -260,6 +260,41 @@ impl Drop for Stopped {
     }
 }
 
+/// Runs `script` in a scope alone in its slice, and returns its folder once the script has put a
+/// sleeper's process ID in `$1`. `$2` is the file `go`, also in `root`.
+fn started_scope(
+    label: &str,
+    limits: &[&str],
+    script: &str,
+    root: &Path,
+) -> (Stopped, std::process::Child, PathBuf) {
+    let now = fastgate_base::time::now_ms();
+    let name = format!("{label}{}n{now}", std::process::id());
+    let stopped = Stopped(format!("{name}.slice"));
+    let sleeper = root.join("sleeper");
+    let child = manager::user_command("systemd-run")
+        .args(["--user", "--scope", "--quiet", "--expand-environment=no"])
+        .arg(format!("--slice={name}.slice"))
+        .arg(format!("--unit={name}.scope"))
+        .args(limits)
+        .args(["-p", "OOMPolicy=continue", "--", "sh", "-c"])
+        .args([script, "fixture"])
+        .args([&sleeper, &root.join("go")])
+        .spawn()
+        .expect("start the fixture scope");
+    assert!(
+        wait_for(Duration::from_secs(10), || fs::read_to_string(&sleeper)
+            .is_ok_and(|pid| pid.ends_with('\n'))),
+        "the fixture never started its sleeper"
+    );
+    let pid = fs::read_to_string(&sleeper).expect("sleeper");
+    let pid: u32 = pid.trim().parse().expect("sleeper PID");
+    let dir = cgroup::of_process(pid).expect("the sleeper's scope");
+    let unit = format!("{name}.slice/{name}.scope");
+    assert!(dir.ends_with(unit), "{dir:?}");
+    (stopped, child, dir)
+}
+
 fn populated(dir: &Path) -> bool {
     fs::read_to_string(dir.join("cgroup.events"))
         .is_ok_and(|events| events.lines().any(|line| line == "populated 1"))
@@ -285,49 +320,12 @@ fn wait_for(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
 fn a_scope_whose_group_bit_was_reset_still_ends_whole_on_an_oom_kill() {
     assert!(manager::available(), "the test needs the user manager");
     let root = tempfile::tempdir().expect("fixture");
-    let name = format!(
-        "fgwhole{}n{}",
-        std::process::id(),
-        fastgate_base::time::now_ms()
-    );
-    let stopped = Stopped(format!("{name}.slice"));
-    let (go, sleeper) = (root.path().join("go"), root.path().join("sleeper"));
+    let go = root.path().join("go");
     let script = r#"sleep 120 & echo $! > "$1"; while [ ! -e "$2" ]; do sleep 0.01; done
 ( echo 1000 > /proc/self/oom_score_adj; x=$(head -c 536870912 /dev/zero | tr '\0' a) )
 wait"#;
-    let mut child = manager::user_command("systemd-run")
-        .args(["--user", "--scope", "--quiet", "--expand-environment=no"])
-        .arg(format!("--slice={name}.slice"))
-        .arg(format!("--unit={name}.scope"))
-        .args(["-p", "MemoryMax=128M", "-p", "MemorySwapMax=0"])
-        .args([
-            "-p",
-            "OOMPolicy=continue",
-            "--",
-            "sh",
-            "-c",
-            script,
-            "fixture",
-        ])
-        .arg(&sleeper)
-        .arg(&go)
-        .spawn()
-        .expect("start the fixture scope");
-    assert!(
-        wait_for(Duration::from_secs(10), || fs::read_to_string(&sleeper)
-            .is_ok_and(|pid| pid.ends_with('\n'))),
-        "the fixture never started its sleeper"
-    );
-    let pid: u32 = fs::read_to_string(&sleeper)
-        .expect("sleeper")
-        .trim()
-        .parse()
-        .expect("sleeper PID");
-    let dir = cgroup::of_process(pid).expect("the sleeper's scope");
-    assert!(
-        dir.ends_with(format!("{name}.slice/{name}.scope")),
-        "{dir:?}"
-    );
+    let limits = ["-p", "MemoryMax=128M", "-p", "MemorySwapMax=0"];
+    let (stopped, mut child, dir) = started_scope("fgwhole", &limits, script, root.path());
     let counted = ScopeKills::pinned(&dir, true).expect("baseline");
     end_whole(&dir, Instant::now() + Duration::from_secs(5)).expect("watch the scope");
     fs::write(dir.join("memory.oom.group"), "0").expect("reset the group bit");
@@ -353,34 +351,8 @@ wait"#;
 fn a_watched_scope_ends_whole_when_systemd_oomd_marks_it() {
     assert!(manager::available(), "the test needs the user manager");
     let root = tempfile::tempdir().expect("fixture");
-    let name = format!(
-        "fgmark{}n{}",
-        std::process::id(),
-        fastgate_base::time::now_ms()
-    );
-    let stopped = Stopped(format!("{name}.slice"));
-    let sleeper = root.path().join("sleeper");
-    let mut child = manager::user_command("systemd-run")
-        .args(["--user", "--scope", "--quiet", "--expand-environment=no"])
-        .arg(format!("--slice={name}.slice"))
-        .arg(format!("--unit={name}.scope"))
-        .args(["-p", "OOMPolicy=continue", "--", "sh", "-c"])
-        .arg(r#"sleep 120 & echo $! > "$1"; wait"#)
-        .arg("fixture")
-        .arg(&sleeper)
-        .spawn()
-        .expect("start the fixture scope");
-    assert!(
-        wait_for(Duration::from_secs(10), || fs::read_to_string(&sleeper)
-            .is_ok_and(|pid| pid.ends_with('\n'))),
-        "the fixture never started its sleeper"
-    );
-    let pid: u32 = fs::read_to_string(&sleeper)
-        .expect("sleeper")
-        .trim()
-        .parse()
-        .expect("sleeper PID");
-    let dir = cgroup::of_process(pid).expect("the sleeper's scope");
+    let script = r#"sleep 120 & echo $! > "$1"; wait"#;
+    let (stopped, mut child, dir) = started_scope("fgmark", &[], script, root.path());
     end_whole(&dir, Instant::now() + Duration::from_secs(5)).expect("watch the scope");
     rustix::fs::setxattr(
         &dir,

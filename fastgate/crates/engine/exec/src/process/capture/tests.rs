@@ -2,6 +2,7 @@ use super::*;
 use crate::isolation::group::tree;
 use crate::isolation::systemd::scope;
 use crate::process::guard;
+use crate::rerun;
 use crate::scratch::Scratch;
 use std::os::unix::process::CommandExt;
 use std::path::Path;
@@ -40,22 +41,13 @@ fn a_requested_stop_accepts_verified_forced_retirement() {
 #[test]
 fn an_observed_capture_confirms_the_requested_stop() {
     const FIXTURE: &str = "FG_TEST_OBSERVED_CAPTURE_STOP";
-    const TEST: &str = "process::capture::tests::an_observed_capture_confirms_the_requested_stop";
     if std::env::var_os(FIXTURE).is_some() {
         assert_observed_capture_stops();
         return;
     }
 
     // The fallback takes an exclusive lease in the fixture process.
-    let mut worker = Command::new(std::env::current_exe().expect("current test executable"));
-    worker.args(["--exact", TEST]).env(FIXTURE, "1");
-    let output = leased_output(&mut worker).expect("run the capture fixture under a shared lease");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed;"),
-        "{stdout}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    rerun_leased("an_observed_capture_confirms_the_requested_stop", FIXTURE);
 }
 
 fn assert_observed_capture_stops() {
@@ -84,27 +76,14 @@ fn assert_observed_capture_stops() {
 #[test]
 fn a_capture_scope_ends_whole_on_an_oom_kill_and_is_no_pass() {
     const FIXTURE: &str = "FG_TEST_CAPTURE_SCOPE_OOM";
-    const TEST: &str =
-        "process::capture::tests::a_capture_scope_ends_whole_on_an_oom_kill_and_is_no_pass";
     if std::env::var_os(FIXTURE).is_some() {
         assert_capture_scope_ends_whole();
         return;
     }
-    let mut worker = Command::new(std::env::current_exe().expect("current test executable"));
-    worker
-        .args(["--exact", TEST, "--nocapture"])
-        .env(FIXTURE, "1");
-    let output = leased_output(&mut worker).expect("run the capture fixture");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success() && stdout.contains("1 passed;"),
-        "{stdout}\n{stderr}"
-    );
-    assert!(
-        !(crate::isolation::systemd::cgroup::manager::available() && stderr.contains("skipped")),
-        "a host with a user manager runs the fixture: {stderr}"
-    );
+    assert_not_skipped(&rerun_leased(
+        "a_capture_scope_ends_whole_on_an_oom_kill_and_is_no_pass",
+        FIXTURE,
+    ));
 }
 
 fn assert_capture_scope_ends_whole() {
@@ -144,26 +123,14 @@ sleep 20"#;
 #[test]
 fn a_capture_scope_systemd_oomd_marked_is_no_pass() {
     const FIXTURE: &str = "FG_TEST_CAPTURE_SCOPE_OOMD";
-    const TEST: &str = "process::capture::tests::a_capture_scope_systemd_oomd_marked_is_no_pass";
     if std::env::var_os(FIXTURE).is_some() {
         assert_marked_capture_is_no_pass();
         return;
     }
-    let mut worker = Command::new(std::env::current_exe().expect("current test executable"));
-    worker
-        .args(["--exact", TEST, "--nocapture"])
-        .env(FIXTURE, "1");
-    let output = leased_output(&mut worker).expect("run the capture fixture");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        output.status.success() && stdout.contains("1 passed;"),
-        "{stdout}\n{stderr}"
-    );
-    assert!(
-        !(crate::isolation::systemd::cgroup::manager::available() && stderr.contains("skipped")),
-        "a host with a user manager runs the fixture: {stderr}"
-    );
+    assert_not_skipped(&rerun_leased(
+        "a_capture_scope_systemd_oomd_marked_is_no_pass",
+        FIXTURE,
+    ));
 }
 
 fn assert_marked_capture_is_no_pass() {
@@ -227,7 +194,7 @@ fn an_older_manager_leaves_no_runner_slice_or_claim() {
     let fixture = tempfile::tempdir().expect("older user manager fixture");
     let root = fixture.path();
     std::fs::write(root.join("bus"), "").expect("reachable manager");
-    write_client(
+    rerun::client(
         root,
         "systemctl",
         r#"test "$*" = '--user show -p ControlGroupId -- -.slice' || exit 1
@@ -235,7 +202,7 @@ printf 'probe\n' >> "$FG_TEST_MANAGER_WITHOUT_CGROUP_ID/probes"
 # An older manager has no ControlGroupId property in the reply.
 exit 0"#,
     );
-    write_client(
+    rerun::client(
         root,
         "busctl",
         r#"case "$*" in
@@ -245,23 +212,15 @@ exit 0"#,
 esac"#,
     );
 
-    let test = std::env::current_exe().expect("current test executable");
-    let mut fixture = Command::new(test);
+    let name = "an_older_manager_leaves_no_runner_slice_or_claim";
+    let mut fixture = rerun::again(module_path!(), name);
     fixture
-        .args([
-            "--exact",
-            "process::capture::tests::an_older_manager_leaves_no_runner_slice_or_claim",
-        ])
         .env("PATH", root)
         .env("XDG_RUNTIME_DIR", root)
         .env(FIXTURE, root);
     let out = leased_output(&mut fixture).expect("run the fixture with its own manager clients");
     assert!(!root.join("submissions").exists(), "zero slice submissions");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stdout)
-    );
+    rerun::passed(&out, "an older manager");
     let probes = std::fs::read_to_string(root.join("probes")).expect("capability probes");
     assert_eq!(probes.lines().count(), 6, "probe once per guarded attempt");
 }
@@ -272,12 +231,20 @@ fn leased_output(command: &mut Command) -> std::io::Result<std::process::Output>
     tree::with_parallel_children(|| command.output()).map_err(std::io::Error::other)?
 }
 
-fn write_client(root: &Path, name: &str, script: &str) {
-    use std::os::unix::fs::PermissionsExt;
+/// Runs test `name` again with the variable `fixture` set, and returns what it wrote to stderr.
+#[track_caller]
+fn rerun_leased(name: &str, fixture: &str) -> String {
+    let mut worker = rerun::again(module_path!(), name);
+    let output = leased_output(worker.env(fixture, "1")).expect("run the capture fixture");
+    rerun::passed(&output, name)
+}
 
-    let path = root.join(name);
-    std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).expect("fake manager client");
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).expect("executable");
+#[track_caller]
+fn assert_not_skipped(stderr: &str) {
+    assert!(
+        !(crate::isolation::systemd::cgroup::manager::available() && stderr.contains("skipped")),
+        "a host with a user manager runs the fixture: {stderr}"
+    );
 }
 
 fn assert_refusal(root: &Path) {
@@ -332,15 +299,13 @@ fn assert_no_swap_fallback(id: &str, scratch: &Scratch, placement: Placement<'_>
 #[test]
 fn a_direct_capture_timeout_leaves_an_unrelated_group_member_alive() {
     const ROOT: &str = "FG_TEST_DIRECT_CAPTURE_GROUP";
-    const TEST: &str =
-        "process::capture::tests::a_direct_capture_timeout_leaves_an_unrelated_group_member_alive";
     if let Some(root) = std::env::var_os(ROOT) {
         return time_out_direct_capture(Path::new(&root));
     }
     let fixture = tempfile::tempdir().expect("capture fixture");
     tree::with_parallel_children(|| {
-        let worker = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", TEST, "--nocapture"])
+        let name = "a_direct_capture_timeout_leaves_an_unrelated_group_member_alive";
+        let worker = rerun::again(module_path!(), name)
             .env(ROOT, fixture.path())
             .stdout(Stdio::piped())
             .spawn()
@@ -359,11 +324,7 @@ fn a_direct_capture_timeout_leaves_an_unrelated_group_member_alive() {
             rustix::process::Signal::KILL,
         );
         let _ = unrelated.wait();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
-        );
+        rerun::passed(&output, "the timed-out capture");
         assert!(survived, "the unrelated fixture sibling must survive");
         assert!(!Path::new("/proc").join(descendant.to_string()).exists());
     })

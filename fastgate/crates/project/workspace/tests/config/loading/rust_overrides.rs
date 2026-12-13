@@ -6,7 +6,7 @@ use fastgate_diag::codes::config as code;
 use fastgate_workspace::check::ClippyOptions;
 use fastgate_workspace::config::view::explain_target::explain_target;
 use fastgate_workspace::config::{
-    DebugInfo, FlagValue, OptLevel, ProfileValue, RunKind, SplitDebuginfo, load,
+    DebugInfo, FlagValue, OptLevel, ProfileValue, SplitDebuginfo, load,
 };
 use std::num::NonZeroU32;
 
@@ -29,16 +29,6 @@ runner = \"clippy\"
 version = \"0.1.90\"
 reads = [\"**/*.rs\"]
 ";
-
-fn rust_profile(
-    loaded: &fastgate_workspace::config::Loaded,
-    target: &str,
-) -> fastgate_workspace::config::TestProfile {
-    let RunKind::Rust(r) = &loaded.config.runs[target].kind else {
-        panic!("expected rust target {target}");
-    };
-    (*r.build.settings.profile).clone()
-}
 
 #[test]
 fn forbidden_rust_settings_fail_with_fg2037_across_every_table_and_global() {

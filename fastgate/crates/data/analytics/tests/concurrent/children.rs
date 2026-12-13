@@ -6,18 +6,10 @@ use super::{GO, KILLED, KILLED_ROUNDS, PROJECTS, ROUNDS, ROWS, SHARED_PROJECT, V
 use fastgate_analytics::Store;
 use fastgate_analytics::store::{MIGRATIONS, Migration};
 use fastgate_base::fs::atomic;
-use fastgate_store::{Area, Home, Located, ProjectId, Source};
+use fastgate_store::{Area, Home, ProjectId};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-pub(crate) fn home_at(root: &Path) -> Home {
-    let located = Located {
-        path: root.to_owned(),
-        source: Source::Variable,
-    };
-    Home::open(&located).expect("the home opens")
-}
 
 /// A project's cache folder, by its path alone: reading it creates nothing.
 pub(crate) fn project_path(root: &Path, project: &str) -> PathBuf {
@@ -59,7 +51,7 @@ pub(crate) fn writer(root: &Path, n: u32) {
         ROUNDS
     };
     barrier(root);
-    let home = home_at(root);
+    let home = Home::fixture(root);
     let own = project_dir(&home, PROJECTS[n as usize % PROJECTS.len()]);
     let shared = project_dir(&home, SHARED_PROJECT);
     let mut store = Store::open(&home).expect("the store opens");
@@ -88,7 +80,7 @@ pub(crate) fn writer(root: &Path, n: u32) {
 /// growth it reports is the victim's own. The parent kills it there.
 pub(crate) fn victim(root: &Path) {
     barrier(root);
-    let home = home_at(root);
+    let home = Home::fixture(root);
     let path = project_dir(&home, SHARED_PROJECT).join("victim.bin");
     let _ = atomic::write(&path, &payload(super::VICTIM, 0)).expect("first version");
     let wal = PathBuf::from(format!("{}-wal", home.path(Area::Store).display()));
@@ -121,7 +113,7 @@ pub(crate) fn victim(root: &Path) {
 /// openers early, inside `Home::open`, the switch to WAL or the migration.
 pub(crate) fn opener(root: &Path, n: u32) {
     barrier(root);
-    let home = home_at(root);
+    let home = Home::fixture(root);
     say("home");
     let mut store = Store::open(&home).expect("the store opens");
     say("store");
@@ -137,7 +129,7 @@ pub(crate) const COMMIT_ROWS: u32 = 2000;
 /// Writes about 4 MiB in one transaction and says `commit` just before it commits. The parent kills
 /// it a few milliseconds later, inside the commit or just after.
 pub(crate) fn committer(root: &Path) {
-    let home = home_at(root);
+    let home = Home::fixture(root);
     let mut store = Store::open(&home).expect("the store opens");
     say("ready");
     let filler = "c".repeat(2048);

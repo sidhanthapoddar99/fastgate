@@ -60,14 +60,9 @@ fn an_interrupt_at_an_inherited_payload_gate_never_starts_the_payload() {
         Class::Suite,
         1,
     );
-    let fastgate_queue::Launch::Started(started) = parent
-        .launch(&args, |cmd| {
-            cmd.envs(environment);
-        })
-        .expect("start inner foreground process")
-    else {
-        panic!("the enclosing run should start");
-    };
+    let started = helper::started(parent.launch(&args, |cmd| {
+        cmd.envs(environment);
+    }));
     let (pid, birth) = helper::command_identity(&started);
     await_file(dir.path(), "gate-paused");
     assert!(
@@ -334,12 +329,11 @@ fn a_run_inside_a_lease_takes_no_second_share() {
         )
         .expect("the outer run");
     let (argv, vars) = helper::helper_command(root, Mode::NoWait, "inner", "p", Class::Suite, 6);
-    let inner = match outer.launch(&argv, |cmd| {
+    let inner = helper::started(outer.launch(&argv, |cmd| {
         cmd.envs(vars);
-    }) {
-        Ok(fastgate_queue::Launch::Started(s)) => s.wait().expect("waits"),
-        other => panic!("{other:?}"),
-    };
+    }))
+    .wait()
+    .expect("waits");
     assert_eq!(
         inner.ended,
         fastgate_queue::Ended::Exited(exit_status(11)),
@@ -406,14 +400,9 @@ fn connections_claimed_inside_a_run_are_held_until_the_run_ends() {
         .expect("run a");
     let (argv, mut vars) = helper::helper_command(root, Mode::Claim, "ca", "p", Class::Suite, 1);
     vars.push(("FGQ_STAY".into(), "1".into()));
-    let fastgate_queue::Launch::Started(holding) = a
-        .launch(&argv, |c| {
-            c.envs(vars);
-        })
-        .expect("launch")
-    else {
-        panic!("cancelled")
-    };
+    let holding = helper::started(a.launch(&argv, |c| {
+        c.envs(vars);
+    }));
     assert_eq!(
         await_file(root, "claim-ca"),
         "11",
@@ -430,12 +419,11 @@ fn connections_claimed_inside_a_run_are_held_until_the_run_ends() {
         .admit(request("b", "p", Class::Suite, 2), Wait::No, &mut |_| {})
         .expect("run b");
     let (argv, vars) = helper::helper_command(root, Mode::Claim, "cb", "p", Class::Suite, 1);
-    let run_claim = |lease: &mut fastgate_queue::Lease, vars: Vec<(String, String)>| match lease
-        .launch(&argv, |c| {
+    let run_claim = |lease: &mut fastgate_queue::Lease, vars: Vec<(String, String)>| {
+        let claim = helper::started(lease.launch(&argv, |c| {
             c.envs(vars);
-        }) {
-        Ok(fastgate_queue::Launch::Started(s)) => s.wait().expect("waits").ended,
-        other => panic!("{other:?}"),
+        }));
+        claim.wait().expect("waits").ended
     };
     let waits = run_claim(&mut b, vars.clone());
     assert_eq!(

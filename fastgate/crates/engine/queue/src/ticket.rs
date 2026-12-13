@@ -56,25 +56,10 @@ pub(crate) fn fixture(
     threads: u32,
     memory: u64,
 ) -> Request {
-    use fastgate_schedule::model::{Ask, Cap, Class};
     Request {
-        run,
         worktree: worktree.to_owned(),
         project: project.into(),
         target: target.into(),
-        class: Class::Suite,
-        ask: Ask {
-            threads_min: threads,
-            threads_max: threads,
-            memory,
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
-        },
-        cap: Cap::default(),
-        checkout_cap: Cap::default(),
-        expected_ms: None,
-        memory_estimate: None,
+        ..Request::fixture(run.as_str(), threads, memory)
     }
 }

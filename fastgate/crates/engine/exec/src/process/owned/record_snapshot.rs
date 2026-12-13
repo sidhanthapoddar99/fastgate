@@ -71,21 +71,5 @@ fn snapshot() -> String {
 #[test]
 fn a_run_records_its_producers_and_slice_in_the_pinned_bytes() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/process/owned/record_snapshot.txt");
-    let now = snapshot();
-    if std::env::var_os("FASTGATE_WRITE_GOLDEN").is_some() {
-        std::fs::write(&path, &now).expect("write the snapshot");
-        return;
-    }
-    let committed = std::fs::read_to_string(&path).unwrap_or_else(|why| {
-        panic!(
-            "no record snapshot ({}): {why}. Record it on unchanged code with \
-             FASTGATE_WRITE_GOLDEN=1",
-            path.display()
-        )
-    });
-    assert!(
-        committed == now,
-        "the records a run leaves changed from {}:\n{now}",
-        path.display()
-    );
+    crate::snapshot::check(path, &snapshot(), "the records a run leaves");
 }

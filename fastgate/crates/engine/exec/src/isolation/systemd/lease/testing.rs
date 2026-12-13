@@ -1,7 +1,7 @@
 //! Hooks for tests of the queue that drive a lease's slice: built only for tests, never shipped.
 
 use super::client;
-use super::{Slice, SliceOwnership};
+use super::{Slice, SliceMemory, SliceOwnership};
 use crate::isolation::systemd::cgroup::manager::user_command;
 use crate::isolation::systemd::client::{Capture, run};
 use crate::isolation::systemd::scope::RetirementError;
@@ -26,6 +26,22 @@ pub(super) fn stall_probe(stall: Option<Stall>) {
     if let Some((entered, released)) = stall {
         entered.send(()).expect("report a blocked probe");
         let _ = released.recv_timeout(std::time::Duration::from_secs(3));
+    }
+}
+
+impl SliceMemory {
+    /// What a run whose slice counted no event leaves behind.
+    pub fn quiet(owner: SliceOwnership) -> Self {
+        Self {
+            owner,
+            kills: 0,
+            local_oom: 0,
+            local_max: 0,
+            max: 0,
+            cpu_usec: None,
+            kernel_memory_peak: None,
+            cap_at_peak: None,
+        }
     }
 }
 

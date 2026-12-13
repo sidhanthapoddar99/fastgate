@@ -23,14 +23,9 @@ fn nested_admissions_share_the_enclosing_runs_already_reserved_pool_even_when_al
     .map(Into::into)
     .collect();
     nested.extend(argv);
-    let fastgate_queue::Launch::Started(started) = outer
-        .launch(&nested, |cmd| {
-            cmd.envs(vars);
-        })
-        .expect("launch")
-    else {
-        panic!("unexpected cancellation");
-    };
+    let started = helper::started(outer.launch(&nested, |cmd| {
+        cmd.envs(vars);
+    }));
     assert_eq!(
         started.wait().expect("ends").ended,
         fastgate_queue::Ended::Exited(exit_status(0))
@@ -64,14 +59,9 @@ fn inside_a_damaged_lease(damage: impl FnOnce(&mut serde_json::Value)) -> i32 {
         "paused-inner",
     ].into_iter().map(Into::into).collect();
     paused.extend(argv);
-    let fastgate_queue::Launch::Started(started) = outer
-        .launch(&paused, |cmd| {
-            cmd.envs(vars).current_dir(root);
-        })
-        .expect("launch")
-    else {
-        panic!("unexpected cancellation");
-    };
+    let started = helper::started(outer.launch(&paused, |cmd| {
+        cmd.envs(vars).current_dir(root);
+    }));
     await_file(root, "ready");
     // Change the lease after the launcher checked its own identity and restore after nested
     // admission, to test the nested reader independently.
@@ -118,14 +108,9 @@ fn a_nested_fallback_command_keeps_its_lease_after_starting_a_new_session() {
         .into_iter()
         .chain(argv)
         .collect();
-    let fastgate_queue::Launch::Started(started) = outer
-        .launch(&argv, |cmd| {
-            cmd.envs(vars);
-        })
-        .expect("launch")
-    else {
-        panic!("unexpected cancel")
-    };
+    let started = helper::started(outer.launch(&argv, |cmd| {
+        cmd.envs(vars);
+    }));
     assert_eq!(
         started.wait().expect("ends").ended,
         fastgate_queue::Ended::Exited(exit_status(11))
@@ -162,14 +147,9 @@ fn a_nested_process_cannot_take_a_fresh_grant_after_its_group_loses_its_launcher
     .into_iter()
     .chain(argv)
     .collect();
-    let fastgate_queue::Launch::Started(started) = outer
-        .launch(&command, |cmd| {
-            cmd.envs(vars).current_dir(root);
-        })
-        .expect("launch")
-    else {
-        panic!("unexpected cancellation");
-    };
+    let started = helper::started(outer.launch(&command, |cmd| {
+        cmd.envs(vars).current_dir(root);
+    }));
     await_file(root, "ready");
     let launcher = procs::pin(started.pid()).expect("launcher");
     pidfd_send_signal(&launcher, Signal::KILL).expect("kill the launcher");

@@ -19,11 +19,7 @@ pub(super) struct Fixture {
 impl Fixture {
     pub(super) fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
-        let located = fastgate_store::Located {
-            path: temp.path().into(),
-            source: fastgate_store::Source::Default,
-        };
-        let home = Home::open(&located).unwrap();
+        let home = Home::fixture(temp.path());
         let project = ProjectId::explicit("ordinary-tests").unwrap();
         Self {
             root: tempfile::tempdir().unwrap(),

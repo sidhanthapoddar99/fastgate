@@ -1,0 +1,22 @@
+//! The check behind every committed snapshot in the engine's tests.
+
+use std::path::Path;
+
+/// Fails when `now` differs from the committed file at `path`; `what` says what the file pins.
+/// `FASTGATE_WRITE_GOLDEN=1` writes the file again after a deliberate change.
+#[track_caller]
+pub fn check(path: impl AsRef<Path>, now: &str, what: &str) {
+    let path = path.as_ref();
+    if std::env::var_os("FASTGATE_WRITE_GOLDEN").is_some() {
+        std::fs::create_dir_all(path.parent().expect("folder")).expect("snapshot folder");
+        std::fs::write(path, now).expect("write the snapshot");
+        return;
+    }
+    let file = path.display();
+    let committed = std::fs::read_to_string(path).unwrap_or_else(|why| {
+        panic!(
+            "no snapshot {file}: {why}. Record it on unchanged code with FASTGATE_WRITE_GOLDEN=1"
+        )
+    });
+    assert!(committed == now, "{what} changed from {file}:\n{now}");
+}

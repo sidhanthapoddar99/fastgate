@@ -1,5 +1,4 @@
 use super::*;
-use fastgate_store::{Located, Source};
 
 #[test]
 fn only_new_materially_worse_and_different_subjects_get_notices() {
@@ -22,11 +21,7 @@ fn only_new_materially_worse_and_different_subjects_get_notices() {
 #[test]
 fn snapshots_are_project_scoped_and_busy_publishers_do_not_wait() {
     let dir = tempfile::tempdir().unwrap();
-    let home = Home::open(&Located {
-        path: dir.path().to_owned(),
-        source: Source::Variable,
-    })
-    .unwrap();
+    let home = Home::fixture(dir.path());
     let a = ProjectId::explicit("a").unwrap();
     let b = ProjectId::explicit("b").unwrap();
     let deadline = Instant::now() + std::time::Duration::from_secs(2);
@@ -57,11 +52,7 @@ fn snapshots_are_project_scoped_and_busy_publishers_do_not_wait() {
 #[test]
 fn history_without_rung_provenance_is_never_used_for_a_native_trend() {
     let dir = tempfile::tempdir().unwrap();
-    let home = Home::open(&Located {
-        path: dir.path().to_owned(),
-        source: Source::Variable,
-    })
-    .unwrap();
+    let home = Home::fixture(dir.path());
     let project = ProjectId::explicit("project").unwrap();
     let mut store = crate::Store::open(&home).unwrap();
     let untyped = [1_000, 1_000, 1_000, 6_000, 6_000, 6_000].map(|wall| ("unit", wall));

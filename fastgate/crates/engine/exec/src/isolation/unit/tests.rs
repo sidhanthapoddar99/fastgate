@@ -165,20 +165,12 @@ fn the_group_backend_names_the_group_this_process_runs_in_for_a_run_with_swap_in
         assert_eq!(unit.close(), Ok(()));
         return;
     }
-    let test = concat!(
+    let output = crate::rerun::again(
         module_path!(),
-        "::the_group_backend_names_the_group_this_process_runs_in_for_a_run_with_swap_inherited"
+        "the_group_backend_names_the_group_this_process_runs_in_for_a_run_with_swap_inherited",
     )
-    .trim_start_matches("fastgate_exec::");
-    let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-        .args(["--exact", test, "--nocapture"])
-        .env(GROUP_CHILD, "1")
-        .output()
-        .expect("run the group child");
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && stdout.contains("1 passed"),
-        "{stdout}{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+    .env(GROUP_CHILD, "1")
+    .output()
+    .expect("run the group child");
+    crate::rerun::passed(&output, "the group child");
 }

@@ -92,15 +92,6 @@ fn expectations() -> String {
 #[test]
 fn every_v5_record_reads_and_writes_back_as_pinned() {
     let path = fixtures().join("expectations.txt");
-    let now = expectations();
-    if std::env::var_os("FASTGATE_WRITE_GOLDEN").is_some() {
-        std::fs::write(&path, &now).expect("write the expectations");
-        return;
-    }
-    let committed = std::fs::read_to_string(&path).expect("the committed expectations");
-    assert!(
-        committed == now,
-        "the v5 records no longer read or write back as {} says:\n{now}",
-        path.display()
-    );
+    let what = "how the v5 records read and write back";
+    fastgate_exec::snapshot::check(path, &expectations(), what);
 }

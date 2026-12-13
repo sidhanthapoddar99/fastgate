@@ -134,16 +134,6 @@ threads = 2
     assert_eq!(e.losers[0].place.value, serde_json::json!(2));
 }
 
-fn rust_profile(
-    loaded: &fastgate_workspace::config::Loaded,
-    target: &str,
-) -> fastgate_workspace::config::TestProfile {
-    let RunKind::Rust(r) = &loaded.config.runs[target].kind else {
-        panic!("expected rust target {target}");
-    };
-    (*r.build.settings.profile).clone()
-}
-
 #[test]
 fn row_5_project_value_wins_and_clears_lower_override() {
     let global = "[rust.test.profile]\nopt-level = 0\ndebug = 0\n";

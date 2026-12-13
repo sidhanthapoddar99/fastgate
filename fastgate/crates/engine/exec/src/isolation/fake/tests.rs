@@ -164,11 +164,6 @@ const HOST_CHILD: &str = "FG_TEST_FAKE_HOST_CHILD";
 
 #[test]
 fn the_host_backend_is_the_fake_a_test_selects() {
-    let name = concat!(
-        module_path!(),
-        "::the_host_backend_is_the_fake_a_test_selects"
-    )
-    .trim_start_matches("fastgate_exec::");
     match std::env::var(HOST_CHILD).as_deref() {
         Ok("good") => {
             let host = crate::isolation::Backend::host().expect("the selected fake");
@@ -184,19 +179,14 @@ fn the_host_backend_is_the_fake_a_test_selects() {
         _ => {}
     }
     for (role, selection) in [("good", "fake:macos"), ("bad", "fake:solaris")] {
-        let mut child = std::process::Command::new(std::env::current_exe().expect("test binary"));
-        child
-            .args(["--exact", name, "--nocapture"])
-            .env(HOST_CHILD, role)
-            .env(SELECT_ENV, selection);
+        let mut child = crate::rerun::again(
+            module_path!(),
+            "the_host_backend_is_the_fake_a_test_selects",
+        );
+        child.env(HOST_CHILD, role).env(SELECT_ENV, selection);
         let output = crate::isolation::group::tree::with_parallel_children(|| child.output())
             .expect("the child lease")
             .expect("run the child");
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        assert!(
-            output.status.success() && stdout.contains("1 passed"),
-            "{role}: {stdout}{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+        crate::rerun::passed(&output, role);
     }
 }

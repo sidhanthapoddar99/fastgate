@@ -4,7 +4,7 @@ mod ordering;
 mod priority;
 
 use super::*;
-use crate::model::{Ask, Cap, Class, Grant, LockMode, Priority, Slot, Who};
+use crate::model::{Cap, Class, LockMode, Slot};
 use std::path::PathBuf;
 
 const GIB: u64 = 1 << 30;
@@ -28,42 +28,12 @@ fn ticket(
     gib: u64,
     at: u64,
 ) -> Ticket {
-    Ticket {
-        format: 1,
-        run: RunId::new(run).expect("id"),
-        who: Who {
-            project: project.into(),
-            worktree: PathBuf::from("/w"),
-            target: "t".into(),
-            class,
-            priority: Priority::Normal,
-            pid: 1,
-            pid_start: 1,
-            boot_id: None,
-        },
-        ask: Ask {
-            threads_min: threads.0,
-            threads_max: threads.1,
-            memory: gib * GIB,
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
-        },
-        cap: Cap::default(),
-        checkout_cap: Cap::default(),
-        bounds: Vec::new(),
-        disk: None,
-        asked_at_ms: at,
-        seq: 0,
-        ledger_root: None,
-        registered_tick: None,
-        expected_ms: None,
-        memory_estimate: None,
-        policy: None,
-        parent: None,
-        needs: Vec::new(),
-    }
+    let mut ticket = Ticket::fixture(run, threads.1, gib * GIB);
+    ticket.who.project = project.into();
+    ticket.who.class = class;
+    ticket.ask.threads_min = threads.0;
+    ticket.asked_at_ms = at;
+    ticket
 }
 
 fn suite(run: &str, project: &str, at: u64) -> Ticket {
@@ -77,16 +47,7 @@ fn edit(run: &str, project: &str, at: u64) -> Ticket {
 fn live(t: Ticket, threads: u32) -> Live {
     let memory = t.ask.memory;
     Live {
-        lease: Lease {
-            ticket: t,
-            grant: Grant {
-                threads,
-                memory,
-                at_ms: 0,
-                order: None,
-            },
-            kept: None,
-        },
+        lease: Lease::fixture(t, threads),
         memory_now: Some(memory),
         cpu_threads: None,
         age_ms: 60_000,

@@ -6,12 +6,11 @@
 
 use super::*;
 use fastgate_base::amount::Amount;
-use fastgate_schedule::model::{Cap, Class};
+use fastgate_schedule::model::Class;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::Path;
-use std::time::Duration;
 
 thread_local! {
     static LOG: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
@@ -84,11 +83,8 @@ pub(super) fn record(
 
 fn queue(dir: &Path) -> Queue {
     let limits = Limits {
-        reserve_cpu: Amount::Count(0),
         reserve_memory: Some(Amount::Count(4 * GIB)),
-        memory_floor: Amount::Count(GIB / 4),
-        disk_floor: Amount::Count(0),
-        starve_after: Duration::from_secs(600),
+        ..Limits::fixture(GIB / 4)
     };
     let mut q = Queue::new(Store::at(&dir.join("queue")).expect("store"), limits);
     q.probe = Probe::Fixed(Machine::fixed(16, 64 * GIB, 64 * GIB));
@@ -107,12 +103,10 @@ fn request(words: &[&str]) -> Request {
     };
     let mut ask = Ask {
         threads_min: min.parse().expect("threads"),
-        threads_max: max.parse().expect("threads"),
-        memory: mib.parse::<u64>().expect("MiB") * MIB,
-        temp: None,
-        slots: Default::default(),
-        locks: Default::default(),
-        alone: false,
+        ..Ask::resources(
+            max.parse().expect("threads"),
+            mib.parse::<u64>().expect("MiB") * MIB,
+        )
     };
     match rest {
         [] => {}
@@ -125,16 +119,12 @@ fn request(words: &[&str]) -> Request {
         other => panic!("unknown admit option {other:?}"),
     }
     Request {
-        run: RunId::new(run).expect("run ID"),
         project: "fixture".into(),
         worktree: "/fixture".into(),
         target: (*run).into(),
         class,
         ask,
-        cap: Cap::default(),
-        expected_ms: None,
-        memory_estimate: None,
-        checkout_cap: Cap::default(),
+        ..Request::fixture(run, 1, 0)
     }
 }
 
@@ -186,15 +176,5 @@ fn replay() -> String {
 #[test]
 fn the_admission_script_plans_as_pinned() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/admit/plan_sequence/expected.txt");
-    let now = replay();
-    if std::env::var_os("FASTGATE_WRITE_GOLDEN").is_some() {
-        std::fs::write(&path, &now).expect("write the plan sequence");
-        return;
-    }
-    let committed = std::fs::read_to_string(&path).expect("the committed plan sequence");
-    assert!(
-        committed == now,
-        "the admission plans differ from {}:\n{now}",
-        path.display()
-    );
+    fastgate_exec::snapshot::check(path, &replay(), "the admission plans");
 }

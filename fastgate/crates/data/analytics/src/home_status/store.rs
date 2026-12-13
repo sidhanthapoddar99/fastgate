@@ -100,16 +100,12 @@ impl Seen {
 mod tests {
     use super::*;
     use crate::Store;
-    use fastgate_store::{Home, Located, Source};
+    use fastgate_store::Home;
 
     #[test]
     fn a_store_written_during_the_read_is_unknown_never_a_stale_number() {
         let dir = tempfile::tempdir().expect("temp");
-        let located = Located {
-            path: dir.path().join("h"),
-            source: Source::Variable,
-        };
-        let home = Home::open(&located).expect("open");
+        let home = Home::fixture(dir.path().join("h"));
         drop(Store::open(&home).expect("store"));
         let path = home.path(Area::Store);
         let mut findings = Vec::new();

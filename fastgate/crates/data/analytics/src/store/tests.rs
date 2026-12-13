@@ -317,11 +317,7 @@ fn a_newer_store_is_refused_before_its_journal_mode_changes() {
 #[test]
 fn a_store_from_before_the_runs_filter_column_is_left_alone_and_never_written() {
     let dir = tempfile::tempdir().expect("temp");
-    let located = fastgate_store::Located {
-        path: dir.path().join("h"),
-        source: fastgate_store::Source::Variable,
-    };
-    let home = fastgate_store::Home::open(&located).expect("open");
+    let home = fastgate_store::Home::fixture(dir.path().join("h"));
     // Unreleased builds wrote schema 2 without `run.filter` into `store-v1.sqlite`.
     let old = home.root().join("store-v1.sqlite");
     let conn = rusqlite::Connection::open(&old).expect("old");

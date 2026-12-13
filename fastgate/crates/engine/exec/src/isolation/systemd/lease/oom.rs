@@ -651,9 +651,8 @@ mod reset_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs::{self, Permissions};
-    use std::os::unix::fs::PermissionsExt;
-    use std::process::Command;
+    use crate::rerun;
+    use std::fs;
 
     #[test]
     fn a_memory_sample_reads_only_local_events() {
@@ -762,18 +761,12 @@ mod tests {
     fn reading_a_failed_scope_preserves_its_replacements_failure() {
         const MODE: &str = "FGQ_TEST_SCOPE_REPLACEMENT";
         const ORIGINAL: &str = "0123456789abcdef0123456789abcdef";
-        let test = concat!(
-            module_path!(),
-            "::reading_a_failed_scope_preserves_its_replacements_failure"
-        )
-        .trim_start_matches("fastgate_exec::");
         if std::env::var_os(MODE).is_some() {
             assert_eq!(scope_killed("fixture.scope", ORIGINAL).0, Ok(true));
             return;
         }
         let fixture = tempfile::tempdir().expect("fixture");
         let dir = fixture.path();
-        let shim = dir.join("systemctl");
         fs::write(
             dir.join("scope"),
             format!(
@@ -781,20 +774,13 @@ mod tests {
             ),
         )
         .expect("original scope");
-        fs::write(&shim, REPLACE_FAILED_SCOPE).expect("scripted manager");
-        fs::set_permissions(shim, Permissions::from_mode(0o700)).expect("executable manager");
-        let output = Command::new(std::env::current_exe().expect("test binary"))
-            .args(["--exact", test])
-            .current_dir(dir)
-            .env("PATH", dir)
+        rerun::client(dir, "systemctl", REPLACE_FAILED_SCOPE);
+        let name = "reading_a_failed_scope_preserves_its_replacements_failure";
+        let output = rerun::scripted(module_path!(), name, dir)
             .env(MODE, "1")
             .output()
             .expect("read the scope through the scripted manager");
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stdout)
-        );
+        rerun::passed(&output, "the replaced scope");
         assert_eq!(
             fs::read_to_string(dir.join("scope")).expect("scope state"),
             SUCCESSOR
@@ -802,8 +788,7 @@ mod tests {
     }
 
     const SUCCESSOR: &str = "LoadState=loaded\nActiveState=failed\nResult=exit-code\nInvocationID=11111111111111111111111111111111\n";
-    const REPLACE_FAILED_SCOPE: &str = r#"#!/bin/sh
-set -eu
+    const REPLACE_FAILED_SCOPE: &str = r#"set -eu
 case "$2" in
     show)
         /bin/cat scope
@@ -813,8 +798,7 @@ case "$2" in
         printf '%s\n' LoadState=loaded ActiveState=inactive Result=success InvocationID=11111111111111111111111111111111 > scope
         ;;
     *) exit 2 ;;
-esac
-"#;
+esac"#;
 
     #[test]
     fn a_verified_slice_cap_explains_an_oom_also_recorded_for_its_launcher_scope() {

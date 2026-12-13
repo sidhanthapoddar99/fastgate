@@ -967,14 +967,8 @@ mod tests {
             peak: Some(4096),
         };
         let replacement = SliceMemory {
-            owner: replacement,
             kills: 7,
-            local_oom: 0,
-            local_max: 0,
-            max: 0,
-            cpu_usec: None,
-            kernel_memory_peak: None,
-            cap_at_peak: None,
+            ..SliceMemory::quiet(replacement)
         };
         Replaced {
             store,
@@ -1153,14 +1147,8 @@ mod tests {
         let ack_path = reserve_ack(&fixture.store, &fixture.registration).expect("reserve");
         let owner = fixture.original.owner;
         let evidence = SliceMemory {
-            owner: owner.clone(),
-            kills: 0,
-            local_oom: 0,
-            local_max: 0,
             max: 7,
-            cpu_usec: None,
-            kernel_memory_peak: None,
-            cap_at_peak: None,
+            ..SliceMemory::quiet(owner.clone())
         };
         let ack = terminal_ack(&ack_path, fixture.registration.seq, Some(&evidence));
         let waiter = fixture_waiter(fixture.store, fixture.registration, fixture.slice, ack_path);
@@ -1186,14 +1174,8 @@ mod tests {
         let ack_path = reserve_ack(&fixture.store, &fixture.registration).expect("reserve");
         let code = ExitStatus::from_raw(7 << 8);
         let mut memory = SliceMemory {
-            owner: fixture.original.owner,
-            kills: 0,
-            local_oom: 0,
-            local_max: 0,
             max: 7,
-            cpu_usec: None,
-            kernel_memory_peak: None,
-            cap_at_peak: None,
+            ..SliceMemory::quiet(fixture.original.owner)
         };
         let mut ack = terminal_ack(&ack_path, fixture.registration.seq, Some(&memory));
         ack.end = Some(code);

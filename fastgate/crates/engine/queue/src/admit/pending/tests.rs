@@ -8,7 +8,6 @@ use fastgate_base::amount::Amount;
 use fastgate_schedule::Wait;
 use fastgate_schedule::model::{Kept, Limits, Machine};
 use std::cell::Cell;
-use std::time::Duration;
 
 const GIB: u64 = 1 << 30;
 
@@ -22,9 +21,7 @@ fn a_grant_records_the_reserve_of_the_machine_reading_it_planned_on() {
     let limits = Limits {
         reserve_cpu: Amount::Count(1),
         reserve_memory: Some(Amount::Count(2 * GIB)),
-        memory_floor: Amount::Count(GIB),
-        disk_floor: Amount::Count(0),
-        starve_after: Duration::from_secs(600),
+        ..Limits::fixture(GIB)
     };
     let mut queue = Queue::new(Store::at(&dir.path().join("queue")).expect("store"), limits);
     queue.scopes = false;
@@ -54,11 +51,9 @@ fn a_grant_records_the_reserve_of_the_machine_reading_it_planned_on() {
 fn a_waiter_whose_disk_check_fails_still_sweeps_the_claimed_orphans() {
     let dir = tempfile::tempdir().expect("temp");
     let limits = Limits {
-        reserve_cpu: Amount::Count(0),
         reserve_memory: None,
-        memory_floor: Amount::Count(0),
         disk_floor: Amount::Count(u64::MAX >> 1),
-        starve_after: Duration::from_secs(600),
+        ..Limits::fixture(0)
     };
     let mut queue = Queue::new(Store::at(&dir.path().join("queue")).expect("store"), limits);
     queue.scopes = false;

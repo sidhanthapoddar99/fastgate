@@ -1,7 +1,7 @@
 //! A real queue launcher must reopen the same store and retire its own lease.
 
 use super::{helper, serial};
-use fastgate_queue::{Ended, Launch, RunState};
+use fastgate_queue::{Ended, RunState};
 use fastgate_schedule::{Class, Wait};
 use std::time::{Duration, Instant};
 
@@ -20,20 +20,15 @@ fn the_queue_holds_the_real_lease_through_worker_retirement() {
         .expect("job lease");
 
     assert_eq!(queue.store.state(&id).unwrap(), Some(RunState::Running));
-    let Launch::Started(started) = lease
-        .launch_with_memory_wait(
-            &["touch".into(), "payload-ran".into()],
-            fastgate_queue::launch::StartWait::Until(
-                fastgate_base::deadline::MonotonicDeadline::from_instant(deadline).unwrap(),
-            ),
-            |proc| {
-                proc.current_dir(dir.path());
-            },
-        )
-        .expect("the real launcher reopened the store")
-    else {
-        panic!("unexpected cancellation");
-    };
+    let started = helper::started(lease.launch_with_memory_wait(
+        &["touch".into(), "payload-ran".into()],
+        fastgate_queue::launch::StartWait::Until(
+            fastgate_base::deadline::MonotonicDeadline::from_instant(deadline).unwrap(),
+        ),
+        |proc| {
+            proc.current_dir(dir.path());
+        },
+    ));
     let finished = started.wait().expect("the owned tree retired");
     assert!(matches!(finished.ended, Ended::Exited(status) if status.success()));
     assert_eq!(finished.left, 0);

@@ -3,7 +3,7 @@
 
 use super::{held, helper, serial};
 use fastgate_base::RunId;
-use fastgate_queue::{Ended, Finished, Launch, Lease, Queue, Started};
+use fastgate_queue::{Ended, Finished, Lease, Queue, Started};
 use fastgate_schedule::{Class, Wait};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -26,14 +26,9 @@ fn run_then(dir: &Path, change: impl FnOnce(&Path)) -> Finished {
         "floor-fixture".into(),
         natural.clone().into_os_string(),
     ];
-    let Launch::Started(started) = lease
-        .launch(&payload, |cmd| {
-            cmd.stdin(input);
-        })
-        .expect("launch")
-    else {
-        panic!("no cancel was asked for");
-    };
+    let started = helper::started(lease.launch(&payload, |cmd| {
+        cmd.stdin(input);
+    }));
     let mut run = helper::HeldLaunch::new(started, gate);
     let proof = run.gate.ready();
     change(&meminfo);
@@ -97,9 +92,7 @@ fn a_capped_allocation_is_retired_with_an_observed_peak() {
     let mut payload = helper::launcher();
     *payload.last_mut().expect("internal child mode") = "fgq-allocate".into();
     payload.push(meminfo.into());
-    let Launch::Started(started) = lease.launch(&payload, |_| {}).expect("launch") else {
-        panic!("not started")
-    };
+    let started = helper::started(lease.launch(&payload, |_| {}));
     let finished = started.wait().expect("settled");
     assert!(
         matches!(finished.ended, Ended::Retired(ref why) if why.contains("machine memory low"))
@@ -137,14 +130,15 @@ fn a_sampled_write_cap_stops_the_owned_live_tree() {
         dir.path().join("writes").into_os_string(),
     ];
     let interrupt = Interrupt::catch().expect("interrupt");
-    let Launch::Started(started) = lease
-        .launch_observed_with_write_cap(&payload, StartWait::No, &interrupt, Some(8 << 20), |cmd| {
+    let started = helper::started(lease.launch_observed_with_write_cap(
+        &payload,
+        StartWait::No,
+        &interrupt,
+        Some(8 << 20),
+        |cmd| {
             cmd.stdin(input);
-        })
-        .expect("launch")
-    else {
-        panic!("not started");
-    };
+        },
+    ));
     // Waiting answers the launcher's foreground authorization. The payload holds after writing
     // so its normal completion cannot be confused with a live write-cap stop.
     let finished = started.wait_observed(&interrupt, |_| {}).expect("settled");
@@ -302,14 +296,9 @@ fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
     command.extend(helper::launcher());
     *command.last_mut().expect("internal helper mode") = "fgq-oom-scope".into();
     command.push((OOM_CAP + (64 << 20)).to_string().into());
-    let Launch::Started(started) = lease
-        .launch(&command, |cmd| {
-            cmd.stdin(input);
-        })
-        .expect("launch")
-    else {
-        panic!("the command did not start");
-    };
+    let started = helper::started(lease.launch(&command, |cmd| {
+        cmd.stdin(input);
+    }));
     let mut run = helper::HeldLaunch::new(started, gate);
     let proof = run.gate.ready().duplicate();
     wait_for_start_receipt(run.started());
@@ -391,9 +380,7 @@ fn start_oom_fixture(q: &Queue) -> (Lease, Box<Started>, held::Gate) {
     let launch = lease.launch(&command, |cmd| {
         cmd.stdin(input);
     });
-    let Launch::Started(started) = launch.expect("launch") else {
-        panic!("the command did not start");
-    };
+    let started = helper::started(launch);
     (lease, started, gate)
 }
 

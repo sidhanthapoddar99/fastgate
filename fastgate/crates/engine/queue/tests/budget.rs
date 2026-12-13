@@ -4,7 +4,7 @@ use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
 use fastgate_queue::{Probe, Queue, Store};
 use fastgate_schedule::Machine;
-use fastgate_schedule::{Ask, Cap, Class, Limits, Request, Wait};
+use fastgate_schedule::{Class, Limits, Request, Wait};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -12,11 +12,8 @@ const GIB: u64 = 1 << 30;
 
 fn queue(dir: &Path, reserve: u64) -> Queue {
     let limits = Limits {
-        reserve_cpu: Amount::Count(0),
         reserve_memory: Some(Amount::Count(reserve)),
-        memory_floor: Amount::Count(GIB / 4),
-        disk_floor: Amount::Count(0),
-        starve_after: Duration::from_secs(600),
+        ..Limits::fixture(GIB / 4)
     };
     let mut q = Queue::new(Store::at(&dir.join("queue")).expect("store"), limits);
     q.probe = Probe::Fixed(Machine::fixed(32, 64 * GIB, 64 * GIB));
@@ -26,24 +23,9 @@ fn queue(dir: &Path, reserve: u64) -> Queue {
 
 fn request(run: &str, class: Class, memory: u64) -> Request {
     Request {
-        run: RunId::new(run).expect("id"),
         project: run.into(),
-        worktree: "/w".into(),
-        target: "t".into(),
         class,
-        ask: Ask {
-            threads_min: 1,
-            threads_max: 1,
-            memory,
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
-        },
-        cap: Cap::default(),
-        expected_ms: None,
-        memory_estimate: None,
-        checkout_cap: Cap::default(),
+        ..Request::fixture(run, 1, memory)
     }
 }
 

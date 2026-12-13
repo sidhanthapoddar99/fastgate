@@ -140,6 +140,15 @@ fn own_cgroup() -> String {
         .to_owned()
 }
 
+/// This process's cgroup, and where the swap limit of the one above it goes under `root`.
+fn swap_limit(root: &Path) -> (String, PathBuf) {
+    let own = own_cgroup();
+    let above = Path::new(&own).parent().expect("a parent");
+    let folder = root.join(above.strip_prefix("/").expect("absolute"));
+    std::fs::create_dir_all(&folder).expect("mkdir");
+    (own, folder.join("memory.swap.max"))
+}
+
 /// The exit of a child that refused to start its work, because it could not see itself under its
 /// slice with swap off.
 const REFUSED_EXIT: i32 = 125;
@@ -147,13 +156,7 @@ const REFUSED_EXIT: i32 = 125;
 #[test]
 fn a_child_starts_its_command_only_under_its_slice_with_swap_off() {
     let dir = tempfile::tempdir().expect("temp");
-    let want = own_cgroup();
-    let parent = Path::new(&want).parent().expect("a parent").to_owned();
-    let limit = dir
-        .path()
-        .join(parent.strip_prefix("/").expect("absolute"))
-        .join("memory.swap.max");
-    std::fs::create_dir_all(limit.parent().expect("folder")).expect("mkdir");
+    let (want, limit) = swap_limit(dir.path());
     let marker = dir.path().join("m");
     for (value, starts) in [(Some("0\n"), true), (Some("max\n"), false), (None, false)] {
         let _ = std::fs::remove_file(&limit);
@@ -182,13 +185,7 @@ fn a_child_starts_its_command_only_under_its_slice_with_swap_off() {
 #[test]
 fn the_check_sets_the_targets_settings_only_after_it_and_for_the_command_alone() {
     let dir = tempfile::tempdir().expect("temp");
-    let want = own_cgroup();
-    let parent = Path::new(&want).parent().expect("a parent").to_owned();
-    let limit = dir
-        .path()
-        .join(parent.strip_prefix("/").expect("absolute"))
-        .join("memory.swap.max");
-    std::fs::create_dir_all(limit.parent().expect("folder")).expect("mkdir");
+    let (want, limit) = swap_limit(dir.path());
     std::fs::write(&limit, "0\n").expect("write");
     let marker = dir.path().join("m");
     let env = [

@@ -4,6 +4,8 @@
 //! numbers in, so every rule can be tested on any machine.
 
 pub mod claim;
+#[cfg(any(test, feature = "test-defaults"))]
+mod fixtures;
 pub mod model;
 pub mod reason;
 pub mod request;

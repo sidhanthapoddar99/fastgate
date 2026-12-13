@@ -465,54 +465,12 @@ mod occupancy_tests;
 pub(super) mod tests {
     use super::*;
     use crate::store::LaunchRecord;
-    use fastgate_schedule::model::{Ask, Cap, Class, Grant, Priority, Who};
+    use fastgate_schedule::model::Class;
 
     pub(crate) fn lease(run: &str, threads: u32, memory: u64) -> Lease {
-        Lease {
-            ticket: Ticket {
-                format: FORMAT,
-                run: RunId::new(run).expect("id"),
-                who: Who {
-                    project: "p".into(),
-                    worktree: PathBuf::from("/w"),
-                    target: "t".into(),
-                    class: Class::Edit,
-                    priority: Priority::Normal,
-                    pid: 1,
-                    pid_start: 1,
-                    boot_id: None,
-                },
-                ask: Ask {
-                    threads_min: threads,
-                    threads_max: threads,
-                    memory,
-                    temp: None,
-                    slots: Default::default(),
-                    locks: Default::default(),
-                    alone: false,
-                },
-                cap: Cap::default(),
-                checkout_cap: Cap::default(),
-                bounds: Vec::new(),
-                disk: None,
-                asked_at_ms: 0,
-                seq: 0,
-                ledger_root: None,
-                registered_tick: None,
-                expected_ms: None,
-                memory_estimate: None,
-                policy: None,
-                parent: None,
-                needs: Vec::new(),
-            },
-            grant: Grant {
-                threads,
-                memory,
-                at_ms: 0,
-                order: None,
-            },
-            kept: None,
-        }
+        let mut ticket = Ticket::fixture(run, threads, memory);
+        ticket.who.class = Class::Edit;
+        Lease::fixture(ticket, threads)
     }
 
     fn incomplete_submission(store: &Store, bytes: usize) -> (RunId, PathBuf) {

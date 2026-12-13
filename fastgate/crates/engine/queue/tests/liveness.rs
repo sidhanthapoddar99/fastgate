@@ -2,14 +2,13 @@
 //! lock, a launch record, a process group or a folder that cannot be read keeps it.
 
 use fastgate_base::RunId;
-use fastgate_base::amount::Amount;
 use fastgate_queue::TreeState;
 use fastgate_queue::machine::procs;
 use fastgate_queue::store::{LaunchRecord, Stage};
 use fastgate_queue::{Probe, Queue, Store};
 use fastgate_schedule::Machine;
 use fastgate_schedule::Wait;
-use fastgate_schedule::{Ask, Cap, Class, Limits, Request};
+use fastgate_schedule::{Limits, Request};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::time::Duration;
@@ -17,39 +16,14 @@ use std::time::Duration;
 const GIB: u64 = 1 << 30;
 
 fn queue(dir: &Path) -> Queue {
-    let limits = Limits {
-        reserve_cpu: Amount::Count(0),
-        reserve_memory: Some(Amount::Count(0)),
-        memory_floor: Amount::Count(GIB),
-        disk_floor: Amount::Count(0),
-        starve_after: Duration::from_secs(600),
-    };
-    let mut q = Queue::new(Store::at(&dir.join("queue")).expect("store"), limits);
+    let store = Store::at(&dir.join("queue")).expect("store");
+    let mut q = Queue::new(store, Limits::fixture(GIB));
     q.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
     q
 }
 
 fn request(run: &str, threads: u32) -> Request {
-    Request {
-        run: RunId::new(run).expect("id"),
-        project: "p".into(),
-        worktree: "/w".into(),
-        target: "t".into(),
-        class: Class::Suite,
-        ask: Ask {
-            threads_min: threads,
-            threads_max: threads,
-            memory: GIB,
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
-        },
-        cap: Cap::default(),
-        expected_ms: None,
-        memory_estimate: None,
-        checkout_cap: Cap::default(),
-    }
+    Request::fixture(run, threads, GIB)
 }
 
 /// A lease for `run` on disk that no one holds the lock of, with `record` as its launch record:

@@ -3,7 +3,9 @@
 #![allow(dead_code)]
 
 use fastgate_diag::Diagnostic;
-use fastgate_workspace::config::{Find, FlagValue, LoadOptions, Loaded, Source, load};
+use fastgate_workspace::config::{
+    Find, FlagValue, LoadOptions, Loaded, RunKind, Source, TestProfile, load,
+};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
@@ -96,4 +98,12 @@ pub(super) fn assert_budget(
     assert_eq!(l.config.budget, Duration::from_secs(secs), "from {source}");
     let got = budget_source(&l);
     assert!(got.ends_with(source), "{got} is not {source}");
+}
+
+/// The test profile of the Rust target `target`.
+pub(super) fn rust_profile(loaded: &Loaded, target: &str) -> TestProfile {
+    let RunKind::Rust(r) = &loaded.config.runs[target].kind else {
+        panic!("expected rust target {target}");
+    };
+    (*r.build.settings.profile).clone()
 }

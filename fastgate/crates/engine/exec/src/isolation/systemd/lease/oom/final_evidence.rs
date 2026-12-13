@@ -136,14 +136,10 @@ mod tests {
         let counter = dir.path().join("memory.events.local");
         fs::write(&counter, "max 2\noom 1\noom_kill 1\n").expect("scope counters");
         let memory = SliceMemory {
-            owner: SliceOwnership::Unverified,
-            kills: 0,
-            local_oom: 0,
             local_max: 3,
             max: 3,
-            cpu_usec: None,
             kernel_memory_peak: Some(1024),
-            cap_at_peak: None,
+            ..SliceMemory::quiet(SliceOwnership::Unverified)
         };
         let evidence = scope.finish_scope(Ok(memory.clone()), None, |unit, fields| {
             assert_eq!(unit, UNIT);
@@ -182,16 +178,7 @@ mod tests {
         let counter = dir.path().join("memory.events.local");
         for (kills, killed) in [(0, false), (1, true)] {
             fs::write(&counter, format!("max 1\noom 1\noom_kill {kills}\n")).expect("counters");
-            let memory = SliceMemory {
-                owner: SliceOwnership::Unverified,
-                kills: 0,
-                local_oom: 0,
-                local_max: 0,
-                max: 0,
-                cpu_usec: None,
-                kernel_memory_peak: None,
-                cap_at_peak: None,
-            };
+            let memory = SliceMemory::quiet(SliceOwnership::Unverified);
             let evidence = scope.finish_scope(Ok(memory), None, |_, _| Ok(running.clone()));
             assert_eq!(evidence.scope_kill, Ok(killed));
             assert_eq!(evidence.memory.expect("bound sample").kills, kills);
@@ -227,16 +214,7 @@ mod tests {
             let running = format!(
                 "LoadState=loaded\nActiveState=active\nResult=success\nControlGroup=/{UNIT}\nControlGroupId={id}\nInvocationID={INVOCATION}\n"
             );
-            let memory = SliceMemory {
-                owner: SliceOwnership::Unverified,
-                kills: 0,
-                local_oom: 0,
-                local_max: 0,
-                max: 0,
-                cpu_usec: None,
-                kernel_memory_peak: None,
-                cap_at_peak: None,
-            };
+            let memory = SliceMemory::quiet(SliceOwnership::Unverified);
             let evidence = scope.finish_scope(Ok(memory), None, |_, _| Ok(running.clone()));
             assert_eq!(evidence.scope_kill, Ok(true), "marked: {mark}");
         }

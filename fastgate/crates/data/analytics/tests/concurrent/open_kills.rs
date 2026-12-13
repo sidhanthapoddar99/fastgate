@@ -3,10 +3,11 @@
 //! store must pass SQLite's integrity check, and a transaction must be all there or not at all.
 
 use super::DEADLINE;
-use super::children::{COMMIT_ROWS, home_at};
+use super::children::COMMIT_ROWS;
 use super::procs::{Guard, random, spawn};
 use super::run::integrity;
 use fastgate_analytics::{Store, store::MIGRATIONS};
+use fastgate_store::Home;
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
@@ -57,7 +58,7 @@ fn open_round(seed: &mut u64, phases: &mut BTreeMap<&'static str, u32>) {
             "opener {n} failed after a kill"
         );
     }
-    let home = home_at(&root);
+    let home = Home::fixture(&root);
     let store = Store::open(&home).expect("the store opens after the kills");
     let last = MIGRATIONS.last().map_or(0, |m| m.version);
     assert_eq!(store.schema().expect("schema").written, last);

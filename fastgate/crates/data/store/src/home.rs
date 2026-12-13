@@ -69,6 +69,15 @@ impl Home {
         Ok(Self { root, warnings })
     }
 
+    /// A test's own home at `path`. Opens as any home does, so it refuses the account's own.
+    #[cfg(any(test, feature = "test-home"))]
+    #[track_caller]
+    pub fn fixture(path: impl Into<PathBuf>) -> Self {
+        let source = crate::Source::Variable;
+        let path = path.into();
+        Self::open(&Located { path, source }).expect("the test's home opens")
+    }
+
     /// Warnings from opening the home, such as a write that may not survive a power cut. A command
     /// adds them to its output.
     pub fn warnings(&self) -> &[Diagnostic] {

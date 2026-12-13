@@ -2,12 +2,10 @@
 //! after a run asked still counts the runs under it, and one lowered below the ask, or that cannot
 //! be read, ends the wait.
 
-use fastgate_base::RunId;
-use fastgate_base::amount::Amount;
 use fastgate_diag::codes::queue as code;
 use fastgate_queue::{Probe, Queue, Store};
 use fastgate_schedule::Machine;
-use fastgate_schedule::{Ask, Cap, Class, Limits, Request, Wait};
+use fastgate_schedule::{Limits, Request, Wait};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -24,14 +22,8 @@ fn cgroup(dir: &Path, max: &str) -> PathBuf {
 }
 
 fn queue(dir: &Path, cg: &Path) -> Queue {
-    let limits = Limits {
-        reserve_cpu: Amount::Count(0),
-        reserve_memory: Some(Amount::Count(0)),
-        memory_floor: Amount::Count(GIB),
-        disk_floor: Amount::Count(0),
-        starve_after: Duration::from_secs(600),
-    };
-    let mut q = Queue::new(Store::at(&dir.join("queue")).expect("store"), limits);
+    let store = Store::at(&dir.join("queue")).expect("store");
+    let mut q = Queue::new(store, Limits::fixture(GIB));
     q.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
     q.cgroups = vec![cg.to_path_buf()];
     q
@@ -39,24 +31,8 @@ fn queue(dir: &Path, cg: &Path) -> Queue {
 
 fn request(run: &str, threads: u32, memory: u64) -> Request {
     Request {
-        run: RunId::new(run).expect("id"),
         project: run.into(),
-        worktree: "/w".into(),
-        target: "t".into(),
-        class: Class::Suite,
-        ask: Ask {
-            threads_min: threads,
-            threads_max: threads,
-            memory,
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
-        },
-        cap: Cap::default(),
-        expected_ms: None,
-        memory_estimate: None,
-        checkout_cap: Cap::default(),
+        ..Request::fixture(run, threads, memory)
     }
 }
 
