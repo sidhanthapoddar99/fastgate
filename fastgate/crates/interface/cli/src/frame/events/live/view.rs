@@ -171,7 +171,9 @@ fn left(ms: Option<u64>, unknown: &str) -> String {
 /// What stays when the run ends: a line per target, the verdict, `next` and the log.
 pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
     let fails = failures::from_document(doc);
-    let mut ended: Vec<Ended> = rows(doc, "targets").map(|t| target(t, &fails)).collect();
+    let mut ended: Vec<Ended> = rows(doc, "targets")
+        .map(|t| target(doc, t, &fails))
+        .collect();
     for name in rows(&doc["stopped"], "untouched_targets").filter_map(Value::as_str) {
         if !ended.iter().any(|t| t.name == name) {
             ended.push(not_run(name, "not run"));
@@ -200,7 +202,7 @@ fn not_run(name: &str, why: &str) -> Ended {
     }
 }
 
-fn target(t: &Value, fails: &[Failure]) -> Ended {
+fn target(doc: &Value, t: &Value, fails: &[Failure]) -> Ended {
     let name = t["name"].as_str().unwrap_or_default();
     let mark = match t["status"].as_str() {
         Some("passed") => Mark::Passed,
@@ -220,7 +222,9 @@ fn target(t: &Value, fails: &[Failure]) -> Ended {
         fails.iter().find(|f| f.target == name).map_or_else(
             || {
                 let log = t["log"].as_str().filter(|l| !l.is_empty());
-                log.map_or_else(|| "see the run's log".to_owned(), |l| format!("see {l}"))
+                crate::runview::faults::of_target(doc, name)
+                    .or_else(|| Some(format!("see {}", log?)))
+                    .unwrap_or_else(|| "see the run's log".to_owned())
             },
             headline,
         )

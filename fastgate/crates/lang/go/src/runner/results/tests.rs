@@ -124,3 +124,64 @@ fn a_package_that_passes_without_a_case_is_named_unless_it_has_none() {
         assert_eq!(results.silent.len(), silent, "{notes}");
     }
 }
+
+/// What becomes of `TestA` in a package that runs it once for each of `runs`, as a `TestMain` that
+/// calls `m.Run` twice does. `None` is a run that never ends.
+fn repeated(runs: &[Option<(&str, f64)>]) -> Results {
+    let event =
+        |action: &str, more: &str| format!(r#"{{"Action":"{action}","Package":"p"{more}}}"#);
+    let mut lines = vec![event("start", "")];
+    let mut failed = false;
+    for run in runs {
+        lines.push(event("run", r#","Test":"TestA""#));
+        if let Some((end, seconds)) = run {
+            failed |= *end == "fail";
+            lines.push(event(
+                end,
+                &format!(r#","Test":"TestA","Elapsed":{seconds}"#),
+            ));
+        }
+    }
+    failed |= runs.contains(&None);
+    if !failed {
+        lines.push(event("output", r#","Output":"ok  \tp\t0.5s\n""#));
+    }
+    lines.push(event(if failed { "fail" } else { "pass" }, ""));
+    let lines: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let (results, shown) = read(&lines);
+    assert_eq!(results.rows, shown.0);
+    assert_eq!(results.fault, None);
+    assert_eq!(results.cases.len(), 1, "one case: {:?}", results.cases);
+    results
+}
+
+#[test]
+fn a_case_that_runs_twice_is_one_case_with_its_longest_time() {
+    let results = repeated(&[Some(("pass", 0.3)), Some(("pass", 0.1))]);
+    assert_eq!(results.rows.len(), 1);
+    assert_eq!(results.rows[0].reported, Reported::Passed);
+    assert_eq!(results.rows[0].duration, Some(Duration::from_millis(300)));
+    for runs in [["skip", "pass"], ["pass", "skip"]] {
+        let results = repeated(&runs.map(|end| Some((end, 0.1))));
+        assert_eq!(results.rows[0].reported, Reported::Passed, "{runs:?}");
+    }
+    let results = repeated(&[Some(("skip", 0.0)), Some(("skip", 0.0))]);
+    assert_eq!(results.rows[0].reported, Reported::Skipped);
+}
+
+#[test]
+fn a_failure_in_any_run_of_a_case_stands() {
+    for runs in [["pass", "fail"], ["fail", "pass"], ["fail", "fail"]] {
+        let results = repeated(&runs.map(|end| Some((end, 0.1))));
+        assert_eq!(results.rows.len(), 1, "{runs:?}");
+        assert_eq!(results.rows[0].reported, Reported::Failed, "{runs:?}");
+    }
+    let results = repeated(&[Some(("fail", 0.1)), None]);
+    assert_eq!(results.rows[0].reported, Reported::Failed);
+}
+
+#[test]
+fn a_case_whose_second_run_never_ended_has_no_result() {
+    let results = repeated(&[Some(("pass", 0.1)), None]);
+    assert!(results.rows.is_empty(), "its first run proves nothing");
+}

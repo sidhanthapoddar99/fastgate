@@ -137,3 +137,31 @@ fn a_filter_that_takes_no_case_says_so() {
         assert!(said(&doc, "matches none of its cases"), "{doc}");
     }
 }
+
+#[test]
+fn a_go_package_that_runs_its_cases_twice_fails_when_either_run_fails() {
+    let source = r#"package fixture
+import ("os"; "testing")
+var second bool
+func TestMain(m *testing.M) { first := m.Run(); second = true; os.Exit(max(first, m.Run())) }
+func TestSteady(t *testing.T) {}
+func TestSecond(t *testing.T) { if second && BROKEN { t.Fatal("in the second run") } }
+"#;
+    let sample = project(&source.replace("BROKEN", "false"));
+    let dir = sample.dir.path();
+    // The second run is the one that Go answers from its saved result.
+    for _ in 0..2 {
+        let (doc, exit) = run(&sample, dir, &[], &[]);
+        assert_eq!(exit, 0, "{doc}");
+        assert_eq!(doc["cases"]["passed"], 2, "{doc}");
+    }
+    write(dir, "fixture_test.go", &source.replace("BROKEN", "true"));
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+    assert_eq!(doc["cases"]["failed"], 1, "{doc}");
+    assert!(
+        doc["failures"].to_string().contains("in the second run"),
+        "{doc}"
+    );
+}

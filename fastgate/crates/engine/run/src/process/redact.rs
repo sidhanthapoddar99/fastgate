@@ -26,7 +26,8 @@ impl Redactor {
     pub fn from_vars<'a>(vars: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let mut values: Vec<String> = Vec::new();
         for (k, v) in vars {
-            if hides(k, v, Always::Variables) {
+            // This switch is no secret, and hiding its `1` would hide every 1 in the output.
+            if k != fastgate_base::env::PRIVATE_QUEUE_ENV && hides(k, v, Always::Variables) {
                 values.push(v.to_owned());
                 values.extend(v.lines().map(str::to_owned));
             }

@@ -376,11 +376,26 @@ pub(super) fn judged(
             super::had_room(ctx, built)?;
             Ok((parsed, false))
         }
+        (Some(code), None) if code != 0 => Err(refused(ctx, &built.stderr)),
         _ => Err(incomplete(
             ctx,
             "Cargo's build report and exit status did not agree",
         )),
     }
+}
+
+/// Cargo ended before it started a build, such as over a manifest it cannot read. Its own words say
+/// why. Without a lockfile the next command makes one, because `--locked` never writes it.
+fn refused(ctx: &RunCtx<'_>, stderr: &[u8]) -> Box<Diagnostic> {
+    let why = compile_error::printed(stderr, &|text| ctx.launcher.redact(text));
+    let mut fault = *incomplete(ctx, "Cargo stopped before it built anything");
+    if why
+        .as_ref()
+        .is_some_and(|why| why.text.contains("cannot create the lock file"))
+    {
+        fault = fault.next("cargo generate-lockfile");
+    }
+    ToolError::explain(why, fault).boxed()
 }
 
 /// Runs a Cargo build command under the stale-build guard. Each JSON line is checked as it arrives

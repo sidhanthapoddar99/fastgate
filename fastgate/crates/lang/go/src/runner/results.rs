@@ -29,15 +29,49 @@ pub(super) struct Results {
 
 /// A package between its start and its end. Its passes wait for the end, which says whether they
 /// are of this run. A failure is always of this run, because Go keeps none.
+///
+/// A package can run its cases more than once: `TestMain` may call `m.Run` for each setting it
+/// tries, and `-cpu` repeats them for each width. They are one case here, with the time of its
+/// longest run. It passes only when no run of it failed or is missing its end.
 #[derive(Default)]
 struct Open {
     running: BTreeSet<CaseId>,
-    ended: Vec<CaseResult>,
+    ended: BTreeMap<CaseId, CaseResult>,
+    failed: BTreeSet<CaseId>,
     ran_a_case: bool,
     /// Go gave the time of a run, not `(cached)`. Without a word from Go, the package counts as
     /// replayed, which is the side that looks closer.
     timed: bool,
     no_tests: bool,
+}
+
+impl Open {
+    /// Keeps one run of a case, or gives back the row of its first failure.
+    fn end(&mut self, row: CaseResult) -> Option<CaseResult> {
+        self.running.remove(&row.id);
+        self.ran_a_case = true;
+        if row.reported == Reported::Failed {
+            self.ended.remove(&row.id);
+            return self.failed.insert(row.id.clone()).then_some(row);
+        }
+        if !self.failed.contains(&row.id) {
+            let kept = self.ended.entry(row.id.clone()).or_insert(row.clone());
+            kept.duration = kept.duration.max(row.duration);
+            if row.reported == Reported::Passed {
+                kept.reported = Reported::Passed;
+            }
+        }
+        None
+    }
+
+    /// The cases with a run that never ended and no failure, and the results of the others.
+    fn close(mut self) -> (Vec<CaseId>, Vec<CaseResult>) {
+        let unfinished: Vec<CaseId> = (self.running.into_iter())
+            .filter(|case| !self.failed.contains(case))
+            .collect();
+        self.ended.retain(|case, _| !unfinished.contains(case));
+        (unfinished, self.ended.into_values().collect())
+    }
 }
 
 impl Results {
@@ -124,32 +158,29 @@ impl Results {
             .and_then(|elapsed| Duration::try_from_secs_f64(elapsed).ok());
         let output = self.output.remove(&id);
         let mut row = CaseResult::new(id, reported, duration);
-        let open = self.open.entry(event.package.clone()).or_default();
-        open.running.remove(&row.id);
-        open.ran_a_case = true;
         if reported == Reported::Failed {
-            self.failed.insert(event.package);
+            self.failed.insert(event.package.clone());
             (row.output, row.output_bytes_dropped) = output.unwrap_or_default().finish();
-            self.take(vec![row], sink);
-        } else {
-            open.ended.push(row);
         }
+        let failure = self.open.entry(event.package).or_default().end(row);
+        self.take(failure.into_iter().collect(), sink);
     }
 
     fn package_end(&mut self, event: &Event, sink: &mut dyn ResultSink) -> Result<(), String> {
         let open = self.open.remove(&event.package).unwrap_or_default();
         let passed = event.action == "pass";
-        let unfinished = open.running.first().cloned();
-        self.cases.extend(open.running);
         if passed && !open.ran_a_case && !open.no_tests {
             self.silent.push(event.package.clone());
         }
-        if passed && !open.timed {
-            self.replayed.insert(event.package.clone(), open.ended);
+        let replayed = passed && !open.timed;
+        let (unfinished, ended) = open.close();
+        if replayed {
+            self.replayed.insert(event.package.clone(), ended);
         } else {
-            self.take(open.ended, sink);
+            self.take(ended, sink);
         }
-        match unfinished {
+        self.cases.extend(unfinished.iter().cloned());
+        match unfinished.first() {
             Some(case) if passed => Err(format!(
                 "Go passed package {} and gave no final result for its case {}",
                 event.package,
@@ -170,8 +201,9 @@ impl Results {
     /// Keeps what the packages that never ended had shown. Go is gone, so no end comes.
     pub(super) fn stop(&mut self, sink: &mut dyn ResultSink) {
         for open in std::mem::take(&mut self.open).into_values() {
-            self.cases.extend(open.running);
-            self.take(open.ended, sink);
+            let (unfinished, ended) = open.close();
+            self.cases.extend(unfinished);
+            self.take(ended, sink);
         }
     }
 

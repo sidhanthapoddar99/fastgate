@@ -1,5 +1,6 @@
 //! The run as an agent reads it: one start line, a heartbeat only after a minute with no line,
-//! and at the end one verdict line, each failure in at most six lines, `next`, and the log's
+//! and at the end one verdict line, what stopped a target before its cases, each failure in at most
+//! six lines, `next`, and the log's
 //! path. Plain text with short words and unpadded numbers, so it costs the fewest tokens. The
 //! log takes the same lines, and the headless mode prints none of them.
 
@@ -207,6 +208,7 @@ pub(super) fn end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&
     let mut lines = stale_guard_lines(doc);
     lines.push(verdict_line(doc));
     lines.extend(warning_lines(doc));
+    lines.extend(crate::runview::faults::lines(doc));
     let before = lines.len();
     let next = doc["next_action"].as_object().map(|_| next_line(doc));
     let fixed = 1 + before + usize::from(next.is_some()) + usize::from(kept.is_some());
