@@ -7,7 +7,7 @@ use fastgate_status::{Capability, ConfigRow, ConfigView, Switch};
 const CHANGED: [(&str, &str, &str); 7] = [
     ("reserve.cpu", "8 threads", "GLOBAL:3:1"),
     ("reserve.memory", "16 GiB", "GLOBAL:4:1"),
-    ("retention.keep-days", "14", "GLOBAL:9:1"),
+    ("retention.max-trace-bytes", "268435456", "GLOBAL:9:1"),
     ("general.id", "fastgate", "fastgate.toml:2:1"),
     ("test.budget", "1s", "fastgate.toml:6:1"),
     ("target.fastgate.runner", "rust", "fastgate.toml:11:1"),
@@ -25,7 +25,7 @@ selection.ignore-untracked=[]|cache.git-ignore=true|cache.include-ignored=[]|\
 cache.default-excludes=true|cache.exclude=[]|cache.strip-session-env=[]|cache.env-mode=inherit|\
 cache.pass-env=[]|log.enabled=true|beta.intelligence.enabled=false|rust.test.build-once=true|\
 rust.test.one-target=alone|reserve.memory-floor=1.5GiB|reserve.disk-floor=5%|\
-reserve.starve-after=10m|retention.max-pass-bytes=536870912|retention.max-trace-bytes=67108864|\
+reserve.starve-after=10m|retention.max-pass-bytes=536870912|\
 db.memory=3g|db.tmpfs=2g|db.max-connections=400|db.idle-stop-minutes=30|\
 database.main.image=postgres:18|database.main.schemas=[]|database.main.settings=[]|\
 database.main.initdb-args=[]|database.main.shards=1|database.main.description=|\

@@ -135,10 +135,11 @@ defaults to `~/.fastgate/logs`. `fastgate run --log` and `[log].dir` must
 point into that directory. Each text log is capped at 4 MiB. When all log
 writers are idle, fastgate removes logs older than 30 days and removes
 the oldest files until the directory has at most 256 MiB of logs and
-reports. Existing saved run history remains readable.
+reports.
 
-`fastgate cache prune` skips active runs and keeps refusal records. A byte cap of
-zero under `[retention]` drops every entry of its kind.
+`fastgate cache prune` removes the stored passes and cache history over their byte
+caps, and keeps refusal records. A byte cap of zero under `[retention]` drops every
+entry of its kind.
 
 ### Retry-aware JUnit reports
 

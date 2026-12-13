@@ -145,12 +145,12 @@ fn crlf_mixed_crlf_multiline_string_and_bom_are_preserved() {
 
 #[test]
 fn global_migration_preserves_header_and_inline_comments() {
-    let old = "# c\n[builds] # cc\nram-budget = \"1GiB\"\n[cache]\nkeep-days = 4 # k\npass-env = [\"A\"]\n";
+    let old = "# c\n[builds] # cc\nram-budget = \"1GiB\"\n[cache]\nmax-pass-bytes = 4 # k\npass-env = [\"A\"]\n";
     let new = rewrite::rewrite_toml(old, true, "fastgate.toml").expect("rewrites");
     verify::verify_migration(old, &new, true, Path::new("fastgate.toml")).expect("verifies");
     assert_eq!(
         new,
-        "# c\n[ram] # cc\nbudget = \"1GiB\"\n[cache]\npass-env = [\"A\"]\n\n[retention]\nkeep-days = 4 # k\n"
+        "# c\n[ram] # cc\nbudget = \"1GiB\"\n[cache]\npass-env = [\"A\"]\n\n[retention]\nmax-pass-bytes = 4 # k\n"
     );
 }
 

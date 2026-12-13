@@ -7,7 +7,7 @@ Owns fastgate's home folder (`$FASTGATE_HOME`, else `$HOME/.fastgate`): where it
 | Module or type | What it gives |
 |---|---|
 | `locate`, `locate_from`, `Located`, `Source`, `DEFAULT_DIR`, `DEFAULT_TEXT` | where the home is and what chose it, with nothing on disk read or created. This is the one copy of that rule |
-| `Home`, `entry_dir`, `PROJECT_ID_FILE` | an open home: located, in a format this build knows, with its folders made. `open`, `existing` and `open_as` open it; `path`, `project_dir`, `run_dir` and `cache_dir` give every path a writer uses, so each path is spelt once |
+| `Home`, `entry_dir`, `PROJECT_ID_FILE` | an open home: located, in a format this build knows, with its folders made. `open`, `existing` and `open_as` open it; `path`, `project_dir` and `cache_dir` give every path a writer uses, so each path is spelt once |
 | `Area`, `Kind`, `CacheShare`, `VERSION_FILE` | the home's layout: each entry, what it holds and the one crate that writes it; and each owner's subfolder of a project's cache folder |
 | `ProjectId`, `MAX_PROJECT_ID_LEN` | a project's folder name in the home: the config's `project.id`, else one derived from the git common folder, so every worktree of a repository shares it |
 | `CaseKeys` | the random key kept in the home, and the keyed digests that history stores in place of a case's name |
@@ -24,7 +24,7 @@ Owns fastgate's home folder (`$FASTGATE_HOME`, else `$HOME/.fastgate`): where it
 - `serde`, because the layout, the located home and project IDs serialize into `--json` documents.
 - `sha2`, for the digest in a derived project ID and the keyed case digests.
 - `getrandom`, for the operating system's random source that seeds the case key on every platform.
-- `tempfile`, for the private folder of one run.
+- `tempfile`, for the private file a staged log is written to first.
 - `libc` and `rustix` (Unix), for the no-follow, non-blocking opens and the parent process ID.
 - `dirs-sys` (Windows), for the user's profile folder.
 

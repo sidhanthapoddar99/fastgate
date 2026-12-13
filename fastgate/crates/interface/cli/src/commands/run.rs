@@ -387,7 +387,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         let _span = fastgate_base::trace::span("change_detection");
         runview::project_id_with(loaded, || Ok(opened.repo()?.common_dir()?))?
     };
-    let (home, _logs, started, mut run_id, _activity) = {
+    let (home, _logs, started, mut run_id) = {
         let _setup = fastgate_base::trace::span("run_setup");
         let home = Home::open(&fastgate_store::locate()?)?;
         let logs = runview::managed_logs(loaded, &home, log_flag(m))?;
@@ -406,11 +406,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             },
             true,
         );
-        let activity = nothing
-            .is_none()
-            .then(|| super::cache::run_activity(&home, &project))
-            .transpose()?;
-        (home, logs, started, run_id, activity)
+        (home, logs, started, run_id)
     };
     let home = &home;
     let commit = {

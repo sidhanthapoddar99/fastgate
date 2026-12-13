@@ -1,19 +1,10 @@
 //! Ordinary pass records use file locking on platforms without directory locking.
 
-use super::{LockMode, Policy, Pruned, QueueIdle, Status};
+use super::{LockMode, Policy, Pruned, Status};
 use fastgate_base::fs::file;
 use fastgate_base::fs::{atomic, regular};
 use fastgate_store::{Home, ProjectId};
-use std::{collections::BTreeMap, io, path::Path, time::SystemTime};
-
-/// No pruning worker can retire this run on this platform.
-pub struct RunActivity;
-
-impl RunActivity {
-    pub fn start(_: &Home, _: &ProjectId) -> io::Result<Self> {
-        Ok(Self)
-    }
-}
+use std::{collections::BTreeMap, io, path::Path};
 
 pub fn status(_: &Home, _: Option<&ProjectId>) -> io::Result<Vec<Status>> {
     Err(unavailable())
@@ -28,8 +19,6 @@ pub fn prune(
     _: Option<&ProjectId>,
     _: Policy,
     _: bool,
-    _: SystemTime,
-    _: QueueIdle,
 ) -> io::Result<BTreeMap<String, Pruned>> {
     Err(unavailable())
 }

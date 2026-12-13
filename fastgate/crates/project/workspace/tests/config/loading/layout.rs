@@ -23,8 +23,10 @@ fn old_style_and_new_style_give_identical_effective_config_and_one_warning_per_o
          [rust.test.profile]\nopt-level = 1\ndebug = \"limited\"\nincremental = false\n\
          {RUST_TARGET}budget = \"1m\"\n"
     );
-    let old_global = "[builds]\nram-budget = \"4GiB\"\n[cache]\nkeep-days = 14\nmax-pass-bytes = 1000\nmax-trace-bytes = 2000\n";
-    let new_global = "[ram]\nbudget = \"4GiB\"\n[retention]\nkeep-days = 14\nmax-pass-bytes = 1000\nmax-trace-bytes = 2000\n";
+    let old_global =
+        "[builds]\nram-budget = \"4GiB\"\n[cache]\nmax-pass-bytes = 1000\nmax-trace-bytes = 2000\n";
+    let new_global =
+        "[ram]\nbudget = \"4GiB\"\n[retention]\nmax-pass-bytes = 1000\nmax-trace-bytes = 2000\n";
 
     let s = Setup::new(
         &[("fastgate.toml", &old_project), ("part.toml", "")],
@@ -47,8 +49,8 @@ fn old_style_and_new_style_give_identical_effective_config_and_one_warning_per_o
         .filter(|w| w.code.id == "FG2033")
         .map(|w| w.cause.as_str())
         .collect();
-    // 11 project renames + 4 global renames = 15 warnings, each naming its replacement.
-    assert_eq!(fg2033.len(), 15, "{fg2033:#?}");
+    // 11 project renames + 3 global renames = 14 warnings, each naming its replacement.
+    assert_eq!(fg2033.len(), 14, "{fg2033:#?}");
     assert!(fg2033.iter().all(|c| c.contains(" is now ")));
     assert!(
         l_new.warnings.iter().all(|w| w.code.id != "FG2033"),
@@ -59,10 +61,6 @@ fn old_style_and_new_style_give_identical_effective_config_and_one_warning_per_o
     assert_eq!(
         g_old.global.ram.budget.as_ref().map(|b| &b.value),
         g_new.global.ram.budget.as_ref().map(|b| &b.value)
-    );
-    assert_eq!(
-        g_old.global.retention.keep_days,
-        g_new.global.retention.keep_days
     );
     assert_eq!(
         g_old.global.retention.max_pass_bytes,
@@ -203,7 +201,10 @@ fn per_key_file_roles_split_general_cache_ram_and_retention() {
     assert!(l_cache.project.cache.git_ignore.value);
 
     // Global-only [ram] and [retention] refused in project with FG2018.
-    for section in ["[ram]\nbudget = \"4GiB\"\n", "[retention]\nkeep-days = 7\n"] {
+    for section in [
+        "[ram]\nbudget = \"4GiB\"\n",
+        "[retention]\nmax-pass-bytes = 7\n",
+    ] {
         let s_proj = Setup::new(&[("fastgate.toml", &format!("{section}{TARGET}"))], &[]);
         let err = s_proj.load(&[], &[]).expect_err(section);
         assert_eq!(err[0].code.id, "FG2018", "{section}: {err:?}");
@@ -252,7 +253,6 @@ pass-env = [\"DISPLAY\"]
 budget = \"8GiB\"
 
 [retention]
-keep-days = 14
 max-pass-bytes = 1048576
 max-trace-bytes = 2097152
 
@@ -266,7 +266,7 @@ cpu = \"2\"
         g.global.ram.budget.as_ref().map(|b| b.value.as_str()),
         Some("8GiB")
     );
-    assert_eq!(g.global.retention.keep_days.get(), 14);
+    assert_eq!(g.global.retention.max_pass_bytes, 1_048_576);
     let l = s.load(&[], &[]).expect("project + full global loads");
     assert!(l.warnings.is_empty(), "{:?}", l.warnings);
     assert!(!l.config.show_insights);

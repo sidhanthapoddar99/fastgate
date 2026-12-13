@@ -1,6 +1,5 @@
 //! Read settled run reports in publication order from the project's log directory.
 
-use fastgate_cache::maintenance::PRUNING_RUN_PREFIX;
 use fastgate_store::{Area, ProjectId};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -44,8 +43,11 @@ impl Saved {
     }
 }
 
-pub(crate) fn directory(home: &Path, project: &ProjectId, area: Area) -> PathBuf {
-    area.path(home).join(project.folder_name()).join("logs")
+pub(crate) fn directory(home: &Path, project: &ProjectId) -> PathBuf {
+    Area::Logs
+        .path(home)
+        .join(project.folder_name())
+        .join("logs")
 }
 
 pub(crate) fn last(
@@ -89,12 +91,7 @@ fn candidates(directory: &Path) -> io::Result<Vec<(SystemTime, PathBuf)>> {
     let mut ready = Vec::new();
     for entry in entries {
         let entry = entry?;
-        if entry
-            .file_name()
-            .as_encoded_bytes()
-            .starts_with(PRUNING_RUN_PREFIX.as_bytes())
-            || !entry.file_type()?.is_dir()
-        {
+        if !entry.file_type()?.is_dir() {
             continue;
         }
         for name in [REPORT, LOCATION] {
@@ -191,19 +188,6 @@ fn open_regular(path: &Path) -> io::Result<Option<File>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn history_hides_a_run_staged_for_removal() {
-        let temp = tempfile::tempdir().unwrap();
-        for name in ["123-42", ".pruning-456-42"] {
-            let run = temp.path().join(name);
-            fs::create_dir(&run).unwrap();
-            fs::write(run.join(REPORT), "{}").unwrap();
-        }
-        let ready = candidates(temp.path()).unwrap();
-        assert_eq!(ready.len(), 1);
-        assert_eq!(ready[0].1, temp.path().join("123-42").join(REPORT));
-    }
 
     #[test]
     fn a_report_a_power_cut_tore_hides_only_its_own_run() {

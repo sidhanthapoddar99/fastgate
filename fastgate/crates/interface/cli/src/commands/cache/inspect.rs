@@ -1,10 +1,10 @@
-//! Inspect and retain results and run artifacts.
+//! Inspect results and run artifacts, and retain results.
 
 use super::{fault, policy};
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_cache::maintenance;
 use fastgate_store::{Home, ProjectId};
-use std::{fmt::Write, path::Path, time::SystemTime};
+use std::{fmt::Write, path::Path};
 
 pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result<Outcome, Failure> {
     let projects = home
@@ -34,16 +34,7 @@ pub(super) fn prune(
     let global =
         fastgate_workspace::config::load_global(home.map_or(path, Home::root)).map_err(Failure)?;
     let projects = home
-        .map(|home| {
-            maintenance::prune(
-                home,
-                project,
-                policy(&global),
-                apply,
-                SystemTime::now(),
-                fastgate_queue::Store::project_idle,
-            )
-        })
+        .map(|home| maintenance::prune(home, project, policy(&global), apply))
         .transpose()
         .map_err(|error| fault("prune", error))?
         .unwrap_or_default();
@@ -52,8 +43,8 @@ pub(super) fn prune(
     for (id, old) in &projects {
         let _ = writeln!(
             text,
-            "{id} — {action} {} results passes and {} run folders ({} bytes).",
-            old.passes, old.runs, old.bytes
+            "{id} — {action} {} results passes ({} bytes).",
+            old.passes, old.bytes
         );
         if old.busy {
             text.push_str("  Kept artifacts in use or with unverified retirement.\n");

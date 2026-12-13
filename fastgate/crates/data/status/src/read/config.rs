@@ -105,14 +105,15 @@ mod tests {
 
     #[test]
     fn the_machines_own_settings_stand_among_the_projects_with_their_place() {
-        let view = view("[reserve]\ncpu = \"8\"\n\n[retention]\nkeep-days = 14\n");
+        let view = view("[reserve]\ncpu = \"8\"\n\n[retention]\nmax-pass-bytes = 14\n");
         let row = |key: &str| {
             let found = view.rows.iter().find(|r| r.key == key);
             found.unwrap_or_else(|| panic!("no {key}"))
         };
         let end = |key: &str, at: &str| row(key).source.ends_with(&format!("fastgate.toml:{at}"));
         assert!(row("reserve.cpu").value == "8" && end("reserve.cpu", "2:7"));
-        assert!(row("retention.keep-days").value == "14" && end("retention.keep-days", "5:13"));
+        assert!(row("retention.max-pass-bytes").value == "14");
+        assert!(end("retention.max-pass-bytes", "5:18"));
         assert_eq!(row("reserve.starve-after").value, "10m");
         assert_eq!(row("reserve.starve-after").source, "built-in default");
         assert!(

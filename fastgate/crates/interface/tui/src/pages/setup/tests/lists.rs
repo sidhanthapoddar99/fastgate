@@ -34,7 +34,7 @@ fn with_lists() -> Status {
 fn a_list_is_one_setting() {
     let screen = |keys: &str| stage(with_lists(), keys, 160, 48).screen(160, 48);
     let all = screen("");
-    assert!(all.contains("66  "), "64 and two lists, not 14 more\n{all}");
+    assert!(all.contains("65  "), "63 and two lists, not 14 more\n{all}");
     assert_eq!(all.matches("target.api.command").count(), 1, "{all}");
     let row = screen("/ target.api.command enter");
     // In the order of the list, where 10 comes after 9.
@@ -63,7 +63,7 @@ fn the_number_of_changed_settings_is_never_cut() {
                 ..more.clone()
             }));
     }
-    for (width, said) in [(80, "1,264 changed"), (120, "1,264 changed from default")] {
+    for (width, said) in [(80, "1,263 changed"), (120, "1,263 changed from default")] {
         let screen = stage(doc.clone(), "", width, 24).screen(width, 24);
         assert!(screen.contains(said), "{screen}");
     }

@@ -65,14 +65,8 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let project = project_id(&loaded)?;
     let home = fastgate_store::locate()?;
     let failed = m.get_flag("failed");
-    use fastgate_store::Area;
-    let directory = retained::directory(&home.path, &project, Area::Logs);
-    let legacy = retained::directory(&home.path, &project, Area::Runs);
-    let directories = [
-        Some(directory.as_path()),
-        Some(&legacy),
-        loaded.config.log.dir.as_deref(),
-    ];
+    let directory = retained::directory(&home.path, &project);
+    let directories = [Some(directory.as_path()), loaded.config.log.dir.as_deref()];
     let latest =
         retained::last(directories.into_iter().flatten(), &root, failed).map_err(|error| {
             Diagnostic::error(

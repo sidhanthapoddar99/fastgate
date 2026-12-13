@@ -98,8 +98,7 @@ impl Retention {
         let Some(run) = doc["run_id"].as_str() else {
             return Ok(());
         };
-        let dir =
-            directory(&self.project, run, Area::Logs).ok_or("invalid or missing run directory")?;
+        let dir = directory(&self.project, run).ok_or("invalid or missing run directory")?;
         if doc["run_dir"].as_str().map(Path::new) != Some(dir.as_path()) {
             return Err("the settled report names another run directory".into());
         }
@@ -189,12 +188,10 @@ pub(crate) fn recorded(
     run: &str,
     target: &str,
 ) -> Option<Target> {
-    let bytes = [Area::Logs, Area::Runs].into_iter().find_map(|area| {
-        Folder::open_private(&directory(project, run, area)?)
-            .ok()?
-            .read_bounded(NAME, LIMIT)
-            .ok()?
-    })?;
+    let bytes = Folder::open_private(&directory(project, run)?)
+        .ok()?
+        .read_bounded(NAME, LIMIT)
+        .ok()??;
     let mut record: Record = serde_json::from_slice(&bytes).ok()?;
     if record.version != 1
         || record.run != run
@@ -206,11 +203,12 @@ pub(crate) fn recorded(
     record.targets.remove(target)
 }
 
-fn directory(project: &ProjectId, run: &str, area: Area) -> Option<PathBuf> {
+fn directory(project: &ProjectId, run: &str) -> Option<PathBuf> {
     let run = fastgate_base::RunId::new(run).ok()?;
     let home = fastgate_store::locate().ok()?;
     Some(
-        area.path(&home.path)
+        Area::Logs
+            .path(&home.path)
             .join(project.folder_name())
             .join(run.as_str()),
     )

@@ -17,10 +17,8 @@ pub(super) fn history(
     checkpointed_only: bool,
 ) -> fastgate_diag::Result<Input> {
     let records = records::read(home, project.as_str(), deadline, checkpointed_only, current)?;
-    let path = |area: Area| area.path(home).join(project.folder_name());
-    let current_logs = path(Area::Logs);
-    let historical_logs = path(Area::Runs);
-    let mut output = output::Reports::new(&current_logs, deadline).historical(&historical_logs);
+    let logs = Area::Logs.path(home).join(project.folder_name());
+    let mut output = output::Reports::new(&logs, deadline);
     let mut targets: Vec<Target> = records
         .targets
         .into_iter()

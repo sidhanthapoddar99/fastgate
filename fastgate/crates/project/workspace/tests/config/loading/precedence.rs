@@ -62,7 +62,7 @@ fn project_cache_exclusions_coexist_with_global_retention() {
     let project = format!("[cache]\ndefault-excludes = false\nexclude = [\".scratch\"]\n{TARGET}");
     let s = Setup::new(
         &[("fastgate.toml", &project)],
-        &[("fastgate.toml", "[cache]\nkeep-days = 7\n")],
+        &[("fastgate.toml", "[cache]\nmax-pass-bytes = 7\n")],
     );
     let loaded = s.load(&[], &[]).expect("both cache tables load");
     let cache = &loaded.project.cache;
@@ -74,10 +74,10 @@ fn project_cache_exclusions_coexist_with_global_retention() {
     let exclude = row("cache.exclude[0]");
     assert_eq!(exclude.value, ".scratch");
     assert_eq!(exclude.source.to_string(), "fastgate.toml:3:12");
-    assert!(loaded.tree.at(&["cache", "keep-days"]).is_none());
+    assert!(loaded.tree.at(&["cache", "max-pass-bytes"]).is_none());
     let global =
         fastgate_workspace::config::load_global(s.home.path()).expect("global cache loads");
-    assert_eq!(global.global.retention.keep_days.get(), 7);
+    assert_eq!(global.global.retention.max_pass_bytes, 7);
 }
 
 #[test]
@@ -118,34 +118,43 @@ fn a_key_the_global_config_does_not_know_is_a_warning_and_a_project_key_an_error
     );
     let global = fastgate_workspace::config::load_global(s.home.path()).expect("loads");
     assert_eq!(global.warnings.len(), 3, "{:?}", global.warnings);
-    let project = format!("[cache]\nkeep-days = 30\n{TARGET}");
+    let project = format!("[cache]\nmax-pass-bytes = 30\n{TARGET}");
     std::fs::write(s.project.path().join("fastgate.toml"), project).expect("write");
     let err = s.load(&[], &[]).expect_err("a project file stays strict");
     assert_eq!(err[0].code.id, "FG2010");
 }
 
 #[test]
-fn an_old_global_config_that_sets_the_dropped_sweep_key_warns_and_still_loads() {
-    let global = "[reserve]\ncpu = \"2\"\nsweep-all-incremental = false\n";
+fn an_old_global_config_that_sets_a_dropped_key_warns_and_still_loads() {
+    let global = "[reserve]\ncpu = \"2\"\nsweep-all-incremental = false\n\
+                  [retention]\nkeep-days = 14\nmax-pass-bytes = 7\n[cache]\nkeep-days = 14\n";
     let s = Setup::new(&[("fastgate.toml", TARGET)], &[("fastgate.toml", global)]);
     let l = s.load(&[], &[]).expect("an old global config still loads");
-    let unknown: Vec<(&str, &str)> = l
+    let unknown: Vec<(String, String)> = l
         .warnings
         .iter()
         .filter(|w| w.code.id == "FG2010")
-        .filter_map(|w| Some((w.location.as_ref()?.key.as_deref()?, w.cause.as_str())))
+        .filter_map(|w| Some((w.location.as_ref()?.key.clone()?, w.cause.clone())))
         .collect();
+    let dropped = [
+        "cache.keep-days",
+        "reserve.sweep-all-incremental",
+        "retention.keep-days",
+    ];
     assert_eq!(
         unknown,
-        [(
-            "reserve.sweep-all-incremental",
-            "unknown key `reserve.sweep-all-incremental`; this version of fastgate ignores it, because \
-             the global config is shared with every version on the machine"
-        )]
+        dropped.map(|key| (
+            key.to_owned(),
+            format!(
+                "unknown key `{key}`; this version of fastgate ignores it, because the global \
+                 config is shared with every version on the machine"
+            )
+        ))
     );
     let global = fastgate_workspace::config::load_global(s.home.path()).expect("loads");
-    assert_eq!(global.warnings.len(), 1, "{:?}", global.warnings);
+    assert_eq!(global.warnings.len(), 3, "{:?}", global.warnings);
     assert_eq!(global.global.reserve.cpu.value, "2");
+    assert_eq!(global.global.retention.max_pass_bytes, 7);
 }
 
 #[test]

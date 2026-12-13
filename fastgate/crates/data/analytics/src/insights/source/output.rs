@@ -19,7 +19,6 @@ const MAX_LOG_STATS: usize = 512;
 
 pub(super) struct Reports<'a> {
     root: &'a Path,
-    historical: Option<&'a Path>,
     deadline: Instant,
     stats: usize,
     reports: BTreeMap<String, Option<Vec<CapturedCase>>>,
@@ -49,16 +48,10 @@ impl<'a> Reports<'a> {
     pub(super) fn new(root: &'a Path, deadline: Instant) -> Self {
         Self {
             root,
-            historical: None,
             deadline,
             stats: 0,
             reports: BTreeMap::new(),
         }
-    }
-
-    pub(super) fn historical(mut self, root: &'a Path) -> Self {
-        self.historical = Some(root);
-        self
     }
 
     pub(super) fn target_bytes(&mut self, target: &str, run: &Run) -> Option<u64> {
@@ -67,13 +60,8 @@ impl<'a> Reports<'a> {
         }
         self.stats += 1;
         let log = Path::new(run.log.as_deref()?);
-        [Some(self.root), self.historical]
-            .into_iter()
-            .flatten()
-            .find_map(|root| {
-                invocation(root, target, run, log)?;
-                scoped_file(root, log)
-            })?
+        invocation(self.root, target, run, log)?;
+        scoped_file(self.root, log)?
             .metadata()
             .ok()
             .map(|meta| meta.len())
@@ -87,18 +75,15 @@ impl<'a> Reports<'a> {
                 .log
                 .as_deref()
                 .map(Path::new)
-                .and_then(|log| {
-                    invocation(self.root, target, run, log)
-                        .or_else(|| invocation(self.historical?, target, run, log))
-                })
+                .and_then(|log| invocation(self.root, target, run, log))
                 .unwrap_or(&run.id);
             if !seen.insert(parent) {
                 continue;
             }
             if self.reports.len() < MAX_REPORT_READS && Instant::now() < self.deadline {
-                self.reports.entry(parent.to_owned()).or_insert_with(|| {
-                    read_report(self.root, parent).or_else(|| read_report(self.historical?, parent))
-                });
+                self.reports
+                    .entry(parent.to_owned())
+                    .or_insert_with(|| read_report(self.root, parent));
             }
             let Some(Some(entries)) = self.reports.get(parent) else {
                 continue;

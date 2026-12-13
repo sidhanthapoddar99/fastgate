@@ -148,7 +148,6 @@ budget = \"45s\"
 # Keep RAM capped
 ram-budget = \"4GiB\"
 [cache]
-keep-days = 14
 max-pass-bytes = 1048576
 max-trace-bytes = 262144
 ";
@@ -173,8 +172,8 @@ max-trace-bytes = 262144
         after.global.ram.budget.as_ref().map(|b| &b.value)
     );
     assert_eq!(
-        before.global.retention.keep_days,
-        after.global.retention.keep_days
+        before.global.retention.max_pass_bytes,
+        after.global.retention.max_pass_bytes
     );
     assert_eq!(
         before.global.test.budget.value,

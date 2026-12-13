@@ -132,7 +132,6 @@ fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
 fn policy(global: &fastgate_workspace::config::load::LoadedGlobal) -> Policy {
     let retention = &global.global.retention;
     Policy {
-        keep_days: retention.keep_days.get(),
         max_pass_bytes: retention.max_pass_bytes,
         max_trace_bytes: retention.max_trace_bytes,
     }
@@ -143,13 +142,4 @@ pub(crate) fn fault(action: &str, error: io::Error) -> Diagnostic {
         &codes::home::HOME_IO,
         format!("cache {action} could not finish: {error}"),
     )
-}
-
-/// Keep run artifacts protected from manual pruning while a run is active.
-pub(super) fn run_activity(
-    home: &Home,
-    project: &ProjectId,
-) -> Result<fastgate_cache::maintenance::RunActivity, Failure> {
-    fastgate_cache::maintenance::RunActivity::start(home, project)
-        .map_err(|why| fault("run lock", why).into())
 }

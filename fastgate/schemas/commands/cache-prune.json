@@ -17,16 +17,11 @@
             "type": "object",
             "required": [
               "passes",
-              "runs",
               "bytes",
               "busy"
             ],
             "properties": {
               "passes": {
-                "type": "integer",
-                "minimum": 0
-              },
-              "runs": {
                 "type": "integer",
                 "minimum": 0
               },

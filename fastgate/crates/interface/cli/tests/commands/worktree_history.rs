@@ -160,14 +160,6 @@ fn last_can_find_a_failure_behind_a_newer_pass_in_one_worktree() {
     assert_eq!(report(&failed)["exit_code"], 1);
     conforms(&sample, &["last"], &failed);
     let managed = sample.home.path().join("fastgate/logs");
-    let saved = std::path::Path::new(failed["last"]["report_path"].as_str().unwrap())
-        .parent()
-        .unwrap();
-    let historical = managed
-        .with_file_name("runs")
-        .join(saved.strip_prefix(&managed).unwrap());
-    fs::create_dir_all(historical.parent().unwrap()).unwrap();
-    fs::rename(saved, &historical).unwrap();
     let failure_text = sample.run(&["last", "--failed"]);
     assert!(
         stdout(&failure_text).contains("the command exited 1"),

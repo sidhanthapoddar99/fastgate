@@ -58,7 +58,7 @@ pub struct GlobalFile {
     /// queue until its share fits.
     #[serde(default)]
     pub reserve: Reserve,
-    /// Retention of completed runs and reusable cache entries.
+    /// Retention of reusable cache entries.
     #[serde(default)]
     pub retention: RetentionSection,
     /// Resource budgets for the broker’s test PostgreSQL servers.
@@ -138,8 +138,6 @@ pub struct GlobalCacheSection {
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct RetentionSection {
-    /// Days to keep run artifacts and their retained logs.
-    pub keep_days: std::num::NonZeroU32,
     /// Bytes of stored passing results to keep per project. Zero drops all passes.
     pub max_pass_bytes: u64,
     /// Bytes of old history and check memos to keep per project. Zero drops all history.
@@ -149,7 +147,6 @@ pub struct RetentionSection {
 impl Default for RetentionSection {
     fn default() -> Self {
         Self {
-            keep_days: std::num::NonZeroU32::new(30).unwrap(),
             max_pass_bytes: 512 << 20,
             max_trace_bytes: 64 << 20,
         }

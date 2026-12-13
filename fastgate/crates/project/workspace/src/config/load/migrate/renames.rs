@@ -58,7 +58,6 @@ pub(in crate::config) const RENAMES: &[Rename] = &[
         "rust.test.profile.incremental",
     ),
     global("builds.ram-budget", "ram.budget"),
-    global("cache.keep-days", "retention.keep-days"),
     global("cache.max-pass-bytes", "retention.max-pass-bytes"),
     global("cache.max-trace-bytes", "retention.max-trace-bytes"),
 ];

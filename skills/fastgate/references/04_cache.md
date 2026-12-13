@@ -9,7 +9,7 @@ inventories.
 artifacts. Use `--json` for the structured output. `fastgate cache prune`
 previews which entries are beyond retention. Add `--apply` to perform the sweep.
 
-Set `keep-days` and `max-pass-bytes` under `[cache]` in the fastgate home's
+Set `max-pass-bytes` under `[retention]` in the fastgate home's
 `fastgate.toml`. Limits apply per project and prune older entries first.
 For existing trace archives, `max-trace-bytes` controls how much of that
 history to keep. Logs in a custom directory follow that directory's own retention.

@@ -1,5 +1,4 @@
 use crate::common::{Sample, code, stdout};
-use fastgate_cache::maintenance;
 use fastgate_store::{Area, CacheShare, Home, Located, ProjectId, Source};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
@@ -50,7 +49,7 @@ impl Fixture {
     fn limits(&self) {
         fs::write(
             self.home.root().join("fastgate.toml"),
-            "[cache]\nkeep-days = 1\nmax-pass-bytes = 6\n",
+            "[cache]\nmax-pass-bytes = 6\n",
         )
         .unwrap();
     }
@@ -85,24 +84,23 @@ fn cache_prune_defaults_to_preview_and_removes_only_eligible_files() {
     let disabled = ordinary.join(format!("disabled-{}", "d".repeat(64)));
     fs::write(&disabled, "sampled verdict disagreed\n").unwrap();
     let old_run = f.old_run("123-2147483647");
-    let live_run = f.old_run(&format!("123-{}", std::process::id()));
-    let activity = maintenance::RunActivity::start(&f.home, &f.project).unwrap();
     let (preview, out) = f.sample.json(&["cache", "prune"]);
     assert_eq!(code(&out), 0);
     assert_eq!(preview["applied"], false);
     assert_eq!(preview["projects"]["retention"]["passes"], 1);
-    assert_eq!(preview["projects"]["retention"]["runs"], 0);
-    assert_eq!(preview["projects"]["retention"]["busy"], true);
-    assert!([&old_pass, &old_run].iter().all(|path| path.exists()));
-    drop(activity);
+    assert!(old_pass.exists());
 
     let (applied, out) = f.sample.json(&["cache", "prune", "--apply"]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
-    assert_eq!(applied["projects"]["retention"]["runs"], 1);
-    assert!([&old_pass, &old_run].iter().all(|path| !path.exists()));
+    assert_eq!(applied["projects"]["retention"]["passes"], 1);
+    assert!(!old_pass.exists());
     assert!(
-        [&new_pass, &live_run, &disabled]
+        [&new_pass, &old_run, &disabled]
             .iter()
             .all(|path| path.exists())
     );
+    let (status, _) = f.sample.json(&["cache", "status"]);
+    let kept = std::fs::metadata(f.dir(Area::Runs).join(fastgate_store::PROJECT_ID_FILE))
+        .map_or(0, |m| m.len());
+    assert_eq!(status["projects"][0]["run_bytes"], 4 + kept);
 }

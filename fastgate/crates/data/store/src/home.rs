@@ -116,15 +116,6 @@ impl Home {
         Ok((dir, written))
     }
 
-    /// A new private folder for one run. The caller keeps it after publishing its artifacts.
-    pub fn run_dir(&self, project: &ProjectId) -> fastgate_diag::Result<tempfile::TempDir> {
-        let (parent, _) = self.project_dir(Area::Runs, project)?;
-        tempfile::Builder::new()
-            .prefix("run-")
-            .tempdir_in(&parent)
-            .map_err(|e| io_fault(&parent, "used to create a run directory", &e))
-    }
-
     /// One owner's subfolder of the project's cache folder, created when missing, with how durable
     /// its creation was. Every worktree of a project shares it.
     pub fn cache_dir(

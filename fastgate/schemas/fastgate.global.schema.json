@@ -108,9 +108,8 @@
     },
     "retention": {
       "$ref": "#/$defs/RetentionSection",
-      "description": "Retention of completed runs and reusable cache entries.",
+      "description": "Retention of reusable cache entries.",
       "default": {
-        "keep-days": 30,
         "max-pass-bytes": 536870912,
         "max-trace-bytes": 67108864
       }
@@ -733,13 +732,6 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "keep-days": {
-          "type": "integer",
-          "format": "uint32",
-          "minimum": 1,
-          "description": "Days to keep run artifacts and their retained logs.",
-          "default": 30
-        },
         "max-pass-bytes": {
           "type": "integer",
           "format": "uint64",

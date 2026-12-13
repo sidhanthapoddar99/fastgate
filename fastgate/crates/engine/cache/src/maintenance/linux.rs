@@ -6,17 +6,14 @@ mod disabled;
 mod fs;
 #[path = "passes.rs"]
 mod passes;
-#[path = "runs.rs"]
-mod runs;
 
 pub(crate) use disabled::record_disable_locked;
-pub use runs::RunActivity;
 
-use super::{LockMode, ORDINARY, Policy, Pruned, QueueIdle, Status};
+use super::{LockMode, ORDINARY, Policy, Pruned, Status};
 use fastgate_base::fs::{atomic, regular};
 use fastgate_store::{Area, Home, MAX_PROJECT_ID_LEN, PROJECT_ID_FILE, ProjectId};
 use fs::Folder;
-use std::{collections::BTreeMap, io, path::Path, time::SystemTime};
+use std::{collections::BTreeMap, io, path::Path};
 
 pub(crate) fn write_ordinary(path: &Path, bytes: &[u8]) -> io::Result<()> {
     with_ordinary(path, LockMode::Shared, |path| {
@@ -68,7 +65,7 @@ pub fn status(home: &Home, project: Option<&ProjectId>) -> io::Result<Vec<Status
                 project: ProjectId::explicit(&id).map_err(io::Error::other)?,
                 pass_bytes,
                 trace_bytes,
-                run_bytes: runs::size(dirs.runs.as_ref())?,
+                run_bytes: dirs.runs.as_ref().map_or(Ok(0), tree_size)?,
                 disabled: disabled::list(dirs.cache.as_ref())?,
             })
         })
@@ -83,62 +80,38 @@ pub fn results_bytes(home: &Home, project: &ProjectId) -> io::Result<u64> {
     Ok(passes::sizes(dirs.cache.as_ref())?.0)
 }
 
-/// `idle` checks the queue before a run folder whose creator has exited is retired, because a
-/// dead coordinator can leave a guarded worker on its lease.
+fn tree_size(dir: &Folder) -> io::Result<u64> {
+    let mut bytes = 0u64;
+    for name in fs::entries(dir)? {
+        let name = name?;
+        if let Some(stat) = fs::stat(dir, &name)? {
+            if fs::regular(&stat) {
+                bytes = bytes.saturating_add(fs::bytes(&stat));
+            } else if fs::directory(&stat)
+                && let Some(child) = dir.child(&name)?
+            {
+                bytes = bytes.saturating_add(tree_size(&child)?);
+            }
+        }
+    }
+    Ok(bytes)
+}
+
 pub fn prune(
     home: &Home,
     project: Option<&ProjectId>,
     policy: Policy,
     apply: bool,
-    now: SystemTime,
-    idle: QueueIdle,
 ) -> io::Result<BTreeMap<String, Pruned>> {
-    let queue = Queue {
-        path: &home.path(Area::Queue),
-        idle,
-    };
     let mode = if apply { Mode::Apply } else { Mode::Preview };
     projects(home, project)?
         .into_iter()
         .map(|(id, dirs)| {
-            let pruned = prune_project(&dirs, queue, &id, policy, mode, now)?;
+            let mut pruned = Pruned::default();
+            passes::prune(dirs.cache.as_ref(), policy, mode, &mut pruned)?;
             Ok((id, pruned))
         })
         .collect()
-}
-
-/// The queue's folder in the home and the caller's check of it.
-#[derive(Clone, Copy)]
-struct Queue<'a> {
-    path: &'a Path,
-    idle: QueueIdle,
-}
-
-impl Queue<'_> {
-    fn idle(self, id: &str) -> bool {
-        (self.idle)(self.path, id)
-    }
-}
-
-fn prune_project(
-    dirs: &Dirs,
-    queue: Queue<'_>,
-    id: &str,
-    policy: Policy,
-    mode: Mode,
-    now: SystemTime,
-) -> io::Result<Pruned> {
-    let mut pruned = Pruned::default();
-    passes::prune(dirs.cache.as_ref(), policy, mode, &mut pruned)?;
-    runs::prune(
-        dirs.runs.as_ref(),
-        policy.keep_days,
-        mode,
-        now,
-        &mut pruned,
-        || queue.idle(id),
-    )?;
-    Ok(pruned)
 }
 
 fn projects(home: &Home, selected: Option<&ProjectId>) -> io::Result<BTreeMap<String, Dirs>> {

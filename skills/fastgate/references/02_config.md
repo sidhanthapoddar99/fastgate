@@ -217,7 +217,7 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 | `[lint]`, `[format]`, `[typecheck]` | `threads` for every tool of that category | `fastgate config explain lint.threads` |
 | `[typescript]`, `[python]` and their tables | `threads`, and mypy's cache | TypeScript, Python and Go settings, above |
 | `[go]` and `[go.test]` | `threads`, `budget` for Go test targets | `fastgate config explain go.test.budget` |
-| `[ram]` and `[retention]` (global) | machine RAM build `budget` and cache retention (`keep-days`, `max-pass-bytes`, `max-trace-bytes`) | `fastgate config explain ram.budget` |
+| `[ram]` and `[retention]` (global) | machine RAM build `budget` and cache retention (`max-pass-bytes`, `max-trace-bytes`) | `fastgate config explain ram.budget` |
 | `[log]` | where each run writes `run.log` and `report.json` | `fastgate config explain log.dir` |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed | `fastgate config explain selection.ignore-untracked` |
 | `[cache]` | directory exclusions for the declared-inputs walk (project-only), plus `strip-session-env`, `env-mode`, and `pass-env` (project or global) | `04_cache.md` |

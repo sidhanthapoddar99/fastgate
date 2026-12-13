@@ -310,19 +310,10 @@ fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
         });
         wait.recv().unwrap();
         let policy = Policy {
-            keep_days: 30,
             max_pass_bytes: 0,
             max_trace_bytes: 0,
         };
-        let removed = prune(
-            &v.fixture.home,
-            Some(&v.fixture.project),
-            policy,
-            true,
-            SystemTime::now(),
-            |_, _| true,
-        )
-        .unwrap();
+        let removed = prune(&v.fixture.home, Some(&v.fixture.project), policy, true).unwrap();
         assert_eq!(removed[v.fixture.project.as_str()].passes, 1);
         resume.send(()).unwrap();
         assert!(matches!(lookup.join().unwrap(), Lookup::Hit(id) if id == "verified-pass"));
