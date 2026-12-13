@@ -48,6 +48,20 @@ fn a_natural_exit_requires_one_complete_outcome_for_the_exact_case() {
 }
 
 #[test]
+fn a_should_panic_case_that_fails_with_a_reason_is_a_failure() {
+    for record in [
+        "failed: test did not panic as expected at src/lib.rs:1:28 foo::bar\n",
+        "failed: panic did not contain expected string\n      panic message: \"one\"\n expected substring: \"a b\" foo::bar\n",
+    ] {
+        let record = record.as_bytes();
+        assert_eq!(witness("foo::bar", record, Some(101)), Ok(Reported::Failed));
+        assert!(witness("foo::bar", record, Some(0)).is_err());
+        assert!(witness("bar", record, Some(101)).is_err());
+        assert!(witness("foo::bar", &record[..record.len() - 1], Some(101)).is_err());
+    }
+}
+
+#[test]
 fn nested_harness_output_cannot_replace_the_outer_outcome_or_supply_its_time() {
     let outer = "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 2 filtered out; finished in 0.03s";
     let noise = format!(

@@ -290,6 +290,28 @@ fn builtin_exactly_reruns_a_native_case_in_a_binary_named_doctest() {
 }
 
 #[test]
+fn a_should_panic_case_that_fails_is_a_failure_of_that_case() {
+    let sample = project();
+    let root = sample.dir.path();
+    fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    fs::write(
+        root.join("tests/panics.rs"),
+        "#[test] #[should_panic] fn quiet() {}\n\
+         #[test] #[should_panic(expected = \"left\")] fn other() { panic!(\"right\") }\n\
+         #[test] #[should_panic] fn loud() { panic!() }\n",
+    )
+    .unwrap();
+    let (doc, exit) = run(&sample, &["--no-fail-fast"], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(doc["cases"]["passed"], 6, "{doc}");
+    assert_eq!(doc["cases"]["failed"], 2, "{doc}");
+    for failure in doc["failures"].as_array().unwrap() {
+        let case = failure["case"].as_str().unwrap();
+        assert!(case.starts_with("cargo-fixture::panics "), "{doc}");
+    }
+}
+
+#[test]
 fn builtin_accounts_for_ignored_cases_in_each_policy() {
     let sample = project();
     let root = sample.dir.path();

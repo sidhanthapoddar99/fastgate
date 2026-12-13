@@ -447,6 +447,15 @@ fn witness(name: &str, record: &[u8], exit: Option<i32>) -> Result<Reported, &'s
     if !text.ends_with('\n') {
         return Err("libtest did not complete an outcome record");
     }
+    // A should-panic case that did not panic as it should has its reason, of one line or several,
+    // between the status and its name.
+    let reasoned = text
+        .strip_prefix("failed: ")
+        .and_then(|rest| rest.trim_end_matches('\n').strip_suffix(name))
+        .is_some_and(|reason| reason.ends_with(' '));
+    if reasoned && exit == Some(101) {
+        return Ok(Reported::Failed);
+    }
     let mut rows = text.lines();
     let (status, case) = rows
         .next()
