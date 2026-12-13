@@ -301,6 +301,9 @@ fn verdict_line(doc: &Value) -> String {
         0 => cases(selected),
         f => format!("{}, {} failed", cases(selected), count(f)),
     });
+    parts.extend(crate::runview::cached::text(
+        doc["targets"].as_array().into_iter().flatten(),
+    ));
     parts.push(elapsed);
     if n("not_run") > 0 {
         parts.push(format!("{} not run", count(n("not_run"))));

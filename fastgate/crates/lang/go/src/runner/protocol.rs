@@ -3,7 +3,7 @@
 use fastgate_diag::{Diagnostic, Location};
 use fastgate_run::judge::tool_error::{ToolError, link_error};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -19,6 +19,21 @@ pub(crate) struct Event {
     #[serde(default)]
     pub output: String,
     pub elapsed: Option<f64>,
+    /// The package whose failed build failed this one.
+    #[serde(default)]
+    pub failed_build: String,
+}
+
+impl Event {
+    /// The line Go ends a passed package with: its time or `(cached)`, and then notes such as
+    /// `[no tests to run]`. Nothing else in the stream says that Go replayed an earlier run.
+    pub(crate) fn passed_line(&self) -> Option<&str> {
+        if self.action != "output" || !self.test.is_empty() {
+            return None;
+        }
+        let (package, rest) = self.output.strip_prefix("ok  \t")?.split_once('\t')?;
+        (package == self.package).then_some(rest)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,21 +48,15 @@ enum State {
 pub(crate) struct Packages {
     states: BTreeMap<String, State>,
     pub build_failed: bool,
+    /// The packages that failed because a build failed.
+    unbuilt: BTreeSet<String>,
     /// What each package's failed build printed, line by line.
     builds: BTreeMap<String, Vec<String>>,
 }
 
 impl Packages {
     pub(crate) fn event(&mut self, event: &Event) -> Result<(), String> {
-        if event.action == "build-fail" {
-            self.build_failed = true;
-        }
-        if event.action == "build-output" {
-            self.builds
-                .entry(event.import_path.clone())
-                .or_default()
-                .push(event.output.clone());
-        }
+        self.build(event);
         if !event.test.is_empty() {
             if self.states.get(&event.package) != Some(&State::Started) {
                 return Err(format!(
@@ -78,6 +87,21 @@ impl Packages {
         }
     }
 
+    fn build(&mut self, event: &Event) {
+        if event.action == "build-fail" {
+            self.build_failed = true;
+        }
+        if event.action == "build-output" {
+            self.builds
+                .entry(event.import_path.clone())
+                .or_default()
+                .push(event.output.clone());
+        }
+        if !event.failed_build.is_empty() {
+            self.unbuilt.insert(event.package.clone());
+        }
+    }
+
     /// `failure` with the build's error as its reason: the first by package name, because the order
     /// Go builds packages in differs from run to run.
     pub(crate) fn explain(
@@ -92,26 +116,34 @@ impl Packages {
         ToolError::explain(error, failure)
     }
 
-    pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
-        self.states.keys().map(String::as_str)
-    }
-
-    pub(crate) fn failed(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn passed(&self) -> impl Iterator<Item = &str> {
         self.states
             .iter()
-            .filter(|(_, state)| **state == State::Failed)
+            .filter(|(_, state)| **state == State::Passed)
             .map(|(name, _)| name.as_str())
     }
 
+    /// The packages that were built and failed.
+    pub(crate) fn failed(&self) -> impl Iterator<Item = &str> {
+        self.states
+            .iter()
+            .filter(|(name, state)| **state == State::Failed && !self.unbuilt.contains(*name))
+            .map(|(name, _)| name.as_str())
+    }
+
+    /// Forgets how `package` ended, because it runs again.
+    pub(crate) fn reopen(&mut self, package: &str) {
+        self.states.remove(package);
+    }
+
+    /// Whether every package that started has its end, and each of `expected` too.
     pub(crate) fn complete<'a>(
-        &self,
+        &'a self,
         expected: impl Iterator<Item = &'a str>,
     ) -> Result<(), String> {
-        for name in expected {
-            if !matches!(
-                self.states.get(name),
-                Some(State::Passed | State::Failed | State::Skipped)
-            ) {
+        let started = self.states.keys().map(String::as_str);
+        for name in started.chain(expected) {
+            if matches!(self.states.get(name), None | Some(State::Started)) {
                 return Err(format!("Go gave no final result for package {name}"));
             }
         }

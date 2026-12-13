@@ -86,6 +86,10 @@ pub struct CaseResult {
     /// target's history already holds, never a test case of its own.
     #[serde(skip)]
     pub whole: bool,
+    /// The tool answered from an earlier run's saved result. The time is that run's, so the case is
+    /// judged on it, and no history counts it again.
+    #[serde(skip)]
+    pub replayed: bool,
 }
 
 impl CaseResult {
@@ -133,6 +137,7 @@ impl CaseResult {
             retries: None,
             retry_count_unknown: false,
             whole: false,
+            replayed: false,
         }
     }
 }

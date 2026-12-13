@@ -6,19 +6,32 @@ Holds everything fastgate knows about Go, behind the run crate's `Language` hook
 
 | Item | What it gives |
 |---|---|
-| `Go` | the run's `Language` for Go targets: the `go test` runner, and the build cache a target's environment gets before its launcher is made. `Go::new` takes the project's shared cache folder in fastgate's home, made only when a target asks for it. A run that reuses nothing compiles every package of a target again when one has cgo or assembly files, because Go does not key the headers those read from other folders. The CLI registers it |
-| `SharedCache` | the type of that shared cache folder's maker |
+| `Go` | the run's `Language` for Go targets: the `go test` runner, and the build cache and link folder a target's environment gets before its launcher is made. `Go::new` takes the project's two folders in fastgate's home, each made only when a target asks for it. A run that reuses nothing compiles every package of a target again when one has cgo or assembly files, because Go does not key the headers those read from other folders. The CLI registers it |
+| `Folder` | the type of such a folder's maker |
 | `cache::Source` | where a target's Go build cache comes from (the target's `GOCACHE`, the inherited one, or the shared one), why, and the folder it names on disk |
 | `cache::trimpath::Trimpath` | whether `go test` runs with `-trimpath`, from the target's setting and `GOFLAGS`, and why |
 
-The runner lists top-level tests, examples and fuzz targets with `go test -list`, runs them with `go test -json`, and checks Go's stream against that list: each package needs one final event, and a failed package needs a failed case.
+## How a target runs
+
+One `go test -json` runs the whole target. The cases are the ones that Go's stream says it ran. Each package that started needs one final event, a case with no end in a passed package is a fault, and a failed package needs a failed case or a failed build. A target in which no case ran cannot pass.
+
+Go answers an unchanged package from its saved result. Three parts decide whether the answer stands:
+
+| Part | What it finds |
+|---|---|
+| `wide` | packages whose tests can read a file that Go does not see them read, from `go list -deps -test` and their own source. The question runs beside the tests. A saved result of such a package is dropped, and the package runs in a second `go test -count=1` after the first |
+| `trust` | a file that changed while the tests ran, and a file that changed with its size and time kept, from the files Git lists before and after. Later runs then carry a `-skip` pattern that matches no test, so Go finds none of the earlier results |
+| `runner` | a saved time over the budget, which is measured again |
+
+A run that reuses nothing, a run of one exact case and a target with a wrapper always use `-count=1`.
 
 ## Depends on
 
 - `fastgate-run`, for the `Language` trait this crate fills, the runner contract, the case results and the thread width a target is given.
 - `fastgate-workspace`, for the typed run config: `Run`, `RunKind` and `GoTest`.
 - `fastgate-diag`, for the diagnostics a run reports.
-- serde and serde_json read Go's JSON test stream.
+- serde and serde_json read Go's JSON test stream and package list.
+- sha2 names a module's folder and the state of its files.
 
 ## Tests
 

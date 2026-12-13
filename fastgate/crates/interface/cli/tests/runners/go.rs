@@ -6,7 +6,12 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+mod cached;
+mod cases;
+mod folders;
+mod headers;
 mod seed;
+mod stale;
 
 const CONFIG: &str = "
 [target.go]
@@ -148,83 +153,6 @@ fn initialise_project_cache(sample: &Sample) -> PathBuf {
     home.cache_dir(CacheShare::Go, &project).unwrap().0
 }
 
-/// Go keys a package by the files of its own folder, and its assembly can read a header elsewhere.
-#[test]
-fn only_a_run_that_reuses_nothing_asks_for_such_a_package_and_compiles_it_again() {
-    let test = "package limit\nimport \"testing\"\nfunc TestLimit(t *testing.T) { if Limit() != 10 { t.Fatal(Limit()) } }\n";
-    let sample = project("package fixture\nimport \"testing\"\nfunc TestPlain(t *testing.T) {}\n");
-    let dir = sample.dir.path();
-    for folder in ["limit", "include"] {
-        fs::create_dir(dir.join(folder)).unwrap();
-    }
-    let assembly = |load: &str| {
-        format!(
-            "#include \"textflag.h\"\n#include \"../include/limit.h\"\nTEXT ·Limit(SB), NOSPLIT, $0-8\n{load}\n\tRET\n"
-        )
-    };
-    for (file, text) in [
-        ("include/limit.h", "#define LIMIT 10\n"),
-        ("limit/limit.go", "package limit\n\nfunc Limit() int64\n"),
-        ("limit/limit_amd64.s", &assembly("\tMOVQ $LIMIT, ret+0(FP)")),
-        (
-            "limit/limit_arm64.s",
-            &assembly("\tMOVD $LIMIT, R0\n\tMOVD R0, ret+0(FP)"),
-        ),
-        ("limit/limit_test.go", test),
-    ] {
-        fs::write(dir.join(file), text).unwrap();
-    }
-    // A `go` that notes each call and then runs the real one.
-    let tools = tempfile::tempdir().unwrap();
-    let calls = tools.path().join("calls");
-    let path = fixture::shim(
-        tools.path(),
-        "go",
-        &format!("echo \"$*\" >> '{}'", calls.display()),
-    );
-    seed::prepare_private(|| initialise_project_cache(&sample));
-    let go = |args: &[&str]| {
-        let _ = fs::remove_file(&calls);
-        let (doc, exit) = run_with_cache(&sample, dir, args, &[("PATH", &path)], None);
-        let calls = fs::read_to_string(&calls).unwrap();
-        (
-            exit,
-            calls.lines().map(str::to_owned).collect::<Vec<_>>(),
-            doc,
-        )
-    };
-    let words = "-p=2 -parallel=2 -trimpath";
-    let plain = ["-list=^(Test|Example|Fuzz) ./...", "-run=. ./..."];
-    let (exit, asked, doc) = go(&[]);
-    assert_eq!(exit, 0, "{doc}");
-    assert_eq!(
-        asked,
-        plain.map(|end| format!("test -json -count=1 {words} {end}"))
-    );
-    fs::write(dir.join("include/limit.h"), "#define LIMIT 99\n").unwrap();
-    let (exit, asked, doc) = go(&["--no-cache"]);
-    assert_eq!(exit, 1, "{doc}");
-    assert!(asked[0].starts_with("list -deps -test "), "{asked:?}");
-    let again = plain.map(|end| format!("test -json -count=1 -p=2 -parallel=2 -a -trimpath {end}"));
-    assert_eq!(asked[1..], again);
-    // A project can say the same for every run.
-    let config = fs::read_to_string(dir.join("fastgate.toml")).unwrap();
-    let off = format!("[cache]\nreuse = false\n{config}");
-    fs::write(dir.join("fastgate.toml"), off).unwrap();
-    let (exit, asked, doc) = go(&[]);
-    assert_eq!(exit, 1, "{doc}");
-    assert_eq!(asked[1..], again);
-    fs::write(dir.join("fastgate.toml"), config).unwrap();
-    // Without such a package the build cache is right, so nothing is compiled again.
-    fs::remove_dir_all(dir.join("limit")).unwrap();
-    let (exit, asked, doc) = go(&["--no-cache"]);
-    assert_eq!(exit, 0, "{doc}");
-    assert!(
-        asked[1..].iter().all(|call| !call.contains(" -a ")),
-        "{asked:?}"
-    );
-}
-
 #[test]
 fn go_respects_the_inherited_cache_and_filters_by_substring() {
     let sample = project(
@@ -243,28 +171,6 @@ fn go_respects_the_inherited_cache_and_filters_by_substring() {
     assert_eq!(doc["cases"]["passed"], 1);
     assert!(cache_reason(&doc).contains("inherited GOCACHE"));
     assert!(cache.join("README").is_file());
-}
-
-#[test]
-fn inventory_cannot_pass_when_go_suppresses_a_listed_case() {
-    let sample =
-        project("package fixture\nimport \"testing\"\nfunc TestMissing(t *testing.T) {}\n");
-    let config = CONFIG.replace("GOFLAGS = ''", "GOFLAGS = '-skip=^TestMissing$'");
-    fs::write(sample.dir.path().join("fastgate.toml"), config).expect("test selection");
-    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
-    assert_eq!(exit, 3, "{doc}");
-    assert_eq!(doc["cases"]["not_run"], 1, "{doc}");
-}
-
-#[test]
-fn a_go_build_failure_fails_the_target() {
-    let sample = project(
-        "package fixture\nimport \"testing\"\nfunc TestBroken(t *testing.T) { missing() }\n",
-    );
-    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
-    assert_eq!(exit, 1, "{doc}");
-    assert_eq!(doc["targets"][0]["status"], "failed", "{doc}");
-    assert_eq!(doc["cases"]["selected"], 0, "{doc}");
 }
 
 const SOURCE_PATH_TEST: &str = r#"
@@ -332,48 +238,4 @@ fn go_honours_trimpath_from_target_and_inherited_goflags() {
     let (doc, exit) = run(&sample, dir, &[], &[("GOFLAGS", "-trimpath")]);
     assert_eq!(exit, 0, "{doc}");
     assert!(cache_reason(&doc).contains("Go trimpath is disabled by target GOFLAGS"));
-}
-
-#[test]
-fn a_go_case_that_skips_cannot_pass() {
-    let sample = project(
-        "package fixture\nimport \"testing\"\nfunc TestSkipped(t *testing.T) { t.Skip(\"fixture\") }\n",
-    );
-    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
-    assert_eq!(exit, 3, "{doc}");
-    assert_eq!(doc["cases"]["not_run"], 1, "{doc}");
-}
-
-#[test]
-fn a_go_testmain_exit_without_a_failed_case_cannot_pass() {
-    let sample = project(
-        r#"
-package fixture
-
-import (
-    "flag"
-    "os"
-    "testing"
-)
-
-func TestMain(m *testing.M) {
-    flag.Parse()
-    if flag.Lookup("test.list").Value.String() != "" {
-        os.Exit(m.Run())
-    }
-    os.Exit(1)
-}
-
-func TestNever(t *testing.T) {}
-"#,
-    );
-    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
-    assert_eq!(exit, 3, "{doc}");
-    assert_eq!(doc["cases"]["not_run"], 1, "{doc}");
-    assert!(
-        doc["diagnostics"]
-            .to_string()
-            .contains("failed without a failed case"),
-        "{doc}"
-    );
 }

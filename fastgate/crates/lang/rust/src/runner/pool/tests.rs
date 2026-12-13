@@ -34,6 +34,7 @@ fn ended(id: &str, binary: &Arc<Binary>) -> Msg {
         retries: Some(0),
         retry_count_unknown: false,
         whole: false,
+        replayed: false,
     };
     let done = Completed {
         row: Some(row),

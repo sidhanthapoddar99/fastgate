@@ -69,11 +69,10 @@ impl Work<'_> {
         decide: impl FnOnce(Option<verdict_cache::Run<'_>>, &Config, &Languages<'_>) -> T,
     ) -> T {
         let shadow = crate::commands::run::reuse::shadow(args);
-        let go_cache = || {
-            home.cache_dir(fastgate_store::CacheShare::Go, self.project)
-                .map(|(path, _)| path)
-        };
-        let go = fastgate_lang_go::Go::new(&go_cache, false);
+        let go_folder = |share| home.cache_dir(share, self.project).map(|(path, _)| path);
+        let go_cache = || go_folder(fastgate_store::CacheShare::Go);
+        let go_temp = || go_folder(fastgate_store::CacheShare::GoTemp);
+        let go = fastgate_lang_go::Go::new(&go_cache, &go_temp, false);
         let rust = fastgate_lang_rust::language::Rust::with_funding(None);
         let languages = crate::languages::run(&go, &rust);
         // A reused pass is keyed by the run's Cargo plan, which a worker reads from the whole

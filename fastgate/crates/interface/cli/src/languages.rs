@@ -42,7 +42,8 @@ mod tests {
     /// target is accepted that nothing can run.
     #[test]
     fn the_loader_takes_a_suite_exactly_when_its_language_can_run_it() {
-        let go = Go::new(&|| unreachable!("no Go target runs"), false);
+        let folder = || unreachable!("no Go target runs");
+        let go = Go::new(&folder, &folder, false);
         let languages = run(&go, &LINT);
         for tool in SuiteTool::NAMES {
             let dir = tempfile::tempdir().expect("project folder");

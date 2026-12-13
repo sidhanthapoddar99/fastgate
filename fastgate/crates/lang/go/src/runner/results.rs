@@ -1,6 +1,6 @@
 //! Keep terminal events for top-level cases. The package and parent test account for subtests.
 
-use super::protocol::{self, Packages};
+use super::protocol::{self, Event, Packages};
 use fastgate_run::case::output::Output;
 use fastgate_run::{CaseId, CaseResult, Reported, contract::ResultSink};
 use std::{
@@ -12,11 +12,32 @@ const OUTPUT_LIMIT: usize = 8 * 1024;
 
 #[derive(Default)]
 pub(super) struct Results {
+    /// Every case that started, also one with no end.
+    pub cases: Vec<CaseId>,
     pub rows: Vec<CaseResult>,
     pub packages: Packages,
     pub fault: Option<String>,
+    /// Packages that passed although their test program ran no case and did not say so.
+    pub silent: Vec<String>,
+    /// The packages that have started and not ended.
+    open: BTreeMap<String, Open>,
+    /// The cases of packages that Go answered from an earlier run, until that answer is taken.
+    replayed: BTreeMap<String, Vec<CaseResult>>,
     failed: BTreeSet<String>,
     output: BTreeMap<CaseId, Output<OUTPUT_LIMIT>>,
+}
+
+/// A package between its start and its end. Its passes wait for the end, which says whether they
+/// are of this run. A failure is always of this run, because Go keeps none.
+#[derive(Default)]
+struct Open {
+    running: BTreeSet<CaseId>,
+    ended: Vec<CaseResult>,
+    ran_a_case: bool,
+    /// Go gave the time of a run, not `(cached)`. Without a word from Go, the package counts as
+    /// replayed, which is the side that looks closer.
+    timed: bool,
+    no_tests: bool,
 }
 
 impl Results {
@@ -26,15 +47,8 @@ impl Results {
         sink: &mut dyn ResultSink,
         redact: &dyn Fn(&str) -> String,
     ) -> bool {
-        match self.read(line, redact) {
-            Ok(Some(result)) => {
-                sink.case(result.clone());
-                self.rows.push(result);
-            }
-            Ok(None) => {}
-            Err(why) => {
-                self.fault.get_or_insert(why);
-            }
+        if let Err(why) = self.read(line, sink, redact) {
+            self.fault.get_or_insert(why);
         }
         true
     }
@@ -42,44 +56,156 @@ impl Results {
     fn read(
         &mut self,
         line: &str,
+        sink: &mut dyn ResultSink,
         redact: &dyn Fn(&str) -> String,
-    ) -> Result<Option<CaseResult>, String> {
+    ) -> Result<(), String> {
         let event = protocol::read(line)?;
         self.packages.event(&event)?;
-        if event.test.is_empty() {
-            return Ok(None);
+        if !event.test.is_empty() {
+            return self.case(event, sink, redact);
         }
+        if let Some(line) = event.passed_line() {
+            let open = self.open.entry(event.package.clone()).or_default();
+            open.timed = !line.starts_with("(cached)");
+            open.no_tests = line.contains("[no tests to run]");
+        } else if matches!(event.action.as_str(), "pass" | "fail" | "skip") {
+            return self.package_end(&event, sink);
+        }
+        Ok(())
+    }
+
+    fn case(
+        &mut self,
+        event: Event,
+        sink: &mut dyn ResultSink,
+        redact: &dyn Fn(&str) -> String,
+    ) -> Result<(), String> {
         if event.package.is_empty() {
             return Err("Go reported a test with no package".into());
         }
         let top = event.test.split('/').next().expect("test name");
+        if top.starts_with("Benchmark") {
+            return Ok(());
+        }
         let id = CaseId(format!("{} {top}", event.package));
         if event.action == "output" {
-            self.output
-                .entry(id)
-                .or_default()
-                .push(&redact(&event.output));
-            return Ok(None);
+            let text = redact(&event.output);
+            self.output.entry(id).or_default().push(&text);
+            return Ok(());
         }
         if top != event.test {
-            return Ok(None);
+            return Ok(());
         }
         let reported = match event.action.as_str() {
             "pass" => Reported::Passed,
             "fail" => Reported::Failed,
             "skip" => Reported::Skipped,
-            _ => return Ok(None),
+            "run" => {
+                let open = self.open.entry(event.package).or_default();
+                open.ran_a_case = true;
+                open.running.insert(id);
+                return Ok(());
+            }
+            _ => return Ok(()),
         };
+        self.case_end(event, id, reported, sink);
+        Ok(())
+    }
+
+    fn case_end(
+        &mut self,
+        event: Event,
+        id: CaseId,
+        reported: Reported,
+        sink: &mut dyn ResultSink,
+    ) {
         let duration = event
             .elapsed
             .and_then(|elapsed| Duration::try_from_secs_f64(elapsed).ok());
+        let output = self.output.remove(&id);
         let mut row = CaseResult::new(id, reported, duration);
-        let output = self.output.remove(&row.id);
+        let open = self.open.entry(event.package.clone()).or_default();
+        open.running.remove(&row.id);
+        open.ran_a_case = true;
         if reported == Reported::Failed {
             self.failed.insert(event.package);
             (row.output, row.output_bytes_dropped) = output.unwrap_or_default().finish();
+            self.take(vec![row], sink);
+        } else {
+            open.ended.push(row);
         }
-        Ok(Some(row))
+    }
+
+    fn package_end(&mut self, event: &Event, sink: &mut dyn ResultSink) -> Result<(), String> {
+        let open = self.open.remove(&event.package).unwrap_or_default();
+        let passed = event.action == "pass";
+        let unfinished = open.running.first().cloned();
+        self.cases.extend(open.running);
+        if passed && !open.ran_a_case && !open.no_tests {
+            self.silent.push(event.package.clone());
+        }
+        if passed && !open.timed {
+            self.replayed.insert(event.package.clone(), open.ended);
+        } else {
+            self.take(open.ended, sink);
+        }
+        match unfinished {
+            Some(case) if passed => Err(format!(
+                "Go passed package {} and gave no final result for its case {}",
+                event.package,
+                case.name()
+            )),
+            _ => Ok(()),
+        }
+    }
+
+    fn take(&mut self, rows: Vec<CaseResult>, sink: &mut dyn ResultSink) {
+        for row in rows {
+            sink.case(row.clone());
+            self.cases.push(row.id.clone());
+            self.rows.push(row);
+        }
+    }
+
+    /// Keeps what the packages that never ended had shown. Go is gone, so no end comes.
+    pub(super) fn stop(&mut self, sink: &mut dyn ResultSink) {
+        for open in std::mem::take(&mut self.open).into_values() {
+            self.cases.extend(open.running);
+            self.take(open.ended, sink);
+        }
+    }
+
+    /// The packages that Go answered from an earlier run and whose answer is not taken yet, each
+    /// with the time of its slowest case.
+    pub(super) fn replayed(&self) -> impl Iterator<Item = (&str, Duration)> {
+        self.replayed.iter().map(|(package, rows)| {
+            let times = rows.iter().filter_map(|row| row.duration);
+            (package.as_str(), times.max().unwrap_or_default())
+        })
+    }
+
+    /// Whether a package ran and passed, so Go may have saved its result.
+    pub(super) fn saved(&self) -> bool {
+        self.packages
+            .passed()
+            .any(|package| !self.replayed.contains_key(package))
+    }
+
+    /// Drops Go's answer for `package`, because it runs again.
+    pub(super) fn withdraw(&mut self, package: &str) {
+        self.replayed.remove(package);
+        self.silent.retain(|name| name != package);
+        self.packages.reopen(package);
+    }
+
+    /// Takes the answers that are left. Each case keeps the time of its real run.
+    pub(super) fn settle(&mut self, sink: &mut dyn ResultSink) {
+        for mut rows in std::mem::take(&mut self.replayed).into_values() {
+            for row in &mut rows {
+                row.replayed = true;
+            }
+            self.take(rows, sink);
+        }
     }
 
     pub(super) fn unexplained_failure(&self) -> Option<&str> {
@@ -90,33 +216,4 @@ impl Results {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn overlapping_packages_keep_cases_and_subtest_output_with_their_own_package() {
-        let mut results = Results::default();
-        let rows = [
-            r#"{"Action":"start","Package":"example.test/a"}"#,
-            r#"{"Action":"start","Package":"example.test/b"}"#,
-            r#"{"Action":"output","Package":"example.test/a","Test":"TestSame/sub","Output":"a subtest"}"#,
-            r#"{"Action":"output","Package":"example.test/b","Test":"TestSame","Output":"b test"}"#,
-            r#"{"Action":"fail","Package":"example.test/b","Test":"TestSame","Elapsed":0.02}"#,
-            r#"{"Action":"fail","Package":"example.test/b"}"#,
-            r#"{"Action":"fail","Package":"example.test/a","Test":"TestSame/sub","Elapsed":0.01}"#,
-            r#"{"Action":"fail","Package":"example.test/a","Test":"TestSame","Elapsed":0.03}"#,
-            r#"{"Action":"fail","Package":"example.test/a"}"#,
-        ]
-        .into_iter()
-        .filter_map(|line| results.read(line, &str::to_owned).expect("Go JSON event"))
-        .collect::<Vec<_>>();
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].id.0, "example.test/b TestSame");
-        assert_eq!(rows[0].output, "b test");
-        assert_eq!(rows[1].id.0, "example.test/a TestSame");
-        assert_eq!(rows[1].output, "a subtest");
-        assert_eq!(rows[1].duration, Some(Duration::from_millis(30)));
-        assert!(results.unexplained_failure().is_none());
-        assert!(results.packages.complete(results.packages.names()).is_ok());
-    }
-}
+mod tests;

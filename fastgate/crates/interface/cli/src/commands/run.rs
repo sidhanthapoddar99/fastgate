@@ -887,12 +887,10 @@ fn targets(
     let planned = fastgate_lang_rust::builds::group::loaded_for_run(run.loaded, selection);
     let config = &planned.config;
     let scoped = fastgate_lang_rust::cargo::scoped_runs(&config.runs, &picked.rust_scopes);
-    let go_cache = || {
-        run.home
-            .cache_dir(fastgate_store::CacheShare::Go, run.project)
-            .map(|(path, _)| path)
-    };
-    let go = fastgate_lang_go::Go::new(&go_cache, run.fresh);
+    let go_folder = |share| run.home.cache_dir(share, run.project).map(|(path, _)| path);
+    let go_cache = || go_folder(fastgate_store::CacheShare::Go);
+    let go_temp = || go_folder(fastgate_store::CacheShare::GoTemp);
+    let go = fastgate_lang_go::Go::new(&go_cache, &go_temp, run.fresh);
     // A build the coordinator funds with its pool's threads runs as wide as the pool funds it.
     let funding = run
         .job

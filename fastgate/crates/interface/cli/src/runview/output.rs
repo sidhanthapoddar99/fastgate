@@ -233,6 +233,9 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
     if let Some(reused) = &t.reused {
         doc["reused"] = json!(reused);
     }
+    if let Some(cached) = super::cached::document(&t.cases) {
+        doc["cached_by_go"] = cached;
+    }
     if let Some(note) = shown.verdict_notes.get(&t.name) {
         doc["cache"] = json!(note);
     }

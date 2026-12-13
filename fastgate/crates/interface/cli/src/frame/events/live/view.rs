@@ -212,6 +212,7 @@ fn target(t: &Value, fails: &[Failure]) -> Ended {
     if let Some(origin) = t["reused"]["origin"].as_str() {
         details.push(Fact::dim(format!("reused from {}", single_line(origin))));
     }
+    details.extend(crate::runview::cached::text([t]).map(Fact::dim));
     if let Some(wall) = t["wall_ms"].as_f64().filter(|ms| *ms > 0.0) {
         details.push(Fact::dim(format::duration(wall as u64)));
     }

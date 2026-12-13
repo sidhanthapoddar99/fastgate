@@ -644,6 +644,16 @@
             "passed": { "type": "integer", "minimum": 1 }
           }
         },
+        "cached_by_go": {
+          "type": "object",
+          "description": "The packages whose result Go gave from a saved result of an earlier run, because nothing their tests read has changed, and their cases. Each case keeps the time of the run that Go saved. Absent when every case ran.",
+          "required": ["packages", "cases"],
+          "additionalProperties": false,
+          "properties": {
+            "packages": { "type": "integer", "minimum": 1 },
+            "cases": { "type": "integer", "minimum": 1 }
+          }
+        },
         "build_placement_reason": {
           "type": ["string", "null"],
           "description": "Why the outputs used disk, or which build lane they used."

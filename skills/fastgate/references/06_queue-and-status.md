@@ -42,7 +42,7 @@ For repeated commands, `fastgate queue exec --estimate KEY` uses recorded peaks 
 |---|---|
 | `[share]` with `cpu` and `memory` | the most of fastgate's machine budget all of this project's worktrees may hold at once; without it, a project may use the whole budget |
 | `threads` on a command target | the exact CPU width the target reserves. The command reads it from `FASTGATE_LEASE_THREADS`. A command is a list of arguments, and fastgate fills in only `{junit}`, so read the variable through a shell: `command = ["sh", "-c", "exec bun test --parallel=\"$FASTGATE_LEASE_THREADS\""]` |
-| `threads` on a Rust or Go target | the most test threads, or the ceiling on package and test parallelism |
+| `threads` on a Rust or Go target | the most test threads, or the ceiling on package and test parallelism, which Go gets as `GOMAXPROCS` |
 
 The machine reserve, the part of the machine fastgate never takes, lives in the global `fastgate.toml` in the fastgate home. It changes every project's runs, so change it only on the user's word.
 

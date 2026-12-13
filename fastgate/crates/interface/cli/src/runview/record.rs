@@ -287,11 +287,16 @@ fn epoch_ms(at: SystemTime) -> Option<i64> {
         .filter(|ms| *ms > 0)
 }
 
+/// The cases this run timed. A case that its tool answered from a saved result has the time of an
+/// earlier run, which is in the history already.
 pub(crate) fn case_rows(report: &Report) -> Vec<CaseRow> {
     report
         .targets
         .iter()
-        .flat_map(|t| t.cases.iter().flat_map(|c| attempts(&t.name, c)))
+        .flat_map(|t| {
+            let timed = t.cases.iter().filter(|c| !c.result.replayed);
+            timed.flat_map(|c| attempts(&t.name, c))
+        })
         .collect()
 }
 

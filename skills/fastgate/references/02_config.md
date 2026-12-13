@@ -172,6 +172,12 @@ These keys change only speed. Each default is what fastgate always did. They may
 - mypy tells a changed file by its size and its time in whole seconds. Leave the cache off where a tool writes files with old times, such as `cp -p` or `rsync -t`.
 - The unit's line, the gate's line for a passed unit and the `cached` field in `--json` say how many modules came from the cache, the standard library's among them.
 - `gate --no-cache` turns the cache off for one run. `typecheck` has no such flag: give it `--set python.typecheck.mypy.incremental=false`.
+- `go` runs one `go test` per target and lets Go answer an unchanged package from its saved result. The report says `cached by Go` and counts those packages in `cached_by_go`. Each such case keeps the time of the run that Go saved, and the history does not count it again.
+- A Go package runs again each time when its tests can read a file that Go does not see them read: its code can start other programs (`os/exec`), load plug-ins, call C or the system directly, or names a path outside the module. The target's log says why. A package also runs again when its saved time is over the budget.
+- Go saves a pass although an input changed while the tests ran. fastgate compares the files that Git lists before and after, and the next run then answers no package from a saved result.
+- Go cannot see a change to a file outside the module that a test opens by an absolute path, and fastgate cannot either. `--no-cache` and `--case` always run the tests for real. So does a target with `wrap`, or one whose `GOFLAGS` has `-count`, `-exec` or `-coverprofile`.
+- A Go target runs all its cases, so `-run` and `-skip` in `GOFLAGS` have no effect, and fastgate warns. Use `--filter` or `--case`.
+- Go links test programs in `cache/<project>/go-tmp` in the fastgate home. A `GOTMPDIR` set in the target or the environment wins.
 - Go can reuse an old build after a header outside a package's folder changes, when the package has cgo or assembly. After an edit to such a header, run with `--no-cache`, which compiles every package of such a target again.
 - `[typescript]` covers JavaScript too. `[typescript.test]` and `[python.test]` are reserved and take no key yet. None of these keys adds an argument or a variable to a `command` target.
 

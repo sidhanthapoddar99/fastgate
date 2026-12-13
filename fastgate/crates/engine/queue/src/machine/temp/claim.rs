@@ -1,5 +1,9 @@
 //! A sidecar reserves a name before mkdir, then binds it to the created directory's inode.
 //! It stays in the root until the directory is gone, including across retries.
+//!
+//! A name is the lowest free number, so runs one after the other get the same `TMPDIR` and a tool
+//! that keys its cache on it hits again. Creating the sidecar fails when it exists, so that call
+//! is the lock on the number, and a number is free only once its sidecar and its folder are gone.
 
 use super::*;
 use fastgate_base::fs::flock::FileLock;
@@ -7,6 +11,8 @@ use fastgate_base::process::is_uuid;
 use rustix::fs::AtFlags;
 use std::fs::TryLockError;
 const SIDECAR: &str = ".claim-";
+/// More claims than this at once means that leftovers are not being swept.
+const MOST: u32 = 10_000;
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Claim {
@@ -26,27 +32,37 @@ enum Phase {
 }
 
 impl Claim {
+    /// Reserves the lowest free number. The caller makes the folder and binds the claim to it.
     pub(super) fn reserve(
         root: &Path,
         registration: Registration,
         owner: Owner,
     ) -> io::Result<(Self, FileLock)> {
-        let uuid = fastgate_base::random::uuid()?;
-        if !is_uuid(&uuid) {
-            return Err(io::Error::other("invalid temporary claim nonce"));
-        }
-        let claim = Self {
+        let mut claim = Self {
             format: FORMAT,
             boot: crate::store::boot_id()
                 .map_err(|d| io::Error::other(d.cause))?
                 .into(),
-            name: format!("{PREFIX}{uuid}"),
+            name: String::new(),
             registration,
             owner,
             phase: Phase::Reserved,
         };
-        let lock = claim.publish(root)?;
-        Ok((claim, lock))
+        for number in 0..MOST {
+            claim.name = format!("{PREFIX}{number}");
+            // A folder with no sidecar is nobody's to reuse, so its number is taken.
+            if free(&root.join(&claim.name))? {
+                match claim.publish(root) {
+                    Ok(lock) => return Ok((claim, lock)),
+                    Err(why) if why.kind() == io::ErrorKind::AlreadyExists => {}
+                    Err(why) => return Err(why),
+                }
+            }
+        }
+        Err(io::Error::other(format!(
+            "{MOST} temporary folders are already claimed in {}",
+            root.display()
+        )))
     }
 
     pub(super) fn bind(&mut self, root: &Path, directory: &OwnedFd) -> io::Result<FileLock> {
@@ -149,10 +165,27 @@ pub(super) fn read(root: &OwnedFd, marker: &OsStr) -> io::Result<Option<(File, C
         return Ok(None);
     };
     let matches = claim.format == FORMAT
-        && claim.name.strip_prefix(PREFIX).is_some_and(is_uuid)
+        && claim.name.strip_prefix(PREFIX).is_some_and(is_run)
         && sidecar(claim.name()) == marker
         && is_uuid(&claim.boot);
     Ok(matches.then_some((file, claim)))
+}
+
+/// Whether nothing is at `path`, not even a link that leads nowhere.
+fn free(path: &Path) -> io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(true),
+        Err(why) => Err(why),
+    }
+}
+
+/// Whether `id` names a run's folder: a number as [`Claim::reserve`] writes it, or the random ID
+/// that earlier versions of fastgate gave, whose leftovers are swept too.
+fn is_run(id: &str) -> bool {
+    id.parse::<u32>()
+        .is_ok_and(|number| number < MOST && number.to_string() == id)
+        || is_uuid(id)
 }
 
 pub(super) fn sweep_one(root: &OwnedFd, marker: &OsStr, boot: &str) -> io::Result<()> {

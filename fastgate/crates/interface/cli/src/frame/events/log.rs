@@ -236,12 +236,15 @@ fn target_text(t: &Value) -> String {
     } else {
         "no case counts".to_owned()
     };
+    let cached = crate::runview::cached::text([t])
+        .map(|packages| format!(", {packages}"))
+        .unwrap_or_default();
     let log = t["log"]
         .as_str()
         .map(|path| format!(" · log {path}"))
         .unwrap_or_default();
     format!(
-        "target {} {} · {cases} · {:.1}s · {}{log}\n",
+        "target {} {} · {cases}{cached} · {:.1}s · {}{log}\n",
         t["name"].as_str().unwrap_or_default(),
         t["status"].as_str().unwrap_or_default(),
         t["wall_ms"].as_f64().unwrap_or(0.0) / 1000.0,

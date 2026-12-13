@@ -1,5 +1,6 @@
-//! Preserve Go's GOFLAGS precedence and use the same trimpath decision for both test phases.
+//! Preserve Go's GOFLAGS precedence and use the same trimpath decision for every `go` call of a target.
 
+use crate::goflags;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy)]
@@ -75,48 +76,12 @@ impl Trimpath {
 
 /// The last trimpath flag wins. Keep invalid values visible to Go's own flag validation.
 fn from_flags(input: &[u8]) -> Option<Option<bool>> {
-    words(input)
-        .filter_map(|word| {
-            let name = word
-                .strip_prefix(b"--")
-                .or_else(|| word.strip_prefix(b"-"))?;
-            match name {
-                b"trimpath" => Some(Some(true)),
-                _ => name.strip_prefix(b"trimpath=").map(|value| match value {
-                    b"1" | b"t" | b"T" | b"true" | b"TRUE" | b"True" => Some(true),
-                    b"0" | b"f" | b"F" | b"false" | b"FALSE" | b"False" => Some(false),
-                    _ => None,
-                }),
-            }
-        })
-        .last()
-}
-
-/// Go separates flags on ASCII space, tab, LF and CR and accepts quotes around whole flags.
-/// Quotes inside an unquoted word are literal, and quoted text is copied without unescaping.
-fn words(mut input: &[u8]) -> impl Iterator<Item = &[u8]> {
-    std::iter::from_fn(move || {
-        let start = input.iter().position(|&byte| !space(byte))?;
-        let (&first, rest) = input[start..].split_first()?;
-        let word;
-        if matches!(first, b'\'' | b'"') {
-            let end = rest.iter().position(|&byte| byte == first)?;
-            word = &rest[..end];
-            input = &rest[end + 1..];
-        } else {
-            let end = rest
-                .iter()
-                .position(|&byte| space(byte))
-                .unwrap_or(rest.len());
-            word = &input[start..start + 1 + end];
-            input = &rest[end..];
-        }
-        Some(word)
+    goflags::last(input, "trimpath").map(|value| match value {
+        None => Some(true),
+        Some(b"1" | b"t" | b"T" | b"true" | b"TRUE" | b"True") => Some(true),
+        Some(b"0" | b"f" | b"F" | b"false" | b"FALSE" | b"False") => Some(false),
+        Some(_) => None,
     })
-}
-
-fn space(byte: u8) -> bool {
-    matches!(byte, b' ' | b'\t' | b'\r' | b'\n')
 }
 
 #[cfg(test)]

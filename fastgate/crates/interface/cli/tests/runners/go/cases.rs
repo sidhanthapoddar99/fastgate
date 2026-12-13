@@ -1,0 +1,139 @@
+//! Which cases a Go target runs, and what it takes for them to pass.
+
+use super::{CONFIG, project, run};
+use crate::common::write;
+use serde_json::Value;
+
+const PLAIN: &str = "package fixture\nimport \"testing\"\nfunc TestPlain(t *testing.T) {}\n";
+
+fn said(doc: &Value, words: &str) -> bool {
+    doc["diagnostics"].to_string().contains(words)
+}
+
+#[test]
+fn goflags_cannot_leave_a_case_out() {
+    let sample = project(
+        "package fixture\nimport \"testing\"\nfunc TestLeftOut(t *testing.T) { t.Fatal(\"it ran\") }\n",
+    );
+    let dir = sample.dir.path();
+    for flag in ["-skip=^TestLeftOut$", "-run=^TestNone$"] {
+        let config = CONFIG.replace("GOFLAGS = ''", &format!("GOFLAGS = '{flag}'"));
+        std::fs::write(dir.join("fastgate.toml"), config).expect("test selection");
+        let (doc, exit) = run(&sample, dir, &[], &[]);
+        assert_eq!(exit, 1, "{doc}");
+        assert_eq!(doc["cases"]["failed"], 1, "{doc}");
+        assert!(said(&doc, "has no effect"), "{doc}");
+    }
+}
+
+#[test]
+fn a_go_build_failure_fails_the_target_and_hides_no_other_result() {
+    let broken =
+        "package fixture\nimport \"testing\"\nfunc TestBroken(t *testing.T) { missing() }\n";
+    let sample = project(broken);
+    let dir = sample.dir.path();
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "failed", "{doc}");
+    assert_eq!(doc["cases"]["selected"], 0, "{doc}");
+
+    write(dir, "other/other_test.go", PLAIN);
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 1, "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "failed", "{doc}");
+    assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+    assert!(said(&doc, "undefined: missing"), "{doc}");
+}
+
+#[test]
+fn a_go_case_that_skips_itself_is_counted_apart_and_never_passes() {
+    let skips = "func TestSkipped(t *testing.T) { t.Skip(\"fixture\") }\n";
+    let source = format!("package fixture\nimport \"testing\"\n{skips}");
+    let alone = project(&source);
+    let beside = project(&format!("{source}func TestPassed(t *testing.T) {{}}\n"));
+    // The second run is the one that Go answers from its saved result.
+    for _ in 0..2 {
+        let (doc, exit) = run(&beside, beside.dir.path(), &[], &[]);
+        assert_eq!(exit, 0, "{doc}");
+        assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+        assert_eq!(doc["cases"]["skipped"], 1, "{doc}");
+        let (doc, exit) = run(&alone, alone.dir.path(), &[], &[]);
+        assert_ne!(exit, 0, "a target that only skipped proved nothing: {doc}");
+        assert_eq!(doc["cases"]["passed"], 0, "{doc}");
+    }
+    let name = "example.test/fixture TestSkipped";
+    let (doc, exit) = run(&beside, beside.dir.path(), &["--case", name], &[]);
+    assert_eq!(
+        exit, 3,
+        "the one case that was asked for gave no answer: {doc}"
+    );
+    assert_eq!(doc["cases"]["not_run"], 1, "{doc}");
+}
+
+/// A test program whose `TestMain` is `body`.
+fn test_main(body: &str) -> String {
+    format!(
+        r#"package fixture
+import ("fmt"; "os"; "testing")
+func TestMain(m *testing.M) {{ {body} }}
+func TestInner(t *testing.T) {{ fmt.Fprint(os.Stderr) }}
+"#
+    )
+}
+
+#[test]
+fn a_package_that_fails_without_a_failed_case_cannot_pass() {
+    for body in ["os.Exit(1)", "m.Run(); os.Exit(1)"] {
+        let sample = project(&test_main(body));
+        let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
+        assert_eq!(exit, 3, "{doc}");
+        assert!(said(&doc, "failed without a failed case"), "{doc}");
+    }
+}
+
+#[test]
+fn a_case_that_started_and_never_ended_cannot_pass() {
+    // The control character is how a test program marks its own lines for Go.
+    let body =
+        r#"code := m.Run(); fmt.Print("\x16=== RUN   TestGhost\n\x16=== NAME  \n"); os.Exit(code)"#;
+    let sample = project(&test_main(body));
+    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
+    assert_eq!(exit, 3, "{doc}");
+    assert!(
+        said(&doc, "no final result for its case TestGhost"),
+        "{doc}"
+    );
+    assert_eq!(doc["cases"]["not_run"], 1, "{doc}");
+}
+
+#[test]
+fn a_target_that_ran_no_case_cannot_pass_and_one_silent_package_is_named() {
+    let sample = project(&test_main("os.Exit(0)"));
+    let dir = sample.dir.path();
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_ne!(exit, 0, "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "no_tests", "{doc}");
+
+    write(dir, "other/other_test.go", PLAIN);
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(
+        said(&doc, "package example.test/fixture passed and ran no case"),
+        "{doc}"
+    );
+}
+
+#[test]
+fn a_filter_that_takes_no_case_says_so() {
+    let sample = project(PLAIN);
+    for filter in [
+        ["--filter", "Absent"],
+        ["--filter", "TestPlain/sub"],
+        ["--case", "example.test/fixture TestAbsent"],
+        ["--case", "example.test/elsewhere TestPlain"],
+    ] {
+        let (doc, exit) = run(&sample, sample.dir.path(), &filter, &[]);
+        assert_eq!(exit, 2, "{filter:?}: {doc}");
+        assert!(said(&doc, "matches none of its cases"), "{doc}");
+    }
+}

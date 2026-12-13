@@ -1,43 +1,49 @@
-//! Run the Go tool under the target's guard, then reconcile its results against an independent list.
+//! Runs a target with one `go test`, which builds each test program once, starts the first while
+//! others still build, and answers an unchanged package from its saved results. What Go cannot
+//! vouch for runs again in a second `go test` after it.
 
+mod command;
 pub(crate) mod protocol;
+mod report;
 mod results;
+mod saved;
+mod selection;
 
-use crate::cache::{headers, trimpath::Trimpath};
-use crate::inventory::{self, Inventory};
-use fastgate_diag::{Diagnostic, codes::run as code};
+use crate::{Folder, cache::Source, cache::headers, trust::Trust};
+use command::Options;
 use fastgate_run::contract::{
-    Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx, RunEnd, Runner,
+    Capabilities, Executed, Filter, Grain, Listing, ResultSink, RunCtx, Runner,
 };
 use fastgate_run::process::Ended;
 use fastgate_run::session::Phase;
 use fastgate_workspace::config::{GoTest, RunKind};
-
 use results::Results;
+use selection::{Chosen, Selection};
+use std::path::PathBuf;
+use std::time::Duration;
 
 pub(crate) struct GoRunner<'a> {
     go: &'a GoTest,
+    shared_cache: Folder<'a>,
     /// Whether the run reuses nothing.
     fresh: bool,
 }
 
-struct Options {
-    width: String,
-    trimpath: Trimpath,
-    /// Whether Go compiles every package again, whatever its build cache holds.
-    rebuild: bool,
-}
-
-impl Options {
-    fn environment(&self) -> [(String, String); 1] {
-        [("GOMAXPROCS".into(), self.width.clone())]
-    }
+/// Every process of the target that ended, as one end.
+struct Ran {
+    end: Ended,
+    /// Packages that had to run again, which need an end of their own.
+    again: Vec<String>,
 }
 
 impl<'a> GoRunner<'a> {
-    pub(crate) fn of(kind: &'a RunKind, fresh: bool) -> Option<Self> {
+    pub(crate) fn of(kind: &'a RunKind, shared_cache: Folder<'a>, fresh: bool) -> Option<Self> {
         if let RunKind::Go(go) = kind {
-            return Some(Self { go, fresh });
+            return Some(Self {
+                go,
+                shared_cache,
+                fresh,
+            });
         }
         None
     }
@@ -58,10 +64,11 @@ impl Runner for GoRunner<'_> {
         _phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed {
-        let mut options = Options {
-            width: fastgate_run::width::test_width(self.go.threads, ctx.width).to_string(),
-            trimpath: Trimpath::of(self.go.trimpath, &ctx.run.env),
-            rebuild: false,
+        let mut options = Options::of(self.go, ctx);
+        let selection = match Selection::of(self.go, ctx, &options, filter) {
+            Chosen::Some(selection) => selection,
+            Chosen::None(why) => return Executed::new(Listing::Missed(why), None, Vec::new()),
+            Chosen::Unknown(why) => return Executed::stopped(why),
         };
         if self.fresh {
             match self.has_unkeyed(ctx, &options) {
@@ -69,49 +76,56 @@ impl Runner for GoRunner<'_> {
                 Err(d) => return Executed::stopped(*d),
             }
         }
-        let inventory = match self.list(ctx, &options) {
-            Ok(listed) => listed,
-            Err(listing) => return Executed::new(*listing, None, Vec::new()),
-        };
-        let Some((packages, pattern)) = inventory.args(filter) else {
-            return Executed::new(Listing::Cases(inventory.cases), None, Vec::new());
-        };
-        let expected: Vec<_> = if filter.is_some() {
-            packages.iter().map(String::as_str).collect()
-        } else {
-            inventory.packages.names().collect()
-        };
-        let attempt = {
+        let mut results = Results::default();
+        let ran = {
             let _run = fastgate_base::trace::target_span("go_test", ctx.target);
-            self.run(ctx, &options, (&packages, &pattern), &expected, sink)
+            match self.trust(ctx, filter, &options, &selection) {
+                Some(trust) => saved::run(ctx, &options, &selection, trust, (&mut results, sink)),
+                None => {
+                    let argv = options.test(&selection, None);
+                    go_test(ctx, &options, &argv, ctx.target_cap(), &mut results, sink).map(|end| {
+                        Ran {
+                            end,
+                            again: Vec::new(),
+                        }
+                    })
+                }
+            }
         };
-        let (end, faults) = match attempt {
-            Ok((end, faults)) => (Some(end), faults),
-            Err(fault) => (None, vec![*fault]),
-        };
-        Executed::new(Listing::Cases(inventory.cases), end, faults)
+        results.stop(sink);
+        report::executed(ctx, filter, &options, results, ran)
     }
 }
 
 impl GoRunner<'_> {
-    fn argv(&self, options: &Options, flags: &[String], packages: &[String]) -> Vec<String> {
-        let mut argv = vec![
-            "go".into(),
-            "test".into(),
-            "-json".into(),
-            "-count=1".into(),
-            format!("-p={}", options.width),
-            format!("-parallel={}", options.width),
-        ];
-        argv.extend(options.rebuild.then(|| "-a".into()));
-        argv.extend(options.trimpath.argument().map(str::to_owned));
-        argv.extend_from_slice(flags);
-        argv.extend_from_slice(if packages.is_empty() {
-            &self.go.packages
-        } else {
-            packages
-        });
-        argv
+    /// What Go's saved results need to answer for this run, or `None` when the run must not ask
+    /// for them: it reuses nothing, it runs one case to see it run, or something Go does not key
+    /// stands between it and the tests.
+    fn trust(
+        &self,
+        ctx: &RunCtx<'_>,
+        filter: Option<&Filter>,
+        options: &Options,
+        selection: &Selection,
+    ) -> Option<Trust> {
+        let one_case = matches!(filter, Some(Filter::Case(_)));
+        if self.fresh || one_case || !ctx.run.wrap.is_empty() || options.unkeyed_flag() {
+            return None;
+        }
+        self.cache(ctx)
+            .and_then(|cache| Trust::start(&cache, ctx.root, &selection.packages))
+            .map_err(|why| {
+                ctx.launcher
+                    .note(&format!("every package runs, because {why}"));
+            })
+            .ok()
+    }
+
+    fn cache(&self, ctx: &RunCtx<'_>) -> Result<PathBuf, String> {
+        match Source::disk_path(ctx.root, &ctx.run.env) {
+            Some(path) => Ok(path),
+            None => (self.shared_cache)().map_err(|fault| fault.cause),
+        }
     }
 
     /// Whether the target builds a package that Go does not key by all it is built from. A target
@@ -130,119 +144,18 @@ impl GoRunner<'_> {
         )?;
         Ok(found || ended.exit != Some(0))
     }
-
-    fn list(&self, ctx: &RunCtx<'_>, options: &Options) -> Result<Inventory, Box<Listing>> {
-        fastgate_base::trace::record_list_call();
-        let _list = fastgate_base::trace::agg_target_span("test_list", ctx.target);
-        let argv = self.argv(options, &[format!("-list={}", inventory::PATTERN)], &[]);
-        let mut listed = Inventory::default();
-        let ended = ctx
-            .launcher
-            .run(
-                &argv,
-                &options.environment(),
-                ctx.target_cap(),
-                &mut |line| listed.line(line),
-            )
-            .map_err(|d| Box::new(Listing::Unknown(*d)))?;
-        ctx.launcher
-            .freeze()
-            .map_err(|d| Box::new(Listing::Unknown(*d)))?;
-        if ended.exit == Some(1)
-            && (listed.packages.build_failed || listed.packages.failed().next().is_some())
-        {
-            return Err(Box::new(Listing::Unbuilt(listed.packages.explain(
-                &|text| ctx.launcher.redact(text),
-                Diagnostic::error(
-                    &code::TARGET_FAILED,
-                    format!(
-                        "target `{}`: Go could not build or list its tests",
-                        ctx.target
-                    ),
-                ),
-            ))));
-        }
-        let invalid = listed
-            .fault
-            .take()
-            .or_else(|| listed.packages.complete(listed.packages.names()).err());
-        if ended.exit != Some(0) || listed.packages.names().next().is_none() || invalid.is_some() {
-            return Err(Box::new(Listing::Unknown(Diagnostic::error(
-                &code::CANNOT_START,
-                format!(
-                    "target `{}`: {}",
-                    ctx.target,
-                    invalid.unwrap_or_else(|| format!(
-                        "Go did not list any completed packages (exit {:?})",
-                        ended.exit
-                    ))
-                ),
-            ))));
-        }
-        Ok(listed)
-    }
-
-    fn run(
-        &self,
-        ctx: &RunCtx<'_>,
-        options: &Options,
-        selection: (&[String], &str),
-        expected: &[&str],
-        sink: &mut dyn ResultSink,
-    ) -> fastgate_diag::Result<(RunEnd, Vec<Diagnostic>)> {
-        let (packages, pattern) = selection;
-        let argv = self.argv(options, &[format!("-run={pattern}")], packages);
-        let mut results = Results::default();
-        let ended = ctx.launcher.run(
-            &argv,
-            &options.environment(),
-            ctx.target_cap(),
-            &mut |line| results.line(line, sink, &|text| ctx.launcher.redact(text)),
-        )?;
-        Ok(report(ctx, ended, results, expected))
-    }
 }
 
-fn report(
+fn go_test(
     ctx: &RunCtx<'_>,
-    ended: Ended,
-    results: Results,
-    expected: &[&str],
-) -> (RunEnd, Vec<Diagnostic>) {
-    let target = ctx.target;
-    let mut faults = Vec::new();
-    if results.packages.build_failed {
-        let failure = Diagnostic::error(
-            &code::TARGET_FAILED,
-            format!("target `{target}`: Go could not build its tests"),
-        );
-        let redact = |text: &str| ctx.launcher.redact(text);
-        faults.push(results.packages.explain(&redact, failure));
-    }
-    if let Some(why) = &results.fault {
-        faults.push(Diagnostic::error(&code::REPORT_DISAGREES, why.clone()));
-    }
-    if ended.exit == Some(0)
-        && let Err(why) = results
-            .packages
-            .complete(expected.iter().copied().chain(results.packages.names()))
-    {
-        faults.push(Diagnostic::error(&code::REPORT_DISAGREES, why));
-    }
-    if let Some(name) = results.unexplained_failure() {
-        faults.push(Diagnostic::error(
-            &code::EXIT_DISAGREES,
-            format!("target `{target}`: Go package {name} failed without a failed case"),
-        ));
-    }
-    (
-        RunEnd {
-            exit: ended.exit,
-            killed: ended.killed,
-            report: Report::Read(results.rows),
-            crashed: ended.exit.is_none() && !ended.killed,
-            no_cases: false,
-        },
-        faults,
-    )
+    options: &Options,
+    argv: &[String],
+    cap: Option<Duration>,
+    results: &mut Results,
+    sink: &mut dyn ResultSink,
+) -> fastgate_diag::Result<Ended> {
+    ctx.launcher
+        .run(argv, &options.environment(), cap, &mut |line| {
+            results.line(line, sink, &|text| ctx.launcher.redact(text))
+        })
 }

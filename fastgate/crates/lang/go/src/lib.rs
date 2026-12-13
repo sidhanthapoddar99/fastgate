@@ -1,10 +1,12 @@
-//! Everything fastgate knows about Go: the `go test` runner, which lists top-level cases and
-//! reconciles Go's JSON stream against that list, the build cache it uses and its trimpath
-//! choice. The CLI registers [`Go`] with the run.
+//! Everything fastgate knows about Go: the `go test` runner, which reads the cases and their results
+//! from Go's JSON stream, when Go's saved results may answer, the build cache it uses and its
+//! trimpath choice. The CLI registers [`Go`] with the run.
 
 pub mod cache;
-mod inventory;
+mod goflags;
 mod runner;
+mod trust;
+mod wide;
 
 use cache::Source;
 use fastgate_run::contract::{Runner, Schedule};
@@ -15,20 +17,23 @@ use runner::GoRunner;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-/// The project's shared Go build cache in fastgate's home, made when first asked for.
-pub type SharedCache<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
+/// A folder of the project in fastgate's home, made when first asked for.
+pub type Folder<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
 
-/// The Go language, registered by the CLI with the shared build cache of the run's project.
+/// The Go language, registered by the CLI with the folders of the run's project.
 pub struct Go<'a> {
-    shared_cache: SharedCache<'a>,
+    shared_cache: Folder<'a>,
+    /// Where Go links test programs.
+    temp: Folder<'a>,
     fresh: bool,
 }
 
 impl<'a> Go<'a> {
     /// `fresh` is for a run that reuses nothing, so not a build that Go cannot tell is stale.
-    pub fn new(shared_cache: SharedCache<'a>, fresh: bool) -> Self {
+    pub fn new(shared_cache: Folder<'a>, temp: Folder<'a>, fresh: bool) -> Self {
         Self {
             shared_cache,
+            temp,
             fresh,
         }
     }
@@ -40,7 +45,8 @@ impl Language for Go<'_> {
     }
 
     fn runner<'a>(&'a self, run: &'a Run, _schedule: Schedule<'a>) -> Option<Box<dyn Runner + 'a>> {
-        GoRunner::of(&run.kind, self.fresh).map(|runner| Box::new(runner) as Box<dyn Runner + 'a>)
+        GoRunner::of(&run.kind, self.shared_cache, self.fresh)
+            .map(|runner| Box::new(runner) as Box<dyn Runner + 'a>)
     }
 
     fn prepare_env(
@@ -50,7 +56,8 @@ impl Language for Go<'_> {
         _queue_job: bool,
         env: &mut BTreeMap<String, String>,
     ) -> fastgate_diag::Result<()> {
-        Source::of(&run.env).apply(env, self.shared_cache)
+        Source::of(&run.env).apply(env, self.shared_cache)?;
+        cache::temp::apply(&run.env, env, self.temp)
     }
 
     fn inherited_env(&self) -> &'static [&'static str] {

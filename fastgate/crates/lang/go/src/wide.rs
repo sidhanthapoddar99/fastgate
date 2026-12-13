@@ -1,0 +1,204 @@
+//! Which packages' tests can read a file that Go does not see them read.
+//!
+//! Go keys a saved test result by the files its own `os` package opened in the test program, and
+//! checks them again only inside the module. So Go keeps a pass although its input broke when the
+//! file was opened by a program the test started, by C code or a plug-in, by a direct system call,
+//! or from outside the module. A package whose test program can do one of these is wide: it runs
+//! again each time.
+
+mod source;
+
+use serde::Deserialize;
+use source::Source;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::PathBuf;
+
+const FIELDS: &str = "-json=ImportPath,Name,Dir,Standard,Module,Imports,CgoFiles,SwigFiles,\
+SwigCXXFiles,GoFiles,TestImports,XTestImports";
+
+/// The question whose answer [`Wide::read`] takes: every package that the test programs of
+/// `packages` are built from.
+pub(crate) fn question(packages: &[String]) -> Vec<String> {
+    ["go", "list", "-deps", "-test", FIELDS]
+        .map(str::to_owned)
+        .into_iter()
+        .chain(packages.iter().cloned())
+        .collect()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "PascalCase", default)]
+struct Package {
+    import_path: String,
+    name: String,
+    dir: PathBuf,
+    standard: bool,
+    module: Option<Module>,
+    imports: Vec<String>,
+    test_imports: Vec<String>,
+    #[serde(rename = "XTestImports")]
+    x_test_imports: Vec<String>,
+    cgo_files: Vec<String>,
+    swig_files: Vec<String>,
+    #[serde(rename = "SwigCXXFiles")]
+    swig_cxx_files: Vec<String>,
+    /// With the test files, where the package was built for its own tests.
+    go_files: Vec<String>,
+    #[serde(skip)]
+    source: OnceCell<Source>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "PascalCase", default)]
+struct Module {
+    main: bool,
+    dir: PathBuf,
+    version: String,
+    replace: Option<Box<Module>>,
+}
+
+impl Package {
+    /// Whether the code is the person's own, so it can change and is read for what it does: a
+    /// module of the workspace, one that a local folder replaces, or a package of no module.
+    fn own(&self) -> bool {
+        match &self.module {
+            None => !self.standard,
+            Some(module) => {
+                module.main
+                    || module
+                        .replace
+                        .as_ref()
+                        .is_some_and(|local| local.version.is_empty())
+            }
+        }
+    }
+
+    fn calls_c(&self) -> bool {
+        !(self.cgo_files.is_empty() && self.swig_files.is_empty() && self.swig_cxx_files.is_empty())
+    }
+
+    fn starts_programs(&self) -> bool {
+        let starts = |import: &String| import == "os/exec" || import == "plugin";
+        self.imports.iter().any(starts)
+    }
+
+    fn source(&self) -> &Source {
+        self.source
+            .get_or_init(|| Source::read(self.go_files.iter().map(|file| self.dir.join(file))))
+    }
+
+    /// How many folders below its module's root the tests run in.
+    fn depth(&self) -> usize {
+        let root = self.module.as_ref().map(|module| &module.dir);
+        root.and_then(|root| self.dir.strip_prefix(root).ok())
+            .map_or(0, |below| below.components().count())
+    }
+}
+
+/// The wide packages of one target, each with why.
+pub(crate) struct Wide(BTreeMap<String, String>);
+
+impl Wide {
+    /// Reads what `go list` printed. An error means that no package is known to be safe.
+    pub(crate) fn read(printed: &str) -> Result<Self, String> {
+        let packages = serde_json::Deserializer::from_str(printed)
+            .into_iter::<Package>()
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|why| format!("`go list` printed something else than packages: {why}"))?;
+        let packages: BTreeMap<&str, &Package> = packages
+            .iter()
+            .map(|package| (package.import_path.as_str(), package))
+            .collect();
+        let mut wide = BTreeMap::new();
+        for (path, program) in &packages {
+            // `p.test` is the program of package `p`. Its main package is generated.
+            let Some(tested) = path.strip_suffix(".test") else {
+                continue;
+            };
+            let Some(package) = packages.get(tested).filter(|_| program.name == "main") else {
+                continue;
+            };
+            if let Some(why) = reason(program, package, &packages)? {
+                wide.insert(tested.to_owned(), why);
+            }
+        }
+        Ok(Self(wide))
+    }
+
+    /// Why the package's tests run again each time, when they do.
+    pub(crate) fn why(&self, package: &str) -> Option<&str> {
+        self.0.get(package).map(String::as_str)
+    }
+}
+
+/// Why Go may not see all that the test program of `tested` reads.
+fn reason(
+    program: &Package,
+    tested: &Package,
+    packages: &BTreeMap<&str, &Package>,
+) -> Result<Option<String>, String> {
+    let mut seen = BTreeSet::new();
+    let mut left = vec![program.import_path.as_str()];
+    let depth = tested.depth();
+    while let Some(path) = left.pop() {
+        if !seen.insert(path) || path == "C" {
+            continue;
+        }
+        let Some(package) = packages.get(path) else {
+            return Err(format!("`go list` named {path} and did not describe it"));
+        };
+        if package.standard {
+            continue;
+        }
+        let why = if package.import_path == program.import_path {
+            None
+        } else {
+            itself(package, depth)
+        };
+        if let Some(why) = why {
+            return Ok(Some(format!("{path} {why}")));
+        }
+        left.extend(package.imports.iter().map(String::as_str));
+    }
+    Ok(helper(tested, packages))
+}
+
+/// What `package` does that Go does not see, in tests that run `depth` folders below their
+/// module's root.
+fn itself(package: &Package, depth: usize) -> Option<String> {
+    if package.calls_c() {
+        return Some("calls C code".into());
+    }
+    if !package.own() {
+        // Many libraries can start a program for a case that no test reaches, so only the ones
+        // that test code asks for count, below.
+        return None;
+    }
+    if package.starts_programs() {
+        return Some("can start other programs".into());
+    }
+    let source = package.source();
+    if let Some(call) = source.call {
+        return Some(format!("names `{call}`"));
+    }
+    (source.up > depth).then(|| "names a path outside the module".into())
+}
+
+/// A library that test code imports itself and that starts programs: a test helper, such as one
+/// that runs scripts.
+fn helper(tested: &Package, packages: &BTreeMap<&str, &Package>) -> Option<String> {
+    let imports = tested.test_imports.iter().chain(&tested.x_test_imports);
+    imports
+        .filter_map(|path| packages.get(path.as_str()))
+        .find(|package| !package.standard && !package.own() && package.starts_programs())
+        .map(|package| {
+            format!(
+                "its tests import {}, which can start other programs",
+                package.import_path
+            )
+        })
+}
+
+#[cfg(test)]
+mod tests;
