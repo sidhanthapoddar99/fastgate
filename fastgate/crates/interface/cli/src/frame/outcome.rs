@@ -6,8 +6,6 @@ use serde_json::{Map, Value};
 
 /// The exit a command that ran can claim beyond its diagnostics. A crash is not here: only the
 /// frame's panic handling exits 70.
-// The failing variants are used by commands that run checks, such as `check`.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Exit {
     #[default]
@@ -155,13 +153,8 @@ impl Outcome {
         self
     }
 
-    pub(crate) fn diagnostics(mut self, ds: impl IntoIterator<Item = Diagnostic>) -> Self {
-        for d in ds {
-            if !(d.severity == Severity::Warning && self.diagnostics.contains(&d)) {
-                self.diagnostics.push(d);
-            }
-        }
-        self
+    pub(crate) fn diagnostics(self, ds: impl IntoIterator<Item = Diagnostic>) -> Self {
+        ds.into_iter().fold(self, Self::diagnostic)
     }
 
     /// A command that usually follows this one.

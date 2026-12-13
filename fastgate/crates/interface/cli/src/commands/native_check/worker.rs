@@ -7,6 +7,7 @@ pub(super) mod schedule;
 use super::super::queue;
 use super::probe::Observation;
 use super::{Kind, header, history, pick::Pick};
+use crate::commands::run::{fault, queue_fault};
 use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fastgate_base::RunId;
@@ -370,22 +371,10 @@ fn append_json_warnings(
     Ok(())
 }
 
-fn queue_fault(d: Box<Diagnostic>) -> Failure {
-    if d.exit_code() == 3 {
-        d.into()
-    } else {
-        fault(d.cause)
-    }
-}
-
 fn report_fault(error: impl std::fmt::Display) -> Failure {
     fault(format!(
         "could not relay the native check worker's report: {error}"
     ))
-}
-
-fn fault(why: impl Into<String>) -> Failure {
-    Diagnostic::error(&code::COMMAND_NOT_RUN, why).into()
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 
 use super::super::{Driver, Failure, Outcome, fault, reports};
 use super::{Batch, Settled};
-use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket};
+use crate::frame::emit::JobPacket;
 use crate::runview::record;
 use fastgate_analytics::timings::{CaseRow, Completion, TargetRow};
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -65,11 +65,7 @@ pub(super) fn render_selection(
         return Err(fault("the receipts do not cover the exact selection"));
     }
     let timing = timings(driver, reports.take_timings());
-    let ctx = crate::frame::spec::Ctx {
-        json: false,
-        ..driver.ctx.clone()
-    };
-    let mut outcome = reports.finish(&ctx, dir.path(), warnings, steps, stop, None)?;
+    let mut outcome = reports.finish(dir.path(), warnings, steps, stop, None)?;
     if batch.interrupted {
         let printed = outcome.supervised_output().expect("the combined report");
         printed.exit = 130;
@@ -236,13 +232,7 @@ fn render(
         _ => "not_run",
     };
     let mut document = json!({
-        "schema_version": emit::SCHEMA_VERSION, "command": "run",
-        "ok": merged.exit == 0, "exit_code": merged.exit,
-        "root": driver.work.loaded.root,
-        "run_id": driver.work.run_id,
-        "run_dir": dir.path(), "base": driver.work.picked.base,
-        "no_work": null, "stopped": stopped,
-        "queue": "machine", "width": 0, "machine": {"load_max": null, "over_full": false},
+        "stopped": stopped, "width": 0, "machine": {"load_max": null, "over_full": false},
         "targets": [{
             "name": target, "status": status, "tool": null, "cases": counts,
             "wall_ms": wall.as_secs_f64() * 1000.0, "log": log,
@@ -255,10 +245,6 @@ fn render(
         }],
         "cases": counts, "failures": reports::collect(&merged.packets, "failures")?,
         "diagnostics": reports::collect(&merged.packets, "diagnostics")?,
-        "steps": [],
-        "left_out": driver.work.picked.left_out.iter().map(|(target, why)|
-            json!({"target": target, "why": why})).collect::<Vec<_>>(),
-        "next": [],
     });
     if let Some(settings) = driver.work.loaded.target_settings_report(target) {
         document["targets"][0]["settings"] = json!(settings);
@@ -337,12 +323,6 @@ fn render(
             0,
         )
     });
-    if let Some(rerun) = document["stopped"]["rerun"].as_str().map(str::to_owned) {
-        document["next"] = json!([rerun]);
-    } else if let Some(rerun) = document["failures"][0]["rerun"].as_str().map(str::to_owned) {
-        document["next"] = json!([rerun]);
-    }
-    let text = merged.text(driver, status, target, &document);
     let mut diagnostics = merged
         .packets
         .iter()
@@ -352,7 +332,6 @@ fn render(
     Ok(reports::Packet {
         worker: JobPacket {
             document,
-            text,
             diagnostics,
             evidence: Some(crate::frame::worker::JobEvidence {
                 reason: cause,
@@ -360,12 +339,10 @@ fn render(
                 cases: Vec::new(),
                 stale_shared_build: None,
             }),
-
-            timings: Default::default(),
-            trace: Default::default(),
+            ..JobPacket::default()
         },
         exit: merged.exit,
-        bytes: merged.bytes,
+        bytes: 0,
         timing,
     })
 }
@@ -413,7 +390,6 @@ struct Merge {
     untouched: Vec<String>,
     lines: String,
     exit: u8,
-    bytes: usize,
     incomplete: bool,
     /// The CPU time of the parts that ran, and whether one of them had no measurement.
     cpu_ms: u64,
@@ -508,11 +484,6 @@ impl Merge {
             row["reason"] = json!("could_not_run");
         }
         self.exit = self.exit.max(packet.exit);
-        self.bytes = self
-            .bytes
-            .checked_add(packet.bytes)
-            .filter(|n| *n <= JOB_REPORT_LIMIT)
-            .ok_or_else(|| fault("the parts exceeded the combined report memory limit"))?;
         self.cases.extend(evidence.cases);
         self.packets.push(packet);
         Ok(row)
@@ -577,38 +548,12 @@ impl Merge {
         }
         stop
     }
-
-    fn text(&self, driver: &Driver<'_, '_>, status: &str, target: &str, doc: &Value) -> String {
-        let mut text = format!("fastgate run: {}\n", driver.work.picked.header);
-        let _ = writeln!(text, "  {status:<8} {target}");
-        text.push_str(&self.lines);
-        if driver.work.explain_cache
-            && let Some(detail) =
-                crate::runview::cache::detail(target, &driver.work.loaded.config.runs)
-        {
-            let _ = writeln!(text, "  build cache {detail}");
-        }
-        if !self.untouched.is_empty() {
-            let _ = writeln!(text, "untouched parts: {}", self.untouched.join(", "));
-        }
-        let c = &doc["cases"];
-        let _ = writeln!(
-            text,
-            "summary: target {target} {status}; cases: {} selected, {} passed, {} failed, {} not run, {} unjudged, {} skipped",
-            c["selected"], c["passed"], c["failed"], c["not_run"], c["unjudged"], c["skipped"]
-        );
-        let _ = writeln!(
-            text,
-            "machine: queue machine, width {}; logs: {}",
-            doc["width"], doc["run_dir"]
-        );
-        text
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::frame::emit::JOB_REPORT_LIMIT;
     use std::collections::BTreeMap;
 
     fn part(exit: u8, missed: bool, passed: u64) -> reports::Packet {
@@ -617,8 +562,6 @@ mod tests {
             bytes: 1,
             timing: None,
             worker: JobPacket {
-                text: String::new(),
-                diagnostics: String::new(),
                 document: json!({
                     "targets": [{"parts": [{"status": if missed { "filtered" } else { "passed" }}]}],
                     "cases": {
@@ -635,9 +578,7 @@ mod tests {
                     cases: Vec::new(),
                     stale_shared_build: None,
                 }),
-
-                timings: Default::default(),
-                trace: Default::default(),
+                ..JobPacket::default()
             },
         }
     }
@@ -725,10 +666,7 @@ mod tests {
                     "diagnostics": [],
                     "steps": [],
                 }),
-                text: "x".repeat(JOB_REPORT_LIMIT / 2 - 4096),
-                diagnostics: String::new(),
-                evidence: None,
-                timings: Default::default(),
+                diagnostics: "x".repeat(JOB_REPORT_LIMIT / 2 - 4096),
                 trace: fastgate_base::trace::TracePacket {
                     stages: (0..200)
                         .map(|i| fastgate_base::trace::StageSpan {
@@ -745,6 +683,7 @@ mod tests {
                     exited_us: None,
                     omitted: false,
                 },
+                ..JobPacket::default()
             };
             let encoded = serde_json::to_string_pretty(&packet).unwrap() + "\n";
             reports::Packet::parse(&encoded, (&run, target), 0).unwrap()

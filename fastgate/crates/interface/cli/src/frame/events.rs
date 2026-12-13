@@ -329,7 +329,7 @@ impl Live {
     }
 
     pub(crate) fn wait(&self, ticket: &str, target: &str, place: usize, reason: &str) {
-        let mut state = lock(&self.state);
+        let mut state = self.lock();
         if state.waits == MAX_WAITS {
             return;
         }
@@ -464,8 +464,7 @@ fn event_summary_with_limit(
             let fault =
                 Diagnostic::error(&code::OUTPUT, "the final event exceeds its report limit");
             refuse(printed, doc, elapsed_ms, &fault);
-            let fallback = emit::failed(true, "run", &[fault], printed.exit);
-            let mut report = serde_json::from_str(&fallback.stdout).expect("a diagnostic envelope");
+            let mut report = emit::diagnostics_envelope("run", &[fault], printed.exit);
             verdict::add(printed, &mut report, elapsed_ms, None, Mode::Events);
             wire::summary_with_limit(seq, elapsed_ms, doc["run_id"].as_str(), &report, limit)
                 .expect("the refusal fits the event limit")
@@ -487,23 +486,11 @@ fn refuse(printed: &mut Printed, doc: &mut Value, elapsed_ms: u64, fault: &Diagn
 }
 
 fn unreadable(printed: &mut Printed) -> Value {
-    use fastgate_diag::{Diagnostic, codes::cli as code};
-    let exit = if printed.exit == INTERRUPTED {
-        INTERRUPTED
-    } else {
-        3
-    };
-    let failed = emit::failed(
-        true,
-        "run",
-        &[Diagnostic::error(
-            &code::INTERNAL,
-            "the run has no final report",
-        )],
-        exit,
-    );
-    printed.exit = failed.exit;
-    serde_json::from_str(&failed.stdout).expect("the diagnostic envelope serializes")
+    if printed.exit != INTERRUPTED {
+        printed.exit = 3;
+    }
+    let fault = Diagnostic::error(&code::INTERNAL, "the run has no final report");
+    emit::diagnostics_envelope("run", &[fault], printed.exit)
 }
 
 fn retain(
@@ -512,19 +499,9 @@ fn retain(
     printed: &mut Printed,
     mode: Mode,
 ) {
-    use crate::frame::render;
-    use fastgate_diag::{Diagnostic, codes::home};
     if let Err(error) = retention.save(doc) {
-        let warning = Diagnostic::warning(
-            &home::HOME_IO,
-            format!("the target explanation could not be kept: {error}"),
-        );
-        if let Some(diagnostics) = doc["diagnostics"].as_array_mut() {
-            diagnostics.push(json!(render::json(&warning)));
-        }
-        if !mode.json() {
-            printed.stderr.push_str(&render::text(&warning));
-        }
+        let cause = format!("the target explanation could not be kept: {error}");
+        log::warn(doc, printed, mode.json(), cause);
     }
 }
 

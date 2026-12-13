@@ -1,6 +1,6 @@
 //! Why a command failed, in the words of its report, which are already free of secrets.
 
-use super::{Rung, array, rungs};
+use super::{Rung, rows, rungs};
 use crate::runview::failures::Failure;
 use fastgate_analytics::commands::{Cause, Failed};
 use serde::Deserialize;
@@ -18,8 +18,8 @@ pub(super) fn all(
     rungs: &[Rung<'_>],
     exit: u8,
 ) -> Vec<Failed> {
-    let mut out: Vec<Failed> = array(&tests["failures"]).filter_map(case).collect();
-    for target in array(&tests["targets"]) {
+    let mut out: Vec<Failed> = rows(tests, "failures").filter_map(case).collect();
+    for target in rows(tests, "targets") {
         if let Some(name) = target["name"].as_str()
             && out.iter().all(|f| f.cause.target != name)
         {
@@ -66,8 +66,8 @@ fn case(failure: &Value) -> Option<Failed> {
 
 /// The first finding of a step's first failing unit.
 fn finding(rung: &Rung<'_>) -> Option<Failed> {
-    let unit = array(&rung.details["units"]).find(|unit| unit["status"] == FAILED)?;
-    let finding = array(&unit["findings"]).next()?;
+    let unit = rows(rung.details, "units").find(|unit| unit["status"] == FAILED)?;
+    let finding = rows(unit, "findings").next()?;
     let message = finding["message"].as_str()?;
     let line = match finding["rule"].as_str() {
         Some(rule) => format!("{message} ({rule})"),
@@ -94,7 +94,7 @@ fn of_target(name: &str, target: &Value, report: &Value) -> Option<Failed> {
         return None;
     }
     let quoted = format!("`{name}`");
-    let alone = array(&report["targets"]).count() == 1;
+    let alone = rows(report, "targets").count() == 1;
     let own = |error: &&Value| match error["target"].as_str() {
         Some(owner) => owner == name,
         // Only a run of several targets names them, and nothing but its target fails a run of one.
@@ -115,7 +115,7 @@ fn of_target(name: &str, target: &Value, report: &Value) -> Option<Failed> {
 }
 
 fn errors(report: &Value) -> impl Iterator<Item = &Value> {
-    array(&report["diagnostics"]).filter(|d| d["severity"] == "error")
+    rows(report, "diagnostics").filter(|d| d["severity"] == "error")
 }
 
 /// A failure in the words of `error`: those of the tool that failed, which are the same however

@@ -1,8 +1,7 @@
 //! Validate the per-leaf documents and assemble one report for the original selection.
 
-use super::super::render_report;
-use super::{Ctx, Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
-use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings};
+use super::{Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
+use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings, Printed};
 use crate::frame::usage_error::quote;
 use fastgate_run::session::StopReason;
 use serde_json::{Value, json};
@@ -157,7 +156,6 @@ impl Packet {
     }
 
     fn with_absence(mut self, target: &str, absence: Absence<'_>, wall: Duration) -> Self {
-        use std::fmt::Write;
         let mut row = json!({
             "name": target, "status": "not_run", "tool": null, "wall_ms": wall.as_secs_f64() * 1000.0,
             "peak_bytes": null, "peak_scope": "none", "write_bytes": null,
@@ -166,15 +164,6 @@ impl Packet {
             "log": null, "cases": null,
         });
         absence.apply(&mut row);
-        let _ = write!(
-            self.worker.text,
-            "  not_run  {target} ({})",
-            absence.state()
-        );
-        if let Absence::Blocked(need) = absence {
-            let _ = write!(self.worker.text, " by {need}");
-        }
-        self.worker.text.push('\n');
         self.worker.document["targets"] = json!([row]);
         self
     }
@@ -315,11 +304,7 @@ impl<'a> Reports<'a> {
                         "machine": {"load_max": null, "over_full": false},
                         "diagnostics": [],
                     }),
-                    diagnostics: String::new(),
-                    text: String::new(),
-                    evidence: None,
-                    timings: Default::default(),
-                    trace: Default::default(),
+                    ..JobPacket::default()
                 },
                 exit: 0,
                 bytes: 0,
@@ -335,7 +320,6 @@ impl<'a> Reports<'a> {
 
     pub(super) fn finish(
         mut self,
-        ctx: &Ctx<'_>,
         dir: &Path,
         warnings: Vec<Diagnostic>,
         steps: Vec<Value>,
@@ -371,13 +355,13 @@ impl<'a> Reports<'a> {
         bound_failures(&mut doc, &self.packets)?;
         let mut diagnostics = String::new();
         append_warnings(&mut doc, &mut diagnostics, warnings)?;
-        let printed = render_report(ctx.json, exit, doc, |doc| {
-            for packet in &self.packets {
-                diagnostics.push_str(&packet.worker.diagnostics);
-            }
-            (self.text(doc, dir), diagnostics)
-        })?;
-        Ok(Outcome::supervised(printed))
+        for packet in &self.packets {
+            diagnostics.push_str(&packet.worker.diagnostics);
+        }
+        Ok(Outcome::supervised(Printed {
+            run_document: Some(doc),
+            ..Printed::new(exit, String::new(), diagnostics)
+        }))
     }
 
     fn normalize_filter_misses(&mut self) -> Result<(), Failure> {
@@ -505,91 +489,6 @@ impl<'a> Reports<'a> {
             }
         }
         with_targets(rerun, targets)
-    }
-
-    fn text(&self, doc: &Value, dir: &Path) -> String {
-        use std::fmt::Write;
-        let mut out = format!("fastgate run: {}\n", self.work.picked.header);
-        for packet in &self.packets {
-            for line in packet.worker.text.lines() {
-                if ![
-                    "fastgate run:",
-                    "summary:",
-                    "left out:",
-                    "machine:",
-                    "  cache ",
-                    "run the remaining selection with",
-                ]
-                .iter()
-                .any(|prefix| line.starts_with(prefix))
-                {
-                    let _ = writeln!(out, "{line}");
-                }
-            }
-        }
-        if let Some(target) = doc["publication"]["target"].as_str() {
-            let _ = write!(out, "queue ticket publication incomplete for {target}");
-            if let Some(part) = doc["publication"]["part"].as_str() {
-                let _ = write!(out, "::{part}");
-            }
-            out.push('\n');
-        }
-        if let Some(names) = doc["stopped"]["untouched_targets"]
-            .as_array()
-            .filter(|list| !list.is_empty())
-        {
-            let names = names
-                .iter()
-                .filter_map(Value::as_str)
-                .collect::<Vec<_>>()
-                .join(", ");
-            let _ = writeln!(out, "untouched targets: {names}");
-        }
-        if let Some(rerun) = doc["stopped"]["rerun"].as_str() {
-            let _ = writeln!(out, "run the remaining selection with {rerun}");
-        }
-        if !self.stopped.is_empty() {
-            let _ = writeln!(
-                out,
-                "targets stopped after starting, case counts unknown: {}",
-                self.stopped.join(", ")
-            );
-        }
-        if !self.unsettled.is_empty() {
-            let _ = writeln!(out, "no result shown for {}", self.unsettled.join(", "));
-            if let Some(rerun) = doc["next"][0].as_str() {
-                let _ = writeln!(out, "rerun: {rerun}");
-            }
-        }
-        let count = |status| {
-            self.packets
-                .iter()
-                .filter(|p| p.worker.document["targets"][0]["status"] == status)
-                .count()
-        };
-        let c = &doc["cases"];
-        let _ = writeln!(
-            out,
-            "summary: {} target(s) selected: {} passed, {} failed, {} not run, {} no tests; cases: {} selected, {} passed, {} failed, {} not run, {} unjudged, {} skipped",
-            self.work.picked.targets.len(),
-            count("passed"),
-            count("failed"),
-            count("not_run"),
-            count("no_tests"),
-            c["selected"],
-            c["passed"],
-            c["failed"],
-            c["not_run"],
-            c["unjudged"],
-            c["skipped"],
-        );
-        let _ = writeln!(
-            out,
-            "machine: queue machine, width {}; logs: {}",
-            doc["width"],
-            dir.display()
-        );
-        out
     }
 }
 

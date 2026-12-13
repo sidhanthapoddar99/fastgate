@@ -13,10 +13,7 @@ pub(crate) fn omission_warnings(
     doc: &serde_json::Value,
     limit: &str,
 ) -> Vec<fastgate_diag::Diagnostic> {
-    doc["targets"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    super::rows(doc, "targets")
         .filter_map(|row| row["name"].as_str())
         .map(|target| {
             fastgate_diag::Diagnostic::warning(
@@ -27,22 +24,11 @@ pub(crate) fn omission_warnings(
         .collect()
 }
 
-pub(crate) struct Details<'a> {
-    pub root: &'a Path,
-    pub commit: Option<String>,
-    pub id: &'a str,
-    /// When the run started. Never read from the ID: a queue run's ID is not a decimal time.
-    pub started: SystemTime,
-    pub width: u32,
-    pub load_max: Option<f64>,
-    pub over_full: bool,
-    pub filter: Option<String>,
-}
-
 /// The timing data carried through the private worker packet until the coordinator settles it.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Timing {
     pub commit: Option<String>,
+    /// When the run started. Never read from the ID: a queue run's ID is not a decimal time.
     pub started: SystemTime,
     pub width: u32,
     pub load_max: Option<f64>,
@@ -262,41 +248,28 @@ impl Pending {
     }
 
     fn kept(self, project: &ProjectId, root: &Path) -> fastgate_diag::Result<Kept> {
-        let Timing {
-            commit,
-            started,
-            width,
-            load_max,
-            over_full,
-            filter,
-        } = self.timing;
-        let details = Details {
-            root,
-            id: &self.id,
-            commit,
-            started,
-            width,
-            load_max,
-            over_full,
-            filter,
-        };
         Ok(Kept {
-            run: run_row(project, details)?,
+            run: run_row(project, root, &self.id, self.timing)?,
             targets: self.targets,
             cases: self.cases,
         })
     }
 }
 
-fn run_row(project: &ProjectId, run: Details<'_>) -> fastgate_diag::Result<RunRow> {
+fn run_row(
+    project: &ProjectId,
+    root: &Path,
+    id: &str,
+    run: Timing,
+) -> fastgate_diag::Result<RunRow> {
     let started_ms =
-        epoch_ms(run.started).ok_or_else(|| fastgate_analytics::timings::no_start_time(run.id))?;
+        epoch_ms(run.started).ok_or_else(|| fastgate_analytics::timings::no_start_time(id))?;
     Ok(RunRow {
-        id: run.id.to_owned(),
+        id: id.to_owned(),
         project: project.as_str().to_owned(),
         started_ms,
         commit: run.commit,
-        worktree: path_text(&super::canonical_worktree(run.root)?),
+        worktree: path_text(&super::canonical_worktree(root)?),
         width: run.width,
         load_max: run.load_max,
         over_full: run.over_full,

@@ -6,6 +6,7 @@
 use crate::frame::emit::Printed;
 use crate::frame::render;
 use crate::runview::retained::{LOCATION, LOG, Location, REPORT};
+use crate::runview::rows;
 use fastgate_diag::{Diagnostic, codes::home as code};
 use fastgate_store::logs::{Activity, TextLog, destination};
 use serde_json::{Value, json};
@@ -188,13 +189,13 @@ pub(crate) fn report_text(doc: &Value) -> String {
         v["reason"].as_str().unwrap_or_default(),
         super::agent::busy_text(doc, doc["width"].as_u64()),
     ));
-    for t in doc["targets"].as_array().into_iter().flatten() {
+    for t in rows(doc, "targets") {
         out.push_str(&target_text(t));
         failed_part_logs(&mut out, t);
     }
     let failures = crate::runview::failures::from_document(doc);
     out.push_str(&crate::runview::failures::text(&failures, usize::MAX).0);
-    for d in doc["diagnostics"].as_array().into_iter().flatten() {
+    for d in rows(doc, "diagnostics") {
         out.push_str(&format!(
             "{} {}: {}\n",
             d["severity"].as_str().unwrap_or_default(),
@@ -211,7 +212,7 @@ pub(crate) fn report_text(doc: &Value) -> String {
 
 fn failed_part_logs(out: &mut String, target: &Value) {
     use std::fmt::Write as _;
-    for part in target["parts"].as_array().into_iter().flatten() {
+    for part in rows(target, "parts") {
         if matches!(
             part["status"].as_str(),
             Some("failed" | "not_run" | "unjudged" | "stopped")
@@ -321,7 +322,7 @@ fn fits_pretty(doc: &Value, max_bytes: usize) -> bool {
     crate::frame::emit::bounded_json_len(doc, max_bytes + 2).is_ok()
 }
 
-fn warn(doc: &mut Value, printed: &mut Printed, json: bool, cause: String) {
+pub(super) fn warn(doc: &mut Value, printed: &mut Printed, json: bool, cause: String) {
     let warning = Diagnostic::warning(&code::HOME_IO, cause);
     if let Some(diagnostics) = doc["diagnostics"].as_array_mut() {
         diagnostics.push(json!(render::json(&warning)));

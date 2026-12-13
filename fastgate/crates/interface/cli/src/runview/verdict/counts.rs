@@ -1,5 +1,6 @@
 //! Count selected targets from the settled report.
 
+use crate::runview::rows;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -16,17 +17,10 @@ pub(super) struct Counts {
 impl Counts {
     pub(super) fn of(doc: &Value) -> Self {
         let mut counts = Self::default();
-        let mut statuses: BTreeMap<&str, &str> = doc["targets"]
-            .as_array()
-            .into_iter()
-            .flatten()
+        let mut statuses: BTreeMap<&str, &str> = rows(doc, "targets")
             .filter_map(|row| Some((row["name"].as_str()?, row["status"].as_str()?)))
             .collect();
-        for name in doc["stopped"]["untouched_targets"]
-            .as_array()
-            .into_iter()
-            .flatten()
-        {
+        for name in rows(&doc["stopped"], "untouched_targets") {
             if let Some(name) = name.as_str() {
                 statuses.entry(name).or_insert("not_run");
             }

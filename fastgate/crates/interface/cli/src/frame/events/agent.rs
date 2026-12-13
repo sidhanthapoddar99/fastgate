@@ -9,7 +9,7 @@ use crate::runview::failures::Failure;
 use crate::runview::model::Model;
 use crate::runview::model::Snapshot;
 use crate::runview::model::human::{count, millis, ordinal};
-use crate::runview::verdict::single_line;
+use crate::runview::{rows, verdict::single_line};
 use serde_json::Value;
 use std::time::Instant;
 
@@ -221,11 +221,7 @@ pub(super) fn end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&
 
 /// Run-level warnings that must appear in the compact plain-text report even when a log is kept.
 fn stale_guard_lines(doc: &Value) -> Vec<String> {
-    let Some(targets) = doc["targets"].as_array() else {
-        return Vec::new();
-    };
-    targets
-        .iter()
+    rows(doc, "targets")
         .filter_map(|target| {
             let guard = target.get("stale_build_guard")?.as_object()?;
             let name = target["name"].as_str().unwrap_or("target");

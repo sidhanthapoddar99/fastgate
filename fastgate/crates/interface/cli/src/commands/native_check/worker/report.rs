@@ -52,16 +52,7 @@ pub(super) fn open_provisional(
         .ok_or_else(|| fault("the native check worker supplied no provisional frame"))?;
     let receipt: Evidence = serde_json::from_str(receipt)
         .map_err(|_| fault("the native check worker supplied unreadable input evidence"))?;
-    Ok((
-        Printed {
-            signal: None,
-            run_document: None,
-            exit,
-            stdout: body.to_owned(),
-            stderr,
-        },
-        receipt,
-    ))
+    Ok((Printed::new(exit, body.to_owned(), stderr), receipt))
 }
 
 pub(in super::super) fn text(

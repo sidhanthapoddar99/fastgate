@@ -6,10 +6,10 @@ use crate::frame::{
     emit::{self, Printed},
     spec::{Failure, Outcome},
 };
-use crate::runview::verdict;
+use crate::runview::{rows, verdict};
 use fastgate_diag::{Diagnostic, findings::report::from_cache};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use std::{path::PathBuf, time::Duration};
 
 mod costs;
@@ -127,14 +127,14 @@ impl Row {
         if matches!(status, Status::Passed | Status::NoWork) {
             text.clear();
             use std::fmt::Write as _;
-            for unit in details["units"].as_array().into_iter().flatten() {
+            for unit in rows(&details, "units") {
                 if let (Some(name), Some(cached)) = (unit["name"].as_str(), unit["cached"].as_u64())
                 {
                     let name = verdict::single_line(name);
                     let _ = writeln!(text, "  {name}: {}", from_cache(cached));
                 }
             }
-            for target in details["targets"].as_array().into_iter().flatten() {
+            for target in rows(&details, "targets") {
                 if let (Some(name), Some(origin)) =
                     (target["name"].as_str(), target["reused"]["origin"].as_str())
                 {
@@ -151,11 +151,7 @@ impl Row {
             test_failure(&details, &mut text);
         }
         text.extend(
-            details["diagnostics"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|diagnostic| diagnostic["rendered"].as_str()),
+            rows(&details, "diagnostics").filter_map(|diagnostic| diagnostic["rendered"].as_str()),
         );
         Self::new(status, elapsed, Some(details), text)
     }
@@ -223,11 +219,8 @@ fn details(name: &str, outcome: Result<Outcome, Failure>) -> (u8, Value) {
         let why = fault(format!(
             "the {name} rung's report could not be read ({error})"
         ));
-        let detail = emit::result(true, name, Err(why));
-        (
-            3,
-            serde_json::from_str(&detail.stdout).expect("the frame emits valid JSON"),
-        )
+        let (diagnostics, exit) = (why.diagnostics(), why.exit_code());
+        (3, emit::diagnostics_envelope(name, &diagnostics, exit))
     })
 }
 
@@ -376,7 +369,11 @@ impl Report {
             encoded = self.encoded(REPORT_LIMIT);
         }
         let stdout = encoded.map_err(|error| fault(error.to_string()))?;
-        Ok(printed(self.exit(), stdout, String::new()))
+        Ok(Outcome::supervised(Printed::new(
+            self.exit(),
+            stdout,
+            String::new(),
+        )))
     }
 
     fn encoded(&self, limit: usize) -> std::io::Result<String> {
@@ -412,9 +409,7 @@ impl Report {
                     })
                 })
                 .collect();
-            let mut document: Value =
-                serde_json::from_str(&emit::document("gate", exit, &Map::new(), &[], &[]))
-                    .expect("the frame emits valid JSON");
+            let mut document = emit::diagnostics_envelope("gate", &[], exit);
             document["diagnostics"] = json!(self.diagnostics);
             document["mode"] = json!(self.mode);
             document["base_ref"] = json!(self.base_ref);
@@ -429,11 +424,8 @@ impl Report {
             {
                 document["insights"] = json!(suggestions);
             }
-            return printed(
-                exit,
-                serde_json::to_string_pretty(&document).expect("gate report serializes") + "\n",
-                String::new(),
-            );
+            let text = serde_json::to_string_pretty(&document).expect("gate report serializes");
+            return Outcome::supervised(Printed::new(exit, text + "\n", String::new()));
         }
         let mut text = String::new();
         use std::fmt::Write;
@@ -458,16 +450,6 @@ impl Report {
             .iter()
             .filter_map(|diag| diag["rendered"].as_str())
             .collect();
-        printed(exit, text, errors)
+        Outcome::supervised(Printed::new(exit, text, errors))
     }
-}
-
-fn printed(exit: u8, stdout: String, stderr: String) -> Outcome {
-    Outcome::supervised(Printed {
-        exit,
-        stdout,
-        stderr,
-        signal: None,
-        run_document: None,
-    })
 }

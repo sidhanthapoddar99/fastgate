@@ -61,7 +61,6 @@
       "fastgate times --slowest 10"
     ]
   },
-  "text": "fastgate run: every default target\n  passed   a  1 case(s)  0.1s  peak 4 MiB  0 MiB written (getrusage)  build disk (this runner has no managed native Cargo entry)\nsummary: 1 target(s) selected: 1 passed, 0 failed, 0 not run, 0 no tests; cases: 1 selected, 1 passed, 0 failed, 0 not run, 0 unjudged, 0 skipped\nmachine: queue machine, width 1; logs: /tmp/step6-wr/fx/home/fastgate/logs/proj-a508936d823c-3b99593eb6c6/1796836498103-2562455\nnext: fastgate times --slowest 10\n",
   "diagnostics": "",
   "evidence": {
     "reason": null,

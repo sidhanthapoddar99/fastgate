@@ -111,7 +111,6 @@ fn no_start_time(why: &io::Error) -> Box<fastgate_diag::Diagnostic> {
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum LogDirectory {
-    Private,
     Invocation((u64, u64)),
     GraphJob((u64, u64)),
 }

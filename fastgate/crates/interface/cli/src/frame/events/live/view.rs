@@ -6,7 +6,7 @@ use super::super::agent::{self, busy_text, cases, headline, place, targets};
 use crate::runview::failures::{self, Failure};
 use crate::runview::model::human::{count, millis};
 use crate::runview::model::{QueueSnapshot, Snapshot, State, TargetSnapshot};
-use crate::runview::verdict::single_line;
+use crate::runview::{rows, verdict::single_line};
 use fastgate_base::{format, time};
 use fastgate_tui::run::{Bar, Board, Ended, Fact, Mark, Said, Summary, Tone};
 use serde_json::Value;
@@ -161,18 +161,8 @@ fn left(ms: Option<u64>, unknown: &str) -> String {
 /// What stays when the run ends: a line per target, the verdict, `next` and the log.
 pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
     let fails = failures::from_document(doc);
-    let mut ended: Vec<Ended> = doc["targets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|t| target(t, &fails))
-        .collect();
-    for name in doc["stopped"]["untouched_targets"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(Value::as_str)
-    {
+    let mut ended: Vec<Ended> = rows(doc, "targets").map(|t| target(t, &fails)).collect();
+    for name in rows(&doc["stopped"], "untouched_targets").filter_map(Value::as_str) {
         if !ended.iter().any(|t| t.name == name) {
             ended.push(not_run(name, "not run"));
         }

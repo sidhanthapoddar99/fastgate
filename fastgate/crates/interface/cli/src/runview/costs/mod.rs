@@ -12,6 +12,7 @@ mod tests;
 pub(crate) use asked::own_args;
 pub(crate) use rungs::Rung;
 
+use super::rows;
 use fastgate_analytics::commands::{Command, Measured, Span, split};
 use fastgate_base::trace::TracePacket;
 use fastgate_store::{Home, ProjectId};
@@ -154,7 +155,7 @@ pub(crate) fn of(
     targets.extend(rungs::run(rungs, stages));
     // A worker that is stopped sends no report, so what comes after the wait is not "finishing".
     let silent = exit == STOPPED && targets.is_empty() && origin.grant_bytes.is_some();
-    let cut = exit == STOPPED && array(&tests["targets"]).any(targets::cut_short);
+    let cut = exit == STOPPED && rows(tests, "targets").any(targets::cut_short);
     if silent {
         targets.extend(targets::stopped(&origin.picked, parts.as_ref().ok()));
     }
@@ -219,8 +220,4 @@ pub(crate) fn of_run(
     let whole = Duration::from_millis(elapsed_ms);
     let stages = Stages::new(trace, fastgate_base::trace::elapsed_ms(), whole);
     of("run", origin, doc, &[], (&stages, whole, exit))
-}
-
-fn array(value: &Value) -> impl Iterator<Item = &Value> {
-    value.as_array().into_iter().flatten()
 }

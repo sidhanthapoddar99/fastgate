@@ -1,5 +1,6 @@
 //! Corroborating evidence only. The original worker failure stays authoritative.
 
+use super::rows;
 use fastgate_diag::codes::queue::CAP_HIT_WITH_FAILURE;
 use fastgate_diag::{Diagnostic, Location};
 use serde_json::Value;
@@ -73,8 +74,4 @@ pub(crate) fn allocation_failed(text: &str) -> bool {
         || text
             .split(|c: char| !c.is_alphanumeric() && c != '_')
             .any(|word| word == "ENOMEM")
-}
-
-fn rows<'a>(doc: &'a Value, key: &str) -> impl Iterator<Item = &'a Value> {
-    doc[key].as_array().into_iter().flatten()
 }

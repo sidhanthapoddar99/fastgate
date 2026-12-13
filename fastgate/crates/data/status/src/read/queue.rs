@@ -4,7 +4,7 @@ use super::count;
 use crate::doc::{Budget, Clock, Damaged, Part, QueueView, Running, Share, ShareRow, Waiting};
 use fastgate_queue::view::{Containment, Snapshot};
 use fastgate_queue::{CpuWindow, DiskProbes, Queue, Store};
-use fastgate_schedule::{Class, Limits, Priority};
+use fastgate_schedule::{Limits, Priority};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -181,7 +181,7 @@ fn running(r: &fastgate_queue::view::Running, target: String, usual_ms: Option<u
         project: r.project.clone(),
         worktree: r.worktree.clone(),
         target,
-        class: class(r.class).into(),
+        class: r.class.name().into(),
         priority: priority(r.priority).into(),
         threads: r.threads,
         memory: r.memory,
@@ -204,7 +204,7 @@ fn waiting(w: &fastgate_queue::view::Waiting) -> Waiting {
         project: w.project.clone(),
         worktree: w.worktree.clone(),
         target: super::label::named(&w.target).shown,
-        class: class(w.class).into(),
+        class: w.class.name().into(),
         priority: priority(w.priority).into(),
         threads_min: w.threads_min,
         threads_max: w.threads_max,
@@ -224,13 +224,6 @@ fn waiting(w: &fastgate_queue::view::Waiting) -> Waiting {
 fn reason_kind(reason: &fastgate_schedule::schedule::Reason) -> Option<String> {
     let value = serde_json::to_value(reason).ok()?;
     value.get("kind")?.as_str().map(str::to_owned)
-}
-
-fn class(c: Class) -> &'static str {
-    match c {
-        Class::Edit => "edit",
-        Class::Suite => "suite",
-    }
 }
 
 fn priority(p: Priority) -> &'static str {

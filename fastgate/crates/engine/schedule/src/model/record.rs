@@ -46,6 +46,16 @@ pub enum Class {
     Suite,
 }
 
+impl Class {
+    /// The class as every document and the queue's history files spell it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Edit => "edit",
+            Self::Suite => "suite",
+        }
+    }
+}
+
 /// Priority carried by queue records.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case", from = "String")]

@@ -796,7 +796,7 @@ fn a_leaf_worker_requires_a_verified_enclosing_run_lease() {
             "run": "leaf",
             "threads": 1,
             "builds": { "Disk": "no budget" },
-            "logs": "private"
+            "logs": { "invocation": [1, 1] }
         }
     })
     .to_string();

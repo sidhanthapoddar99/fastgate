@@ -190,10 +190,7 @@ pub(crate) fn observed(event: &fastgate_run::driver::CaseEvent<'_>, run: &str) -
 }
 
 pub(crate) fn from_document(doc: &serde_json::Value) -> Vec<Failure> {
-    doc["failures"]
-        .as_array()
-        .into_iter()
-        .flatten()
+    super::rows(doc, "failures")
         .filter_map(|row| serde_json::from_value(row.clone()).ok())
         .collect()
 }

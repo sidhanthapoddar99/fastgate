@@ -200,10 +200,7 @@ impl Store {
     }
 
     fn peaks_file(&self, project: &str, target: &str, class: Class) -> PathBuf {
-        let class = match class {
-            Class::Edit => "edit",
-            Class::Suite => "suite",
-        };
+        let class = class.name();
         let kind = fastgate_exec::isolation::host::peak_kind()
             .history_key()
             .map(|kind| format!(".{kind}"))

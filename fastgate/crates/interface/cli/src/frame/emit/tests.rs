@@ -53,6 +53,34 @@ fn synthetic_stage(i: usize) -> fastgate_base::trace::StageSpan {
     }
 }
 
+/// `base` with `pad` more bytes of diagnostics, carrying `trace`.
+fn padded(base: &JobPacket, pad: usize, trace: &fastgate_base::trace::TracePacket) -> JobPacket {
+    let mut packet: JobPacket =
+        serde_json::from_value(serde_json::to_value(base).unwrap()).unwrap();
+    packet.diagnostics.push_str(&"x".repeat(pad));
+    packet.trace = trace.clone();
+    packet
+}
+
+/// Whether `base` padded by `pad` encodes. With `trace` and without it, it encodes or not alike,
+/// and a reader finds the same document, the same timings state and the same size.
+fn encodes_alike(
+    base: &JobPacket,
+    pad: usize,
+    trace: &fastgate_base::trace::TracePacket,
+    (report_limit, packet_limit): (usize, usize),
+) -> bool {
+    let [plain, traced] = [&Default::default(), trace].map(|trace| {
+        let mut packet = padded(base, pad, trace);
+        let encoded = encode_job_with_limit(&mut packet, report_limit, packet_limit).ok()?;
+        let (sent, bytes) =
+            parse_job_packet_with_limit(encoded.as_bytes(), report_limit, packet_limit).unwrap();
+        Some((sent.document, std::mem::discriminant(&sent.timings), bytes))
+    });
+    assert_eq!(traced, plain, "mismatch at pad={pad}");
+    plain.is_some()
+}
+
 #[test]
 fn trace_is_omitted_before_failure_output() {
     let mut packet: JobPacket = serde_json::from_str(CAPTURED).unwrap();
@@ -61,7 +89,7 @@ fn trace_is_omitted_before_failure_output() {
         "cases": [{"case": "c", "target": "t", "text": "a".repeat(2048)}],
         "bytes_dropped": 0,
     });
-    packet.text = "x".repeat(JOB_REPORT_LIMIT - 64 * 1024);
+    packet.diagnostics = "x".repeat(JOB_REPORT_LIMIT - 64 * 1024);
     for i in 0..800 {
         packet.trace.stages.push(synthetic_stage(i));
     }
@@ -90,21 +118,10 @@ fn trace_never_displaces_timings_omission_marker() {
     while rows.cases.len() * 256 <= JOB_REPORT_LIMIT {
         rows.cases.push(row.clone());
     }
-    let without_timings = bounded_json_len(
-        &JobPacket {
-            document: packet.document.clone(),
-            text: packet.text.clone(),
-            diagnostics: packet.diagnostics.clone(),
-            evidence: packet.evidence.clone(),
-            timings: JobTimings::None,
-            trace: Default::default(),
-        },
-        JOB_REPORT_LIMIT,
-    )
-    .unwrap();
-    packet
-        .text
-        .push_str(&"x".repeat(JOB_REPORT_LIMIT - without_timings - 10));
+    let mut bare = padded(&packet, 0, &Default::default());
+    bare.timings = JobTimings::None;
+    let without_timings = bounded_json_len(&bare, JOB_REPORT_LIMIT).unwrap();
+    packet.diagnostics = "x".repeat(JOB_REPORT_LIMIT - without_timings - 10);
     packet.trace.stages.push(synthetic_stage(0));
     packet.trace.counts.config_loads = 1;
     let encoded = encode_job(&mut packet).unwrap();
@@ -136,86 +153,25 @@ fn encode_job_sweep_trace_never_displaces_failure_output_or_timings() {
     // Sweep byte-by-byte across 700 bytes spanning full fit, failure_output omission,
     // timings omission, and past-limit refusal.
     for pad in 150..=850 {
-        let mut plain = JobPacket {
-            document: base.document.clone(),
-            text: format!("{}{}", base.text, "x".repeat(pad)),
-            diagnostics: base.diagnostics.clone(),
-            evidence: base.evidence.clone(),
-            timings: serde_json::from_value(serde_json::to_value(&base.timings).unwrap()).unwrap(),
-            trace: Default::default(),
-        };
-        let mut traced = JobPacket {
-            document: base.document.clone(),
-            text: plain.text.clone(),
-            diagnostics: base.diagnostics.clone(),
-            evidence: base.evidence.clone(),
-            timings: serde_json::from_value(serde_json::to_value(&base.timings).unwrap()).unwrap(),
-            trace: trace.clone(),
-        };
-        let res_plain = encode_job_with_limit(&mut plain, report_limit, packet_limit);
-        let res_traced = encode_job_with_limit(&mut traced, report_limit, packet_limit);
-        assert_eq!(
-            res_traced.is_ok(),
-            res_plain.is_ok(),
-            "ok mismatch at pad={pad}"
-        );
-        if let (Ok(enc_plain), Ok(enc_traced)) = (res_plain, res_traced) {
-            let (sent_plain, bytes_plain) =
-                parse_job_packet_with_limit(enc_plain.as_bytes(), report_limit, packet_limit)
-                    .unwrap();
-            let (sent_traced, bytes_traced) =
-                parse_job_packet_with_limit(enc_traced.as_bytes(), report_limit, packet_limit)
-                    .unwrap();
-            assert_eq!(
-                sent_traced.document, sent_plain.document,
-                "document mismatch at pad={pad}"
-            );
-            assert_eq!(
-                std::mem::discriminant(&sent_traced.timings),
-                std::mem::discriminant(&sent_plain.timings),
-                "timings state mismatch at pad={pad}"
-            );
-            assert_eq!(
-                bytes_traced, bytes_plain,
-                "report_bytes mismatch at pad={pad}"
-            );
-        }
+        encodes_alike(&base, pad, &trace, (report_limit, packet_limit));
     }
     // Also verify the production JOB_REPORT_LIMIT / JOB_PACKET_LIMIT boundary directly.
     let full_fit = JOB_REPORT_LIMIT - base_len;
     for pad in [full_fit - 1, full_fit + 100, full_fit + 250] {
-        let mut plain = JobPacket {
-            document: base.document.clone(),
-            text: format!("{}{}", base.text, "x".repeat(pad)),
-            diagnostics: base.diagnostics.clone(),
-            evidence: base.evidence.clone(),
-            timings: serde_json::from_value(serde_json::to_value(&base.timings).unwrap()).unwrap(),
-            trace: Default::default(),
-        };
-        let mut traced = JobPacket {
-            document: base.document.clone(),
-            text: plain.text.clone(),
-            diagnostics: base.diagnostics.clone(),
-            evidence: base.evidence.clone(),
-            timings: serde_json::from_value(serde_json::to_value(&base.timings).unwrap()).unwrap(),
-            trace: trace.clone(),
-        };
-        let enc_plain = encode_job(&mut plain).unwrap();
-        let enc_traced = encode_job(&mut traced).unwrap();
-        let (sent_plain, bytes_plain) = parse_job_packet(enc_plain.as_bytes()).unwrap();
-        let (sent_traced, bytes_traced) = parse_job_packet(enc_traced.as_bytes()).unwrap();
-        assert_eq!(
-            sent_traced.document, sent_plain.document,
-            "prod document mismatch at pad={pad}"
-        );
-        assert_eq!(
-            std::mem::discriminant(&sent_traced.timings),
-            std::mem::discriminant(&sent_plain.timings),
-            "prod timings mismatch at pad={pad}"
-        );
-        assert_eq!(
-            bytes_traced, bytes_plain,
-            "prod bytes mismatch at pad={pad}"
-        );
+        let limits = (JOB_REPORT_LIMIT, JOB_PACKET_LIMIT);
+        assert!(encodes_alike(&base, pad, &trace, limits), "pad={pad}");
+    }
+}
+
+#[test]
+fn a_failures_document_is_what_its_printed_json_parses_to() {
+    let diags = [
+        Diagnostic::error(&code::INTERNAL, "why").note("a \"quoted\" note"),
+        Diagnostic::warning(&code::OUTPUT, "also"),
+    ];
+    for diags in [&diags[..], &[]] {
+        let printed = failed(true, "run", diags, 3);
+        let parsed: Value = serde_json::from_str(&printed.stdout).unwrap();
+        assert_eq!(diagnostics_envelope("run", diags, 3), parsed);
     }
 }

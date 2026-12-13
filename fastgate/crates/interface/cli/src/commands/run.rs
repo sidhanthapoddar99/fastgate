@@ -24,6 +24,7 @@ mod gate;
 mod machine;
 mod reuse;
 pub(crate) use machine::lease_unit;
+pub(super) use machine::{fault, queue_fault};
 pub(crate) mod per_file;
 pub(super) use gate::{gate_request, gate_tests};
 mod checkout;
@@ -404,7 +405,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 filter: filter.as_ref(),
                 log: log_flag(m),
             },
-            true,
         );
         (home, logs, started, run_id)
     };
@@ -690,18 +690,16 @@ struct Stream<'a> {
     log: Option<&'a std::path::Path>,
 }
 
-fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>, fresh: bool) {
+fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>) {
     if let Some(live) = ctx.live {
         live.run_id(s.run_id);
         live.show_insights(s.loaded.show_insights());
-        if fresh {
-            live.remember(runview::explain::Retention::new(
-                &s.loaded.root,
-                s.project.clone(),
-                s.picked,
-                session::run_redactor(&s.loaded.config, s.filter),
-            ));
-        }
+        live.remember(runview::explain::Retention::new(
+            &s.loaded.root,
+            s.project.clone(),
+            s.picked,
+            session::run_redactor(&s.loaded.config, s.filter),
+        ));
         let log = runview::log_place(
             s.loaded,
             s.home,
@@ -719,19 +717,7 @@ fn prepare_stream(ctx: &Ctx<'_>, s: Stream<'_>, fresh: bool) {
                 .and_then(|name| fastgate_tui::Scheme::named(&name))
         });
         live.plan(crate::frame::events::Plan {
-            targets: if fresh {
-                runview::expected(s.home, s.project, &s.picked.targets)
-            } else {
-                s.picked
-                    .targets
-                    .iter()
-                    .map(|name| runview::model::Planned {
-                        name: name.clone(),
-                        median: None,
-                        cases: None,
-                    })
-                    .collect()
-            },
+            targets: runview::expected(s.home, s.project, &s.picked.targets),
             header: s.picked.header.clone(),
             log,
             theme: theme.flatten(),
@@ -1150,10 +1136,7 @@ fn worker_log_folder(
     worker: &crate::frame::TargetJob,
 ) -> Result<(Folder, Option<Folder>), String> {
     use crate::frame::LogDirectory;
-    let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = worker.logs
-    else {
-        return Folder::claim(&runs.join(run_id)).map(|folder| (folder, None));
-    };
+    let (LogDirectory::Invocation(identity) | LogDirectory::GraphJob(identity)) = worker.logs;
     let root = Folder::reopen_claim(&runs.join(worker.coordinator.run.as_str()), identity)?;
     let child = match (worker.logs, &worker.part) {
         (LogDirectory::GraphJob(_), _) => format!("job-{run_id}"),

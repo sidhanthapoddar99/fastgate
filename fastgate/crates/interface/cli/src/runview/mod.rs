@@ -352,6 +352,14 @@ pub(crate) fn choose(loaded: &Loaded, changed: Option<&str>) -> Result<Picked, F
     ))
 }
 
+/// The entries of the list `key` of a report, none when it has no such list.
+pub(crate) fn rows<'a>(
+    doc: &'a serde_json::Value,
+    key: &str,
+) -> impl Iterator<Item = &'a serde_json::Value> + Clone + use<'a> {
+    doc[key].as_array().into_iter().flatten()
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum EmptyPlan {
     IgnoredChanges,

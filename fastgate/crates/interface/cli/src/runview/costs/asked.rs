@@ -1,6 +1,6 @@
 //! How a command was asked for and what held it up, as its record keeps them.
 
-use super::array;
+use super::rows;
 use fastgate_run::process::redact::Redactor;
 use serde_json::Value;
 use std::ffi::OsString;
@@ -48,8 +48,8 @@ pub(super) fn wait(doc: &Value) -> (Option<String>, Option<String>) {
 /// That files or the compiler changed while the tests ran, in one sentence without the advice.
 pub(super) fn edited(doc: &Value, tests: &Value) -> Option<String> {
     let code = fastgate_diag::codes::run::SHARED_BUILD_CHANGED.id;
-    let cause = array(&tests["diagnostics"])
-        .chain(array(&doc["diagnostics"]))
+    let cause = rows(tests, "diagnostics")
+        .chain(rows(doc, "diagnostics"))
         .find(|found| found["code"] == code)?["cause"]
         .as_str()?;
     let fact = cause.rsplit_once(" — ").map_or(cause, |(fact, _)| fact);

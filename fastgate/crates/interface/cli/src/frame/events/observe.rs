@@ -83,7 +83,7 @@ impl Progress {
 /// target's parts run at once, so it has CPU time and no waiting time.
 pub(super) fn run_busy(doc: &Value, elapsed_ms: u64) -> (Option<f64>, Option<f64>) {
     let (mut cpu, mut waiting, mut wall) = (Some(0.0), Some(0.0), 0.0);
-    for t in doc["targets"].as_array().into_iter().flatten() {
+    for t in crate::runview::rows(doc, "targets") {
         let Some(ran_ms) = t["wall_ms"].as_f64() else {
             return (None, None);
         };
@@ -122,6 +122,14 @@ fn estimate(start: &Snapshot) -> Value {
 }
 
 impl Live {
+    /// Whether a queue worker should send what its runner sees: a mode draws it, or the log
+    /// keeps it.
+    pub(crate) fn observes(&self) -> bool {
+        let state = self.lock();
+        state.progress.model.is_some()
+            && (!matches!(self.mode, Mode::Usage | Mode::Json) || state.progress.log_open)
+    }
+
     /// The run's plan: the model starts, and the log opens and takes its first lines.
     pub(crate) fn plan(&self, plan: Plan) {
         let now = Instant::now();
@@ -337,14 +345,4 @@ pub(super) fn tick(state: &mut State, mode: Mode, started: Instant, now: Instant
         p.printed = Some(now);
     }
     lines
-}
-
-impl Live {
-    /// Whether a queue worker should send what its runner sees: a mode draws it, or the log
-    /// keeps it.
-    pub(crate) fn observes(&self) -> bool {
-        let state = self.lock();
-        state.progress.model.is_some()
-            && (!matches!(self.mode, Mode::Usage | Mode::Json) || state.progress.log_open)
-    }
 }

@@ -2,6 +2,7 @@
 
 use super::{Report, Row};
 use crate::commands::gate::TARGET;
+use crate::runview::rows;
 use fastgate_analytics::insights::{self, GateSample, NativeUnit, Observation, UnitKind};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
@@ -89,21 +90,13 @@ fn native(row: &Row, kind: UnitKind) -> impl Iterator<Item = NativeUnit> + '_ {
 }
 
 fn measured<'a>(row: &'a Row, group: &str, duration: &str) -> impl Iterator<Item = &'a Value> {
-    rows(row, group, Some(duration))
-}
-
-fn rows<'a>(row: &'a Row, group: &str, duration: Option<&str>) -> impl Iterator<Item = &'a Value> {
     row.details.as_ref().into_iter().flat_map(move |details| {
-        details[group]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(move |item| {
-                duration.is_none_or(|key| item[key].as_f64().is_some_and(|ms| ms > 0.0))
-                    && matches!(item["status"].as_str(), Some("passed" | "failed"))
-                    && item["name"]
-                        .as_str()
-                        .is_none_or(|name| details["shared_clippy"].get(name).is_none())
-            })
+        rows(details, group).filter(move |item| {
+            item[duration].as_f64().is_some_and(|ms| ms > 0.0)
+                && matches!(item["status"].as_str(), Some("passed" | "failed"))
+                && item["name"]
+                    .as_str()
+                    .is_none_or(|name| details["shared_clippy"].get(name).is_none())
+        })
     })
 }

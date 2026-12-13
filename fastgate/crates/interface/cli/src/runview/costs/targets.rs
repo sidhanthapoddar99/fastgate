@@ -1,13 +1,13 @@
 //! The targets a run's report lists: what each one that ran cost, and which passes it reused.
 
-use super::{Stages, array};
+use super::{Stages, rows};
 use fastgate_analytics::commands::{Busy, Cases, Measured, Parts, Phases, Reused, TargetCost};
 use serde_json::Value;
 use std::time::Duration;
 
 /// Every target that did not reuse a pass, in the report's order.
 pub(super) fn run(doc: &Value, stages: &Stages) -> Vec<TargetCost> {
-    array(&doc["targets"])
+    rows(doc, "targets")
         .filter(|target| origin(target).is_none())
         .filter_map(|target| cost(target, stages))
         .collect()
@@ -39,7 +39,7 @@ pub(super) fn stopped(picked: &[String], parts: Option<&Parts>) -> Option<Target
 }
 
 pub(super) fn reused(doc: &Value) -> Vec<Reused> {
-    array(&doc["targets"])
+    rows(doc, "targets")
         .filter_map(|target| {
             Some(Reused {
                 target: target["name"].as_str()?.to_owned(),

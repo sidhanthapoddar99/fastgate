@@ -4,13 +4,11 @@ use serde_json::json;
 use std::time::Duration;
 
 fn printed() -> Printed {
-    Printed {
-        signal: None,
-        run_document: None,
-        stdout: "the verbose text".into(),
-        stderr: "warning: a note the log keeps\n".into(),
-        exit: 0,
-    }
+    Printed::new(
+        0,
+        "the verbose text".into(),
+        "warning: a note the log keeps\n".into(),
+    )
 }
 
 fn failure(case: &str, cause: &[&str]) -> Value {

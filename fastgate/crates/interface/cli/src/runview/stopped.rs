@@ -1,73 +1,10 @@
-//! The first failure, its neighbourhood and the remaining work of a stopped run.
+//! The stop record of a run that ended early, with the command for its remaining work.
 
 use super::output::Shown;
 use crate::frame::usage_error::quote;
 use fastgate_run::{CaseStatus, session::Stopped};
 use serde_json::{Value, json};
 use std::fmt::Write;
-
-pub(super) fn first(stop: &Stopped) -> String {
-    let case = stop
-        .first_case
-        .as_ref()
-        .map_or("unknown", |id| id.0.as_str());
-    format!(
-        "stopped after the first failure in {}: {case:?}\n",
-        stop.target
-    )
-}
-
-pub(super) fn remainder(s: &Shown<'_>, stop: &Stopped) -> String {
-    let mut out = String::new();
-    if !stop.neighbourhood.is_empty() {
-        out.push_str("neighbourhood\n");
-        for case in &stop.neighbourhood {
-            let status = match case.status {
-                CaseStatus::Passed => "passed",
-                CaseStatus::Failed => "failed",
-                CaseStatus::NotRun => "not run",
-                CaseStatus::Unjudged => "unjudged",
-            };
-            let _ = writeln!(out, "  {status} {:?}", case.case.0);
-        }
-    }
-    if let Some(cases) = &stop.not_run {
-        let _ = writeln!(
-            out,
-            "not run in {}: {} selected case(s)",
-            stop.target,
-            cases.len()
-        );
-        for id in cases {
-            let _ = writeln!(out, "  {:?}", id.0);
-        }
-    } else {
-        let _ = writeln!(
-            out,
-            "not run in {}: selected case count unknown",
-            stop.target
-        );
-    }
-    if !stop.untouched_targets.is_empty() {
-        let _ = writeln!(
-            out,
-            "targets not run, case counts unknown: {}",
-            stop.untouched_targets.join(", ")
-        );
-    }
-    if !stop.untouched_parts.is_empty() {
-        let _ = writeln!(
-            out,
-            "parts not run in {}, case counts unknown: {}",
-            stop.target,
-            stop.untouched_parts.join(", ")
-        );
-    }
-    if let Some(cmd) = rerun(s, stop) {
-        let _ = writeln!(out, "run the remaining selection with {cmd}");
-    }
-    out
-}
 
 pub(super) fn document(s: &Shown<'_>) -> Value {
     let Some(stop) = &s.report.stopped else {

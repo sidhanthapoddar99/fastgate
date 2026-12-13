@@ -35,18 +35,29 @@ fn passing_document() -> Value {
 fn assert_refused(document: Value) {
     let mut file = tempfile::tempfile().unwrap();
     let worker = JobPacket {
-        evidence: None,
-
-        timings: Default::default(),
-        trace: Default::default(),
         document,
-        text: "summary: passed\n".into(),
-        diagnostics: String::new(),
+        ..JobPacket::default()
     };
     file.write_all(&serde_json::to_vec(&worker).unwrap())
         .unwrap();
     let checked = Packet::read(file, (&RunId::new("job").unwrap(), "target"), 0);
     assert!(matches!(checked, Err(refusal) if refusal.exit_code() == 3));
+}
+
+/// The packet of a worker that passed and reported `diags`.
+fn reporting(diags: &[&Diagnostic]) -> Packet {
+    let mut worker = JobPacket {
+        document: passing_document(),
+        ..JobPacket::default()
+    };
+    let diags = diags.iter().map(|d| (*d).clone()).collect();
+    append_warnings(&mut worker.document, &mut worker.diagnostics, diags).unwrap();
+    Packet {
+        worker,
+        exit: 0,
+        bytes: 0,
+        timing: None,
+    }
 }
 
 #[test]
@@ -56,31 +67,7 @@ fn a_warning_every_worker_repeats_is_told_once_and_one_of_its_own_is_kept() {
         "scratch at /scratch kept 17 runs it could not retire",
     );
     let own = Diagnostic::warning(&fastgate_diag::codes::run::CANNOT_START, "target two only");
-    let packet = |diags: &[&Diagnostic]| {
-        let mut document = passing_document();
-        let mut printed = String::new();
-        append_warnings(
-            &mut document,
-            &mut printed,
-            diags.iter().map(|d| (*d).clone()).collect(),
-        )
-        .unwrap();
-        Packet {
-            worker: JobPacket {
-                evidence: None,
-
-                timings: Default::default(),
-                trace: Default::default(),
-                document,
-                text: String::new(),
-                diagnostics: printed,
-            },
-            exit: 0,
-            bytes: 0,
-            timing: None,
-        }
-    };
-    let mut packets = [packet(&[&swept]), packet(&[&swept, &own])];
+    let mut packets = [reporting(&[&swept]), reporting(&[&swept, &own])];
     drop_repeated(&mut packets).unwrap();
     let causes = collect(&packets, "diagnostics")
         .unwrap()
@@ -101,36 +88,14 @@ fn a_repeat_that_is_the_start_of_a_longer_diagnostic_never_cuts_it() {
     let code = &fastgate_diag::codes::run::CANNOT_START;
     let short = Diagnostic::warning(code, "scratch kept 1 run");
     let long = Diagnostic::warning(code, "scratch kept 1 run").note("with a note");
-    let packet = |diags: Vec<Diagnostic>| {
-        let mut document = passing_document();
-        let mut printed = String::new();
-        append_warnings(&mut document, &mut printed, diags).unwrap();
-        Packet {
-            worker: JobPacket {
-                evidence: None,
-
-                timings: Default::default(),
-                trace: Default::default(),
-                document,
-                text: String::new(),
-                diagnostics: printed,
-            },
-            exit: 0,
-            bytes: 0,
-            timing: None,
-        }
-    };
-    let mut packets = [
-        packet(vec![short.clone()]),
-        packet(vec![long.clone(), short.clone()]),
-    ];
+    let mut packets = [reporting(&[&short]), reporting(&[&long, &short])];
     drop_repeated(&mut packets).unwrap();
     let second = &packets[1].worker.diagnostics;
     assert_eq!(*second, crate::frame::render::text(&long), "{second}");
     assert_eq!(collect(&packets, "diagnostics").unwrap().len(), 2);
 }
 
-/// A leaf report as a real three-target run wrote it: its document, text, case evidence and pending
+/// A leaf report as a real three-target run wrote it: its document, case evidence and pending
 /// timing rows, exactly as the coordinator read them.
 const CAPTURED: &str = include_str!("leaf-report.json");
 

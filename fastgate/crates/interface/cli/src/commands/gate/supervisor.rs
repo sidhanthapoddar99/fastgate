@@ -11,7 +11,7 @@ use crate::runview::{self, Picked};
 use clap::ArgMatches;
 use fastgate_base::RunId;
 use fastgate_base::fs::flock::FileLock;
-use fastgate_diag::{Diagnostic, codes};
+use fastgate_diag::Diagnostic;
 use fastgate_exec::process::guard::Guard;
 use fastgate_queue::{
     Launch, Lease, Queue,
@@ -24,6 +24,7 @@ use std::time::Duration;
 
 mod settle;
 mod work;
+pub(super) use crate::commands::run::fault;
 use work::Work;
 
 pub(super) fn run(
@@ -292,10 +293,6 @@ fn launch_worker(
         });
     report.await_stages();
     settle::settle(report, capture, launched, interrupt, lease.memory())
-}
-
-pub(super) fn fault(why: impl Into<String>) -> Failure {
-    Diagnostic::error(&codes::queue::COMMAND_NOT_RUN, why).into()
 }
 
 pub(super) fn io_fault(why: impl std::fmt::Display) -> Failure {

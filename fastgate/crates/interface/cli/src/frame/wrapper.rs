@@ -78,13 +78,7 @@ mod tests {
 
     #[test]
     fn a_wrapper_writes_nothing_on_stdout() {
-        let printed = to_stderr(Printed {
-            stdout: "summary\n".into(),
-            stderr: "warning\n".into(),
-            exit: 0,
-            run_document: None,
-            signal: None,
-        });
+        let printed = to_stderr(Printed::new(0, "summary\n".into(), "warning\n".into()));
         assert_eq!(
             (printed.stdout.as_str(), printed.stderr.as_str()),
             ("", "summary\nwarning\n")

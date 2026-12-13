@@ -36,11 +36,10 @@ impl JobTimings {
     }
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct JobPacket {
     pub document: Value,
-    pub text: String,
     pub diagnostics: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub evidence: Option<super::worker::JobEvidence>,
@@ -70,41 +69,8 @@ fn worker_trace(attach_trace: bool) -> fastgate_base::trace::TracePacket {
 }
 
 fn pack_job_result(command: &str, result: Result<Outcome, Failure>, attach_trace: bool) -> Printed {
-    let packed = match result {
-        Ok(mut outcome) => {
-            let timings = outcome.timings.take();
-            let evidence = outcome.evidence.take();
-            outcome.into_output(
-                |outcome| {
-                    let (text, json) = {
-                        let _span = attach_trace.then(|| fastgate_base::trace::span("report"));
-                        (
-                            render_outcome(false, command, outcome, JOB_REPORT_LIMIT)?,
-                            render_outcome(true, command, outcome, JOB_REPORT_LIMIT)?,
-                        )
-                    };
-                    pack_job(
-                        text,
-                        json,
-                        evidence.as_ref(),
-                        timings.as_ref(),
-                        worker_trace(attach_trace),
-                    )
-                },
-                |mut printed| {
-                    let document = printed.run_document.take().ok_or_else(|| {
-                        io::Error::other("the delegated worker did not supply a combined report")
-                    })?;
-                    pack_document(
-                        printed,
-                        document,
-                        evidence.as_ref(),
-                        timings.as_ref(),
-                        worker_trace(attach_trace),
-                    )
-                },
-            )
-        }
+    let mut outcome = match result {
+        Ok(outcome) => outcome,
         Err(failure) => {
             return job_failed_with_trace(
                 command,
@@ -114,7 +80,52 @@ fn pack_job_result(command: &str, result: Result<Outcome, Failure>, attach_trace
             );
         }
     };
+    let evidence = outcome.evidence.take();
+    let timings = outcome
+        .timings
+        .take()
+        .map_or(JobTimings::None, |rows| JobTimings::Pending(Box::new(rows)));
+    let rendered = outcome.into_output(
+        |outcome| {
+            let _span = attach_trace.then(|| fastgate_base::trace::span("report"));
+            render_job(command, outcome)
+        },
+        |printed| {
+            let document = printed.run_document.ok_or_else(|| {
+                io::Error::other("the delegated worker did not supply a combined report")
+            })?;
+            Ok((document, printed.stderr, printed.exit))
+        },
+    );
+    let packed = rendered.and_then(|(document, diagnostics, exit)| {
+        let packet = JobPacket {
+            document,
+            diagnostics,
+            evidence,
+            timings,
+            trace: worker_trace(attach_trace),
+        };
+        pack_job(packet, exit)
+    });
     unpacked(command, packed)
+}
+
+/// A job's document, its diagnostics as text and its exit, each part within the report limit.
+fn render_job(command: &str, outcome: &Outcome) -> io::Result<(Value, String, u8)> {
+    let mut diagnostics = Bounded::new(JOB_REPORT_LIMIT);
+    for d in &outcome.all_diagnostics(false) {
+        diagnostics.write_all(render::text(d).as_bytes())?;
+    }
+    let exit = outcome.exit_code(true);
+    let (_, fields, next) = outcome.parts();
+    let mut document = envelope(command, exit, fields, &outcome.all_diagnostics(true), next);
+    bounded_run_json(&mut document, JOB_REPORT_LIMIT)?;
+    if outcome.exit_code(false) != exit {
+        return Err(io::Error::other(
+            "the text and structured leaf reports disagree",
+        ));
+    }
+    Ok((document, diagnostics.finish()?, exit))
 }
 
 /// A worker's job report that ends in `diags` with `exit`, such as a stop by a signal.
@@ -133,14 +144,13 @@ fn job_failed_with_trace(
     exit: u8,
     trace: fastgate_base::trace::TracePacket,
 ) -> Printed {
-    let packed = pack_job(
-        failed(false, command, diags, exit),
-        failed(true, command, diags, exit),
-        None,
-        None,
+    let packet = JobPacket {
+        document: diagnostics_envelope(command, diags, exit),
+        diagnostics: diags.iter().map(render::text).collect(),
         trace,
-    );
-    unpacked(command, packed)
+        ..JobPacket::default()
+    };
+    unpacked(command, pack_job(packet, exit))
 }
 
 /// The packed job report, or the fault that kept it from being encoded.
@@ -158,47 +168,9 @@ fn unpacked(command: &str, packed: io::Result<Printed>) -> Printed {
     })
 }
 
-fn pack_job(
-    text: Printed,
-    json: Printed,
-    evidence: Option<&super::worker::JobEvidence>,
-    timings: Option<&crate::runview::record::Pending>,
-    trace: fastgate_base::trace::TracePacket,
-) -> io::Result<Printed> {
-    if text.exit != json.exit {
-        return Err(io::Error::other(
-            "the text and structured leaf reports disagree",
-        ));
-    }
-    let document = serde_json::from_str(&json.stdout).map_err(io::Error::other)?;
-    pack_document(text, document, evidence, timings, trace)
-}
-
-fn pack_document(
-    text: Printed,
-    document: Value,
-    evidence: Option<&super::worker::JobEvidence>,
-    timings: Option<&crate::runview::record::Pending>,
-    trace: fastgate_base::trace::TracePacket,
-) -> io::Result<Printed> {
-    let mut packet = JobPacket {
-        document,
-        text: text.stdout,
-        diagnostics: text.stderr,
-        evidence: evidence.cloned(),
-        timings: timings
-            .cloned()
-            .map_or(JobTimings::None, |rows| JobTimings::Pending(Box::new(rows))),
-        trace,
-    };
+fn pack_job(mut packet: JobPacket, exit: u8) -> io::Result<Printed> {
     let stdout = encode_job(&mut packet)?;
-    Ok(Printed {
-        signal: None,
-        run_document: None,
-        stdout,
-        stderr: String::new(),
-        exit: text.exit,
-    })
+    Ok(Printed::new(exit, stdout, String::new()))
 }
 
 fn encode_job(packet: &mut JobPacket) -> io::Result<String> {
@@ -210,39 +182,26 @@ fn encode_job_with_limit(
     report_limit: usize,
     packet_limit: usize,
 ) -> io::Result<String> {
-    let first = bounded_json(packet, report_limit);
-    if first.is_ok() {
-        return first;
-    }
-    let trace_dropped = !packet.trace.is_empty();
+    let mut encoded = bounded_json(packet, report_limit);
+    let trace_dropped = encoded.is_err() && !packet.trace.is_empty();
     if trace_dropped {
         packet.trace = fastgate_base::trace::TracePacket::default();
-        if let Ok(encoded) = bounded_json(packet, report_limit) {
-            return Ok(mark_trace_omitted_if_fits(packet, encoded, packet_limit));
-        }
+        encoded = bounded_json(packet, report_limit);
     }
-    if crate::runview::failure_output::omit(&mut packet.document) > 0
-        && let Ok(encoded) = bounded_json(packet, report_limit)
-    {
-        return Ok(if trace_dropped {
-            mark_trace_omitted_if_fits(packet, encoded, packet_limit)
-        } else {
-            encoded
-        });
+    if encoded.is_err() && crate::runview::failure_output::omit(&mut packet.document) > 0 {
+        encoded = bounded_json(packet, report_limit);
     }
-    if matches!(packet.timings, JobTimings::Pending(_)) {
+    if encoded.is_err() && matches!(packet.timings, JobTimings::Pending(_)) {
         packet.timings = JobTimings::None;
         if bounded_json_len(packet, report_limit).is_ok() {
             packet.timings = JobTimings::Omitted;
-            let encoded = bounded_json(packet, packet_limit)?;
-            return Ok(if trace_dropped {
-                mark_trace_omitted_if_fits(packet, encoded, packet_limit)
-            } else {
-                encoded
-            });
+            encoded = bounded_json(packet, packet_limit);
         }
     }
-    first
+    if trace_dropped {
+        encoded = encoded.map(|text| mark_trace_omitted_if_fits(packet, text, packet_limit));
+    }
+    encoded
 }
 
 fn mark_trace_omitted_if_fits(packet: &mut JobPacket, encoded: String, limit: usize) -> String {
@@ -319,6 +278,19 @@ pub(crate) struct Printed {
     pub signal: Option<i32>,
 }
 
+impl Printed {
+    /// What a command that ends by its exit code alone prints.
+    pub(crate) fn new(exit: u8, stdout: String, stderr: String) -> Self {
+        Self {
+            run_document: None,
+            stdout,
+            stderr,
+            exit,
+            signal: None,
+        }
+    }
+}
+
 /// The output of a finished command: `result`, for the command path `command`.
 pub(crate) fn result(json: bool, command: &str, result: Result<Outcome, Failure>) -> Printed {
     match result {
@@ -333,23 +305,19 @@ pub(crate) fn result(json: bool, command: &str, result: Result<Outcome, Failure>
 /// The output of a command that stopped with these diagnostics and this exit code.
 pub(crate) fn failed(json: bool, command: &str, diags: &[Diagnostic], exit: u8) -> Printed {
     if json {
-        Printed {
-            signal: None,
-            run_document: None,
-            stdout: document(command, exit, &Map::new(), diags, &[]),
-            stderr: String::new(),
-            exit,
-        }
-    } else {
-        Printed {
-            signal: None,
-            run_document: (command == "run")
-                .then(|| envelope(command, exit, &Map::new(), diags, &[])),
-            stdout: String::new(),
-            stderr: diags.iter().map(render::text).collect(),
-            exit,
-        }
+        let stdout = document(command, exit, &Map::new(), diags, &[]);
+        return Printed::new(exit, stdout, String::new());
     }
+    let stderr = diags.iter().map(render::text).collect();
+    Printed {
+        run_document: (command == "run").then(|| diagnostics_envelope(command, diags, exit)),
+        ..Printed::new(exit, String::new(), stderr)
+    }
+}
+
+/// The document of a command that has nothing to report but `diags`, as [`failed`] prints it.
+pub(crate) fn diagnostics_envelope(command: &str, diags: &[Diagnostic], exit: u8) -> Value {
+    envelope(command, exit, &Map::new(), diags, &[])
 }
 
 fn outcome_output(json: bool, command: &str, outcome: &Outcome) -> Printed {
@@ -458,13 +426,7 @@ fn render_outcome(
     if json {
         let mut document = envelope(command, exit, fields, &diags, next);
         let stdout = bounded_run_json(&mut document, limit)?;
-        return Ok(Printed {
-            signal: None,
-            run_document: None,
-            stdout,
-            stderr: String::new(),
-            exit,
-        });
+        return Ok(Printed::new(exit, stdout, String::new()));
     }
     let mut stdout = Bounded::new(limit);
     let mut stderr = Bounded::new(limit);
@@ -510,13 +472,7 @@ pub(crate) fn version(json: bool) -> Printed {
     } else {
         format!("fastgate {version}\n")
     };
-    Printed {
-        signal: None,
-        run_document: None,
-        stdout,
-        stderr: String::new(),
-        exit: 0,
-    }
+    Printed::new(0, stdout, String::new())
 }
 
 /// Writes the output. A closed pipe, such as `| head`, on stdout or stderr is not an error: the

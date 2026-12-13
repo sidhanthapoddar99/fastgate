@@ -1,17 +1,15 @@
-//! A finished run as text and as the fields of `run --json`. The shape is
+//! A finished run as the fields of `run --json`. The shape is
 //! `schemas/commands/run.json`. The summary always counts what was selected, run and not run, and
 //! names what selection left out and why.
 
 use super::Picked;
 use super::failures::{self, Failure};
 use crate::frame::spec::Outcome;
-use fastgate_base::format::bytes;
 use fastgate_base::time::millis;
+use fastgate_run::CaseStatus;
 use fastgate_run::session::{PartReport, Report, TargetReport};
-use fastgate_run::{CaseStatus, TargetStatus};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::fmt::Write;
 use std::path::Path;
 
 /// What the output shows beside the report.
@@ -95,8 +93,8 @@ impl Counts {
 
 pub(crate) fn outcome(s: &Shown<'_>) -> Outcome {
     let mut fails = failures::collect(&s.report.targets, s.rerun);
-    let stop = s.report.stopped.as_ref();
-    if let Some((stop, case)) = stop.and_then(|stop| stop.first_case.as_ref().map(|id| (stop, id)))
+    if let Some(stop) = &s.report.stopped
+        && let Some(case) = &stop.first_case
         && let Some(i) = fails
             .iter()
             .position(|f| f.target == stop.target && f.case == case.0)
@@ -105,38 +103,10 @@ pub(crate) fn outcome(s: &Shown<'_>) -> Outcome {
     }
     let (_, truncated) = failures::text(&fails, s.max_output);
     let mut total = Counts::default();
-    let mut body = format!("fastgate run: {}\n", s.picked.header);
-    if let Some(stop) = stop {
-        body.push_str(&super::stopped::first(stop));
-        body.push_str(&super::stopped::remainder(s, stop));
-    }
     for t in &s.report.targets {
-        let c = counts(s.report, t);
-        total.add(c);
-        if s.explain_cache
-            && let Some(detail) = super::cache::detail(&t.name, s.runs)
-        {
-            let _ = writeln!(body, "  build cache {detail}");
-        }
-        body.push_str(&target_line(t, c));
-        if let Some(guard) = &t.stale_guard {
-            let _ = writeln!(
-                body,
-                "  stale-build guard rebuilt {} of {} unit(s) for {} of {} file(s): {} <- {}",
-                guard.units.len(),
-                guard.total_units,
-                guard.files.len(),
-                guard.total_files,
-                guard.units.join(", "),
-                guard.files.join(", "),
-            );
-        }
-        for part in &t.parts {
-            let _ = writeln!(body, "  {}  {}", part.status_name(), part.name());
-        }
+        total.add(counts(s.report, t));
     }
-    body.push_str(&summary(s, total));
-    let mut o = Outcome::new().text(body);
+    let mut o = Outcome::new();
     for (k, v) in fields(s, total, &fails, truncated) {
         o = o.field(k, v);
     }
@@ -149,93 +119,6 @@ pub(crate) fn outcome(s: &Shown<'_>) -> Outcome {
         o = o.next("fastgate times --slowest 10");
     }
     o
-}
-
-fn target_line(t: &TargetReport, c: Counts) -> String {
-    if let Some(reused) = &t.reused {
-        return format!(
-            "  passed   {}  {} case(s)  reused from {}\n",
-            t.name, c.selected, reused.origin
-        );
-    }
-    let mut extra = Vec::new();
-    for (n, what) in [
-        (c.failed, "failed"),
-        (c.not_run, "not run"),
-        (c.unjudged, "unjudged"),
-        (c.skipped, "skipped"),
-    ] {
-        if n > 0 {
-            extra.push(format!("{n} {what}"));
-        }
-    }
-    let extra = if extra.is_empty() {
-        String::new()
-    } else {
-        format!(", {}", extra.join(", "))
-    };
-    let peak = t
-        .peak_bytes
-        .map(|b| format!("  peak {}", bytes(b)))
-        .unwrap_or_default();
-    let writes = t.writes.map_or_else(
-        |why| format!("writes unknown ({why})"),
-        |used| format!("{} written ({})", bytes(used.bytes), used.source),
-    );
-    let placement = t.build_placement.name();
-    let placement_reason = t
-        .build_placement
-        .reason()
-        .map(|why| format!(" ({why})"))
-        .unwrap_or_default();
-    format!(
-        "  {:<8} {}  {} case(s){extra}  {:.1}s{peak}  {writes}  build {placement}{placement_reason}\n",
-        t.status.name(),
-        t.name,
-        c.selected,
-        t.wall.as_secs_f64()
-    )
-}
-
-fn summary(s: &Shown<'_>, total: Counts) -> String {
-    let r = s.report;
-    let count = |st: TargetStatus| r.targets.iter().filter(|t| t.status == st).count();
-    let untouched = r
-        .stopped
-        .as_ref()
-        .map_or(0, |stop| stop.untouched_targets.len());
-    let mut out = format!(
-        "summary: {} target(s) selected: {} passed, {} failed, {} not run, {} no tests; cases: {} selected, {} passed, {} failed, {} not run, {} unjudged, {} skipped\n",
-        r.targets.len() + untouched,
-        count(TargetStatus::Passed),
-        count(TargetStatus::Failed),
-        count(TargetStatus::NotRun) + untouched,
-        count(TargetStatus::NoTests),
-        total.selected,
-        total.passed,
-        total.failed,
-        total.not_run,
-        total.unjudged,
-        total.skipped,
-    );
-    if let Some(fastgate_run::session::NoWork::EveryChangeIgnored) = r.no_work {
-        out.push_str("no tests needed because every changed path was ignored\n");
-    }
-    if !s.picked.left_out.is_empty() {
-        let mut why: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
-        for (_, w) in &s.picked.left_out {
-            *why.entry(w.as_str()).or_default() += 1;
-        }
-        let parts: Vec<String> = why.iter().map(|(w, n)| format!("{n} {w}")).collect();
-        out.push_str(&format!("left out: {}\n", parts.join("; ")));
-    }
-    out.push_str(&format!(
-        "machine: queue {}, width {}; logs: {}\n",
-        r.queue,
-        r.width,
-        s.run_dir.display()
-    ));
-    out
 }
 
 fn fields(
@@ -452,35 +335,6 @@ fn ms(d: std::time::Duration) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use fastgate_exec::process::writes::Usage;
-
-    fn measured(peak: u64, written: u64) -> TargetReport {
-        TargetReport {
-            wall: std::time::Duration::from_millis(1_250),
-            peak_bytes: Some(peak),
-            writes: Ok(Usage {
-                bytes: written,
-                source: "getrusage",
-            }),
-            ..TargetReport::unmeasured("api", TargetStatus::Passed, "/l".into(), "test fixture")
-        }
-    }
-
-    #[test]
-    fn a_target_line_writes_bytes_in_the_one_shape_every_view_uses() {
-        let line = target_line(&measured(384 << 20, 512), Counts::default());
-        assert!(
-            line.contains("  peak 384.0 MiB  512 B written (getrusage)  "),
-            "{line}"
-        );
-        let line = target_line(&measured(3 << 29, 4 << 20), Counts::default());
-        assert!(
-            line.contains("  peak 1.5 GiB  4.0 MiB written (getrusage)  "),
-            "{line}"
-        );
-    }
-
     #[test]
     fn the_peak_scopes_are_the_ones_the_schema_names() {
         use fastgate_exec::capabilities::PeakKind;

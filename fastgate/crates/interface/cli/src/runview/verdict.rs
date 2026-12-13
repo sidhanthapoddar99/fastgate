@@ -1,11 +1,8 @@
 //! The public verdict comes from the settled report, after queue and runner reconciliation.
 
-use super::failures::Failure;
+use super::{failures::Failure, rows};
 use crate::frame::render;
-use crate::frame::{
-    emit::{self, Printed},
-    events::Mode,
-};
+use crate::frame::{emit::Printed, events::Mode};
 use counts::Counts;
 use fastgate_diag::{Diagnostic, codes::cli as code};
 use serde::Serialize;
@@ -33,15 +30,6 @@ impl<'a> Action<'a> {
             },
         }
     }
-
-    fn text(&self) -> String {
-        match self {
-            Self::Fix { location } => format!("fix {location}"),
-            Self::Rerun { command } => format!("rerun {command}"),
-            Self::Wait { reason } => format!("wait for {reason}"),
-            Self::Setup { command, .. } => format!("setup: {command}"),
-        }
-    }
 }
 
 #[derive(Serialize)]
@@ -51,17 +39,6 @@ enum State {
     Red,
     CouldNotRun,
     NoWork,
-}
-
-impl State {
-    fn text(&self) -> &str {
-        match self {
-            Self::Green => "GREEN",
-            Self::Red => "RED",
-            Self::CouldNotRun => "COULD NOT RUN",
-            Self::NoWork => "NO WORK",
-        }
-    }
 }
 
 pub(crate) fn add(
@@ -77,10 +54,6 @@ pub(crate) fn add(
     let diagnostic = diagnostic(doc);
     let reason = reason(&state, doc, first_failure.as_ref(), diagnostic);
     let (action, cap_note) = action(&state, first_failure.as_ref(), doc, diagnostic, &reason);
-    let next_line = action
-        .as_ref()
-        .filter(|_| !mode.json())
-        .map(|action| next_line(action, cap_note));
     let next_action = action.as_ref().map(|action| action_doc(action, cap_note));
     doc["verdict"] = json!({
         "state": state,
@@ -92,12 +65,8 @@ pub(crate) fn add(
     if let Some(action) = next_action {
         doc["next_action"] = action;
     }
-    if !mode.json() {
-        let mut summary = headline(&state, &reason, &counts, elapsed_ms);
-        if let Some(next_line) = next_line {
-            summary.push_str(&format!("next: {}\n", single_line(&next_line)));
-        }
-        printed.stdout.insert_str(0, &summary);
+    if mode == Mode::Usage {
+        printed.stdout = refused_line(doc);
     }
 }
 
@@ -109,12 +78,18 @@ fn action_doc(action: &Action<'_>, note: Option<&str>) -> Value {
     doc
 }
 
-fn next_line(action: &Action<'_>, note: Option<&str>) -> String {
-    let text = action.text();
-    match note {
-        Some(note) => format!("{note}. Then {text}"),
-        None => text,
-    }
+/// What a refused command line prints on stdout: it ran no target, so every count is 0.
+fn refused_line(doc: &Value) -> String {
+    let next = doc["next_action"]["command"]
+        .as_str()
+        .map(|command| single_line(&format!("setup: {command}")))
+        .map(|next| format!("next: {next}\n"));
+    format!(
+        "COULD NOT RUN {} · 0 passed · 0 failed · 0 not run · 0 no tests · {:.2} s\n{}",
+        single_line(doc["verdict"]["reason"].as_str().unwrap_or_default()),
+        doc["verdict"]["elapsed_ms"].as_f64().unwrap_or_default() / 1000.0,
+        next.unwrap_or_default(),
+    )
 }
 
 fn classify(printed: &mut Printed, doc: &mut Value, counts: &Counts) -> State {
@@ -123,10 +98,7 @@ fn classify(printed: &mut Printed, doc: &mut Value, counts: &Counts) -> State {
         0 if counts.proved(doc) => State::Green,
         0 => {
             let d = Diagnostic::error(&code::INTERNAL, "the run has no complete pass evidence");
-            let failed = emit::failed(true, "run", std::slice::from_ref(&d), 3);
-            doc["diagnostics"] = serde_json::from_str::<Value>(&failed.stdout)
-                .expect("a diagnostic envelope")["diagnostics"]
-                .clone();
+            doc["diagnostics"] = json!([render::json(&d)]);
             doc["ok"] = json!(false);
             doc["exit_code"] = json!(3);
             printed.stderr.push_str(&render::text(&d));
@@ -139,8 +111,7 @@ fn classify(printed: &mut Printed, doc: &mut Value, counts: &Counts) -> State {
 }
 
 fn first_failure(doc: &Value, observed: Option<&Failure>) -> Option<Failure> {
-    let failures = doc["failures"].as_array()?;
-    let failed = failures.iter().filter(|row| row["status"] == "failed");
+    let failed = rows(doc, "failures").filter(|row| row["status"] == "failed");
     if let Some(observed) = observed
         && let Some(row) = failed.clone().find(|row| includes(row, observed))
     {
@@ -166,17 +137,11 @@ fn includes(row: &Value, failure: &Failure) -> bool {
 }
 
 fn diagnostic(doc: &Value) -> &Value {
-    doc["diagnostics"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .find(|d| d["severity"] == "error" && d["exit_class"] == "could-not-run")
-        .or_else(|| {
-            doc["diagnostics"]
-                .as_array()?
-                .iter()
-                .find(|d| d["severity"] == "error")
-        })
+    let mut errors = rows(doc, "diagnostics").filter(|d| d["severity"] == "error");
+    errors
+        .clone()
+        .find(|d| d["exit_class"] == "could-not-run")
+        .or_else(|| errors.next())
         .unwrap_or(&Value::Null)
 }
 
@@ -251,23 +216,6 @@ fn failed_build_log(target: &Value) -> Option<&str> {
         None => target,
     };
     failed["log"].as_str().filter(|log| !log.is_empty())
-}
-
-fn headline(state: &State, reason: &str, c: &Counts, elapsed_ms: u64) -> String {
-    let reason = if reason.is_empty() {
-        String::new()
-    } else {
-        format!(" {}", single_line(reason))
-    };
-    format!(
-        "{}{reason} · {} passed · {} failed · {} not run · {} no tests · {:.2} s\n",
-        state.text(),
-        c.passed,
-        c.failed,
-        c.not_run,
-        c.no_tests,
-        elapsed_ms as f64 / 1000.0,
-    )
 }
 
 fn failure_reason(failure: &Failure) -> String {

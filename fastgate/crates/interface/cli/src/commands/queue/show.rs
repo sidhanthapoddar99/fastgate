@@ -7,7 +7,6 @@ use fastgate_base::RunId;
 use fastgate_base::format::{bytes, duration};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::view::{Containment, Running, Snapshot, Waiting};
-use fastgate_schedule::Class;
 use serde::Serialize;
 use std::fmt::Write;
 
@@ -101,7 +100,7 @@ fn running_line(r: &Running) -> String {
         r.project,
         folder(&r.worktree),
         r.target,
-        class(r.class),
+        r.class.name(),
         r.threads,
         bytes(r.memory),
         duration(r.running_ms)
@@ -124,7 +123,7 @@ fn waiting_line(w: &Waiting) -> String {
         w.project,
         folder(&w.worktree),
         w.target,
-        class(w.class),
+        w.class.name(),
         duration(w.waited_ms),
         w.why
     )
@@ -136,14 +135,6 @@ fn folder(worktree: &std::path::Path) -> std::borrow::Cow<'_, str> {
     worktree
         .file_name()
         .map_or_else(|| worktree.to_string_lossy(), |n| n.to_string_lossy())
-}
-
-/// A class as the JSON spells it.
-fn class(c: Class) -> &'static str {
-    match c {
-        Class::Edit => "edit",
-        Class::Suite => "suite",
-    }
 }
 
 /// What `queue why` says about one run.
@@ -283,7 +274,7 @@ mod profiles;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_schedule::Priority;
+    use fastgate_schedule::{Class, Priority};
 
     fn running(running_ms: u64) -> Running {
         Running {

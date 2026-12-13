@@ -1,14 +1,9 @@
 use super::*;
+use crate::frame::emit;
 
 #[test]
 fn a_red_build_without_an_actionable_log_uses_the_diagnostic() {
-    let mut printed = Printed {
-        signal: None,
-        run_document: None,
-        stdout: String::new(),
-        stderr: String::new(),
-        exit: 1,
-    };
+    let mut printed = Printed::new(1, String::new(), String::new());
     let mut doc = json!({
         "targets": [{
             "status": "failed",
@@ -35,5 +30,25 @@ fn a_red_build_without_an_actionable_log_uses_the_diagnostic() {
             doc["next_action"],
             json!({"kind": "setup", "reason": "build failed", "command": command})
         );
+    }
+}
+
+#[test]
+fn only_a_refused_command_line_prints_a_verdict_line_here() {
+    let refusal =
+        Diagnostic::error(&code::USAGE, "`--jsn` is\nunknown").next("fastgate run --json");
+    for (mode, expected) in [
+        (
+            Mode::Usage,
+            "COULD NOT RUN `--jsn` is unknown · 0 passed · 0 failed · 0 not run · 0 no tests · 1.25 s\n\
+             next: setup: fastgate run --json\n",
+        ),
+        (Mode::Agent, ""),
+    ] {
+        let mut printed = Printed::new(2, String::new(), String::new());
+        let mut doc = emit::diagnostics_envelope("run", std::slice::from_ref(&refusal), 2);
+        add(&mut printed, &mut doc, 1_250, None, mode);
+        assert_eq!(printed.stdout, expected);
+        assert_eq!(doc["verdict"]["state"], "could_not_run");
     }
 }

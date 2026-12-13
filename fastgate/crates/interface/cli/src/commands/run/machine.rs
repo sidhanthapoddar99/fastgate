@@ -22,7 +22,6 @@ use fastgate_schedule::{Ask, Class, Request, Wait};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Loaded, RunKind};
 use std::fs::File;
-use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 
 const FIRST_MEMORY: u64 = 4 << 30;
@@ -887,7 +886,7 @@ fn retirement_code(why: &str) -> &'static fastgate_diag::Code {
 
 fn finish<'a>(
     ctx: &Ctx<'_>,
-    mut file: File,
+    file: File,
     (finished, interrupted): (&fastgate_queue::Finished, bool),
     mut warnings: Vec<Diagnostic>,
     peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
@@ -924,49 +923,15 @@ fn finish<'a>(
         Ended::Exited(_) => return Err(fault("the runner left processes that had to be stopped")),
     };
     warnings.extend(finished.limit_warning(0));
-    if exit == 130 || interrupted {
-        if ctx.path.as_slice() == ["run"] {
-            match settled_run(
-                ctx,
-                file.try_clone().map_err(output_fault)?,
-                130,
-                warnings.clone(),
-                Some(finished),
-            ) {
-                Ok(partial) => return Ok(partial),
-                Err(partial) => warnings.extend(partial.0),
-            }
-        }
-        return Ok((
-            Outcome::supervised(emit::failed(ctx.json, &ctx.path[0], &warnings, 130)),
-            None,
-        ));
-    }
-    if ctx.path.as_slice() == ["run"] {
+    if exit != 130 && !interrupted {
         return settled_run(ctx, file, exit, warnings, Some(finished));
     }
-    let mut stdout = String::new();
-    file.rewind()
-        .and_then(|()| file.read_to_string(&mut stdout))
-        .map_err(output_fault)?;
-    if stdout.is_empty() && (ctx.json || exit == 0) {
-        return Err(fault("the runner supplied no final report"));
-    }
-    let printed = Printed {
-        signal: None,
-        run_document: None,
-        stdout,
-        stderr: String::new(),
-        exit,
-    };
-    relay(
-        ctx.json,
-        &ctx.path[0],
-        printed,
-        warnings,
-        finished.temp.as_ref(),
-    )
-    .map(|printed| (Outcome::supervised(printed), None))
+    // An interrupted run reports the interrupt even when its partial report is refused.
+    settled_run(ctx, file, 130, warnings.clone(), Some(finished)).or_else(|partial| {
+        warnings.extend(partial.0);
+        let failed = emit::failed(ctx.json, &ctx.path[0], &warnings, 130);
+        Ok((Outcome::supervised(failed), None))
+    })
 }
 
 fn settled_run(
@@ -1016,86 +981,21 @@ fn settled_run(
     }
     if let Some(usage) = finished.and_then(|f| f.temp.as_ref()) {
         packet.document["tmpfs"] = serde_json::to_value(usage).map_err(output_fault)?;
-        packet.text.push_str(&usage.summary());
-        packet.text.push('\n');
     }
     if let Some(mode) = finished.and_then(|f| f.write_cap) {
         packet.document["write_cap"] = serde_json::Value::from(mode);
-        packet.text.push_str(&format!("write cap: {mode}\n"));
     }
-    let printed = render_report(ctx.json, exit, packet.document, |_| {
-        (packet.text, packet.diagnostics)
-    })?;
-    Ok((Outcome::supervised(printed), timings))
-}
-
-/// Render a settled run document within the shared worker output limit.
-fn render_report(
-    json: bool,
-    exit: u8,
-    mut document: serde_json::Value,
-    human: impl FnOnce(&serde_json::Value) -> (String, String),
-) -> Result<Printed, Failure> {
-    let (stdout, stderr, run_document) = if json {
-        (
-            emit::bounded_run_json(&mut document, emit::JOB_REPORT_LIMIT).map_err(output_fault)?,
-            String::new(),
-            None,
-        )
+    let printed = if ctx.json {
+        let stdout = emit::bounded_run_json(&mut packet.document, emit::JOB_REPORT_LIMIT)
+            .map_err(output_fault)?;
+        Printed::new(exit, stdout, String::new())
     } else {
-        let (stdout, stderr) = human(&document);
-        (stdout, stderr, Some(document))
+        Printed {
+            run_document: Some(packet.document),
+            ..Printed::new(exit, String::new(), packet.diagnostics)
+        }
     };
-    Ok(Printed {
-        stdout,
-        stderr,
-        run_document,
-        exit,
-        signal: None,
-    })
-}
-
-fn relay(
-    json: bool,
-    command: &str,
-    mut printed: Printed,
-    warnings: Vec<Diagnostic>,
-    temp: Option<&fastgate_queue::launch::TempUsage>,
-) -> Result<Printed, Failure> {
-    if !json {
-        if let Some(usage) = temp {
-            printed.stdout.push_str(&usage.summary());
-            printed.stdout.push('\n');
-        }
-        printed.stderr = warnings.iter().map(crate::frame::render::text).collect();
-        return Ok(printed);
-    }
-    let mut doc: serde_json::Value = serde_json::from_str(&printed.stdout).map_err(output_fault)?;
-    if doc["exit_code"] != printed.exit
-        || doc["ok"] != (printed.exit == 0)
-        || doc["command"] != command
-    {
-        return Err(fault("the runner's final report contradicts its exit"));
-    }
-    if !warnings.is_empty() {
-        let entries = doc["diagnostics"]
-            .as_array_mut()
-            .ok_or_else(|| fault("the runner's report has no diagnostics"))?;
-        for warning in &warnings {
-            let rendered =
-                serde_json::to_value(crate::frame::render::json(warning)).map_err(output_fault)?;
-            if !entries.contains(&rendered) {
-                entries.push(rendered);
-            }
-        }
-    }
-    if let Some(usage) = temp {
-        doc["tmpfs"] = serde_json::to_value(usage).map_err(output_fault)?;
-    }
-    if temp.is_some() || !warnings.is_empty() {
-        printed.stdout = serde_json::to_string_pretty(&doc).map_err(output_fault)? + "\n";
-    }
-    Ok(printed)
+    Ok((Outcome::supervised(printed), timings))
 }
 
 fn with_handoff_waits(
@@ -1127,7 +1027,7 @@ fn with_handoff_waits(
     Ok(Outcome::supervised(printed))
 }
 
-fn queue_fault(d: Box<Diagnostic>) -> Failure {
+pub(in crate::commands) fn queue_fault(d: Box<Diagnostic>) -> Failure {
     if d.exit_code() == 3 {
         d.into()
     } else {
@@ -1135,7 +1035,7 @@ fn queue_fault(d: Box<Diagnostic>) -> Failure {
     }
 }
 
-pub(super) fn fault(why: impl Into<String>) -> Failure {
+pub(in crate::commands) fn fault(why: impl Into<String>) -> Failure {
     Diagnostic::error(&code::COMMAND_NOT_RUN, why).into()
 }
 

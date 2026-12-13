@@ -23,19 +23,10 @@ fn oversized_event_retains_the_refused_verdict() {
     doc["no_work"] = json!("every_change_ignored");
     doc["oversized"] = json!("x".repeat(emit::JOB_REPORT_LIMIT + 64 * 1024));
     let mut summary = Value::Null;
-    let exit = stream.finish_with(
-        Printed {
-            signal: None,
-            run_document: None,
-            stdout: doc.to_string(),
-            stderr: String::new(),
-            exit: 0,
-        },
-        |printed| {
-            summary = serde_json::from_str(&printed.stdout).expect("summary");
-            Ok(())
-        },
-    );
+    let exit = stream.finish_with(Printed::new(0, doc.to_string(), String::new()), |printed| {
+        summary = serde_json::from_str(&printed.stdout).expect("summary");
+        Ok(())
+    });
     assert_eq!(exit, 3);
     let bytes = std::fs::read(log.with_extension("report.json")).expect("saved report");
     let report: Value = serde_json::from_slice(&bytes).expect("report JSON");
@@ -54,18 +45,10 @@ fn failure_output_can_be_omitted_to_fit_the_final_event() {
         "cases": [{"case": "case", "target": "target", "text": "a".repeat(2048)}],
         "bytes_dropped": 12,
     });
-    let mut printed = Printed {
-        run_document: None,
-        stdout: String::new(),
-        stderr: String::new(),
-        exit: 1,
-        signal: None,
-    };
-    event_summary(&mut printed, &mut doc, 0, 0);
-    let event: Value = serde_json::from_str(&printed.stdout).unwrap();
-    assert_eq!(printed.exit, 1);
-    assert_eq!(event["report"]["verdict"]["state"], "red");
-    assert_eq!(event["report"]["failure_output"]["bytes_dropped"], 2060);
+    let (exit, report) = summarized(doc, 1, wire::SUMMARY_LIMIT);
+    assert_eq!(exit, 1);
+    assert_eq!(report["verdict"]["state"], "red");
+    assert_eq!(report["failure_output"]["bytes_dropped"], 2060);
 }
 
 /// A run in `mode` whose document says green but whose process returns 3: the report the log
@@ -84,16 +67,13 @@ fn the_settled_report_never_says_green_for_a_run_that_was_not() {
         });
         let json = mode.json();
         let exit = stream.finish_with(
-            Printed {
-                signal: None,
-                run_document: (!json).then(says_green),
-                stdout: if json {
-                    says_green().to_string()
-                } else {
-                    String::new()
-                },
-                stderr: String::new(),
-                exit: 3,
+            if json {
+                Printed::new(3, says_green().to_string(), String::new())
+            } else {
+                Printed {
+                    run_document: Some(says_green()),
+                    ..Printed::new(3, String::new(), String::new())
+                }
             },
             |printed| {
                 if json {
@@ -149,18 +129,10 @@ fn oversized_advice_never_changes_the_event_verdict() {
     let mut doc = says_green();
     doc["padding"] = json!("x".repeat(emit::JOB_REPORT_LIMIT + 63 * 1024));
     doc["insights"] = json!([{"message": "a".repeat(2048)}]);
-    let mut printed = Printed {
-        run_document: None,
-        stdout: String::new(),
-        stderr: String::new(),
-        exit: 0,
-        signal: None,
-    };
-    event_summary(&mut printed, &mut doc, 0, 0);
-    let event: Value = serde_json::from_str(&printed.stdout).unwrap();
-    assert_eq!(printed.exit, 0);
-    assert_eq!(event["report"]["ok"], true);
-    assert!(event["report"].get("insights").is_none());
+    let (exit, report) = summarized(doc, 0, wire::SUMMARY_LIMIT);
+    assert_eq!(exit, 0);
+    assert_eq!(report["ok"], true);
+    assert!(report.get("insights").is_none());
 }
 
 #[test]
@@ -177,19 +149,11 @@ fn oversized_stages_never_turn_a_green_events_run_red() {
             }))
             .collect::<Vec<_>>()
     );
-    let mut printed = Printed {
-        run_document: None,
-        stdout: String::new(),
-        stderr: String::new(),
-        exit: 0,
-        signal: None,
-    };
-    event_summary(&mut printed, &mut doc, 0, 0);
-    let event: Value = serde_json::from_str(&printed.stdout).unwrap();
-    assert_eq!(printed.exit, 0);
-    assert_eq!(event["report"]["ok"], true);
-    assert!(event["report"].get("stages").is_none());
-    assert_eq!(event["report"]["stages_omitted"], true);
+    let (exit, report) = summarized(doc, 0, wire::SUMMARY_LIMIT);
+    assert_eq!(exit, 0);
+    assert_eq!(report["ok"], true);
+    assert!(report.get("stages").is_none());
+    assert_eq!(report["stages_omitted"], true);
 }
 
 fn strip_trace(doc: &mut Value) {
@@ -214,60 +178,52 @@ fn sample_trace_fields() -> (Value, Value) {
     (stages, counts)
 }
 
-fn run_event_summary_with_limit(mut doc: Value, exit: u8, limit: usize) -> (u8, Value) {
-    let mut printed = Printed {
-        run_document: None,
-        stdout: String::new(),
-        stderr: String::new(),
-        exit,
-        signal: None,
-    };
+/// The exit of a run whose final event holds `doc` within `limit` bytes, and the report it sends.
+fn summarized(mut doc: Value, exit: u8, limit: usize) -> (u8, Value) {
+    let mut printed = Printed::new(exit, String::new(), String::new());
     event_summary_with_limit(&mut printed, &mut doc, 0, 0, limit);
     let event: Value = serde_json::from_str(&printed.stdout).unwrap();
     (printed.exit, event["report"].clone())
 }
 
+/// The padding that makes the final event of `base` fill `limit`.
+fn full_fit(base: &Value, limit: usize) -> usize {
+    let event = wire::summary_with_limit(0, 0, None, base, wire::SUMMARY_LIMIT).unwrap();
+    limit - event.len() - "\"padding\":\"\",".len()
+}
+
+/// With each padding in `pads`, a trace changes neither the exit nor any other field.
+fn trace_changes_nothing(
+    base: &Value,
+    exit: u8,
+    limit: usize,
+    pads: std::ops::RangeInclusive<usize>,
+) {
+    let (stages, counts) = sample_trace_fields();
+    for pad in pads {
+        let mut plain = base.clone();
+        plain["padding"] = json!("x".repeat(pad));
+        let mut traced = plain.clone();
+        traced["stages"] = stages.clone();
+        traced["counts"] = counts.clone();
+        let mut traced = summarized(traced, exit, limit);
+        strip_trace(&mut traced.1);
+        assert_eq!(
+            traced,
+            summarized(plain, exit, limit),
+            "mismatch at pad={pad}"
+        );
+    }
+}
+
 #[test]
 fn events_sweep_trace_never_changes_exit_or_non_trace_fields_near_limit() {
     let base = says_green();
-    let base_len = wire::summary_with_limit(0, 0, None, &base, wire::SUMMARY_LIMIT)
-        .unwrap()
-        .len();
-    let limit = 2048;
-    let (stages, counts) = sample_trace_fields();
-    let pad_key_overhead = "\"padding\":\"\",".len();
-    let center = limit - base_len - pad_key_overhead;
-    for pad in center.saturating_sub(620)..=(center + 40) {
-        let mut plain = base.clone();
-        plain["padding"] = json!("x".repeat(pad));
-        let mut traced = plain.clone();
-        traced["stages"] = stages.clone();
-        traced["counts"] = counts.clone();
-        let (exit_plain, report_plain) = run_event_summary_with_limit(plain, 0, limit);
-        let (exit_traced, mut report_traced) = run_event_summary_with_limit(traced, 0, limit);
-        assert_eq!(exit_traced, exit_plain, "exit mismatch at pad={pad}");
-        strip_trace(&mut report_traced);
-        assert_eq!(report_traced, report_plain, "report mismatch at pad={pad}");
-    }
+    let center = full_fit(&base, 2048);
+    trace_changes_nothing(&base, 0, 2048, center.saturating_sub(620)..=(center + 40));
     // Also verify the production SUMMARY_LIMIT boundary directly.
-    let prod_center = wire::SUMMARY_LIMIT - base_len - pad_key_overhead;
-    for pad in (prod_center - 30)..=(prod_center + 5) {
-        let mut plain = base.clone();
-        plain["padding"] = json!("x".repeat(pad));
-        let mut traced = plain.clone();
-        traced["stages"] = stages.clone();
-        traced["counts"] = counts.clone();
-        let (exit_plain, report_plain) =
-            run_event_summary_with_limit(plain, 0, wire::SUMMARY_LIMIT);
-        let (exit_traced, mut report_traced) =
-            run_event_summary_with_limit(traced, 0, wire::SUMMARY_LIMIT);
-        assert_eq!(exit_traced, exit_plain, "prod exit mismatch at pad={pad}");
-        strip_trace(&mut report_traced);
-        assert_eq!(
-            report_traced, report_plain,
-            "prod report mismatch at pad={pad}"
-        );
-    }
+    let center = full_fit(&base, wire::SUMMARY_LIMIT);
+    trace_changes_nothing(&base, 0, wire::SUMMARY_LIMIT, (center - 30)..=(center + 5));
 }
 
 #[test]
@@ -281,25 +237,8 @@ fn events_sweep_trace_never_displaces_insights_or_failure_output() {
         "cases": [{"case": "c", "target": "t", "text": "b".repeat(160)}],
         "bytes_dropped": 0,
     });
-    let base_len = wire::summary_with_limit(0, 0, None, &base, wire::SUMMARY_LIMIT)
-        .unwrap()
-        .len();
-    let limit = 2048;
-    let (stages, counts) = sample_trace_fields();
-    let pad_key_overhead = "\"padding\":\"\",".len();
-    let full_fit = limit - base_len - pad_key_overhead;
-    for pad in full_fit.saturating_sub(350)..=(full_fit + 350) {
-        let mut plain = base.clone();
-        plain["padding"] = json!("x".repeat(pad));
-        let mut traced = plain.clone();
-        traced["stages"] = stages.clone();
-        traced["counts"] = counts.clone();
-        let (exit_plain, report_plain) = run_event_summary_with_limit(plain, 1, limit);
-        let (exit_traced, mut report_traced) = run_event_summary_with_limit(traced, 1, limit);
-        assert_eq!(exit_traced, exit_plain, "exit mismatch at pad={pad}");
-        strip_trace(&mut report_traced);
-        assert_eq!(report_traced, report_plain, "report mismatch at pad={pad}");
-    }
+    let center = full_fit(&base, 2048);
+    trace_changes_nothing(&base, 1, 2048, center.saturating_sub(350)..=(center + 350));
 }
 
 #[test]
