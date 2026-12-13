@@ -15,7 +15,7 @@ usage() { print_help "gate clones" "measure copy-pasted code with jscpd (by name
       --report    write an HTML report to .jscpd/ as well as printing
   -h, --help      show this help
 
-Scans every app under apps/ (Python, TypeScript, Rust, Go). Read a hit before believing it: two
+Scans the app in fastgate/. Read a hit before believing it: two
 declarations of one shape for two subjects is what a domain-slice tree looks like on purpose."; }
 is_help "${1:-}" && { usage; exit 0; }
 
@@ -30,11 +30,11 @@ require_tools bunx
 
 ignore="**/node_modules/**,**/target/**,**/.venv/**,**/dist/**,**/.next/**"
 scope="everything — tests too"
-if (( ! ALL )); then ignore+=",**/*.test.*,**/*_test.go,**/test_*.py,**/tests/**,**/e2e/**"; scope="production code only"; fi
+if (( ! ALL )); then ignore+=",**/*.test.*,**/*_test.go,**/*tests.rs,**/test_*.py,**/tests/**,**/e2e/**"; scope="production code only"; fi
 reporters="console"; (( REPORT )) && reporters="console,html"
 
-step "gate clones — jscpd over apps/ ($scope)"
-out="$(bunx jscpd apps --min-lines 10 --min-tokens 70 --reporters "$reporters" --ignore "$ignore" 2>&1)" \
+step "gate clones — jscpd over fastgate/ ($scope)"
+out="$(bunx jscpd fastgate --min-lines 10 --min-tokens 70 --reporters "$reporters" --ignore "$ignore" 2>&1)" \
   || die "jscpd could not run — the output was:"$'\n'"$out"
 printf '%s\n' "$out"
 

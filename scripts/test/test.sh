@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # test/test.sh — `ctl gate test`. Each app's own suite from its own folder, under the TESTING
-# settings of .env. The apps are the rows of scripts/gate/_targets.sh. `e2e` is a separate target
-# (test/e2e.sh) and is NOT part of the default run — it opens a throwaway stack.
+# settings of .env. The apps are the rows of scripts/gate/_targets.sh.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/gate/_targets.sh"
@@ -11,11 +10,9 @@ usage() { print_help "gate test" "Run the app test suites." \
 'gate test [app…] [-q]
   ctl gate test <app> [-q] -- <filter>
   ctl gate test --changed [ref] [--dry-run] [-q]
-  ctl gate test e2e [--keep]
   ctl gate test -h' \
 "Targets  (no app or `all`: every suite below whose folder exists)
 $(gate_target_help test)
-  e2e           the browser suite against a throwaway stack (test/e2e.sh)
 
 Tests by ecosystem and their name filters
   rust            cargo test for the workspace, including doctests. Filters use a test name substring.
@@ -33,14 +30,6 @@ The TESTING section of .env sets the cores, the compiler jobs and the memory bud
 shell wins over .env. ctl gate --help lists them."; }
 
 is_help "${1:-}" && { usage; exit 0; }
-if [[ ${1:-} == e2e ]]; then
-  shift
-  if (( $# == 1 )) && is_help "$1"; then exec bash "$CTL_ROOT/scripts/test/e2e.sh" "$@"; fi
-  (( $# == 0 )) || [[ $# == 1 && $1 == --keep ]] || die "use ctl gate test e2e [--keep]; a test name filter needs one named app"
-  test_settings_init
-  exec bash "$CTL_ROOT/scripts/test/e2e.sh" "$@"
-fi
-
 test_args=("$@")
 names=() changed=0 ref="" dry=0 name_filter=""
 while (( $# )); do

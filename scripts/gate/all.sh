@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # gate/all.sh — `ctl gate`. THE LADDER, in the order that fails cheapest first:
 #
-#   lint → typecheck → dead → audit → test → check → build → e2e
+#   lint → typecheck → audit → test → check
 #
 # Stop at the first red and NAME every rung not reached, so a partial run never reads as a full
 # one. `--quiet` keeps counts per rung and prints a red rung in full.
@@ -29,10 +29,11 @@
 # ones (run the code). Both keep the ladder order, in any mode.
 #
 # [ADAPT] RUNGS. The floor is `lint typecheck test check`: seconds each, no extra tooling. A rung
-# joins when the user says so and the project earns it (a dead-code cleanup → `dead`; the first
-# external user → `audit`; an image → `build`; a user flow → `e2e`) and leaves the same way. Which rungs
-# the ladder holds is written in AGENTS.md; keep the two lists equal. `clones`, `fuzz`, `perf` run BY
-# NAME (`ctl gate clones`), never here: a rung that reports zero every run is a rung people stop reading.
+# joins when the user says so and the project earns it (the first external user → `audit`) and leaves
+# the same way. LADDER also keeps the places of `dead`, `build` and `e2e`, whose workers this repo
+# does not hold. Which rungs the ladder holds is written in AGENTS.md; keep the two lists equal.
+# `clones` runs BY NAME (`ctl gate clones`), never here: a rung that reports zero every run is a rung
+# people stop reading.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/gate/_gate.sh"
@@ -66,21 +67,16 @@ usage() { print_help "gate" "the ladder: ${RUNGS[*]} — stop at the first red" 
 The ladder, in order  (ctl gate runs the rungs this repo lists; ctl gate <rung> runs one)
   lint [app…] [--staged]               ruff · clippy · oxlint · gofmt  (--staged: staged files only, the pre-commit hook)
   typecheck [app…]                     tsc --noEmit · mypy · cargo check · go vet
-  dead                                 dead-code census at zero: knip full + production · deptry · cargo udeps
   audit                                gitleaks · bandit · pip-audit · bun audit · cargo audit · govulncheck
   test [app… | --changed [ref]]         every suite, named suites or suites reached by changes (test -h for filters)
   check                                the repo contract: env · layout · compose · brief  (= ctl check)
-  build                                every image and bundle, plus the Go binary  (= ctl build)
-  e2e                                  the whole browser suite on a throwaway stack
 
 Groups  (the listed rungs, filtered by kind, ladder order kept, in any mode)
-  static                               the rungs that read the code: lint typecheck dead audit check build
-  dynamic                              the rungs that run the code: test e2e
+  static                               the rungs that read the code: lint typecheck audit check
+  dynamic                              the rungs that run the code: test
 
 By name  (never in the ladder: a rung reporting zero every run stops being read)
-  clones [--all] [--max N] [--report]  copy-pasted code, jscpd over apps/
-  fuzz [--time S]                      hypothesis · fast-check · cargo fuzz targets
-  perf                                 pytest-benchmark · k6 · cargo bench → logs/perf/
+  clones [--all] [--max N] [--report]  copy-pasted code, jscpd over fastgate/
 
 Options  (a flag wins over the shell, the shell over the TESTING section of .env, .env over the default)
   -q, --quiet                          one line per GREEN rung with its counts; a RED rung still prints in full

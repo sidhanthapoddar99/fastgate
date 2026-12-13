@@ -11,8 +11,8 @@
 # Logic never lives in this file. Delete verbs that stop being used.
 #
 #   Test           test (also gate test)
-#   Gates          gate [static|dynamic] [--changed | --delta <base> | --all] [--dry-run] · gate <rung> (lint typecheck dead audit test check build e2e)
-#                  gate clones|fuzz|perf run BY NAME — not in the ladder
+#   Gates          gate [static|dynamic] [--changed | --delta <base> | --all] [--dry-run] · gate <rung> (lint typecheck audit test check)
+#                  gate clones runs BY NAME — not in the ladder
 #   Configuration  setup [env] · check · status
 #   Worktrees      worktree create|list|remove|trim (named worktrees on a pool of warm slots in .worktrees/)
 #   Releases       merge · release status (what the release workflows on GitHub would publish)
@@ -43,14 +43,9 @@ ctl_help() {
   row "gate static | dynamic"           "the listed rungs that read the code · the ones that run it, in any mode"
   row "gate lint [app…] [--staged]"     "ruff · clippy · oxlint · gofmt   (--staged: the pre-commit hook)"
   row "gate typecheck [app…]"           "tsc · mypy · cargo check · go vet"
-  row "gate dead"                       "dead-code census: knip ×2 · deptry · cargo udeps — zero findings"
   row "gate audit"                      "gitleaks · bandit · pip-audit · bun audit · cargo audit · govulncheck"
   row "gate check"                      "the repo contract  (= ctl check)"
-  row "gate build"                      "every image and bundle  (= ctl build)"
-  row "gate e2e"                        "the browser suite as the ladder's last rung"
   row "gate clones [--all] [--max N]"   "by name · copy-pasted code (jscpd) — never in the ladder"
-  row "gate fuzz [--time S]"            "by name · hypothesis · fast-check · cargo fuzz"
-  row "gate perf"                       "by name · pytest-benchmark · k6 · cargo bench → logs/perf/"
   printf '\n%sConfiguration%s\n' "$C_B" "$C_RESET"
   row "setup"                           "create .env, generate declared credentials, create storage dirs, install toolchains + deps"
   row "setup env"                       "only .env, generated credentials and storage dirs — installs nothing"
@@ -85,13 +80,13 @@ case "$cmd" in
   # ── gates ────────────────────────────────────────────────
   # `ctl gate` (what the uncommitted changes reach), `--delta <base>`, `--all` or `all`, `static`,
   # `dynamic` and every gate flag run the ladder or a part of it (gate/all.sh), which refuses an
-  # unknown flag by name; a rung name runs that rung's file; clones · fuzz · perf are gates run BY
-  # NAME and never in the ladder. Any other name is an error.
+  # unknown flag by name; a rung name runs that rung's file; clones is a gate run BY NAME
+  # and never in the ladder. Any other name is an error.
   gate)     sub="${1:-}"
             case "$sub" in
               -h|--help) run gate/all --help ;;
               ""|-*|all|static|dynamic) run gate/all "$@" ;;
-              lint|typecheck|dead|audit|test|check|build|e2e|clones|fuzz|perf) shift; run "gate/$sub" "$@" ;;
+              lint|typecheck|audit|test|check|clones) shift; run "gate/$sub" "$@" ;;
               *) err "unknown gate: $sub"; say "run ${C_B}ctl gate --help${C_RESET} for the rung list"; exit 1 ;;
             esac ;;
   # ── configuration ────────────────────────────────────────
