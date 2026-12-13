@@ -7,7 +7,9 @@ const skillPointer = "references/" + "01a_example-page.md";
 const issuePointer = "data/" + "todo/2026-example";
 const trackerPointer = "data/" + "tasks/2026-example";
 
-async function scan(files: Record<string, string>, exceptions = "", mockedTools: Record<string, string> = {}) {
+// Run the source checks in a fixture that holds these files: `steps` are the shell lines that run the
+// checks and exit, and an exception is recorded when `exceptions` holds its text.
+async function fixtureRun(files: Record<string, string>, exceptions: string, steps: string, mockedTools: Record<string, string>) {
   const logs = join(root, "logs");
   await mkdir(logs, { recursive: true });
   const fixture = await mkdtemp(join(logs, "fg-source-check-"));
@@ -35,10 +37,7 @@ async function scan(files: Record<string, string>, exceptions = "", mockedTools:
         say() { printf '%s\\n' "$*"; }
         source_check_files > files
         source_check_candidates files
-        check_source_sizes
-        failed=0
-        check_doc_pointers matches
-        exit "$rc"
+        ${steps}
       `, "fixture", join(root, "scripts/config/_source-checks.sh"), exceptions,
     ], {
       cwd: fixture,
@@ -49,6 +48,9 @@ async function scan(files: Record<string, string>, exceptions = "", mockedTools:
     await rm(fixture, { recursive: true, force: true });
   }
 }
+
+const scan = (files: Record<string, string>, exceptions = "", mockedTools: Record<string, string> = {}) =>
+  fixtureRun(files, exceptions, 'check_source_sizes; failed=0; check_doc_pointers matches; exit "$rc"', mockedTools);
 
 test("batched source checks keep warning scope, exceptions, and filename and line evidence", async () => {
   const long = "source\n".repeat(501);
@@ -114,44 +116,8 @@ test("an incomplete Git listing fails even after it emits candidate paths", asyn
 const queue = "fastgate/crates/engine/queue/src";
 const fork = '#[cfg(target_os = "linux")]\n';
 
-async function forks(files: Record<string, string>, allowance = "", mockedTools: Record<string, string> = {}) {
-  const logs = join(root, "logs");
-  await mkdir(logs, { recursive: true });
-  const fixture = await mkdtemp(join(logs, "fg-fork-check-"));
-  const bin = join(fixture, "bin");
-  try {
-    for (const [name, contents] of Object.entries(files)) {
-      const path = join(fixture, name);
-      await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, contents);
-    }
-    await writeFile(join(fixture, "allowance.txt"), allowance);
-    await mkdir(bin);
-    for (const [tool, body] of Object.entries(mockedTools)) {
-      await writeFile(join(bin, tool), "#!/bin/bash\n" + body + "\n", { mode: 0o700 });
-    }
-    const result = Bun.spawnSync([
-      "bash", "-euo", "pipefail", "-c", `
-        source "$1"
-        exception_recorded() { return 1; }
-        rc=0; failed=0
-        fail() { printf '%s\\n' "$*" >&2; failed=1; rc=1; }
-        could_not_run() { printf '%s\\n' "$*" >&2; failed=1; if (( rc == 0 )); then rc=3; fi; }
-        pass() { if (( ! failed )); then printf '%s\\n' "$*"; fi; }
-        source_check_files > files
-        source_check_candidates files
-        check_platform_forks matches allowance.txt
-        exit "$rc"
-      `, "fixture", join(root, "scripts/config/_source-checks.sh"),
-    ], {
-      cwd: fixture,
-      env: { PATH: `${bin}:${process.env.PATH}`, HOME: fixture, GIT_CEILING_DIRECTORIES: logs },
-    });
-    return { code: result.exitCode, out: result.stdout.toString(), err: result.stderr.toString() };
-  } finally {
-    await rm(fixture, { recursive: true, force: true });
-  }
-}
+const forks = (files: Record<string, string>, allowance = "", mockedTools: Record<string, string> = {}) =>
+  fixtureRun({ ...files, "allowance.txt": allowance }, "", 'check_platform_forks matches allowance.txt; exit "$rc"', mockedTools);
 
 test("a target_os fork in scoped code fails with its line, and only there", async () => {
   const result = await forks({

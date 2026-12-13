@@ -28,6 +28,7 @@ Scenarios beyond the six standard cells:
                        tool checkout has already built the repo at another path.
 """
 
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -51,6 +52,17 @@ BATCH_MEMORY = "28G"
 DRY = "--dry-run" in sys.argv
 if DRY:
     SAMPLES = {name: 1 for name in SAMPLES}
+
+
+def load_check_sample():
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("check_sample", Path(__file__).resolve().parent / "check-sample.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+CHECK = load_check_sample()
 
 
 def log(event, **fields):
@@ -185,26 +197,12 @@ def after_sample(repo, tool, checkout):
                        f"after_sample {tool} {shlex.quote(str(checkout))}; fi", check=False)
 
 
-def fastgate_reports(text):
-    """Every JSON report fastgate printed with --json, in order."""
-    decoder, reports, at = json.JSONDecoder(), [], 0
-    while (at := text.find('{\n  "schema_version"', at)) >= 0:
-        try:
-            report, end = decoder.raw_decode(text, at)
-        except ValueError:
-            at += 1
-            continue
-        reports.append(report)
-        at = end
-    return reports
-
-
 def keep_fastgate_run(out):
     """Copy each fastgate run's own folder (its report and target logs) beside the sample. The
     four-worktree lanes print their reports into NN.lanes-<k>.log beside the sample folder."""
     logs = [out / "stdout.log", *sorted(out.parent.glob(f"{out.name}.lanes-*.log"))]
     text = "".join(log.read_text(errors="replace") for log in logs if log.exists())
-    for report in fastgate_reports(text):
+    for report in CHECK.reports(text):
         run_dir = report.get("run_dir")
         if run_dir and Path(run_dir).is_dir():
             shutil.copytree(run_dir, out / "fastgate-run" / Path(run_dir).name, dirs_exist_ok=True)

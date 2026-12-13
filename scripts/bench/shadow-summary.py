@@ -19,30 +19,28 @@ reuse, because a reuse run still pays that build.
 A cell with any disagreement also lists each one (sample, target, why), because each is a key
 defect or a flaky test to explain.
 """
+import importlib.util
 import json
 import sys
 from collections import Counter
 from pathlib import Path
 
 
-def reports(text):
-    """Every JSON report fastgate printed with --json, in order (as runner.py reads them)."""
-    decoder, found, at = json.JSONDecoder(), [], 0
-    while (at := text.find('{\n  "schema_version"', at)) >= 0:
-        try:
-            report, end = decoder.raw_decode(text, at)
-        except ValueError:
-            at += 1
-            continue
-        found.append(report)
-        at = end
-    return found
+def load_check_sample():
+    sys.dont_write_bytecode = True
+    spec = importlib.util.spec_from_file_location("check_sample", Path(__file__).resolve().parent / "check-sample.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+CHECK = load_check_sample()
 
 
 def sample_rows(sample):
     logs = [sample / "stdout.log", *sorted(sample.parent.glob(f"{sample.name}.lanes-*.log"))]
     text = "".join(log.read_text(errors="replace") for log in logs if log.exists())
-    for report in reports(text):
+    for report in CHECK.reports(text):
         for row in report.get("targets") or []:
             yield row
 

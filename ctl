@@ -61,7 +61,7 @@ ctl_help() {
   row "setup"                           "create .env, generate declared credentials, create storage dirs, install toolchains + deps"
   row "setup env"                       "only .env, generated credentials and storage dirs — installs nothing"
   row "check"                           "the repo contract — layout, environment, brief and source budgets"
-  row "status"                          "config doctor (env · runtimes · deps · health · stack)"
+  row "status"                          "config doctor (env · runtimes · docker · deps)"
   printf '\n%sWorktrees%s (work in the warm slot .worktrees/slot-<n> that create prints)\n' "$C_B" "$C_RESET"
   row "merge <branch> [--minor[=PART]]" "land a worktree branch: merge the default branch in, set versions, one gate, fast-forward"
   row "worktree create <name> [--from R]" "put a free slot on branch <name> and print its path"

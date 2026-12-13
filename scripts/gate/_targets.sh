@@ -9,18 +9,8 @@
 # bun or go) and the rungs that check it. Delete the rows of apps the repo dropped, and change the
 # folder here when you rename one. A run with no target skips a row whose folder is absent, because
 # a repo deletes the apps it does not have. A target named on the command line must exist, because
-# a typo that passes teaches the caller nothing. The word `db` among the rungs marks an app whose
-# tests read PostgreSQL: ctl gate test gives that suite its own copy of a throwaway, migrated database
-# (scripts/test/_test-database.sh). The word `workers` beside `db` marks a pytest suite that runs on
-# TEST_DB_WORKERS pytest-xdist workers, whole files to a worker: above 1, ctl gate test starts one
-# PostgreSQL server per worker and passes their URLs in TEST_DATABASE_URLS, and the suite's own
-# fixture gives worker gw<n> a database on server n. A row without `workers` runs serially. The word
-# `worker`, singular, marks an app whose suite is a project worker, scripts/test/<name>.sh, the one
-# implementation the project's own verb for that suite runs too; ctl gate test runs that script
-# instead of the ecosystem's runner. It exits 0 when it passed, 3 when it could not run, such as when
-# an outside checkout it needs is not set, which is named and never a pass, and any other code when
-# it failed.
-# Mark Bun rows that use Vitest with `vitest` so a name filter uses the suite's own runner.
+# a typo that passes teaches the caller nothing. ctl gate test runs rust rows only, and refuses
+# any other ecosystem by name.
 GATE_TARGETS=(
   "fastgate fastgate rust lint typecheck test"
 )
@@ -34,19 +24,6 @@ gate_target_rows() {
   done
   return 0
 }
-
-# gate_target_marked <name> <word> — 0 when the row of <name> lists <word> among its rungs
-gate_target_marked() {
-  local row name folder ecosystem rungs
-  for row in "${GATE_TARGETS[@]}"; do
-    read -r name folder ecosystem rungs <<< "$row"
-    [[ $name == "$1" && " $rungs " == *" $2 "* ]] && return 0
-  done
-  return 1
-}
-
-# gate_target_needs_db <name> — 0 when the row of <name> marks its tests as reading PostgreSQL
-gate_target_needs_db() { gate_target_marked "$1" db; }
 
 # gate_target_names <rung> — the rung's target names, joined with |
 gate_target_names() {

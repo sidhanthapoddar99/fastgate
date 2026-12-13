@@ -1,5 +1,6 @@
 //! Validate documented commands through the installed binary and a sample project.
 
+use super::schemas::{bundled, check, validator};
 use crate::common;
 use crate::common::Sample;
 use std::collections::HashSet;
@@ -8,6 +9,7 @@ use std::collections::HashSet;
 fn every_error_code_has_a_title_a_long_form_and_a_next_step_that_runs() {
     let s = Sample::new();
     let (doc, _) = s.json(&["explain"]);
+    check(&validator(&bundled("explain.json")), &doc, "explain");
     let codes = doc["codes"].as_array().expect("codes");
     assert!(!codes.is_empty());
     let mut checked = HashSet::new();
@@ -18,6 +20,9 @@ fn every_error_code_has_a_title_a_long_form_and_a_next_step_that_runs() {
             !c["title"].as_str().unwrap_or_default().is_empty(),
             "{id} has no title"
         );
+        let exit = fastgate_diag::codes::find(id).expect("a known code").exit;
+        assert_eq!(c["exit_code"], exit.code(), "{id}");
+        assert_eq!(c["exit_class"], serde_json::json!(exit), "{id}");
         let explain = c["explain"].as_str().unwrap_or_default();
         assert!(explain.len() >= 40, "{id}'s long form is too short");
         if id.starts_with("FG5") {

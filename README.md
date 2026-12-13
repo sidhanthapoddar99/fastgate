@@ -103,7 +103,7 @@ command = ["bun", "test"]
 
 - `fastgate help`, and `fastgate help <topic>`, explain every command and concept. `fastgate explain <code>` explains an error code.
 - `fastgate --skill` prints the guide for coding agents. The same guide, with its references and templates, is in [`skills/fastgate/`](skills/fastgate/SKILL.md).
-- [`fastgate/README.md`](fastgate/README.md) lists the crates and describes how each feature behaves in detail.
+- [`fastgate/README.md`](fastgate/README.md) says how to build and test the program, and holds what the guide leaves out: platform support, disk and write limits, log limits and the crates it uses.
 - `fastgate schema` prints the JSON Schema of every command's output.
 
 ## Develop fastgate

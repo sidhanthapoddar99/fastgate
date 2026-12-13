@@ -211,7 +211,7 @@ fn explain() {
     let mut r = Recorder::new(&sample);
     r.both(&["explain", "FG1002"], &[]);
     r.both(&["explain", "FG8003"], &[]);
-    r.both(&["explain"], &[]);
+    r.text(&["explain"], &[]);
     r.both(&["explain", "FG0000"], &[]);
     check("explain", &r);
 }

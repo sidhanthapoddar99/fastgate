@@ -84,7 +84,8 @@ else
 fi
 mkdir -p "$work/bench/scripts"
 keep="--exclude=__pycache__ --exclude=.env --exclude=.env.*"
-sh_try "tar -C '$BENCH_DIR' $keep -c . | tar -x -C '$work/bench/scripts'"
+# The two benchmark reporters are links into fastgate/reporters, so the archive takes the files they name.
+sh_try "tar -C '$BENCH_DIR' $keep --dereference -c . | tar -x -C '$work/bench/scripts'"
 if [[ -n ${BENCH_PRIVATE_DIR:-} ]]; then
   private=$(cd "$BENCH_PRIVATE_DIR" 2>/dev/null && pwd -P) || die "BENCH_PRIVATE_DIR is not a folder: $BENCH_PRIVATE_DIR"
   mkdir -p "$work/bench/private"

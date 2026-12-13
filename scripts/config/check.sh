@@ -5,7 +5,6 @@ set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/config/_source-checks.sh"
 source "$CTL_ROOT/scripts/config/_crate-checks.sh"
-source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../worktree/_git.sh"
 
 usage() { print_help "check" "Conformance floor — layout, env contract, and source checks." \
   'check [-h]' \
@@ -16,10 +15,8 @@ Rules
   versions  no '<version>' placeholder left in .mise.toml or any app manifest (pyproject.toml,
             package.json, Cargo.toml, rust-toolchain.toml, go.mod) — a placeholder breaks every
             toolchain install, so it is resolved with the user before anything runs
-  env       every \${VAR} in apps/*/config.yaml is a key in .env.template ·
-            .env.template has unique keys and blank secret values ·
+  env       .env.template has unique keys and blank secret values ·
             no root .env or .env.* tracked by git except .env.template ·
-            no secret literal in config.yaml (every key/password/secret value is \${VAR}) ·
             no config.local.yaml tracked by git
   storage   .env.template derives DATA_DIR and LOGS_DIR from \${BASE_DIR}, and BACKUP_DIR from
             \${LOGS_DIR} or \${BASE_DIR}, each below the line it reads ·
@@ -54,11 +51,6 @@ Rules
             dependency name, or a same-file alias of either
   pointers  no code, script or compose file names a skill page (references/NN_*.md) or a tracker issue
             (data/tasks/<date>-…), unless AGENTS.md records 'doc-pointer <path>' as an exception
-  migrations every file in apps/database/postgres/migrations is named <version>_<description>.sql,
-            with a version no other file has · no file that is on the default branch is changed or
-            deleted, in commits or in the working tree, except V<n>__<name>.sql renamed to
-            <n>_<name>.sql with the same bytes · a file the default branch does not have sorts
-            after every file it has
   releases  each .github/workflows/release-*.yml names, in its env, a PART that VERSION_PARTS knows
             and a RELEASE kind (npm crate pypi image files desktop), with no <placeholder> left in its env ·
             every action in .github/workflows/ is pinned to a full commit, because a tag can be moved
@@ -106,14 +98,6 @@ done
 pass "no <version> placeholder in .mise.toml or an app manifest"
 
 step "env contract"
-# grep exits 1 when a file is clean. Read it through process substitution with `|| true`: a pipe
-# into `while` would run fail() in a subshell (rc never set) and pipefail would kill the script
-# on the clean case.
-for cfg in apps/*/config.yaml; do
-  [[ -f $cfg ]] || continue
-  while IFS= read -r l; do fail "$cfg: secret literal — $l"; done \
-    < <(grep -nE '^\s*[a-z_]*(key|password|secret)[a-z_]*:\s*[^$ #]' "$cfg" || true)
-done
 git ls-files --error-unmatch '*config.local.yaml' >/dev/null 2>&1 && fail "config.local.yaml is tracked by git"
 # tracked env files: only the templates may be in git
 while IFS= read -r f; do [[ $f == .env.template ]] || fail "$f is tracked by git — only .env.template may be committed"
@@ -142,13 +126,7 @@ if [[ -f .env.template ]]; then
     [[ -z $value ]] || fail ".env.template: $key must be blank"
   done < .env.template
 fi
-for cfg in apps/*/config.yaml; do
-  [[ -f $cfg ]] || continue
-  while IFS= read -r v; do
-    printf '%s\n' "${known[@]}" | grep -qx "$v" || fail "$cfg reads \${$v} — not in .env.template"
-  done < <(sed 's/#.*//' "$cfg" | grep -oE '\$\{[A-Z_][A-Z0-9_]*\}' | tr -d '${}' | sort -u)
-done
-pass "config.yaml \${VAR} keys ⊆ .env.template · unique keys and blank secrets"
+pass ".env.template has unique keys and blank secrets"
 
 step "layout"
 # The root-manifest exception: an open-source package repo whose root IS the published artifact
@@ -304,73 +282,6 @@ if ! rust_lines=$(rust_line_count); then
   could_not_run "could not count Rust lines in apps/, fastgate/, tools/ and vendor/"
 else
   say "  Rust has $rust_lines lines"
-fi
-
-step "migrations"
-# SQLx reads a migration's version from its file name, applies each file once in version order, and
-# refuses a database whose applied file changed. So each file is named <version>_<description>.sql
-# with a version of its own, and a file on the default branch, which some database has applied, is
-# never edited or deleted: a change is a new migration. SQLx also applies a pending file whatever its
-# version, so a new file must sort after every file on the default branch; otherwise a database that
-# applied the newer one runs the older one late, in an order no other database saw. One deletion is
-# allowed: V<version>__<name>.sql renamed to <version>_<name>.sql with the same bytes, which is how
-# a project moves from Flyway to SQLx; SQLx reads the same version from the new name.
-MIGRATIONS=apps/database/postgres/migrations
-if [[ ! -d $MIGRATIONS ]]; then say "  no $MIGRATIONS — nothing to compare"
-else
-  declare -A migration_versions=()
-  for f in "$MIGRATIONS"/*.sql; do
-    [[ -e $f ]] || continue
-    name=${f##*/}
-    if [[ ! $name =~ ^([0-9]+)_[a-z0-9_]+\.sql$ ]]; then
-      fail "$f is not named <version>_<description>.sql in lower case, digits and _, so SQLx cannot read it as a migration"
-      continue
-    fi
-    version=$((10#${BASH_REMATCH[1]}))
-    if [[ -n ${migration_versions[$version]:-} ]]; then
-      fail "$f and $MIGRATIONS/${migration_versions[$version]} share version $version — give the newer one its own"
-    fi
-    migration_versions[$version]=$name
-  done
-  compared=0
-  if [[ $(git rev-parse --is-inside-work-tree 2>/dev/null) != true ]]; then say "  not a git checkout — nothing to compare"
-  else
-    # SQLx applies every .sql file in the folder, so one that git ignores runs here and never reaches git.
-    ignored=$(git ls-files --others --ignored --exclude-standard -- "$MIGRATIONS" | grep -E "^$MIGRATIONS/[^/]+\.sql$" | join_sp || true)
-    [[ -z $ignored ]] || fail "$ignored: git ignores it, but SQLx applies every .sql file in $MIGRATIONS, so it would run on this machine and never reach git — rename it, or change .gitignore"
-    default=$(wt_default_branch .)
-    if ! base=$(git merge-base HEAD "$default" 2>/dev/null); then say "  no $default branch yet — nothing to compare"
-    else
-      compared=1; declare -A renamed=()
-      while IFS=$'\t' read -r status path; do
-        # Only a .sql file directly in the folder is a migration; SQLx reads nothing else, so a README
-        # or a note beside the migrations may change like any other file.
-        [[ ${path%/*} == "$MIGRATIONS" && $path == *.sql ]] || continue
-        name=${path##*/}
-        if [[ $status == D* && $name =~ ^V([0-9]+)__(.+\.sql)$ ]]; then
-          sqlx_name="${BASH_REMATCH[1]}_${BASH_REMATCH[2]}"
-          if [[ -f $MIGRATIONS/$sqlx_name ]] && cmp -s <(git show "$base:$path") "$MIGRATIONS/$sqlx_name"; then
-            renamed[$sqlx_name]=1; continue
-          fi
-        fi
-        if [[ $status == [MD]* ]]; then fail "$path is on $default, so a database may have applied it — restore it and add a new migration"; fi
-      done < <(git diff --name-status --no-renames "$base" -- "$MIGRATIONS")
-      # The newest version on the default branch's tip, not the merge base, because a file merged
-      # there since this branch began has run on some database too.
-      latest=0; declare -A on_default=()
-      while IFS= read -r path; do
-        name=${path##*/}; on_default[$name]=1
-        [[ $name =~ ^([0-9]+)_ ]] && (( 10#${BASH_REMATCH[1]} > latest )) && latest=$((10#${BASH_REMATCH[1]}))
-      done < <(git ls-tree -r --name-only "$default" -- "$MIGRATIONS" | grep -E "^$MIGRATIONS/[^/]+\\.sql$")
-      for version in "${!migration_versions[@]}"; do
-        name=${migration_versions[$version]}
-        [[ -n ${on_default[$name]:-} || -n ${renamed[$name]:-} ]] && continue
-        (( version > latest )) || fail "$MIGRATIONS/$name is new but sorts before $latest, the newest migration on $default — create it again with ctl db migrate new; a dev database that already applied version $version keeps its row and fails until that version is removed from _sqlx_migrations and its changes undone"
-      done
-    fi
-  fi
-  if (( compared )); then pass "every migration is named and numbered once · none on $default changed · new ones sort last"
-  else pass "every migration is named and numbered once"; fi
 fi
 
 step "releases"

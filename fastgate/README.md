@@ -1,30 +1,6 @@
 # fastgate (the program)
 
-The `fastgate` command-line program: one Cargo workspace, one crate per job.
-
-| Crate | Package | Job |
-|---|---|---|
-| `crates/interface/cli` | `fastgate` | the binary: commands, help, JSON output, exit codes |
-| `crates/shared/diag` | `fastgate-diag` | diagnostic codes, tool findings and SARIF |
-| `crates/project/workspace` | `fastgate-workspace` | config, project discovery, Git facts and selection |
-| `crates/data/store` | `fastgate-store` | home layout, version, project IDs, case keys, run logs and the checkout lock |
-| `crates/data/analytics` | `fastgate-analytics` | the SQLite store, timing history, home status and project insights |
-| `crates/engine/exec` | `fastgate-exec` | process launch, supervision, capture and retirement, and the isolation backends that hold a run's tree on each platform: systemd slices and process groups on Linux, Job Objects on Windows, sessions on macOS |
-| `crates/engine/cache` | `fastgate-cache` | declared inputs and retained verdict records |
-| `crates/engine/schedule` | `fastgate-schedule` | the pure scheduling rules: queue records, budgets, requests and the admission plan |
-| `crates/engine/queue` | `fastgate-queue` | shared resource admission and lease lifecycle |
-| `crates/engine/run` | `fastgate-run` | builds, test runs and verdicts, the width split of a lease, the run's verdict-cache bridge, and the `Language` and `Builds` hooks a language crate fills |
-| `crates/checks/lint` | `fastgate-lint` | lint, format and typecheck invocation: the engine, the Python and JavaScript tools in its `tools` module (each tool's command line, exit table, version reader, configs and report reader), and the `Language` hook a language crate fills for its own tools |
-| `crates/lang/rust` | `fastgate-lang-rust` | Rust and Cargo: the crate graph a change reaches, the one `cargo metadata` reader, the libtest runner, Cargo output placement, Clippy and rustfmt, and the pinned toolchain |
-| `crates/lang/go` | `fastgate-lang-go` | Go: the `go test` runner, its build cache and its trimpath choice |
-| `crates/checks/slop` | `fastgate-slop` | `fastgate drift`'s test-weakening and fix-churn checks, and the code-health analyzer trait |
-| `crates/services/db` | `fastgate-db` | test PostgreSQL sessions and borrower cleanup |
-| `crates/data/status` | `fastgate-status` | the machine status document and readers |
-| `crates/interface/tui` | `fastgate-tui` | terminal status and run progress |
-| `crates/engine/remote` | `fastgate-remote` | placeholder, no code: queued work on other hosts |
-| `crates/interface/hooks` | `fastgate-hooks` | placeholder, no code: agent edit hooks, Git hooks and watch mode |
-| `crates/interface/ci` | `fastgate-ci` | placeholder, no code: CI annotations, SARIF upload and the cache between CI runs |
-| `crates/checks/review` | `fastgate-review` | placeholder, no code: model-based review checks |
+The `fastgate` command-line program: one Cargo workspace, one crate per job. The [`AGENTS.md`](../AGENTS.md) at the repository root lists the crates with their jobs, and each crate's folder has a README.
 
 ## Run it on the host
 
@@ -44,43 +20,18 @@ typecheck` for `cargo check`.
 
 ## How it behaves
 
-The details behind each feature in the [root README](../../README.md).
-
-### Selection and the gate
-
-fastgate selects checks from Git changes and runs them under a shared machine
-queue. Projects configure their targets in `fastgate.toml`.
-
-Use `fastgate plan` to see which targets would run.
-Use `fastgate gate` to run lint, typecheck, test and check in order under one
-machine lease. The default checks uncommitted changes.
-Pass `--delta <ref>` to
-check changes since a Git merge base, or `--all` for all default and affected
-targets. A failed rung stops the ladder. A rung that could not run leaves the
-ladder incomplete and allows later checks to run. Selected checks run fresh.
-Use `--json` for the result of each rung.
-
-Changed and delta gates require verified lint and typecheck coverage for
-changed source that still exists. The rung exits 3 and names any uncovered file.
+[`skills/fastgate/references/`](../skills/fastgate/references/) says how to configure and use fastgate: targets, languages, selection, the gate, the queue, CPU widths and the cache. This section holds only what those pages leave out.
 
 ### Languages and tools
 
-- Rust targets build with Cargo and run cases through fastgate's built-in runner.
-- A command target runs the project's test command and checks its exit code or JUnit report. Go and C/C++ use this route.
-- `fastgate lint` runs Oxlint and Ruff for lint and Oxfmt for format checks. `fastgate typecheck` runs tsc, mypy and ty. Python projects opt in to ty with `runner = "ty"` and an exact `version` (for example, `"1.0.0"`). Use `root` and `paths` for the Python sources, `reads` or `follows` for Git selection, and `ty.toml` or `[tool.ty]` in `pyproject.toml` for native options.
+- A `ty` unit's native options go in `ty.toml` or in `[tool.ty]` in `pyproject.toml`.
 
 ### Runs and the queue
 
-- Several targets can share a preparation step.
-- Command targets can request a CPU width with `threads`. The grant sets
-  the tool defaults.
-- Runs report a verdict and the next action when available.
-  `fastgate run --events` streams JSON Lines with the first reported failure
-  and final summary when available. `fastgate why TARGET` explains selection.
-  Add `--run ID` to read the evidence retained for a run.
-- Fastgate names a job's own hard memory cap when it verifies a cap hit.
-  This includes kills that also take down the launcher.
+- Fastgate names a job's own hard memory cap when it verifies a cap hit. This includes kills that also take down the launcher.
 - Queue recovery releases abandoned charges when it can prove the work retired or the launch could never start.
+- A command with its own job starts with the standard cold memory request. Recent passing runs at the same width and tool-width settings can raise that request within the existing admission caps. Shared serial and enclosing leases keep their own memory budgets.
+- Targets and prepare steps cannot set environment names that begin with `FASTGATE_LEASE`, because the queue sets them.
 
 ### The built-in Rust runner
 
@@ -106,9 +57,6 @@ doctest package. Use a single-token `--filter` for a doctest name fragment.
 For compile-only WASM work, use a command target that passes
 `--target wasm32-unknown-unknown` to Cargo. Cargo writes that build below its
 target triple, so the native profile retains its own artifacts.
-
-Cargo dependency units now build in the selected worktree. Remove any
-`FASTGATE_SEED_BUILDS` setting when upgrading.
 
 ### Platform capabilities
 
@@ -150,35 +98,6 @@ those commits did not reduce the net text line count. Use `--json` for
 structured diagnostics. `[beta.intelligence]` is a separate opt-in
 extension setting for future read-only analyzers.
 
-### Command CPU width
-
-Set a command target's `threads` to a positive integer to request that many
-CPUs. The queue applies the machine reserve and project and checkout caps.
-Without `threads`, a lone or serial run still takes the available share,
-and each command in a parallel graph requests one CPU. This Web Workspace
-target requests three CPUs.
-
-```toml
-[target.web-workspace]
-runner = "command"
-command = ["./ctl", "test", "web-workspace"]
-threads = 3
-```
-
-The queue supplies `FASTGATE_LEASE_THREADS` from the verified lease. Set
-`threads` to limit the value this command sees even when a serial or nested
-run shares a wider lease. The queue supplies the same width to
-`CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`,
-`CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL` unless the target
-sets a value explicitly. Targets and prepare steps reserve environment names
-beginning with `FASTGATE_LEASE` for the queue. A nested run refuses a command
-that needs more CPUs than its enclosing lease holds. The command can size its own workers
-with `bun test --isolate --parallel="$FASTGATE_LEASE_THREADS"`.
-A command with its own job starts with the standard cold memory request. Recent
-passing runs at the same width and tool-width settings can raise that request
-within the existing admission caps. Shared serial and enclosing leases keep
-their own memory budgets.
-
 ### Disk reserve and temporary files
 
 Set `[reserve] disk-floor` in the fastgate home's `fastgate.toml` to a
@@ -209,26 +128,7 @@ accounting, so delayed writeback may appear after the last reading.
 Exceeding the cap, requesting a cap on a platform other than Linux, or running
 without an available counter gives exit 3.
 
-### Cache and run retention
-
-Inspect build disk use with `fastgate status --machine --disk`.
-
-`fastgate cache status` reports retained ordinary results, history and run
-artifacts. `fastgate cache prune` previews retention and `--apply` performs
-it. Pruning skips active runs and keeps refusal records.
-
-Set the retention limits in `fastgate.toml` in the
-fastgate home. These are the defaults.
-
-```toml
-[cache]
-keep-days = 30
-max-pass-bytes = 536870912
-max-trace-bytes = 67108864
-```
-
-The two cache byte caps apply per project and remove the oldest entries
-first. A zero-byte cap drops the entries in that category.
+### Log limits and pruning
 
 New execution logs and reports live under `FASTGATE_HOME/logs`, which
 defaults to `~/.fastgate/logs`. `fastgate run --log` and `[log].dir` must
@@ -236,6 +136,9 @@ point into that directory. Each text log is capped at 4 MiB. When all log
 writers are idle, fastgate removes logs older than 30 days and removes
 the oldest files until the directory has at most 256 MiB of logs and
 reports. Existing saved run history remains readable.
+
+`fastgate cache prune` skips active runs and keeps refusal records. A byte cap of
+zero under `[retention]` drops every entry of its kind.
 
 ### Retry-aware JUnit reports
 

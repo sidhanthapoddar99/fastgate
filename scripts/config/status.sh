@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# config/status.sh — `ctl status`. Config doctor: env schema, toolchain, docker, deps, data-core
-# health, and the discovered modifiers. Read-only — never dies on a missing env file (diagnosing
-# that is the point); reports issues and exits non-zero.
+# config/status.sh — `ctl status`. Config doctor: env schema, toolchain, docker and deps.
+# Read-only — never dies on a missing env file (diagnosing that is the point); reports issues and
+# exits non-zero.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 
-usage() { print_help "status" "Config doctor: env, toolchain, docker, deps, data core, stack." \
+usage() { print_help "status" "Config doctor: env, toolchain, docker, deps." \
   'status [-h]' \
 "Options
   -h, --help      show this help" \
@@ -39,7 +39,7 @@ done
 step "docker"
 case "$(docker_state)" in
   ok)         ok "engine running — compose $(docker compose version --short 2>/dev/null || echo '?')" ;;
-  missing)    warn "docker not installed (needed for ctl dev/up/build/health)" ;;
+  missing)    warn "docker not installed (needed for the test PostgreSQL that fastgate starts)" ;;
   stopped)    warn "docker installed but the engine is not running — start it (systemctl start docker · Docker Desktop)" ;;
   no-compose) warn "docker compose plugin missing (docker-compose-plugin ≥ 2.24)" ;;
 esac
@@ -56,17 +56,6 @@ for d in fastgate/ apps/*/ apps/packages/*/ apps/database/postgres/; do
   [[ -f "$d/package.json" ]]   && { [[ -d "$d/node_modules" ]]  && ok "$n node_modules"  || warn "$n node_modules missing"; }
   [[ -f "$d/Cargo.toml" ]]     && { [[ -d "$d/target" ]]        && ok "$n target/"       || warn "$n not built yet (cargo build)"; }
 done
-
-step "data core"
-if (( ${#DATA_SVCS[@]} )); then
-  if [[ "$(docker_state)" == ok ]]; then health_table "${DATA_SVCS[@]}"
-  else say "${C_DIM}docker not available (see above)${C_RESET}"; fi
-else say "${C_DIM}none (DATA_SVCS empty)${C_RESET}"; fi
-
-step "stack (what \`ctl up\` can assemble)"
-printf '  %-11s %s\n' "configs"   "$(list_configs | join_sp | or_none)  (default: $DEFAULT_CONFIG)"
-printf '  %-11s %s\n' "modifiers" "$(list_modifiers | sed 's/^/+/' | join_sp | or_none)"
-printf '  %-11s %s\n' "presets"   "$(list_presets | join_sp | or_none)  ($PRESETS_FILE)"
 
 LOG_INDENT=""; hr
 (( rc == 0 )) && ok "ready" || warn "issues above — fix and re-run"
