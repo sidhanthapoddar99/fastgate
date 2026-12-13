@@ -2,7 +2,7 @@
 //! its own verdict.
 
 use crate::common::cargo::{generate_lockfile, write_crate, write_workspace};
-use crate::common::{Sample, commit, document, fixture, target, write};
+use crate::common::{Sample, assert_reused, commit, document, fixture, target, write};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -302,53 +302,17 @@ fi
         ),
     );
 
-    let reused = |doc: &Value| {
-        ["beta", "gamma"]
-            .iter()
-            .all(|name| target(doc, name)["reused"]["origin"].is_string())
-    };
-    let mut doc = Value::Null;
-    for attempt in 0..3 {
-        let _ = fs::remove_file(&outer_lease);
-        let _ = fs::remove_file(&stored);
-        let _ = fs::remove_file(root.join("target/.slow-alpha"));
-        fs::write(&builds, "").expect("clear the build log");
-        let edit = format!("// attempt {attempt}\n");
-        fs::write(
-            root.join("alpha/src/lib.rs"),
-            format!("#[test]\nfn alpha() {{}}\n{edit}"),
-        )
-        .expect("alpha edit");
-        write(root, "zeta/build.rs", &format!("{SLOW_BUILD}{edit}"));
-        // Ensure beta and gamma have no pass yet before this attempt's coordinator runs.
-        for name in ["beta", "gamma"] {
-            fs::write(
-                root.join(format!("{name}/src/lib.rs")),
-                format!("#[test]\nfn {name}() {{}}\n{edit}"),
-            )
-            .expect("edit");
-        }
-        let out = sample
-            .kept_command()
-            .env("PATH", &path)
-            .args(["run", "alpha", "beta", "gamma", "zeta"])
-            .args(["--json", "--no-fail-fast"])
-            .output()
-            .expect("run");
-        let exit;
-        (doc, exit) = document(&out);
-        assert_eq!(exit, 0, "{doc}");
-        let sampled = ["beta", "gamma"]
-            .iter()
-            .any(|name| target(&doc, name)["cache"]["state"] == "sampled");
-        if !sampled {
-            break;
-        }
-    }
-    assert!(
-        reused(&doc),
-        "beta and gamma reused the passes stored after coordinator reuse: {doc}"
-    );
+    let out = sample
+        .kept_command()
+        .env("PATH", &path)
+        .args(["run", "alpha", "beta", "gamma", "zeta"])
+        .args(["--json", "--no-fail-fast"])
+        .output()
+        .expect("run");
+    let (doc, exit) = document(&out);
+    assert_eq!(exit, 0, "{doc}");
+    // They reuse the passes stored after the coordinator looked.
+    assert_reused(&doc, &["beta", "gamma"]);
     let log = fs::read_to_string(&builds).expect("build log");
     assert!(
         log.lines().any(|line| line.ends_with(" 3")),
@@ -373,7 +337,6 @@ fn reused_members_settled_before_workers_leave_their_threads_for_other_builds() 
 target-dir = 'target-zeta'\n";
     let sample = workspace_with_zeta(config);
     let root = sample.dir.path();
-    let zeta = root.join("zeta");
     let tools = tempfile::tempdir().expect("tools");
     let path = timed(tools.path());
     let run = |targets: &[&str]| {
@@ -389,40 +352,21 @@ target-dir = 'target-zeta'\n";
         assert_eq!(exit, 0, "{doc}");
         doc
     };
-    let reused = |doc: &Value| {
-        ["beta", "gamma"]
-            .iter()
-            .all(|name| target(doc, name)["reused"]["origin"].is_string())
-    };
-    let mut warm = Value::Null;
-    for _ in 0..5 {
-        warm = run(&["alpha", "beta", "gamma"]);
-        if reused(&warm) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_secs(3));
-    }
-    assert!(reused(&warm), "beta and gamma never reused a pass: {warm}");
-    let mut doc = Value::Null;
-    for attempt in 0..3 {
-        let edit = format!("// edit {attempt}\n");
-        write(root, "alpha/build.rs", &format!("{SLOW_BUILD}{edit}"));
-        fs::write(
-            root.join("alpha/src/lib.rs"),
-            format!("#[test]\nfn alpha() {{}}\n{edit}"),
-        )
-        .expect("alpha edit");
-        fs::write(zeta.join("build.rs"), format!("{SLOW_BUILD}{edit}")).expect("zeta build script");
-        fs::write(tools.path().join("builds"), "").expect("clear the build log");
-        doc = run(&["alpha", "beta", "gamma", "zeta"]);
-        let sampled = ["beta", "gamma"]
-            .iter()
-            .any(|name| target(&doc, name)["cache"]["state"] == "sampled");
-        if !sampled {
-            break;
-        }
-    }
-    assert!(reused(&doc), "beta and gamma reused their passes: {doc}");
+    run(&["alpha", "beta", "gamma"]);
+    // A source written too recently has a time that cannot be trusted yet.
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    assert_reused(&run(&["alpha", "beta", "gamma"]), &["beta", "gamma"]);
+
+    write(root, "alpha/build.rs", SLOW_BUILD);
+    write(
+        root,
+        "alpha/src/lib.rs",
+        "#[test]\nfn alpha() {}\n// edited\n",
+    );
+    write(root, "zeta/build.rs", SLOW_BUILD);
+    write(tools.path(), "builds", "");
+    let doc = run(&["alpha", "beta", "gamma", "zeta"]);
+    assert_reused(&doc, &["beta", "gamma"]);
     let log = fs::read_to_string(tools.path().join("builds")).expect("build log");
     let jobs: Vec<u32> = log
         .lines()

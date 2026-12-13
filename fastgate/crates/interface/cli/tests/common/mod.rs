@@ -439,6 +439,16 @@ pub(crate) fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("no row for {name}: {doc}"))
 }
 
+/// Checks that each of the targets `names` reused a stored pass in the run that `doc` reports.
+#[track_caller]
+pub(crate) fn assert_reused(doc: &Value, names: &[&str]) {
+    for name in names {
+        let row = target(doc, name);
+        assert_eq!(row["cache"]["state"], "reused", "{name}: {doc}");
+        assert!(row["reused"]["origin"].is_string(), "{name}: {doc}");
+    }
+}
+
 #[track_caller]
 pub(crate) fn assert_json_exit(out: &Output, expected: i32) -> Value {
     let stdout = String::from_utf8_lossy(&out.stdout);

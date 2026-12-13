@@ -1,6 +1,6 @@
 //! Session-variable stripping, fixed locale, environment miss names, and strict mode.
 
-use crate::common::{Sample, code, commit, document, fixture, stdout};
+use crate::common::{Sample, assert_reused, code, commit, document, fixture, stdout};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
@@ -226,38 +226,17 @@ impl Project {
             .count()
     }
 
-    pub(super) fn assert_reuses_origin(
-        &self,
-        target: &str,
-        env: &[(&str, &str)],
-        first_origin: &str,
-    ) {
-        let mut origin = first_origin.to_owned();
-        let mut last = Value::Null;
-        for _ in 0..5 {
-            let before = self.count();
-            let (exit, report) = self.run_target(target, &[], env);
-            assert_eq!(exit, 0, "{report}");
-            let cache = &report["targets"][0]["cache"];
-            assert_eq!(
-                cache["origin"].as_str(),
-                Some(origin.as_str()),
-                "missed previous pass: {report}"
-            );
-            if self.count() == before {
-                assert_eq!(cache["state"], "reused", "{report}");
-                assert_eq!(
-                    report["targets"][0]["reused"]["origin"].as_str(),
-                    Some(origin.as_str()),
-                    "{report}"
-                );
-                return;
-            }
-            assert_eq!(cache["state"], "sampled", "{report}");
-            origin = report["run_id"].as_str().unwrap().to_owned();
-            last = report;
-        }
-        panic!("target never reused its pass: {last}");
+    /// Runs `target` with `env`, and checks that it reuses the pass of the run `origin` and runs no
+    /// case.
+    pub(super) fn assert_reuses_origin(&self, target: &str, env: &[(&str, &str)], origin: &str) {
+        let before = self.count();
+        let (exit, report) = self.run_target(target, &[], env);
+        assert_eq!(exit, 0, "{report}");
+        assert_eq!(self.count(), before, "{report}");
+        assert_reused(&report, &[target]);
+        let row = &report["targets"][0];
+        assert_eq!(row["cache"]["origin"], origin, "{report}");
+        assert_eq!(row["reused"]["origin"], origin, "{report}");
     }
 }
 

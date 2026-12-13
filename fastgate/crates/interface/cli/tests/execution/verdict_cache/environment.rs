@@ -1,4 +1,5 @@
 use super::*;
+use crate::common::target;
 
 #[test]
 fn queued_verdicts_keep_the_metered_tmpdir() {
@@ -37,19 +38,11 @@ fn queued_verdicts_keep_the_metered_tmpdir() {
             "VARIANT = 'fixture', TMPDIR = '/tmp', FG_TEMP_CONTROL = 'override'",
         ),
     );
-    let mut origin = invoke()["run_id"].clone();
+    let origin = invoke()["run_id"].clone();
     assert_ne!(metered(), first);
-    for _ in 0..5 {
-        let run = invoke();
-        let cache = &run["targets"][0]["cache"];
-        assert_eq!(cache["origin"], origin, "{run}");
-        if cache["state"] == "reused" {
-            return;
-        }
-        metered();
-        origin = run["run_id"].clone();
-    }
-    panic!("the queued target never reused its pass");
+    let run = invoke();
+    assert_reused(&run, &["t"]);
+    assert_eq!(run["targets"][0]["cache"]["origin"], origin, "{run}");
 }
 
 #[test]
@@ -102,23 +95,16 @@ fn a_mixed_run_isolates_only_the_verdict_eligible_target() {
     assert_eq!(read("ambient-env"), ambient);
     assert_eq!(read("eligible-env"), ambient);
 
-    for _ in 0..6 {
+    let invoke_cached = || {
         f.write(".git/ambient-env", "awaiting the next launch");
         let doc = invoke(true);
         assert_eq!(read("ambient-env"), ambient);
         assert_eq!(read("eligible-env"), "unset\n".repeat(6));
-        let mut reused = false;
-        for target in doc["targets"].as_array().unwrap() {
-            if target.get("reused").is_some() {
-                assert_eq!(target["name"], "t", "{doc}");
-                reused = true;
-            }
-        }
-        if reused {
-            return;
-        }
-    }
-    panic!("the eligible target never reused its pass");
+        assert!(target(&doc, "ambient")["reused"].is_null(), "{doc}");
+        doc
+    };
+    invoke_cached();
+    assert_reused(&invoke_cached(), &["t"]);
 }
 
 #[test]
@@ -138,13 +124,12 @@ fn a_private_search_directory_is_hidden_and_keeps_a_verified_pass() {
     f.search =
         std::env::join_paths(std::iter::once(shims).chain(std::env::split_paths(FIXTURE_PATH)))
             .unwrap();
-    let report = f.run("one");
+    let report = f.assert_reused();
     let cache = &report["targets"][0]["cache"];
     assert_eq!(
         cache["origin"], public["targets"][0]["reused"]["origin"],
         "{report}"
     );
-    f.assert_reused();
 
     // Force a fresh launch so the reporter checks the actual child PATH.
     f.run("two");
@@ -226,22 +211,14 @@ fn inherited_terminal_values_are_hidden_and_share_a_verdict() {
     let session = || fs::read_to_string(f.root().join(".git/session")).unwrap();
     invoke("first", false);
     assert_eq!(session(), "first\n");
-    let mut origin = invoke("first", true)["run_id"].clone();
+    let origin = invoke("first", true)["run_id"].clone();
     assert_eq!(session(), "unset\n");
 
-    for _ in 0..5 {
-        let before = f.count();
-        let run = invoke("second", true);
-        let cache = &run["targets"][0]["cache"];
-        assert_eq!(cache["origin"], origin, "{run}");
-        if f.count() == before {
-            assert_eq!(cache["state"], "reused", "{run}");
-            return;
-        }
-        assert_eq!(session(), "unset\n");
-        origin = run["run_id"].clone();
-    }
-    panic!("a different terminal never reused the original pass");
+    let before = f.count();
+    let run = invoke("second", true);
+    assert_eq!(f.count(), before, "{run}");
+    assert_reused(&run, &["t"]);
+    assert_eq!(run["targets"][0]["cache"]["origin"], origin, "{run}");
 }
 
 #[test]
@@ -261,24 +238,17 @@ fn a_changed_inherited_carried_variable_runs_fresh_and_fixed_locale_reuses() {
     );
 
     // Changing inherited LANG/LC_ALL keeps the fixed C.UTF-8 locale and reuses the pass.
-    let mut reused = false;
-    for _ in 0..5 {
-        let before = f.count();
-        let report = passed(
-            f.command("one")
-                .env("LANG", "fr_FR.UTF-8")
-                .env("LC_ALL", "fr_FR.UTF-8")
-                .args(["run", "--cache", "--json", "t"])
-                .output()
-                .unwrap(),
-        );
-        if f.count() == before {
-            assert_eq!(report["targets"][0]["cache"]["state"], "reused", "{report}");
-            reused = true;
-            break;
-        }
-    }
-    assert!(reused, "inherited locale change prevented reuse");
+    let before = f.count();
+    let report = passed(
+        f.command("one")
+            .env("LANG", "fr_FR.UTF-8")
+            .env("LC_ALL", "fr_FR.UTF-8")
+            .args(["run", "--cache", "--json", "t"])
+            .output()
+            .unwrap(),
+    );
+    assert_eq!(f.count(), before, "{report}");
+    assert_reused(&report, &["t"]);
 
     // Changing a carried variable outside the noise list misses and names it.
     let before = f.count();

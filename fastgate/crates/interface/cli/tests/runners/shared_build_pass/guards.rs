@@ -8,7 +8,7 @@ use super::{
     Checkout, DECLARED, LEAF2_ASSERT_3, PASS_3, USES_MATHLIB, assert_no_stale_warning, stale_cause,
     targets, two_targets,
 };
-use crate::common::{Sample, target, write_script};
+use crate::common::{assert_reused, target, write_script};
 
 #[test]
 fn tests_writing_into_checkout_make_exact_same_cargo_calls_as_main() {
@@ -64,35 +64,15 @@ fn fresh_seventeen_target_run_stores_all_passes_and_unchanged_run_reuses_all() {
 
     let (second_doc, second_exit) = checkout.run(&args);
     assert_eq!(second_exit, 0, "{second_doc}");
-    for name in &names {
-        let row = target(&second_doc, name);
-        let state = row["cache"]["state"].as_str().unwrap_or("");
-        assert!(
-            matches!(state, "reused" | "sampled"),
-            "target `{name}` must match its verified pass on unchanged second run (never miss): {row}"
-        );
-    }
+    assert_reused(&second_doc, &names);
 
     // Also pin a fully reused unchanged run with zero Cargo calls.
-    assert_fully_reused_run(checkout.sample, &["t01", "t02", "t03"]);
-}
-
-fn assert_fully_reused_run(sample: Sample, targets: &[&str]) {
-    let root = sample.dir.path().to_owned();
-    let checkout = Checkout::at(sample, root);
-    for _ in 0..5 {
-        let before = checkout.builds().len();
-        let (doc, exit) = checkout.run(targets);
-        assert_eq!(exit, 0, "{doc}");
-        if doc["width"].as_u64() == Some(0) {
-            assert_eq!(checkout.builds().len(), before, "{doc}");
-            for name in targets {
-                assert!(target(&doc, name)["reused"].is_object(), "{doc}");
-            }
-            return;
-        }
-    }
-    panic!("unchanged run must reuse all targets: {targets:?}");
+    let before = checkout.builds().len();
+    let (doc, exit) = checkout.run(&["t01", "t02", "t03"]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(doc["width"], 0, "{doc}");
+    assert_eq!(checkout.builds().len(), before, "{doc}");
+    assert_reused(&doc, &["t01", "t02", "t03"]);
 }
 
 /// A `rustc` in `checkout`'s tools whose version report names another commit, `label`, whenever

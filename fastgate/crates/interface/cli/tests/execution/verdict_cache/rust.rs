@@ -3,7 +3,7 @@
 //! edited source, an opted-out target, an undeclared target and a compiler that changed during the
 //! run each run fresh.
 
-use crate::common::{Sample, commit, document, fixture, write_script};
+use crate::common::{Sample, assert_reused, commit, document, fixture, write_script};
 use serde_json::Value;
 use std::fs;
 
@@ -84,21 +84,13 @@ pub(super) fn count(project: &Sample) -> usize {
         .count()
 }
 
-/// Reruns until a run reuses the pass. A verification sample may run fresh first.
+/// Runs the unchanged target, and checks that it reuses its pass and runs no case.
 fn reused(fixture: &Sample) -> Value {
-    let mut last = Value::Null;
-    for _ in 0..5 {
-        let before = count(fixture);
-        let report = run(fixture, &[]);
-        if count(fixture) == before {
-            let target = &report["targets"][0];
-            assert!(target["reused"]["origin"].is_string(), "{report}");
-            assert_eq!(target["cache"]["state"], "reused", "{report}");
-            return report;
-        }
-        last = report;
-    }
-    panic!("the unchanged Rust target never reused its pass: {last}");
+    let before = count(fixture);
+    let report = run(fixture, &[]);
+    assert_eq!(count(fixture), before, "{report}");
+    assert_reused(&report, &["rust"]);
+    report
 }
 
 #[test]
@@ -142,13 +134,8 @@ fn the_first_run_in_a_checkout_stores_its_pass() {
         .as_str()
         .unwrap_or_default();
     assert!(why.ends_with("a verified pass was stored"), "{first}");
-    // The next run reuses that pass, or draws it for a verification sample.
-    let next = run(&fixture, &[]);
+    let next = reused(&fixture);
     let cache = &next["targets"][0]["cache"];
-    assert!(
-        matches!(cache["state"].as_str(), Some("reused" | "sampled")),
-        "{next}"
-    );
     assert_eq!(cache["origin"], first["run_id"], "{next}");
 }
 

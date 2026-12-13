@@ -4,7 +4,7 @@
 
 use super::rust_group::{SLOW_BUILD, calls, packages, recording, run};
 use crate::common::cargo::{generate_lockfile, write_workspace};
-use crate::common::{Sample, document, target, write};
+use crate::common::{Sample, assert_reused, document, target, write};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -318,26 +318,10 @@ fn warm(sample: &Sample, targets: &[&str]) -> Value {
     doc
 }
 
-fn reused(doc: &Value, name: &str) -> bool {
-    !target(doc, name)["reused"].is_null()
-}
-
-/// Whether the cache drew `name`'s matching pass for a verification sample, which runs fresh.
-fn sampled(doc: &Value, name: &str) -> bool {
-    target(doc, name)["cache"]["state"] == "sampled"
-}
-
-/// Runs `targets` as [`run_shared`] does, and again while one of `reusing` comes back drawn for a
-/// verification sample: that lookup matched a pass but ran it fresh, and the next run looks again.
-fn run_reusing(sample: &Sample, targets: &[&str], reusing: &[&str]) -> Value {
-    let mut doc = Value::Null;
-    for _ in 0..3 {
-        doc = run_shared(sample, targets);
-        if !reusing.iter().any(|name| sampled(&doc, name)) {
-            break;
-        }
-    }
-    doc
+/// Checks that `alpha` matched no stored pass in the run that `doc` reports.
+fn alpha_ran_fresh(doc: &Value, why: &str) {
+    let state = &target(doc, "alpha")["cache"]["state"];
+    assert_eq!(state, "fresh", "{why}: {doc}");
 }
 
 /// `solo` tests `dep` in its own output folder, so it never builds with `alpha`'s group. Every
@@ -378,14 +362,12 @@ fn a_pass_from_the_group_call_is_never_reused_by_an_alone_build() {
     let first = warm(&sample, &["alpha", "beta", "solo"]);
     passed(&first, "alpha", 1);
     assert_eq!(target(&first, "alpha")["rust_build"], "group", "{first}");
-    let again = run_reusing(&sample, &["alpha", "beta", "solo"], &["alpha"]);
-    assert!(reused(&again, "alpha"), "the same group call: {again}");
-    let alone = run_reusing(&sample, &["alpha", "solo"], &["solo"]);
-    assert!(reused(&alone, "solo"), "the same environment: {alone}");
-    assert!(
-        !reused(&alone, "alpha") && !sampled(&alone, "alpha"),
-        "an alone build matched the group's pass: {alone}"
-    );
+    let again = run_shared(&sample, &["alpha", "beta", "solo"]);
+    assert_reused(&again, &["alpha"]);
+    // `solo` reuses its pass, so the environment is the same and only `alpha`'s build differs.
+    let alone = run_shared(&sample, &["alpha", "solo"]);
+    assert_reused(&alone, &["solo"]);
+    alpha_ran_fresh(&alone, "an alone build matched the group's pass");
     assert_eq!(target(&alone, "alpha")["status"], "failed", "{alone}");
     assert_eq!(target(&alone, "alpha")["rust_build"], "alone", "{alone}");
 }
@@ -397,14 +379,11 @@ fn a_pass_from_an_alone_build_is_never_reused_by_the_group_call() {
     let first = warm(&sample, &["alpha", "solo"]);
     passed(&first, "alpha", 1);
     assert_eq!(target(&first, "alpha")["rust_build"], "alone", "{first}");
-    let again = run_reusing(&sample, &["alpha", "solo"], &["alpha"]);
-    assert!(reused(&again, "alpha"), "the same alone call: {again}");
-    let grouped = run_reusing(&sample, &["alpha", "beta", "solo"], &["solo"]);
-    assert!(reused(&grouped, "solo"), "the same environment: {grouped}");
-    assert!(
-        !reused(&grouped, "alpha") && !sampled(&grouped, "alpha"),
-        "a group build matched alpha's pass built alone: {grouped}"
-    );
+    let again = run_shared(&sample, &["alpha", "solo"]);
+    assert_reused(&again, &["alpha"]);
+    let grouped = run_shared(&sample, &["alpha", "beta", "solo"]);
+    assert_reused(&grouped, &["solo"]);
+    alpha_ran_fresh(&grouped, "a group build matched alpha's pass built alone");
     assert_eq!(target(&grouped, "alpha")["status"], "failed", "{grouped}");
     assert_eq!(
         target(&grouped, "alpha")["rust_build"],

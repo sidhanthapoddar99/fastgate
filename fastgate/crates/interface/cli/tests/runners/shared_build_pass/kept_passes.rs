@@ -7,7 +7,7 @@ use super::{
     assert_one_stale_warning, stale_cause, targets,
 };
 use crate::common::cargo::write_crate;
-use crate::common::{target, write};
+use crate::common::{assert_reused, target, write};
 
 #[test]
 fn part_building_for_group_lets_plain_targets_store_every_pass() {
@@ -64,15 +64,7 @@ cache-inputs = 'declared'
 
     let (second, second_exit) = checkout.run(&["aa", "c", "d", "--why"]);
     assert_eq!(second_exit, 0, "{second}");
-    for name in ["c", "d"] {
-        let state = target(&second, name)["cache"]["state"]
-            .as_str()
-            .unwrap_or("");
-        assert!(
-            matches!(state, "reused" | "sampled"),
-            "plain target `{name}` must match its stored pass on run 2: {second}"
-        );
-    }
+    assert_reused(&second, &["c", "d"]);
 }
 
 /// Three of the four targets may build for the group and store nothing themselves, so whoever
@@ -154,24 +146,11 @@ fn serial_run_stores_every_cacheable_pass_in_one_run() {
     let asked = checkout.metadata().len();
     let (second, exit2) = checkout.run(&args);
     assert_eq!(exit2, 0, "{second}");
-    let mut ran = 2;
-    for name in &names[2..] {
-        let state = target(&second, name)["cache"]["state"]
-            .as_str()
-            .unwrap_or("");
-        assert!(
-            matches!(state, "reused" | "sampled"),
-            "serial target `{name}` must match its stored pass on run 2: {second}"
-        );
-        ran += usize::from(state == "sampled");
-    }
+    assert_reused(&second, &names[2..]);
     // Only a command can change what the tools say, so the targets whose passes are reused take
     // the answers of the one before.
     let asked = checkout.metadata().len() - asked;
-    assert!(
-        asked <= ran + 2,
-        "{asked} questions, {ran} targets ran: {second}"
-    );
+    assert!(asked <= 4, "{asked} questions, two targets ran: {second}");
 }
 
 #[test]

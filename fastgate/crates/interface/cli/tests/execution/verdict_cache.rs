@@ -10,7 +10,7 @@ mod shadow;
 mod shadow_builds;
 mod stale_guard;
 
-use crate::common::{Sample, code, stdout, write_script};
+use crate::common::{Sample, assert_reused, code, stdout, write_script};
 use serde_json::Value;
 use std::{
     ffi::OsString,
@@ -119,20 +119,13 @@ impl Fixture {
         self.assert_reused();
     }
 
+    /// Runs the unchanged target, and checks that it reuses its pass and runs no command.
     fn assert_reused(&self) -> Value {
-        // A verification sample runs fresh. There must be a real hit as well.
-        for _ in 0..5 {
-            let before = self.count();
-            let report = self.run("one");
-            if self.count() == before {
-                assert!(
-                    report["targets"][0]["reused"]["origin"].is_string(),
-                    "{report}"
-                );
-                return report;
-            }
-        }
-        panic!("the eligible target never reused its pass");
+        let before = self.count();
+        let report = self.run("one");
+        assert_eq!(self.count(), before, "{report}");
+        assert_reused(&report, &["t"]);
+        report
     }
 
     /// Runs the target once with its command held until `change` is made, and returns the run's
@@ -311,19 +304,14 @@ fn same_tree_in_a_second_worktree_can_reuse() {
         tree.to_str().unwrap(),
         "HEAD",
     ]);
-    for _ in 0..5 {
-        let report = passed(
-            f.command("one")
-                .current_dir(&tree)
-                .args(["run", "--cache", "--json", "t"])
-                .output()
-                .unwrap(),
-        );
-        if report["targets"][0]["reused"]["origin"].is_string() {
-            return;
-        }
-    }
-    panic!("the second worktree never reused the first worktree's pass");
+    let report = passed(
+        f.command("one")
+            .current_dir(&tree)
+            .args(["run", "--cache", "--json", "t"])
+            .output()
+            .unwrap(),
+    );
+    assert_reused(&report, &["t"]);
 }
 
 #[test]
@@ -365,23 +353,13 @@ fn cache_is_off_by_default_even_after_a_pass_is_known() {
 fn the_gate_test_receipt_credits_a_reused_pass() {
     let f = Fixture::new();
     f.commit_inputs();
-    for _ in 0..6 {
+    let gate = || {
         let out = f.invoke(&["gate", "--test-all", "--cache", "--json"], "one");
-        assert_eq!(
-            code(&out),
-            0,
-            "{}\n{}",
-            stdout(&out),
-            String::from_utf8_lossy(&out.stderr)
-        );
-        let document: Value = serde_json::from_slice(&out.stdout).unwrap();
-        let target = &document["rungs"][2]["details"]["targets"][0];
-        assert_eq!(target["name"], "t", "{document}");
-        if target["reused"]["origin"].is_string() {
-            return;
-        }
-    }
-    panic!("the gate never reused a pass for the unchanged test action");
+        crate::common::assert_json_exit(&out, 0)
+    };
+    gate();
+    let document = gate();
+    assert_reused(&document["rungs"][2]["details"], &["t"]);
 }
 
 #[test]
@@ -429,7 +407,7 @@ fn version_is_an_input_only_when_declared_like_other_files() {
     let known = f.assert_reused();
     f.write("apps/fastgate/VERSION", "0.1.1");
     f.write("unowned.txt", "two");
-    let unchanged = f.run("one");
+    let unchanged = f.assert_reused();
     assert_eq!(
         unchanged["targets"][0]["cache"]["origin"], known["targets"][0]["reused"]["origin"],
         "{unchanged}"

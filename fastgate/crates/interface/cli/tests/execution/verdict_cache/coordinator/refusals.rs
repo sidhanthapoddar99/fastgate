@@ -9,41 +9,13 @@
 
 use super::super::rust::Compiler;
 use super::{
-    NAMES, a_worker_ran, executions, fully_reused, reused_unless_sampled, run_all, run_in_shell,
-    workspace, workspace_with,
+    NAMES, a_worker_ran, assert_only_ran, executions, fully_reused, ran_fresh, run_all,
+    run_in_shell, workspace, workspace_with,
 };
 use crate::common::{Sample, commit, fixture, target, write, write_script};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// Checks that the coordinator decides reuse for every target run with `env`: a run that reuses
-/// them all starts no worker.
-fn decided_by_the_coordinator(project: &Sample, env: &[(&str, &str)]) {
-    let report = fully_reused(project, env);
-    assert!(!a_worker_ran(&report), "{report}");
-}
-
-/// Runs every target with `env`, and checks that each of `fresh` ran its case and reused nothing
-/// while each other target reused its pass, unless the decision drew it for a sample.
-fn ran_fresh(project: &Sample, env: &[(&str, &str)], fresh: &[&str]) -> Value {
-    let before = executions(project).len();
-    let report = run_all(project, env);
-    let ran = executions(project)[before..].to_vec();
-    for name in fresh {
-        assert!(
-            ran.iter().any(|ran| ran == name),
-            "{name}: {ran:?} {report}"
-        );
-        assert!(
-            target(&report, name)["reused"].is_null(),
-            "{name}: {report}"
-        );
-    }
-    let others: Vec<&str> = NAMES.into_iter().filter(|n| !fresh.contains(n)).collect();
-    reused_unless_sampled(&report, &others, &ran);
-    report
-}
 
 fn root(project: &Sample) -> PathBuf {
     project.dir.path().to_owned()
@@ -56,23 +28,23 @@ fn a_change_every_target_sees_runs_every_target_fresh() {
     let compiler = Compiler::new();
     let env = compiler.env();
     run_all(&project, &env);
-    decided_by_the_coordinator(&project, &env);
+    fully_reused(&project, &env);
 
     // The targets see fastgate's whole environment, so a variable none was given still counts.
     let mut undeclared = env.to_vec();
     undeclared.push(("FIXTURE_UNDECLARED", "1"));
     ran_fresh(&project, &undeclared, &NAMES);
-    decided_by_the_coordinator(&project, &env);
+    fully_reused(&project, &env);
 
     write(&root, ".cargo/config.toml", "[term]\nverbose = false\n");
     ran_fresh(&project, &env, &NAMES);
-    decided_by_the_coordinator(&project, &env);
+    fully_reused(&project, &env);
 
     let config = root.join("fastgate.toml");
     let text = fs::read_to_string(&config).unwrap();
     fs::write(&config, format!("{text}# edited\n")).unwrap();
     ran_fresh(&project, &env, &NAMES);
-    decided_by_the_coordinator(&project, &env);
+    fully_reused(&project, &env);
 
     fs::write(&compiler.mark, "mark: two\n").unwrap();
     ran_fresh(&project, &env, &NAMES);
@@ -88,12 +60,12 @@ fn a_change_one_target_sees_runs_only_that_target_fresh() {
     write(&root, "web/page.txt", "page\n");
     commit(&root, "gamma reads the web folder");
     run_all(&project, &[]);
-    decided_by_the_coordinator(&project, &[]);
+    fully_reused(&project, &[]);
 
     // A file in beta's package that Git does not track yet.
     fs::write(root.join("beta/notes.txt"), "untracked\n").unwrap();
     ran_fresh(&project, &[], &["beta"]);
-    decided_by_the_coordinator(&project, &[]);
+    fully_reused(&project, &[]);
 
     // An ignored dependency store in gamma's reads has no proof of what it installed, so gamma
     // runs fresh, and stores no pass while the store is there.
@@ -108,7 +80,7 @@ fn a_change_one_target_sees_runs_only_that_target_fresh() {
         assert!(why.contains("dependency store"), "{report}");
     }
     fs::remove_dir_all(root.join("web/node_modules")).unwrap();
-    decided_by_the_coordinator(&project, &[]);
+    fully_reused(&project, &[]);
 }
 
 #[test]
@@ -119,7 +91,7 @@ fn a_drawn_sample_runs_fresh_in_its_worker_and_a_disagreement_turns_reuse_off() 
     let draw = marks.path().join("draw");
     let env = [("FG_TEST_DRAW_SAMPLES", draw.to_str().expect("a UTF-8 path"))];
     run_all(&project, &env);
-    decided_by_the_coordinator(&project, &env);
+    fully_reused(&project, &env);
 
     // The decision draws every match, and each drawn target runs fresh in its own worker.
     fs::write(&draw, "").unwrap();
@@ -139,7 +111,7 @@ fn a_drawn_sample_runs_fresh_in_its_worker_and_a_disagreement_turns_reuse_off() 
     assert!(a_worker_ran(&sampled), "{sampled}");
     // Every sample agreed, so every pass still holds.
     fs::remove_file(&draw).unwrap();
-    decided_by_the_coordinator(&project, &env);
+    fully_reused(&project, &env);
 
     // A sample whose fresh run fails disagrees with its pass, and alpha reuses nothing after it.
     fs::write(&draw, "").unwrap();
@@ -184,7 +156,7 @@ fn beta_edits(name: &str) -> String {
 fn armed_run(project: &Sample, tools: &Path, path: &str) -> (Value, Vec<String>) {
     let env = [("PATH", path)];
     run_all(project, &env);
-    decided_by_the_coordinator(project, &env);
+    fully_reused(project, &env);
     let arm = tools.join("arm");
     fs::write(&arm, "").unwrap();
     let before = executions(project).len();
@@ -211,17 +183,7 @@ fn an_input_edited_between_the_two_looks_runs_fresh() {
         .join("\n");
     let path = editing_cargo(tools.path(), &edit);
     let (report, ran) = armed_run(&project, tools.path(), &path);
-    for name in ["alpha", "gamma"] {
-        assert!(
-            ran.iter().any(|ran| ran == name),
-            "{name}: {ran:?} {report}"
-        );
-        assert!(
-            target(&report, name)["reused"].is_null(),
-            "{name}: {report}"
-        );
-    }
-    reused_unless_sampled(&report, &["beta"], &ran);
+    assert_only_ran(&report, &ran, &["alpha", "gamma"]);
 }
 
 #[test]
@@ -243,16 +205,7 @@ fn a_config_file_made_between_the_two_looks_runs_every_target_fresh() {
     let edit = format!("printf '# made during lookup\\n' > '{}'", part.display());
     let path = editing_cargo(tools.path(), &edit);
     let (report, ran) = armed_run(&project, tools.path(), &path);
-    for name in NAMES {
-        assert!(
-            ran.iter().any(|ran| ran == name),
-            "{name}: {ran:?} {report}"
-        );
-        assert!(
-            target(&report, name)["reused"].is_null(),
-            "{name}: {report}"
-        );
-    }
+    assert_only_ran(&report, &ran, &NAMES);
 }
 
 #[test]

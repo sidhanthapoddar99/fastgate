@@ -4,7 +4,9 @@
 
 use crate::common::cargo::{generate_lockfile, write_crate};
 use crate::common::recorder::{Recorder, crate_lines, flag_value, opt_level as opt_level_of};
-use crate::common::{Sample, code, document, fixture, stderr, stdout, write};
+use crate::common::{
+    Sample, assert_reused, code, document, fixture, stderr, stdout, target, write,
+};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fs;
@@ -86,18 +88,10 @@ impl OverrideWorkspace {
         doc
     }
 
-    /// Checks that a run with `setting` reuses both stored passes. A pass drawn for a sample runs
-    /// fresh, so it looks at up to five runs.
+    /// Checks that a run with `setting` reuses both stored passes.
     fn assert_reused_with(&self, setting: &str) {
-        let mut last = Value::Null;
-        for _ in 0..5 {
-            last = self.run_ok(&["--set", setting, "a", "b"], &[]);
-            let mut rows = last["targets"].as_array().unwrap().iter();
-            if rows.all(|row| row["cache"]["state"] == "reused") {
-                return;
-            }
-        }
-        panic!("{setting} must reuse the stored passes: {last}");
+        let doc = self.run_ok(&["--set", setting, "a", "b"], &[]);
+        assert_reused(&doc, &["a", "b"]);
     }
 }
 
@@ -435,10 +429,16 @@ fn debug_project_matches_native_cargo_and_shares_pass_and_build_group() {
         "{r1}"
     );
 
-    // Run 2 (same checkout): global debug = 0 undone by --set debug=project reuses Run 1's stored
-    // pass without rebuilding.
+    // Run 2 (same checkout): the global config is another file now, so its pass is a new one,
+    // although --set debug=project undoes global debug = 0. The next run reuses that pass.
     ws.set_global("[rust.test.profile]\ndebug = 0\n");
-    ws.assert_reused_with("rust.test.profile.debug=project");
+    let setting = "rust.test.profile.debug=project";
+    let r2 = ws.run_ok(&["--set", setting, "a", "b"], &[]);
+    for name in ["a", "b"] {
+        let changed = &target(&r2, name)["cache"]["changed"];
+        assert_eq!(*changed, serde_json::json!(["configuration"]), "{r2}");
+    }
+    ws.assert_reused_with(setting);
 
     // Run 3 (fresh workspace): global debug = 0 + project debug = "project" builds identically
     // with no --config and shares a build group.

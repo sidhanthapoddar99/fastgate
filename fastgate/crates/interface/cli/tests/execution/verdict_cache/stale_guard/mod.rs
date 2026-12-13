@@ -87,14 +87,15 @@ fn run_leaf(project: &Sample) -> (i32, Value) {
     run_targets(project, &[], &["leaf"], &[])
 }
 
-/// Whether a stored pass answered for the target as it is now. A matching pass is sometimes drawn
-/// for a check, and the target then runs again although its pass could be reused.
+/// Whether the target reused a stored pass. A run here draws no pass to check it again, so a drawn
+/// one is a fault.
 fn matched_pass(report: &Value) -> bool {
     let state = &target(report, "leaf")["cache"]["state"];
-    matches!(state.as_str(), Some("reused" | "sampled"))
+    assert_ne!(state, "sampled", "{report:#}");
+    state == "reused"
 }
 
-/// Runs `leaf` until its pass is stored and matches, from sources no longer fresh on disk.
+/// Runs `leaf` twice, which stores its pass and then reuses it, from sources no longer fresh on disk.
 fn settle_pass(project: &Sample) {
     std::thread::sleep(Duration::from_millis(2100));
     let (first, report) = run_leaf(project);

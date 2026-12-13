@@ -18,15 +18,10 @@ fn stored(report: &Value) -> bool {
         .is_some_and(|why| why.ends_with("a verified pass was stored"))
 }
 
-/// The next run matches the pass `first` stored: it reuses it, or draws it for a verification
-/// sample, which runs fresh.
-fn next_matches(f: &Fixture, first: &Value) {
-    let next = f.run("one");
+/// The next run reuses the pass `first` stored.
+fn next_reuses(f: &Fixture, first: &Value) {
+    let next = f.assert_reused();
     let cache = &next["targets"][0]["cache"];
-    assert!(
-        matches!(cache["state"].as_str(), Some("reused" | "sampled")),
-        "{next}"
-    );
     assert_eq!(cache["origin"], first["run_id"], "{next}");
 }
 
@@ -37,7 +32,7 @@ fn a_folder_made_beside_absent_inputs_during_the_run_keeps_its_pass() {
     assert!(!f.root().join("fastgate.local.toml").exists());
     let first = f.run_held(|f| fs::create_dir_all(f.root().join("target/debug")).unwrap());
     assert!(stored(&first), "{first}");
-    next_matches(&f, &first);
+    next_reuses(&f, &first);
 }
 
 #[test]
@@ -47,7 +42,7 @@ fn a_search_folder_that_gains_an_unrelated_file_during_the_run_keeps_its_pass() 
     search_behind(&mut f, bin.path());
     let first = f.run_held(|_| fs::write(bin.path().join("unrelated"), "self-updated").unwrap());
     assert!(stored(&first), "{first}");
-    next_matches(&f, &first);
+    next_reuses(&f, &first);
 }
 
 #[test]

@@ -3,8 +3,8 @@
 //! and a pass stored from its group's build is never reused by a run that builds it alone, even
 //! when both runs select as many targets and the coordinator is the one deciding.
 
-use super::{a_worker_ran, executions, reused, run_targets, workspace_with};
-use crate::common::{Sample, target};
+use super::{a_worker_ran, executions, run_targets, workspace_with};
+use crate::common::{Sample, assert_reused, target};
 use serde_json::Value;
 
 /// A run of `names`, started as a shell starts it, with `PWD` naming its folder.
@@ -13,11 +13,6 @@ fn run(project: &Sample, names: &[&str]) -> Value {
     let (exit, report) = run_targets(project, &[], names, &[("PWD", root)]);
     assert_eq!(exit, 0, "{report}");
     report
-}
-
-/// Whether the decision drew `name`'s matching pass for a verification sample, which runs fresh.
-fn sampled(report: &Value, name: &str) -> bool {
-    target(report, name)["cache"]["state"] == "sampled"
 }
 
 /// The workspace where `alpha` builds with its group beside `beta` and alone beside `gamma`:
@@ -29,22 +24,13 @@ fn workspace() -> Sample {
     })
 }
 
-/// Runs `names` once, which stores their passes as `alpha` builds there as `build`, then again
-/// until the coordinator reuses every one of them, which starts no worker. Only a lookup drawn
-/// for a verification sample runs its pass fresh, and then the run is repeated.
+/// Runs `names` once, which stores their passes as `alpha` builds there as `build`, then again,
+/// where the coordinator reuses every one of them, which starts no worker.
 fn stored_and_reused(project: &Sample, names: &[&str], build: &str) {
     let first = run(project, names);
     assert_eq!(target(&first, "alpha")["rust_build"], build, "{first}");
-    let mut settled = Value::Null;
-    for _ in 0..3 {
-        settled = run(project, names);
-        if !names.iter().any(|name| sampled(&settled, name)) {
-            break;
-        }
-    }
-    for name in names {
-        assert!(reused(&settled, name), "{name} reused its pass: {settled}");
-    }
+    let settled = run(project, names);
+    assert_reused(&settled, names);
     assert!(
         !a_worker_ran(&settled),
         "the coordinator decided the reuse: {settled}"
@@ -56,8 +42,9 @@ fn stored_and_reused(project: &Sample, names: &[&str], build: &str) {
 fn ran_fresh(project: &Sample, names: &[&str], build: &str) {
     let before = executions(project).len();
     let report = run(project, names);
-    assert!(
-        !reused(&report, "alpha") && !sampled(&report, "alpha"),
+    assert_eq!(
+        target(&report, "alpha")["cache"]["state"],
+        "fresh",
         "alpha built as {build} matched a pass built the other way: {report}"
     );
     assert_eq!(target(&report, "alpha")["rust_build"], build, "{report}");

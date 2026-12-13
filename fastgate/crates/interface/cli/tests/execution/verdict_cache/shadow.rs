@@ -73,15 +73,12 @@ impl Shadowed {
         target
     }
 
-    /// Runs until a verified pass matches; the first runs of a new checkout store none.
+    /// Runs twice: the first run stores a verified pass, and the second matches it.
     fn matched(&self) -> Value {
-        for _ in 0..4 {
-            let target = self.run();
-            if target["shadow"]["would_reuse"] == true {
-                return target;
-            }
-        }
-        panic!("no shadow run found a matching pass");
+        self.run();
+        let target = self.run();
+        assert_eq!(target["shadow"]["would_reuse"], true, "{target}");
+        target
     }
 
     fn path(&self, relative: &str) -> PathBuf {

@@ -8,7 +8,7 @@ mod refusals;
 
 use super::rust::run_targets;
 use crate::common::cargo::{generate_lockfile, write_crate, write_workspace};
-use crate::common::{Sample, commit, target};
+use crate::common::{Sample, assert_reused, commit, target};
 use serde_json::Value;
 use std::fs;
 
@@ -82,41 +82,40 @@ fn run_in_shell(project: &Sample, extra: &[&str], env: &[(&str, &str)]) -> (i32,
     run_targets(project, extra, &NAMES, &env)
 }
 
-fn reused(report: &Value, name: &str) -> bool {
-    let row = target(report, name);
-    row["reused"]["origin"].is_string() && row["cache"]["state"] == "reused"
+/// Checks that only `fresh` ran a case in the run that `report` describes, one each and with no pass
+/// reused, and that each other target reused its pass. `ran` lists the cases that ran.
+fn assert_only_ran(report: &Value, ran: &[String], fresh: &[&str]) {
+    let mut ran = ran.to_vec();
+    ran.sort_unstable();
+    assert_eq!(ran, fresh, "{report}");
+    for name in fresh {
+        let row = target(report, name);
+        assert!(row["reused"].is_null(), "{name}: {report}");
+    }
+    let others: Vec<&str> = NAMES.into_iter().filter(|n| !fresh.contains(n)).collect();
+    assert_reused(report, &others);
 }
 
-/// Reruns with `env` until one run reuses every target. A verification sample may run one fresh
-/// first.
+/// Runs every target with `env`, and checks that only `fresh`, in the order of their names, ran.
+fn ran_fresh(project: &Sample, env: &[(&str, &str)], fresh: &[&str]) -> Value {
+    let before = executions(project).len();
+    let report = run_all(project, env);
+    assert_only_ran(&report, &executions(project)[before..], fresh);
+    report
+}
+
+/// Runs every target with `env`, and checks that the coordinator decided the reuse of them all: no
+/// worker started.
 fn fully_reused(project: &Sample, env: &[(&str, &str)]) -> Value {
-    let mut last = Value::Null;
-    for _ in 0..5 {
-        let before = executions(project).len();
-        let report = run_all(project, env);
-        if executions(project).len() == before {
-            return report;
-        }
-        last = report;
-    }
-    panic!("the unchanged targets never all reused their passes: {last}");
+    let report = ran_fresh(project, env, &[]);
+    assert!(!a_worker_ran(&report), "{report}");
+    report
 }
 
 /// Whether a worker started for some target of `report`: a worker reports the width it
 /// reserved, so a run where none started used none.
 fn a_worker_ran(report: &Value) -> bool {
     report["width"].as_u64().is_some_and(|width| width > 0)
-}
-
-/// Checks that each of `names` reused its pass, unless the decision drew it for a verification
-/// sample, which runs fresh in its worker. `ran` lists the targets that ran a case in that run.
-fn reused_unless_sampled(report: &Value, names: &[&str], ran: &[String]) {
-    for name in names {
-        let sampled = target(report, name)["cache"]["state"] == "sampled";
-        assert_eq!(reused(report, name), !sampled, "{name}: {report}");
-        let fresh = ran.iter().any(|ran| ran == name);
-        assert_eq!(fresh, sampled, "{ran:?} {report}");
-    }
 }
 
 #[test]
@@ -127,34 +126,23 @@ fn a_fully_reused_run_starts_no_worker_and_an_edited_target_still_runs_fresh() {
 
     let report = fully_reused(&project, &[]);
     for name in NAMES {
-        assert!(reused(&report, name), "{name}: {report}");
         assert_eq!(target(&report, name)["reused"]["passed"], 1, "{report}");
     }
-    assert!(!a_worker_ran(&report), "{report}");
     assert_eq!(report["cases"]["passed"], 3, "{report}");
 
     // `PWD` is stripped before admission, so a `PWD` that names another folder still reuses
-    // directly in the coordinator without starting workers (unless a verification sample is drawn).
+    // directly in the coordinator without starting workers.
     let before = executions(&project).len();
     let (exit, other_pwd) = run_targets(&project, &[], &NAMES, &[("PWD", "/")]);
     assert_eq!(exit, 0, "{other_pwd}");
-    let ran = executions(&project)[before..].to_vec();
-    reused_unless_sampled(&other_pwd, &NAMES, &ran);
-    if ran.is_empty() {
-        assert!(!a_worker_ran(&other_pwd), "{other_pwd}");
-    }
+    assert_only_ran(&other_pwd, &executions(&project)[before..], &[]);
+    assert!(!a_worker_ran(&other_pwd), "{other_pwd}");
 
     let edited = format!("{}// edited\n", counted("gamma"));
     fs::write(project.dir.path().join("gamma/src/lib.rs"), edited).unwrap();
-    let before = executions(&project).len();
-    let edited = run_all(&project, &[]);
-    let ran = executions(&project)[before..].to_vec();
-    assert!(ran.contains(&"gamma".to_owned()), "{ran:?} {edited}");
-    let gamma = target(&edited, "gamma");
-    assert!(gamma["reused"].is_null(), "{edited}");
-    assert_eq!(gamma["status"], "passed", "{edited}");
+    let edited = ran_fresh(&project, &[], &["gamma"]);
+    assert_eq!(target(&edited, "gamma")["status"], "passed", "{edited}");
     assert!(a_worker_ran(&edited), "{edited}");
-    reused_unless_sampled(&edited, &["alpha", "beta"], &ran);
 }
 
 /// A worker keys a target by the very environment the coordinator looks it up with, in either
@@ -172,7 +160,6 @@ fn a_workers_pass_has_the_key_the_coordinator_asks_for_in_either_environment_mod
         });
         run_all(&project, &[]);
         assert_eq!(executions(&project).len(), 3, "{mode}");
-        let report = fully_reused(&project, &[]);
-        assert!(!a_worker_ran(&report), "{mode}: {report}");
+        fully_reused(&project, &[]);
     }
 }

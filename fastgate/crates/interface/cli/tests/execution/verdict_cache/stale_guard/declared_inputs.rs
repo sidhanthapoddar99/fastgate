@@ -8,7 +8,7 @@
 
 use super::{commit_workspace, write_with_restored_mtime};
 use crate::common::cargo::{write_crate, write_workspace};
-use crate::common::{Sample, target, write};
+use crate::common::{Sample, assert_reused, target, write};
 use crate::execution::verdict_cache::rust::run_targets;
 use serde_json::Value;
 use std::fs;
@@ -174,12 +174,13 @@ fn check_between_runs(layout: Layout, declared: bool) {
 
     if declared {
         if layout.stores_declared_pass() {
-            // Unchanged rerun must match the stored pass (reused or drawn for a sample).
+            // Unchanged rerun must reuse the stored pass.
             let (rc_same, r_same) = run_targets(&case.project, &["--why"], &["leaf2"], &[]);
             assert_eq!(rc_same, 0, "{name} unchanged rerun failed: {r_same}");
-            assert!(
-                matches!(cache_state(&r_same), "reused" | "sampled"),
-                "{name} unchanged rerun should match stored pass: {r_same}"
+            assert_eq!(
+                cache_state(&r_same),
+                "reused",
+                "{name} unchanged rerun should reuse its stored pass: {r_same}"
             );
         } else {
             let why = cache_why(&r1);
@@ -325,10 +326,7 @@ fn undeclared_compiled_and_build_script_inputs_are_stamped_and_catch_old_time_ed
     );
     let (rc2, r2) = run_targets(&project, &["--why"], &["leaf2"], &[]);
     assert_eq!(rc2, 0, "{r2}");
-    assert!(
-        matches!(cache_state(&r2), "reused" | "sampled"),
-        "unchanged rerun must match stored pass: {r2}"
-    );
+    assert_reused(&r2, &["leaf2"]);
 
     // Restored-mtime edit to shared/v.in invalidates the pass and fails.
     write_with_restored_mtime(&root.join("shared/v.in"), "4\n");
@@ -406,15 +404,7 @@ cache-inputs = 'declared'
     assert_eq!(rc1, 0, "{r1}");
     let (rc2, r2) = run_targets(&project, &["--why"], &["clean", "dirty"], &[]);
     assert_eq!(rc2, 0, "{r2}");
-    for name in ["clean", "dirty"] {
-        assert!(
-            matches!(
-                target(&r2, name)["cache"]["state"].as_str(),
-                Some("reused" | "sampled")
-            ),
-            "{name} should match stored pass: {r2}"
-        );
-    }
+    assert_reused(&r2, &["clean", "dirty"]);
 
     // Restored-mtime edit to shared/v.in invalidates ONLY `dirty` while `clean` still reuses.
     write_with_restored_mtime(&project.dir.path().join("shared/v.in"), "4\n");
@@ -425,13 +415,7 @@ cache-inputs = 'declared'
         &[],
     );
     assert_eq!(rc3, 1, "{r3}");
-    assert!(
-        matches!(
-            target(&r3, "clean")["cache"]["state"].as_str(),
-            Some("reused" | "sampled")
-        ),
-        "clean must keep reusing its pass: {r3}"
-    );
+    assert_reused(&r3, &["clean"]);
     assert_eq!(
         target(&r3, "dirty")["cache"]["state"].as_str(),
         Some("fresh"),

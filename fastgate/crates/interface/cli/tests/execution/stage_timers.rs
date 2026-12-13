@@ -260,26 +260,12 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
     assert_cold_run(&cold);
     assert_no_shared_metadata_left(fixture.sample.home.path());
 
-    let mut reused = Value::Null;
-    for _ in 0..5 {
-        let report = fixture.run_json(&[], &[]);
-        if report["width"].as_u64() == Some(0) {
-            reused = report;
-            break;
-        }
-    }
-    assert!(reused.is_object(), "expected fully reused run");
+    let reused = fixture.run_json(&[], &[]);
+    assert_eq!(reused["width"], 0, "expected fully reused run: {reused}");
     assert_reused_run(&reused);
 
-    let mut re_exec = Value::Null;
-    for _ in 0..5 {
-        let report = fixture.run_json(&[], &[("SHLVL", "2")]);
-        if report["width"].as_u64() == Some(0) {
-            re_exec = report;
-            break;
-        }
-    }
-    assert!(re_exec.is_object(), "expected fully reused re-exec run");
+    let re_exec = fixture.run_json(&[], &[("SHLVL", "2")]);
+    assert_eq!(re_exec["width"], 0, "expected fully reused run: {re_exec}");
     assert_valid_spans(&re_exec);
     assert!(has_stage(&re_exec, "session_re_exec"));
     assert_eq!(re_exec["counts"]["re_execs"].as_u64(), Some(1));
