@@ -290,8 +290,9 @@ impl RustRunner<'_> {
         if !checked.stale.is_empty() {
             early.ctx.launcher.note(&format!(
                 "native pool: {} test binaries started before the build ended did not match the \
-                 built ones; their cases run again",
-                checked.stale.len()
+                 built ones ({}); their cases run again",
+                checked.stale.len(),
+                checked.why.join(", ")
             ));
         }
         feed.forget(&checked.stale);

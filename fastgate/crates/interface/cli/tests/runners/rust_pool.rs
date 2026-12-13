@@ -318,6 +318,8 @@ fn a_target_that_ran_its_own_cases_during_its_build_still_proves_the_build_retir
             log.contains("of the cases started before the target's build ended"),
             "{log}"
         );
+        // `quick` linked before `linked` did, and what Cargo said later changed nothing for it.
+        assert!(!log.contains("run again"), "{log}");
     }
 }
 
@@ -463,4 +465,39 @@ fn a_targets_report_leaves_out_the_time_it_lends_its_slots_after_its_cases() {
         wall < lent * 1000.0,
         "wall {wall} ms holds the {lent} s lent: {doc}"
     );
+}
+
+/// The targets of the run, in the order their workers started.
+fn started(doc: &Value) -> Vec<&str> {
+    let mut starts: Vec<(f64, &str)> = doc["stages"]
+        .as_array()
+        .expect("stages")
+        .iter()
+        .filter(|stage| stage["name"] == "worker_start")
+        .filter_map(|stage| Some((stage["start_ms"].as_f64()?, stage["target"].as_str()?)))
+        .collect();
+    starts.sort_by(|a, b| a.0.total_cmp(&b.0));
+    starts.into_iter().map(|(_, target)| target).collect()
+}
+
+/// With more targets than threads, some start only when others have ended. The longest test of the
+/// run is in the last target by name, so from the second run on that target starts first.
+#[test]
+fn the_target_with_the_longest_test_starts_first_once_its_time_is_known() {
+    let quick = "#[test] fn quick() {}\n";
+    let long = "#[test] fn long() { std::thread::sleep(std::time::Duration::from_secs(1)); }\n";
+    let sample = workspace(
+        "[share]\ncpu = '2'\n\
+         [target.a]\nrunner = 'rust'\npackages = ['a']\n\
+         [target.b]\nrunner = 'rust'\npackages = ['b']\n\
+         [target.z]\nrunner = 'rust'\npackages = ['z']\n",
+        &[("a", quick), ("b", quick), ("z", long)],
+    );
+    let targets = ["a", "b", "z"];
+    let (first, exit) = run(&sample, &targets);
+    assert_eq!(exit, 0, "{first}");
+    assert_eq!(started(&first).last(), Some(&"z"), "{first}");
+    let (second, exit) = run(&sample, &targets);
+    assert_eq!(exit, 0, "{second}");
+    assert_eq!(started(&second).last(), Some(&"b"), "{second}");
 }

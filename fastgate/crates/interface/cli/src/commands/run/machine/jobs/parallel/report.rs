@@ -677,6 +677,7 @@ mod tests {
             shared_metadata: None,
             snapshots: Default::default(),
             started_at: None,
+            least: BTreeMap::new(),
         }
     }
 

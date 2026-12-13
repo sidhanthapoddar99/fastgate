@@ -1,5 +1,6 @@
 //! Dispatch the ready graph using the enclosing lease's CPU width.
 
+mod order;
 mod report;
 mod reused;
 
@@ -90,6 +91,8 @@ struct Batch {
     snapshots: BTreeMap<String, String>,
     /// Unix `(secs, nanos)` captured right before the coordinator took starting snapshots.
     started_at: Option<(i64, i64)>,
+    /// How long each target takes at least, when they cannot all start at once.
+    least: BTreeMap<String, Duration>,
 }
 
 enum WorkerEvent {
@@ -123,8 +126,10 @@ impl Driver<'_, '_> {
             shared_metadata: None,
             snapshots: BTreeMap::new(),
             started_at,
+            least: BTreeMap::new(),
         };
         self.settle_reused(&mut batch, &dir)?;
+        batch.least = self.least_times(&batch.graph);
         let driven = self.drive(&mut batch, logs);
         // Remove the coordinator's shared metadata file as soon as all workers have finished so
         // no keyed environment hashes remain in the run's log folder.
@@ -301,15 +306,11 @@ impl Driver<'_, '_> {
             .values()
             .filter_map(TargetShare::held)
             .collect();
-        let ready = batch
-            .graph
-            .nodes()
-            .filter(|id| batch.graph.state(id) == Some(State::Ready))
-            .map(|id| {
-                let (target, part) = leaf(id)?;
-                let name = part.unwrap_or(target);
-                Ok((id.clone(), name, &self.work.loaded.config.runs[name].kind))
-            });
+        let ready = order::longest_first(batch).into_iter().map(|id| {
+            let (target, part) = leaf(id)?;
+            let name = part.unwrap_or(target);
+            Ok((id.clone(), name, &self.work.loaded.config.runs[name].kind))
+        });
         let folder = |id: &JobId| match self.build_pool(id) {
             Some(fastgate_lang_rust::builds::group::BuildPool::Folder(key)) => Some(key),
             _ => None,

@@ -14,7 +14,7 @@ mod stats;
 mod worktree;
 mod write;
 
-pub use count::last_case_count;
+pub use count::{last_case_count, longest_case};
 pub use native::{native_p95, record_native};
 pub use read::{
     all_case_stats, case_history, case_stats, open_reader, open_reader_at, open_reader_within,

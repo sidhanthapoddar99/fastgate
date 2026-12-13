@@ -56,6 +56,13 @@ impl Store {
         Ok(busy)
     }
 
+    /// Drops every reading, because a lease has ended. No later look names it, so what it used since
+    /// an older reading would count as work outside fastgate, and the next run would start on too
+    /// few threads for its whole life.
+    pub(super) fn forget_cpu(&self) -> fastgate_diag::Result<()> {
+        super::entries::remove(&self.root.join(FILE))
+    }
+
     /// The ring's bytes, read without following a link or blocking, and bounded. A file that
     /// cannot be read gives none.
     fn read_stored(&self) -> Option<Vec<u8>> {

@@ -500,12 +500,12 @@ pub(crate) fn remove(path: &Path) -> fastgate_diag::Result<()> {
 mod occupancy_tests;
 
 #[cfg(all(test, target_os = "linux"))]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::store::LaunchRecord;
     use fastgate_schedule::model::{Ask, Cap, Class, Grant, Priority, Who};
 
-    fn lease(run: &str, threads: u32, memory: u64) -> Lease {
+    pub(crate) fn lease(run: &str, threads: u32, memory: u64) -> Lease {
         Lease {
             ticket: Ticket {
                 format: FORMAT,

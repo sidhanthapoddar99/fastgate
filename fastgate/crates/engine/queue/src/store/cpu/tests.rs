@@ -160,6 +160,40 @@ fn a_ring_is_written_only_when_a_reading_is_added_or_dropped() {
 mod machine_counters {
     use super::*;
 
+    /// Ends `lease`, sets it aside, and says whether the readings taken while it ran are still there.
+    fn readings_outlive(lease: &fastgate_schedule::model::Lease) -> bool {
+        let temp = tempfile::tempdir().expect("temp");
+        let store = Store::at(&temp.path().join("queue")).expect("store");
+        let admission = store.admission().expect("admission");
+        let held = store.write_lease(&admission, lease).expect("lease");
+        let ring = Ring {
+            readings: vec![sample(1_000)],
+            ..Ring::default()
+        };
+        store.write_ring(&ring, None).expect("reading");
+        held.release().expect("ended");
+        let scan = store.scan().expect("scan");
+        assert_eq!(scan.dead, [store.lease_path(lease.run())], "it has ended");
+        store.reclaim(&admission, &scan.dead).expect("set aside");
+        store.root.join(FILE).exists()
+    }
+
+    #[test]
+    fn a_lease_that_ended_takes_the_readings_from_its_time_with_it() {
+        let mut lease = super::super::super::entries::tests::lease("ended", 1, 256 << 20);
+        assert!(
+            !readings_outlive(&lease),
+            "its CPU would count as outside work"
+        );
+        lease.ticket.seq = 2;
+        lease.ticket.parent = Some(fastgate_schedule::model::Registration {
+            run: fastgate_base::RunId::new("parent").expect("run"),
+            seq: 1,
+            ledger_root: None,
+        });
+        assert!(readings_outlive(&lease), "its parent still counts it");
+    }
+
     #[test]
     fn looks_closer_together_than_the_spacing_do_not_rewrite_the_file() {
         let temp = tempfile::tempdir().expect("temp");

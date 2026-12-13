@@ -14,7 +14,7 @@
 
 use super::cargo::{Artifact, Binary, BuildMessages};
 use super::harness::{self, Choice, Inventory};
-use crate::metadata::runner::Metadata;
+use crate::metadata::runner::{Metadata, Package};
 use fastgate_base::fs::inspect::Identity;
 use fastgate_exec::process::drain::Watch;
 use fastgate_run::case::CaseId;
@@ -134,25 +134,40 @@ impl Early<'_, '_> {
                 reading.lost = true;
                 continue;
             }
-            if reading.messages.artifacts.len() > before
-                && let Some(binary) = self.linked(reading)
-            {
-                found.push(binary);
+            if reading.messages.artifacts.len() > before {
+                found.extend(self.linked(reading));
             }
         }
         found
     }
 
-    /// The test binary the newest artifact message names, when the target takes it and its
-    /// variables can be told from the messages so far.
-    fn linked(&self, reading: &mut Reading) -> Option<Binary> {
-        let artifact = reading.messages.artifacts.last()?;
-        let executable = artifact.executable()?.to_owned();
-        if !artifact.is_test() || !self.takes(artifact) || !reading.seen.insert(executable.clone())
-        {
-            return None;
-        }
-        let mut messages = reading.messages.clone();
+    /// The test binaries the target takes that the newest artifact message leaves ready to run.
+    fn linked(&self, reading: &mut Reading) -> Vec<Binary> {
+        let artifacts = &reading.messages.artifacts;
+        let ready: Vec<_> = artifacts
+            .iter()
+            .filter(|artifact| artifact.is_test() && self.takes(artifact))
+            .filter(|artifact| {
+                let package = self.metadata.find(&artifact.package_id);
+                package.is_some_and(|package| has_programs(artifact, package, artifacts))
+            })
+            .filter_map(Artifact::executable)
+            .filter(|executable| !reading.seen.contains(*executable))
+            .map(Path::to_owned)
+            .collect();
+        ready
+            .into_iter()
+            .filter_map(|executable| {
+                let binary = self.binary(&reading.messages, &executable);
+                reading.seen.insert(executable);
+                binary
+            })
+            .collect()
+    }
+
+    /// The test binary at `executable`, when its variables can be told from the messages so far.
+    fn binary(&self, messages: &BuildMessages, executable: &Path) -> Option<Binary> {
+        let mut messages = messages.clone();
         messages
             .artifacts
             .retain(|artifact| !artifact.is_test() || self.takes(artifact));
@@ -214,6 +229,26 @@ impl Early<'_, '_> {
     }
 }
 
+/// Whether every program of its package that `test` may start is built. Cargo reports an integration
+/// test before its package's programs, or even links it before them, and the programs' paths are
+/// among its variables. One that Cargo leaves out, as for a feature that is off, is never reported,
+/// so such a test starts after the build.
+fn has_programs(test: &Artifact, package: &Package, artifacts: &[Artifact]) -> bool {
+    let is = |kind: &[String], name: &str| kind.first().is_some_and(|kind| kind == name);
+    if !is(&test.target.kind, "test") && !is(&test.target.kind, "bench") {
+        return true;
+    }
+    let mut programs = package.targets.iter().filter(|one| is(&one.kind, "bin"));
+    programs.all(|program| {
+        artifacts.iter().any(|artifact| {
+            !artifact.is_test()
+                && artifact.package_id == package.id
+                && artifact.target.kind == program.kind
+                && artifact.target.name == program.name
+        })
+    })
+}
+
 /// The early binaries judged against the build.
 pub(super) struct Checked {
     /// The cases the target still has to run: every selected case except those of sound early
@@ -221,6 +256,8 @@ pub(super) struct Checked {
     pub rest: Vec<Arc<harness::Case>>,
     /// The early binaries that are not what the build gave, whose early results never count.
     pub stale: Vec<Arc<Binary>>,
+    /// Each stale binary's name with what changed, for the target's log.
+    pub why: Vec<String>,
 }
 
 /// Judges each early binary: it is sound when the build gave the same binary, it is still the same
@@ -232,7 +269,7 @@ pub(super) fn check(
     allowed: &dyn Fn(&CaseId) -> bool,
 ) -> Checked {
     let mut early = BTreeSet::new();
-    let mut stale = Vec::new();
+    let (mut stale, mut why) = (Vec::new(), Vec::new());
     for one in started {
         let listed: BTreeSet<_> = inventory
             .cases
@@ -240,14 +277,12 @@ pub(super) fn check(
             .filter(|case| case.binary.id == one.binary.id && allowed(&case.id))
             .map(|case| case.id.clone())
             .collect();
-        let sound = binaries.iter().any(|built| {
-            **built == *one.binary
-                && identity(Path::new(&built.executable)).as_ref() == Some(&one.identity)
-        }) && listed == one.ids;
-        if sound {
-            early.extend(listed);
-        } else {
-            stale.push(Arc::clone(&one.binary));
+        match changed(one, binaries, &listed) {
+            None => early.extend(listed),
+            Some(what) => {
+                why.push(format!("{}: {what}", one.binary.id));
+                stale.push(Arc::clone(&one.binary));
+            }
         }
     }
     let rest = inventory
@@ -256,7 +291,25 @@ pub(super) fn check(
         .filter(|case| allowed(&case.id) && !early.contains(&case.id))
         .cloned()
         .collect();
-    Checked { rest, stale }
+    Checked { rest, stale, why }
+}
+
+/// What makes an early binary another one than the build gave, or `None` when it is the same.
+fn changed(
+    one: &Started,
+    binaries: &[Arc<Binary>],
+    listed: &BTreeSet<CaseId>,
+) -> Option<&'static str> {
+    let Some(built) = binaries.iter().find(|built| built.id == one.binary.id) else {
+        return Some("the build did not give it");
+    };
+    if **built != *one.binary {
+        Some("its path or variables changed")
+    } else if identity(Path::new(&built.executable)).as_ref() != Some(&one.identity) {
+        Some("its file changed")
+    } else {
+        (*listed != one.ids).then_some("its list of cases changed")
+    }
 }
 
 /// The whole lines `piece` completes, each with its newline. A line's start waits in `partial`
@@ -342,6 +395,7 @@ mod tests {
         let listed = inventory(&[(&built, "one")]);
         let checked = check(&[started(&early, &["one"])], &[built], &listed, &|_| true);
         assert_eq!(checked.stale.len(), 1);
+        assert_eq!(checked.why, ["a: its path or variables changed"]);
         assert_eq!(ids(&checked.rest), ["a one"]);
     }
 
@@ -355,6 +409,7 @@ mod tests {
         let listed = inventory(&[(&a, "one")]);
         let checked = check(&[early], &[Arc::clone(&a)], &listed, &|_| true);
         assert_eq!(checked.stale.len(), 1);
+        assert_eq!(checked.why, ["a: its file changed"]);
         assert_eq!(ids(&checked.rest), ["a one"]);
     }
 
@@ -370,6 +425,7 @@ mod tests {
             &|_| true,
         );
         assert_eq!(checked.stale.len(), 1);
+        assert_eq!(checked.why, ["a: its list of cases changed"]);
         assert_eq!(ids(&checked.rest), ["a one", "a two"]);
     }
 
@@ -380,6 +436,7 @@ mod tests {
         let listed = inventory(&[(&b, "three")]);
         let checked = check(&[started(&a, &["one"])], &[b], &listed, &|_| true);
         assert_eq!(checked.stale.len(), 1);
+        assert_eq!(checked.why, ["a: the build did not give it"]);
         assert_eq!(ids(&checked.rest), ["b three"]);
     }
 
@@ -392,6 +449,36 @@ mod tests {
         let checked = check(&[started(&a, &["one"])], &[Arc::clone(&a)], &listed, &runs);
         assert!(checked.stale.is_empty());
         assert!(checked.rest.is_empty());
+    }
+
+    #[test]
+    fn an_integration_test_waits_for_every_program_of_its_package() {
+        let package: Package = serde_json::from_value(serde_json::json!({
+            "id": "app", "name": "app", "version": "0.1.0", "manifest_path": "/w/app/Cargo.toml",
+            "targets": [
+                {"name": "app", "kind": ["lib"], "doctest": true, "crate_types": ["lib"], "test": true},
+                {"name": "one", "kind": ["bin"], "doctest": false, "crate_types": ["bin"], "test": true},
+                {"name": "two", "kind": ["bin"], "doctest": false, "crate_types": ["bin"], "test": true},
+                {"name": "it", "kind": ["test"], "doctest": false, "crate_types": ["bin"], "test": true},
+            ],
+        }))
+        .unwrap();
+        let artifact = |name: &str, kind: &str, test: bool| -> Artifact {
+            serde_json::from_value(serde_json::json!({
+                "package_id": "app", "manifest_path": "/w/app/Cargo.toml",
+                "target": {"name": name, "kind": [kind]}, "profile": {"test": test},
+                "executable": format!("/w/target/debug/{name}"),
+            }))
+            .unwrap()
+        };
+        let (unit, it) = (artifact("app", "lib", true), artifact("it", "test", true));
+        let own_tests = artifact("two", "bin", true);
+        let mut built = vec![artifact("one", "bin", false), own_tests.clone()];
+        assert!(!has_programs(&it, &package, &built));
+        assert!(has_programs(&unit, &package, &built));
+        assert!(has_programs(&own_tests, &package, &built));
+        built.push(artifact("two", "bin", false));
+        assert!(has_programs(&it, &package, &built));
     }
 
     #[test]
