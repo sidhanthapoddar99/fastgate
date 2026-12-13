@@ -18,7 +18,7 @@ use crate::config::keys::project::{
     ReservedSection, RuleDef, RustClippySection, RustFormatSection, RustSection, RustTestSection,
     SelectionSection, ShareSection, StepDef, TargetDef, TestSection, TypeScriptSection,
 };
-use crate::config::keys::test_profile::{PackageProfileSection, ProfileSection};
+use crate::config::keys::test_profile::{PackageProfile, ProfileSection};
 use crate::config::tree::{Node, Value, join_index, join_key};
 use fastgate_base::amount::Unit;
 use fastgate_diag::{Diagnostic, codes};
@@ -76,46 +76,37 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
 }
 
 fn session_environment(node: &Node, faults: &mut Vec<Diagnostic>) {
-    if let Some(Node {
-        value: Value::Array(names),
-        ..
-    }) = node.at(&["strip-session-env"])
-    {
+    use crate::config::session_environment::{can_pass, can_strip, is_name};
+    type Allowed = fn(&str) -> bool;
+    let lists: [(&str, Allowed, &str); 2] = [
+        (
+            "strip-session-env",
+            can_strip,
+            "this name is reserved for tool lookup, the runtime, Git or fastgate itself",
+        ),
+        (
+            "pass-env",
+            can_pass,
+            "this name cannot be listed in `cache.pass-env` because the shell, systemd or fastgate sets or omits it per start, so the pass key does not hold it",
+        ),
+    ];
+    for (list, allowed, reserved) in lists {
+        let Some(Value::Array(names)) = node.at(&[list]).map(|node| &node.value) else {
+            continue;
+        };
         for (index, name) in names.iter().enumerate() {
             if let Value::String(value) = &name.value
-                && !crate::config::session_environment::can_strip(value)
+                && !allowed(value)
             {
-                let key = join_index("cache.strip-session-env", name.local_index.unwrap_or(index));
-                let why = if crate::config::session_environment::is_name(value) {
-                    "this name is reserved for tool lookup, the runtime, Git or fastgate itself"
+                let index = name.local_index.unwrap_or(index);
+                let why = if is_name(value) {
+                    reserved
                 } else {
                     "use one exact shell environment name per entry"
                 };
                 faults.push(name.source.place(
-                    Diagnostic::error(&fastgate_diag::codes::config::BAD_VALUE, why),
-                    &key,
-                ));
-            }
-        }
-    }
-    if let Some(Node {
-        value: Value::Array(names),
-        ..
-    }) = node.at(&["pass-env"])
-    {
-        for (index, name) in names.iter().enumerate() {
-            if let Value::String(value) = &name.value
-                && !crate::config::session_environment::can_pass(value)
-            {
-                let key = join_index("cache.pass-env", name.local_index.unwrap_or(index));
-                let why = if crate::config::session_environment::is_name(value) {
-                    "this name cannot be listed in `cache.pass-env` because the shell, systemd or fastgate sets or omits it per start, so the pass key does not hold it"
-                } else {
-                    "use one exact shell environment name per entry"
-                };
-                faults.push(name.source.place(
-                    Diagnostic::error(&fastgate_diag::codes::config::BAD_VALUE, why),
-                    &key,
+                    Diagnostic::error(&codes::config::BAD_VALUE, why),
+                    &join_index(&join_key("cache", list), index),
                 ));
             }
         }
@@ -127,9 +118,7 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     let sink = Sink::default();
     let mut faults = Vec::new();
     known_keys(tree, GLOBAL_KEYS, &sink);
-    if let Some(node) = tree.at(&["general"]) {
-        check_fields::<GlobalGeneralSection>(node, "general", &sink);
-    }
+    check_table::<GlobalGeneralSection>(tree, "general", &sink);
     if let Some(node) = tree.at(&["test"]) {
         test_section(node, &sink, &mut faults);
     }
@@ -145,9 +134,7 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
         check_fields::<GlobalCacheSection>(node, "cache", &sink);
         session_environment(node, &mut faults);
     }
-    if let Some(node) = tree.at(&["log"]) {
-        check_fields::<crate::config::keys::project::LogSection>(node, "log", &sink);
-    }
+    check_table::<crate::config::keys::project::LogSection>(tree, "log", &sink);
     if let Some(node) = tree.at(&["ram"]) {
         check_fields::<RamSection>(node, "ram", &sink);
         amounts(node, "ram", &[("budget", Unit::Memory)], &mut faults);
@@ -155,9 +142,7 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     if let Some(node) = tree.at(&["reserve"]) {
         reserve(node, &sink, &mut faults);
     }
-    if let Some(node) = tree.at(&["retention"]) {
-        check_fields::<RetentionSection>(node, "retention", &sink);
-    }
+    check_table::<RetentionSection>(tree, "retention", &sink);
     if let Some(node) = tree.at(&["db"]) {
         check_fields::<crate::config::keys::database::DbSection>(node, "db", &sink);
         faults.extend(super::database::db_section_faults(node));
@@ -177,12 +162,7 @@ fn reserve(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
         ("disk-floor", Unit::Memory),
     ];
     amounts(node, "reserve", &forms, faults);
-    if let Some(value) = node.at(&["starve-after"])
-        && let Value::String(text) = &value.value
-    {
-        let key = join_key("reserve", "starve-after");
-        faults.extend(duration::fault(text, &value.source, &key));
-    }
+    check_duration(node, "reserve", "starve-after", faults);
 }
 
 /// The form of each amount in a section. A value of the wrong type was reported already.
@@ -223,7 +203,7 @@ fn general(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
 
 fn test_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     check_fields::<TestSection>(node, "test", sink);
-    check_budget(node, "test.budget", faults);
+    check_duration(node, "test", "budget", faults);
 }
 
 fn rust_section(node: &Node, is_global: bool, sink: &Sink, faults: &mut Vec<Diagnostic>) {
@@ -245,7 +225,7 @@ fn rust_section(node: &Node, is_global: bool, sink: &Sink, faults: &mut Vec<Diag
     }
     if let Some(test) = cleaned.at(&["test"]) {
         check_fields_except::<RustTestSection>(test, "rust.test", &["profile"], sink);
-        check_budget(test, "rust.test.budget", faults);
+        check_duration(test, "rust.test", "budget", faults);
         if let Some(profile) = test.at(&["profile"]) {
             rust_profile_section(profile, sink);
         }
@@ -254,18 +234,15 @@ fn rust_section(node: &Node, is_global: bool, sink: &Sink, faults: &mut Vec<Diag
 }
 
 fn rust_check_subtables(cleaned: &Node, is_global: bool, sink: &Sink) {
-    for section in ["lint", "typecheck"] {
-        if let Some(sub) = cleaned.at(&[section]) {
-            let key = join_key("rust", section);
-            if is_global {
-                check_fields::<GlobalRustCheckSection>(sub, &key, sink);
-            } else {
-                check_fields::<RustClippySection>(sub, &key, sink);
-            }
+    for key in ["rust.lint", "rust.typecheck"] {
+        if is_global {
+            check_table::<GlobalRustCheckSection>(cleaned, key, sink);
+        } else {
+            check_table::<RustClippySection>(cleaned, key, sink);
         }
     }
-    if !is_global && let Some(format) = cleaned.at(&["format"]) {
-        check_fields::<RustFormatSection>(format, "rust.format", sink);
+    if !is_global {
+        check_table::<RustFormatSection>(cleaned, "rust.format", sink);
     }
 }
 
@@ -276,11 +253,9 @@ fn rust_profile_section(profile: &Node, sink: &Sink) {
         &["dependencies", "package"],
         sink,
     );
-    if let Some(deps) = profile.at(&["dependencies"]) {
-        check_fields::<PackageProfileSection>(deps, "rust.test.profile.dependencies", sink);
-    }
+    check_table::<PackageProfile>(profile, "rust.test.profile.dependencies", sink);
     if let Some(packages) = profile.at(&["package"]) {
-        each_entry::<PackageProfileSection>(packages, "rust.test.profile.package", sink);
+        each_entry::<PackageProfile>(packages, "rust.test.profile.package", sink);
     }
 }
 
@@ -332,7 +307,7 @@ fn go_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
     check_fields_except::<GoSection>(node, "go", &["test"], sink);
     if let Some(test) = node.at(&["test"]) {
         check_fields::<GoTestSection>(test, "go.test", sink);
-        check_budget(test, "go.test.budget", faults);
+        check_duration(test, "go.test", "budget", faults);
     }
 }
 
@@ -356,12 +331,13 @@ fn check_fields_except<T: DeserializeOwned>(node: &Node, key: &str, skip: &[&str
     check_fields::<T>(&part, key, sink);
 }
 
-fn check_budget(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
-    if let Some(budget) = node.at(&["budget"])
-        && let Value::String(text) = &budget.value
-        && let Some(d) = duration::fault(text, &budget.source, key)
+/// The form of the duration `name` in the table at `key`. A value of the wrong type was reported
+/// already.
+fn check_duration(node: &Node, key: &str, name: &str, faults: &mut Vec<Diagnostic>) {
+    if let Some(value) = node.at(&[name])
+        && let Value::String(text) = &value.value
     {
-        faults.push(d);
+        faults.extend(duration::fault(text, &value.source, &join_key(key, name)));
     }
 }
 
@@ -379,18 +355,8 @@ fn target_values(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
         if let Some(per_file) = entry.node.at(&["per-file"]) {
             per_file_values(per_file, &join_key(&at, "per-file"), faults);
         }
-        if let Some(n) = entry.node.at(&["budget"])
-            && let Value::String(text) = &n.value
-            && let Some(d) = duration::fault(text, &n.source, &join_key(&at, "budget"))
-        {
-            faults.push(d);
-        }
-        if let Some(n) = entry.node.at(&["timeout"])
-            && let Value::String(text) = &n.value
-            && let Some(d) = duration::fault(text, &n.source, &join_key(&at, "timeout"))
-        {
-            faults.push(d);
-        }
+        check_duration(&entry.node, &at, "budget", faults);
+        check_duration(&entry.node, &at, "timeout", faults);
         if let Some(n) = entry.node.at(&["owns"])
             && let Some(owns) = read::<Sourced<Vec<String>>>(n, &join_key(&at, "owns"), &quiet)
         {

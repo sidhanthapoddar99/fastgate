@@ -14,12 +14,13 @@ use super::rules::{
     must_open_inline, path_eq, rename_of,
 };
 use super::scan::{
-    Doc, Section, extract_comments, extract_comments_with_lines, scan, section_body_end,
+    Doc, Section, Stmt, extract_comments, extract_comments_with_lines, scan, section_body_end,
     split_lines, strip_bom,
 };
 use crate::config::load::migrate::normalize_standalone;
-use crate::config::tree::{Node, Value, toml_doc};
+use crate::config::tree::{Node, toml_doc};
 use fastgate_diag::{Diagnostic, codes};
+use serde_json::Value as Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -31,104 +32,69 @@ pub(super) fn verify_migration(
     is_global: bool,
     shown: &Path,
 ) -> Result<(), Vec<Diagnostic>> {
-    let (old_bom, old_body) = strip_bom(old_text);
+    let old_doc = scan(strip_bom(old_text).1);
+    prove(&old_doc, old_text, new_text, is_global).map_err(|reason| {
+        let mut error = Diagnostic::error(
+            &codes::cli::INTERNAL,
+            format!(
+                "cannot safely migrate {} ({reason}); nothing was written; move these keys by hand",
+                shown.display()
+            ),
+        );
+        for item in manual_moves(&old_doc, is_global) {
+            error = error.note(format!("move by hand: {item}"));
+        }
+        vec![error]
+    })
+}
+
+/// Every check in order, or why the first one failed.
+fn prove(old_doc: &Doc<'_>, old_text: &str, new_text: &str, is_global: bool) -> Result<(), String> {
+    verify_equivalence(old_text, new_text, is_global)?;
     let (new_bom, new_body) = strip_bom(new_text);
-    let old_doc = scan(old_body);
-    let moves = manual_moves(&old_doc, is_global);
-
-    verify_equivalence(old_text, new_text, is_global, shown, &moves)?;
-    if old_bom != new_bom {
-        return Err(vec![manual_error(
-            shown,
-            "the UTF-8 BOM changed during migration",
-            &moves,
-        )]);
+    if strip_bom(old_text).0 != new_bom {
+        return Err("the UTF-8 BOM changed during migration".into());
     }
-    verify_comments(old_body, new_body, shown, &moves)?;
-    verify_untouched_lines(&old_doc, new_body, is_global, shown, &moves)?;
-    verify_comment_tables(&old_doc, new_body, is_global, shown, &moves)?;
-    Ok(())
+    verify_comments(old_doc.src, new_body)?;
+    verify_untouched_lines(old_doc, new_body, is_global)?;
+    verify_comment_tables(old_doc, new_body, is_global)
 }
 
-fn verify_equivalence(
-    old_text: &str,
-    new_text: &str,
-    is_global: bool,
-    shown: &Path,
-    moves: &[String],
-) -> Result<(), Vec<Diagnostic>> {
-    let old_tree = parse_and_normalize(old_text, is_global, shown, false, moves)?;
-    let new_tree = parse_and_normalize(new_text, is_global, shown, true, moves)?;
-    if canonical_value(&old_tree) != canonical_value(&new_tree) {
-        return Err(vec![manual_error(
-            shown,
-            "migrated text produced different effective settings",
-            moves,
-        )]);
+fn verify_equivalence(old_text: &str, new_text: &str, is_global: bool) -> Result<(), String> {
+    let old = parse_and_normalize(old_text, is_global, false)?;
+    let new = parse_and_normalize(new_text, is_global, true)?;
+    if without_empty_tables(old.to_json()) != without_empty_tables(new.to_json()) {
+        return Err("migrated text produced different effective settings".into());
     }
     Ok(())
 }
 
-fn parse_and_normalize(
-    text: &str,
-    is_global: bool,
-    shown: &Path,
-    forbid_warnings: bool,
-    moves: &[String],
-) -> Result<Node, Vec<Diagnostic>> {
-    let (mut tree, parse_faults) = toml_doc::parse_partial(text, shown).map_err(|_| {
-        vec![manual_error(
-            shown,
-            "migrated text did not parse as valid TOML",
-            moves,
-        )]
-    })?;
+fn parse_and_normalize(text: &str, is_global: bool, forbid_warnings: bool) -> Result<Node, String> {
+    let (mut tree, parse_faults) = toml_doc::parse_partial(text, Path::new(""))
+        .map_err(|_| "migrated text did not parse as valid TOML")?;
     if !parse_faults.is_empty() {
-        return Err(vec![manual_error(
-            shown,
-            "migrated text had TOML parse faults",
-            moves,
-        )]);
+        return Err("migrated text had TOML parse faults".into());
     }
-    let (norm_faults, warnings) = normalize_standalone(&mut tree, is_global);
-    if !norm_faults.is_empty() {
-        return Err(vec![manual_error(
-            shown,
-            "migrated text had config normalization faults",
-            moves,
-        )]);
+    let (faults, warnings) = normalize_standalone(&mut tree, is_global);
+    if !faults.is_empty() {
+        return Err("migrated text had config normalization faults".into());
     }
     if forbid_warnings && !warnings.is_empty() {
-        return Err(vec![manual_error(
-            shown,
-            "migrating left deprecated keys behind",
-            moves,
-        )]);
+        return Err("migrating left deprecated keys behind".into());
     }
     Ok(tree)
 }
 
-fn verify_comments(
-    old_body: &str,
-    new_body: &str,
-    shown: &Path,
-    moves: &[String],
-) -> Result<(), Vec<Diagnostic>> {
-    let old_counts = comment_counts(old_body);
-    let new_counts = comment_counts(new_body);
-    if old_counts != new_counts {
-        return Err(vec![manual_error(
-            shown,
-            "migrating changed or dropped comments",
-            moves,
-        )]);
+fn verify_comments(old_body: &str, new_body: &str) -> Result<(), String> {
+    if comment_counts(old_body) != comment_counts(new_body) {
+        return Err("migrating changed or dropped comments".into());
     }
     Ok(())
 }
 
 fn comment_counts(body: &str) -> BTreeMap<&str, usize> {
     let mut counts = BTreeMap::new();
-    for comment in extract_comments(body) {
+    for (_, comment) in extract_comments(body) {
         *counts.entry(comment).or_insert(0) += 1;
     }
     counts
@@ -138,9 +104,7 @@ fn verify_untouched_lines(
     old_doc: &Doc<'_>,
     new_body: &str,
     is_global: bool,
-    shown: &Path,
-    moves: &[String],
-) -> Result<(), Vec<Diagnostic>> {
+) -> Result<(), String> {
     let allowed = movable_or_old_lines(old_doc, is_global);
     let new_lines = split_lines(new_body);
     let old_eof_no_nl = !old_doc.src.ends_with('\n');
@@ -151,15 +115,9 @@ fn verify_untouched_lines(
             continue;
         }
         let allow_cr_append = old_eof_no_nl && idx == last_old_idx;
-        let found = find_matching_line(&new_lines, pos, old_line.text, allow_cr_append);
-        let Some(next) = found else {
-            return Err(vec![manual_error(
-                shown,
-                &format!("untouched line {} changed or moved out of order", idx + 1),
-                moves,
-            )]);
-        };
-        pos = next + 1;
+        pos = find_matching_line(&new_lines, pos, old_line.text, allow_cr_append)
+            .ok_or_else(|| format!("untouched line {} changed or moved out of order", idx + 1))?
+            + 1;
     }
     Ok(())
 }
@@ -171,13 +129,7 @@ enum TableId {
     Array(Vec<String>, usize),
 }
 
-fn verify_comment_tables(
-    old_doc: &Doc<'_>,
-    new_body: &str,
-    is_global: bool,
-    shown: &Path,
-    moves: &[String],
-) -> Result<(), Vec<Diagnostic>> {
+fn verify_comment_tables(old_doc: &Doc<'_>, new_body: &str, is_global: bool) -> Result<(), String> {
     let new_doc = scan(new_body);
     let old_owners = line_table_owners(old_doc);
     let new_owners = line_table_owners(&new_doc);
@@ -186,7 +138,7 @@ fn verify_comment_tables(
     let leading_extra = allowed_leading_comment_landings(old_doc, is_global);
 
     let mut old_fixed: BTreeMap<(TableId, &str), usize> = BTreeMap::new();
-    for (line_idx, text) in extract_comments_with_lines(old_doc.src, &old_doc.lines) {
+    for (line_idx, text) in extract_comments_with_lines(old_doc) {
         if movable_lines.contains(&line_idx) {
             continue;
         }
@@ -195,7 +147,7 @@ fn verify_comment_tables(
     }
 
     let mut new_all: BTreeMap<(TableId, &str), usize> = BTreeMap::new();
-    for (line_idx, text) in extract_comments_with_lines(new_doc.src, &new_doc.lines) {
+    for (line_idx, text) in extract_comments_with_lines(&new_doc) {
         let owner = new_owners[line_idx].clone();
         *new_all.entry((owner, text)).or_insert(0) += 1;
     }
@@ -203,11 +155,10 @@ fn verify_comment_tables(
     for (key, &old_count) in &old_fixed {
         let new_count = new_all.get(key).copied().unwrap_or(0);
         if new_count < old_count {
-            return Err(vec![manual_error(
-                shown,
-                &format!("comment `{}` changed the table it stands in", key.1),
-                moves,
-            )]);
+            return Err(format!(
+                "comment `{}` changed the table it stands in",
+                key.1
+            ));
         }
     }
     for (key, &new_count) in &new_all {
@@ -217,11 +168,7 @@ fn verify_comment_tables(
         let old_count = old_fixed.get(key).copied().unwrap_or(0);
         let extra = leading_extra.get(key).copied().unwrap_or(0);
         if new_count > old_count + extra {
-            return Err(vec![manual_error(
-                shown,
-                &format!("comment `{}` moved into an unrelated table", key.1),
-                moves,
-            )]);
+            return Err(format!("comment `{}` moved into an unrelated table", key.1));
         }
     }
     Ok(())
@@ -246,22 +193,25 @@ fn section_table_ids(doc: &Doc<'_>) -> Vec<TableId> {
     sec_ids
 }
 
+/// Whether a statement holds an old key or opens into tables, so its lines may change.
+fn is_touched(stmt: &Stmt, is_global: bool, dest_prefixes: &BTreeSet<Vec<String>>) -> bool {
+    rename_of(&stmt.full_path, is_global).is_some()
+        || path_eq(&stmt.full_path, "testing")
+        || must_open_inline(stmt, is_global, dest_prefixes)
+}
+
 fn section_is_old(sec: &Section, is_global: bool, dest_prefixes: &BTreeSet<Vec<String>>) -> bool {
-    let Some(header) = &sec.header else {
+    let Some(header) = sec.header.as_ref().filter(|header| !header.is_array) else {
         return false;
     };
-    if header.is_array {
-        return false;
+    if path_eq(&header.path, "testing") {
+        return true;
     }
-    let all_stmts_touched = !sec.stmts.is_empty()
-        && sec.stmts.iter().all(|stmt| {
-            rename_of(&stmt.full_path, is_global).is_some()
-                || path_eq(&stmt.full_path, &["testing"])
-                || must_open_inline(stmt, is_global, dest_prefixes)
-        });
-    path_eq(&header.path, &["testing"])
-        || (sec.stmts.is_empty() && is_empty_old_table(&header.path, is_global))
-        || all_stmts_touched
+    if sec.stmts.is_empty() {
+        return is_empty_old_table(&header.path, is_global);
+    }
+    let touched = |stmt| is_touched(stmt, is_global, dest_prefixes);
+    sec.stmts.iter().all(touched)
 }
 
 /// Comments standing directly above an old section header that may be removed stay in place, so
@@ -278,9 +228,7 @@ fn allowed_leading_comment_landings<'a>(
         .map(|sec| section_is_old(sec, is_global, &dest_prefixes))
         .collect();
     let comments_by_line: BTreeMap<usize, &'a str> =
-        extract_comments_with_lines(old_doc.src, &old_doc.lines)
-            .into_iter()
-            .collect();
+        extract_comments_with_lines(old_doc).into_iter().collect();
     let mut allowed: BTreeMap<(TableId, &'a str), usize> = BTreeMap::new();
     for (sec_idx, sec) in old_doc.sections.iter().enumerate() {
         if !is_old[sec_idx] {
@@ -347,7 +295,7 @@ fn allowed_comment_receivers(old_doc: &Doc<'_>, is_global: bool) -> BTreeSet<Tab
             && let Some(dst) = empty_old_table_replacement(&header.path, is_global)
         {
             allowed.insert(TableId::Table(dst));
-            if path_eq(&header.path, &["defaults"]) {
+            if path_eq(&header.path, "defaults") {
                 allowed.insert(TableId::Table(vec!["general".to_owned()]));
             }
         }
@@ -404,29 +352,15 @@ fn mark_section_lines(
 ) {
     let floor = sec.header.as_ref().map_or(0, |h| h.line_idx + 1);
     let body_end = section_body_end(doc, sec);
-    let all_stmts_touched = !sec.stmts.is_empty()
-        && sec.stmts.iter().all(|stmt| {
-            rename_of(&stmt.full_path, is_global).is_some()
-                || path_eq(&stmt.full_path, &["testing"])
-                || must_open_inline(stmt, is_global, dest_prefixes)
-        });
     if let Some(header) = &sec.header
-        && !header.is_array
+        && section_is_old(sec, is_global, dest_prefixes)
     {
-        let old_section = path_eq(&header.path, &["testing"])
-            || (sec.stmts.is_empty() && is_empty_old_table(&header.path, is_global))
-            || all_stmts_touched;
-        if old_section {
-            marked.insert(header.line_idx);
-            mark_leading_comments(doc, header.line_idx, 0, marked);
-            mark_comments_in_range(doc, floor, body_end, marked);
-        }
+        marked.insert(header.line_idx);
+        mark_leading_comments(doc, header.line_idx, 0, marked);
+        mark_comments_in_range(doc, floor, body_end, marked);
     }
     for (stmt_idx, stmt) in sec.stmts.iter().enumerate() {
-        let touched = rename_of(&stmt.full_path, is_global).is_some()
-            || path_eq(&stmt.full_path, &["testing"])
-            || must_open_inline(stmt, is_global, dest_prefixes);
-        if !touched {
+        if !is_touched(stmt, is_global, dest_prefixes) {
             continue;
         }
         for line_idx in stmt.first_line..=stmt.last_line {
@@ -466,44 +400,15 @@ fn mark_leading_comments(
     }
 }
 
-fn manual_error(shown: &Path, reason: &str, moves: &[String]) -> Diagnostic {
-    let mut diag = Diagnostic::error(
-        &codes::cli::INTERNAL,
-        format!(
-            "cannot safely migrate {} ({reason}); nothing was written; move these keys by hand",
-            shown.display()
-        ),
-    );
-    for item in moves {
-        diag = diag.note(format!("move by hand: {item}"));
-    }
-    diag
-}
-
-fn canonical_value(node: &Node) -> serde_json::Value {
-    match &node.value {
-        Value::String(s) => serde_json::json!(s),
-        Value::Integer(n) => serde_json::json!(n),
-        Value::Float(f) => serde_json::json!(f),
-        Value::Bool(b) => serde_json::json!(b),
-        Value::Datetime(d) => serde_json::json!(d),
-        Value::Array(items) => {
-            serde_json::Value::Array(items.iter().map(canonical_value).collect())
-        }
-        Value::Table(t) => {
-            let ordered: BTreeMap<String, serde_json::Value> = t
-                .entries
-                .iter()
-                .filter_map(|(k, e)| {
-                    let v = canonical_value(&e.node);
-                    if matches!(&v, serde_json::Value::Object(map) if map.is_empty()) {
-                        None
-                    } else {
-                        Some((k.clone(), v))
-                    }
-                })
-                .collect();
-            serde_json::Value::Object(ordered.into_iter().collect())
-        }
+/// `value` without the tables that hold nothing, which set nothing.
+fn without_empty_tables(value: Json) -> Json {
+    match value {
+        Json::Array(items) => items.into_iter().map(without_empty_tables).collect(),
+        Json::Object(map) => map
+            .into_iter()
+            .map(|(key, value)| (key, without_empty_tables(value)))
+            .filter(|(_, value)| !value.as_object().is_some_and(|map| map.is_empty()))
+            .collect(),
+        leaf => leaf,
     }
 }

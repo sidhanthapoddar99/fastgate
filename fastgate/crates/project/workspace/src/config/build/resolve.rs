@@ -14,7 +14,7 @@ use crate::config::de::Sourced;
 use crate::config::keys::project::{self, ProjectFile, Runner, TargetDef};
 use crate::config::load::Layer;
 use crate::select::model::{Group, Name};
-use crate::select::{GroupEdges, Model, Rung, SelectionKind, Target, Tier};
+use crate::select::{GroupEdges, Model, Rung, Target, Tier};
 use fastgate_diag::{Diagnostic, Location, codes};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -114,7 +114,7 @@ pub fn resolve(
     let paths = Paths::new(root, home, file, &mut faults);
     let resolver = Resolver::new(layers);
     let budget = resolver.default_budget(&mut faults);
-    let default_tier = tier(resolver.tier());
+    let default_tier = resolver.tier();
     let log = log_of(&file.log, root, home, &mut faults);
     let mut model = Model {
         ignore_untracked: patterns(&file.selection.ignore_untracked, &mut faults),
@@ -168,7 +168,7 @@ pub fn resolve(
         check_name(name, target, "target", &mut faults);
         check_lease_env(&target.value.env, &mut faults);
         model.rules.extend(owns_rule(name, target, &mut faults));
-        let effective_tier = tier(resolver.target_tier(name));
+        let effective_tier = resolver.target_tier(name);
         let t = target_of(target, effective_tier, &mut faults);
         let heavy = t.tier == Tier::Heavy;
         if let Some(tool) = target.value.runner.tool() {
@@ -251,7 +251,7 @@ fn apply_joined_run(
 ) {
     match &mut run.kind {
         RunKind::Rust(test) => {
-            test.threads = resolver.target_threads(name, Runner::Rust, project::Rung::Test);
+            test.threads = resolver.target_threads(name, Runner::Rust, Rung::Test);
             if test.build.profile.is_none() {
                 test.build.settings = BuildSettings {
                     profile: Box::new(test_profile.clone()),
@@ -261,7 +261,7 @@ fn apply_joined_run(
             }
         }
         RunKind::Go(go) => {
-            go.threads = resolver.target_threads(name, Runner::Go, project::Rung::Test);
+            go.threads = resolver.target_threads(name, Runner::Go, Rung::Test);
         }
         _ => {}
     }
@@ -369,30 +369,14 @@ fn target_of(
 ) -> Target {
     let def = &target.value;
     Target {
-        rung: match def.rung {
-            project::Rung::Lint => Rung::Lint,
-            project::Rung::Format => Rung::Format,
-            project::Rung::Typecheck => Rung::Typecheck,
-            project::Rung::Test => Rung::Test,
-        },
-        selection: match def.selection {
-            project::Selection::Default => SelectionKind::Default,
-            project::Selection::Affected => SelectionKind::Affected,
-            project::Selection::OptIn => SelectionKind::OptIn,
-        },
-        tier: def.tier.map_or(default_tier, tier),
+        rung: def.rung,
+        selection: def.selection,
+        tier: def.tier.unwrap_or(default_tier),
         reaches: names(&def.reaches, faults),
         reads: patterns(&def.reads, faults),
         covered_by: names(&def.covered_by, faults),
         follows: names(&def.follows, faults),
         description: def.description.clone(),
         source: location(target, faults),
-    }
-}
-
-fn tier(t: project::Tier) -> Tier {
-    match t {
-        project::Tier::Fast => Tier::Fast,
-        project::Tier::Heavy => Tier::Heavy,
     }
 }

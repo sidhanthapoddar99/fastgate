@@ -37,7 +37,7 @@ pub fn set_values(loaded: &Loaded) -> Vec<Row> {
     leaves(&loaded.tree, &mut Vec::new(), &mut |path, node| {
         rows.push(Row {
             key: dotted(path),
-            value: to_json(node),
+            value: node.to_json(),
             source: node.source.clone(),
             from_key: None,
             overrides: shadows(loaded, path, &node.source),
@@ -158,7 +158,7 @@ fn shadows(loaded: &Loaded, path: &[Step], winner: &Source) -> Vec<Shadow> {
         .filter_map(|l| node_at(&l.tree, path))
         .filter(|n| &n.source != winner)
         .map(|n| Shadow {
-            value: to_json(n),
+            value: n.to_json(),
             source: n.source.clone(),
         })
         .collect()
@@ -238,20 +238,4 @@ fn dotted(path: &[Step]) -> String {
         Step::Key(k) => join_key(&acc, k),
         Step::Index(i) => join_index(&acc, *i),
     })
-}
-
-fn to_json(node: &Node) -> Json {
-    match &node.value {
-        Value::String(s) | Value::Datetime(s) => Json::from(s.as_str()),
-        Value::Integer(i) => Json::from(*i),
-        Value::Float(x) => Json::from(*x),
-        Value::Bool(b) => Json::from(*b),
-        Value::Array(items) => Json::Array(items.iter().map(to_json).collect()),
-        Value::Table(t) => Json::Object(
-            t.entries
-                .iter()
-                .map(|(k, e)| (k.clone(), to_json(&e.node)))
-                .collect(),
-        ),
-    }
 }

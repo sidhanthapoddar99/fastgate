@@ -228,7 +228,7 @@ fn file_changed_on_disk_between_read_and_write_refuses_and_writes_nothing() {
 }
 
 /// The file after the rewrite, which must also pass all three pre-write checks.
-fn rewritten(text: &str) -> String {
+pub(super) fn rewritten(text: &str) -> String {
     let shown = Path::new("fastgate.toml");
     let new = rewrite::rewrite_toml(text, false, "fastgate.toml").expect("rewrites");
     verify::verify_migration(text, &new, false, shown).expect("passes all three checks");

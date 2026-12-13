@@ -12,7 +12,7 @@ mod verify;
 
 use crate::config::de::{Sink, Sourced, read};
 use crate::config::keys::global::GLOBAL_FILE;
-use crate::config::load::migrate::{RENAMES, normalize_standalone};
+use crate::config::load::migrate::{RENAMES, normalize_standalone, parts};
 use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, find};
 use crate::config::tree::{json_doc, toml_doc};
 use fastgate_base::fs::file as fs_file;
@@ -89,7 +89,7 @@ pub fn migrate_global(dir: &Path, opts: MigrateOptions) -> Result<MigrateReport,
     let exists = match fs::symlink_metadata(&file) {
         Ok(_) => true,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(e) => return Err(vec![read_err(&file, &e)]),
+        Err(e) => return Err(read_err(&file, &e)),
     };
     let files = if exists {
         let target = resolve_editable_path(&file)?;
@@ -145,7 +145,7 @@ fn dedupe_by_file_id(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, Vec<Diagnostic
     let mut seen = BTreeSet::new();
     let mut out = Vec::with_capacity(paths.len());
     for path in paths {
-        let id = fs_file::id_following(&path).map_err(|e| vec![read_err(&path, &e)])?;
+        let id = fs_file::id_following(&path).map_err(|e| read_err(&path, &e))?;
         if seen.insert(id) {
             out.push(path);
         }
@@ -249,42 +249,36 @@ fn write_planned_with(
 }
 
 fn check_before_write(path: &Path, expected_text: &str) -> Result<(), Vec<Diagnostic>> {
-    let lmeta = fs::symlink_metadata(path).map_err(|e| vec![read_err(path, &e)])?;
+    let lmeta = fs::symlink_metadata(path).map_err(|e| read_err(path, &e))?;
     if !lmeta.file_type().is_file() {
-        return Err(vec![Diagnostic::error(
-            &codes::config::UNREADABLE,
-            format!("{} is not a regular file", path.display()),
-        )]);
+        return Err(unreadable(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
     }
-    let mut file = fs::File::open(path).map_err(|e| vec![read_err(path, &e)])?;
-    let meta = file.metadata().map_err(|e| vec![read_err(path, &e)])?;
-    let nlink = fs_file::hard_link_count(&file).map_err(|e| vec![read_err(path, &e)])?;
+    let mut file = fs::File::open(path).map_err(|e| read_err(path, &e))?;
+    let meta = file.metadata().map_err(|e| read_err(path, &e))?;
+    let nlink = fs_file::hard_link_count(&file).map_err(|e| read_err(path, &e))?;
     if nlink > 1 {
-        return Err(vec![Diagnostic::error(
-            &codes::config::UNREADABLE,
-            format!(
-                "{} has {nlink} hard links; migrating would break the link; nothing was written",
-                path.display()
-            ),
-        )]);
+        return Err(unreadable(format!(
+            "{} has {nlink} hard links; migrating would break the link; nothing was written",
+            path.display()
+        )));
     }
     if !fs_file::is_writable(path, &meta) {
-        return Err(vec![Diagnostic::error(
-            &codes::config::UNREADABLE,
-            format!("{} is read-only; nothing was written", path.display()),
-        )]);
+        return Err(unreadable(format!(
+            "{} is read-only; nothing was written",
+            path.display()
+        )));
     }
     let mut current = String::new();
     file.read_to_string(&mut current)
-        .map_err(|e| vec![read_err(path, &e)])?;
+        .map_err(|e| read_err(path, &e))?;
     if current != expected_text {
-        return Err(vec![Diagnostic::error(
-            &codes::config::UNREADABLE,
-            format!(
-                "{} changed on disk while migrating; nothing was written; rerun `fastgate config migrate`",
-                path.display()
-            ),
-        )]);
+        return Err(unreadable(format!(
+            "{} changed on disk while migrating; nothing was written; rerun `fastgate config migrate`",
+            path.display()
+        )));
     }
     Ok(())
 }
@@ -293,7 +287,7 @@ fn inspect_extra_json(root: &Path, path: &Path) -> Result<Vec<ExtraOldKey>, Vec<
     match fs::symlink_metadata(path) {
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(vec![read_err(path, &e)]),
+        Err(e) => return Err(read_err(path, &e)),
     }
     let target = resolve_editable_path(path)?;
     let text = read_regular_file(&target)?;
@@ -307,11 +301,11 @@ fn inspect_extra_json(root: &Path, path: &Path) -> Result<Vec<ExtraOldKey>, Vec<
         });
     }
     for r in RENAMES.iter().filter(|r| r.in_project) {
-        if tree.at(r.old).is_some() {
+        if tree.at(&parts(r.old)).is_some() {
             found.push(ExtraOldKey {
                 file: target.clone(),
-                old_key: r.old_dotted.into(),
-                new_key: r.new_dotted.into(),
+                old_key: r.old.into(),
+                new_key: r.new.into(),
             });
         }
     }
@@ -320,43 +314,44 @@ fn inspect_extra_json(root: &Path, path: &Path) -> Result<Vec<ExtraOldKey>, Vec<
 
 /// Resolves a symlink to the regular file it points to; keeps a plain regular file path unchanged.
 fn resolve_editable_path(path: &Path) -> Result<PathBuf, Vec<Diagnostic>> {
-    let lmeta = fs::symlink_metadata(path).map_err(|e| vec![read_err(path, &e)])?;
+    let lmeta = fs::symlink_metadata(path).map_err(|e| read_err(path, &e))?;
     if fs_file::is_link(&lmeta) {
-        let target = fastgate_base::path::canonical(path).map_err(|e| vec![read_err(path, &e)])?;
-        let meta = fs::metadata(&target).map_err(|e| vec![read_err(&target, &e)])?;
+        let target = fastgate_base::path::canonical(path).map_err(|e| read_err(path, &e))?;
+        let meta = fs::metadata(&target).map_err(|e| read_err(&target, &e))?;
         if !meta.file_type().is_file() {
-            return Err(vec![Diagnostic::error(
-                &codes::config::UNREADABLE,
-                format!("{} is not a regular file", target.display()),
-            )]);
+            return Err(unreadable(format!(
+                "{} is not a regular file",
+                target.display()
+            )));
         }
         return Ok(target);
     }
     if !lmeta.file_type().is_file() {
-        return Err(vec![Diagnostic::error(
-            &codes::config::UNREADABLE,
-            format!("{} is not a regular file", path.display()),
-        )]);
+        return Err(unreadable(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
     }
     Ok(path.to_path_buf())
 }
 
 fn read_regular_file(path: &Path) -> Result<String, Vec<Diagnostic>> {
-    let meta = fs::symlink_metadata(path).map_err(|e| vec![read_err(path, &e)])?;
+    let meta = fs::symlink_metadata(path).map_err(|e| read_err(path, &e))?;
     if !meta.file_type().is_file() {
-        return Err(vec![Diagnostic::error(
-            &codes::config::UNREADABLE,
-            format!("{} is not a regular file", path.display()),
-        )]);
+        return Err(unreadable(format!(
+            "{} is not a regular file",
+            path.display()
+        )));
     }
-    fs::read_to_string(path).map_err(|e| vec![read_err(path, &e)])
+    fs::read_to_string(path).map_err(|e| read_err(path, &e))
 }
 
-fn read_err(path: &Path, err: &std::io::Error) -> Diagnostic {
-    Diagnostic::error(
-        &codes::config::UNREADABLE,
-        format!("could not read {}: {err}", path.display()),
-    )
+fn read_err(path: &Path, err: &std::io::Error) -> Vec<Diagnostic> {
+    unreadable(format!("could not read {}: {err}", path.display()))
+}
+
+fn unreadable(why: String) -> Vec<Diagnostic> {
+    vec![Diagnostic::error(&codes::config::UNREADABLE, why)]
 }
 
 fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), Vec<Diagnostic>> {
@@ -373,10 +368,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), Vec<Diagnostic>> {
 }
 
 fn write_err(path: &Path, err: &std::io::Error) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(
-        &codes::config::UNREADABLE,
-        format!("could not write {}: {err}", path.display()),
-    )]
+    unreadable(format!("could not write {}: {err}", path.display()))
 }
 
 fn shown_path(root: &Path, path: &Path) -> PathBuf {

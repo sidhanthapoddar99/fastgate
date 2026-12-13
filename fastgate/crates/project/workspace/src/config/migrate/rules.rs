@@ -1,7 +1,7 @@
 //! Shared classification of old config keys, headers, and manual migration descriptions.
 
 use super::scan::{Doc, InlineEntry, InlineTableInfo, Stmt};
-use crate::config::load::migrate::{EMPTY_TABLES, RENAMES};
+use crate::config::load::migrate::{OLD_TABLES, RENAMES};
 use std::collections::BTreeSet;
 
 /// Maps an old full key path to its new canonical full key path, when one exists.
@@ -12,55 +12,36 @@ pub(super) fn rename_of(path: &[String], is_global: bool) -> Option<Vec<String>>
         out.extend(path[1..].iter().cloned());
         return Some(out);
     }
-    for r in RENAMES {
-        let applies = if is_global { r.in_global } else { r.in_project };
-        if applies && path_eq(path, r.old) {
-            return Some(r.new.iter().map(|&s| s.to_owned()).collect());
-        }
-    }
-    None
+    let rename = RENAMES
+        .iter()
+        .find(|r| r.applies(is_global) && path_eq(path, r.old))?;
+    Some(owned(rename.new))
 }
 
 /// Whether `path` names an old table that produces a deprecation warning when empty.
 pub(super) fn is_empty_old_table(path: &[String], is_global: bool) -> bool {
-    if path_eq(path, &["testing"]) {
-        return true;
-    }
-    EMPTY_TABLES.iter().any(|empty| {
-        let applies = if is_global {
-            empty.in_global
-        } else {
-            empty.in_project
-        };
-        applies && path_eq(path, empty.path)
-    })
+    empty_old_table_replacement(path, is_global).is_some()
 }
 
 /// Default replacement table for an empty old table, used when its comments would otherwise fall
 /// under a preceding unrelated table.
 pub(super) fn empty_old_table_replacement(path: &[String], is_global: bool) -> Option<Vec<String>> {
-    if path_eq(path, &["testing"]) || path_eq(path, &["defaults"]) {
-        return Some(vec!["test".to_owned()]);
+    if path_eq(path, "testing") {
+        return Some(owned("test"));
     }
-    if path_eq(path, &["project"]) {
-        return Some(vec!["general".to_owned()]);
-    }
-    if path_eq(path, &["rust", "test-profile"]) {
-        return Some(vec![
-            "rust".to_owned(),
-            "test".to_owned(),
-            "profile".to_owned(),
-        ]);
-    }
-    if is_global && path_eq(path, &["builds"]) {
-        return Some(vec!["ram".to_owned()]);
-    }
-    None
+    let table = OLD_TABLES
+        .iter()
+        .find(|t| t.applies(is_global) && path_eq(path, t.old))?;
+    Some(owned(table.new))
 }
 
-/// Whether `path` equals a static slice of segment names.
-pub(super) fn path_eq(path: &[String], expected: &[&str]) -> bool {
-    path.len() == expected.len() && path.iter().zip(expected).all(|(a, b)| a == b)
+/// Whether `path` is the key or table that `dotted` spells.
+pub(super) fn path_eq(path: &[String], dotted: &str) -> bool {
+    path.iter().eq(dotted.split('.'))
+}
+
+fn owned(dotted: &str) -> Vec<String> {
+    dotted.split('.').map(str::to_owned).collect()
 }
 
 /// Formats a TOML key path as dotted text, quoting segments that are not bare keys.
@@ -153,7 +134,7 @@ pub(super) fn must_open_inline(
     let Some(info) = &stmt.inline_table else {
         return false;
     };
-    if path_eq(&stmt.full_path, &["testing"]) {
+    if path_eq(&stmt.full_path, "testing") {
         return dest_prefixes.contains(&vec!["test".to_owned()]);
     }
     if info.entries.is_empty() && is_empty_old_table(&stmt.full_path, is_global) {
@@ -169,7 +150,7 @@ pub(super) fn manual_moves(doc: &Doc<'_>, is_global: bool) -> Vec<String> {
         if let Some(header) = &sec.header
             && !header.is_array
         {
-            if path_eq(&header.path, &["testing"]) {
+            if path_eq(&header.path, "testing") {
                 moves.push("[testing] -> [test]".to_owned());
             } else if sec.stmts.is_empty() && is_empty_old_table(&header.path, is_global) {
                 moves.push(format!("remove empty `[{}]`", format_path(&header.path)));
@@ -191,7 +172,7 @@ fn collect_manual_stmt(stmt: &Stmt, is_global: bool, moves: &mut Vec<String>) {
         ));
         return;
     }
-    if path_eq(&stmt.full_path, &["testing"]) {
+    if path_eq(&stmt.full_path, "testing") {
         moves.push("testing -> test".to_owned());
         return;
     }

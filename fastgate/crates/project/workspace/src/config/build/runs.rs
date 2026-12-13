@@ -392,14 +392,11 @@ fn command_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Op
         return per_file::kind(target, per_file, faults);
     }
     let Some(argv) = &def.command else {
-        let mut d = target.diagnostic(
+        faults.push(target.child_diagnostic(
+            "command",
             &codes::config::MISSING_KEY,
             "give `command` or `per-file` when `runner = \"command\"`",
-        );
-        if let Some(loc) = &mut d.location {
-            loc.key = Some(format!("{}.command", target.key));
-        }
-        faults.push(d);
+        ));
         return None;
     };
     if let Some(d) = command_fault(argv) {
@@ -415,14 +412,11 @@ fn command_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Op
 
 fn parts_kind(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) -> Option<RunKind> {
     let Some(parts) = &target.value.parts else {
-        let mut d = target.diagnostic(
+        faults.push(target.child_diagnostic(
+            "parts",
             &codes::config::MISSING_KEY,
             "`parts` is required for the parts runner",
-        );
-        if let Some(loc) = &mut d.location {
-            loc.key = Some(format!("{}.parts", target.key));
-        }
-        faults.push(d);
+        ));
         return None;
     };
     if parts.value.is_empty() {
@@ -576,20 +570,21 @@ fn cargo_paths(
     Some((manifest, manifest_declared, target_dir))
 }
 
+/// A `timeout` key's value, or the default; a value that does not parse is a fault.
+pub(super) fn timeout_of(key: Option<&Sourced<String>>, faults: &mut Vec<Diagnostic>) -> Duration {
+    key.and_then(|key| duration_of(key, faults))
+        .unwrap_or(DEFAULT_TIMEOUT)
+}
+
+fn duration_of(key: &Sourced<String>, faults: &mut Vec<Diagnostic>) -> Option<Duration> {
+    fastgate_base::duration::parse(&key.value)
+        .inspect_err(|_| faults.extend(duration::fault(&key.value, &key.source, &key.key)))
+        .ok()
+}
+
 /// The case budget: the target's own, else `defaults.budget` for a fast-tier target whose runner
 /// reports cases. A heavy target that reports cases must set its own, because the fast budget
 /// would fail it and no other number is written down.
-/// A `timeout` key's value, or the default; a value that does not parse is a fault.
-pub(super) fn timeout_of(key: Option<&Sourced<String>>, faults: &mut Vec<Diagnostic>) -> Duration {
-    let Some(t) = key else {
-        return DEFAULT_TIMEOUT;
-    };
-    fastgate_base::duration::parse(&t.value).unwrap_or_else(|_| {
-        faults.extend(duration::fault(&t.value, &t.source, &t.key));
-        DEFAULT_TIMEOUT
-    })
-}
-
 fn budget_of(
     target: &Sourced<TargetDef>,
     heavy: bool,
@@ -597,119 +592,87 @@ fn budget_of(
     fast_budget: Duration,
     faults: &mut Vec<Diagnostic>,
 ) -> Option<Duration> {
-    if let Some(b) = &target.value.budget {
-        return match fastgate_base::duration::parse(&b.value) {
-            Ok(d) => Some(d),
-            Err(_) => {
-                faults.extend(duration::fault(&b.value, &b.source, &b.key));
-                None
-            }
-        };
+    if let Some(budget) = &target.value.budget {
+        return duration_of(budget, faults);
     }
     if !per_case {
         return None;
     }
     if heavy {
-        let mut d = target.diagnostic(
+        faults.push(target.child_diagnostic(
+            "budget",
             &codes::run::HEAVY_WITHOUT_BUDGET,
             "a heavy-tier target needs its own `budget`",
-        );
-        if let Some(loc) = &mut d.location {
-            loc.key = Some(format!("{}.budget", target.key));
-        }
-        faults.push(d);
+        ));
         return None;
     }
     Some(fast_budget)
 }
 
+/// The order a tool's unread keys are reported in. A test runner's go in the order of the list.
+const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features filter \
+    run-ignored target-dir wrap case-wrap env budget needs parts threads lib bins tests test doc \
+    profile";
+
 /// An error for each key set on a target whose runner does not read it.
-fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
+pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnostic>) {
     let def = &target.value;
-    let (runner, set): (&str, Vec<(&str, bool)>) = match def.runner {
-        Runner::Command => (
-            "command",
-            vec![
-                ("manifest", def.manifest.is_some()),
-                ("packages", !def.packages.is_empty()),
-                ("features", !def.features.is_empty()),
-                ("filter", def.filter.is_some()),
-                ("run-ignored", def.run_ignored.is_some()),
-                ("target-dir", def.target_dir.is_some()),
-            ],
-        ),
-        Runner::Rust => (
-            "rust",
-            vec![
-                ("command", def.command.is_some()),
-                ("junit", def.junit.is_some()),
-            ],
-        ),
-        Runner::Go => (
-            "go",
-            vec![
-                ("command", def.command.is_some()),
-                ("junit", def.junit.is_some()),
-                ("manifest", def.manifest.is_some()),
-                ("features", !def.features.is_empty()),
-                ("filter", def.filter.is_some()),
-                ("run-ignored", def.run_ignored.is_some()),
-                ("target-dir", def.target_dir.is_some()),
-            ],
-        ),
-        Runner::Parts => (
-            "parts",
-            vec![
-                ("command", def.command.is_some()),
-                ("junit", def.junit.is_some()),
-                ("manifest", def.manifest.is_some()),
-                ("packages", !def.packages.is_empty()),
-                ("features", !def.features.is_empty()),
-                ("filter", def.filter.is_some()),
-                ("run-ignored", def.run_ignored.is_some()),
-                ("target-dir", def.target_dir.is_some()),
-                ("wrap", def.wrap.is_some()),
-                ("cwd", def.cwd.is_some()),
-                ("env", !def.env.is_empty()),
-                ("budget", def.budget.is_some()),
-                ("timeout", def.timeout.is_some()),
-                ("threads", def.threads.is_some()),
-            ],
-        ),
-        _ => unreachable!("tool runners resolve as checks"),
-    };
-    let rust_only = [
-        ("lib", def.lib.is_some()),
-        ("bins", def.bins.is_some()),
-        ("tests", def.tests.is_some()),
-        ("test", !def.test.is_empty()),
-        ("doc", def.doc.is_some()),
-        ("case-wrap", def.case_wrap.is_some()),
-        ("profile", def.profile.is_some()),
+    let runner = def.runner;
+    let (command, rust) = (runner == Runner::Command, runner == Runner::Rust);
+    let (go, parts) = (runner == Runner::Go, runner == Runner::Parts);
+    let tool = runner.tool().is_some();
+    let tests = command || rust || go;
+    // Each key, whether the target sets it, and whether its runner reads it. A tool reads no `cwd`,
+    // and is not refused one.
+    let keys = [
+        ("command", def.command.is_some(), command),
+        ("junit", def.junit.is_some(), command),
+        ("manifest", def.manifest.is_some(), rust),
+        ("packages", !def.packages.is_empty(), rust || go),
+        ("features", !def.features.is_empty(), rust),
+        ("filter", def.filter.is_some(), rust),
+        ("run-ignored", def.run_ignored.is_some(), rust),
+        ("target-dir", def.target_dir.is_some(), rust),
+        ("wrap", def.wrap.is_some(), tests),
+        ("cwd", def.cwd.is_some(), tests || tool),
+        ("env", !def.env.is_empty(), tests),
+        ("budget", def.budget.is_some(), tests),
+        ("timeout", def.timeout.is_some(), tests || tool),
+        ("threads", def.threads.is_some(), tests),
+        ("needs", !def.needs.is_empty(), tests || parts),
+        ("root", def.root.is_some(), tool),
+        ("paths", !def.paths.is_empty(), tool),
+        ("launcher", !def.launcher.is_empty(), tool),
+        ("executable", def.executable.is_some(), tool),
+        ("version", def.version.is_some(), tool),
+        ("project-file", def.project_file.is_some(), tool),
+        ("args", !def.args.is_empty(), tool),
+        ("parts", def.parts.is_some(), parts),
+        ("per-file", def.per_file.is_some(), command),
+        ("trimpath", def.trimpath.is_some(), go),
+        ("lib", def.lib.is_some(), rust),
+        ("bins", def.bins.is_some(), rust),
+        ("tests", def.tests.is_some(), rust),
+        ("test", !def.test.is_empty(), rust),
+        ("doc", def.doc.is_some(), rust),
+        ("case-wrap", def.case_wrap.is_some(), rust),
+        ("profile", def.profile.is_some(), rust),
     ];
-    let foreign = set
-        .into_iter()
-        .chain(super::checks::keys(def))
-        .chain([("parts", def.runner != Runner::Parts && def.parts.is_some())])
-        .chain([(
-            "per-file",
-            def.runner != Runner::Command && def.per_file.is_some(),
-        )])
-        .chain([(
-            "trimpath",
-            def.runner != Runner::Go && def.trimpath.is_some(),
-        )])
-        .chain(rust_only.into_iter().filter(|_| def.runner != Runner::Rust));
-    for (key, _) in foreign.filter(|(_, is_set)| *is_set) {
-        let mut d = target.diagnostic(
-            &codes::run::FOREIGN_KEY,
-            format!(
-                "`{key}` is not read by `runner = \"{runner}\"`; remove it or change the runner"
-            ),
+    let unread = keys.iter().filter(|(_, set, read)| *set && !read);
+    let mut unread: Vec<&str> = unread.map(|(key, ..)| *key).collect();
+    if tool {
+        unread.sort_by_key(|key| TOOL_KEYS.split(' ').position(|k| k == *key));
+    }
+    let fix = if tool {
+        ""
+    } else {
+        "; remove it or change the runner"
+    };
+    for key in unread {
+        let why = format!(
+            "`{key}` is not read by `runner = \"{}\"`{fix}",
+            runner.name()
         );
-        if let Some(loc) = &mut d.location {
-            loc.key = Some(format!("{}.{key}", target.key));
-        }
-        faults.push(d);
+        faults.push(target.child_diagnostic(key, &codes::run::FOREIGN_KEY, why));
     }
 }

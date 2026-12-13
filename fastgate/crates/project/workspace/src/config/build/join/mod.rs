@@ -13,11 +13,10 @@ mod threads;
 pub use settings::{wide_budget_paths, wide_clippy_all_targets_paths, wide_clippy_no_deps_paths};
 pub use threads::{is_wide_threads_key, names, wide_threads_paths};
 
-use crate::config::keys::global::SHARED_SECTIONS;
-use crate::config::load::{Layer, LayerKind};
+use crate::config::load::{Layer, LayerKind, shared};
+use crate::config::tree::Node;
 use crate::config::tree::merge::{Policy, merge};
 use crate::config::tree::source::Source;
-use crate::config::tree::{Node, Table, Value};
 use serde::Serialize;
 
 /// One value and where it was set, for `config explain <target> <key>`.
@@ -41,7 +40,7 @@ pub struct Loser {
 }
 
 /// The full resolution trail for one setting.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Trail {
     pub value: Option<serde_json::Value>,
     pub winner: Option<Place>,
@@ -53,6 +52,7 @@ pub struct Trail {
 }
 
 /// Metadata for resolving one setting across layers.
+#[derive(Default)]
 pub struct Spec<'a> {
     pub named_path: Option<&'a [&'a str]>,
     /// Wide table paths, narrowest first.
@@ -76,8 +76,7 @@ impl Resolver {
             match layer.kind {
                 LayerKind::Reserve => {}
                 LayerKind::Global => {
-                    let shared = shared_only(&layer.tree);
-                    out.push((LayerKind::Global, shared));
+                    out.push((LayerKind::Global, shared(&layer.tree)));
                 }
                 LayerKind::Project | LayerKind::Include => {
                     if let Some((_, proj)) =
@@ -228,7 +227,7 @@ fn node_place(node: &Node, canonical_path: &[&str]) -> Place {
         .clone()
         .unwrap_or_else(|| canonical_path.join("."));
     let table = format_table_key(&table_and_key);
-    let value = node_to_json(&node.value);
+    let value = node.to_json();
     match &node.source {
         Source::File { file, line, column } => Place {
             value,
@@ -270,35 +269,4 @@ fn format_table_key(dotted: &str) -> String {
         Some((table, field)) => format!("[{table}] {field}"),
         None => dotted.to_owned(),
     }
-}
-
-fn node_to_json(value: &Value) -> serde_json::Value {
-    match value {
-        Value::String(s) => serde_json::json!(s),
-        Value::Integer(n) => serde_json::json!(n),
-        Value::Float(f) => serde_json::json!(f),
-        Value::Bool(b) => serde_json::json!(b),
-        Value::Datetime(d) => serde_json::json!(d),
-        Value::Array(items) => {
-            serde_json::Value::Array(items.iter().map(|i| node_to_json(&i.value)).collect())
-        }
-        Value::Table(t) => serde_json::Value::Object(
-            t.entries
-                .iter()
-                .map(|(k, e)| (k.clone(), node_to_json(&e.node.value)))
-                .collect(),
-        ),
-    }
-}
-
-fn shared_only(global: &Node) -> Node {
-    let mut out = Node::new(Value::Table(Table::default()), Source::Default);
-    if let (Value::Table(src), Value::Table(dst)) = (&global.value, &mut out.value) {
-        for (k, e) in &src.entries {
-            if SHARED_SECTIONS.contains(&k.as_str()) {
-                dst.entries.insert(k.clone(), e.clone());
-            }
-        }
-    }
-    out
 }

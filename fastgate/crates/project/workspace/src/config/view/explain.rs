@@ -3,6 +3,7 @@
 
 use super::key_path::{Step, steps};
 use crate::config::keys::options::option;
+use crate::config::load::roles::PROJECT_ONLY_RUST_KEYS;
 use crate::config::view::schema;
 use fastgate_diag::{Diagnostic, codes};
 use serde::Serialize;
@@ -65,15 +66,7 @@ pub fn explain(key: &str) -> fastgate_diag::Result<Explanation> {
     let dotted = first.key.join(".");
     let opt = option(&dotted);
     let mut files: Vec<_> = found.iter().map(|(f, _)| *f).collect();
-    if matches!(
-        dotted.as_str(),
-        "rust.all-targets"
-            | "rust.no-deps"
-            | "rust.lint.all-targets"
-            | "rust.lint.no-deps"
-            | "rust.typecheck.all-targets"
-            | "rust.typecheck.no-deps"
-    ) {
+    if PROJECT_ONLY_RUST_KEYS.contains(&dotted.as_str()) {
         files.retain(|f| *f == "fastgate.toml");
     }
     if dotted == crate::config::CONFIG_DIR.key || dotted == "share" || dotted.starts_with("share.")

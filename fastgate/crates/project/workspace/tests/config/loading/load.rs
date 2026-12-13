@@ -1,7 +1,7 @@
 //! Loading whole project configs from disk: finding the file, the model it builds, and the
 //! file, line and key of every fault.
 
-use crate::config::common::{every_key_position, write};
+use crate::config::common::{Setup, every_key_position, write};
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind, show};
 use fastgate_workspace::select::{GroupEdges, Name, RuleAction, RuleOrigin, SelectionKind, Tier};
@@ -621,5 +621,50 @@ fn an_oxlint_lint_unit_refuses_type_check_only_mode() {
             .unwrap_or_else(|| panic!("{arg}: {errors:#?}"));
         assert!(fault.cause.contains("web-lint"), "{}", fault.cause);
         assert!(fault.cause.contains("--type-check-only"), "{}", fault.cause);
+    }
+}
+
+/// Every key only some runners read, set on one target of each runner.
+#[test]
+fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
+    let every = "command = ['x']\nper-file = { files = ['x'], command = ['x', '{file}'] }\njunit = true\nmanifest = 'x'\npackages = ['x']\ntrimpath = true\nfeatures = ['x']\nfilter = 'x'\nrun-ignored = 'all'\ntarget-dir = 'x'\nwrap = ['x']\ncase-wrap = ['x']\nenv = { X = 'x' }\nbudget = '1s'\ntimeout = '1m'\nneeds = ['x']\nparts = ['x']\nthreads = 1\nlib = true\nbins = true\ntests = true\ntest = ['x']\ndoc = true\nprofile = 'x'\ncwd = 'x'\nroot = 'x'\npaths = ['x']\nlauncher = ['x']\nexecutable = 'x'\nversion = '1.0.0'\nproject-file = 'x'\nargs = ['x']\n";
+    let tool = "command per-file junit manifest packages trimpath features filter run-ignored target-dir wrap case-wrap env budget needs parts threads lib bins tests test doc profile";
+    let tools = [
+        "ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt",
+    ];
+    let tests = [
+        (
+            "command",
+            "manifest packages features filter run-ignored target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap profile",
+        ),
+        (
+            "rust",
+            "command junit root paths launcher executable version project-file args parts per-file trimpath",
+        ),
+        (
+            "go",
+            "command junit manifest features filter run-ignored target-dir root paths launcher executable version project-file args parts per-file lib bins tests test doc case-wrap profile",
+        ),
+        (
+            "parts",
+            "command junit manifest packages features filter run-ignored target-dir wrap cwd env budget timeout threads root paths launcher executable version project-file args per-file trimpath lib bins tests test doc case-wrap profile",
+        ),
+    ];
+    for (runner, refused) in tests.into_iter().chain(tools.map(|name| (name, tool))) {
+        let text = format!("[target.t]\nrunner = '{runner}'\n{every}");
+        let s = Setup::new(&[("fastgate.toml", &text)], &[]);
+        let faults = s.load(&[], &[]).expect_err(runner);
+        let fix = if refused == tool {
+            ""
+        } else {
+            "; remove it or change the runner"
+        };
+        let why = |key| format!("`target.t`: `{key}` is not read by `runner = \"{runner}\"`{fix}");
+        let found: Vec<_> = faults
+            .iter()
+            .filter(|fault| fault.cause.contains("is not read by"))
+            .map(|fault| fault.cause.clone())
+            .collect();
+        assert_eq!(found, refused.split(' ').map(why).collect::<Vec<_>>());
     }
 }

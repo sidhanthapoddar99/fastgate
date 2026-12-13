@@ -6,12 +6,15 @@
 //! Resolution trails (where each value came from) live beside it for reports and `config explain`,
 //! never inside the hashed record.
 
-use super::join::{Place, Resolver, Spec, wide_budget_paths, wide_threads_paths};
+use super::join::{
+    Place, Resolver, Spec, Trail, wide_budget_paths, wide_clippy_all_targets_paths,
+    wide_clippy_no_deps_paths, wide_threads_paths,
+};
 use super::runs::{DEFAULT_TIMEOUT, Run, RunKind};
 use crate::config::keys::project::{Runner, Tier};
 use crate::config::keys::target::TargetDef;
-use crate::config::keys::test_profile::TestProfile;
-use serde::{Deserialize, Serialize};
+use crate::config::keys::test_profile::{PACKAGE_PROFILE_FIELDS, TestProfile};
+use serde::Serialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::num::NonZeroU32;
@@ -133,7 +136,7 @@ pub fn stores_verdict_pass(def: &TargetDef) -> bool {
 }
 
 /// Every effective setting in force for one target, split into build and run halves.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct EffectiveSettings {
     pub build: BuildSettings,
     pub run: RunSettings,
@@ -172,9 +175,9 @@ impl EffectiveSettings {
 }
 
 /// Build-time settings that change compiled bytes. Absent fields mean no override (`"project"`).
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
 pub struct BuildSettings {
-    #[serde(default, skip_serializing_if = "TestProfile::is_empty_ref")]
+    #[serde(skip_serializing_if = "TestProfile::is_empty")]
     pub profile: Box<TestProfile>,
 }
 
@@ -185,11 +188,11 @@ impl BuildSettings {
 }
 
 /// Run-time settings that change how cases execute or are judged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct RunSettings {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub budget_ms: Option<u64>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub threads: Option<NonZeroU32>,
     pub timeout_ms: u64,
 }
@@ -210,7 +213,7 @@ impl Default for RunSettings {
 pub struct TargetSettingsReport {
     #[serde(flatten)]
     pub settings: EffectiveSettings,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub sources: BTreeMap<String, Place>,
 }
 
@@ -241,153 +244,156 @@ pub(super) fn resolve_target(
     (settings, sources)
 }
 
+/// The winning place of each setting a run's report names. The parts runner has none.
 fn collect_sources(resolver: &Resolver, name: &str, def: &TargetDef) -> BTreeMap<String, Place> {
     let mut sources = BTreeMap::new();
-    let runner = def.runner;
-    if runner == Runner::Parts {
+    if def.runner == Runner::Parts {
         return sources;
     }
-    let named_timeout = ["target", name, "timeout"];
-    insert_winner(
-        &mut sources,
-        "timeout",
-        resolver,
-        &Spec {
-            named_path: Some(&named_timeout),
-            wide_paths: &[],
-            built_in: Some(json!("60m")),
-            in_pass_key: TargetSetting::Timeout.participation(def).in_pass_key,
-            in_group_key: false,
-        },
-    );
-    let per_case = matches!(runner, Runner::Rust | Runner::Go)
-        || (runner == Runner::Command
-            && (def.per_file.is_some() || def.junit.as_ref().is_some_and(|j| j.value)));
-    let tier = def.tier.unwrap_or_else(|| resolver.tier());
-    let named_budget = ["target", name, "budget"];
-    insert_winner(
-        &mut sources,
-        "budget",
-        resolver,
-        &Spec {
-            named_path: Some(&named_budget),
-            wide_paths: if per_case {
-                wide_budget_paths(runner)
-            } else {
-                &[]
-            },
-            built_in: (per_case && tier == Tier::Fast).then(|| json!("30s")),
-            in_pass_key: TargetSetting::Budget.participation(def).in_pass_key,
-            in_group_key: false,
-        },
-    );
-    let named_threads = ["target", name, "threads"];
-    insert_winner(
-        &mut sources,
-        "threads",
-        resolver,
-        &Spec {
-            named_path: Some(&named_threads),
-            wide_paths: wide_threads_paths(runner, def.rung),
-            built_in: None,
-            in_pass_key: TargetSetting::Threads.participation(def).in_pass_key,
-            in_group_key: false,
-        },
-    );
-    if runner == Runner::Rust && def.profile.is_none() {
-        collect_rust_profile_sources(resolver, &mut sources);
+    let mut add = |setting, key: &str| {
+        let Some(place) = trail(resolver, name, def, setting, key).winner else {
+            return;
+        };
+        // A report names no built-in level for dependencies, because the profile's own row has it.
+        let built_in = place.source.as_deref() == Some("built-in");
+        if !(built_in && setting == TargetSetting::RustProfileDepsDebug) {
+            sources.insert(key.to_owned(), place);
+        }
+    };
+    add(TargetSetting::Timeout, "timeout");
+    add(TargetSetting::Budget, "budget");
+    add(TargetSetting::Threads, "threads");
+    if def.runner == Runner::Rust && def.profile.is_none() {
+        for (setting, key) in PROFILE_SETTINGS {
+            add(setting, key);
+        }
+        for crate_name in resolver.rust_profile_package_names() {
+            for field in PACKAGE_PROFILE_FIELDS {
+                let key = format!("{PROFILE_PACKAGES}{crate_name}.{field}");
+                add(TargetSetting::RustProfilePackage, &key);
+            }
+        }
     }
     sources
 }
 
-fn collect_rust_profile_sources(resolver: &Resolver, sources: &mut BTreeMap<String, Place>) {
-    for field in [
-        "opt-level",
-        "debug",
-        "incremental",
-        "codegen-units",
-        "split-debuginfo",
-    ] {
-        let path = ["rust", "test", "profile", field];
-        insert_winner(
-            sources,
-            &format!("rust.test.profile.{field}"),
-            resolver,
-            &Spec {
-                named_path: None,
-                wide_paths: &[&path],
-                built_in: (field == "debug").then(|| json!(0)),
-                in_pass_key: true,
-                in_group_key: true,
-            },
-        );
-    }
-    for field in ["opt-level", "codegen-units"] {
-        let path = ["rust", "test", "profile", "dependencies", field];
-        insert_winner(
-            sources,
-            &format!("rust.test.profile.dependencies.{field}"),
-            resolver,
-            &Spec {
-                named_path: None,
-                wide_paths: &[&path],
-                built_in: None,
-                in_pass_key: true,
-                in_group_key: true,
-            },
-        );
-    }
-    for field in ["debug", "split-debuginfo"] {
-        let dep_path = ["rust", "test", "profile", "dependencies", field];
-        let base_path = ["rust", "test", "profile", field];
-        insert_winner(
-            sources,
-            &format!("rust.test.profile.dependencies.{field}"),
-            resolver,
-            &Spec {
-                named_path: None,
-                wide_paths: &[&dep_path, &base_path],
-                built_in: None,
-                in_pass_key: true,
-                in_group_key: true,
-            },
-        );
-    }
-    for crate_name in resolver.rust_profile_package_names() {
-        for field in ["opt-level", "debug", "codegen-units", "split-debuginfo"] {
-            let path = [
-                "rust",
-                "test",
-                "profile",
-                "package",
-                crate_name.as_str(),
-                field,
-            ];
-            insert_winner(
-                sources,
-                &format!("rust.test.profile.package.{crate_name}.{field}"),
-                resolver,
-                &Spec {
-                    named_path: Some(&path),
-                    wide_paths: &[],
-                    built_in: None,
-                    in_pass_key: true,
-                    in_group_key: true,
-                },
-            );
-        }
+/// The `[rust.test.profile]` keys that hold for every crate or every dependency.
+pub(in crate::config) const PROFILE_SETTINGS: [(TargetSetting, &str); 9] = {
+    use TargetSetting as S;
+    [
+        (S::RustProfileOptLevel, "rust.test.profile.opt-level"),
+        (S::RustProfileDebug, "rust.test.profile.debug"),
+        (S::RustProfileIncremental, "rust.test.profile.incremental"),
+        (
+            S::RustProfileCodegenUnits,
+            "rust.test.profile.codegen-units",
+        ),
+        (
+            S::RustProfileSplitDebuginfo,
+            "rust.test.profile.split-debuginfo",
+        ),
+        (
+            S::RustProfileDepsOptLevel,
+            "rust.test.profile.dependencies.opt-level",
+        ),
+        (
+            S::RustProfileDepsDebug,
+            "rust.test.profile.dependencies.debug",
+        ),
+        (
+            S::RustProfileDepsCodegenUnits,
+            "rust.test.profile.dependencies.codegen-units",
+        ),
+        (
+            S::RustProfileDepsSplitDebuginfo,
+            "rust.test.profile.dependencies.split-debuginfo",
+        ),
+    ]
+};
+
+/// The start of a key that sets one named crate's profile.
+pub(in crate::config) const PROFILE_PACKAGES: &str = "rust.test.profile.package.";
+
+/// Whether the target reports cases, each of which the wide budgets limit.
+pub(in crate::config) fn reports_cases(def: &TargetDef) -> bool {
+    match def.runner {
+        Runner::Rust | Runner::Go => true,
+        Runner::Command => def.per_file.is_some() || def.junit.as_ref().is_some_and(|j| j.value),
+        _ => false,
     }
 }
 
-fn insert_winner(
-    sources: &mut BTreeMap<String, Place>,
-    key: &str,
+/// How `setting`, spelled `key`, resolves for one target. `config explain` and a run's report both
+/// ask here, so they never differ. Whether the target reads the setting is the caller's question.
+pub(in crate::config) fn trail(
     resolver: &Resolver,
-    spec: &Spec<'_>,
-) {
-    if let Some(winner) = resolver.resolve(spec).1.winner {
-        sources.insert(key.to_owned(), winner);
-    }
+    target: &str,
+    def: &TargetDef,
+    setting: TargetSetting,
+    key: &str,
+) -> Trail {
+    use TargetSetting as S;
+    let (parent, field) = key.rsplit_once('.').unwrap_or(("", key));
+    let crate_name = parent.strip_prefix(PROFILE_PACKAGES).unwrap_or("");
+    let own = ["target", target, field];
+    let package = ["rust", "test", "profile", "package", crate_name, field];
+    let dependencies = ["rust", "test", "profile", "dependencies", field];
+    let profile = ["rust", "test", "profile", field];
+    let inherited: [&[&str]; 2] = [&dependencies, &profile];
+    let debug_off = (field == "debug").then(|| json!(0));
+    let (named, wide_paths, built_in): (_, &[&[&str]], _) = match setting {
+        S::Threads => (
+            Some(&own[..]),
+            wide_threads_paths(def.runner, def.rung),
+            None,
+        ),
+        S::Budget if reports_cases(def) => {
+            let fast = def.tier.unwrap_or_else(|| resolver.tier()) == Tier::Fast;
+            let built_in = fast.then(|| json!("30s"));
+            (Some(&own[..]), wide_budget_paths(def.runner), built_in)
+        }
+        S::Budget => (Some(&own[..]), &[], None),
+        S::Timeout => (Some(&own[..]), &[], Some(json!("60m"))),
+        S::Tier => (Some(&own[..]), &[&["general", "tier"]], Some(json!("fast"))),
+        S::FailFast => (None, &[&["test", "fail-fast"]], Some(json!(true))),
+        S::ShowInsights => (None, &[&["general", "show-insights"]], Some(json!(true))),
+        S::RustBuildOnce => (None, &[&["rust", "test", "build-once"]], Some(json!(true))),
+        S::RustOneTarget => (
+            None,
+            &[&["rust", "test", "one-target"]],
+            Some(json!("alone")),
+        ),
+        S::RustProfileOptLevel
+        | S::RustProfileDebug
+        | S::RustProfileIncremental
+        | S::RustProfileCodegenUnits
+        | S::RustProfileSplitDebuginfo => (None, &inherited[1..], debug_off),
+        S::RustProfileDepsOptLevel | S::RustProfileDepsCodegenUnits => {
+            (None, &inherited[..1], None)
+        }
+        S::RustProfileDepsDebug | S::RustProfileDepsSplitDebuginfo => (None, &inherited, debug_off),
+        S::RustProfilePackage => (Some(&package[..]), &[], None),
+        S::RustClippyAllTargets => (
+            None,
+            wide_clippy_all_targets_paths(def.rung),
+            Some(json!(true)),
+        ),
+        S::RustClippyNoDeps => (None, wide_clippy_no_deps_paths(def.rung), Some(json!(true))),
+        S::MypyIncremental => (
+            None,
+            &[&["python", "typecheck", "mypy", "incremental"]],
+            Some(json!(false)),
+        ),
+    };
+    let part = setting.participation(def);
+    let spec = Spec {
+        named_path: named,
+        wide_paths,
+        built_in,
+        in_pass_key: part.in_pass_key,
+        in_group_key: part.in_group_key,
+    };
+    resolver.resolve(&spec).1
 }
 
 fn duration_ms(d: std::time::Duration) -> u64 {

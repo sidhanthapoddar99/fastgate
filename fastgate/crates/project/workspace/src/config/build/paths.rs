@@ -3,9 +3,9 @@
 use crate::config::de::Sourced;
 use crate::config::keys::project::ProjectFile;
 use crate::config::load::path::{expand, is_glob};
-use fastgate_diag::{Diagnostic, codes};
+use fastgate_diag::{Diagnostic, codes, findings::finding::lexical};
 use std::collections::BTreeSet;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 mod glob;
 
@@ -120,7 +120,8 @@ impl<'a> Paths<'a> {
         let known = canonical_prefix(path)
             .map_err(|error| format!("the path could not be resolved: {error}"))?;
         if known.starts_with(&self.root)
-            || known == by_spelling(path)
+            // The path names its outside location itself; no link silently led there.
+            || known == lexical(path)
             || self
                 .external
                 .iter()
@@ -229,22 +230,6 @@ fn external(
         root: folder,
         targets,
     })
-}
-
-/// Compare an explicit path with its resolved path to distinguish a named external location
-/// from a link that silently leads outside.
-fn by_spelling(path: &Path) -> PathBuf {
-    let mut result = PathBuf::new();
-    for part in path.components() {
-        match part {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                result.pop();
-            }
-            _ => result.push(part.as_os_str()),
-        }
-    }
-    result
 }
 
 /// A file or build directory need not exist yet. Resolve its existing prefix and keep the suffix,

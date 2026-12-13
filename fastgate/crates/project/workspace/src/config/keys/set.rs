@@ -1,8 +1,10 @@
 //! Parsing and validating `--set <key>=<value>` overrides for the flags layer.
 
+use crate::config::keys::test_profile::PACKAGE_PROFILE_FIELDS;
+use crate::config::load::roles::PROJECT_ONLY_RUST_KEYS;
 use crate::config::load::{Layer, LayerKind, migrate};
 use crate::config::tree::source::Source;
-use crate::config::tree::{Entry, Node, Table, Value};
+use crate::config::tree::{Entry, Node, Value};
 use fastgate_diag::{Diagnostic, codes};
 
 /// Canonical non-target keys accepted by `--set` (new names only).
@@ -44,20 +46,6 @@ const ALLOWED_KEYS: &[&str] = &[
     "cache.env-mode",
 ];
 
-/// Package-level profile fields accepted under `rust.test.profile.package.<crate>.<field>`.
-const ALLOWED_PACKAGE_PROFILE_FIELDS: &[&str] =
-    &["opt-level", "debug", "codegen-units", "split-debuginfo"];
-
-/// Scope keys that may only be set in the project file, never via `--set`.
-const SCOPE_ONLY_KEYS: &[&str] = &[
-    "rust.all-targets",
-    "rust.no-deps",
-    "rust.lint.all-targets",
-    "rust.lint.no-deps",
-    "rust.typecheck.all-targets",
-    "rust.typecheck.no-deps",
-];
-
 /// Machine-only top-level sections refused in `--set` with a targeted message.
 const MACHINE_SECTIONS: &[&str] = &["ram", "reserve", "retention", "db", "builds", "stores"];
 
@@ -83,7 +71,10 @@ pub(crate) fn apply(root: &mut Node, raw: &str) -> fastgate_diag::Result<()> {
     let source = Source::Flag {
         flag: format!("--set {raw}"),
     };
-    insert_value(root, &segments, value, source);
+    let path: Vec<&str> = segments.iter().map(String::as_str).collect();
+    let node = Node::new(value, source.clone());
+    let key_source = source;
+    root.put(&path, Entry { key_source, node });
     Ok(())
 }
 
@@ -173,12 +164,12 @@ fn validate_key(dotted: &str, segments: &[String]) -> fastgate_diag::Result<()> 
             && segments[2] == "profile"
             && segments[3] == "package"
             && !segments[4].is_empty()
-            && ALLOWED_PACKAGE_PROFILE_FIELDS.contains(&segments[5].as_str())
+            && PACKAGE_PROFILE_FIELDS.contains(&segments[5].as_str())
         {
             return Ok(());
         }
     }
-    if SCOPE_ONLY_KEYS.contains(&dotted) {
+    if PROJECT_ONLY_RUST_KEYS.contains(&dotted) {
         return Err(bad_set(
             dotted,
             &format!("`{dotted}` decides which code is checked; set it in fastgate.toml only"),
@@ -281,26 +272,6 @@ fn convert_toml(raw: &str, key: &str, val: &toml::Value) -> fastgate_diag::Resul
     }
 }
 
-fn insert_value(root: &mut Node, segments: &[String], value: Value, source: Source) {
-    let mut node = root;
-    for (idx, part) in segments.iter().enumerate() {
-        let Value::Table(table) = &mut node.value else {
-            return;
-        };
-        let leaf = idx + 1 == segments.len();
-        let entry = table.entries.entry(part.clone()).or_insert_with(|| Entry {
-            key_source: source.clone(),
-            node: Node::new(Value::Table(Table::default()), source.clone()),
-        });
-        if leaf {
-            entry.key_source = source.clone();
-            entry.node = Node::new(value, source);
-            return;
-        }
-        node = &mut entry.node;
-    }
-}
-
 /// Names the refused key and never its value, because a report and the history keep the refusal and
 /// the value can hold a secret in a form no name marks: a table, a list or a command line.
 fn bad_set(key: &str, why: &str) -> Box<Diagnostic> {
@@ -341,12 +312,7 @@ mod tests {
             ("=s3cr3t-value", "`--set`: "),
             ("s3cr3t-value", "`--set`: "),
         ] {
-            let mut root = Node::new(
-                Value::Table(Table::default()),
-                Source::Flag {
-                    flag: String::new(),
-                },
-            );
+            let mut root = Node::empty_table();
             let refused = apply(&mut root, raw).expect_err(raw);
             assert!(refused.cause.starts_with(named), "{}", refused.cause);
             assert!(!format!("{refused:?}").contains("s3cr3t"), "{refused:?}");

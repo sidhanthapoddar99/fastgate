@@ -1,10 +1,10 @@
 //! Read manifest data without invoking a build tool, a package manager, or a test script.
 
 use super::{Target, members, name_targets, unreadable};
+use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, codes::config as code};
 use serde::{Deserialize, de::DeserializeOwned};
-use std::fs::File;
-use std::io::{self, Read};
+use std::io::Read;
 use std::path::Path;
 
 const CARGO: &str = "Cargo.toml";
@@ -265,35 +265,26 @@ fn parse<T>(
 
 fn read(path: &Path) -> Result<Option<String>, Vec<Diagnostic>> {
     const LIMIT: u64 = 8 << 20;
-    let file = match open_manifest(path) {
-        Ok(file) => file,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(vec![unreadable(path, e)]),
+    let refused = |why| vec![unreadable(path, why)];
+    let file = match regular::open(path) {
+        Ok(Some(file)) => file,
+        Ok(None) => return Ok(None),
+        Err(Refused::Failed(e)) => return Err(vec![unreadable(path, e)]),
+        #[cfg(unix)]
+        Err(Refused::NotRegular("a symbolic link")) => {
+            let link = std::io::Error::from_raw_os_error(libc::ELOOP);
+            return Err(vec![unreadable(path, link)]);
+        }
+        Err(Refused::NotRegular(_) | Refused::TooLong) => {
+            return Err(refused("manifest is not a regular file"));
+        }
     };
-    let metadata = file.metadata().map_err(|e| vec![unreadable(path, e)])?;
-    if !metadata.is_file() || fastgate_base::fs::file::is_link(&metadata) {
-        return Err(vec![unreadable(path, "manifest is not a regular file")]);
-    }
     let mut text = String::new();
     file.take(LIMIT + 1)
         .read_to_string(&mut text)
         .map_err(|e| vec![unreadable(path, e)])?;
     if text.len() as u64 > LIMIT {
-        return Err(vec![unreadable(path, "manifest exceeds the size limit")]);
+        return Err(refused("manifest exceeds the size limit"));
     }
     Ok(Some(text))
-}
-
-#[cfg(unix)]
-fn open_manifest(path: &Path) -> io::Result<File> {
-    use rustix::fs::{Mode, OFlags};
-
-    // NONBLOCK lets the type check above reject a FIFO without waiting for a writer.
-    let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    Ok(File::from(rustix::fs::open(path, flags, Mode::empty())?))
-}
-
-#[cfg(windows)]
-fn open_manifest(path: &Path) -> io::Result<File> {
-    fastgate_base::fs::file::open_windows(path, true, false)
 }

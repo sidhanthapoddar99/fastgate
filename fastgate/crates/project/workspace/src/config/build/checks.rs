@@ -1,7 +1,7 @@
 //! Resolve configured lint, format and typecheck targets into native units.
 
 use super::join::Resolver;
-use super::runs::timeout_of;
+use super::runs::{foreign_keys, timeout_of};
 use crate::check::{ClippyOptions, Tool, Unit, paths::normalize};
 use crate::config::de::Sourced;
 use crate::config::keys::target::{Rung, TargetDef};
@@ -41,7 +41,7 @@ pub(super) fn resolve(
             ),
         ));
     }
-    refuse_unread_settings(at, tool, faults);
+    foreign_keys(at, faults);
     let clippy = if tool == Tool::Clippy {
         ClippyOptions {
             all_targets: resolver.rust_clippy_all_targets(target.rung),
@@ -104,56 +104,5 @@ fn source<'a>(def: &'a TargetDef, key: &str) -> Option<&'a Sourced<String>> {
         "project-file" => def.project_file.as_ref(),
         "args" => def.args.first(),
         _ => None,
-    }
-}
-
-pub(super) fn keys(def: &TargetDef) -> [(&'static str, bool); 7] {
-    [
-        ("root", def.root.is_some()),
-        ("paths", !def.paths.is_empty()),
-        ("launcher", !def.launcher.is_empty()),
-        ("executable", def.executable.is_some()),
-        ("version", def.version.is_some()),
-        ("project-file", def.project_file.is_some()),
-        ("args", !def.args.is_empty()),
-    ]
-}
-
-fn refuse_unread_settings(at: &Sourced<TargetDef>, tool: Tool, faults: &mut Vec<Diagnostic>) {
-    let def = &at.value;
-    let keys = [
-        ("command", def.command.is_some()),
-        ("per-file", def.per_file.is_some()),
-        ("junit", def.junit.is_some()),
-        ("manifest", def.manifest.is_some()),
-        ("packages", !def.packages.is_empty()),
-        ("trimpath", def.trimpath.is_some()),
-        ("features", !def.features.is_empty()),
-        ("filter", def.filter.is_some()),
-        ("run-ignored", def.run_ignored.is_some()),
-        ("target-dir", def.target_dir.is_some()),
-        ("wrap", def.wrap.is_some()),
-        ("case-wrap", def.case_wrap.is_some()),
-        ("env", !def.env.is_empty()),
-        ("budget", def.budget.is_some()),
-        ("needs", !def.needs.is_empty()),
-        ("parts", def.parts.is_some()),
-        ("threads", def.threads.is_some()),
-        ("lib", def.lib.is_some()),
-        ("bins", def.bins.is_some()),
-        ("tests", def.tests.is_some()),
-        ("test", !def.test.is_empty()),
-        ("doc", def.doc.is_some()),
-        ("profile", def.profile.is_some()),
-    ];
-    for (key, _) in keys.into_iter().filter(|(_, set)| *set) {
-        let mut fault = at.diagnostic(
-            &codes::run::FOREIGN_KEY,
-            format!("`{key}` is not read by `runner = \"{}\"`", tool.name()),
-        );
-        if let Some(place) = &mut fault.location {
-            place.key = Some(format!("{}.{key}", at.key));
-        }
-        faults.push(fault);
     }
 }

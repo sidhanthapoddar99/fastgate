@@ -8,11 +8,11 @@ mod renames;
 
 use renames::Rename;
 pub(crate) use renames::canonical_key;
-pub(in crate::config) use renames::{EMPTY_TABLES, RENAMES};
+pub(in crate::config) use renames::{OLD_TABLES, RENAMES, parts};
 
 use super::{Found, LayerKind};
 use crate::config::tree::source::Source;
-use crate::config::tree::{Entry, Node, Table, Value};
+use crate::config::tree::{Entry, Node, Value};
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeSet;
 
@@ -59,73 +59,43 @@ pub(in crate::config) fn normalize_standalone(
 pub(super) fn normalize_layer(tree: &mut Node, kind: &LayerKind, found: &mut Found) {
     let is_global = matches!(kind, LayerKind::Global | LayerKind::Reserve);
     normalize_testing_alias(tree, is_global, found);
-    let mut touched_parents: BTreeSet<&'static [&'static str]> = BTreeSet::new();
-    for rename in RENAMES {
-        let applies = if is_global {
-            rename.in_global
-        } else {
-            rename.in_project
-        };
-        if !applies {
-            continue;
-        }
-        let Some(mut old_entry) = remove_entry(tree, rename.old) else {
+    let mut touched_parents = BTreeSet::new();
+    for rename in RENAMES.iter().filter(|r| r.applies(is_global)) {
+        let (old, new) = (parts(rename.old), parts(rename.new));
+        let Some(mut entry) = tree.take(&old) else {
             continue;
         };
-        touched_parents.insert(&rename.old[..rename.old.len() - 1]);
-        if let Some(new_entry) = get_entry(tree, rename.new) {
-            handle_collision(rename, &old_entry, new_entry, is_global, found);
+        touched_parents.insert(old[..old.len() - 1].to_vec());
+        if let Some(existing) = tree.entry(&new) {
+            handle_collision(rename, &entry, existing, is_global, found);
             continue;
         }
-        let warning = Diagnostic::warning(
-            &codes::config::DEPRECATED_KEY,
-            format!("`{}` is now `{}`", rename.old_dotted, rename.new_dotted),
-        );
-        found
-            .warnings
-            .push(old_entry.key_source.place(warning, rename.old_dotted));
-        old_entry.node.original_key = Some(rename.old_dotted.to_owned());
-        insert_entry(tree, rename.new, old_entry);
+        let what = format!("`{}` is now `{}`", rename.old, rename.new);
+        found.deprecated(&entry.key_source, rename.old, what);
+        entry.node.original_key = Some(rename.old.to_owned());
+        tree.put(&new, entry);
     }
     for parent in touched_parents {
-        prune_empty_table(tree, parent);
+        prune_empty_tables(tree, &parent);
     }
-    remove_empty_old_tables(tree, is_global, found);
-}
-
-fn remove_empty_old_tables(tree: &mut Node, is_global: bool, found: &mut Found) {
-    for empty in EMPTY_TABLES {
-        let applies = if is_global {
-            empty.in_global
+    for table in OLD_TABLES.iter().filter(|t| t.applies(is_global)) {
+        let path = parts(table.old);
+        let Some(entry) = tree.entry(&path).filter(|e| e.node.is_empty_table()) else {
+            continue;
+        };
+        let both = if table.old == "defaults" {
+            "`[general]` and "
         } else {
-            empty.in_project
+            ""
         };
-        if !applies {
-            continue;
-        }
-        let is_empty = get_entry(tree, empty.path)
-            .is_some_and(|e| matches!(&e.node.value, Value::Table(t) if t.entries.is_empty()));
-        if !is_empty {
-            continue;
-        }
-        let Some(removed) = remove_entry(tree, empty.path) else {
-            continue;
-        };
-        let warning = Diagnostic::warning(
-            &codes::config::DEPRECATED_KEY,
-            format!("`[{}]` is now {}", empty.old_dotted, empty.replacement),
-        );
-        found
-            .warnings
-            .push(removed.key_source.place(warning, empty.old_dotted));
-        if empty.path.len() > 1 {
-            prune_empty_table(tree, &empty.path[..empty.path.len() - 1]);
-        }
+        let what = format!("`[{}]` is now {both}`[{}]`", table.old, table.new);
+        found.deprecated(&entry.key_source, table.old, what);
+        prune_empty_tables(tree, &path);
     }
 }
 
 fn normalize_testing_alias(tree: &mut Node, is_global: bool, found: &mut Found) {
-    let Some(mut testing) = remove_entry(tree, &["testing"]) else {
+    let Some(mut testing) = tree.take(&["testing"]) else {
         return;
     };
     if let Value::Table(table) = &mut testing.node.value {
@@ -133,7 +103,7 @@ fn normalize_testing_alias(tree: &mut Node, is_global: bool, found: &mut Found) 
             entry.node.original_key = Some(format!("testing.{name}"));
         }
     }
-    if let Some(existing) = get_entry(tree, &["test"]) {
+    if let Some(existing) = tree.entry(&["test"]) {
         if is_global {
             merge_global_testing(tree, testing, found);
         } else {
@@ -148,7 +118,7 @@ fn normalize_testing_alias(tree: &mut Node, is_global: bool, found: &mut Found) 
         }
         return;
     }
-    insert_entry(tree, &["test"], testing);
+    tree.put(&["test"], testing);
 }
 
 fn merge_global_testing(tree: &mut Node, testing: Entry, found: &mut Found) {
@@ -159,7 +129,7 @@ fn merge_global_testing(tree: &mut Node, testing: Entry, found: &mut Found) {
         let dotted = format!("test.{name}");
         let old_dotted = format!("testing.{name}");
         let path = ["test", name.as_str()];
-        if let Some(existing) = get_entry(tree, &path) {
+        if let Some(existing) = tree.entry(&path) {
             if !values_equal(&entry.node.value, &existing.node.value, &dotted) {
                 found.faults.push(duplicate_diag(
                     &dotted,
@@ -170,20 +140,20 @@ fn merge_global_testing(tree: &mut Node, testing: Entry, found: &mut Found) {
                 ));
             }
         } else {
-            insert_entry(tree, &path, entry);
+            tree.put(&path, entry);
         }
     }
 }
 
 fn handle_collision(rename: &Rename, old: &Entry, new: &Entry, is_global: bool, found: &mut Found) {
-    if is_global && values_equal(&old.node.value, &new.node.value, rename.new_dotted) {
+    if is_global && values_equal(&old.node.value, &new.node.value, rename.new) {
         return;
     }
     found.faults.push(duplicate_diag(
-        rename.new_dotted,
-        rename.old_dotted,
+        rename.new,
+        rename.old,
         &old.key_source,
-        rename.new_dotted,
+        rename.new,
         &new.key_source,
     ));
 }
@@ -256,61 +226,10 @@ fn normalize_debug(v: &Value) -> Value {
     }
 }
 
-fn get_entry<'a>(tree: &'a Node, path: &[&str]) -> Option<&'a Entry> {
-    let (last, parents) = path.split_last()?;
-    let mut node = tree;
-    for part in parents {
-        node = node.table()?.get(part)?;
-    }
-    node.table()?.entries.get(*last)
-}
-
-fn remove_entry(tree: &mut Node, path: &[&str]) -> Option<Entry> {
-    let (last, parents) = path.split_last()?;
-    let mut node = tree;
-    for part in parents {
-        let Value::Table(table) = &mut node.value else {
-            return None;
-        };
-        node = &mut table.entries.get_mut(*part)?.node;
-    }
-    let Value::Table(table) = &mut node.value else {
-        return None;
-    };
-    table.entries.remove(*last)
-}
-
-fn insert_entry(tree: &mut Node, path: &[&str], entry: Entry) {
-    let Some((last, parents)) = path.split_last() else {
-        return;
-    };
-    let mut node = tree;
-    for part in parents {
-        let Value::Table(table) = &mut node.value else {
-            return;
-        };
-        let next = table
-            .entries
-            .entry((*part).to_owned())
-            .or_insert_with(|| Entry {
-                key_source: entry.key_source.clone(),
-                node: Node::new(Value::Table(Table::default()), entry.key_source.clone()),
-            });
-        node = &mut next.node;
-    }
-    if let Value::Table(table) = &mut node.value {
-        table.entries.insert((*last).to_owned(), entry);
-    }
-}
-
-fn prune_empty_table(tree: &mut Node, path: &[&str]) {
-    if path.is_empty() {
-        return;
-    }
-    let is_empty = get_entry(tree, path)
-        .is_some_and(|e| matches!(&e.node.value, Value::Table(t) if t.entries.is_empty()));
-    if is_empty {
-        let _ = remove_entry(tree, path);
-        prune_empty_table(tree, &path[..path.len() - 1]);
+/// Takes out the table at `path` and then each table above it, while they are empty.
+fn prune_empty_tables(tree: &mut Node, mut path: &[&str]) {
+    while !path.is_empty() && tree.at(path).is_some_and(Node::is_empty_table) {
+        tree.take(path);
+        path = &path[..path.len() - 1];
     }
 }

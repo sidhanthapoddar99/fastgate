@@ -2,7 +2,7 @@
 //! those layers become. Only the keys listed here are read from either.
 
 use crate::config::tree::source::Source;
-use crate::config::tree::{Entry, Node, Table, Value};
+use crate::config::tree::{Entry, Node, Value};
 use fastgate_base::env;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
@@ -71,7 +71,7 @@ impl FlagValue {
 
 /// The layer the environment sets: every listed variable that is present.
 pub fn env_layer(env: &BTreeMap<String, String>) -> Node {
-    let mut root = empty();
+    let mut root = Node::empty_table();
     for opt in OPTIONS {
         if let Some(value) = env.get(opt.env) {
             let source = Source::Env {
@@ -85,7 +85,7 @@ pub fn env_layer(env: &BTreeMap<String, String>) -> Node {
 
 /// The layer the flags set, plus every diagnostic found while parsing or checking each override.
 pub fn flag_layer(flags: &[FlagValue]) -> (Node, Vec<Diagnostic>) {
-    let mut root = empty();
+    let mut root = Node::empty_table();
     let mut faults = Vec::new();
     for f in flags {
         match f {
@@ -104,7 +104,7 @@ pub fn flag_layer(flags: &[FlagValue]) -> (Node, Vec<Diagnostic>) {
             FlagValue::Set(raw) => {
                 // Validate each `--set` on its own before merging into `root`, so a later `--set`
                 // on the same key cannot hide a bad value in an earlier one.
-                let mut single = empty();
+                let mut single = Node::empty_table();
                 match super::set::apply(&mut single, raw) {
                     Ok(()) => {
                         let single_faults = crate::config::build::check::project_layer(&single);
@@ -122,32 +122,12 @@ pub fn flag_layer(flags: &[FlagValue]) -> (Node, Vec<Diagnostic>) {
     (root, faults)
 }
 
-fn empty() -> Node {
-    Node::new(Value::Table(Table::default()), Source::Default)
-}
-
 /// Puts a string at a dotted key, making the tables on the way.
 fn insert(root: &mut Node, key: &str, value: &str, source: Source) {
-    let mut node = root;
-    let mut parts = key.split('.').peekable();
-    while let Some(part) = parts.next() {
-        let Value::Table(table) = &mut node.value else {
-            return;
-        };
-        let leaf = parts.peek().is_none();
-        let entry = table
-            .entries
-            .entry(part.to_owned())
-            .or_insert_with(|| Entry {
-                key_source: source.clone(),
-                node: Node::new(Value::Table(Table::default()), source.clone()),
-            });
-        if leaf {
-            entry.node = Node::new(Value::String(value.to_owned()), source.clone());
-            return;
-        }
-        node = &mut entry.node;
-    }
+    let path: Vec<&str> = key.split('.').collect();
+    let node = Node::new(Value::String(value.to_owned()), source.clone());
+    let key_source = source;
+    root.put(&path, Entry { key_source, node });
 }
 
 #[cfg(test)]

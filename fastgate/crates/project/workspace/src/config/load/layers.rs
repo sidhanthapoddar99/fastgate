@@ -6,6 +6,7 @@ use super::roles;
 use super::{ConfigFile, EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, include};
 use crate::config::de::Sourced;
 use crate::config::de::{Sink, read};
+use crate::config::tree::source::Source;
 use crate::config::tree::{Node, Value, json_doc, toml_doc};
 use fastgate_diag::{Diagnostic, Severity, codes};
 use std::collections::BTreeMap;
@@ -59,6 +60,12 @@ impl Found {
         Some(text)
     }
 
+    /// Warns that an old name still works, at the place it was written.
+    pub(super) fn deprecated(&mut self, at: &Source, old: &str, what: String) {
+        let warning = Diagnostic::warning(&codes::config::DEPRECATED_KEY, what);
+        self.warnings.push(at.place(warning, old));
+    }
+
     /// The value, or `None` with its faults recorded.
     fn keep<T>(&mut self, r: Result<T, Vec<Diagnostic>>) -> Option<T> {
         r.map_err(|d| self.add(d)).ok()
@@ -86,8 +93,7 @@ pub(super) fn global_layer(file: &Path, role: MachineRole, found: &mut Found) ->
     migrate::normalize_layer(&mut tree, &kind, found);
     roles::enforce(&mut tree, &kind, "the machine settings", found);
     if matches!(role, MachineRole::Settings)
-        && let Value::Table(table) = &mut tree.value
-        && let Some(reserve) = table.entries.remove("reserve")
+        && let Some(reserve) = tree.take(&["reserve"])
     {
         let warning = Diagnostic::warning(
             &codes::config::MOVED_RESERVE,

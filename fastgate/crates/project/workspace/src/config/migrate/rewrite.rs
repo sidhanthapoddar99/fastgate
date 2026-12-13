@@ -12,7 +12,7 @@ use super::rules::{
 use super::scan::{
     Doc, InlineEntry, InlineTableInfo, Section, default_eol, scan, section_body_end, strip_bom,
 };
-use crate::config::load::migrate::RENAMES;
+use crate::config::load::migrate::{RENAMES, parts};
 use crate::config::tree::{Node, Value, toml_doc};
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,28 +60,21 @@ fn check_conflicts(
             ),
         ));
     }
-    for r in RENAMES {
-        let applies = if is_global { r.in_global } else { r.in_project };
-        if !applies {
+    for r in RENAMES.iter().filter(|r| r.applies(is_global)) {
+        let (old, new) = (parts(r.old), parts(r.new));
+        if tree.at(&old).is_none() {
             continue;
         }
-        if tree.at(r.old).is_none() {
-            continue;
-        }
-        check_table_parents(tree, r.old, display_path, &mut faults);
-        check_table_parents(tree, r.new, display_path, &mut faults);
-        let collides_new = tree.at(r.new).is_some();
-        let collides_testing = r.new.first() == Some(&"test") && {
-            let mut via_testing = vec!["testing"];
-            via_testing.extend_from_slice(&r.new[1..]);
-            tree.at(&via_testing).is_some()
-        };
-        if collides_new || collides_testing {
+        check_table_parents(tree, &old, display_path, &mut faults);
+        check_table_parents(tree, &new, display_path, &mut faults);
+        let via_testing = [&["testing"], &new[1..]].concat();
+        let collides_testing = new[0] == "test" && tree.at(&via_testing).is_some();
+        if tree.at(&new).is_some() || collides_testing {
             faults.push(Diagnostic::error(
                 &codes::config::DUPLICATE_KEY,
                 format!(
                     "`{}` is set twice in {display_path}: as `{}` and as `{}`; keep one before migrating",
-                    r.new_dotted, r.old_dotted, r.new_dotted
+                    r.new, r.old, r.new
                 ),
             ));
         }
@@ -183,7 +176,7 @@ impl Plan {
             if header.is_array {
                 continue;
             }
-            if path_eq(&header.path, &["testing"]) {
+            if path_eq(&header.path, "testing") {
                 let dst = vec!["test".to_owned()];
                 self.header_actions[sec_idx] = HeaderAction::RenameInPlace(dst.clone());
                 self.table_sections.insert(dst, sec_idx);
@@ -206,7 +199,7 @@ impl Plan {
                     self.stmt_actions[sec_idx][stmt_idx] = StmtAction::OpenInline;
                     continue;
                 }
-                if path_eq(&stmt.full_path, &["testing"]) && stmt.inline_table.is_some() {
+                if path_eq(&stmt.full_path, "testing") && stmt.inline_table.is_some() {
                     self.stmt_actions[sec_idx][stmt_idx] =
                         StmtAction::RenameKeyInPlace("test".to_owned());
                     continue;
@@ -237,7 +230,7 @@ impl Plan {
             let Some(header) = &sec.header else {
                 continue;
             };
-            if header.is_array || path_eq(&header.path, &["testing"]) || sec.stmts.is_empty() {
+            if header.is_array || path_eq(&header.path, "testing") || sec.stmts.is_empty() {
                 continue;
             }
             if !section_all_old_or_opened(sec, self.is_global, &self.dest_prefixes) {
@@ -262,7 +255,7 @@ impl Plan {
             let Some(header) = &sec.header else {
                 continue;
             };
-            if header.is_array || path_eq(&header.path, &["testing"]) || !sec.stmts.is_empty() {
+            if header.is_array || path_eq(&header.path, "testing") || !sec.stmts.is_empty() {
                 continue;
             }
             if !is_empty_old_table(&header.path, self.is_global) {
@@ -283,7 +276,7 @@ impl Plan {
             return;
         };
         let mut dest = empty_old_table_replacement(path, self.is_global);
-        if path_eq(path, &["defaults"]) {
+        if path_eq(path, "defaults") {
             let test = vec!["test".to_owned()];
             let general = vec!["general".to_owned()];
             if self.table_sections.contains_key(&test) || self.dotted_homes.contains_key(&test) {

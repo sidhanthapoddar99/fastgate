@@ -3,6 +3,7 @@
 
 use crate::check::Tool;
 use crate::config::de::Sourced;
+pub use crate::select::model::{Rung, SelectionKind as Selection, Tier};
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -247,18 +248,6 @@ pub struct StepDef {
     pub description: Option<String>,
 }
 
-/// The gate rung a target belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum Rung {
-    Lint,
-    Format,
-    Typecheck,
-    #[default]
-    Test,
-}
-
 /// How a target runs. Each runner arrives with the stage that builds it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
@@ -283,6 +272,24 @@ pub enum Runner {
 }
 
 impl Runner {
+    /// The name the config gives it.
+    pub(in crate::config) const fn name(self) -> &'static str {
+        match self {
+            Self::Command => "command",
+            Self::Rust => "rust",
+            Self::Go => "go",
+            Self::Parts => "parts",
+            Self::Ruff => "ruff",
+            Self::Oxlint => "oxlint",
+            Self::Oxfmt => "oxfmt",
+            Self::Mypy => "mypy",
+            Self::Ty => "ty",
+            Self::Tsc => "tsc",
+            Self::Clippy => "clippy",
+            Self::Rustfmt => "rustfmt",
+        }
+    }
+
     pub(in crate::config) const fn tool(self) -> Option<Tool> {
         match self {
             Self::Ruff => Some(Tool::Ruff),
@@ -310,28 +317,4 @@ pub enum RunIgnored {
     Only,
     /// Both.
     All,
-}
-
-/// Which runs include a target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum Selection {
-    /// In the full run, and selected by changes.
-    #[default]
-    Default,
-    /// Selected by changes, but not part of the full run.
-    Affected,
-    /// Only by name: never selected by changes, never in the full run.
-    OptIn,
-}
-
-/// The tier a target runs in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(rename_all = "kebab-case")]
-pub enum Tier {
-    #[default]
-    Fast,
-    Heavy,
 }

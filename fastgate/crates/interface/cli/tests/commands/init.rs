@@ -1,5 +1,6 @@
 use crate::common::{Sample, code, stderr, stdout};
 use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
+use rustix::fs::{CWD, Mode, mkfifoat};
 use serde_json::json;
 use std::fs;
 use std::path::Path;
@@ -100,6 +101,40 @@ fn a_broken_manifest_leaves_no_partial_config() {
     assert_eq!(code(&out), 2);
     assert!(stderr(&out).contains("package.json"));
     assert!(!root.join(PROJECT_FILE).exists());
+}
+
+#[test]
+fn init_refuses_a_manifest_it_cannot_read_safely() {
+    let big = format!("{{}}{}", " ".repeat(8 << 20));
+    type Make<'a> = &'a dyn Fn(&Path);
+    let cases: [(Make, &str); 4] = [
+        (
+            &|at| mkfifoat(CWD, at, Mode::RUSR | Mode::WUSR).unwrap(),
+            "manifest is not a regular file",
+        ),
+        (
+            &|at| std::os::unix::fs::symlink("real.json", at).unwrap(),
+            "Too many levels of symbolic links",
+        ),
+        (
+            &|at| fs::write(at, &big).unwrap(),
+            "manifest exceeds the size limit",
+        ),
+        (
+            &|at| fs::write(at, b"{\"name\": \"\xff\"}").unwrap(),
+            "stream did not contain valid UTF-8",
+        ),
+    ];
+    for (make, why) in cases {
+        let sample = fresh();
+        let root = sample.dir.path();
+        write(root, "real.json", "{}");
+        make(&root.join("package.json"));
+        let out = sample.run(&["init"]);
+        assert_eq!(code(&out), 2, "{why}: {}", stdout(&out));
+        assert!(stderr(&out).contains(why), "{}", stderr(&out));
+        assert!(!root.join(PROJECT_FILE).exists());
+    }
 }
 
 #[test]

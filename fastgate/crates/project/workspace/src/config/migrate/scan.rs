@@ -133,16 +133,16 @@ pub(super) fn split_lines(body: &str) -> Vec<Line<'_>> {
     lines
 }
 
-/// Extracts every `#...` comment in `body` (outside all TOML string literal kinds), excluding
-/// trailing `\r` and `\n`.
-pub(super) fn extract_comments(body: &str) -> Vec<&str> {
+/// Extracts every `#...` comment in `body` (outside all TOML string literal kinds) with its byte
+/// offset, excluding trailing `\r` and `\n`.
+pub(super) fn extract_comments(body: &str) -> Vec<(usize, &str)> {
     let mut out = Vec::new();
     let mut cur = Cursor::new(body);
     while !cur.eof() {
         match cur.peek() {
             Some(b'#') => {
                 let span = cur.scan_comment();
-                out.push(&body[span]);
+                out.push((span.start, &body[span]));
             }
             Some(b'"') => cur.skip_basic_or_multiline(),
             Some(b'\'') => cur.skip_literal_or_multiline(),
@@ -152,26 +152,10 @@ pub(super) fn extract_comments(body: &str) -> Vec<&str> {
     out
 }
 
-/// Extracts every `#...` comment in `body` together with its physical line index.
-pub(super) fn extract_comments_with_lines<'a>(
-    body: &'a str,
-    lines: &[Line<'a>],
-) -> Vec<(usize, &'a str)> {
-    let mut out = Vec::new();
-    let mut cur = Cursor::new(body);
-    while !cur.eof() {
-        match cur.peek() {
-            Some(b'#') => {
-                let span = cur.scan_comment();
-                let line_idx = line_of_offset(lines, span.start);
-                out.push((line_idx, &body[span]));
-            }
-            Some(b'"') => cur.skip_basic_or_multiline(),
-            Some(b'\'') => cur.skip_literal_or_multiline(),
-            _ => cur.advance_char(),
-        }
-    }
-    out
+/// Extracts every `#...` comment in `doc` together with its physical line index.
+pub(super) fn extract_comments_with_lines<'a>(doc: &Doc<'a>) -> Vec<(usize, &'a str)> {
+    let at_line = |(start, text)| (line_of_offset(&doc.lines, start), text);
+    extract_comments(doc.src).into_iter().map(at_line).collect()
 }
 
 /// Returns the exclusive end line of `sec`'s own body, stopping before any contiguous comment-only

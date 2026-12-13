@@ -45,6 +45,20 @@ impl<T> Sourced<T> {
         }
         self.source.place(diag, &self.key)
     }
+
+    /// The same error, located at the key `child` of this table, which may not be there.
+    pub fn child_diagnostic(
+        &self,
+        child: &str,
+        code: &'static fastgate_diag::Code,
+        cause: impl fmt::Display,
+    ) -> Diagnostic {
+        let mut diag = self.diagnostic(code, cause);
+        if let Some(place) = &mut diag.location {
+            place.key = Some(format!("{}.{child}", self.key));
+        }
+        diag
+    }
 }
 
 thread_local! {

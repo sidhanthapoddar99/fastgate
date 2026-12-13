@@ -466,9 +466,9 @@ fn make_array_table(rng: &mut Rng, cgen: &mut CommentGen, eol: &str) -> String {
     s
 }
 
-fn multiset(items: Vec<&str>) -> BTreeMap<&str, usize> {
+fn multiset(items: Vec<(usize, &str)>) -> BTreeMap<&str, usize> {
     let mut map = BTreeMap::new();
-    for item in items {
+    for (_, item) in items {
         *map.entry(item).or_insert(0) += 1;
     }
     map

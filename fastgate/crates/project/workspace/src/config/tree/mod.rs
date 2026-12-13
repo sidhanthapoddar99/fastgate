@@ -35,6 +35,11 @@ impl Node {
         }
     }
 
+    /// An empty table that no layer wrote.
+    pub fn empty_table() -> Self {
+        Self::new(Value::Table(Table::default()), Source::Default)
+    }
+
     /// A node that is no array element.
     pub fn new(value: Value, source: Source) -> Self {
         Self {
@@ -118,6 +123,68 @@ impl Node {
             _ => return None,
         };
         next.at(rest)
+    }
+
+    /// The entry at a key path, with the place of its key.
+    pub fn entry(&self, path: &[&str]) -> Option<&Entry> {
+        let (last, parents) = path.split_last()?;
+        self.at(parents)?.table()?.entries.get(*last)
+    }
+
+    /// Takes the entry at a key path out of its table.
+    pub fn take(&mut self, path: &[&str]) -> Option<Entry> {
+        let (last, parents) = path.split_last()?;
+        let mut node = self;
+        for part in parents {
+            node = &mut node.table_mut()?.entries.get_mut(*part)?.node;
+        }
+        node.table_mut()?.entries.remove(*last)
+    }
+
+    /// Puts an entry at a key path, over what is there. A table it makes on the way takes the
+    /// place of the entry's key. Nothing changes when the way leads through a value.
+    pub fn put(&mut self, path: &[&str], entry: Entry) {
+        let Some((last, parents)) = path.split_last() else {
+            return;
+        };
+        let mut node = self;
+        for part in parents {
+            let Some(table) = node.table_mut() else {
+                return;
+            };
+            let next = table
+                .entries
+                .entry((*part).to_owned())
+                .or_insert_with(|| Entry {
+                    key_source: entry.key_source.clone(),
+                    node: Self::new(Value::Table(Table::default()), entry.key_source.clone()),
+                });
+            node = &mut next.node;
+        }
+        if let Some(table) = node.table_mut() {
+            table.entries.insert((*last).to_owned(), entry);
+        }
+    }
+
+    pub fn is_empty_table(&self) -> bool {
+        self.table().is_some_and(|table| table.entries.is_empty())
+    }
+
+    /// The value without its places.
+    pub fn to_json(&self) -> serde_json::Value {
+        use serde_json::Value as Json;
+        match &self.value {
+            Value::String(s) | Value::Datetime(s) => Json::from(s.as_str()),
+            Value::Integer(i) => Json::from(*i),
+            Value::Float(x) => Json::from(*x),
+            Value::Bool(b) => Json::from(*b),
+            Value::Array(items) => items.iter().map(Self::to_json).collect(),
+            Value::Table(t) => t
+                .entries
+                .iter()
+                .map(|(k, e)| (k.clone(), e.node.to_json()))
+                .collect(),
+        }
     }
 }
 

@@ -919,7 +919,6 @@ dependencies = [
  "jsonschema",
  "libc",
  "regex",
- "rustix",
  "schemars",
  "serde",
  "serde_json",

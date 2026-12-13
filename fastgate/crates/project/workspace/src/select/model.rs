@@ -6,6 +6,7 @@
 //! component.
 
 use fastgate_diag::Location;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
 /// The name that stands for every target whose selection is [`SelectionKind::Default`].
@@ -87,7 +88,11 @@ pub enum GroupEdges {
 }
 
 /// The gate rung a target belongs to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default, Deserialize, Serialize,
+)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
 pub enum Rung {
     Lint,
     Format,
@@ -97,7 +102,13 @@ pub enum Rung {
 }
 
 /// Which runs include a target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize, Serialize)]
+#[cfg_attr(
+    feature = "schema",
+    derive(schemars::JsonSchema),
+    schemars(rename = "Selection")
+)]
+#[serde(rename_all = "kebab-case")]
 pub enum SelectionKind {
     /// In the full run, and selected by changes.
     #[default]
@@ -109,7 +120,9 @@ pub enum SelectionKind {
 }
 
 /// The tier a target runs in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "kebab-case")]
 pub enum Tier {
     #[default]
     Fast,

@@ -46,24 +46,19 @@ impl<T: Serialize> Serialize for ProfileValue<T> {
 /// values never leak an internal untagged-enum name.
 pub trait ProfileScalar: Sized {
     const EXPECTED: &'static str;
+    /// Whether some whole number is a value, so a wrong one is a bad value and not a wrong type.
+    const TAKES_NUMBERS: bool = false;
 
-    fn from_bool<E: de::Error>(v: bool) -> Result<Self, E> {
-        Err(E::invalid_type(de::Unexpected::Bool(v), &Self::EXPECTED))
+    fn from_bool(_: bool) -> Option<Self> {
+        None
     }
 
-    fn from_i64<E: de::Error>(v: i64) -> Result<Self, E> {
-        Err(E::invalid_type(de::Unexpected::Signed(v), &Self::EXPECTED))
+    fn from_number(_: i64) -> Option<Self> {
+        None
     }
 
-    fn from_u64<E: de::Error>(v: u64) -> Result<Self, E> {
-        Err(E::invalid_type(
-            de::Unexpected::Unsigned(v),
-            &Self::EXPECTED,
-        ))
-    }
-
-    fn from_str_val<E: de::Error>(v: &str) -> Result<Self, E> {
-        Err(E::invalid_value(de::Unexpected::Str(v), &Self::EXPECTED))
+    fn from_name(_: &str) -> Option<Self> {
+        None
     }
 }
 
@@ -79,23 +74,27 @@ impl<'de, T: ProfileScalar> Deserialize<'de> for ProfileValue<T> {
             }
 
             fn visit_bool<E: de::Error>(self, v: bool) -> Result<Self::Value, E> {
-                U::from_bool(v).map(ProfileValue::Value)
+                U::from_bool(v)
+                    .map(ProfileValue::Value)
+                    .ok_or_else(|| E::invalid_type(de::Unexpected::Bool(v), &self))
             }
 
             fn visit_i64<E: de::Error>(self, v: i64) -> Result<Self::Value, E> {
-                U::from_i64(v).map(ProfileValue::Value)
-            }
-
-            fn visit_u64<E: de::Error>(self, v: u64) -> Result<Self::Value, E> {
-                U::from_u64(v).map(ProfileValue::Value)
+                let got = de::Unexpected::Signed(v);
+                match U::from_number(v) {
+                    Some(value) => Ok(ProfileValue::Value(value)),
+                    None if U::TAKES_NUMBERS => Err(E::invalid_value(got, &self)),
+                    None => Err(E::invalid_type(got, &self)),
+                }
             }
 
             fn visit_str<E: de::Error>(self, v: &str) -> Result<Self::Value, E> {
                 if v == "project" {
-                    Ok(ProfileValue::Project)
-                } else {
-                    U::from_str_val(v).map(ProfileValue::Value)
+                    return Ok(ProfileValue::Project);
                 }
+                U::from_name(v)
+                    .map(ProfileValue::Value)
+                    .ok_or_else(|| E::invalid_value(de::Unexpected::Str(v), &self))
             }
         }
 
@@ -123,12 +122,18 @@ impl<T: JsonSchema> JsonSchema for ProfileValue<T> {
     }
 }
 
+/// The fields one named crate's profile takes.
+pub(in crate::config) const PACKAGE_PROFILE_FIELDS: &[&str] =
+    &["opt-level", "debug", "codegen-units", "split-debuginfo"];
+
 /// `[rust.test.profile.dependencies]` and `[rust.test.profile.package.<name>]`: per-crate profile
 /// overrides (does not accept `incremental`, which Cargo applies only at the profile root).
+// Resolved, `"project"` stays only where it undoes a wider override.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "PackageProfileSection"))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct PackageProfileSection {
+pub struct PackageProfile {
     /// Optimization level: `"project"`, 0 through 3, or `"s"` or `"z"`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opt_level: Option<ProfileValue<OptLevel>>,
@@ -144,9 +149,16 @@ pub struct PackageProfileSection {
     pub split_debuginfo: Option<ProfileValue<SplitDebuginfo>>,
 }
 
-impl PackageProfileSection {
+impl PackageProfile {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    fn normalize_debug(self) -> Self {
+        Self {
+            debug: self.debug.map(|v| v.map(normalize_debug_info)),
+            ..self
+        }
     }
 }
 
@@ -179,79 +191,44 @@ pub struct ProfileSection {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub split_debuginfo: Option<ProfileValue<SplitDebuginfo>>,
     /// Overrides for every non-build dependency crate outside the workspace.
-    #[serde(default, skip_serializing_if = "PackageProfileSection::is_empty")]
-    pub dependencies: PackageProfileSection,
+    #[serde(default, skip_serializing_if = "PackageProfile::is_empty")]
+    pub dependencies: PackageProfile,
     /// Overrides for named crates (own workspace crates or dependencies).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    pub package: BTreeMap<String, PackageProfileSection>,
-}
-
-/// Resolved effective overrides for `.dependencies` or `.package.<name>`.
-/// `ProfileValue::Project` is retained only when it actively undoes a wider override; otherwise
-/// absent (`None`) represents no override.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-pub struct PackageProfile {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub opt_level: Option<ProfileValue<OptLevel>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub debug: Option<ProfileValue<DebugInfo>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub codegen_units: Option<ProfileValue<NonZeroU32>>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub split_debuginfo: Option<ProfileValue<SplitDebuginfo>>,
-}
-
-impl PackageProfile {
-    pub fn is_empty(&self) -> bool {
-        *self == Self::default()
-    }
-
-    pub fn normalize_debug(self) -> Self {
-        Self {
-            debug: self.debug.map(|v| v.map(normalize_debug_info)),
-            ..self
-        }
-    }
+    pub package: BTreeMap<String, PackageProfile>,
 }
 
 /// Effective overrides for the default Cargo test profile across own crates, dependencies, and
 /// named packages. Omitted fields keep Cargo's settings.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub struct TestProfile {
     /// Optimization level for own workspace crates: 0 through 3, or `"s"` or `"z"`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub opt_level: Option<OptLevel>,
     /// Debug information level for every crate.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub debug: Option<DebugInfo>,
     /// Whether Cargo requests incremental compilation.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub incremental: Option<bool>,
     /// Codegen units for own workspace crates.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub codegen_units: Option<NonZeroU32>,
     /// Split debuginfo mode for every crate.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub split_debuginfo: Option<SplitDebuginfo>,
     /// Effective overrides for non-build dependencies outside the workspace.
-    #[serde(default, skip_serializing_if = "PackageProfile::is_empty")]
+    #[serde(skip_serializing_if = "PackageProfile::is_empty")]
     pub dependencies: PackageProfile,
     /// Effective overrides for named crates.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub package: BTreeMap<String, PackageProfile>,
 }
 
 impl TestProfile {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
-    }
-
-    pub fn is_empty_ref(&self) -> bool {
-        self.is_empty()
     }
 
     /// Equivalent Cargo spellings and redundant `"project"` markers collapse into one canonical
@@ -394,48 +371,32 @@ pub(crate) fn normalize_debug_info(debug: DebugInfo) -> DebugInfo {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(untagged)]
 pub enum OptLevel {
-    Level(
-        #[serde(deserialize_with = "level::<3, _>")]
-        #[cfg_attr(feature = "schema", schemars(range(max = 3)))]
-        u8,
-    ),
+    Level(#[cfg_attr(feature = "schema", schemars(range(max = 3)))] u8),
     Size(SizeMode),
 }
 
 impl ProfileScalar for OptLevel {
     const EXPECTED: &'static str = "\"project\", 0, 1, 2, 3, \"s\" or \"z\"";
+    const TAKES_NUMBERS: bool = true;
 
-    fn from_i64<E: de::Error>(v: i64) -> Result<Self, E> {
-        match u8::try_from(v) {
-            Ok(n @ 0..=3) => Ok(Self::Level(n)),
-            _ => Err(E::invalid_value(de::Unexpected::Signed(v), &Self::EXPECTED)),
-        }
+    fn from_number(v: i64) -> Option<Self> {
+        level(v, 3).map(Self::Level)
     }
 
-    fn from_u64<E: de::Error>(v: u64) -> Result<Self, E> {
-        match u8::try_from(v) {
-            Ok(n @ 0..=3) => Ok(Self::Level(n)),
-            _ => Err(E::invalid_value(
-                de::Unexpected::Unsigned(v),
-                &Self::EXPECTED,
-            )),
-        }
-    }
-
-    fn from_str_val<E: de::Error>(v: &str) -> Result<Self, E> {
+    fn from_name(v: &str) -> Option<Self> {
         match v {
-            "s" => Ok(Self::Size(SizeMode::S)),
-            "z" => Ok(Self::Size(SizeMode::Z)),
-            _ => Err(E::invalid_value(de::Unexpected::Str(v), &Self::EXPECTED)),
+            "s" => Some(Self::Size(SizeMode::S)),
+            "z" => Some(Self::Size(SizeMode::Z)),
+            _ => None,
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "lowercase")]
 pub enum SizeMode {
@@ -443,85 +404,57 @@ pub enum SizeMode {
     Z,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(untagged)]
 pub enum DebugInfo {
-    Level(
-        #[serde(deserialize_with = "level::<2, _>")]
-        #[cfg_attr(feature = "schema", schemars(range(max = 2)))]
-        u8,
-    ),
+    Level(#[cfg_attr(feature = "schema", schemars(range(max = 2)))] u8),
     Flag(bool),
     Named(DebugName),
 }
 
 impl ProfileScalar for DebugInfo {
     const EXPECTED: &'static str = "\"project\", 0, 1, 2, false, true, \"none\", \"line-directives-only\", \"line-tables-only\", \"limited\" or \"full\"";
+    const TAKES_NUMBERS: bool = true;
 
-    fn from_bool<E: de::Error>(v: bool) -> Result<Self, E> {
-        Ok(Self::Flag(v))
+    fn from_bool(v: bool) -> Option<Self> {
+        Some(Self::Flag(v))
     }
 
-    fn from_i64<E: de::Error>(v: i64) -> Result<Self, E> {
-        match u8::try_from(v) {
-            Ok(n @ 0..=2) => Ok(Self::Level(n)),
-            _ => Err(E::invalid_value(de::Unexpected::Signed(v), &Self::EXPECTED)),
-        }
+    fn from_number(v: i64) -> Option<Self> {
+        level(v, 2).map(Self::Level)
     }
 
-    fn from_u64<E: de::Error>(v: u64) -> Result<Self, E> {
-        match u8::try_from(v) {
-            Ok(n @ 0..=2) => Ok(Self::Level(n)),
-            _ => Err(E::invalid_value(
-                de::Unexpected::Unsigned(v),
-                &Self::EXPECTED,
-            )),
-        }
-    }
-
-    fn from_str_val<E: de::Error>(v: &str) -> Result<Self, E> {
-        match v {
-            "none" => Ok(Self::Named(DebugName::None)),
-            "line-directives-only" => Ok(Self::Named(DebugName::LineDirectivesOnly)),
-            "line-tables-only" => Ok(Self::Named(DebugName::LineTablesOnly)),
-            "limited" => Ok(Self::Named(DebugName::Limited)),
-            "full" => Ok(Self::Named(DebugName::Full)),
-            _ => Err(E::invalid_value(de::Unexpected::Str(v), &Self::EXPECTED)),
-        }
+    fn from_name(v: &str) -> Option<Self> {
+        Some(Self::Named(match v {
+            "none" => DebugName::None,
+            "line-directives-only" => DebugName::LineDirectivesOnly,
+            "line-tables-only" => DebugName::LineTablesOnly,
+            "limited" => DebugName::Limited,
+            "full" => DebugName::Full,
+            _ => return None,
+        }))
     }
 }
 
 impl ProfileScalar for bool {
     const EXPECTED: &'static str = "\"project\", true or false";
 
-    fn from_bool<E: de::Error>(v: bool) -> Result<Self, E> {
-        Ok(v)
+    fn from_bool(v: bool) -> Option<Self> {
+        Some(v)
     }
 }
 
 impl ProfileScalar for NonZeroU32 {
     const EXPECTED: &'static str = "\"project\" or a whole number above 0";
+    const TAKES_NUMBERS: bool = true;
 
-    fn from_i64<E: de::Error>(v: i64) -> Result<Self, E> {
-        match u32::try_from(v).ok().and_then(NonZeroU32::new) {
-            Some(n) => Ok(n),
-            None => Err(E::invalid_value(de::Unexpected::Signed(v), &Self::EXPECTED)),
-        }
-    }
-
-    fn from_u64<E: de::Error>(v: u64) -> Result<Self, E> {
-        match u32::try_from(v).ok().and_then(NonZeroU32::new) {
-            Some(n) => Ok(n),
-            None => Err(E::invalid_value(
-                de::Unexpected::Unsigned(v),
-                &Self::EXPECTED,
-            )),
-        }
+    fn from_number(v: i64) -> Option<Self> {
+        u32::try_from(v).ok().and_then(NonZeroU32::new)
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum DebugName {
@@ -532,7 +465,7 @@ pub enum DebugName {
     Full,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum SplitDebuginfo {
@@ -544,24 +477,17 @@ pub enum SplitDebuginfo {
 impl ProfileScalar for SplitDebuginfo {
     const EXPECTED: &'static str = "\"project\", \"off\", \"packed\" or \"unpacked\"";
 
-    fn from_str_val<E: de::Error>(v: &str) -> Result<Self, E> {
+    fn from_name(v: &str) -> Option<Self> {
         match v {
-            "off" => Ok(Self::Off),
-            "packed" => Ok(Self::Packed),
-            "unpacked" => Ok(Self::Unpacked),
-            _ => Err(E::invalid_value(de::Unexpected::Str(v), &Self::EXPECTED)),
+            "off" => Some(Self::Off),
+            "packed" => Some(Self::Packed),
+            "unpacked" => Some(Self::Unpacked),
+            _ => None,
         }
     }
 }
 
-fn level<'de, const MAX: u8, D: Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
-    let n = u8::deserialize(d)?;
-    if n <= MAX {
-        Ok(n)
-    } else {
-        Err(de::Error::invalid_value(
-            de::Unexpected::Unsigned(n.into()),
-            &"a Cargo profile level",
-        ))
-    }
+/// `v` as a Cargo profile level from 0 through `max`.
+fn level(v: i64, max: u8) -> Option<u8> {
+    u8::try_from(v).ok().filter(|n| *n <= max)
 }

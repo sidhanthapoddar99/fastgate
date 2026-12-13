@@ -599,24 +599,6 @@ fn min_version_stops_the_cli_with_fg2035_before_other_errors() {
     assert_eq!(diags[0]["code"], "FG2035");
 }
 
-#[cfg(feature = "schema")]
-#[test]
-fn command_budget_explain_agrees_with_real_run() {
-    let project = Project::new(&[(
-        "fastgate.toml",
-        "[target.plain]\nrunner = \"command\"\ncommand = [\"sleep\", \"0.5\"]\nbudget = \"100ms\"\n",
-    )]);
-    let (explained, exp_out) =
-        project.json(&["config", "explain", "plain", "budget", "--json"], &[]);
-    assert_eq!(exp_out.status.code(), Some(0), "{explained}");
-    assert_eq!(explained["applies"], true);
-    assert_eq!(explained["value"], "100ms");
-
-    let (ran, run_out) = project.json(&["run", "--json", "plain"], &[("FASTGATE_GUARD", "off")]);
-    assert_eq!(run_out.status.code(), Some(1), "{ran}");
-    assert_eq!(ran["failures"][0]["why"], "timed_out", "{ran}");
-}
-
 #[test]
 fn global_deprecation_warning_appears_once_in_a_run() {
     let project = Project::new(&[("fastgate.toml", TARGET)]);

@@ -68,41 +68,22 @@ fn split_diff_lines(s: &str) -> Vec<DiffLine<'_>> {
 }
 
 fn hunk_has_eol_change(slice: &[Op], a: &[DiffLine<'_>], b: &[DiffLine<'_>]) -> bool {
-    let mut del_crlf = false;
-    let mut del_lf = false;
-    let mut add_crlf = false;
-    let mut add_lf = false;
-    for op in slice {
-        match *op {
-            Op::Del(i) if a[i].has_nl => {
-                if a[i].crlf {
-                    del_crlf = true;
-                } else {
-                    del_lf = true;
-                }
-            }
-            Op::Add(j) if b[j].has_nl => {
-                if b[j].crlf {
-                    add_crlf = true;
-                } else {
-                    add_lf = true;
-                }
-            }
-            _ => {}
-        }
-    }
-    (del_crlf && add_lf) || (del_lf && add_crlf)
+    let has = |del: bool, crlf: bool| {
+        slice.iter().any(|op| match *op {
+            Op::Del(i) => del && a[i].has_nl && a[i].crlf == crlf,
+            Op::Add(j) => !del && b[j].has_nl && b[j].crlf == crlf,
+            Op::Keep(..) => false,
+        })
+    };
+    (has(true, true) && has(false, false)) || (has(true, false) && has(false, true))
 }
 
 fn write_line(out: &mut String, prefix: char, line: DiffLine<'_>, show_eol: bool, show_bom: bool) {
-    let text = if show_bom && let Some(rest) = line.text.strip_prefix('\u{feff}') {
-        let _ = write!(out, "{prefix}<BOM>{rest}");
-        ""
-    } else {
-        let _ = write!(out, "{prefix}{}", line.text);
-        ""
+    let bom = line.text.strip_prefix('\u{feff}').filter(|_| show_bom);
+    let _ = match bom {
+        Some(rest) => write!(out, "{prefix}<BOM>{rest}"),
+        None => write!(out, "{prefix}{}", line.text),
     };
-    let _ = text;
     if show_eol && line.has_nl {
         let tag = if line.crlf { " [CRLF]" } else { " [LF]" };
         out.push_str(tag);

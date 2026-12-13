@@ -1,16 +1,10 @@
 //! Permanent regression tests for comment, formatting, BOM, CRLF, verifier, and file-safety
 //! guarantees of `fastgate config migrate`.
 
+use super::tests::rewritten;
 use super::*;
 
 const TARGET_T: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
-
-fn rewritten(text: &str) -> String {
-    let shown = Path::new("fastgate.toml");
-    let new = rewrite::rewrite_toml(text, false, "fastgate.toml").expect("rewrites");
-    verify::verify_migration(text, &new, false, shown).expect("passes all three checks");
-    new
-}
 
 #[test]
 fn review_comment_and_layout_cases_preserve_every_comment_and_untouched_line() {

@@ -11,7 +11,7 @@ mod machine;
 pub(in crate::config) mod migrate;
 pub(in crate::config) mod path;
 pub mod process;
-mod roles;
+pub(in crate::config) mod roles;
 
 pub use discover::find;
 pub use include::IncludeGlobs;
@@ -27,9 +27,8 @@ use crate::config::de::Sink;
 use crate::config::keys::global::{GLOBAL_FILE, GlobalFile, SHARED_SECTIONS};
 use crate::config::keys::options::{FlagValue, env_layer, flag_layer};
 use crate::config::keys::project::ProjectFile;
+use crate::config::tree::Node;
 use crate::config::tree::merge::{Policy, merge};
-use crate::config::tree::source::Source;
-use crate::config::tree::{Node, Table, Value};
 use fastgate_diag::Diagnostic;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -302,7 +301,7 @@ pub fn load_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     let layer = global_layer(&file, MachineRole::Home, &mut found);
     let mut faults = found.faults;
     let mut global = GlobalFile::default();
-    let mut tree = empty_table();
+    let mut tree = Node::empty_table();
     if let Some(layer) = layer {
         add_new(&mut faults, check::global_layer(&layer.tree));
         let sink = Sink::default();
@@ -383,7 +382,7 @@ fn gather(
         );
     }
     layers.extend([Some(env), flags].into_iter().flatten());
-    layers.retain(|l| !is_empty(&l.tree));
+    layers.retain(|l| !l.tree.is_empty_table());
     Ok(Gathered {
         layers,
         machine_folder: folder,
@@ -520,13 +519,13 @@ fn with_warnings(mut faults: Vec<Diagnostic>, warnings: &[Diagnostic]) -> Vec<Di
 /// Merges the layers into one tree. The project file and its includes first become one part,
 /// where a key set twice is a fault; the other layers then stack over or under it.
 fn stack(layers: &[Layer], faults: &mut Vec<Diagnostic>) -> Node {
-    let mut project = empty_table();
+    let mut project = Node::empty_table();
     for layer in layers {
         if matches!(layer.kind, LayerKind::Project | LayerKind::Include) {
             merge(&mut project, layer.tree.clone(), Policy::Disjoint, faults);
         }
     }
-    let mut tree = empty_table();
+    let mut tree = Node::empty_table();
     let mut over = |top: Node| merge(&mut tree, top, Policy::Over, &mut Vec::new());
     for layer in layers {
         match layer.kind {
@@ -543,22 +542,13 @@ fn stack(layers: &[Layer], faults: &mut Vec<Diagnostic>) -> Node {
 }
 
 /// The sections of the global config that project files share.
-fn shared(global: &Node) -> Node {
-    let mut out = empty_table();
-    if let (Value::Table(src), Value::Table(dst)) = (&global.value, &mut out.value) {
-        for (k, e) in &src.entries {
-            if SHARED_SECTIONS.contains(&k.as_str()) {
-                dst.entries.insert(k.clone(), e.clone());
-            }
-        }
+pub(in crate::config) fn shared(global: &Node) -> Node {
+    let mut out = Node::empty_table();
+    if let (Some(src), Some(dst)) = (global.table(), out.table_mut()) {
+        let shared = |(key, _): &(&String, _)| SHARED_SECTIONS.contains(&key.as_str());
+        let kept = src.entries.iter().filter(shared);
+        dst.entries
+            .extend(kept.map(|(k, e)| (k.clone(), e.clone())));
     }
     out
-}
-
-fn empty_table() -> Node {
-    Node::new(Value::Table(Table::default()), Source::Default)
-}
-
-fn is_empty(tree: &Node) -> bool {
-    matches!(&tree.value, Value::Table(t) if t.entries.is_empty())
 }
