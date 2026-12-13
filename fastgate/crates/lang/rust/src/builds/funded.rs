@@ -74,16 +74,13 @@ impl Ledger {
 
     /// Records that `member` holds `threads` threads of the lease for the folder's builds.
     pub fn join(&self, member: &str, threads: u32) -> Result<(), String> {
-        named(member)?;
-        self.folder
-            .new_file(&format!("{JOINED}{threads}-{member}"))
-            .map(drop)
+        let name = format!("{JOINED}{threads}-{}", plain(member)?);
+        self.folder.new_file(&name).map(drop)
     }
 
     /// Records that `member`'s threads fund none of the folder's builds from now on.
     pub fn leave(&self, member: &str) -> Result<(), String> {
-        named(member)?;
-        let name = format!("{LEFT}{member}");
+        let name = format!("{LEFT}{}", plain(member)?);
         if self.folder.path().join(&name).exists() {
             return Ok(());
         }
@@ -92,8 +89,7 @@ impl Ledger {
 
     /// Whether `member` runs its own work on its threads now, or `None` when it cannot be told.
     pub fn uses(&self, member: &str) -> Option<bool> {
-        named(member).ok()?;
-        self.marked(&format!("{USING}{member}"))
+        self.marked(&format!("{USING}{}", plain(member).ok()?))
     }
 
     /// Whether someone holds the lock `name` of the folder, which is free when it was never made.
@@ -159,8 +155,8 @@ impl Ledger {
 
     /// Marks `member` as running its own work on its threads, until the lock is dropped.
     pub fn using(&self, member: &str) -> Result<FileLock, String> {
-        named(member)?;
-        let path = self.folder.path().join(format!("{USING}{member}"));
+        let name = format!("{USING}{}", plain(member)?);
+        let path = self.folder.path().join(name);
         let file = open_lock_file(&path).map_err(|why| why.to_string())?;
         FileLock::past_looks(file)
             .map_err(|_| format!("another process marks `{member}` as running its own work"))
@@ -208,30 +204,22 @@ impl Ledger {
 }
 
 /// The child folder `name` of `parent`, made when it is missing.
-fn child(parent: &Folder, name: &str) -> Result<Folder, String> {
+pub(crate) fn child(parent: &Folder, name: &str) -> Result<Folder, String> {
     let path = parent.path().join(name);
     Folder::open_private(&path)
         .or_else(|_| parent.claim_child(name))
         .or_else(|_| Folder::open_private(&path))
 }
 
-/// `name`, when it is one plain file name.
+/// `name`, when it is one plain file name, as a run ID is.
 fn plain(name: &str) -> Result<&str, String> {
-    named(name).map(|()| name)
-}
-
-/// A member name that is one plain file name, as a run ID is.
-fn named(member: &str) -> Result<(), String> {
-    let plain = !member.is_empty()
-        && member
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-        && member.as_bytes()[0].is_ascii_alphanumeric();
-    if plain {
-        Ok(())
-    } else {
-        Err(format!("`{member}` is not a member name"))
-    }
+    let is_plain = name
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        && name.starts_with(|first: char| first.is_ascii_alphanumeric());
+    is_plain
+        .then_some(name)
+        .ok_or_else(|| format!("`{name}` is not a member name"))
 }
 
 #[cfg(test)]

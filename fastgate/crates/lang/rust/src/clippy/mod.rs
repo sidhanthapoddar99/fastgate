@@ -122,27 +122,24 @@ fn guarded_clippy(
     use crate::stale_guard::{MAX_CALLS, NextAction, Session};
 
     let compiler = clippy_compiler(unit, ctx);
-    let mut guard = Session::begin_for_clippy(workspace, PathBuf::from(target_dir), compiler);
+    let mut guard = Session::begin_for_clippy(workspace, Path::new(target_dir));
+    guard.compiler = compiler;
+    let failed = |why: String| invoke::unreadable(unit, &why);
     let mut out = invoke::call(unit, ctx, words, environment)?;
     let mut retry_lock = None;
     for call_num in 1..=MAX_CALLS {
-        guard.observe_retry_output(out.stdout.as_bytes());
-        match guard.end_call(call_num) {
+        guard.observe_output(out.stdout.as_bytes());
+        match guard.end_call(call_num).map_err(failed)? {
             NextAction::Done => break,
-            NextAction::Failed(why) => {
-                guard.record();
-                return Err(invoke::unreadable(unit, &why));
-            }
             NextAction::Retry { reset_units } => {
                 if retry_lock.is_none() {
                     let lock = guard.take_retry_lock(Instant::now() + ctx.limit);
-                    retry_lock = Some(lock.map_err(|why| invoke::unreadable(unit, &why))?);
+                    retry_lock = Some(lock.map_err(failed)?);
                 }
                 let lock_deadline = Instant::now() + Duration::from_secs(30);
-                if let Err(why) = guard.prepare_retry(reset_units, lock_deadline) {
-                    guard.record();
-                    return Err(invoke::unreadable(unit, &why));
-                }
+                guard
+                    .prepare_retry(reset_units, lock_deadline)
+                    .map_err(failed)?;
                 out = invoke::call(unit, ctx, words, environment)?;
             }
         }

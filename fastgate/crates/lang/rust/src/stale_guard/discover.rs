@@ -2,14 +2,13 @@
 
 use super::inputs::walk::{Listed, in_output, list_git_files};
 use super::record::steady::PathWalk;
-use crate::metadata::lint::Metadata as LintMetadata;
-use crate::metadata::runner::{Dependency, Metadata};
+use crate::metadata::runner::Dependency;
 use fastgate_base::fs::file::is_absent;
 use fastgate_base::fs::inspect::Identity;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 
 const DEPENDENCY_TABLES: [&str; 3] = ["dependencies", "dev-dependencies", "build-dependencies"];
 
@@ -31,51 +30,32 @@ pub(super) enum PreCallEntry {
     Unreadable,
 }
 
-struct CachedRunSnapshot {
-    invocation: String,
-    workspace_root: PathBuf,
-    roots: BTreeSet<PathBuf>,
-    excluded_dirs: Vec<PathBuf>,
-    entries: Arc<HashMap<PathBuf, PreCallEntry>>,
+pub(super) type Snapshot = HashMap<PathBuf, PreCallEntry>;
+
+/// What a run's snapshot covers: its invocation, workspace, package folders and output folders.
+type Covered = (String, PathBuf, BTreeSet<PathBuf>, Vec<PathBuf>);
+
+static RUN_SNAPSHOT: Mutex<Option<(Covered, Arc<Snapshot>)>> = Mutex::new(None);
+
+/// The first-party packages of a workspace.
+#[derive(Default)]
+pub(super) struct FirstParty {
+    pub roots: BTreeSet<PathBuf>,
+    /// The folder and the name of each package that the metadata lists, by its ID.
+    pub packages: HashMap<String, (PathBuf, String)>,
+    /// What each package depends on, by its folder: the name its code uses, and the package.
+    uses: HashMap<PathBuf, Vec<(String, String)>>,
+    /// The folder and the name of each package with `links`, whose build script others can read.
+    linked: HashMap<PathBuf, String>,
 }
 
-static RUN_SNAPSHOT: Mutex<Option<CachedRunSnapshot>> = Mutex::new(None);
-
-pub(super) type FirstPartyMap = (
-    BTreeSet<PathBuf>,
-    HashMap<String, PathBuf>,
-    HashMap<String, String>,
-);
-
-/// Discovers every first-party package root: workspace members plus all transitive external path
-/// dependencies and workspace `[patch]` path overrides.
-pub(super) fn discover_first_party(metadata: &Metadata) -> FirstPartyMap {
-    discover_from(
-        &metadata.workspace_root,
-        metadata.packages.iter().map(|p| {
-            (
-                p.id.as_str(),
-                p.name.as_str(),
-                p.manifest_path.as_path(),
-                p.dependencies.as_slice(),
-            )
-        }),
-    )
-}
-
-/// Same first-party discovery for Clippy's lint metadata view.
-pub(super) fn discover_first_party_lint(metadata: &LintMetadata) -> FirstPartyMap {
-    discover_from(
-        &metadata.workspace_root,
-        metadata.packages.iter().map(|p| {
-            (
-                p.id.as_str(),
-                p.name.as_str(),
-                p.manifest_path.as_path(),
-                p.dependencies.as_slice(),
-            )
-        }),
-    )
+/// One package as the metadata lists it.
+pub(super) struct Member<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub manifest: &'a Path,
+    pub links: bool,
+    pub dependencies: &'a [Dependency],
 }
 
 /// The real folder of a package, without asking the disk for one below the workspace root.
@@ -87,47 +67,89 @@ pub(super) fn canonical_member(raw_ws: &Path, ws_canon: &Path, p: &Path) -> Path
     {
         return ws_canon.join(rel);
     }
-    fastgate_base::path::canonical(p).unwrap_or_else(|_| p.to_path_buf())
+    real(p)
 }
 
-fn discover_from<'a>(
-    raw_ws: &Path,
-    packages: impl Iterator<Item = (&'a str, &'a str, &'a Path, &'a [Dependency])>,
-) -> FirstPartyMap {
-    let ws_canon = fastgate_base::path::canonical(raw_ws).unwrap_or_else(|_| raw_ws.to_path_buf());
+pub(super) fn real(path: &Path) -> PathBuf {
+    fastgate_base::path::canonical(path).unwrap_or_else(|_| path.to_path_buf())
+}
 
-    let mut roots = BTreeSet::new();
-    let mut by_id = HashMap::new();
-    let mut names = HashMap::new();
-    let mut visited_manifests = HashSet::new();
-    let mut pending = Vec::new();
-
-    for (id, name, manifest_path, dependencies) in packages {
-        if let Some(dir) = manifest_path.parent() {
-            let canon = canonical_member(raw_ws, &ws_canon, dir);
-            by_id.insert(id.to_owned(), canon.clone());
-            names.insert(id.to_owned(), name.to_owned());
-            roots.insert(canon.clone());
-            visited_manifests.insert(canon);
-        }
-        for dep in dependencies {
-            if let Some(path) = &dep.path {
-                let canon = canonical_member(raw_ws, &ws_canon, path);
-                if roots.insert(canon.clone()) && !visited_manifests.contains(&canon) {
-                    pending.push(canon);
+impl FirstParty {
+    /// Every first-party package root: the packages that the metadata lists, all external path
+    /// dependencies below them, and the workspace's `[patch]` path overrides.
+    pub(super) fn of<'a>(raw_ws: &Path, listed: impl Iterator<Item = Member<'a>>) -> Self {
+        let ws_canon = real(raw_ws);
+        let mut found = Self::default();
+        let mut visited = HashSet::new();
+        let mut pending = patch_paths(&ws_canon);
+        for member in listed {
+            if let Some(dir) = member.manifest.parent() {
+                let dir = canonical_member(raw_ws, &ws_canon, dir);
+                let package = (dir.clone(), member.name.to_owned());
+                found.packages.insert(member.id.to_owned(), package);
+                found.roots.insert(dir.clone());
+                if member.links {
+                    found.linked.insert(dir.clone(), member.name.to_owned());
                 }
+                let uses = member.dependencies.iter().map(|dep| {
+                    let name = dep.rename.as_ref().unwrap_or(&dep.name);
+                    (name.replace('-', "_"), dep.name.clone())
+                });
+                found.uses.insert(dir.clone(), uses.collect());
+                visited.insert(dir);
+            }
+            let paths = member
+                .dependencies
+                .iter()
+                .filter_map(|dep| dep.path.as_deref());
+            pending.extend(paths.map(|path| canonical_member(raw_ws, &ws_canon, path)));
+        }
+        while let Some(dir) = pending.pop() {
+            found.roots.insert(dir.clone());
+            if !visited.insert(dir.clone()) {
+                continue;
+            }
+            let Ok(Some(doc)) = crate::inputs::document(&dir.join("Cargo.toml")) else {
+                continue;
+            };
+            let package = |field| doc.get("package")?.get(field)?.as_str();
+            if let (Some(name), Some(_)) = (package("name"), package("links")) {
+                found.linked.insert(dir.clone(), name.to_owned());
+            }
+            let platforms = doc.get("target").and_then(toml::Value::as_table);
+            let platforms = platforms.into_iter().flat_map(|table| table.values());
+            let tables = std::iter::once(&doc).chain(platforms).flat_map(|scope| {
+                let table = |name| scope.get(name)?.as_table();
+                DEPENDENCY_TABLES.into_iter().filter_map(table)
+            });
+            let uses = found.uses.entry(dir.clone()).or_default();
+            for (name, entry) in tables.flatten() {
+                let field = |field| entry.get(field).and_then(toml::Value::as_str);
+                pending.extend(field("path").map(|path| real(&dir.join(path))));
+                let package = field("package").unwrap_or(name);
+                uses.push((name.replace('-', "_"), package.to_owned()));
             }
         }
+        found
     }
 
-    for path in patch_paths(&ws_canon) {
-        if roots.insert(path.clone()) {
-            pending.push(path);
-        }
+    /// The package at `root`, when the build scripts of its dependents can read what its own
+    /// script printed.
+    pub(super) fn linked(&self, root: &Path) -> Option<&String> {
+        self.linked.get(root)
     }
-    collect_external_dep_paths(&mut roots, &mut visited_manifests, &mut pending);
 
-    (roots, by_id, names)
+    /// Whether the package at `dependent` uses one of `packages`, under the name `name` if given.
+    pub(super) fn uses(
+        &self,
+        dependent: &Path,
+        name: Option<&str>,
+        packages: &BTreeSet<String>,
+    ) -> bool {
+        let uses = self.uses.get(dependent).into_iter().flatten();
+        let mut named = uses.filter(|(used, _)| name.is_none_or(|name| name == used));
+        named.any(|(_, package)| packages.contains(package))
+    }
 }
 
 /// The folders that the workspace's `[patch]` tables put in place of a dependency.
@@ -142,45 +164,8 @@ pub(super) fn patch_paths(workspace: &Path) -> Vec<PathBuf> {
         .filter_map(toml::Value::as_table)
         .flat_map(|source| source.values())
         .filter_map(|entry| entry.get("path")?.as_str())
-        .map(|path| {
-            let path = workspace.join(path);
-            fastgate_base::path::canonical(&path).unwrap_or(path)
-        })
+        .map(|path| real(&workspace.join(path)))
         .collect()
-}
-
-fn collect_external_dep_paths(
-    roots: &mut BTreeSet<PathBuf>,
-    visited_manifests: &mut HashSet<PathBuf>,
-    pending: &mut Vec<PathBuf>,
-) {
-    while let Some(dir) = pending.pop() {
-        if !visited_manifests.insert(dir.clone()) {
-            continue;
-        }
-        let Ok(Some(doc)) = crate::inputs::document(&dir.join("Cargo.toml")) else {
-            continue;
-        };
-        let platforms = doc.get("target").and_then(toml::Value::as_table);
-        let scopes = std::iter::once(&doc).chain(platforms.into_iter().flat_map(|t| t.values()));
-        for scope in scopes {
-            for table_name in DEPENDENCY_TABLES {
-                let Some(table) = scope.get(table_name).and_then(toml::Value::as_table) else {
-                    continue;
-                };
-                for rel in table
-                    .values()
-                    .filter_map(|entry| entry.get("path")?.as_str())
-                {
-                    let abs = dir.join(rel);
-                    let canon = fastgate_base::path::canonical(&abs).unwrap_or(abs);
-                    if roots.insert(canon.clone()) {
-                        pending.push(canon);
-                    }
-                }
-            }
-        }
-    }
 }
 
 /// Takes the identity (device, inode, size, change time, mode) of every non-ignored file
@@ -194,64 +179,26 @@ pub(super) fn snapshot_first_party(
     workspace_root: &Path,
     roots: &BTreeSet<PathBuf>,
     excluded_dirs: &[PathBuf],
-) -> Arc<HashMap<PathBuf, PreCallEntry>> {
+) -> Arc<Snapshot> {
+    let taken = || RUN_SNAPSHOT.lock().unwrap_or_else(PoisonError::into_inner);
+    let covered = (
+        invocation.to_owned(),
+        workspace_root.to_path_buf(),
+        roots.clone(),
+        excluded_dirs.to_vec(),
+    );
     if !invocation.is_empty()
-        && let Ok(guard) = RUN_SNAPSHOT.lock()
-        && let Some(cached) = guard.as_ref()
-        && cached.invocation == invocation
-        && cached.workspace_root == workspace_root
-        && &cached.roots == roots
-        && cached.excluded_dirs.as_slice() == excluded_dirs
+        && let Some((other, entries)) = taken().as_ref()
+        && *other == covered
     {
-        return Arc::clone(&cached.entries);
+        return Arc::clone(entries);
     }
-
-    let entries = Arc::new(build_snapshot(
-        build_dir,
-        workspace_root,
-        roots,
-        excluded_dirs,
-    ));
-    if !invocation.is_empty()
-        && let Ok(mut guard) = RUN_SNAPSHOT.lock()
-    {
-        *guard = Some(CachedRunSnapshot {
-            invocation: invocation.to_owned(),
-            workspace_root: workspace_root.to_path_buf(),
-            roots: roots.clone(),
-            excluded_dirs: excluded_dirs.to_vec(),
-            entries: Arc::clone(&entries),
-        });
+    let entries = build_snapshot(build_dir, workspace_root, roots, excluded_dirs);
+    let entries = Arc::new(entries);
+    if !invocation.is_empty() {
+        *taken() = Some((covered, Arc::clone(&entries)));
     }
     entries
-}
-
-fn snapshot_workspace_extras(
-    build_dir: &Path,
-    workspace_root: &Path,
-    ws_git_top: Option<&Path>,
-    out: &mut HashMap<PathBuf, PreCallEntry>,
-) {
-    for name in ["Cargo.toml", "clippy.toml", ".clippy.toml"] {
-        let path = workspace_root.join(name);
-        if let Ok(lmeta) = fs::symlink_metadata(&path) {
-            out.insert(path.clone(), probe_pre_call_with_lmeta(&path, &lmeta));
-        }
-    }
-    // With no rules the walk only looks at each name on the way.
-    let mut on_the_way = PathWalk::default();
-    for extra in super::state::load_extra_inputs(build_dir, workspace_root) {
-        on_the_way.steady(&extra);
-        out.insert(extra.clone(), probe_pre_call(&extra));
-    }
-    out.extend(on_the_way.into_entries());
-    if let Some(git_top) = ws_git_top {
-        let head = git_top.join(".git/HEAD");
-        if let Ok(lmeta) = fs::symlink_metadata(&head) {
-            out.insert(head.clone(), probe_pre_call_with_lmeta(&head, &lmeta));
-            record_ancestor_dirs(&head, out);
-        }
-    }
 }
 
 fn build_snapshot(
@@ -259,66 +206,55 @@ fn build_snapshot(
     workspace_root: &Path,
     roots: &BTreeSet<PathBuf>,
     excluded_dirs: &[PathBuf],
-) -> HashMap<PathBuf, PreCallEntry> {
+) -> Snapshot {
     let mut out = HashMap::with_capacity(roots.len() * 32);
-    let ws_git_top = find_git_top(workspace_root);
-    snapshot_workspace_extras(build_dir, workspace_root, ws_git_top.as_deref(), &mut out);
-    let mut git_roots: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
-    let mut no_git_dirs: HashSet<PathBuf> = HashSet::new();
-
-    for root in roots {
-        record_dir_entry(root, &mut out);
-        record_ancestor_dirs(root, &mut out);
-        let repo_top = match &ws_git_top {
-            Some(ws_top)
-                if root.starts_with(ws_top)
-                    && !has_nested_git_marker(root, ws_top, &mut no_git_dirs) =>
-            {
-                Some(ws_top.clone())
-            }
-            _ => find_git_top(root),
-        };
-        if let Some(repo_top) = repo_top {
-            git_roots.entry(repo_top).or_default().push(root.clone());
-        } else {
-            snapshot_tree(root, excluded_dirs, &mut out);
-        }
+    // With no rules the walk only looks at each name on the way.
+    let mut on_the_way = PathWalk::default();
+    for extra in super::state::load_extra_inputs(build_dir, workspace_root) {
+        on_the_way.steady(&extra);
+        let entry = probe_pre_call(&extra);
+        out.insert(extra, entry);
+    }
+    out.extend(on_the_way.into_entries());
+    for name in ["Cargo.toml", "clippy.toml", ".clippy.toml"] {
+        look_up(&workspace_root.join(name), &mut out);
+    }
+    if let Some(top) = find_git_top(workspace_root) {
+        look_up(&top.join(".git/HEAD"), &mut out);
     }
 
-    for (repo_top, pkg_roots) in git_roots {
-        let Ok(files) = list_git_files(&repo_top) else {
-            for root in &pkg_roots {
+    let mut git_roots: HashMap<PathBuf, Vec<&Path>> = HashMap::new();
+    for root in roots {
+        look_up(root, &mut out);
+        match find_git_top(root) {
+            Some(top) => git_roots.entry(top).or_default().push(root),
+            None => snapshot_tree(root, excluded_dirs, &mut out),
+        }
+    }
+    for (top, packages) in git_roots {
+        let Ok(files) = list_git_files(&top) else {
+            for root in packages {
                 snapshot_tree(root, excluded_dirs, &mut out);
             }
             continue;
         };
-        let pkg_set: HashSet<&Path> = pkg_roots.iter().map(PathBuf::as_path).collect();
+        let packages: HashSet<&Path> = packages.into_iter().collect();
         for Listed { path, meta, .. } in files {
             let ours = path.starts_with(workspace_root)
-                || path.ancestors().skip(1).any(|dir| pkg_set.contains(dir));
+                || path.ancestors().skip(1).any(|dir| packages.contains(dir));
             if !ours || in_output(&path, excluded_dirs) {
                 continue;
             }
-            record_ancestor_dirs(&path, &mut out);
+            if let Some(folder) = path.parent() {
+                look_up(folder, &mut out);
+            }
             if let Some(meta) = meta {
-                out.insert(path.clone(), probe_pre_call_with_lmeta(&path, &meta));
+                let entry = probe_with(&path, &meta);
+                out.insert(path, entry);
             }
         }
     }
     out
-}
-
-fn has_nested_git_marker(root: &Path, ws_top: &Path, no_git: &mut HashSet<PathBuf>) -> bool {
-    for dir in root.ancestors().take_while(|dir| *dir != ws_top) {
-        if no_git.contains(dir) {
-            return false;
-        }
-        if fs::symlink_metadata(dir.join(".git")).is_ok() {
-            return true;
-        }
-        no_git.insert(dir.to_path_buf());
-    }
-    false
 }
 
 /// Finds the nearest enclosing Git worktree root without spawning a `git` subprocess.
@@ -326,96 +262,83 @@ fn find_git_top(start: &Path) -> Option<PathBuf> {
     start
         .ancestors()
         .find(|dir| fs::symlink_metadata(dir.join(".git")).is_ok())
-        .map(|dir| fastgate_base::path::canonical(dir).unwrap_or_else(|_| dir.to_path_buf()))
+        .map(real)
 }
 
-fn record_dir_entry(dir: &Path, out: &mut HashMap<PathBuf, PreCallEntry>) {
-    if !out.contains_key(dir)
-        && let Ok(lmeta) = fs::symlink_metadata(dir)
-    {
-        out.insert(dir.to_path_buf(), probe_pre_call_with_lmeta(dir, &lmeta));
-    }
-}
-
-fn record_ancestor_dirs(path: &Path, out: &mut HashMap<PathBuf, PreCallEntry>) {
-    for dir in path.ancestors().skip(1) {
-        if out.contains_key(dir) {
+/// Looks at `path` and at each folder above it, up to the first that was looked at before.
+fn look_up(path: &Path, out: &mut Snapshot) {
+    for path in path.ancestors() {
+        if out.contains_key(path) {
             break;
         }
-        if let Ok(lmeta) = fs::symlink_metadata(dir) {
-            out.insert(dir.to_path_buf(), probe_pre_call_with_lmeta(dir, &lmeta));
+        if let Ok(meta) = fs::symlink_metadata(path) {
+            out.insert(path.to_path_buf(), probe_with(path, &meta));
         }
     }
 }
 
-fn snapshot_tree(root: &Path, excluded_dirs: &[PathBuf], out: &mut HashMap<PathBuf, PreCallEntry>) {
-    let relevant: Vec<&PathBuf> = excluded_dirs
-        .iter()
-        .filter(|dir| dir.starts_with(root) && *dir != root)
-        .collect();
+fn snapshot_tree(root: &Path, excluded_dirs: &[PathBuf], out: &mut Snapshot) {
+    let below = |dir: &&PathBuf| dir.starts_with(root) && *dir != root;
+    let excluded: Vec<&PathBuf> = excluded_dirs.iter().filter(below).collect();
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
-        let Ok(entries) = fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            if entry.file_name() == ".git" {
-                continue;
-            }
+        for entry in fs::read_dir(&dir).into_iter().flatten().flatten() {
             let path = entry.path();
-            if !relevant.is_empty() && relevant.iter().any(|ex| path.starts_with(ex)) {
+            if entry.file_name() == ".git" || excluded.iter().any(|dir| path.starts_with(dir)) {
                 continue;
             }
-            let Ok(lmeta) = fs::symlink_metadata(&path) else {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
             };
-            if lmeta.is_dir() && !lmeta.file_type().is_symlink() {
+            if meta.is_dir() {
                 stack.push(path.clone());
             }
-            if lmeta.file_type().is_symlink() || lmeta.is_dir() || lmeta.is_file() {
-                let entry = probe_pre_call_with_lmeta(&path, &lmeta);
-                out.insert(path, entry);
-            }
+            let entry = probe_with(&path, &meta);
+            out.insert(path, entry);
         }
     }
 }
 
 pub(super) fn probe_pre_call(path: &Path) -> PreCallEntry {
     match fs::symlink_metadata(path) {
-        Ok(lmeta) => probe_pre_call_with_lmeta(path, &lmeta),
+        Ok(meta) => probe_with(path, &meta),
         Err(why) if is_absent(&why) => PreCallEntry::Absent,
         Err(_) => PreCallEntry::Unreadable,
     }
 }
 
-fn probe_pre_call_with_lmeta(path: &Path, lmeta: &fs::Metadata) -> PreCallEntry {
-    if lmeta.file_type().is_symlink() {
-        let (Ok(link_id), Ok(target)) = (Identity::from_path(path, lmeta), fs::read_link(path))
-        else {
-            return PreCallEntry::Unreadable;
-        };
-        let target = target.to_string_lossy().into_owned();
-        return match fs::metadata(path) {
-            Ok(tm) if tm.is_file() => Identity::from_path(path, &tm)
-                .map(|stat| PreCallEntry::File {
-                    link: Some((link_id, target)),
-                    stat,
-                })
-                .unwrap_or(PreCallEntry::Unreadable),
-            _ => PreCallEntry::Link { link_id, target },
+/// `meta` is of `path` itself, a link not followed.
+fn probe_with(path: &Path, meta: &fs::Metadata) -> PreCallEntry {
+    let Ok(id) = Identity::from_path(path, meta) else {
+        return PreCallEntry::Unreadable;
+    };
+    if meta.is_dir() {
+        return PreCallEntry::Dir(id);
+    }
+    if meta.is_file() {
+        return PreCallEntry::File {
+            link: None,
+            stat: id,
         };
     }
-    if lmeta.is_dir() {
-        return Identity::from_path(path, lmeta)
-            .map(PreCallEntry::Dir)
-            .unwrap_or(PreCallEntry::Unreadable);
+    if !meta.is_symlink() {
+        return PreCallEntry::Other(id);
     }
-    if lmeta.is_file() {
-        return Identity::from_path(path, lmeta)
-            .map(|stat| PreCallEntry::File { link: None, stat })
-            .unwrap_or(PreCallEntry::Unreadable);
+    let Ok(target) = fs::read_link(path) else {
+        return PreCallEntry::Unreadable;
+    };
+    let target = target.to_string_lossy().into_owned();
+    match fs::metadata(path) {
+        Ok(file) if file.is_file() => match Identity::from_path(path, &file) {
+            Ok(stat) => PreCallEntry::File {
+                link: Some((id, target)),
+                stat,
+            },
+            Err(_) => PreCallEntry::Unreadable,
+        },
+        _ => PreCallEntry::Link {
+            link_id: id,
+            target,
+        },
     }
-    Identity::from_path(path, lmeta)
-        .map(PreCallEntry::Other)
-        .unwrap_or(PreCallEntry::Unreadable)
 }

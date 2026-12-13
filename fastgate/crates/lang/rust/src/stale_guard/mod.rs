@@ -19,13 +19,13 @@ mod state;
 use crate::metadata::lint::Metadata as LintMetadata;
 use crate::metadata::runner::Metadata;
 use crate::toolchain::CompilerStamp;
-use discover::PreCallEntry;
+use discover::{FirstParty, Member, Snapshot};
 use fastgate_run::contract::CompiledInputs;
 use inputs::{LiveCache, VerifyOutcome, walk::Outputs};
-use locate::UnitLocation;
+use locate::{Kind, UnitLocation};
 use messages::{FirstPartyMessage, RustcInfoSnap};
-use state::{Timestamp, UnitRecord};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use state::{InputRecord, Timestamp, UnitRecord};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -35,28 +35,31 @@ pub(crate) use observed::{ObservedInputs, other_members};
 pub(crate) use state::forget_gone;
 
 /// One guarded Cargo build: its first call, the retries, and the records of what it compiled.
+#[derive(Default)]
 pub(crate) struct Session {
     workspace_root: PathBuf,
     target_dir: PathBuf,
     build_dir: PathBuf,
-    compiler: Option<String>,
-    wrappers: String,
+    /// What `rustc -vV` answers and which wrappers stand before it. The caller sets it, because it
+    /// can ask while the session begins.
+    pub(crate) compiler: CompilerStamp,
     rustc_info_before: Option<RustcInfoSnap>,
     outputs: Outputs,
-    first_party_roots: BTreeSet<PathBuf>,
-    package_roots: HashMap<String, PathBuf>,
-    package_names: HashMap<String, String>,
-    before: Arc<HashMap<PathBuf, PreCallEntry>>,
+    first_party: FirstParty,
+    before: Arc<Snapshot>,
     max_prior_invoked: Option<Timestamp>,
     call_mark: Option<Timestamp>,
+    /// The file system's time before the current Cargo call, and after the emptying before it.
+    call_started: Option<Timestamp>,
     emptied: BTreeSet<PathBuf>,
-    emptied_at: Option<Timestamp>,
     live: LiveCache,
     call_untrusted: BTreeMap<PathBuf, UnitLocation>,
     unlocatable: Vec<String>,
     call_trusted: BTreeMap<PathBuf, UnitLocation>,
     call_trusted_inputs: BTreeMap<PathBuf, (PathBuf, CompiledInputs)>,
     call_compiled: BTreeMap<PathBuf, UnitLocation>,
+    /// Units in order now, which another build made after this call began.
+    call_moved: Vec<UnitLocation>,
     all_compiled: BTreeMap<PathBuf, UnitLocation>,
     peer_compiled: BTreeSet<PathBuf>,
     compiled_invoked: BTreeMap<PathBuf, Timestamp>,
@@ -80,9 +83,14 @@ pub(crate) struct Session {
 }
 
 impl Session {
-    /// Path to the build folder's exclusive retry lock (never taken for the first call).
+    /// Path to the build folder's exclusive retry lock (never taken for the first call). Makes the
+    /// folder it is in.
     pub(crate) fn retry_lock_path(&self) -> PathBuf {
-        state::retry_lock_path(&self.build_dir)
+        let path = state::retry_lock_path(&self.build_dir);
+        if let Some(folder) = path.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        path
     }
 
     /// Takes the retry lock for a caller that has no build lanes to lend while it waits. A check
@@ -91,11 +99,7 @@ impl Session {
         &self,
         deadline: std::time::Instant,
     ) -> Result<Vec<fastgate_base::fs::flock::FileLock>, String> {
-        let path = self.retry_lock_path();
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        deps::cargo_lock::acquire_all(&[path], deadline)?.ok_or_else(|| {
+        deps::cargo_lock::acquire_all(&[self.retry_lock_path()], deadline)?.ok_or_else(|| {
             "another fastgate kept rebuilding stale units in this build folder past the time limit"
                 .to_owned()
         })
@@ -106,138 +110,83 @@ impl Session {
     /// reads this checkout's highest prior recorded timestamp.
     pub(crate) fn begin(
         metadata: &Metadata,
-        target_dir: PathBuf,
-        build_dir: PathBuf,
-        compiler: CompilerStamp,
-        invocation: &str,
-    ) -> Self {
-        let mut sess =
-            Self::begin_without_compiler(metadata, target_dir, build_dir, invocation, true);
-        sess.set_compiler(compiler);
-        sess
-    }
-
-    /// [`Self::begin`] without the compiler stamp yet, so callers can run `rustc -vV` concurrently with
-    /// first-party discovery and snapshotting and then attach the stamp with [`Self::set_compiler`].
-    pub(crate) fn begin_without_compiler(
-        metadata: &Metadata,
-        target_dir: PathBuf,
-        build_dir: PathBuf,
+        (target_dir, build_dir): (&Path, &Path),
         invocation: &str,
         collect_observed: bool,
     ) -> Self {
-        let discovered = discover::discover_first_party(metadata);
-        Self::from_parts(
-            &metadata.workspace_root,
-            discovered,
-            target_dir,
-            build_dir,
-            CompilerStamp::default(),
+        let listed = metadata.packages.iter().map(|p| Member {
+            id: &p.id,
+            name: &p.name,
+            manifest: &p.manifest_path,
+            links: p.links.is_some(),
+            dependencies: &p.dependencies,
+        });
+        let root = &metadata.workspace_root;
+        Self::over(
+            root,
+            listed,
+            (target_dir, build_dir),
             invocation,
             collect_observed,
         )
     }
 
-    pub(crate) fn set_compiler(&mut self, compiler: CompilerStamp) {
-        self.compiler = compiler.version;
-        self.wrappers = compiler.wrappers;
+    /// [`Self::begin`] for Clippy, whose check units live in its own output folder.
+    pub(crate) fn begin_for_clippy(metadata: &LintMetadata, target_dir: &Path) -> Self {
+        let listed = metadata.packages.iter().map(|p| Member {
+            id: &p.id,
+            name: &p.name,
+            manifest: &p.manifest_path,
+            links: p.links.is_some(),
+            dependencies: &p.dependencies,
+        });
+        let root = &metadata.workspace_root;
+        Self::over(root, listed, (target_dir, target_dir), "", false)
     }
 
-    /// [`Self::begin`] for a Clippy check invocation, whose check units live in Clippy's own output folder.
-    pub(crate) fn begin_for_clippy(
-        metadata: &LintMetadata,
-        target_dir: PathBuf,
-        compiler: CompilerStamp,
-    ) -> Self {
-        let discovered = discover::discover_first_party_lint(metadata);
-        Self::from_parts(
-            &metadata.workspace_root,
-            discovered,
-            target_dir.clone(),
-            target_dir,
-            compiler,
-            "",
-            false,
-        )
-    }
-
-    fn from_parts(
+    fn over<'a>(
         raw_workspace_root: &Path,
-        (first_party_roots, package_roots, package_names): (
-            BTreeSet<PathBuf>,
-            HashMap<String, PathBuf>,
-            HashMap<String, String>,
-        ),
-        target_dir: PathBuf,
-        build_dir: PathBuf,
-        compiler: CompilerStamp,
+        listed: impl Iterator<Item = Member<'a>>,
+        (target_dir, build_dir): (&Path, &Path),
         invocation: &str,
         collect_observed: bool,
     ) -> Self {
-        let workspace_root = fastgate_base::path::canonical(raw_workspace_root)
-            .unwrap_or_else(|_| raw_workspace_root.to_path_buf());
-        let outputs = Outputs::in_dirs([&target_dir, &build_dir]);
+        let first_party = FirstParty::of(raw_workspace_root, listed);
+        let workspace_root = discover::real(raw_workspace_root);
+        let outputs = Outputs::in_dirs([target_dir, build_dir]);
         // Sample the filesystem clock before the first look, so creating `build_dir` on a cold single-crate
         // checkout cannot mutate the package root's directory mtime after `before` records it.
-        let call_mark = state::touch_marker(&build_dir);
-        let max_prior_invoked = state::load_max_invoked(&build_dir, &workspace_root);
+        let call_mark = state::touch_marker(build_dir);
+        let max_prior_invoked = state::load_max_invoked(build_dir, &workspace_root);
         let before = discover::snapshot_first_party(
             invocation,
-            &build_dir,
+            build_dir,
             &workspace_root,
-            &first_party_roots,
+            &first_party.roots,
             &outputs.dirs,
         );
-        let live = LiveCache::from_before(&before);
-        let rustc_info_before = messages::read_rustc_info(&build_dir, &target_dir);
         Self {
-            workspace_root,
-            target_dir,
-            build_dir,
-            compiler: compiler.version,
-            wrappers: compiler.wrappers,
-            rustc_info_before,
-            outputs,
-            first_party_roots,
-            package_roots,
-            package_names,
-            before,
             max_prior_invoked,
+            rustc_info_before: messages::read_rustc_info(build_dir, target_dir),
+            live: LiveCache::after(Arc::clone(&before)),
+            workspace_root,
+            target_dir: target_dir.to_path_buf(),
+            build_dir: build_dir.to_path_buf(),
+            outputs,
+            first_party,
+            before,
             call_mark,
-            emptied: BTreeSet::new(),
-            emptied_at: None,
-            live,
-            call_untrusted: BTreeMap::new(),
-            unlocatable: Vec::new(),
-            call_trusted: BTreeMap::new(),
-            call_trusted_inputs: BTreeMap::new(),
-            call_compiled: BTreeMap::new(),
-            all_compiled: BTreeMap::new(),
-            peer_compiled: BTreeSet::new(),
-            compiled_invoked: BTreeMap::new(),
-            recorded: BTreeMap::new(),
-            compiled_msgs: Vec::new(),
-            pending_build_scripts: Vec::new(),
-            pending_reset_units: Vec::new(),
-            ran_build_script_pkgs: BTreeSet::new(),
-            new_extra_inputs: BTreeSet::new(),
-            prior_invoked: BTreeMap::new(),
-            memo_updates: BTreeMap::new(),
-            flagged_units: BTreeSet::new(),
-            flagged_files: BTreeSet::new(),
-            observed: BTreeMap::new(),
+            call_started: call_mark,
             collect_observed,
-            observed_refusal: None,
-            clock_rolled_back: false,
-            early_blocked: false,
-            retried: false,
+            ..Self::default()
         }
     }
 
-    /// Whether any unit in this call was untrusted or unlocatable, or early case forwarding was
-    /// stopped because a fresh test binary had a compiled dependency.
+    /// Whether any unit in this call was untrusted, moved or unlocatable.
     fn has_untrusted(&self) -> bool {
-        !self.call_untrusted.is_empty() || !self.unlocatable.is_empty()
+        !self.call_untrusted.is_empty()
+            || !self.call_moved.is_empty()
+            || !self.unlocatable.is_empty()
     }
 
     /// Inspects one Cargo JSON stdout line as it arrives and returns whether the first call may
@@ -247,56 +196,32 @@ impl Session {
     /// dependency was reported fresh in this call too.
     pub(crate) fn observe_line(&mut self, line: &[u8]) -> bool {
         self.outputs.scripts.extend(messages::script_outputs(line));
-        let Some(msg) = messages::parse_message(line) else {
-            return !self.early_blocked && !self.has_untrusted();
+        if let Some(msg) = messages::parse_message(line) {
+            self.observe(msg);
+        }
+        !self.early_blocked && !self.has_untrusted()
+    }
+
+    fn observe(&mut self, msg: FirstPartyMessage) {
+        let FirstPartyMessage::Artifact { fresh, profile, .. } = &msg else {
+            return self.pending_build_scripts.push(msg);
         };
-        match &msg {
-            FirstPartyMessage::Artifact {
-                fresh: false,
-                profile_test,
-                ..
-            } => {
-                if *profile_test {
-                    self.flush_pending_build_scripts();
-                }
-                self.compiled_msgs.push(msg);
-                self.record_compiled_eagerly();
-                !self.early_blocked && !self.has_untrusted()
-            }
-            FirstPartyMessage::BuildScript { .. } => {
-                self.pending_build_scripts.push(msg);
-                !self.early_blocked && !self.has_untrusted()
-            }
-            FirstPartyMessage::Artifact {
-                fresh: true,
-                profile_test,
-                ..
-            } => {
-                if *profile_test {
-                    self.flush_pending_build_scripts();
-                }
-                let unit_key = self.observe_fresh_artifact(&msg);
-                if self.early_blocked || self.has_untrusted() {
-                    self.early_blocked = true;
-                    return false;
-                }
-                if *profile_test
-                    && (!self.call_compiled.is_empty() || !self.compiled_msgs.is_empty())
-                {
-                    self.drain_compiled_msgs();
-                    if let Some(key) = unit_key
-                        && deps::has_compiled_dependency(
-                            &key,
-                            &mut self.call_compiled,
-                            &self.call_trusted,
-                        )
-                    {
-                        self.early_blocked = true;
-                        return false;
-                    }
-                }
-                true
-            }
+        let (fresh, test) = (*fresh, profile.test);
+        if test {
+            self.flush_pending_build_scripts();
+        }
+        if !fresh {
+            self.compiled_msgs.push(msg);
+            return self.record_compiled_eagerly();
+        }
+        let unit_key = self.observe_fresh_artifact(&msg);
+        self.early_blocked |= self.has_untrusted();
+        if !self.early_blocked && test {
+            self.drain_compiled_msgs();
+            self.early_blocked = unit_key.is_some_and(|key| {
+                let (compiled, trusted) = (&mut self.call_compiled, &self.call_trusted);
+                deps::has_compiled_dependency(&key, compiled, trusted, &self.first_party)
+            });
         }
     }
 
@@ -317,11 +242,7 @@ impl Session {
         };
         let keys: Vec<_> = units.iter().map(|unit| unit.unit_key.clone()).collect();
         for unit in units {
-            let prior = state::load_unit(&self.build_dir, &unit.unit_key);
-            if let Some(rec) = &prior {
-                let invoked = rec.invoked;
-                self.prior_invoked.insert(unit.unit_key.clone(), invoked);
-            }
+            let prior = self.load_prior(&unit);
             self.check_fresh_unit(unit, prior.as_ref());
         }
         // Cargo builds only the right unit again, so the others must not pass for it later.
@@ -336,6 +257,14 @@ impl Session {
             }
         }
         keys.into_iter().next()
+    }
+
+    /// The unit's record, whose start time is kept for the check of the clock.
+    fn load_prior(&mut self, unit: &UnitLocation) -> Option<UnitRecord> {
+        let prior = state::load_unit(&self.build_dir, &unit.unit_key)?;
+        self.prior_invoked
+            .insert(unit.unit_key.clone(), prior.invoked);
+        Some(prior)
     }
 
     /// Every unit that a file Cargo calls fresh may have come from. It is good only when each of
@@ -357,8 +286,7 @@ impl Session {
         // Cargo never calls a unit fresh whose fingerprint was emptied.
         units.retain_mut(|unit| {
             let _ = unit.ensure_resolved();
-            let hash = unit.hash_file.as_deref();
-            hash.is_some_and(deps::hash_file_non_empty)
+            unit.is_built()
         });
         if units.is_empty() {
             return Err(format!("no built unit fits the file of `{label}`"));
@@ -375,12 +303,9 @@ impl Session {
                 return;
             };
             let _ = loc.ensure_resolved();
-            let non_empty = loc
-                .hash_file
-                .as_deref()
-                .is_some_and(deps::hash_file_non_empty);
-            let rebuilt_by_peer = self.emptied_at.is_some_and(|mark| invoked >= mark) && non_empty;
-            if rebuilt_by_peer && self.unit_inputs_unchanged_since_before(&mut loc) {
+            if self.rebuilt_after_emptying(&loc, invoked)
+                && self.unit_inputs_unchanged_since_before(&mut loc)
+            {
                 self.peer_compiled.insert(loc.unit_key.clone());
                 self.call_compiled.insert(loc.unit_key.clone(), loc);
             } else {
@@ -400,25 +325,34 @@ impl Session {
         self.check_fresh_against_record(loc, prior);
     }
 
+    /// Whether a unit that this session emptied was built again since.
+    fn rebuilt_after_emptying(&self, loc: &UnitLocation, invoked: Timestamp) -> bool {
+        self.call_started.is_some_and(|mark| invoked >= mark) && loc.is_built()
+    }
+
+    /// Whether a unit that Cargo calls fresh was built by another Cargo since this call began. Then
+    /// its record says nothing of the build that Cargo judged, or ran, here. A time still to come
+    /// is left from a clock that was set back, not from a build.
+    fn moved_during_call(&self, invoked: Timestamp) -> bool {
+        self.call_started.is_none_or(|start| invoked >= start)
+            && state::touch_marker(&self.build_dir).is_none_or(|now| invoked <= now)
+    }
+
     fn check_fresh_against_record(&mut self, mut loc: UnitLocation, prior: Option<&UnitRecord>) {
-        let rec = match self.check_record_header(&loc, prior) {
-            Ok(rec) => rec,
-            Err(reason) => {
-                self.mark_untrusted(loc, vec![reason.into()]);
-                return;
-            }
+        let header = self.check_record_header(&loc, prior);
+        let checked = header.map_err(|why| vec![why.to_owned()]).and_then(|rec| {
+            self.verify_dep_set(&mut loc, rec)?;
+            Ok((rec, self.verify_recorded_inputs(rec)?))
+        });
+        let (rec, updated) = match checked {
+            Ok(checked) => checked,
+            Err(reasons) => return self.mark_untrusted(loc, reasons),
         };
-        if let Err(reasons) = self.verify_dep_set(&mut loc, rec) {
-            self.mark_untrusted(loc, reasons);
-            return;
+        if self.moved_during_call(rec.invoked) {
+            self.flagged_files
+                .insert("built by another run during the call".into());
+            return self.call_moved.push(loc);
         }
-        let updated = match self.verify_recorded_inputs(rec) {
-            Ok(updated) => updated,
-            Err(reasons) => {
-                self.mark_untrusted(loc, reasons);
-                return;
-            }
-        };
         let key = loc.unit_key.clone();
         if self.collect_observed {
             let read = (loc.package_root.clone(), observed::unit_read(rec));
@@ -443,14 +377,12 @@ impl Session {
         if rec.package_root != loc.package_root {
             return Err("package root changed");
         }
-        if self.compiler.as_deref() != Some(rec.compiler.as_str()) {
-            return Err(if self.compiler.is_none() {
-                "compiler version unknown"
-            } else {
-                "compiler changed"
-            });
+        match &self.compiler.version {
+            None => return Err("compiler version unknown"),
+            Some(version) if *version != rec.compiler => return Err("compiler changed"),
+            Some(_) => {}
         }
-        if self.wrappers != rec.wrappers {
+        if self.compiler.wrappers != rec.wrappers {
             return Err("rustc wrapper changed");
         }
         Ok(rec)
@@ -461,17 +393,12 @@ impl Session {
         loc: &mut UnitLocation,
         rec: &UnitRecord,
     ) -> Result<(), Vec<String>> {
-        let has_watched_dir = rec
-            .inputs
-            .values()
-            .any(|v| matches!(v, state::InputRecord::Dir | state::InputRecord::Link { .. }));
-        let skip = !loc.is_build_script
-            && !has_watched_dir
-            && rec
-                .dep_info
-                .as_ref()
-                .is_some_and(|(p, stat)| self.live.is_unchanged_file(p, stat));
-        if skip {
+        let is_folder = |v: &InputRecord| matches!(v, InputRecord::Dir | InputRecord::Link { .. });
+        let dep_info = rec.dep_info.as_ref();
+        if loc.kind != Kind::ScriptRun
+            && !rec.inputs.values().any(is_folder)
+            && dep_info.is_some_and(|(path, stat)| self.live.is_unchanged_file(path, stat))
+        {
             return Ok(());
         }
         loc.ensure_resolved().map_err(|why| vec![why])?;
@@ -486,7 +413,6 @@ impl Session {
             .map(|p| p.display().to_string())
             .collect();
         mismatched.sort();
-        mismatched.dedup();
         if mismatched.is_empty() {
             Ok(())
         } else {
@@ -521,9 +447,7 @@ impl Session {
 
     fn mark_untrusted(&mut self, loc: UnitLocation, reasons: Vec<String>) {
         self.flagged_units.insert(loc.label.clone());
-        for reason in reasons {
-            self.flagged_files.insert(reason);
-        }
+        self.flagged_files.extend(reasons);
         self.call_untrusted.insert(loc.unit_key.clone(), loc);
     }
 }

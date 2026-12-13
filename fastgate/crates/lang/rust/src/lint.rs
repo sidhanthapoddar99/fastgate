@@ -55,10 +55,8 @@ pub(crate) fn metadata(unit: &Unit, ctx: &Ctx<'_>, manifest: &Path) -> invoke::R
         offline: true,
         resolve: false,
     };
-    let mut words: Vec<String> = query.words().into_iter().map(str::to_owned).collect();
-    words.push(manifest_name.to_owned());
     // Cargo runs from the same pinned toolchain as the check.
-    let out = invoke::call_as(unit, ctx, &words, Tool::Clippy)?;
+    let out = invoke::call_as(unit, ctx, &query.args(manifest_name), Tool::Clippy)?;
     if out.code != Some(0) {
         return Err(invoke::unreadable(
             unit,

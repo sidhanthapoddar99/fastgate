@@ -69,41 +69,41 @@ fn targets_that_agree_form_one_declared_group_with_every_package_once() {
 
 #[test]
 fn two_selected_members_build_the_whole_declared_group() {
-    let config = config("");
-    let planned = for_run(&config, &names(&["alpha", "beta"]));
-    let group = group_of(&planned, "alpha").expect("alpha builds with its group");
+    let project = loaded("", TARGETS);
+    let planned = &loaded_for_run(&project, &names(&["alpha", "beta"])).config;
+    let group = group_of(planned, "alpha").expect("alpha builds with its group");
     assert_eq!(group.packages, names(&["alpha", "beta", "delta", "gamma"]));
     assert_eq!(group.features, names(&["delta/extra"]));
-    assert_eq!(group_of(&planned, "beta"), Some(group));
-    assert_eq!(group_of(&planned, "gamma"), None, "gamma is not selected");
-    assert_eq!(group_of(&planned, "featured"), None);
+    assert_eq!(group_of(planned, "beta"), Some(group));
+    assert_eq!(group_of(planned, "gamma"), None, "gamma is not selected");
+    assert_eq!(group_of(planned, "featured"), None);
 }
 
 #[test]
 fn one_selected_member_builds_alone_unless_the_mode_is_group() {
-    let alone = config("");
-    let planned = for_run(&alone, &names(&["alpha", "solo"]));
-    assert!(matches!(planned, Cow::Borrowed(_)));
-    assert_eq!(group_of(&planned, "alpha"), None);
+    for (rust, selection) in [
+        ("", &["alpha", "solo"][..]),
+        ("[rust]\none-target = \"alone\"\n", &["alpha"]),
+    ] {
+        let project = loaded(rust, TARGETS);
+        let planned = loaded_for_run(&project, &names(selection));
+        assert!(matches!(planned, Cow::Borrowed(_)), "{rust}");
+        assert_eq!(group_of(&planned.config, "alpha"), None, "{rust}");
+    }
 
-    let explicit = config("[rust]\none-target = \"alone\"\n");
-    assert!(matches!(
-        for_run(&explicit, &names(&["alpha"])),
-        Cow::Borrowed(_)
-    ));
-
-    let group = config("[rust]\none-target = \"group\"\n");
-    let planned = for_run(&group, &names(&["alpha"]));
-    let built = group_of(&planned, "alpha").expect("the whole group");
+    let group = loaded("[rust]\none-target = \"group\"\n", TARGETS);
+    let planned = &loaded_for_run(&group, &names(&["alpha"])).config;
+    let built = group_of(planned, "alpha").expect("the whole group");
     assert_eq!(built.packages, names(&["alpha", "beta", "delta", "gamma"]));
-    assert_eq!(group_of(&planned, "solo"), None, "a group of one is alone");
+    assert_eq!(group_of(planned, "solo"), None, "a group of one is alone");
 }
 
 #[test]
 fn build_once_off_gives_every_target_its_own_call() {
-    let config = config("[rust]\nbuild-once = false\none-target = \"group\"\n");
-    assert!(declared(&config).len() == 1);
-    let planned = for_run(&config, &names(&["alpha", "beta", "gamma"]));
+    let rust = "[rust]\nbuild-once = false\none-target = \"group\"\n";
+    let project = loaded(rust, TARGETS);
+    assert!(declared(&project.config).len() == 1);
+    let planned = loaded_for_run(&project, &names(&["alpha", "beta", "gamma"]));
     assert!(matches!(planned, Cow::Borrowed(_)));
 }
 
@@ -124,21 +124,6 @@ fn together_names_the_selected_members_of_each_group_that_builds_at_once() {
     assert!(together(&declared, &names(&["alpha", "solo"])).is_empty());
     let one = config("[rust]\none-target = \"group\"\n");
     assert_eq!(together(&one, &names(&["alpha"])), [names(&["alpha"])]);
-}
-
-#[test]
-fn the_planned_project_carries_the_planned_config_and_only_when_a_group_builds() {
-    let project = loaded("", TARGETS);
-    let planned = loaded_for_run(&project, &names(&["alpha", "beta"]));
-    assert_eq!(
-        planned.config,
-        *for_run(&project.config, &names(&["alpha", "beta"]))
-    );
-    assert!(group_of(&planned.config, "alpha").is_some());
-    assert!(matches!(
-        loaded_for_run(&project, &names(&["alpha", "solo"])),
-        Cow::Borrowed(_)
-    ));
 }
 
 /// A featured target joins only where `package/feature` keeps each feature in its own package.

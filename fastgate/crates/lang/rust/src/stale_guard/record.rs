@@ -3,35 +3,26 @@
 
 pub(super) mod steady;
 
-use super::messages::read_rustc_info;
+use super::discover::PreCallEntry;
+use super::locate::{self, Kind, UnitLocation};
+use super::messages::{FirstPartyMessage, read_rustc_info};
 use super::observed::unit_read;
-use super::{Session, deps, inputs, locate, state};
-use inputs::{LiveCache, LiveEntry};
+use super::{Session, inputs, state};
+use inputs::LiveCache;
 use state::{Timestamp, UnitRecord};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use steady::{PathWalk, Rules};
 
 impl Session {
-    pub(super) fn locate(
-        &self,
-        msg: &super::messages::FirstPartyMessage,
-    ) -> Result<locate::UnitLocation, String> {
-        locate::locate_unit(
-            msg,
-            &self.package_roots,
-            &self.package_names,
-            &self.target_dir,
-            &self.build_dir,
-        )
+    pub(super) fn locate(&self, msg: &FirstPartyMessage) -> Result<UnitLocation, String> {
+        let packages = &self.first_party.packages;
+        locate::locate_unit(msg, packages, &self.target_dir, &self.build_dir)
     }
 
     /// The unit that Cargo compiled in this call. Of several with equal files it is the one that
     /// Cargo started last, and an older one must not get the record of this build.
-    fn locate_compiled(
-        &self,
-        msg: &super::messages::FirstPartyMessage,
-    ) -> Result<locate::UnitLocation, String> {
+    fn locate_compiled(&self, msg: &FirstPartyMessage) -> Result<UnitLocation, String> {
         let mut loc = self.locate(msg)?;
         let several = !std::mem::take(&mut loc.equal).is_empty();
         let started = state::read_mtime(&loc.invoked_path);
@@ -74,7 +65,7 @@ impl Session {
         state::forget_checkout(
             &self.build_dir,
             &self.workspace_root,
-            &self.first_party_roots,
+            &self.first_party.roots,
         );
     }
 
@@ -99,18 +90,16 @@ impl Session {
     }
 
     /// The unit, when Cargo started it in this call and has written its fingerprint since.
-    fn settled(&self, msg: &super::messages::FirstPartyMessage) -> Option<locate::UnitLocation> {
+    fn settled(&self, msg: &FirstPartyMessage) -> Option<UnitLocation> {
         let mut loc = self.locate_compiled(msg).ok()?;
         loc.ensure_resolved().ok()?;
         let started = state::read_mtime(&loc.invoked_path)? >= self.call_mark?;
-        (started && deps::hash_file_non_empty(loc.hash_file.as_deref()?)).then_some(loc)
+        (started && loc.is_built()).then_some(loc)
     }
 
-    fn note_prior(&mut self, loc: &locate::UnitLocation) {
-        if let Some(rec) = state::load_unit(&self.build_dir, &loc.unit_key) {
-            self.prior_invoked
-                .entry(loc.unit_key.clone())
-                .or_insert(rec.invoked);
+    fn note_prior(&mut self, loc: &UnitLocation) {
+        if !self.prior_invoked.contains_key(&loc.unit_key) {
+            self.load_prior(loc);
         }
     }
 
@@ -125,7 +114,7 @@ impl Session {
 
     /// Records each unit that has no record of its last compilation yet. A clock that went back
     /// forgets this checkout's records instead.
-    fn record_units(&mut self, units: Vec<locate::UnitLocation>) {
+    fn record_units(&mut self, units: Vec<UnitLocation>) {
         let mut unrecorded = Vec::new();
         for loc in units {
             match state::read_mtime(&loc.invoked_path) {
@@ -144,7 +133,7 @@ impl Session {
             return;
         }
         let compiler_ok = self.compiler_matches_cargo_info();
-        let mut after_cache = LiveCache::new();
+        let mut after_cache = LiveCache::default();
         let mut newest: Option<Timestamp> = None;
         for (loc, invoked) in unrecorded {
             let key = loc.unit_key.clone();
@@ -161,7 +150,7 @@ impl Session {
     /// Records `loc` and keeps what it read, or keeps why it could not. Returns whether it did.
     fn record_one_unit(
         &mut self,
-        loc: locate::UnitLocation,
+        loc: UnitLocation,
         invoked: Timestamp,
         compiler_ok: bool,
         after_cache: &mut LiveCache,
@@ -186,7 +175,7 @@ impl Session {
 
     fn unit_record(
         &mut self,
-        mut loc: locate::UnitLocation,
+        mut loc: UnitLocation,
         invoked: Timestamp,
         compiler_ok: bool,
         after_cache: &mut LiveCache,
@@ -194,16 +183,13 @@ impl Session {
         loc.ensure_resolved()?;
         let (root, outputs) = (&self.workspace_root, &self.outputs);
         let read = inputs::unit_inputs(&loc, root, outputs, after_cache)?;
-        for path in &read.paths {
-            if !self.before.contains_key(path) {
-                self.new_extra_inputs.insert(path.clone());
-            }
-        }
-        let compiler = self
-            .compiler
-            .clone()
-            .filter(|_| compiler_ok)
-            .ok_or("the compiler changed or is unknown")?;
+        let unseen = read
+            .paths
+            .iter()
+            .filter(|path| !self.before.contains_key(*path));
+        self.new_extra_inputs.extend(unseen.cloned());
+        let compiler = self.compiler.version.clone().filter(|_| compiler_ok);
+        let compiler = compiler.ok_or("the compiler changed or is unknown")?;
         let changed = |path: &Path| format!("{} changed during the build", path.display());
         let inputs = read
             .paths
@@ -213,7 +199,7 @@ impl Session {
                     .capture_record(path)
                     .ok_or_else(|| changed(path))?;
                 // The compiler names only files it read.
-                if record == state::InputRecord::Absent && !loc.is_build_script {
+                if record == state::InputRecord::Absent && loc.kind != Kind::ScriptRun {
                     return Err(format!("{} does not exist", path.display()));
                 }
                 Ok((path.clone(), record))
@@ -230,12 +216,8 @@ impl Session {
         }
         let dep_info = loc
             .dep_info
-            .as_ref()
-            .and_then(|path| match after_cache.entry(path) {
-                LiveEntry::File {
-                    link_target: None,
-                    stat,
-                } => Some((path.clone(), stat)),
+            .and_then(|path| match after_cache.entry(&path) {
+                PreCallEntry::File { link: None, stat } => Some((path, stat.clone())),
                 _ => None,
             });
         Ok(UnitRecord {
@@ -243,7 +225,7 @@ impl Session {
             invoked,
             package_root: loc.package_root,
             compiler,
-            wrappers: self.wrappers.clone(),
+            wrappers: self.compiler.wrappers.clone(),
             dep_info,
             inputs,
             env: read.env,
@@ -308,19 +290,14 @@ impl Session {
     /// `.rustc_info.json` during this call with a `rustc -vV` answer that disagrees with
     /// fastgate's own `rustc -vV` answer (catching a `RUSTC` wrapper that swapped mid-run).
     fn compiler_matches_cargo_info(&self) -> bool {
-        let Some(expected) = self.compiler.as_deref() else {
+        let Some(expected) = &self.compiler.version else {
             return false;
         };
-        let Some(after) = read_rustc_info(&self.build_dir, &self.target_dir) else {
-            return true;
-        };
-        let updated_in_call = self.rustc_info_before.as_ref() != Some(&after);
-        if !updated_in_call {
-            return true;
+        match read_rustc_info(&self.build_dir, &self.target_dir) {
+            Some(after) if self.rustc_info_before.as_ref() != Some(&after) => after
+                .version_stdout
+                .is_none_or(|actual| actual == *expected),
+            _ => true,
         }
-        after
-            .version_stdout
-            .as_deref()
-            .is_none_or(|actual| actual == expected)
     }
 }

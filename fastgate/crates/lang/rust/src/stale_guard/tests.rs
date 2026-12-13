@@ -91,26 +91,18 @@ fn clock_going_backwards_forgets_only_that_checkouts_records_in_shared_build_dir
     let out = dir.path().join("shared-target");
     let ws_a = dir.path().join("checkout-a");
     let ws_b = dir.path().join("checkout-b");
-    let rec_a = UnitRecord {
-        unit_key: PathBuf::from("debug/build/a/1111111111111111"),
-        invoked: (2_000_000_000, 123),
-        package_root: ws_a.join("a"),
+    let record = |key: &str, nanos, workspace: &Path| UnitRecord {
+        unit_key: PathBuf::from(key),
+        invoked: (2_000_000_000, nanos),
+        package_root: workspace.join("a"),
         compiler: "rustc 1.100.1\n".to_owned(),
         wrappers: String::new(),
         dep_info: None,
         inputs: BTreeMap::new(),
         env: BTreeSet::new(),
     };
-    let rec_b = UnitRecord {
-        unit_key: PathBuf::from("debug/build/a/2222222222222222"),
-        invoked: (2_000_000_000, 456),
-        package_root: ws_b.join("a"),
-        compiler: "rustc 1.100.1\n".to_owned(),
-        wrappers: String::new(),
-        dep_info: None,
-        inputs: BTreeMap::new(),
-        env: BTreeSet::new(),
-    };
+    let rec_a = record("debug/build/a/1111111111111111", 123, &ws_a);
+    let rec_b = record("debug/build/a/2222222222222222", 456, &ws_b);
     state::save_unit(&out, &rec_a);
     state::save_unit(&out, &rec_b);
     state::update_max_invoked(&out, &ws_a, rec_a.invoked);
@@ -138,27 +130,26 @@ fn clock_going_backwards_forgets_only_that_checkouts_records_in_shared_build_dir
     );
 }
 
+fn no_packages(ws: &Path) -> Metadata {
+    Metadata {
+        packages: Vec::new(),
+        workspace_members: BTreeSet::new(),
+        workspace_default_members: Vec::new(),
+        workspace_root: ws.to_path_buf(),
+        target_directory: ws.join("target"),
+        build_directory: None,
+    }
+}
+
 #[test]
 fn report_caps_files_and_units_at_twenty_while_preserving_totals() {
     let dir = tempfile::tempdir().unwrap();
     let ws = dir.path().to_path_buf();
-    let meta = Metadata {
-        packages: Vec::new(),
-        workspace_members: BTreeSet::new(),
-        workspace_default_members: Vec::new(),
-        workspace_root: ws.clone(),
-        target_directory: ws.join("target"),
-        build_directory: None,
-    };
     let mut session = Session::begin(
-        &meta,
-        ws.join("target"),
-        ws.join("target"),
-        CompilerStamp {
-            version: Some("rustc 1.100.1\n".to_owned()),
-            wrappers: String::new(),
-        },
+        &no_packages(&ws),
+        (&ws.join("target"), &ws.join("target")),
         "",
+        true,
     );
     for i in 0..35 {
         session.flagged_units.insert(format!("crate-{i:02} (lib)"));
@@ -219,36 +210,16 @@ fn last_reset_waits_for_cargo_lock_and_skips_if_busy_past_deadline() {
     let cargo_lock_file = profile.join(".cargo-build-lock");
     let held_lock = FileLock::try_exclusive(open_lock_file(&cargo_lock_file).unwrap()).unwrap();
 
-    let meta = Metadata {
-        packages: Vec::new(),
-        workspace_members: BTreeSet::new(),
-        workspace_default_members: Vec::new(),
-        workspace_root: ws.clone(),
-        target_directory: target.clone(),
-        build_directory: None,
-    };
-    let mut session = Session::begin(
-        &meta,
-        target.clone(),
-        target.clone(),
-        CompilerStamp {
-            version: Some("rustc 1.100.1\n".to_owned()),
-            wrappers: String::new(),
-        },
-        "",
-    );
+    let mut session = Session::begin(&no_packages(&ws), (&target, &target), "", true);
     let loc = locate::UnitLocation {
         unit_key: PathBuf::from("debug/build/mathlib/deadbeef01234567"),
         package_root: ws.join("mathlib"),
-        crate_name: "mathlib".into(),
         label: "mathlib (lib)".into(),
-        can_be_dep: true,
-        is_build_script: false,
+        kind: library("mathlib"),
         equal: Vec::new(),
         unit_dir: Some(unit_dir.clone()),
         invoked_path: invoked_path.clone(),
-        hash_file: Some(hash_file.clone()),
-        fp_json: None,
+        fp_json: Some(hash_file.with_extension("json")),
         dep_info: None,
     };
     session.pending_reset_units = vec![loc.clone()];
@@ -290,4 +261,131 @@ fn last_reset_waits_for_cargo_lock_and_skips_if_busy_past_deadline() {
     // Cargo can immediately re-acquire its own lock right after prepare_retry returns.
     let _reacquired = FileLock::try_exclusive(open_lock_file(&cargo_lock_file).unwrap())
         .expect("Cargo lock must be released before starting Cargo");
+}
+
+fn library(name: &str) -> Kind {
+    let (package, name) = (name.to_owned(), name.to_owned());
+    Kind::Library { package, name }
+}
+
+/// A unit of the package `package` as Cargo leaves it, with its own hash and those of what it
+/// depends on.
+fn unit(
+    out: &Path,
+    (package, file): (&str, &str),
+    kind: Kind,
+    hash: u64,
+    deps: &[(&str, u64)],
+) -> UnitLocation {
+    let dep = deps.first().map_or("none", |(name, _)| name);
+    let unit_key = PathBuf::from(format!("debug/build/{package}/{dep}-{hash}"));
+    let folder = out.join(&unit_key).join("fingerprint");
+    fs::create_dir_all(&folder).unwrap();
+    let bytes = hash.to_le_bytes();
+    fs::write(folder.join(file), fastgate_base::hex::encode(bytes)).unwrap();
+    let deps: Vec<_> = deps
+        .iter()
+        .map(|(name, hash)| serde_json::json!([0, name, false, hash]))
+        .collect();
+    let fp_json = folder.join(format!("{file}.json"));
+    let fingerprint = serde_json::json!({ "deps": deps });
+    fs::write(&fp_json, fingerprint.to_string()).unwrap();
+    UnitLocation {
+        unit_key,
+        unit_dir: None,
+        fp_json: Some(fp_json),
+        invoked_path: folder.join("invoked.timestamp"),
+        dep_info: None,
+        package_root: out.join(package),
+        label: file.to_owned(),
+        kind,
+        equal: Vec::new(),
+    }
+}
+
+#[test]
+fn a_unit_is_stale_by_the_hash_or_name_of_a_library_or_by_its_own_packages_script() {
+    let dir = tempfile::tempdir().unwrap();
+    let out = dir.path();
+    let lib = |hash| {
+        let kind = library("mathlib");
+        unit(out, ("mathlib", "lib-mathlib"), kind, hash, &[])
+    };
+    let script = unit(out, ("mathlib", "build-script"), Kind::Script, 3, &[]);
+    let script_run = |package| unit(out, (package, "run"), Kind::ScriptRun, 4, &[("x", 9)]);
+    let leaf = |package, name| unit(out, (package, "test"), Kind::Other, 5, &[(name, 1)]);
+    // The hash 1 is what each dependent was built with.
+    let cases = [
+        ("a library's hash", lib(1), leaf("leaf", "other"), true),
+        ("its new name", lib(2), leaf("leaf", "my_math"), true),
+        ("another's name", lib(2), leaf("peer", "my_math"), false),
+        ("a new hash", lib(2), leaf("leaf", "mathlib"), true),
+        ("another library", lib(2), leaf("leaf", "other"), false),
+        ("the script", script.clone(), script_run("mathlib"), true),
+        ("another's script", script, script_run("leaf"), false),
+        ("the run", script_run("mathlib"), leaf("mathlib", "x"), true),
+        (
+            "another's run",
+            script_run("mathlib"),
+            leaf("leaf", "x"),
+            false,
+        ),
+    ];
+    let first_party = {
+        let renamed = crate::metadata::runner::Dependency {
+            name: "mathlib".to_owned(),
+            rename: Some("my-math".to_owned()),
+            path: None,
+        };
+        let member = Member {
+            id: "leaf 1.0.0",
+            name: "leaf",
+            manifest: &out.join("leaf/Cargo.toml"),
+            links: false,
+            dependencies: &[renamed],
+        };
+        FirstParty::of(out, std::iter::once(member))
+    };
+    let stale = |compiled: UnitLocation, trusted: &[&UnitLocation]| {
+        let keyed = |unit: &UnitLocation| (unit.unit_key.clone(), unit.clone());
+        let mut compiled = BTreeMap::from([keyed(&compiled)]);
+        let by_key = trusted.iter().map(|unit| keyed(unit)).collect();
+        deps::has_compiled_dependency(&trusted[0].unit_key, &mut compiled, &by_key, &first_party)
+    };
+    for (what, compiled, trusted, expected) in cases {
+        assert_eq!(stale(compiled, &[&trusted]), expected, "{what}");
+    }
+    // A library of the same name with other features is not the one that this unit was built with.
+    assert!(!stale(lib(2), &[&leaf("leaf", "mathlib"), &lib(1)]));
+}
+
+/// The metadata lists no package outside the workspace, so its manifest says what it uses.
+#[test]
+fn a_package_outside_the_workspace_is_known_by_its_manifest() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = discover::real(dir.path());
+    let outer = root.join("outer");
+    fs::create_dir_all(&outer).unwrap();
+    fs::create_dir(root.join("m")).unwrap();
+    let manifest = "package = { name = 'outer', links = 'outer' }\n\
+        [target.'cfg(unix)'.build-dependencies]\nmy-math = { package = 'mathlib', path = '../m' }\n";
+    fs::write(outer.join("Cargo.toml"), manifest).unwrap();
+    let dependency = crate::metadata::runner::Dependency {
+        name: "outer".to_owned(),
+        rename: None,
+        path: Some(outer.clone()),
+    };
+    let member = Member {
+        id: "leaf 1.0.0",
+        name: "leaf",
+        manifest: &root.join("ws/leaf/Cargo.toml"),
+        links: false,
+        dependencies: &[dependency],
+    };
+    let found = FirstParty::of(&root.join("ws"), std::iter::once(member));
+    let mathlib = BTreeSet::from(["mathlib".to_owned()]);
+    assert!(found.uses(&outer, Some("my_math"), &mathlib));
+    assert!(!found.uses(&outer, Some("mathlib"), &mathlib));
+    assert_eq!(found.linked(&outer).map(String::as_str), Some("outer"));
+    assert!(found.roots.contains(&root.join("m")));
 }

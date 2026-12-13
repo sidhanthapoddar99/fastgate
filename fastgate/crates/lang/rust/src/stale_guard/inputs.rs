@@ -4,8 +4,8 @@
 mod include;
 pub(super) mod walk;
 
-use super::discover::PreCallEntry;
-use super::locate::UnitLocation;
+use super::discover::{PreCallEntry, Snapshot, probe_pre_call, real};
+use super::locate::{Kind, UnitLocation};
 use super::state::{InputRecord, Timestamp, now_timestamp};
 use fastgate_base::fs::inspect::Identity;
 use fastgate_base::hex;
@@ -22,21 +22,6 @@ use walk::{Listed, Outputs, list_git_files, walk_dir_entries};
 /// older than this window and not in the future (matching `fastgate-cache`).
 pub(super) const QUIET_WINDOW_SECS: i64 = 2;
 
-/// One path as it is now, looked at once per call.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum LiveEntry {
-    Absent,
-    Dir,
-    Link {
-        target: String,
-    },
-    File {
-        link_target: Option<String>,
-        stat: Identity,
-    },
-    Unreadable,
-}
-
 pub(super) enum VerifyOutcome {
     Clean,
     ContentMatched(InputRecord),
@@ -47,26 +32,23 @@ pub(super) enum VerifyOutcome {
 /// at most once across all units in one Cargo call.
 pub(super) struct LiveCache {
     now: Timestamp,
-    /// What the run saw before Cargo started, shared so that its entries are not looked at twice.
-    before: Option<Arc<HashMap<PathBuf, PreCallEntry>>>,
-    entries: HashMap<PathBuf, LiveEntry>,
+    /// What the run saw before Cargo started, shared so that an unchanged run does not look at
+    /// every first-party source file twice.
+    before: Arc<Snapshot>,
+    entries: Snapshot,
     hashes: HashMap<PathBuf, Option<String>>,
     /// Cached git-non-ignored file lists keyed by canonical git repo root.
     git_lists: HashMap<PathBuf, Vec<Listed>>,
 }
 
+impl Default for LiveCache {
+    fn default() -> Self {
+        Self::after(Arc::default())
+    }
+}
+
 impl LiveCache {
-    pub(super) fn new() -> Self {
-        Self::with_before(None)
-    }
-
-    /// Starts from the look taken before Cargo started, so an unchanged run does not look at every
-    /// first-party source file twice.
-    pub(super) fn from_before(before: &Arc<HashMap<PathBuf, PreCallEntry>>) -> Self {
-        Self::with_before(Some(Arc::clone(before)))
-    }
-
-    fn with_before(before: Option<Arc<HashMap<PathBuf, PreCallEntry>>>) -> Self {
+    pub(super) fn after(before: Arc<Snapshot>) -> Self {
         Self {
             now: now_timestamp(),
             before,
@@ -76,20 +58,13 @@ impl LiveCache {
         }
     }
 
-    pub(super) fn entry_ref(&mut self, path: &Path) -> &LiveEntry {
+    pub(super) fn entry(&mut self, path: &Path) -> &PreCallEntry {
         self.entries
             .entry(path.to_path_buf())
-            .or_insert_with(|| probe_live(path))
+            .or_insert_with(|| probe_pre_call(path))
     }
 
-    pub(super) fn entry(&mut self, path: &Path) -> LiveEntry {
-        if let Some(pre) = self.before.as_deref().and_then(|map| map.get(path)) {
-            return live_from_pre(pre);
-        }
-        self.entry_ref(path).clone()
-    }
-
-    pub(super) fn sha256(&mut self, path: &Path) -> Option<String> {
+    fn sha256(&mut self, path: &Path) -> Option<String> {
         if let Some(found) = self.hashes.get(path) {
             return found.clone();
         }
@@ -105,129 +80,82 @@ impl LiveCache {
     /// unchanged `.d` dep-info file on the hot path.
     pub(super) fn is_unchanged_file(&mut self, path: &Path, expected: &Identity) -> bool {
         let now = self.now;
-        matches!(
-            self.entry_ref(path),
-            LiveEntry::File {
-                link_target: None,
-                stat,
-            } if stat == expected && is_quiet(stat, now)
-        )
+        let entry = self.entry(path);
+        matches!(entry, PreCallEntry::File { link: None, stat } if stat == expected && is_quiet(stat, now))
     }
 
     /// Verifies `path` against a recorded `InputRecord`. Uses the stat memo only when the file's
     /// identity matches and both change and modification times are older than the quiet window and
     /// not in the future; otherwise verifies the SHA-256 content bytes.
     pub(super) fn verify(&mut self, path: &Path, expected: &InputRecord) -> VerifyOutcome {
+        use VerifyOutcome::{Clean, ContentMatched, Mismatch};
         let now = self.now;
-        if let Some(pre) = self.before.as_deref().and_then(|map| map.get(path)) {
-            match (expected, pre) {
-                (InputRecord::Absent, PreCallEntry::Absent)
-                | (InputRecord::Dir, PreCallEntry::Dir(_)) => return VerifyOutcome::Clean,
-                (InputRecord::Link { target: exp }, PreCallEntry::Link { target: got, .. })
-                    if exp == got =>
-                {
-                    return VerifyOutcome::Clean;
-                }
-                (
-                    InputRecord::File {
-                        link_target: exp_link,
-                        stat: exp_stat,
-                        ..
-                    },
-                    PreCallEntry::File {
-                        link: got_link,
-                        stat: got_stat,
-                    },
-                ) if exp_link.as_deref() == got_link.as_ref().map(|(_, t)| t.as_str())
-                    && exp_stat == got_stat
-                    && is_quiet(got_stat, now) =>
-                {
-                    return VerifyOutcome::Clean;
-                }
-                _ => {}
-            }
+        let before = self.before.get(path);
+        if before.is_some_and(|entry| is_recorded(expected, entry, now)) {
+            return Clean;
         }
-        let (got_link, got_stat, exp_stat, exp_hash) = match (expected, self.entry_ref(path)) {
-            (InputRecord::Absent, LiveEntry::Absent)
-            | (InputRecord::Dir, LiveEntry::Dir)
-            | (InputRecord::Unreadable, LiveEntry::Unreadable) => {
-                return VerifyOutcome::Clean;
-            }
-            (InputRecord::Unreadable, LiveEntry::File { .. }) => {
-                return match self.sha256(path) {
-                    None => VerifyOutcome::Clean,
-                    Some(_) => VerifyOutcome::Mismatch,
-                };
-            }
-            (InputRecord::Link { target: exp }, LiveEntry::Link { target: got }) if exp == got => {
-                return VerifyOutcome::Clean;
-            }
+        let entry = self.entry(path).clone();
+        if is_recorded(expected, &entry, now) {
+            return Clean;
+        }
+        match (expected, entry) {
+            (InputRecord::Unreadable, PreCallEntry::Other(_) | PreCallEntry::Unreadable) => Clean,
+            (InputRecord::Unreadable, PreCallEntry::File { .. }) => match self.sha256(path) {
+                None => Clean,
+                Some(_) => Mismatch,
+            },
             (
                 InputRecord::File {
-                    link_target: exp_link,
-                    stat: exp_stat,
-                    sha256: exp_hash,
+                    link_target,
+                    stat: recorded,
+                    sha256,
                 },
-                LiveEntry::File {
-                    link_target: got_link,
-                    stat: got_stat,
-                },
-            ) => {
-                if exp_link != got_link {
-                    return VerifyOutcome::Mismatch;
+                PreCallEntry::File { link, stat },
+            ) if link_target.as_ref() == link.as_ref().map(|(_, target)| target)
+                && recorded.size() == stat.size()
+                && self.sha256(path).as_ref() == Some(sha256) =>
+            {
+                if *recorded == stat {
+                    return Clean;
                 }
-                if exp_stat == got_stat && is_quiet(got_stat, now) {
-                    return VerifyOutcome::Clean;
-                }
-                if got_stat.size() != exp_stat.size() {
-                    return VerifyOutcome::Mismatch;
-                }
-                (got_link.clone(), got_stat.clone(), exp_stat, exp_hash)
+                ContentMatched(InputRecord::File {
+                    link_target: link_target.clone(),
+                    stat,
+                    sha256: sha256.clone(),
+                })
             }
-            _ => return VerifyOutcome::Mismatch,
-        };
-        let Some(actual_hash) = self.sha256(path) else {
-            return VerifyOutcome::Mismatch;
-        };
-        if actual_hash != *exp_hash {
-            return VerifyOutcome::Mismatch;
+            _ => Mismatch,
         }
-        if *exp_stat != got_stat {
-            return VerifyOutcome::ContentMatched(InputRecord::File {
-                link_target: got_link,
-                stat: got_stat,
-                sha256: actual_hash,
-            });
-        }
-        VerifyOutcome::Clean
     }
 
     /// What a record holds for `path` now, with the hash of a file's bytes. `None` means the file
     /// changed while it was read.
     pub(super) fn capture_record(&mut self, path: &Path) -> Option<InputRecord> {
-        let entry = self.entry(path);
-        Some(match &entry {
-            LiveEntry::Absent => InputRecord::Absent,
-            LiveEntry::Dir => InputRecord::Dir,
-            LiveEntry::Link { target } => InputRecord::Link {
-                target: target.clone(),
-            },
-            LiveEntry::File { link_target, stat } => {
-                let sha256 = self.sha256(path);
-                if probe_live(path) != entry {
-                    return None;
-                }
-                match sha256 {
-                    Some(sha256) => InputRecord::File {
-                        link_target: link_target.clone(),
-                        stat: stat.clone(),
-                        sha256,
-                    },
-                    None => InputRecord::Unreadable,
-                }
+        let entry = self.entry(path).clone();
+        let (link, stat) = match &entry {
+            PreCallEntry::Absent => return Some(InputRecord::Absent),
+            PreCallEntry::Dir(_) => return Some(InputRecord::Dir),
+            PreCallEntry::Link { target, .. } => {
+                let target = target.clone();
+                return Some(InputRecord::Link { target });
             }
-            LiveEntry::Unreadable => InputRecord::Unreadable,
-        })
+            PreCallEntry::Other(_) | PreCallEntry::Unreadable => {
+                return Some(InputRecord::Unreadable);
+            }
+            PreCallEntry::File { link, stat } => (link, stat),
+        };
+        let sha256 = self.sha256(path);
+        if probe_pre_call(path) != entry {
+            return None;
+        }
+        let link_target = link.as_ref().map(|(_, target)| target.clone());
+        Some(
+            sha256.map_or(InputRecord::Unreadable, |sha256| InputRecord::File {
+                link_target,
+                stat: stat.clone(),
+                sha256,
+            }),
+        )
     }
 
     /// The files Cargo watches for a build script that names none. Cargo takes the package's files
@@ -239,8 +167,7 @@ impl LiveCache {
         package_root: &Path,
         outputs: &Outputs,
     ) -> Result<BTreeSet<PathBuf>, String> {
-        let package = fastgate_base::path::canonical(package_root)
-            .unwrap_or_else(|_| package_root.to_path_buf());
+        let package = real(package_root);
         let listed = match Repo::open(&package) {
             Ok(repo) => self.git_list(repo.top)?,
             Err(_) => &[],
@@ -274,8 +201,7 @@ impl LiveCache {
     }
 
     fn git_list(&mut self, top: PathBuf) -> Result<&[Listed], String> {
-        let top = fastgate_base::path::canonical(&top).unwrap_or(top);
-        Ok(match self.git_lists.entry(top) {
+        Ok(match self.git_lists.entry(real(&top)) {
             Entry::Occupied(listed) => listed.into_mut(),
             Entry::Vacant(slot) => {
                 let listed = list_git_files(slot.key())?;
@@ -285,23 +211,29 @@ impl LiveCache {
     }
 }
 
-fn live_from_pre(pre: &PreCallEntry) -> LiveEntry {
-    match pre {
-        PreCallEntry::Absent => LiveEntry::Absent,
-        PreCallEntry::Dir(_) => LiveEntry::Dir,
-        PreCallEntry::Link { target, .. } => LiveEntry::Link {
-            target: target.clone(),
-        },
-        PreCallEntry::File { link, stat } => LiveEntry::File {
-            link_target: link.as_ref().map(|(_, t)| t.clone()),
-            stat: stat.clone(),
-        },
-        PreCallEntry::Other(_) | PreCallEntry::Unreadable => LiveEntry::Unreadable,
+/// Whether `entry` alone shows that `path` is as it was recorded, with no byte read.
+fn is_recorded(expected: &InputRecord, entry: &PreCallEntry, now: Timestamp) -> bool {
+    match (expected, entry) {
+        (InputRecord::Absent, PreCallEntry::Absent) | (InputRecord::Dir, PreCallEntry::Dir(_)) => {
+            true
+        }
+        (InputRecord::Link { target: recorded }, PreCallEntry::Link { target, .. }) => {
+            recorded == target
+        }
+        (
+            InputRecord::File {
+                link_target,
+                stat: recorded,
+                ..
+            },
+            PreCallEntry::File { link, stat },
+        ) => {
+            link_target.as_ref() == link.as_ref().map(|(_, target)| target)
+                && recorded == stat
+                && is_quiet(stat, now)
+        }
+        _ => false,
     }
-}
-
-fn probe_live(path: &Path) -> LiveEntry {
-    live_from_pre(&super::discover::probe_pre_call(path))
 }
 
 /// What one unit read: its paths, and the environment variables it named.
@@ -331,17 +263,15 @@ pub(super) fn unit_inputs(
     outputs: &Outputs,
     cache: &mut LiveCache,
 ) -> Result<UnitInputs, String> {
-    if loc.is_build_script {
-        return build_script_inputs(loc, outputs, cache);
+    let failed = |what: &str| format!("{what} for `{}`", loc.label);
+    if loc.kind == Kind::ScriptRun {
+        return build_script_inputs(loc, outputs, cache, &failed);
     }
-    let dep_path = loc
-        .dep_info
-        .as_deref()
-        .ok_or_else(|| format!("missing dep-info path for `{}`", loc.label))?;
-    let text = fs::read_to_string(dep_path)
-        .map_err(|_| format!("could not read dep-info for `{}`", loc.label))?;
+    let dep_path = loc.dep_info.as_deref();
+    let dep_path = dep_path.ok_or_else(|| failed("missing dep-info path"))?;
+    let text = fs::read_to_string(dep_path).map_err(|_| failed("could not read dep-info"))?;
     let parsed = crate::dep_info::parse(&text, workspace_root)
-        .ok_or_else(|| format!("could not parse dep-info for `{}`", loc.label))?;
+        .ok_or_else(|| failed("could not parse dep-info"))?;
     let mut read = UnitInputs {
         env: crate::dep_info::env_names(&text),
         ..UnitInputs::default()
@@ -362,25 +292,15 @@ fn build_script_inputs(
     loc: &UnitLocation,
     outputs: &Outputs,
     cache: &mut LiveCache,
+    failed: &dyn Fn(&str) -> String,
 ) -> Result<UnitInputs, String> {
-    let fp_json = loc
-        .fp_json
-        .as_deref()
-        .ok_or_else(|| format!("missing build-script fingerprint path for `{}`", loc.label))?;
-    let bytes = fs::read(fp_json).map_err(|_| {
-        format!(
-            "could not read build-script fingerprint for `{}`",
-            loc.label
-        )
-    })?;
-    let doc: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| format!("invalid build-script fingerprint for `{}`", loc.label))?;
-    let local = doc.get("local").and_then(Value::as_array).ok_or_else(|| {
-        format!(
-            "build-script fingerprint missing `local` for `{}`",
-            loc.label
-        )
-    })?;
+    let fp_json = loc.fp_json.as_deref();
+    let fp_json = fp_json.ok_or_else(|| failed("missing build-script fingerprint path"))?;
+    let bytes = fs::read(fp_json).map_err(|_| failed("could not read build-script fingerprint"))?;
+    let doc: Value =
+        serde_json::from_slice(&bytes).map_err(|_| failed("invalid build-script fingerprint"))?;
+    let local = doc.get("local").and_then(Value::as_array);
+    let local = local.ok_or_else(|| failed("build-script fingerprint missing `local`"))?;
     let has = |kind: &str| local.iter().any(|item| item.get(kind).is_some());
     let mut read = UnitInputs::default();
     let names = local.iter().filter_map(rerun_env_name);

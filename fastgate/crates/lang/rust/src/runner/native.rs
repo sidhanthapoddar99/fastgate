@@ -5,24 +5,17 @@
 use super::{
     Planned, RustRunner, cargo, docs, early, harness, incomplete, pool, remaining, unbuilt,
 };
-use fastgate_diag::{Diagnostic, StaleBuildGuard};
+use fastgate_diag::Diagnostic;
 use fastgate_run::case::CaseId;
-use fastgate_run::contract::{
-    BuiltBinary, CompiledInputs, Executed, Filter, ResultSink, RunCtx, Schedule, SharedBuild,
-};
+use fastgate_run::contract::{BuiltBinary, Executed, Filter, ResultSink, RunCtx, Schedule};
 use fastgate_run::session::Phase;
-use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// What the feeder gives back: the features the tests were built with, whether the target used
-/// another target's build, any stale-build guard report, the observed compiled inputs, the test
-/// executables as the build left them, and the target's inventory or why its tests did not build.
+/// What the feeder gives back: what the result says of the build, the test executables as the
+/// build left them, and the target's inventory or why its tests did not build.
 struct Fed {
-    features: &'static str,
-    shared_build: Option<SharedBuild>,
-    stale_guard: Option<StaleBuildGuard>,
-    compiled_inputs: Option<CompiledInputs>,
+    proof: cargo::Proof,
     tested: Vec<BuiltBinary>,
     inventory: Result<harness::Inventory, Diagnostic>,
 }
@@ -38,20 +31,26 @@ impl RustRunner<'_> {
         phase: &mut Phase,
         sink: &mut dyn ResultSink,
         member: &pool::slots::Member,
-        planned: &Planned<'_>,
+        mut planned: Planned<'_>,
     ) -> fastgate_diag::Result<Executed> {
         let (metadata, deadline) = (planned.metadata, planned.deadline);
         let allowed = |id: &CaseId| self.allowed(filter, id);
-        let own = match &self.settings.build.group {
-            Some(_) => Some(own_packages(ctx, self, metadata, deadline)?),
-            None => None,
-        };
+        // Asked before the build: Cargo's answer can need a command whose retirement proof covers
+        // the whole process tree, which cases started while Cargo builds would then be part of.
+        if self.settings.build.group.is_some() {
+            let picked = metadata.picked(ctx, &self.settings.build, deadline)?;
+            planned.own = Some(picked.into_keys().cloned().collect());
+        }
+        let planned = &planned;
         let quiet = pool::quiet::Quiet::default();
         let early = early::Early {
             ctx,
             quiet: &quiet,
             metadata,
-            own: own.as_ref().map(|own| (own, &self.settings.build.targets)),
+            own: planned
+                .own
+                .as_ref()
+                .map(|own| (own, &self.settings.build.targets)),
             threads: planned.width.to_string(),
             choice: self.choice(filter),
             allowed: &allowed,
@@ -94,20 +93,15 @@ impl RustRunner<'_> {
             ));
         };
         let Fed {
-            features,
-            shared_build,
-            stale_guard,
-            compiled_inputs,
+            proof,
             tested,
             inventory,
         } = outcome?;
         let inventory = match inventory {
             Ok(inventory) => inventory,
             Err(why) => {
-                let mut unbuilt = unbuilt(why, features);
-                unbuilt.shared_build = shared_build;
-                unbuilt.stale_guard = stale_guard;
-                unbuilt.compiled_inputs = compiled_inputs;
+                let mut unbuilt = unbuilt(why);
+                proof.add_to(&mut unbuilt);
                 unbuilt.faults = fed.run.faults;
                 return Ok(unbuilt);
             }
@@ -125,10 +119,7 @@ impl RustRunner<'_> {
         } else {
             self.settle(fed.run, filter, phase, inventory)
         };
-        native.build_mode = Some(features);
-        native.shared_build = shared_build;
-        native.stale_guard = stale_guard;
-        native.compiled_inputs = compiled_inputs;
+        proof.add_to(&mut native);
         native.binaries = tested;
         Ok(native)
     }
@@ -177,15 +168,9 @@ impl RustRunner<'_> {
         member: &pool::slots::Member,
         planned: &Planned<'_>,
     ) -> fastgate_diag::Result<Executed> {
-        // A pass with no doctest to compile neither waits for the folder's builds nor counts.
-        let compiles = planned
-            .doc_packages
-            .iter()
-            .any(|package| package.has_doctests);
         let funding = self
             .funding
             .as_ref()
-            .filter(|_| compiles)
             .and_then(crate::jobs::Funding::outside_group);
         let funded = super::shared::funding::fund(ctx, (funding, None), member, planned.deadline)?;
         let width = docs::Width {
@@ -229,21 +214,12 @@ impl RustRunner<'_> {
         let (built, started) = self.build_following(feed, early, planned);
         // From here the target's own work, listing and cases, runs on its threads.
         super::shared::funding::mark(ctx, self.funding.as_ref(), early.member, deadline)?;
-        let cargo::BuiltTarget {
-            build: built,
-            features,
-            shared_build,
-            stale_guard,
-            compiled_inputs,
-        } = built?;
-        let binaries = match built {
+        let cargo::BuiltTarget { build, proof } = built?;
+        let binaries = match build {
             cargo::Build::Ready(binaries) => binaries,
             cargo::Build::Failed(why) => {
                 return Ok(Fed {
-                    features,
-                    shared_build,
-                    stale_guard,
-                    compiled_inputs,
+                    proof,
                     tested: Vec::new(),
                     inventory: Err(why),
                 });
@@ -271,10 +247,7 @@ impl RustRunner<'_> {
             None => feed.discard(),
         }
         Ok(Fed {
-            features,
-            shared_build,
-            stale_guard,
-            compiled_inputs,
+            proof,
             tested,
             inventory: Ok(inventory),
         })
@@ -347,18 +320,4 @@ impl RustRunner<'_> {
         feed.start_home(width, jobs);
         feed.release(checked.stale);
     }
-}
-
-/// The packages whose tests the target takes from its group's build.
-fn own_packages(
-    ctx: &RunCtx<'_>,
-    runner: &RustRunner<'_>,
-    metadata: &crate::metadata::runner::Metadata,
-    deadline: std::time::Instant,
-) -> fastgate_diag::Result<BTreeSet<String>> {
-    Ok(metadata
-        .picked(ctx, &runner.settings.build, deadline)?
-        .into_keys()
-        .cloned()
-        .collect())
 }

@@ -40,38 +40,24 @@ use sha2::{Digest, Sha256};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
 
-/// The config a run with `selection` uses: each selected Rust target that builds with its group
-/// carries that group. Unchanged when no target does.
-pub fn for_run<'a>(config: &'a Config, selection: &[String]) -> Cow<'a, Config> {
-    let chosen = chosen(config, selection);
-    if chosen.is_empty() {
-        return Cow::Borrowed(config);
-    }
-    let mut planned = config.clone();
-    plan(&mut planned, chosen);
-    Cow::Owned(planned)
-}
-
-/// `loaded` with the config [`for_run`] gives. A target's reused pass is keyed by the build its run
-/// plans for it, so whatever keys passes reads this, not the config as loaded.
+/// `loaded` with the config a run with `selection` uses: each selected Rust target that builds with
+/// its group carries that group. Unchanged when no target does. A target's reused pass is keyed by
+/// the build its run plans for it, so whatever keys passes reads this, not the config as loaded.
 pub fn loaded_for_run<'a>(loaded: &'a Loaded, selection: &[String]) -> Cow<'a, Loaded> {
     let chosen = chosen(&loaded.config, selection);
     if chosen.is_empty() {
         return Cow::Borrowed(loaded);
     }
     let mut planned = loaded.clone();
-    plan(&mut planned.config, chosen);
-    Cow::Owned(planned)
-}
-
-fn plan(config: &mut Config, chosen: Vec<(Vec<String>, RustGroup)>) {
     for (names, group) in chosen {
         for name in names {
-            if let Some(RunKind::Rust(test)) = config.runs.get_mut(&name).map(|run| &mut run.kind) {
+            let run = planned.config.runs.get_mut(&name);
+            if let Some(RunKind::Rust(test)) = run.map(|run| &mut run.kind) {
                 test.build.group = Some(Box::new(group.clone()));
             }
         }
     }
+    Cow::Owned(planned)
 }
 
 /// The selected members of each group that builds together in a run with `selection`, by the

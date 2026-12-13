@@ -11,11 +11,10 @@ use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// One Rust source in scope, its rustfmt config and where its edition comes from.
+/// One Rust source in scope and where its edition comes from.
 #[derive(Debug, PartialEq, Eq)]
 struct RustfmtSource {
     path: String,
-    config: Option<PathBuf>,
     edition: RustfmtEdition,
 }
 
@@ -104,7 +103,6 @@ fn selected(
     let edition = edition_source(unit, root, &source, config.as_deref())?;
     Ok(Some(RustfmtSource {
         path: path.to_owned(),
-        config,
         edition,
     }))
 }

@@ -8,7 +8,6 @@ pub(super) struct Summary {
     pub failed: usize,
     pub ignored: usize,
     pub measured: usize,
-    pub filtered_out: usize,
     pub elapsed: Duration,
     pub elapsed_upper: Duration,
 }
@@ -42,7 +41,7 @@ fn parse_summary(line: &str) -> Option<Summary> {
     let failed = count(fields.next()?, " failed")?;
     let ignored = count(fields.next()?, " ignored")?;
     let measured = count(fields.next()?, " measured")?;
-    let filtered_out = count(fields.next()?, " filtered out")?;
+    count(fields.next()?, " filtered out")?;
     let time = fields
         .next()?
         .strip_prefix("finished in ")?
@@ -56,7 +55,6 @@ fn parse_summary(line: &str) -> Option<Summary> {
         failed,
         ignored,
         measured,
-        filtered_out,
         elapsed,
         elapsed_upper,
     })

@@ -60,14 +60,12 @@ pub(super) fn run(
         None => settings.filter.as_deref(),
     };
     // Cargo passes filters through rustdoc's `--test-args`, which splits on whitespace.
-    if selection.is_some_and(|text| text.contains(char::is_whitespace))
-        && packages.iter().any(|package| package.has_doctests)
-    {
+    if selection.is_some_and(|text| text.contains(char::is_whitespace)) && !packages.is_empty() {
         return unsupported(ctx, "stable rustdoc splits doctest filters at whitespace");
     }
     let jobs = width.funded;
     let width = fastgate_run::width::test_width(settings.threads, width.tests());
-    for package in packages.iter().filter(|package| package.has_doctests) {
+    for package in packages {
         let prefix = format!("{RUSTDOC_PREFIX}{}", package.name);
         let step = Step {
             prefix: &prefix,
@@ -129,16 +127,13 @@ fn run_package(
         crate::stale_guard::output_dirs(ctx, &settings.build, step.metadata);
     let compiler = step
         .compiler
-        .get_or_init(|| super::shared::resolve_compiler(ctx, false, step.deadline))
+        .get_or_init(|| super::shared::resolve_compiler(ctx, false))
         .clone();
-    let mut guard = Session::begin(
-        step.metadata,
-        target_dir,
-        build_dir,
-        compiler,
-        ctx.invocation,
-    );
+    let folders = (target_dir.as_path(), build_dir.as_path());
+    let mut guard = Session::begin(step.metadata, folders, ctx.invocation, true);
+    guard.compiler = compiler;
 
+    let not_run = |why: String| problem(&code::NOT_RUN, ctx.target, &package.name, &why);
     let began = Instant::now();
     let mut captured = run_doc_once(ctx, package, &argv, &environment, step.deadline)?;
     let mut retirement = freeze_doctest(ctx, package, captured.end.killed);
@@ -147,29 +142,18 @@ fn run_package(
         if captured.end.killed || retirement.is_some() {
             break;
         }
-        guard.observe_retry_output(&captured.stdout);
-        match guard.end_call(call_num) {
+        guard.observe_output(&captured.stdout);
+        match guard.end_call(call_num).map_err(not_run)? {
             NextAction::Done => break,
-            NextAction::Failed(why) => {
-                guard.record();
-                return Err(problem(&code::NOT_RUN, ctx.target, &package.name, &why));
-            }
             NextAction::Retry { reset_units } => {
                 if retry_lock.is_none() {
                     let lock_path = guard.retry_lock_path();
-                    if let Some(parent) = lock_path.parent() {
-                        let _ = std::fs::create_dir_all(parent);
-                    }
                     retry_lock =
                         super::shared::wait_for(ctx, &lock_path, None, None, step.deadline)?;
                 }
-                match guard.prepare_retry(reset_units, step.deadline) {
-                    Ok(Some(note)) => ctx.launcher.note(&note),
-                    Ok(None) => {}
-                    Err(why) => {
-                        guard.record();
-                        return Err(problem(&code::NOT_RUN, ctx.target, &package.name, &why));
-                    }
+                let prepared = guard.prepare_retry(reset_units, step.deadline);
+                if let Some(note) = prepared.map_err(not_run)? {
+                    ctx.launcher.note(&note);
                 }
                 captured = run_doc_once(ctx, package, &argv, &environment, step.deadline)?;
                 retirement = freeze_doctest(ctx, package, captured.end.killed);
@@ -316,7 +300,7 @@ fn command(
     ]
     .map(str::to_owned)
     .to_vec();
-    argv.extend(super::args::cargo_args(&build, "--profile"));
+    argv.extend(super::args::cargo_args(&build));
     argv.extend([
         "--".into(),
         "--format=pretty".into(),

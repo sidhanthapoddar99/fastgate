@@ -4,13 +4,13 @@
 use fastgate_workspace::config::{RustBuild, RustTargets};
 
 /// The same Cargo build inputs for the Rust targets and the doctest pass.
-pub(super) fn cargo_args(build: &RustBuild, profile_flag: &str) -> Vec<String> {
+pub(super) fn cargo_args(build: &RustBuild) -> Vec<String> {
     let mut args = cargo_selection_args(build);
     if let Some(dir) = &build.target_dir {
         args.extend(["--target-dir".into(), dir.clone()]);
     }
     if let Some(profile) = &build.profile {
-        args.extend([profile_flag.into(), profile.clone()]);
+        args.extend(["--profile".into(), profile.clone()]);
     }
     args
 }

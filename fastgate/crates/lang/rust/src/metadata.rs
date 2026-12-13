@@ -29,6 +29,12 @@ impl Query {
         words.push("--manifest-path");
         words
     }
+
+    /// [`Self::words`] and the manifest.
+    pub fn args(self, manifest: &str) -> Vec<String> {
+        let words = self.words().into_iter().chain([manifest]);
+        words.map(str::to_owned).collect()
+    }
 }
 
 /// What the crate graph reads: the workspace, its default members, each package's dependencies
@@ -117,6 +123,8 @@ pub mod lint {
         pub manifest_path: PathBuf,
         pub edition: String,
         #[serde(default)]
+        pub links: Option<String>,
+        #[serde(default)]
         pub dependencies: Vec<super::runner::Dependency>,
         pub targets: Vec<Target>,
     }
@@ -158,14 +166,21 @@ pub mod runner {
         pub name: String,
         pub version: String,
         pub manifest_path: PathBuf,
+        /// The native library its build script answers for, which lets other scripts read its output.
+        #[serde(default)]
+        pub links: Option<String>,
         #[serde(default)]
         pub dependencies: Vec<Dependency>,
         pub targets: Vec<Target>,
     }
 
-    /// A package's declared dependency (path only, for finding external first-party roots).
+    /// A package's declared dependency: where it is, for finding external first-party roots, and
+    /// the name the package gives it.
     #[derive(Deserialize)]
     pub struct Dependency {
+        pub name: String,
+        #[serde(default)]
+        pub rename: Option<String>,
         #[serde(default)]
         pub path: Option<PathBuf>,
     }
@@ -177,8 +192,6 @@ pub mod runner {
         pub kind: Vec<String>,
         #[serde(default)]
         pub doctest: bool,
-        #[serde(default)]
-        pub crate_types: Vec<String>,
         /// Whether `cargo test` builds it as a test by default.
         pub test: bool,
         /// Features that must be on before Cargo builds it at all.

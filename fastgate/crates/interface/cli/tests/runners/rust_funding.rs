@@ -409,7 +409,9 @@ fn a_group_split_by_its_kinds_builds_each_call_on_its_own_share() {
     let (spans, shown) = recorded(&sample, tools.path());
     let mut builds: Vec<&Span> = spans.iter().filter(|span| span.kind == "build").collect();
     builds.sort_by(|a, b| a.packages.cmp(&b.packages));
-    let packages: Vec<&[String]> = builds.iter().map(|span| span.packages.as_slice()).collect();
+    let mut packages: Vec<&[String]> = builds.iter().map(|span| span.packages.as_slice()).collect();
+    // A call asks Cargo once more when the other one built a unit of theirs while it ran.
+    packages.dedup();
     assert_eq!(
         packages,
         [["a".to_owned()], ["b".to_owned()]],

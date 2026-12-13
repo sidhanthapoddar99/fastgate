@@ -81,24 +81,47 @@ pub(crate) fn forget_gone(output_dir: &Path, workspace_root: &Path) {
     forget_checkout(output_dir, workspace_root, &BTreeSet::new());
 }
 
-fn extra_inputs_path(output_dir: &Path, workspace_root: &Path) -> PathBuf {
+/// The store's file for `path`: what the file holds, and a hash of `path` under its own `salt`.
+fn stored(output_dir: &Path, (kind, salt): (&str, &str), path: &Path, width: usize) -> PathBuf {
     let mut hash = Sha256::new();
-    hash.update(b"fastgate-stale-guard-extra-v1\0");
-    hash.update(workspace_root.as_os_str().as_encoded_bytes());
-    let name = hex::encode(&hash.finalize()[..8]);
-    store_dir(output_dir).join(format!("extra-{name}.rec"))
+    hash.update(format!("fastgate-stale-guard-{salt}\0"));
+    hash.update(path.as_os_str().as_encoded_bytes());
+    let name = hex::encode(&hash.finalize()[..width]);
+    store_dir(output_dir).join(format!("{kind}-{name}.rec"))
+}
+
+fn extra_inputs_path(output_dir: &Path, workspace_root: &Path) -> PathBuf {
+    stored(output_dir, ("extra", "extra-v1"), workspace_root, 8)
+}
+
+fn unit_file_path(output_dir: &Path, unit_key: &Path) -> PathBuf {
+    stored(output_dir, ("u", "unit-v2"), unit_key, 16)
+}
+
+fn max_invoked_path(output_dir: &Path, workspace_root: &Path) -> PathBuf {
+    stored(output_dir, ("max-invoked", "clock-v1"), workspace_root, 8)
+}
+
+fn read_text(path: &Path, max: usize) -> Option<String> {
+    let bytes = fastgate_base::fs::regular::read(path, max).ok()??;
+    String::from_utf8(bytes).ok()
+}
+
+/// Writes one file of the store. A file that cannot be written costs a rebuild, never an answer.
+fn write(path: &Path, text: &str) {
+    if path
+        .parent()
+        .is_some_and(|dir| fs::create_dir_all(dir).is_ok())
+    {
+        let _ = fastgate_base::fs::atomic::write(path, text.as_bytes());
+    }
 }
 
 pub(super) fn load_extra_inputs(output_dir: &Path, workspace_root: &Path) -> BTreeSet<PathBuf> {
-    let path = extra_inputs_path(output_dir, workspace_root);
-    let Ok(Some(bytes)) = fastgate_base::fs::regular::read(&path, 1024 * 1024) else {
-        return BTreeSet::new();
-    };
-    let Ok(text) = std::str::from_utf8(&bytes) else {
-        return BTreeSet::new();
-    };
-    text.lines()
-        .filter(|l| !l.is_empty())
+    let text = read_text(&extra_inputs_path(output_dir, workspace_root), 1024 * 1024);
+    text.unwrap_or_default()
+        .lines()
+        .filter(|line| !line.is_empty())
         .filter_map(unescape_path)
         .take(MAX_EXTRA_INPUTS)
         .collect()
@@ -109,92 +132,46 @@ pub(super) fn remember_extra_inputs(
     workspace_root: &Path,
     added: &BTreeSet<PathBuf>,
 ) {
-    if added.is_empty() {
-        return;
-    }
     let mut all = load_extra_inputs(output_dir, workspace_root);
     let before = all.len();
-    for p in added {
+    for path in added {
         if all.len() >= MAX_EXTRA_INPUTS {
             break;
         }
-        all.insert(p.clone());
+        all.insert(path.clone());
     }
-    if all.len() == before {
-        return;
+    if all.len() > before {
+        let lines: String = all.iter().map(|path| escape_path(path) + "\n").collect();
+        write(&extra_inputs_path(output_dir, workspace_root), &lines);
     }
-    let dir = store_dir(output_dir);
-    if fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-    let mut out = String::with_capacity(all.len() * 64);
-    for p in &all {
-        let _ = writeln!(out, "{}", escape_path(p));
-    }
-    let _ = fastgate_base::fs::atomic::write(
-        &extra_inputs_path(output_dir, workspace_root),
-        out.as_bytes(),
-    );
-}
-
-fn unit_file_path(output_dir: &Path, unit_key: &Path) -> PathBuf {
-    let mut hash = Sha256::new();
-    hash.update(b"fastgate-stale-guard-unit-v2\0");
-    hash.update(unit_key.as_os_str().as_encoded_bytes());
-    let name = hex::encode(&hash.finalize()[..16]);
-    store_dir(output_dir).join(format!("u-{name}.rec"))
 }
 
 pub(super) fn load_unit(output_dir: &Path, unit_key: &Path) -> Option<UnitRecord> {
-    let path = unit_file_path(output_dir, unit_key);
-    let bytes = fastgate_base::fs::regular::read(&path, MAX_RECORD_BYTES).ok()??;
-    let text = std::str::from_utf8(&bytes).ok()?;
-    let rec = decode_unit(text)?;
-    (rec.unit_key == unit_key).then_some(rec)
+    let text = read_text(&unit_file_path(output_dir, unit_key), MAX_RECORD_BYTES)?;
+    decode_unit(&text).filter(|rec| rec.unit_key == unit_key)
 }
 
 pub(super) fn save_unit(output_dir: &Path, rec: &UnitRecord) {
-    let dir = store_dir(output_dir);
-    if fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-    let path = unit_file_path(output_dir, &rec.unit_key);
-    let text = encode_unit(rec);
-    let _ = fastgate_base::fs::atomic::write(&path, text.as_bytes());
-}
-
-fn max_invoked_path(output_dir: &Path, workspace_root: &Path) -> PathBuf {
-    let mut hash = Sha256::new();
-    hash.update(b"fastgate-stale-guard-clock-v1\0");
-    hash.update(workspace_root.as_os_str().as_encoded_bytes());
-    let name = hex::encode(&hash.finalize()[..8]);
-    store_dir(output_dir).join(format!("max-invoked-{name}.rec"))
+    write(
+        &unit_file_path(output_dir, &rec.unit_key),
+        &encode_unit(rec),
+    );
 }
 
 pub(super) fn load_max_invoked(output_dir: &Path, workspace_root: &Path) -> Option<Timestamp> {
-    let path = max_invoked_path(output_dir, workspace_root);
-    let bytes = fastgate_base::fs::regular::read(&path, 256).ok()??;
-    let text = std::str::from_utf8(&bytes).ok()?.trim();
-    let mut parts = text.split('\t');
+    let text = read_text(&max_invoked_path(output_dir, workspace_root), 256)?;
+    let mut parts = text.trim().split('\t');
     if parts.next()? != RECORD_HEADER {
         return None;
     }
-    let secs = parts.next()?.parse::<i64>().ok()?;
-    let nanos = parts.next()?.parse::<i64>().ok()?;
-    Some((secs, nanos))
+    Some((number(&mut parts)?, number(&mut parts)?))
 }
 
 pub(super) fn update_max_invoked(output_dir: &Path, workspace_root: &Path, invoked: Timestamp) {
-    if load_max_invoked(output_dir, workspace_root).is_some_and(|current| invoked <= current) {
-        return;
+    if load_max_invoked(output_dir, workspace_root).is_none_or(|current| invoked > current) {
+        let text = format!("{RECORD_HEADER}\t{}\t{}\n", invoked.0, invoked.1);
+        write(&max_invoked_path(output_dir, workspace_root), &text);
     }
-    let dir = store_dir(output_dir);
-    if fs::create_dir_all(&dir).is_err() {
-        return;
-    }
-    let text = format!("{RECORD_HEADER}\t{}\t{}\n", invoked.0, invoked.1);
-    let path = max_invoked_path(output_dir, workspace_root);
-    let _ = fastgate_base::fs::atomic::write(&path, text.as_bytes());
 }
 
 /// Forgets every recorded unit belonging to `workspace_root` (plus its per-checkout clock mark)
@@ -202,31 +179,23 @@ pub(super) fn update_max_invoked(output_dir: &Path, workspace_root: &Path, invok
 pub(super) fn forget_checkout(
     output_dir: &Path,
     workspace_root: &Path,
-    first_party_roots: &std::collections::BTreeSet<PathBuf>,
+    first_party_roots: &BTreeSet<PathBuf>,
 ) {
-    let dir = store_dir(output_dir);
     let _ = fs::remove_file(max_invoked_path(output_dir, workspace_root));
-    let Ok(entries) = fs::read_dir(&dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-            continue;
-        };
+    let entries = fs::read_dir(store_dir(output_dir));
+    for entry in entries.into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
         if !name.starts_with("u-") || !name.ends_with(".rec") {
             continue;
         }
-        let belongs = fastgate_base::fs::regular::read(&path, MAX_RECORD_BYTES)
-            .ok()
-            .flatten()
-            .and_then(|bytes| std::str::from_utf8(&bytes).ok().and_then(decode_unit))
-            .is_none_or(|rec| {
-                rec.package_root.starts_with(workspace_root)
-                    || first_party_roots.contains(&rec.package_root)
-            });
+        let rec = read_text(&entry.path(), MAX_RECORD_BYTES).and_then(|text| decode_unit(&text));
+        let belongs = rec.is_none_or(|rec| {
+            rec.package_root.starts_with(workspace_root)
+                || first_party_roots.contains(&rec.package_root)
+        });
         if belongs {
-            let _ = fs::remove_file(path);
+            let _ = fs::remove_file(entry.path());
         }
     }
 }
@@ -260,7 +229,7 @@ pub(super) fn now_timestamp() -> Timestamp {
     )
 }
 
-pub(super) fn encode_unit(rec: &UnitRecord) -> String {
+fn encode_unit(rec: &UnitRecord) -> String {
     let mut out = String::with_capacity(256 + rec.inputs.len() * 110);
     let _ = writeln!(out, "{RECORD_HEADER}");
     let _ = writeln!(out, "key\t{}", escape_path(&rec.unit_key));
@@ -270,86 +239,60 @@ pub(super) fn encode_unit(rec: &UnitRecord) -> String {
     if !rec.wrappers.is_empty() {
         let _ = writeln!(out, "wr\t{}", escape_str(&rec.wrappers));
     }
-    if let Some((dep_path, dep_id)) = &rec.dep_info {
-        let _ = write!(out, "dep\t");
-        write_identity(&mut out, dep_id);
-        let _ = writeln!(out, "\t{}", escape_path(dep_path));
+    if let Some((path, id)) = &rec.dep_info {
+        let _ = writeln!(out, "dep\t{}\t{}", identity(id), escape_path(path));
     }
     for name in &rec.env {
         let _ = writeln!(out, "env\t{}", escape_str(name));
     }
     for (path, entry) in &rec.inputs {
-        let ep = escape_path(path);
-        match entry {
-            InputRecord::Absent => {
-                let _ = writeln!(out, "A\t{ep}");
-            }
-            InputRecord::Dir => {
-                let _ = writeln!(out, "D\t{ep}");
-            }
-            InputRecord::Unreadable => {
-                let _ = writeln!(out, "U\t{ep}");
-            }
-            InputRecord::Link { target } => {
-                let _ = writeln!(out, "L\t{}\t{ep}", escape_str(target));
-            }
+        let _ = match entry {
+            InputRecord::Absent => write!(out, "A"),
+            InputRecord::Dir => write!(out, "D"),
+            InputRecord::Unreadable => write!(out, "U"),
+            InputRecord::Link { target } => write!(out, "L\t{}", escape_str(target)),
             InputRecord::File {
-                link_target: None,
+                link_target,
                 stat,
                 sha256,
             } => {
-                let _ = write!(out, "F\t");
-                write_identity(&mut out, stat);
-                let _ = writeln!(out, "\t{sha256}\t{ep}");
+                let tag = if link_target.is_some() { "S" } else { "F" };
+                let link = link_target.iter().map(|to| format!("\t{}", escape_str(to)));
+                let link: String = link.collect();
+                write!(out, "{tag}\t{}\t{sha256}{link}", identity(stat))
             }
-            InputRecord::File {
-                link_target: Some(target),
-                stat,
-                sha256,
-            } => {
-                let _ = write!(out, "S\t");
-                write_identity(&mut out, stat);
-                let _ = writeln!(out, "\t{sha256}\t{}\t{ep}", escape_str(target));
-            }
-        }
+        };
+        let _ = writeln!(out, "\t{}", escape_path(path));
     }
     out
 }
 
-pub(super) fn decode_unit(text: &str) -> Option<UnitRecord> {
+fn decode_unit(text: &str) -> Option<UnitRecord> {
     let mut lines = text.lines();
     if lines.next()? != RECORD_HEADER {
         return None;
     }
-    let mut unit_key = None;
-    let mut invoked = None;
-    let mut package_root = None;
-    let mut compiler = None;
+    let (mut unit_key, mut invoked, mut package_root, mut compiler) = (None, None, None, None);
     let mut wrappers = String::new();
     let mut dep_info = None;
     let mut inputs = BTreeMap::new();
     let mut env = BTreeSet::new();
-
-    for line in lines.filter(|l| !l.is_empty()) {
+    for line in lines.filter(|line| !line.is_empty()) {
         let mut p = line.split('\t');
-        let tag = p.next()?;
-        match tag {
+        match p.next()? {
             "key" => unit_key = Some(unescape_path(p.next()?)?),
-            "inv" => invoked = Some((p.next()?.parse().ok()?, p.next()?.parse().ok()?)),
+            "inv" => invoked = Some((number(&mut p)?, number(&mut p)?)),
             "root" => package_root = Some(unescape_path(p.next()?)?),
             "cc" => compiler = Some(unescape_str(p.next()?)?),
-            "env" => {
-                env.insert(unescape_str(p.next()?)?);
-            }
+            "env" => drop(env.insert(unescape_str(p.next()?)?)),
             "wr" => wrappers = unescape_str(p.next()?)?,
-            "dep" => dep_info = Some(decode_dep_line(&mut p)?),
-            _ => {
-                let (path, entry) = decode_input_line(tag, &mut p)?;
-                inputs.insert(path, entry);
+            "dep" => dep_info = Some(decode_dep_info(&mut p)?),
+            tag => {
+                let entry = decode_input(tag, &mut p)?;
+                inputs.insert(unescape_path(p.next()?)?, entry);
             }
         }
     }
-
     Some(UnitRecord {
         unit_key: unit_key?,
         invoked: invoked?,
@@ -362,89 +305,53 @@ pub(super) fn decode_unit(text: &str) -> Option<UnitRecord> {
     })
 }
 
-fn decode_dep_line<'a>(p: &mut impl Iterator<Item = &'a str>) -> Option<(PathBuf, Identity)> {
+fn decode_dep_info<'a>(p: &mut impl Iterator<Item = &'a str>) -> Option<(PathBuf, Identity)> {
     let stat = parse_identity(p)?;
     Some((unescape_path(p.next()?)?, stat))
 }
 
-fn decode_input_line<'a>(
-    tag: &str,
-    p: &mut impl Iterator<Item = &'a str>,
-) -> Option<(PathBuf, InputRecord)> {
-    match tag {
-        "A" => Some((unescape_path(p.next()?)?, InputRecord::Absent)),
-        "D" => Some((unescape_path(p.next()?)?, InputRecord::Dir)),
-        "U" => Some((unescape_path(p.next()?)?, InputRecord::Unreadable)),
-        "L" => {
-            let target = unescape_str(p.next()?)?;
-            Some((unescape_path(p.next()?)?, InputRecord::Link { target }))
-        }
-        "F" => {
-            let stat = parse_identity(p)?;
-            let sha256 = p.next()?.to_owned();
-            let path = unescape_path(p.next()?)?;
-            Some((
-                path,
-                InputRecord::File {
-                    link_target: None,
-                    stat,
-                    sha256,
-                },
-            ))
-        }
-        "S" => {
-            let stat = parse_identity(p)?;
-            let sha256 = p.next()?.to_owned();
-            let target = unescape_str(p.next()?)?;
-            let path = unescape_path(p.next()?)?;
-            Some((
-                path,
-                InputRecord::File {
-                    link_target: Some(target),
-                    stat,
-                    sha256,
-                },
-            ))
-        }
-        _ => None,
-    }
+/// What an input's line holds between its tag and its path.
+fn decode_input<'a>(tag: &str, p: &mut impl Iterator<Item = &'a str>) -> Option<InputRecord> {
+    Some(match tag {
+        "A" => InputRecord::Absent,
+        "D" => InputRecord::Dir,
+        "U" => InputRecord::Unreadable,
+        "L" => InputRecord::Link {
+            target: unescape_str(p.next()?)?,
+        },
+        "F" | "S" => InputRecord::File {
+            stat: parse_identity(p)?,
+            sha256: p.next()?.to_owned(),
+            link_target: match tag {
+                "S" => Some(unescape_str(p.next()?)?),
+                _ => None,
+            },
+        },
+        _ => return None,
+    })
 }
 
-fn write_identity(out: &mut String, id: &Identity) {
+/// The eight numbers of an identity. The smallest number stands for a change time that the file
+/// system does not keep.
+fn identity(id: &Identity) -> String {
     let (m_s, m_ns) = id.modified();
     let (c_s, c_ns) = id.changed().unwrap_or((i64::MIN, i64::MIN));
-    let _ = write!(
-        out,
-        "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-        id.device(),
-        id.inode(),
-        id.size(),
-        m_s,
-        m_ns,
-        c_s,
-        c_ns,
-        id.mode(),
-    );
+    let (device, inode, size, mode) = (id.device(), id.inode(), id.size(), id.mode());
+    format!("{device}\t{inode}\t{size}\t{m_s}\t{m_ns}\t{c_s}\t{c_ns}\t{mode}")
 }
 
 fn parse_identity<'a>(p: &mut impl Iterator<Item = &'a str>) -> Option<Identity> {
-    let device: u64 = p.next()?.parse().ok()?;
-    let inode: u64 = p.next()?.parse().ok()?;
-    let size: u64 = p.next()?.parse().ok()?;
-    let m_s: i64 = p.next()?.parse().ok()?;
-    let m_ns: i64 = p.next()?.parse().ok()?;
-    let c_s: i64 = p.next()?.parse().ok()?;
-    let c_ns: i64 = p.next()?.parse().ok()?;
-    let mode: u32 = p.next()?.parse().ok()?;
-    let changed = (c_s != i64::MIN || c_ns != i64::MIN).then_some((c_s, c_ns));
+    let (device, inode, size) = (number(p)?, number(p)?, number(p)?);
+    let modified = (number(p)?, number(p)?);
+    let changed = Some((number(p)?, number(p)?)).filter(|time| *time != (i64::MIN, i64::MIN));
+    let mode = number(p)?;
     Some(Identity::from_parts(
-        device,
-        inode,
-        size,
-        (m_s, m_ns),
-        changed,
-        mode,
+        device, inode, size, modified, changed, mode,
     ))
+}
+
+fn number<'a, T: std::str::FromStr>(p: &mut impl Iterator<Item = &'a str>) -> Option<T> {
+    p.next()?.parse().ok()
 }
 
 fn escape_path(path: &Path) -> String {
@@ -456,12 +363,6 @@ fn unescape_path(raw: &str) -> Option<PathBuf> {
 }
 
 fn escape_str(s: &str) -> String {
-    if !s
-        .bytes()
-        .any(|b| matches!(b, b'\\' | b'\t' | b'\n' | b'\r'))
-    {
-        return s.to_owned();
-    }
     let mut out = String::with_capacity(s.len() + 8);
     for ch in s.chars() {
         match ch {

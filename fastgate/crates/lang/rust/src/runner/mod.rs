@@ -88,11 +88,12 @@ pub fn is_doc(id: &CaseId) -> bool {
 }
 
 /// What the runner settled before it joined the run's pool.
-#[derive(Clone, Copy)]
 struct Planned<'p> {
     metadata: &'p crate::metadata::runner::Metadata,
     automatic_docs: bool,
     doc_packages: &'p [DocPackage],
+    /// The packages whose tests the target takes from its group's build, when it has a group.
+    own: Option<BTreeSet<String>>,
     width: u32,
     deadline: Instant,
     profile_config: Option<&'p str>,
@@ -103,7 +104,6 @@ struct Planned<'p> {
 pub(super) struct DocPackage {
     pub spec: String,
     pub name: String,
-    pub has_doctests: bool,
 }
 
 impl Runner for RustRunner<'_> {
@@ -174,6 +174,7 @@ impl RustRunner<'_> {
             metadata: &metadata,
             automatic_docs,
             doc_packages: &doc_packages,
+            own: None,
             width,
             deadline,
             profile_config: profile_config.config_arg.as_deref(),
@@ -206,7 +207,7 @@ impl RustRunner<'_> {
         ctx.afterwards.run(&|line| ctx.launcher.note(line));
         // Joined before the build, so the slots stay lent while another target builds for this one.
         let member = pool::slots::Member::join(ctx, deadline);
-        let executed = self.native(ctx, filter, phase, sink, &member, &planned);
+        let executed = self.native(ctx, filter, phase, sink, &member, planned);
         // Lending the target's idle slots is the run's work, not the target's, so it waits until
         // the target's report is made.
         ctx.afterwards
@@ -337,10 +338,9 @@ fn tool() -> ToolObservation {
     ToolObservation::Read("fastgate rust".into())
 }
 
-fn unbuilt(why: Diagnostic, features: &'static str) -> Executed {
+fn unbuilt(why: Diagnostic) -> Executed {
     Executed {
         tool: tool(),
-        build_mode: Some(features),
         ..Executed::new(Listing::Unbuilt(why), None, Vec::new())
     }
 }

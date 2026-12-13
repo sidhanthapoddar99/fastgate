@@ -8,6 +8,7 @@ mod clippy;
 mod compiler;
 mod declared_inputs;
 mod good_runs;
+mod left_behind;
 mod package_files;
 mod trust;
 mod warm_runs;

@@ -8,32 +8,15 @@
 
 use fastgate_base::fs::flock::{FileLock, open_lock_file};
 use std::collections::BTreeSet;
-use std::fs::TryLockError;
-use std::path::{Component, Path, PathBuf};
+use std::ffi::OsStr;
+use std::fs::{Metadata, TryLockError};
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(20);
 const BUILD_LOCK: &str = ".cargo-build-lock";
 const ARTIFACT_LOCK: &str = ".cargo-artifact-lock";
 const LEGACY_LOCK: &str = ".cargo-lock";
-
-/// Holds Cargo's exclusive profile lock(s) strictly across the last retry's reset.
-pub(in crate::stale_guard) struct CargoLockGuard {
-    _locks: Vec<FileLock>,
-}
-
-/// Acquires Cargo's exclusive build lock(s) for every profile directory containing a folder in
-/// `folders`, waiting until `deadline`. Returns `Ok(None)` when the lock could not be had in time
-/// so the caller skips folder removal rather than removing without the lock.
-pub(in crate::stale_guard) fn acquire_for_folders(
-    build_dir: &Path,
-    folders: &[PathBuf],
-    deadline: Instant,
-) -> Result<Option<CargoLockGuard>, String> {
-    let lock_paths = cargo_lock_paths(build_dir, folders);
-    let locks = acquire_all(&lock_paths, deadline)?;
-    Ok(locks.map(|locks| CargoLockGuard { _locks: locks }))
-}
 
 /// Takes every lock in `paths` exclusively, waiting until `deadline`. Returns `Ok(None)` when they
 /// could not all be had in time.
@@ -76,66 +59,37 @@ fn try_acquire_all(paths: &[PathBuf]) -> Result<Option<Vec<FileLock>>, String> {
     Ok(Some(held))
 }
 
-/// Finds Cargo's lock file paths for every profile directory that owns one of `folders`.
+/// Finds Cargo's lock file paths for every profile directory that owns one of `folders`. A profile
+/// with no lock file yet gets the one that its layout uses.
 pub(in crate::stale_guard) fn cargo_lock_paths(
     build_dir: &Path,
     folders: &[PathBuf],
 ) -> Vec<PathBuf> {
-    let canon_build =
-        fastgate_base::path::canonical(build_dir).unwrap_or_else(|_| build_dir.to_path_buf());
+    let canonical = super::super::discover::real(build_dir);
     let mut paths = BTreeSet::new();
     for folder in folders {
-        let Some((profile_dir, is_build_layout)) = profile_dir_for(build_dir, &canon_build, folder)
-        else {
+        let below = folder.strip_prefix(build_dir);
+        let Ok(below) = below.or_else(|_| folder.strip_prefix(&canonical)) else {
             continue;
         };
-        let build_lock = profile_dir.join(BUILD_LOCK);
-        let artifact_lock = profile_dir.join(ARTIFACT_LOCK);
-        let legacy_lock = profile_dir.join(LEGACY_LOCK);
-        let has_build = build_lock.exists();
-        let has_artifact = artifact_lock.exists();
-        let has_legacy = legacy_lock.exists();
-        if has_build {
-            paths.insert(build_lock.clone());
+        let is_marker = |part: &&OsStr| *part == "build" || *part == ".fingerprint";
+        let Some(marker) = below.iter().find(is_marker) else {
+            continue;
+        };
+        let profile: PathBuf = below.iter().take_while(|part| !is_marker(part)).collect();
+        let lock = |name| build_dir.join(&profile).join(name);
+        let known = [BUILD_LOCK, ARTIFACT_LOCK, LEGACY_LOCK].map(lock);
+        let used = if marker == "build" {
+            BUILD_LOCK
+        } else {
+            LEGACY_LOCK
+        };
+        if !known.iter().any(|path| path.exists()) {
+            paths.insert(lock(used));
         }
-        if has_artifact {
-            paths.insert(artifact_lock);
-        }
-        if has_legacy {
-            paths.insert(legacy_lock.clone());
-        }
-        if !has_build && !has_artifact && !has_legacy {
-            if is_build_layout {
-                paths.insert(build_lock);
-            } else {
-                paths.insert(legacy_lock);
-            }
-        }
+        paths.extend(known.into_iter().filter(|path| path.exists()));
     }
     paths.into_iter().collect()
-}
-
-fn profile_dir_for(build_dir: &Path, canon_build: &Path, folder: &Path) -> Option<(PathBuf, bool)> {
-    let (base, rel) = if let Ok(rel) = folder.strip_prefix(build_dir) {
-        (build_dir, rel)
-    } else if let Ok(rel) = folder.strip_prefix(canon_build) {
-        (canon_build, rel)
-    } else {
-        return None;
-    };
-    let mut cur = base.to_path_buf();
-    for comp in rel.components() {
-        if let Component::Normal(name) = comp {
-            if name == "build" {
-                return Some((cur, true));
-            }
-            if name == ".fingerprint" {
-                return Some((cur, false));
-            }
-            cur.push(name);
-        }
-    }
-    None
 }
 
 /// Empties a Cargo unit's fingerprint hash file (truncating it to 0 bytes, as Cargo itself does
@@ -145,19 +99,20 @@ pub(in crate::stale_guard) fn empty_hash_file(
     output_dir: &Path,
     hash_file: &Path,
 ) -> Result<(), String> {
-    let cur = verified_build_path(output_dir, hash_file, &["fingerprint", ".fingerprint"])?;
-    let meta = std::fs::symlink_metadata(&cur)
-        .map_err(|why| format!("could not inspect {}: {why}", cur.display()))?;
+    let markers = ["fingerprint", ".fingerprint"];
+    let (cur, meta) = verified_build_path(output_dir, hash_file, &markers)?;
     if !meta.is_file() {
         return Err(format!("fingerprint path {} is not a file", cur.display()));
     }
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .open(&cur)
-        .map_err(|why| format!("could not open {} for truncation: {why}", cur.display()))?;
-    file.set_len(0)
-        .map_err(|why| format!("could not empty {}: {why}", cur.display()))?;
-    Ok(())
+    let file = std::fs::OpenOptions::new().write(true).open(&cur);
+    let file = file.map_err(failed("open", &cur, " for truncation"))?;
+    file.set_len(0).map_err(failed("empty", &cur, ""))
+}
+
+/// What a system error on `path` becomes.
+fn failed(what: &str, path: &Path, after: &str) -> impl FnOnce(std::io::Error) -> String {
+    let path = path.display();
+    move |why| format!("could not {what} {path}{after}: {why}")
 }
 
 /// Removes one named unit's fingerprint folder after verifying it sits strictly inside `output_dir`
@@ -167,63 +122,52 @@ pub(in crate::stale_guard) fn remove_fingerprint(
     output_dir: &Path,
     folder: &Path,
 ) -> Result<(), String> {
-    let cur = match verified_build_path(output_dir, folder, &["build", ".fingerprint"]) {
-        Ok(p) => p,
+    let (cur, meta) = match verified_build_path(output_dir, folder, &["build", ".fingerprint"]) {
+        Ok(found) => found,
         Err(_) if !folder.exists() => return Ok(()),
         Err(why) => return Err(why),
     };
-    let meta = std::fs::symlink_metadata(&cur)
-        .map_err(|why| format!("could not inspect {}: {why}", cur.display()))?;
     if !meta.is_dir() {
         return Err(format!("unit path {} is not a directory", cur.display()));
     }
-    std::fs::remove_dir_all(&cur)
-        .map_err(|why| format!("could not remove fingerprint {}: {why}", cur.display()))
+    std::fs::remove_dir_all(&cur).map_err(failed("remove fingerprint", &cur, ""))
 }
 
 fn verified_build_path(
     output_dir: &Path,
     target: &Path,
     required_ancestors: &[&str],
-) -> Result<PathBuf, String> {
-    let canon_out = fastgate_base::path::canonical(output_dir).map_err(|why| {
-        format!(
-            "could not resolve output dir {}: {why}",
-            output_dir.display()
-        )
-    })?;
-    let rel = target
-        .strip_prefix(output_dir)
+) -> Result<(PathBuf, Metadata), String> {
+    let canon_out = fastgate_base::path::canonical(output_dir).map_err(failed(
+        "resolve output dir",
+        output_dir,
+        "",
+    ))?;
+    let below = target.strip_prefix(output_dir);
+    let rel = below
         .or_else(|_| target.strip_prefix(&canon_out))
         .map_err(|_| {
-            format!(
-                "refusing to modify {} outside output dir {}",
-                target.display(),
-                output_dir.display()
-            )
+            let (target, output) = (target.display(), output_dir.display());
+            format!("refusing to modify {target} outside output dir {output}")
         })?;
     let mut cur = canon_out;
-    let mut saw_marker = false;
-    for comp in rel.components() {
-        let name = comp.as_os_str();
-        if required_ancestors.iter().any(|m| name == *m) {
-            saw_marker = true;
-        }
+    let mut found = None;
+    for name in rel {
         cur.push(name);
-        let meta = std::fs::symlink_metadata(&cur)
-            .map_err(|why| format!("could not inspect {}: {why}", cur.display()))?;
-        if meta.file_type().is_symlink() {
+        let meta = std::fs::symlink_metadata(&cur).map_err(failed("inspect", &cur, ""))?;
+        if meta.is_symlink() {
             return Err(format!(
                 "refusing to follow symlink component at {}",
                 cur.display()
             ));
         }
+        found = Some(meta);
     }
-    if !saw_marker {
-        return Err(format!(
-            "refusing to modify non-unit path {}",
-            cur.display()
-        ));
-    }
-    Ok(cur)
+    let is_unit = rel
+        .iter()
+        .any(|name| required_ancestors.iter().any(|m| name == *m));
+    found
+        .filter(|_| is_unit)
+        .map(|meta| (cur.clone(), meta))
+        .ok_or_else(|| format!("refusing to modify non-unit path {}", cur.display()))
 }

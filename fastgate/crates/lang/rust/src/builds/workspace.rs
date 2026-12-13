@@ -4,21 +4,15 @@ use fastgate_diag::findings::finding::lexical;
 use std::path::{Path, PathBuf};
 use toml::Value;
 
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Discovery {
-    Unreadable(String),
-    Invalid(String),
-}
-
 /// The Cargo workspace root of the package or workspace at `manifest`, a path under `root`: the
 /// manifest's own folder when it declares `[workspace]`, the folder its `package.workspace` names,
 /// else the nearest folder above with a `Cargo.toml` that declares `[workspace]` and does not
 /// exclude it, else the manifest's own folder.
-pub(super) fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, Discovery> {
+pub(super) fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, String> {
     let manifest = lexical(&root.join(manifest));
     let own = manifest
         .parent()
-        .ok_or_else(|| Discovery::Invalid(format!("{} has no folder", manifest.display())))?
+        .ok_or_else(|| format!("{} has no folder", manifest.display()))?
         .to_path_buf();
     let doc = read(&manifest)?;
     if doc.get("workspace").is_some() {
@@ -54,56 +48,25 @@ pub(super) fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, Discovery>
 /// Whether a file is at `path`: `Ok(false)` only when no entry of that name is there. Something
 /// else in its place, a link whose target cannot be reached, or a path that cannot be looked at
 /// is an error. Build placement requires a known workspace root.
-fn is_file(path: &Path) -> Result<bool, Discovery> {
-    entry_is(path, "file", |m| m.is_file())
-}
-
-fn entry_is(
-    path: &Path,
-    kind: &str,
-    valid: impl FnOnce(&std::fs::Metadata) -> bool,
-) -> Result<bool, Discovery> {
-    match std::fs::symlink_metadata(path) {
+fn is_file(path: &Path) -> Result<bool, String> {
+    let shown = path.display();
+    let why = match std::fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => {
-            return Err(Discovery::Unreadable(format!(
-                "{} could not be looked at: {e}",
-                path.display()
-            )));
-        }
-        Ok(_) => {}
-    }
-    match std::fs::metadata(path) {
-        Ok(m) if valid(&m) => Ok(true),
-        Ok(_) => Err(Discovery::Unreadable(format!(
-            "{} is there but is not a {kind}",
-            path.display()
-        ))),
-        Err(e) => Err(Discovery::Unreadable(format!(
-            "{} is there, but what it names could not be reached: {e}",
-            path.display()
-        ))),
-    }
+        Err(e) => format!("{shown} could not be looked at: {e}"),
+        Ok(_) => match std::fs::metadata(path) {
+            Ok(m) if m.is_file() => return Ok(true),
+            Ok(_) => format!("{shown} is there but is not a file"),
+            Err(e) => format!("{shown} is there, but what it names could not be reached: {e}"),
+        },
+    };
+    Err(why)
 }
 
-fn read(path: &Path) -> Result<Value, Discovery> {
-    read_toml(path).map(|(_, doc)| doc).map_err(|mut error| {
-        let why = match &mut error {
-            Discovery::Unreadable(why) | Discovery::Invalid(why) => why,
-        };
-        *why = format!("{}: {why}", path.display());
-        error
-    })
-}
-
-fn read_toml(path: &Path) -> Result<(String, Value), Discovery> {
-    let bytes = std::fs::read(path)
-        .map_err(|e| Discovery::Unreadable(format!("it could not be read: {e}")))?;
-    let text = String::from_utf8(bytes)
-        .map_err(|e| Discovery::Invalid(format!("it is not UTF-8: {e}")))?;
-    let doc = toml::from_str(&text)
-        .map_err(|e| Discovery::Invalid(format!("it is not valid TOML: {}", e.message())))?;
-    Ok((text, doc))
+fn read(path: &Path) -> Result<Value, String> {
+    let shown = path.display();
+    let bytes = std::fs::read(path).map_err(|e| format!("{shown}: it could not be read: {e}"))?;
+    let text = String::from_utf8(bytes).map_err(|e| format!("{shown}: it is not UTF-8: {e}"))?;
+    toml::from_str(&text).map_err(|e| format!("{shown}: it is not valid TOML: {}", e.message()))
 }
 
 /// Whether the workspace at `dir` lists `package` under `exclude`.
@@ -173,6 +136,9 @@ name = 'a'",
     fn a_manifest_that_cannot_be_read_is_an_error() {
         let d = tree(&[("Cargo.toml", "not = = toml")]);
         assert!(root_of(d.path(), "Cargo.toml").is_err());
-        assert!(root_of(d.path(), "missing/Cargo.toml").is_err());
+        let why = root_of(d.path(), "missing/Cargo.toml").unwrap_err();
+        let file = d.path().join("missing/Cargo.toml");
+        let start = format!("{}: it could not be read: ", file.display());
+        assert!(why.starts_with(&start), "{why}");
     }
 }

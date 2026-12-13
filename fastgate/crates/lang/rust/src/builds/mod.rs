@@ -83,7 +83,7 @@ fn rust_build(run: &Run) -> Option<&fastgate_workspace::config::RustBuild> {
 
 fn workspace(root: &Path, manifest: &str) -> Result<PathBuf, String> {
     workspace::root_of(root, manifest)
-        .map_err(|error| format!("the Cargo workspace could not be found: {error:?}"))
+        .map_err(|error| format!("the Cargo workspace could not be found: {error}"))
         .and_then(|found| fastgate_base::path::canonical(found).map_err(|error| error.to_string()))
 }
 

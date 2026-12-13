@@ -22,7 +22,7 @@
 //! for another target's build it may run its own early cases on its own lent slots, like any
 //! borrower, until it reclaims them.
 
-use fastgate_base::fs::claimed::Claimed as Folder;
+use crate::builds::funded::child;
 use fastgate_base::fs::flock::{self, FileLock, open_lock_file};
 use fastgate_base::sync::lock;
 use fastgate_run::contract::RunCtx;
@@ -91,8 +91,10 @@ impl Member {
     /// was a pool, so a fault here only costs sharing.
     pub(in crate::runner) fn join(ctx: &RunCtx<'_>, deadline: Instant) -> Self {
         let width = ctx.width.max(1) as usize;
-        let joined = pool_folder(ctx.shared)
-            .and_then(|dir| Self::enter(dir, unique_name(), width, deadline));
+        let joined = child(ctx.shared, FOLDER).ok().and_then(|dir| {
+            let dir = dir.path().to_owned();
+            Self::enter(dir, unique_name(), width, deadline)
+        });
         joined.unwrap_or_else(|| Self::alone(width, deadline))
     }
 
@@ -457,16 +459,6 @@ fn held(dir: &Path, owner: &str, what: &str) -> Option<bool> {
 fn slot_name(name: &str) -> Option<(&str, usize)> {
     let (owner, slot) = name.rsplit_once(".slot-")?;
     Some((owner, slot.parse().ok()?))
-}
-
-/// The pool's folder in the run's shared folder, made by the first target to reach it.
-fn pool_folder(shared: &Folder) -> Option<PathBuf> {
-    let path = shared.path().join(FOLDER);
-    let folder = Folder::open_private(&path)
-        .or_else(|_| shared.claim_child(FOLDER))
-        .or_else(|_| Folder::open_private(&path))
-        .ok()?;
-    Some(folder.path().to_owned())
 }
 
 /// A member name no other member of the run has: this process, the time and a counter.

@@ -18,7 +18,7 @@
 pub(super) mod funding;
 mod globs;
 
-use super::cargo::{Stream, capture_streamed, guarded_build};
+use super::cargo::{GuardedBuild, Stream, capture_streamed, guarded_build};
 use super::pool::slots::Member;
 use crate::jobs::Funding;
 use crate::metadata::runner::Metadata;
@@ -66,20 +66,10 @@ struct Record {
     observed_inputs: Option<ObservedInputs>,
 }
 
-/// Output of a shared Cargo call, plus whether this target used another target's build, any
-/// stale-build guard report, and the observed per-package inputs.
+/// A shared Cargo call, and whether this target used another target's build.
 pub(super) struct Built {
-    pub captured: Captured,
+    pub made: GuardedBuild,
     pub shared_build: Option<SharedBuild>,
-    pub stale_guard: Option<StaleBuildGuard>,
-    pub observed_inputs: Option<ObservedInputs>,
-}
-
-struct CachedRecord {
-    captured: Captured,
-    compiler: Option<String>,
-    stale_guard: Option<StaleBuildGuard>,
-    observed_inputs: Option<ObservedInputs>,
 }
 
 /// Builds the extra-env list for `CARGO_INCREMENTAL` when fastgate overrides incremental mode.
@@ -90,7 +80,7 @@ pub(super) fn incremental_env_pair(value: Option<&'static str>) -> Vec<(String, 
 }
 
 /// One shared Cargo call: where its record goes, the files that must be unchanged before the
-/// record is read back, which results are kept, and what the target's log says on a reuse.
+/// record is read back, and which results are kept.
 struct Shared<'a> {
     folder: PathBuf,
     argv: &'a [String],
@@ -99,8 +89,6 @@ struct Shared<'a> {
     funding: Option<&'a Funding>,
     stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
     keeps: fn(&Captured) -> bool,
-    reused: Option<&'static str>,
-    prune: bool,
     /// Present for guarded test builds (metadata, target_dir, build_dir, shared compiler cell).
     guard: Option<(
         &'a Metadata,
@@ -132,8 +120,6 @@ pub(super) fn build(
         funding,
         stamps: executables,
         keeps: |built| !built.end.killed,
-        reused: Some("fastgate: reused this run's Cargo build of the target's group"),
-        prune: true,
         guard: Some((metadata, target_dir, build_dir, compiler_cell)),
     };
     shared(ctx, &call, (Some(member), stream), deadline)
@@ -168,11 +154,9 @@ pub(super) fn metadata(
         funding: None,
         stamps: manifests,
         keeps: |answer| answer.end.exit == Some(0) && !answer.end.killed,
-        reused: None,
-        prune: false,
         guard: None,
     };
-    shared(ctx, &call, (None, None), deadline).map(|built| built.captured)
+    shared(ctx, &call, (None, None), deadline).map(|built| built.made.captured)
 }
 
 /// `call`, shared through its record. `member` is the target's place in the run's case pool, whose
@@ -198,11 +182,9 @@ fn shared(
             false,
             deadline,
         )
-        .map(|out| Built {
-            captured: out.captured,
+        .map(|made| Built {
+            made,
             shared_build: None,
-            stale_guard: out.stale_guard,
-            observed_inputs: out.observed_inputs,
         })
     };
     if ctx.invocation.is_empty() {
@@ -256,16 +238,15 @@ fn shared(
         read(&path, argv, call.stamps)
     };
     if let Some(cached) = cached {
-        if let Some(note) = call.reused {
-            ctx.launcher.note(note);
+        if is_build {
+            ctx.launcher
+                .note("fastgate: reused this run's Cargo build of the target's group");
         }
         return Ok(Built {
-            captured: cached.captured,
-            shared_build: is_build.then_some(SharedBuild {
-                compiler: cached.compiler,
+            shared_build: is_build.then(|| SharedBuild {
+                compiler: cached.compiler.clone(),
             }),
-            stale_guard: cached.stale_guard,
-            observed_inputs: cached.observed_inputs,
+            made: cached,
         });
     }
     let shown = stream.map(|stream| Stream {
@@ -290,24 +271,14 @@ fn shared(
     if (call.keeps)(&made.captured) {
         let _record =
             is_build.then(|| fastgate_base::trace::target_span("build_record", ctx.target));
-        keep(
-            &path,
-            argv,
-            &made.captured,
-            made.compiler.as_deref(),
-            made.stale_guard.as_ref(),
-            made.observed_inputs.as_ref(),
-            call.stamps,
-        );
-        if call.prune {
+        keep(&path, argv, &made, call.stamps);
+        if is_build {
             prune(folder);
         }
     }
     Ok(Built {
-        captured: made.captured,
+        made,
         shared_build: (is_build && followed_live).then_some(SharedBuild { compiler: None }),
-        stale_guard: made.stale_guard,
-        observed_inputs: made.observed_inputs,
     })
 }
 
@@ -403,7 +374,7 @@ fn fresh(
             extra_env,
             funding,
             (member, stream),
-            (metadata, target_dir, build_dir),
+            (metadata, (target_dir, build_dir)),
             compiler_cell,
             followed_live,
             deadline,
@@ -414,7 +385,7 @@ fn fresh(
         None => funding::Funded::own(),
     };
     let captured = capture_streamed(ctx, argv, extra_env, funded, deadline, MAX_OUTPUT, stream)?;
-    Ok(super::cargo::GuardedBuild {
+    Ok(GuardedBuild {
         captured,
         compiler: None,
         stale_guard: None,
@@ -540,13 +511,13 @@ fn read(
     path: &Path,
     argv: &[String],
     stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
-) -> Option<CachedRecord> {
+) -> Option<GuardedBuild> {
     let bytes = fastgate_base::fs::regular::read(path, 3 * MAX_OUTPUT).ok()??;
     let record: Record = serde_json::from_slice(&bytes).ok()?;
     if record.argv != argv || record.files != stamps(&record.stdout)? {
         return None;
     }
-    Some(CachedRecord {
+    Some(GuardedBuild {
         captured: Captured {
             end: Ended {
                 exit: record.exit,
@@ -568,13 +539,10 @@ fn read(
 fn keep(
     path: &Path,
     argv: &[String],
-    captured: &Captured,
-    compiler: Option<&str>,
-    stale_guard: Option<&StaleBuildGuard>,
-    observed_inputs: Option<&ObservedInputs>,
+    made: &GuardedBuild,
     stamps: fn(&str) -> Option<BTreeMap<PathBuf, Value>>,
 ) {
-    let Ok(stdout) = String::from_utf8(captured.stdout.clone()) else {
+    let Ok(stdout) = String::from_utf8(made.captured.stdout.clone()) else {
         return;
     };
     let Some(files) = stamps(&stdout) else {
@@ -582,13 +550,13 @@ fn keep(
     };
     let record = Record {
         argv: argv.to_vec(),
-        exit: captured.end.exit,
-        stderr: String::from_utf8_lossy(&captured.stderr).into_owned(),
+        exit: made.captured.end.exit,
+        stderr: String::from_utf8_lossy(&made.captured.stderr).into_owned(),
         stdout,
         files,
-        compiler: compiler.map(str::to_owned),
-        stale_guard: stale_guard.cloned(),
-        observed_inputs: observed_inputs.cloned(),
+        compiler: made.compiler.clone(),
+        stale_guard: made.stale_guard.clone(),
+        observed_inputs: made.observed_inputs.clone(),
     };
     if let Ok(bytes) = serde_json::to_vec(&record) {
         let _ = fastgate_base::fs::atomic::write_unflushed(path, &bytes);
@@ -600,9 +568,8 @@ fn keep(
 pub(super) fn host_triple(
     ctx: &RunCtx<'_>,
     compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
-    deadline: Instant,
 ) -> Option<String> {
-    let stamp = compiler_cell.get_or_init(|| resolve_compiler(ctx, false, deadline));
+    let stamp = compiler_cell.get_or_init(|| resolve_compiler(ctx, false));
     stamp.version.as_deref()?.lines().find_map(|line| {
         line.strip_prefix("host:")
             .map(str::trim)
@@ -617,7 +584,6 @@ pub(super) fn host_triple(
 pub(super) fn resolve_compiler(
     ctx: &RunCtx<'_>,
     followed_live: bool,
-    _deadline: Instant,
 ) -> crate::toolchain::CompilerStamp {
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
     let known = match ctx.builder_compiler {

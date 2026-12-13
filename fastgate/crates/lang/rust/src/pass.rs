@@ -35,18 +35,13 @@ pub fn inputs(
     };
     let cwd = run.cwd.clone().unwrap_or_else(|| root.to_owned());
     let manifest = canonical(&root.join(&test.build.manifest_declared))?;
-    let mut args: Vec<String> = Query {
+    let metadata = Query {
         offline: true,
         resolve: false,
-    }
-    .words()
-    .into_iter()
-    .map(str::to_owned)
-    .collect();
-    args.push(manifest.to_string_lossy().into_owned());
+    };
     let query = ToolQuery {
         program: "cargo".into(),
-        args,
+        args: metadata.args(&manifest.to_string_lossy()),
         cwd: cwd.clone(),
     };
     let compiler = env

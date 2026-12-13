@@ -182,8 +182,13 @@ impl Checkout {
 }
 
 /// `leaf`'s test makes `edit` once, after the build that `leaf2` shares and before `leaf2` starts.
-/// Checks that no pass is stored for `leaf2`. `prepare` adds to the workspace before the commit.
-pub(super) fn check_edit_is_not_stored(config: &str, prepare: impl FnOnce(&Path), edit: &str) {
+/// Checks that no pass is stored for `leaf2`, and gives that run's report. `prepare` adds to the
+/// workspace before the commit.
+pub(super) fn check_edit_is_not_stored(
+    config: &str,
+    prepare: impl FnOnce(&Path),
+    edit: &str,
+) -> Value {
     let leaf = leaf_test_running_once(edit);
     let crates = [
         ("mathlib", "", PASS_3),
@@ -192,7 +197,9 @@ pub(super) fn check_edit_is_not_stored(config: &str, prepare: impl FnOnce(&Path)
     ];
     let checkout = Checkout::new(config, &crates, prepare);
     let selection = ["leaf", "leaf2"];
-    checkout.assert_not_stored(&selection, &checkout.run(&selection));
+    let first = checkout.run(&selection);
+    checkout.assert_not_stored(&selection, &first);
+    first.0
 }
 
 /// The targets `leaf` and then `leaf2`, with `settings`, in a run of one thread.
@@ -333,6 +340,10 @@ fn target_after_step_stores_no_pass_and_next_run_fails() {
     let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(checkout.builds().len(), 1, "{doc}");
+    // A shared step makes the run a serial one, which looks up no pass and stores none.
+    for name in ["leaf", "leaf2"] {
+        assert!(target(&doc, name)["cache"].is_null(), "{doc}");
+    }
     let (second_doc, second_exit) = checkout.run(&["leaf", "leaf2"]);
     assert_eq!(
         second_exit, 1,
@@ -400,8 +411,8 @@ fn edit_put_back_before_second_target_warns_and_stores_no_pass() {
 }
 
 #[test]
-fn new_file_before_second_target_warns_stores_no_pass_and_next_run_fails() {
-    check_edit_is_not_stored(
+fn new_file_before_second_target_stores_no_pass_and_next_run_fails() {
+    let first = check_edit_is_not_stored(
         &two_targets(DECLARED).replace("lib = true\n", ""),
         |_| {},
         r##"
@@ -410,6 +421,10 @@ fn new_file_before_second_target_warns_stores_no_pass_and_next_run_fails() {
         std::fs::write(tests.join("added.rs"), "#[test]\nfn added_fails() { panic!(\"added\"); }\n").unwrap();
         "##,
     );
+    // The file is a new test target, so the check of the target list refuses the pass before the
+    // check of the shared build would.
+    let why = target(&first, "leaf2")["cache"]["why"].to_string();
+    assert!(why.contains("their test targets changed"), "{first}");
 }
 
 #[test]

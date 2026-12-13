@@ -56,15 +56,12 @@ fn stamp_all(
     };
     stamps.take(&compiled.files)?;
     // Folders first: a folder's stamp also answers for every path below it.
-    let is_folder =
-        |digest: &CompiledDigest| matches!(digest, CompiledDigest::Dir | CompiledDigest::Link(_));
-    let (folders, files): (Vec<_>, Vec<_>) = stamps
-        .files
-        .clone()
-        .into_iter()
-        .partition(|(_, digest)| is_folder(digest));
-    for (path, digest) in folders.iter().chain(&files) {
-        stamps.add(path, digest)?;
+    let mut files: Vec<_> = stamps.files.clone().into_iter().collect();
+    files.sort_by_key(|(_, digest)| {
+        !matches!(digest, CompiledDigest::Dir | CompiledDigest::Link(_))
+    });
+    for (path, digest) in files {
+        stamps.add(&path, digest)?;
     }
     Ok(stamps.extras.into_values().collect())
 }
@@ -108,10 +105,8 @@ impl<'a> Stamps<'a> {
             let mut plain = path.clone();
             if path.components().any(|part| part == Component::ParentDir) {
                 // The last name stays, because what it names can be a link itself.
-                let (folder, name) = match (path.parent(), path.file_name()) {
-                    (Some(folder), Some(name)) => (folder, Some(name)),
-                    _ => (path.as_path(), None),
-                };
+                let name = path.file_name();
+                let folder = path.parent().filter(|_| name.is_some()).unwrap_or(path);
                 if !folders.contains_key(folder) {
                     let resolved = resolve_compiled_links(self.root, folder)?;
                     self.links(&resolved.links);
@@ -163,11 +158,10 @@ impl<'a> Stamps<'a> {
             CompiledDigest::Dir => self.folder(path, resolved.path),
             CompiledDigest::Link(text) => {
                 let now = std::fs::read_link(path);
-                if now.is_ok_and(|now| now.to_string_lossy() == text.as_str()) {
-                    self.behind_link(path, resolved.path)
-                } else {
-                    Err(changed(path))
+                if !now.is_ok_and(|now| now.to_string_lossy() == text.as_str()) {
+                    return Err(changed(path));
                 }
+                self.behind_link(path, resolved.path)
             }
             CompiledDigest::File(bytes) => self.file(path, resolved.path, Some(*bytes)),
             CompiledDigest::Absent => self.file(path, resolved.path, None),
@@ -269,41 +263,24 @@ fn registry_and_toolchain_dirs(
     stamps: &[InputStamp],
     launched: &BTreeMap<String, String>,
 ) -> Vec<PathBuf> {
+    let folder = |name: &str, default: &str| {
+        let set = |name: &str| {
+            let launched = launched.get(name).map(PathBuf::from);
+            launched.or_else(|| std::env::var_os(name).map(PathBuf::from))
+        };
+        set(name).or_else(|| Some(set("HOME")?.join(default)))
+    };
     let mut raw = Vec::new();
-    let home = launched
-        .get("HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(PathBuf::from));
-    let cargo_home = launched
-        .get("CARGO_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("CARGO_HOME").map(PathBuf::from))
-        .or_else(|| home.as_ref().map(|h| h.join(".cargo")));
-    if let Some(ch) = cargo_home {
-        raw.push(ch.join("registry"));
-        raw.push(ch.join("git"));
+    if let Some(cargo) = folder("CARGO_HOME", ".cargo") {
+        raw.extend([cargo.join("registry"), cargo.join("git")]);
     }
-    let rustup_home = launched
-        .get("RUSTUP_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("RUSTUP_HOME").map(PathBuf::from))
-        .or_else(|| home.as_ref().map(|h| h.join(".rustup")));
-    if let Some(rh) = rustup_home {
-        raw.push(rh.join("toolchains"));
-    }
-    for stamp in stamps {
-        let (path, kind) = stamp.key();
-        if !matches!(kind, InputKind::Executable | InputKind::NativeContent) {
-            continue;
-        }
-        let is_rustc = path
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .is_some_and(|n| n == "rustc" || n == "rustc.exe");
-        if is_rustc
-            && let Some(bin) = path.parent()
-            && bin.file_name().and_then(std::ffi::OsStr::to_str) == Some("bin")
-            && let Some(prefix) = bin.parent()
+    raw.extend(folder("RUSTUP_HOME", ".rustup").map(|rustup| rustup.join("toolchains")));
+    for (path, kind) in stamps.iter().map(InputStamp::key) {
+        let is_program = matches!(kind, InputKind::Executable | InputKind::NativeContent);
+        let is_rustc = path.ends_with("bin/rustc") || path.ends_with("bin/rustc.exe");
+        if is_program
+            && is_rustc
+            && let Some(prefix) = path.ancestors().nth(2)
         {
             raw.push(prefix.join("lib/rustlib"));
         }

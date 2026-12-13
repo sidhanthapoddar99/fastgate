@@ -10,7 +10,6 @@ pub(crate) use dir::read_dir;
 use super::{Memo, Revision, Snapshot, owner};
 use fastgate_base::fs::file::is_absent;
 use sha2::{Digest, Sha256};
-use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::io::{self, ErrorKind, Read};
@@ -27,15 +26,12 @@ pub struct ResolvedCompiled {
     pub links: Vec<(PathBuf, OsString)>,
 }
 
-fn compiled_file_digest(raw_sha256: &[u8; 32]) -> [u8; 32] {
-    let mut hash = Sha256::new();
-    hash.update(b"compiled-file\0");
-    hash.update(raw_sha256);
-    hash.finalize().into()
-}
-
-fn compiled_absent_digest() -> [u8; 32] {
-    Sha256::digest(b"compiled-absent\0").into()
+fn snapshot(digest: [u8; 32], memo: Option<Memo>) -> Snapshot {
+    Snapshot {
+        digest,
+        revision: None,
+        memo,
+    }
 }
 
 pub(in crate::input) fn compiled_link_digest(target: &OsStr) -> [u8; 32] {
@@ -92,7 +88,13 @@ fn hash_regular_file(path: &Path) -> io::Result<[u8; 32]> {
 
 /// The digest of a compiled file's bytes, or of its absence.
 pub(in crate::input) fn file_digest(bytes: Option<&[u8; 32]>) -> [u8; 32] {
-    bytes.map_or_else(compiled_absent_digest, compiled_file_digest)
+    let Some(bytes) = bytes else {
+        return Sha256::digest(b"compiled-absent\0").into();
+    };
+    let mut hash = Sha256::new();
+    hash.update(b"compiled-file\0");
+    hash.update(bytes);
+    hash.finalize().into()
 }
 
 /// Re-checks a compiled or build-script file by its bytes, or by `hint` while the file keeps the
@@ -109,18 +111,10 @@ pub(super) fn capture_compiled_bytes(
         && let Ok(meta) = fs::symlink_metadata(path)
         && file_memo(path, &meta, now)?.as_ref() == Some(memo)
     {
-        return Ok(Snapshot {
-            digest,
-            revision: None,
-            memo: Some(memo.clone()),
-        });
+        return Ok(snapshot(digest, Some(memo.clone())));
     }
     let (bytes, memo) = read_file(path, now)?;
-    Ok(Snapshot {
-        digest: file_digest(bytes.as_ref()),
-        revision: None,
-        memo,
-    })
+    Ok(snapshot(file_digest(bytes.as_ref()), memo))
 }
 
 /// Re-checks one symlink hop recorded on the way to a compiled file or folder.
@@ -133,11 +127,7 @@ pub(super) fn capture_compiled_link(path: &Path) -> io::Result<Snapshot> {
         return Err(io::Error::other("compiled link is no longer a symlink"));
     }
     let target = fs::read_link(path)?;
-    Ok(Snapshot {
-        digest: compiled_link_digest(target.as_os_str()),
-        revision: None,
-        memo: None,
-    })
+    Ok(snapshot(compiled_link_digest(target.as_os_str()), None))
 }
 
 /// Walks `path` component by component, recording every symlink hop `(link_path, target_text)`.
@@ -146,9 +136,16 @@ pub(super) fn capture_compiled_link(path: &Path) -> io::Result<Snapshot> {
 /// the checkout, such as `/lib`, is one more hop.
 pub fn resolve_compiled_links(root: &Path, path: &Path) -> Result<ResolvedCompiled, String> {
     let canon_root = fastgate_base::path::canonical(root).unwrap_or_else(|_| root.to_path_buf());
-    let (mut cur, mut queue) = initial_walk(root, &canon_root, path);
+    // The checkout's own folder has no link that counts, so a walk into it starts there.
+    let enter = |path: &Path| {
+        let below = |dir| path.strip_prefix(dir).ok();
+        match below(canon_root.as_path()).or_else(|| below(root)) {
+            Some(rest) => (canon_root.clone(), rest.to_path_buf()),
+            None => (PathBuf::new(), path.to_path_buf()),
+        }
+    };
+    let (mut cur, mut rest) = enter(path);
     let mut links = Vec::new();
-    let mut hops = 0usize;
     let mut saw_link = false;
     let leaves = |saw_link: bool, cur: &Path| {
         if saw_link && !cur.starts_with(&canon_root) {
@@ -160,106 +157,60 @@ pub fn resolve_compiled_links(root: &Path, path: &Path) -> Result<ResolvedCompil
         Ok(())
     };
 
-    while let Some(comp) = queue.pop_front() {
-        match comp {
-            OwnedComponent::Prefix(p) => cur.push(p),
-            OwnedComponent::RootDir => cur.push(Component::RootDir.as_os_str()),
-            OwnedComponent::CurDir => {}
-            OwnedComponent::ParentDir => {
+    loop {
+        let mut parts = rest.components();
+        let Some(part) = parts.next() else {
+            break;
+        };
+        let after = parts.as_path().to_path_buf();
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
                 cur.pop();
             }
-            OwnedComponent::Normal(seg) => {
-                cur.push(&seg);
-                match fs::symlink_metadata(&cur) {
-                    Ok(meta) if meta.file_type().is_symlink() => {
-                        hops += 1;
-                        if hops > MAX_SYMLINK_HOPS {
-                            return Err(format!(
-                                "symlink loop while resolving compiled input {}",
-                                path.display()
-                            ));
-                        }
-                        let target = fs::read_link(&cur).map_err(|why| {
-                            format!("could not read symlink {} ({why})", cur.display())
-                        })?;
-                        links.push((cur.clone(), target.as_os_str().to_os_string()));
-                        saw_link |= cur.starts_with(&canon_root);
-                        if target.is_absolute() {
-                            let (next_base, next_parts) = initial_walk(root, &canon_root, &target);
-                            cur = next_base;
-                            for part in next_parts.into_iter().rev() {
-                                queue.push_front(part);
-                            }
-                        } else {
-                            cur.pop();
-                            let target_parts: Vec<OwnedComponent> =
-                                target.components().map(OwnedComponent::from).collect();
-                            for part in target_parts.into_iter().rev() {
-                                queue.push_front(part);
-                            }
-                        }
-                    }
-                    Ok(_) => leaves(saw_link, &cur)?,
-                    Err(why) if is_absent(&why) => leaves(saw_link, &cur)?,
-                    Err(why) => {
-                        return Err(format!(
-                            "could not inspect compiled input path {} ({why})",
-                            cur.display()
-                        ));
-                    }
-                }
+            _ => cur.push(part),
+        }
+        let is_name = matches!(part, Component::Normal(_));
+        rest = after;
+        if !is_name {
+            continue;
+        }
+        let is_link = match fs::symlink_metadata(&cur) {
+            Ok(meta) => meta.is_symlink(),
+            Err(why) if is_absent(&why) => false,
+            Err(why) => {
+                return Err(format!(
+                    "could not inspect compiled input path {} ({why})",
+                    cur.display()
+                ));
             }
+        };
+        if !is_link {
+            leaves(saw_link, &cur)?;
+            continue;
+        }
+        if links.len() == MAX_SYMLINK_HOPS {
+            return Err(format!(
+                "symlink loop while resolving compiled input {}",
+                path.display()
+            ));
+        }
+        let target = fs::read_link(&cur)
+            .map_err(|why| format!("could not read symlink {} ({why})", cur.display()))?;
+        links.push((cur.clone(), target.clone().into_os_string()));
+        saw_link |= cur.starts_with(&canon_root);
+        if target.is_absolute() {
+            let (base, below) = enter(&target);
+            cur = base;
+            rest = below.join(rest);
+        } else {
+            cur.pop();
+            rest = target.join(rest);
         }
     }
 
     leaves(saw_link, &cur)?;
     Ok(ResolvedCompiled { path: cur, links })
-}
-
-#[derive(Debug, Clone)]
-enum OwnedComponent {
-    Prefix(OsString),
-    RootDir,
-    CurDir,
-    ParentDir,
-    Normal(OsString),
-}
-
-impl From<Component<'_>> for OwnedComponent {
-    fn from(c: Component<'_>) -> Self {
-        match c {
-            Component::Prefix(p) => Self::Prefix(p.as_os_str().to_os_string()),
-            Component::RootDir => Self::RootDir,
-            Component::CurDir => Self::CurDir,
-            Component::ParentDir => Self::ParentDir,
-            Component::Normal(s) => Self::Normal(s.to_os_string()),
-        }
-    }
-}
-
-fn initial_walk(
-    root: &Path,
-    canon_root: &Path,
-    path: &Path,
-) -> (PathBuf, VecDeque<OwnedComponent>) {
-    if let Ok(rest) = path.strip_prefix(canon_root) {
-        return (
-            canon_root.to_path_buf(),
-            rest.components().map(OwnedComponent::from).collect(),
-        );
-    }
-    if root != canon_root
-        && let Ok(rest) = path.strip_prefix(root)
-    {
-        return (
-            canon_root.to_path_buf(),
-            rest.components().map(OwnedComponent::from).collect(),
-        );
-    }
-    (
-        PathBuf::new(),
-        path.components().map(OwnedComponent::from).collect(),
-    )
 }
 
 #[cfg(test)]

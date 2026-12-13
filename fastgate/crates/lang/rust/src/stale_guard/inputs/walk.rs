@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Where a build writes.
+#[derive(Default)]
 pub(in crate::stale_guard) struct Outputs {
     /// The target folder and the build folder.
     pub dirs: Vec<PathBuf>,
@@ -17,12 +18,12 @@ pub(in crate::stale_guard) struct Outputs {
 
 impl Outputs {
     /// Holds each of `dirs` as it is named and as it resolves, also one that the build will make.
-    pub(in crate::stale_guard) fn in_dirs(dirs: [&PathBuf; 2]) -> Self {
+    pub(in crate::stale_guard) fn in_dirs(dirs: [&Path; 2]) -> Self {
         let resolve = |dir: &Path| fastgate_base::path::canonical(dir).ok();
         let resolved = |dir: &Path| {
             resolve(dir).or_else(|| Some(resolve(dir.parent()?)?.join(dir.file_name()?)))
         };
-        let both = dirs.map(|dir| [Some(dir.clone()), resolved(dir)]);
+        let both = dirs.map(|dir| [Some(dir.to_path_buf()), resolved(dir)]);
         let mut dirs: Vec<PathBuf> = both.into_iter().flatten().flatten().collect();
         dirs.sort();
         dirs.dedup();

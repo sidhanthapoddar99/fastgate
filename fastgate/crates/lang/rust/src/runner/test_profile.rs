@@ -63,7 +63,7 @@ pub(super) fn prepare(
     let needs_resolved = !profile.dependencies.is_empty() || pkg_hits_ws;
 
     let mut graph = if needs_resolved {
-        let platforms = resolve_platforms(ctx, cwd, &env, compiler_cell, deadline);
+        let platforms = resolve_platforms(ctx, cwd, &env, compiler_cell);
         let resolved = resolved_metadata(ctx, build, &platforms, deadline)?;
         CrateGraph::from_resolved(&resolved)
     } else {
@@ -74,7 +74,7 @@ pub(super) fn prepare(
         let (mut known, lock_notes) =
             collect_known_crates(ctx, metadata, current_lock_pkgs, &graph);
         if current_lock_pkgs.is_none() && !needs_resolved && has_unknown_strict(ctx, &known) {
-            let platforms = resolve_platforms(ctx, cwd, &env, compiler_cell, deadline);
+            let platforms = resolve_platforms(ctx, cwd, &env, compiler_cell);
             let resolved = resolved_metadata(ctx, build, &platforms, deadline)?;
             graph = CrateGraph::from_resolved(&resolved);
             for c in &graph.crates {
@@ -245,7 +245,6 @@ fn resolve_platforms(
     cwd: &Path,
     env: &Environment,
     compiler_cell: &std::sync::OnceLock<crate::toolchain::CompilerStamp>,
-    deadline: Instant,
 ) -> Vec<String> {
     let mut platforms = if let Some(target) = env
         .get(OsStr::new("CARGO_BUILD_TARGET"))
@@ -266,7 +265,7 @@ fn resolve_platforms(
         );
         configured
     };
-    if let Some(host) = super::shared::host_triple(ctx, compiler_cell, deadline)
+    if let Some(host) = super::shared::host_triple(ctx, compiler_cell)
         && !platforms.iter().any(|p| p == &host)
     {
         platforms.push(host);
@@ -309,16 +308,12 @@ fn resolved_metadata(
         resolve: true,
     };
     let mut args = vec!["cargo".to_owned()];
-    let words = query.words();
-    // Insert `--filter-platform` before `--manifest-path`.
-    let (head, tail) = words.split_at(words.len().saturating_sub(1));
-    args.extend(head.iter().copied().map(str::to_owned));
-    for platform in platforms {
-        args.push("--filter-platform".to_owned());
-        args.push(platform.clone());
-    }
-    args.extend(tail.iter().copied().map(str::to_owned));
-    args.push(build.manifest.clone());
+    args.extend(query.args(&build.manifest));
+    let before_manifest = args.len() - 2;
+    let filters = platforms
+        .iter()
+        .flat_map(|platform| ["--filter-platform".to_owned(), platform.clone()]);
+    args.splice(before_manifest..before_manifest, filters);
     let result = super::shared::metadata(ctx, &args, deadline)?;
     super::cargo::log_lines(ctx, &result.stderr);
     if result.end.exit != Some(0) || result.end.killed {

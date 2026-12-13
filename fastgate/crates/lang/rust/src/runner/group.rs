@@ -13,52 +13,37 @@
 
 mod call;
 
-use super::cargo::{self, Artifact, Build, BuildMessages};
+use super::cargo::{self, Artifact, Build, BuildMessages, BuiltTarget, Proof};
 use super::{Planned, incomplete, shared};
 use crate::jobs::Funding;
 use crate::metadata::runner::{Metadata, Target};
-use fastgate_diag::{Diagnostic, StaleBuildGuard, codes::run as code};
-use fastgate_run::contract::{CompiledInputs, RunCtx, SharedBuild};
+use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_run::contract::RunCtx;
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_workspace::config::{RustBuild, RustGroup, RustTargets};
 use std::collections::BTreeSet;
-
-pub(super) struct GroupBuild {
-    pub build: Build,
-    pub shared: Option<SharedBuild>,
-    pub stale_guard: Option<StaleBuildGuard>,
-    pub compiled_inputs: Option<CompiledInputs>,
-}
 
 /// The target's test binaries from the group's build, or `None` when the target must build alone,
 /// with the reason written to its log. `funding` says how wide the run funds the build, when wider
 /// than the target's own share.
 pub(super) fn build(
     ctx: &RunCtx<'_>,
-    settings: &RustBuild,
-    group: &RustGroup,
+    (settings, group, own): (&RustBuild, &RustGroup, &BTreeSet<String>),
     planned: &Planned<'_>,
     stream: (
         &super::pool::slots::Member,
         Option<&super::cargo::Stream<'_>>,
     ),
     funding: Option<&Funding>,
-) -> fastgate_diag::Result<Option<GroupBuild>> {
+) -> fastgate_diag::Result<Option<BuiltTarget>> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
-    let (call, funding, argv, target_dir, build_dir, own) = {
+    let (call, funding, argv, target_dir, build_dir) = {
         let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
         let call = call::of(ctx, metadata, group)?;
         let funding = funded(&call, funding);
         let argv = super::args::test_command(ctx, command(settings, &call), planned.profile_config);
         let (target_dir, build_dir) = crate::stale_guard::output_dirs(ctx, settings, metadata);
-        // Asked before the build: Cargo's answer can need a command whose retirement proof covers
-        // the whole process tree, which cases started while Cargo builds would then be part of.
-        let own: BTreeSet<String> = metadata
-            .picked(ctx, settings, deadline)?
-            .into_keys()
-            .cloned()
-            .collect();
-        (call, funding, argv, target_dir, build_dir, own)
+        (call, funding, argv, target_dir, build_dir)
     };
     let quiet = stream.1.map(|stream| stream.quiet);
     let extra_env = shared::incremental_env_pair(planned.incremental_env);
@@ -73,61 +58,37 @@ pub(super) fn build(
         stream,
         deadline,
     )?;
-    let built = shared_out.captured;
-    let shared_build = shared_out.shared_build;
-    let stale_guard = shared_out.stale_guard;
-    let compiled_inputs = shared_out
-        .observed_inputs
-        .map(|obs| obs.into_compiled_inputs(&crate::stale_guard::other_members(metadata, &own)));
-    cargo::log_lines(ctx, &built.stderr);
-    if built.end.killed {
-        return Err(incomplete(ctx, "Cargo exceeded the Rust target deadline"));
-    }
-    let mut parsed = cargo::parse_build(ctx, &built.stdout)?;
-    let finished = match (built.end.exit, parsed.finished) {
-        (Some(0), Some(true)) => true,
-        (Some(101), Some(false)) => false,
-        _ => {
-            return Err(incomplete(
-                ctx,
-                "Cargo's build report and exit status did not agree",
-            ));
-        }
-    };
-    if !finished {
-        super::had_room(ctx, &built)?;
-    }
-    match judge(
+    let (mut parsed, finished) = cargo::judged(ctx, &shared_out.made.captured)?;
+    let build = match judge(
         &call,
         metadata,
-        &own,
+        own,
         &settings.targets,
         finished,
         &mut parsed,
     ) {
-        Outcome::Take => parsed.ready(ctx, metadata, quiet, deadline).map(|build| {
-            Some(GroupBuild {
-                build,
-                shared: shared_build,
-                stale_guard,
-                compiled_inputs,
-            })
-        }),
+        Outcome::Take => parsed.ready(ctx, metadata, quiet, deadline)?,
         Outcome::Alone(why) => {
             ctx.launcher.note(&why);
-            Ok(None)
+            return Ok(None);
         }
         Outcome::Failed(broken) => {
             let error = parsed.first_error(|package| own.contains(package));
-            Ok(Some(GroupBuild {
-                build: failed(ctx, &broken, error),
-                shared: shared_build,
-                stale_guard,
-                compiled_inputs,
-            }))
+            failed(ctx, &broken, error)
         }
-        Outcome::Fault(why) => Err(incomplete(ctx, why)),
-    }
+        Outcome::Fault(why) => return Err(incomplete(ctx, why)),
+    };
+    let others = || crate::stale_guard::other_members(metadata, own);
+    let observed = shared_out.made.observed_inputs;
+    Ok(Some(BuiltTarget {
+        build,
+        proof: Proof {
+            features: cargo::GROUP,
+            shared_build: shared_out.shared_build,
+            stale_guard: shared_out.made.stale_guard,
+            compiled_inputs: observed.map(|read| read.into_compiled_inputs(&others())),
+        },
+    }))
 }
 
 /// What funds the target's call beyond its own share. The run funds a group's one build with every
@@ -249,7 +210,7 @@ fn command(settings: &RustBuild, call: &call::Call<'_>) -> Vec<String> {
         ..settings.clone()
     };
     let mut args = cargo::words(&["cargo", "test", "--no-run", "--message-format=json"]);
-    args.extend(super::args::cargo_args(&shared, "--profile"));
+    args.extend(super::args::cargo_args(&shared));
     args.extend(super::args::cargo_target_args(&shared.targets));
     args
 }

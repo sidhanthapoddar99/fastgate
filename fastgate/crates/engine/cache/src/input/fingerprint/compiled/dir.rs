@@ -1,7 +1,7 @@
 //! One hash for a watched folder: every path below it with its kind and its bytes, files that Git
 //! ignores and empty folders too, because a build script may read names as well as contents.
 
-use super::{Memo, Revision, Snapshot, hash_regular_file, owner, resolve_compiled_links};
+use super::{Memo, Revision, Snapshot, hash_regular_file, owner, resolve_compiled_links, snapshot};
 use fastgate_base::fs::file::{self, FileId, is_absent};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -80,19 +80,11 @@ pub(in crate::input::fingerprint) fn capture_compiled_dir(
     if let Some((memo, digest)) = hint {
         let look = walk(root, path, now, false).map_err(io::Error::other)?;
         if look.memo.as_ref() == Some(memo) {
-            return Ok(Snapshot {
-                digest,
-                revision: None,
-                memo: look.memo,
-            });
+            return Ok(snapshot(digest, look.memo));
         }
     }
     let look = read_dir(root, path, now).map_err(io::Error::other)?;
-    Ok(Snapshot {
-        digest: look.digest,
-        revision: None,
-        memo: look.memo,
-    })
+    Ok(snapshot(look.digest, look.memo))
 }
 
 struct Walk<'a> {

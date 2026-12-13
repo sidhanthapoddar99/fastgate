@@ -115,6 +115,34 @@ pub(super) fn run(sample: &Sample, words: &[&str], path: &str) -> (Value, i32) {
     fixture::run_json(sample.dir.path(), &home, &args, &[("PATH", path)])
 }
 
+/// Cargo's exit and its report of the build vouch for each other, alone and in a group's build.
+#[test]
+fn a_build_whose_exit_and_report_disagree_is_never_a_verdict() {
+    for (reported, exit) in [("false", 0), ("true", 101)] {
+        let sample = workspace("");
+        let tools = tempfile::tempdir().expect("tools");
+        let lie = format!(
+            r#"
+if [ "$1" = test ]; then
+    "$real" "$@" | sed '/build-finished/s/true/{reported}/'
+    exit {exit}
+fi
+"#
+        );
+        let path = fixture::cargo_shim(tools.path(), &lie);
+        for names in [&["gamma"][..], &["beta", "gamma"]] {
+            let (doc, code) = run(&sample, names, &path);
+            assert_eq!(code, 3, "{doc}");
+            let why = doc["diagnostics"][0].to_string();
+            let cause = "report and exit status did not agree";
+            assert!(why.contains(cause), "{doc}");
+            for name in names {
+                assert_eq!(target(&doc, name)["status"], "not_run", "{doc}");
+            }
+        }
+    }
+}
+
 fn expect_extra(sample: &Sample) {
     fs::write(sample.dir.path().join("alpha/expect-extra"), "").expect("marker");
 }
