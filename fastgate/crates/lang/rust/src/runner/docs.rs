@@ -69,8 +69,11 @@ pub(super) fn run(
     if packages.is_empty() {
         return result;
     }
+    let asked = planned.asked.get();
+    let none = BTreeSet::new();
     let step = Step {
         selection,
+        others: asked.map_or(&none, |asked| &asked.others),
         width: fastgate_run::width::test_width(settings.threads, width.tests()),
         jobs: width.funded,
         deadline: planned.deadline,
@@ -80,8 +83,15 @@ pub(super) fn run(
         compiler: planned.compiler,
     };
     if let Some(stand_in) = stand_in::environment(ctx, packages) {
+        let mut build = settings.build.clone();
+        // The packages of the build that made the target's libraries, so Cargo gives them the
+        // same features. The stand-in skips those the target does not test.
+        if let Some(asked) = asked {
+            build.packages.clone_from(&asked.packages);
+            build.features.clone_from(&asked.features);
+        }
         let whole = Call {
-            build: settings.build.clone(),
+            build,
             packages,
             stand_in: &stand_in,
         };
@@ -144,6 +154,8 @@ impl Call<'_> {
 /// What every call of one doctest pass shares.
 struct Step<'a> {
     selection: Option<&'a str>,
+    /// The folders of packages that the calls build for other targets only.
+    others: &'a BTreeSet<std::path::PathBuf>,
     width: u32,
     /// The compiler jobs the run funds, when more than the target's own share.
     jobs: Option<u32>,
@@ -217,11 +229,7 @@ fn run_call(
     guard.record();
     drop(retry_lock);
     let stale_guard = guard.report(ctx.root);
-    let compiled_inputs = Some(
-        guard
-            .observed_inputs()
-            .into_compiled_inputs(&BTreeSet::new()),
-    );
+    let compiled_inputs = Some(guard.observed_inputs().into_compiled_inputs(step.others));
     let end = captured.end;
     let groups: Vec<String> = call
         .packages

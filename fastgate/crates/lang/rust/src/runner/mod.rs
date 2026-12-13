@@ -6,6 +6,7 @@ mod docs;
 mod early;
 mod group;
 mod harness;
+mod held;
 pub mod ids;
 mod lock_wait;
 mod native;
@@ -99,6 +100,16 @@ struct Planned<'p> {
     profile_config: Option<&'p str>,
     incremental_env: Option<&'static str>,
     compiler: &'p std::sync::OnceLock<crate::toolchain::CompilerStamp>,
+    /// What the target's group asked Cargo for, once that build finished.
+    asked: std::sync::OnceLock<Asked>,
+}
+
+/// The packages and features of one Cargo call for a group.
+struct Asked {
+    packages: Vec<String>,
+    features: Vec<String>,
+    /// The folders of the packages that only other targets of the group are built from.
+    others: BTreeSet<std::path::PathBuf>,
 }
 
 pub(super) struct DocPackage {
@@ -187,6 +198,7 @@ impl RustRunner<'_> {
             profile_config: profile_config.config_arg.as_deref(),
             incremental_env: profile_config.incremental_env,
             compiler: &compiler_cell,
+            asked: std::sync::OnceLock::new(),
         };
         if self.settings.doc_only
             || automatic_docs && matches!(filter, Some(Filter::Case(id)) if is_doc(id))

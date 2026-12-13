@@ -95,7 +95,19 @@ fn one_selected_member_builds_alone_unless_the_mode_is_group() {
     let planned = &loaded_for_run(&group, &names(&["alpha"])).config;
     let built = group_of(planned, "alpha").expect("the whole group");
     assert_eq!(built.packages, names(&["alpha", "beta", "delta", "gamma"]));
+    assert!(!built.only_held);
     assert_eq!(group_of(planned, "solo"), None, "a group of one is alone");
+}
+
+#[test]
+fn auto_leaves_one_member_to_what_its_build_folder_holds() {
+    let auto = loaded("[rust]\none-target = \"auto\"\n", TARGETS);
+    let one = loaded_for_run(&auto, &names(&["alpha"]));
+    let built = group_of(&one.config, "alpha").expect("the whole group");
+    assert_eq!(built.packages, names(&["alpha", "beta", "delta", "gamma"]));
+    assert!(built.only_held);
+    let two = loaded_for_run(&auto, &names(&["alpha", "beta"]));
+    assert!(!group_of(&two.config, "alpha").expect("the group").only_held);
 }
 
 #[test]

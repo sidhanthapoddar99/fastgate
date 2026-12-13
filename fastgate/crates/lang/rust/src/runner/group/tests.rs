@@ -56,6 +56,7 @@ pub(super) fn group(shares: Vec<RustShare>) -> RustGroup {
         targets,
         shares,
         build_settings: Default::default(),
+        only_held: false,
     }
 }
 
@@ -209,8 +210,9 @@ fn a_call_that_turns_another_targets_feature_on_in_the_targets_package_is_an_err
     assert!(why.contains("`a/w`"), "{why}");
 }
 
-/// Only the group's one build takes the group's threads; a call of a split group keeps what funds
-/// it outside the group, an output folder's ledger, and runs on its own share otherwise.
+/// Only the group's one build takes the group's threads; a call of a split group, or of a target
+/// that takes a held build alone, keeps what funds it outside the group, an output folder's ledger,
+/// and runs on its own share otherwise.
 #[test]
 fn a_call_of_a_split_group_drops_the_groups_funding_and_keeps_a_folders() {
     use crate::jobs::{Funding, Ledgered};
@@ -225,8 +227,14 @@ fn a_call_of_a_split_group_drops_the_groups_funding_and_keeps_a_folders() {
         member: "run".into(),
         memory: None,
     });
-    assert_eq!(funded(&whole, Some(&pooled)), Some(&pooled));
-    assert_eq!(funded(&split, Some(&pooled)), None);
-    assert_eq!(funded(&split, Some(&folder)), Some(&folder));
-    assert_eq!(funded(&split, None), None);
+    let held = RustGroup {
+        only_held: true,
+        ..group.clone()
+    };
+    assert_eq!(funded(&whole, &group, Some(&pooled)), Some(&pooled));
+    for (call, group) in [(&split, &group), (&whole, &held)] {
+        assert_eq!(funded(call, group, Some(&pooled)), None);
+        assert_eq!(funded(call, group, Some(&folder)), Some(&folder));
+        assert_eq!(funded(call, group, None), None);
+    }
 }

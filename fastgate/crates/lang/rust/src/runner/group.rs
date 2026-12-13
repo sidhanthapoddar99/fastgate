@@ -14,6 +14,7 @@
 mod call;
 
 use super::cargo::{self, Artifact, Build, BuildMessages, BuiltTarget, Proof};
+use super::held::Held;
 use super::{Planned, incomplete, shared};
 use crate::jobs::Funding;
 use crate::metadata::runner::{Metadata, Target};
@@ -37,28 +38,58 @@ pub(super) fn build(
     funding: Option<&Funding>,
 ) -> fastgate_diag::Result<Option<BuiltTarget>> {
     let (metadata, deadline) = (planned.metadata, planned.deadline);
-    let (call, funding, argv, target_dir, build_dir) = {
+    let (call, funding, words, target_dir, build_dir) = {
         let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
         let call = call::of(ctx, metadata, group)?;
-        let funding = funded(&call, funding);
-        let argv = super::args::test_command(ctx, command(settings, &call), planned.profile_config);
+        let funding = funded(&call, group, funding);
+        let words = command(settings, &call);
         let (target_dir, build_dir) = crate::stale_guard::output_dirs(ctx, settings, metadata);
-        (call, funding, argv, target_dir, build_dir)
+        (call, funding, words, target_dir, build_dir)
     };
+    // Asked before the build only when the answer decides it, because it can ask the compiler.
+    let held = || Held::of(ctx, &words, planned, &build_dir);
+    if group.only_held && !held().is_some_and(|held| held.is_there()) {
+        ctx.launcher
+            .note("fastgate: this build folder does not hold the target's whole build");
+        return Ok(None);
+    }
+    let argv = super::args::test_command(ctx, words.clone(), planned.profile_config);
     let quiet = stream.1.map(|stream| stream.quiet);
     let extra_env = shared::incremental_env_pair(planned.incremental_env);
-    let shared_out = shared::build(
-        ctx,
-        &argv,
-        &extra_env,
-        funding,
-        metadata,
-        (&target_dir, &build_dir),
-        planned.compiler,
-        stream,
-        deadline,
-    )?;
+    // Alone in this run, the target has nobody to leave Cargo's answer to.
+    let shared_out = if group.only_held {
+        let made = cargo::guarded_build(
+            ctx,
+            &argv,
+            &extra_env,
+            (funding, None),
+            (Some(stream.0), stream.1),
+            (metadata, (&target_dir, &build_dir)),
+            planned.compiler,
+            false,
+            deadline,
+        )?;
+        shared::Built {
+            made,
+            shared_build: None,
+        }
+    } else {
+        shared::build(
+            ctx,
+            &argv,
+            &extra_env,
+            funding,
+            metadata,
+            (&target_dir, &build_dir),
+            planned.compiler,
+            stream,
+            deadline,
+        )?
+    };
     let (mut parsed, finished) = cargo::judged(ctx, &shared_out.made.captured)?;
+    if finished && shared_out.shared_build.is_none() {
+        held().inspect(Held::keep);
+    }
     let build = match judge(
         &call,
         metadata,
@@ -69,6 +100,9 @@ pub(super) fn build(
     ) {
         Outcome::Take => parsed.ready(ctx, metadata, quiet, deadline)?,
         Outcome::Alone(why) => {
+            if !finished {
+                held().inspect(Held::forget);
+            }
             ctx.launcher.note(&why);
             return Ok(None);
         }
@@ -78,15 +112,27 @@ pub(super) fn build(
         }
         Outcome::Fault(why) => return Err(incomplete(ctx, why)),
     };
-    let others = || crate::stale_guard::other_members(metadata, own);
+    let others = crate::stale_guard::other_members(metadata, own);
     let observed = shared_out.made.observed_inputs;
+    let compiled_inputs = observed.map(|read| read.into_compiled_inputs(&others));
+    if finished {
+        let _ = planned.asked.set(super::Asked {
+            packages: call.packages.clone(),
+            features: call.features.clone(),
+            others,
+        });
+    }
     Ok(Some(BuiltTarget {
         build,
         proof: Proof {
-            features: cargo::GROUP,
+            features: if group.members.len() == 1 {
+                cargo::WHOLE
+            } else {
+                cargo::GROUP
+            },
             shared_build: shared_out.shared_build,
             stale_guard: shared_out.made.stale_guard,
-            compiled_inputs: observed.map(|read| read.into_compiled_inputs(&others())),
+            compiled_inputs,
         },
     }))
 }
@@ -94,9 +140,14 @@ pub(super) fn build(
 /// What funds the target's call beyond its own share. The run funds a group's one build with every
 /// member's threads, and a split group makes no such build: each of its calls takes a lock of its
 /// own, so they could run side by side, each as wide as the whole group. Only what funds a build
-/// outside the group stays, an output folder's, whose ledger keeps its builds one at a time.
-fn funded<'f>(call: &call::Call<'_>, funding: Option<&'f Funding>) -> Option<&'f Funding> {
-    if call.split {
+/// outside the group stays, an output folder's, whose ledger keeps its builds one at a time. So
+/// does it for a target that takes the build alone in its run.
+fn funded<'f>(
+    call: &call::Call<'_>,
+    group: &RustGroup,
+    funding: Option<&'f Funding>,
+) -> Option<&'f Funding> {
+    if call.split || group.only_held {
         funding.and_then(Funding::outside_group)
     } else {
         funding
@@ -139,6 +190,13 @@ fn judge<'m>(
                 "Cargo's group build did not report the test `{}`",
                 unit.name
             ));
+        }
+        // Cargo's default kinds leave out a test that its manifest switches off.
+        if *targets != call.share.targets && !missing.is_empty() {
+            return Outcome::Alone(
+                "fastgate: the target's whole build leaves out the test this run asks for"
+                    .to_owned(),
+            );
         }
     } else if let Some(outcome) = unfinished(call, metadata, own, &missing, parsed) {
         return outcome;

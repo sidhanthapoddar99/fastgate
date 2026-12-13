@@ -58,6 +58,8 @@ impl<'a> From<&'a RustGroup> for RustGroupAction<'a> {
             shares,
             // Every member's own settings are equal to these, and they are in its `settings` part.
             build_settings: _,
+            // A pass is kept only when the group's build made it, whichever run asked for that.
+            only_held: _,
         } = group;
         Self {
             features,

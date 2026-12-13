@@ -251,6 +251,8 @@ pub(super) enum Build {
 /// the group's one build, or its own packages' alone.
 pub(super) const GROUP: &str = "group";
 pub(super) const ALONE: &str = "alone";
+/// The whole build of a target that this run narrows to a part of it.
+pub(super) const WHOLE: &str = "whole";
 
 /// Result of a guarded Cargo build call, carrying the captured output, any stale-build guard
 /// report, and the observed first-party compiled/build-script inputs.
@@ -323,7 +325,7 @@ fn alone(
     let mut args = words(&["cargo", "test", "--no-run", "--message-format=json"]);
     args.extend(super::args::cargo_args(settings));
     args.extend(super::args::cargo_target_args(&settings.targets));
-    let placed = super::args::test_command(ctx, args, planned.profile_config);
+    let placed = super::args::test_command(ctx, args.clone(), planned.profile_config);
     let extra_env = super::shared::incremental_env_pair(planned.incremental_env);
     let (target_dir, build_dir) = crate::stale_guard::output_dirs(ctx, settings, metadata);
     let guarded = guarded_build(
@@ -338,6 +340,11 @@ fn alone(
         deadline,
     )?;
     let (parsed, finished) = judged(ctx, &guarded.captured)?;
+    // Only a target that leaves its packages to Cargo is ever narrowed to a part of its build.
+    if finished && settings.packages.is_empty() {
+        let held = super::held::Held::of(ctx, &args, planned, &build_dir);
+        held.inspect(super::held::Held::keep);
+    }
     let build = if finished {
         parsed.ready(ctx, metadata, stream.map(|stream| stream.quiet), deadline)?
     } else {

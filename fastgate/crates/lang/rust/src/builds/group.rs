@@ -24,7 +24,11 @@
 //! a run's selection.
 //!
 //! A run that selects two or more targets of a group builds the whole group once. A run that
-//! selects one builds it alone unless `[rust] one-target = "group"`.
+//! selects one builds it alone unless `[rust] one-target` is `"group"`, or is `"auto"` and the
+//! build folder already holds the group's build.
+//!
+//! A target that a run narrows to the packages an edit reaches has a group of its own too: its
+//! whole declared build, which it takes its tests from when the build folder already holds it.
 //!
 //! The targets of a run that write one output folder fund each other's builds with their threads,
 //! because a target waits while another builds in the same output folder: Cargo builds one folder
@@ -81,15 +85,21 @@ fn chosen(config: &Config, selection: &[String]) -> Vec<(Vec<String>, RustGroup)
         .collect();
     declared(config)
         .into_iter()
-        .filter_map(|group| {
+        .filter_map(|mut group| {
             let members: Vec<String> = group
                 .members
                 .iter()
                 .filter(|name| selected.contains(name.as_str()))
                 .cloned()
                 .collect();
-            let together = members.len() >= 2
-                || members.len() == 1 && config.rust.one_target == OneTarget::Group;
+            let together = match (members.len(), config.rust.one_target) {
+                (0, _) | (1, OneTarget::Alone) => false,
+                (1, OneTarget::Auto) => {
+                    group.only_held = true;
+                    true
+                }
+                _ => true,
+            };
             together.then_some((members, group))
         })
         .collect()
@@ -123,6 +133,21 @@ pub fn declared(config: &Config) -> Vec<RustGroup> {
         .collect()
 }
 
+/// The whole build the target `name` declares, for a run that narrows it to a part of that. Only a
+/// target that leaves its packages to Cargo and sets no features is narrowed, so its words say the
+/// same in the group's call.
+pub(crate) fn whole(name: &str, build: &RustBuild) -> RustGroup {
+    let share = RustShare {
+        name: name.to_owned(),
+        packages: build.packages.clone(),
+        features: build.features.clone(),
+        targets: build.targets.clone(),
+    };
+    let mut group = group(vec![share], build.settings.clone());
+    group.only_held = true;
+    group
+}
+
 /// One call for `shares`, in their order.
 fn group(shares: Vec<RustShare>, build_settings: BuildSettings) -> RustGroup {
     let mut group = RustGroup {
@@ -132,6 +157,7 @@ fn group(shares: Vec<RustShare>, build_settings: BuildSettings) -> RustGroup {
         targets: RustTargets::default(),
         shares: Vec::new(),
         build_settings,
+        only_held: false,
     };
     for share in shares {
         join(&mut group, share);

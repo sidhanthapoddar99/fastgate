@@ -628,8 +628,8 @@
         },
         "build_cache": { "type": "string", "description": "Build cache selection under --why." },
         "rust_build": {
-          "enum": ["group", "alone"],
-          "description": "The features a Rust target's test binaries were built with: `group`, every package of its build group in one Cargo call, or `alone`, its own packages, also when its group's build failed before it reached the target. Absent when the target stopped before its build, or reused an earlier pass."
+          "enum": ["group", "whole", "alone"],
+          "description": "The features a Rust target's test binaries were built with: `group`, every package of its build group in one Cargo call, `whole`, the target's whole declared build, which a run of only the packages an edit reached takes its tests from when the build folder already held it, or `alone`, the packages it runs, also when its group's build failed before it reached the target. Absent when the target stopped before its build, or reused an earlier pass."
         },
         "stale_build_guard": { "$ref": "envelope.json#/$defs/stale-build-guard" },
         "cache": { "$ref": "#/$defs/verdict_cache" },

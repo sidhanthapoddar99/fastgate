@@ -199,14 +199,7 @@ fn shared(
         return unshared();
     }
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
-    let process = cargo_variables(std::env::vars_os(), |name| {
-        call.extra_env
-            .iter()
-            .rev()
-            .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
-            .or_else(|| ctx.launcher.configured_environment(name))
-    });
+    let process = process_variables(ctx, call.extra_env);
     let mut configured = ctx.run.env.clone();
     for (k, v) in call.extra_env {
         configured.insert(k.clone(), v.clone());
@@ -449,9 +442,10 @@ pub(super) fn wait_for(
     }
 }
 
-/// The record's name: the run and everything that makes Cargo build something else.
-fn key(
-    invocation: &str,
+/// A record's name: what it belongs to, such as one run, and everything that makes Cargo build
+/// something else.
+pub(super) fn key(
+    owner: &str,
     cwd: &Path,
     argv: &[String],
     wrap: &[String],
@@ -463,7 +457,7 @@ fn key(
         digest.update((bytes.len() as u64).to_le_bytes());
         digest.update(bytes);
     };
-    field(invocation.as_bytes());
+    field(owner.as_bytes());
     field(cwd.as_os_str().as_encoded_bytes());
     for words in [argv, wrap] {
         field(&(words.len() as u64).to_le_bytes());
@@ -483,6 +477,21 @@ fn key(
     }
     let hash = digest.finalize();
     fastgate_base::hex::encode(&hash[..16])
+}
+
+/// [`cargo_variables`] of a call this process starts with `extra_env`.
+pub(super) fn process_variables(
+    ctx: &RunCtx<'_>,
+    extra_env: &[(String, String)],
+) -> BTreeMap<OsString, OsString> {
+    cargo_variables(std::env::vars_os(), |name| {
+        extra_env
+            .iter()
+            .rev()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.as_str())
+            .or_else(|| ctx.launcher.configured_environment(name))
+    })
 }
 
 /// The variables Cargo, rustc and rustup read, with the value Cargo gets: the target's own when it

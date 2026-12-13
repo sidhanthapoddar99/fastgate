@@ -293,14 +293,17 @@ fn cargo_settings_dir(path: &Path) -> Option<&Path> {
 }
 
 /// The runs of the leaves `scopes` narrows, each a copy of the config's run with its scope
-/// applied, for a run to use in place of the config's.
+/// applied, for a run to use in place of the config's. Each keeps the target's whole build as its
+/// group, to take its tests from when the build folder already holds it.
 pub fn scoped_runs(runs: &BTreeMap<String, Run>, scopes: &Scopes) -> BTreeMap<String, Run> {
     scopes
         .iter()
         .filter_map(|(name, scope)| {
             let mut run = runs.get(name)?.clone();
             if let RunKind::Rust(settings) = &mut run.kind {
+                let whole = crate::builds::group::whole(name, &settings.build);
                 scope.apply_to(&mut settings.build);
+                settings.build.group = Some(Box::new(whole));
             }
             Some((name.clone(), run))
         })

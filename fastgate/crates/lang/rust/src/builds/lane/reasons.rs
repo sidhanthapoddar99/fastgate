@@ -203,11 +203,12 @@ fn new_enough(version: &str) -> Result<(), String> {
 fn selected<'a>(builds: impl Iterator<Item = &'a RustBuild>) -> Vec<&'a str> {
     let mut all = Vec::new();
     for build in builds {
-        let group = build.group.iter().flat_map(|group| &group.packages);
-        if build.packages.is_empty() {
+        let group = build.group.as_ref().map(|group| &group.packages);
+        if build.packages.is_empty() || group.is_some_and(Vec::is_empty) {
             return Vec::new();
         }
-        all.extend(build.packages.iter().chain(group).map(String::as_str));
+        let packages = build.packages.iter().chain(group.into_iter().flatten());
+        all.extend(packages.map(String::as_str));
     }
     all
 }
@@ -303,6 +304,26 @@ mod tests {
             let why = own_crates(lock, members(), reaches).expect_err("a path crate");
             assert!(why.contains("`yawn`"), "{reaches:?}: {why}");
         }
+    }
+
+    #[test]
+    fn a_narrowed_target_that_may_take_its_whole_build_leaves_the_packages_to_cargo() {
+        let mut build = RustBuild {
+            manifest: "Cargo.toml".to_owned(),
+            manifest_declared: "Cargo.toml".into(),
+            packages: Vec::new(),
+            features: Vec::new(),
+            target_dir: None,
+            profile: None,
+            targets: Default::default(),
+            group: None,
+            settings: Default::default(),
+        };
+        let whole = crate::builds::group::whole("all", &build);
+        build.packages = vec!["lib".to_owned()];
+        assert_eq!(selected([&build].into_iter()), ["lib"]);
+        build.group = Some(Box::new(whole));
+        assert!(selected([&build].into_iter()).is_empty());
     }
 
     #[test]

@@ -12,6 +12,7 @@ mod rust;
 mod rust_docs;
 mod rust_funding;
 mod rust_group;
+mod rust_held;
 mod rust_libraries;
 mod rust_one_call;
 mod rust_order;

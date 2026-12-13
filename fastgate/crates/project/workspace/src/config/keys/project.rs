@@ -386,8 +386,8 @@ pub struct RustTestSection {
     #[serde(default = "default_build_once")]
     pub build_once: Sourced<bool>,
     /// What a run that selects exactly one of those targets builds: `alone`, its own packages with
-    /// their own features, or `group`, every target it agrees with, with the features they get
-    /// together.
+    /// their own features; `group`, every target it agrees with, with the features they get
+    /// together; or `auto`, the group when the build folder already holds its build, else alone.
     #[serde(default)]
     pub one_target: Sourced<OneTarget>,
     /// Which of this project's checkouts take turns on Cargo build folders in fastgate's home, so
@@ -530,6 +530,9 @@ pub enum OneTarget {
     Alone,
     /// The whole group, with the features its packages get together.
     Group,
+    /// The whole group when the build folder already holds its build, so Cargo compiles only what
+    /// changed since; else the target's own packages, as with `alone`.
+    Auto,
 }
 
 /// An explicitly named filesystem tree, with the targets that read its files.

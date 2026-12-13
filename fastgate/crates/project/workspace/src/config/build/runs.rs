@@ -159,7 +159,7 @@ pub struct RustBuild {
 }
 
 /// One Cargo build for several Rust targets that agree on everything but their packages, features
-/// and target kinds.
+/// and target kinds, or the whole build of one target that a run narrows to a part of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RustGroup {
     /// The group's targets, by name.
@@ -176,6 +176,9 @@ pub struct RustGroup {
     pub shares: Vec<RustShare>,
     /// The agreed build settings every member of the group shares.
     pub build_settings: BuildSettings,
+    /// Whether the target takes this build only when its build folder already holds it, and
+    /// builds its own packages alone when the folder does not.
+    pub only_held: bool,
 }
 
 /// What one member of a group asks of the group's build.
