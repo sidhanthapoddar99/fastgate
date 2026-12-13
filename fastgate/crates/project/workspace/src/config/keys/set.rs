@@ -1,10 +1,8 @@
 //! Parsing and validating `--set <key>=<value>` overrides for the flags layer.
 
 use crate::config::load::{Layer, LayerKind, migrate};
-use crate::config::secret::{MASK, mask_values};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Entry, Node, Table, Value};
-use fastgate_base::secret::{Always, hides};
 use fastgate_diag::{Diagnostic, codes};
 
 /// Canonical non-target keys accepted by `--set` (new names only).
@@ -58,18 +56,19 @@ const ALLOWED_TARGET_FIELDS: &[&str] = &["budget", "threads", "timeout"];
 /// Parses one `--set <key>=<value>` string and inserts it into the flags layer tree.
 pub(crate) fn apply(root: &mut Node, raw: &str) -> fastgate_diag::Result<()> {
     let Some((raw_key, raw_value)) = raw.split_once('=') else {
+        // The text may be a value on its own, so it is not repeated.
         return Err(bad_set(
-            raw,
+            "",
             "expected `<key>=<value>`, such as `--set test.budget=10s`",
         ));
     };
     let key = raw_key.trim();
     if key.is_empty() {
-        return Err(bad_set(raw, "key before `=` is empty"));
+        return Err(bad_set(key, "key before `=` is empty"));
     }
-    let segments = split_key(key).map_err(|why| bad_set(raw, &why))?;
-    validate_key(raw, key, &segments)?;
-    let value = parse_value(raw, raw_value)?;
+    let segments = split_key(key).map_err(|why| bad_set(key, &why))?;
+    validate_key(key, &segments)?;
+    let value = parse_value(raw, key, raw_value)?;
     let source = Source::Flag {
         flag: format!("--set {raw}"),
     };
@@ -132,11 +131,11 @@ fn first_leaf_source(node: &Node) -> String {
     }
 }
 
-fn validate_key(raw: &str, dotted: &str, segments: &[String]) -> fastgate_diag::Result<()> {
+fn validate_key(dotted: &str, segments: &[String]) -> fastgate_diag::Result<()> {
     if let Some(first) = segments.first().map(String::as_str) {
         if MACHINE_SECTIONS.contains(&first) {
             return Err(bad_set(
-                raw,
+                dotted,
                 &format!("[{first}] belongs to the machine; set it in the global fastgate.toml"),
             ));
         }
@@ -144,7 +143,7 @@ fn validate_key(raw: &str, dotted: &str, segments: &[String]) -> fastgate_diag::
             && new_name != dotted
         {
             return Err(bad_set(
-                raw,
+                dotted,
                 &format!("`--set` takes new names only; use `{new_name}`"),
             ));
         }
@@ -153,7 +152,7 @@ fn validate_key(raw: &str, dotted: &str, segments: &[String]) -> fastgate_diag::
                 return Ok(());
             }
             return Err(bad_set(
-                raw,
+                dotted,
                 "`--set` on a target may only change `budget`, `threads` or `timeout` of an existing target",
             ));
         }
@@ -170,7 +169,7 @@ fn validate_key(raw: &str, dotted: &str, segments: &[String]) -> fastgate_diag::
     }
     if SCOPE_ONLY_KEYS.contains(&dotted) {
         return Err(bad_set(
-            raw,
+            dotted,
             &format!("`{dotted}` decides which code is checked; set it in fastgate.toml only"),
         ));
     }
@@ -178,7 +177,7 @@ fn validate_key(raw: &str, dotted: &str, segments: &[String]) -> fastgate_diag::
         return Ok(());
     }
     Err(bad_set(
-        raw,
+        dotted,
         &format!("`{dotted}` cannot be set with `--set`"),
     ))
 }
@@ -226,16 +225,16 @@ fn split_key(key: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-fn parse_value(raw: &str, raw_value: &str) -> fastgate_diag::Result<Value> {
+fn parse_value(raw: &str, key: &str, raw_value: &str) -> fastgate_diag::Result<Value> {
     let trimmed = raw_value.trim();
     if trimmed.is_empty() {
-        return Err(bad_set(raw, "missing value after `=`"));
+        return Err(bad_set(key, "missing value after `=`"));
     }
     let snippet = format!("v = {trimmed}");
     if let Ok(table) = toml::from_str::<toml::Table>(&snippet)
         && let Some(val) = table.get("v")
     {
-        return convert_toml(raw, val);
+        return convert_toml(raw, key, val);
     }
     // Quoted strings, arrays and inline tables that failed TOML parsing are syntax errors, never
     // bare words.
@@ -243,15 +242,12 @@ fn parse_value(raw: &str, raw_value: &str) -> fastgate_diag::Result<Value> {
         || trimmed.contains('\n')
         || trimmed.contains('\r')
     {
-        return Err(bad_set(
-            raw,
-            &format!("could not parse `{trimmed}` as a TOML value"),
-        ));
+        return Err(bad_set(key, "could not parse its value as TOML"));
     }
     Ok(Value::String(trimmed.to_owned()))
 }
 
-fn convert_toml(raw: &str, val: &toml::Value) -> fastgate_diag::Result<Value> {
+fn convert_toml(raw: &str, key: &str, val: &toml::Value) -> fastgate_diag::Result<Value> {
     match val {
         toml::Value::String(s) => Ok(Value::String(s.clone())),
         toml::Value::Integer(n) => Ok(Value::Integer(*n)),
@@ -264,13 +260,13 @@ fn convert_toml(raw: &str, val: &toml::Value) -> fastgate_diag::Result<Value> {
                 flag: format!("--set {raw}"),
             };
             for (idx, item) in items.iter().enumerate() {
-                let mut node = Node::new(convert_toml(raw, item)?, source.clone());
+                let mut node = Node::new(convert_toml(raw, key, item)?, source.clone());
                 node.local_index = Some(idx);
                 out.push(node);
             }
             Ok(Value::Array(out))
         }
-        toml::Value::Table(_) => Err(bad_set(raw, "`--set` sets one leaf value, not a table")),
+        toml::Value::Table(_) => Err(bad_set(key, "`--set` sets one leaf value, not a table")),
     }
 }
 
@@ -294,21 +290,18 @@ fn insert_value(root: &mut Node, segments: &[String], value: Value, source: Sour
     }
 }
 
-fn bad_set(raw: &str, why: &str) -> Box<Diagnostic> {
+/// Names the refused key and never its value, because a report and the history keep the refusal and
+/// the value can hold a secret in a form no name marks: a table, a list or a command line.
+fn bad_set(key: &str, why: &str) -> Box<Diagnostic> {
+    let flag = if key.is_empty() {
+        "`--set`".to_owned()
+    } else {
+        format!("`--set {key}`")
+    };
     Box::new(Diagnostic::error(
         &codes::config::BAD_SET,
-        format!("`--set {}`: {why}", shown(raw)),
+        format!("{flag}: {why}"),
     ))
-}
-
-/// `raw` without a secret in its value, because a report and the history keep the refusal.
-fn shown(raw: &str) -> String {
-    match raw.split_once('=') {
-        Some((key, value)) if hides(key.trim(), value, Always::Variables) => {
-            format!("{key}={MASK}")
-        }
-        _ => mask_values(raw, &[""; 0]),
-    }
 }
 
 #[cfg(test)]
@@ -316,33 +309,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_refused_override_never_repeats_a_secret() {
-        for (raw, kept) in [
+    fn a_refused_override_names_its_key_and_never_its_value() {
+        for (raw, named) in [
             (
                 "target.t.env.API_TOKEN=s3cr3t-value",
-                "target.t.env.API_TOKEN=[redacted]",
+                "`--set target.t.env.API_TOKEN`: ",
             ),
             (
-                "x.url=postgres://me:pa55word@host/db",
-                "x.url=postgres://me:[redacted]@host/db",
+                "target.t.env={API_TOKEN=\"s3cr3t-value\"}",
+                "`--set target.t.env`: ",
             ),
-            ("test.treads=4", "test.treads=4"),
+            (
+                "target.t.command=curl -H s3cr3t-value",
+                "`--set target.t.command`: ",
+            ),
+            ("x.list=[\"s3cr3t-value\"]", "`--set x.list`: "),
+            ("test.budget={a=\"s3cr3t-value\"}", "`--set test.budget`: "),
+            ("test.budget=\"s3cr3t-value", "`--set test.budget`: "),
+            ("test.budget=", "`--set test.budget`: "),
+            ("=s3cr3t-value", "`--set`: "),
+            ("s3cr3t-value", "`--set`: "),
         ] {
-            let refused = apply(
-                &mut Node::new(
-                    Value::Table(Table::default()),
-                    Source::Flag {
-                        flag: String::new(),
-                    },
-                ),
-                raw,
-            )
-            .expect_err(raw);
-            assert!(
-                refused.cause.starts_with(&format!("`--set {kept}`")),
-                "{}",
-                refused.cause
+            let mut root = Node::new(
+                Value::Table(Table::default()),
+                Source::Flag {
+                    flag: String::new(),
+                },
             );
+            let refused = apply(&mut root, raw).expect_err(raw);
+            assert!(refused.cause.starts_with(named), "{}", refused.cause);
+            assert!(!format!("{refused:?}").contains("s3cr3t"), "{refused:?}");
         }
     }
 }
