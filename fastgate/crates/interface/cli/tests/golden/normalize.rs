@@ -99,6 +99,10 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
     static ALL: OnceLock<Vec<(Regex, &'static str)>> = OnceLock::new();
     ALL.get_or_init(|| {
         [
+            // Advice about how long the last runs took, which a busy machine alone can cause.
+            (r"(?s),\n  \x22insights\x22: \[\n.*?\n  \]", ""),
+            // A project's hex name that holds no letter, which looks like a number on its own.
+            (r"<project-name>-[0-9]{12}\b", "<project-name>-<hex>"),
             // Run IDs: a millisecond clock and a process ID.
             (r"\b1[0-9]{12}-[0-9]+\b", "<run>"),
             // Millisecond clocks on their own.
@@ -243,4 +247,21 @@ impl Masks {
         }
         out
     }
+}
+
+#[test]
+fn advice_and_a_hex_name_without_a_letter_are_masked() {
+    let masked = |text: &str| {
+        text_masks()
+            .iter()
+            .fold(text.to_owned(), |text, (re, mask)| {
+                re.replace_all(&text, *mask).into_owned()
+            })
+    };
+    let advice = "{\n  \"ok\": true,\n  \"insights\": [\n    {\n      \"files\": []\n    }\n  ],\n  \"next\": []\n}";
+    assert_eq!(masked(advice), "{\n  \"ok\": true,\n  \"next\": []\n}");
+    assert_eq!(
+        masked("<project-name>-790371414696"),
+        "<project-name>-<hex>"
+    );
 }
