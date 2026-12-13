@@ -1,0 +1,318 @@
+//! The Vitest, Jest and Bun runners through the CLI. A stand-in program writes the report that the
+//! test gives it, so these tests need no JavaScript tool. `real` runs the tools themselves.
+
+use crate::common::{LIGHT_JOBS, Sample, code, git_command, write, write_script};
+use serde_json::Value;
+use std::path::PathBuf;
+
+mod bun;
+mod real;
+
+/// Writes what it was called with, and the report and the exit that the test prepared.
+const TOOL: &str = r#"#!/bin/sh
+dir=$(dirname "$0")
+printf '%s\n' "$@" > "$dir/args"
+env > "$dir/env"
+for word; do
+  case $word in --reporter-outfile=*) FASTGATE_EVENTS=${word#*=} ;; esac
+done
+cat "$dir/stderr" >&2
+cat "$dir/header"
+test ! -s "$dir/report" || cat "$dir/report" > "$FASTGATE_EVENTS"
+test ! -e "$dir/hangs" || exec sleep 60
+exit "$(cat "$dir/exit")"
+"#;
+
+/// A project whose `node` and `bun` are the stand-in.
+struct Project {
+    sample: Sample,
+    bin: tempfile::TempDir,
+}
+
+impl Project {
+    fn new(target: &str) -> Self {
+        let sample = Sample::new();
+        let bin = tempfile::tempdir().expect("a folder for the stand-in");
+        for name in ["node", "bun"] {
+            write_script(&bin.path().join(name), TOOL);
+        }
+        let path = format!("{}:/usr/bin:/bin", bin.path().display());
+        let config = format!("[target.web]\n{target}\nenv = {{ PATH = '{path}' }}\n");
+        sample.write("fastgate.toml", &config);
+        sample.write(".gitignore", "node_modules\n.git-fixture-home/\n/logs/\n");
+        sample.write("a.test.ts", "");
+        for (name, version) in [("vitest", "5.1.2"), ("jest", "30.5.2")] {
+            let package = format!(r#"{{"version":"{version}","bin":"./{name}.mjs"}}"#);
+            sample.write(&format!("node_modules/{name}/package.json"), &package);
+        }
+        let project = Self { sample, bin };
+        project.ends(0, "");
+        write(
+            project.bin.path(),
+            "header",
+            "bun test v1.4.5 (abc) 2x PARALLEL\n",
+        );
+        project
+    }
+
+    /// What the stand-in prints to its error stream, and its exit.
+    fn ends(&self, exit: i32, stderr: &str) {
+        write(self.bin.path(), "exit", &exit.to_string());
+        write(self.bin.path(), "stderr", stderr);
+    }
+
+    /// The events of a whole run: these lines between a start and an end.
+    fn reports(&self, lines: &[&str]) {
+        let start = r#"{"t":"start","v":1,"tool":"vitest","version":"5.1.2","root":"/r"}"#;
+        let end = format!(r#"{{"t":"end","lines":{},"left":0}}"#, lines.len() + 1);
+        let text = [&[start], lines, &[&end], &[""]].concat().join("\n");
+        write(self.bin.path(), "report", &text);
+    }
+
+    fn run(&self, args: &[&str]) -> (Value, i32) {
+        let args = [&["run", "web"], args].concat();
+        let (doc, out) = self.sample.json_env(&args, &[LIGHT_JOBS]);
+        (doc, code(&out))
+    }
+
+    fn told(&self, name: &str) -> String {
+        std::fs::read_to_string(self.bin.path().join(name)).expect("the stand-in ran")
+    }
+}
+
+fn case(name: &str, outcome: &str, attempts: u32) -> String {
+    format!(
+        r#"{{"t":"case","file":"a.test.ts","name":"{name}","outcome":"{outcome}","ms":1.5,"attempts":{attempts}}}"#
+    )
+}
+
+#[track_caller]
+fn says(doc: &Value, code: &str, text: &str) {
+    let all = doc["diagnostics"].as_array().expect("diagnostics");
+    let found = all
+        .iter()
+        .any(|d| d["code"] == code && d.to_string().contains(text));
+    assert!(found, "no {code} with `{text}`: {doc:#}");
+}
+
+#[test]
+fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
+    let project =
+        Project::new("runner = 'vitest'\nthreads = 2\npaths = ['a']\nargs = ['--config=c.ts']");
+    git_command(project.sample.dir.path(), &["add", "-A"])
+        .status()
+        .expect("git add");
+    git_command(project.sample.dir.path(), &["commit", "-qm", "web"])
+        .status()
+        .expect("git commit");
+    let (adds, skips) = (
+        case("math > adds", "passed", 1),
+        case("later", "skipped", 1),
+    );
+    project.reports(&[&adds, &skips]);
+    let (doc, exit) = project.run(&[]);
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(
+        (&doc["cases"]["passed"], &doc["cases"]["skipped"]),
+        (&1.into(), &1.into()),
+        "{doc:#}"
+    );
+    assert_eq!(doc["targets"][0]["tool"], "vitest 5.1.2", "{doc:#}");
+    let args: Vec<_> = project.told("args").lines().map(str::to_owned).collect();
+    assert!(
+        args[0].ends_with("node_modules/vitest/./vitest.mjs"),
+        "{args:?}"
+    );
+    assert_eq!(args[1..3], ["run", "a"]);
+    assert!(
+        args[3].starts_with("--reporter=/") && args[3].ends_with("vitest.mjs"),
+        "{args:?}"
+    );
+    assert_eq!(
+        args[4..],
+        ["--reporter=default", "--maxWorkers=2", "--config=c.ts"]
+    );
+    let status = git_command(project.sample.dir.path(), &["status", "--porcelain"]).output();
+    assert_eq!(
+        String::from_utf8(status.expect("git status").stdout).unwrap(),
+        ""
+    );
+}
+
+#[test]
+fn jest_keeps_its_cache_in_the_home_and_writes_no_snapshot() {
+    let project = Project::new("runner = 'jest'\nthreads = 1");
+    project.reports(&[&case("a", "passed", 1)]);
+    let (doc, exit) = project.run(&[]);
+    assert_eq!(exit, 0, "{doc:#}");
+    let args = project.told("args");
+    for word in [
+        "--maxWorkers=1",
+        "--ci",
+        "--watchman=false",
+        "--reporters=default",
+    ] {
+        assert!(args.lines().any(|arg| arg == word), "{word}: {args}");
+    }
+    let home = project.sample.home.path().join("fastgate/cache");
+    let cache = args
+        .lines()
+        .find_map(|arg| arg.strip_prefix("--cacheDirectory="));
+    let cache = PathBuf::from(cache.expect("a cache folder"));
+    assert!(
+        cache.starts_with(home) && cache.ends_with("jest"),
+        "{cache:?}"
+    );
+    assert!(!args.contains("--no-cache"));
+    project.run(&["--no-cache"]);
+    assert!(project.told("args").contains("--no-cache"));
+}
+
+#[test]
+fn a_report_that_is_cut_off_or_disagrees_is_no_pass() {
+    let project = Project::new("runner = 'vitest'");
+    project.reports(&[
+        &case("a", "passed", 1),
+        r#"{"t":"begin","file":"a.test.ts","name":"b"}"#,
+    ]);
+    let whole = project.told("report");
+    let cut: String = whole
+        .lines()
+        .take(3)
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let other = whole.replace(r#""lines":3"#, r#""lines":4"#);
+    for (report, why) in [
+        (cut.as_str(), "a.test.ts b"),
+        (&other, "it has 3 lines and says 4"),
+        ("", "stopped before it reported its end"),
+    ] {
+        write(project.bin.path(), "report", report);
+        let (doc, exit) = project.run(&[]);
+        assert_eq!(exit, 3, "{doc:#}");
+        says(&doc, "FG6021", why);
+        let kept = doc["cases"]["passed"].as_u64().unwrap();
+        assert_eq!(
+            kept,
+            u64::from(!report.is_empty()),
+            "the case that ended: {doc:#}"
+        );
+    }
+    project.reports(&[&case("a", "passed", 1)]);
+    project.ends(1, "");
+    assert_eq!(
+        project.run(&[]).1,
+        3,
+        "a failing exit that no case explains"
+    );
+}
+
+#[test]
+fn a_run_killed_at_its_cap_keeps_the_case_that_ended() {
+    let project = Project::new("runner = 'vitest'\ntimeout = '2s'");
+    let begun = r#"{"t":"begin","file":"a.test.ts","name":"slow"}"#;
+    project.reports(&[&case("a", "failed", 1), begun]);
+    let cut = project.told("report");
+    let cut: String = cut
+        .lines()
+        .take(3)
+        .map(|line| format!("{line}\n"))
+        .collect();
+    write(project.bin.path(), "report", &cut);
+    write(project.bin.path(), "hangs", "");
+    let (doc, exit) = project.run(&[]);
+    assert_ne!(exit, 0, "{doc:#}");
+    assert_eq!(doc["failures"][0]["case"], "a.test.ts a", "{doc:#}");
+    assert!(doc.to_string().contains("a.test.ts slow"), "{doc:#}");
+}
+
+#[test]
+fn an_error_outside_the_cases_and_a_second_try_are_red() {
+    let project = Project::new("runner = 'vitest'");
+    let fault = r#"{"t":"fault","message":"Unhandled Rejection: nobody waits"}"#;
+    project.reports(&[&case("a", "passed", 1), fault]);
+    project.ends(1, "");
+    let (doc, exit) = project.run(&[]);
+    assert_eq!(exit, 1, "{doc:#}");
+    says(&doc, "FG6012", "nobody waits");
+
+    project.reports(&[&case("a", "passed", 3)]);
+    project.ends(0, "");
+    let (doc, exit) = project.run(&[]);
+    assert_eq!(exit, 1, "{doc:#}");
+    assert_eq!(doc["failures"][0]["why"], "flaky", "{doc:#}");
+    assert_eq!(doc["failures"][0]["retries"], 2, "{doc:#}");
+}
+
+#[test]
+fn a_filter_asks_the_tool_and_leaves_the_other_results_out() {
+    let project = Project::new("runner = 'vitest'\npaths = ['.']");
+    let (a, b) = (
+        case("math > adds", "passed", 1),
+        case("math > adds more", "skipped", 1),
+    );
+    project.reports(&[&a, &b]);
+    let (doc, exit) = project.run(&["--case", "a.test.ts math > adds"]);
+    assert_eq!(exit, 0, "{doc:#}");
+    assert_eq!(
+        (&doc["cases"]["passed"], &doc["cases"]["skipped"]),
+        (&1.into(), &0.into()),
+        "{doc:#}"
+    );
+    let args: Vec<_> = project.told("args").lines().map(str::to_owned).collect();
+    assert!(args[2].ends_with("/a.test.ts"), "{args:?}");
+    assert_eq!(args.last().unwrap(), "--testNamePattern=^math(?: >)? adds$");
+
+    // A case that skips itself proves nothing of what was asked.
+    let (doc, exit) = project.run(&["--case", "a.test.ts math > adds more"]);
+    assert_eq!(exit, 3, "{doc:#}");
+    // The pattern took a case that the text does not name.
+    let (doc, exit) = project.run(&["--filter", "adds more"]);
+    assert_ne!(exit, 0, "{doc:#}");
+    assert_eq!(doc["cases"]["passed"], 0, "{doc:#}");
+    project.reports(&[]);
+    project.ends(1, "");
+    let (doc, exit) = project.run(&["--filter", "nothing"]);
+    assert_eq!(exit, 2, "{doc:#}");
+    says(&doc, "FG6030", "nothing");
+}
+
+#[test]
+fn a_run_without_a_passed_case_does_not_pass() {
+    let project = Project::new("runner = 'vitest'");
+    project.reports(&[&case("a", "skipped", 1)]);
+    let (doc, exit) = project.run(&[]);
+    assert_eq!(exit, 1, "{doc:#}");
+    says(&doc, "FG6013", "no test case");
+    project.reports(&[]);
+    project.ends(1, "");
+    let (doc, exit) = project.run(&[]);
+    assert_eq!(exit, 1, "{doc:#}");
+    says(&doc, "FG6013", "no test case");
+}
+
+#[test]
+fn a_tool_that_is_not_installed_is_named_with_its_install_command() {
+    let project = Project::new("runner = 'vitest'");
+    project.sample.write("pnpm-lock.yaml", "");
+    std::fs::remove_dir_all(project.sample.dir.path().join("node_modules")).unwrap();
+    let (doc, exit) = project.run(&[]);
+    assert_eq!(exit, 3, "{doc:#}");
+    says(&doc, "FG6024", "Run `pnpm install`");
+}
+
+#[test]
+fn a_targets_own_program_starts_behind_its_launcher() {
+    let project =
+        Project::new("runner = 'jest'\nexecutable = 'tools/jest'\nlauncher = ['node', 'x']");
+    project.sample.write("tools/jest", "");
+    project.reports(&[&case("a", "passed", 1)]);
+    let (doc, exit) = project.run(&[]);
+    assert_eq!(exit, 0, "{doc:#}");
+    let args = project.told("args");
+    let own = project.sample.dir.path().join("tools/jest");
+    assert_eq!(
+        args.lines().take(2).collect::<Vec<_>>(),
+        ["x", own.to_str().unwrap()]
+    );
+}

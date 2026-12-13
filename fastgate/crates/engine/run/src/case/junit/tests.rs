@@ -331,3 +331,22 @@ fn distinct_assertion_messages_survive_in_report_order() {
     let cases = parse(xml).expect("report");
     assert_eq!(cases[0].message.as_deref(), Some("first\nsecond"));
 }
+
+#[test]
+fn a_case_can_be_named_by_the_suites_it_lies_in() {
+    let xml = r#"<testsuites name="all"><testsuite name="a b.ts">
+      <testcase name="top" classname=""/>
+      <testsuite name="outer"><testsuite name="inner">
+        <testcase name="one" classname="inner &gt; outer"/>
+      </testsuite></testsuite>
+    </testsuite></testsuites>"#;
+    let ids = |rows: Vec<CaseResult>| rows.into_iter().map(|row| row.id.0).collect::<Vec<_>>();
+    assert_eq!(
+        ids(parse_by_suite(xml).expect("parses")),
+        ["a b.ts top", "a b.ts outer > inner > one"]
+    );
+    assert_eq!(
+        ids(parse(xml).expect("parses")),
+        ["top", "inner > outer one"]
+    );
+}

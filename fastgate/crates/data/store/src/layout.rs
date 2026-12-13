@@ -133,6 +133,8 @@ pub enum CacheShare {
     Go,
     /// Where Go links test programs, and what a killed run left there.
     GoTemp,
+    /// What Jest compiled, and its list of each checkout's files.
+    Jest,
     /// Cargo build folders that the project's checkouts take turns on.
     Lanes,
     /// CMake build folders, one for each checkout and each set of options.
@@ -140,11 +142,12 @@ pub enum CacheShare {
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 6] = [
+    pub const ALL: [CacheShare; 7] = [
         Self::Lint,
         Self::Results,
         Self::Go,
         Self::GoTemp,
+        Self::Jest,
         Self::Lanes,
         Self::Cmake,
     ];
@@ -156,6 +159,7 @@ impl CacheShare {
             Self::Results => "results",
             Self::Go => "go",
             Self::GoTemp => "go-tmp",
+            Self::Jest => "jest",
             Self::Lanes => "lanes",
             Self::Cmake => "cmake",
         }
@@ -168,6 +172,7 @@ impl CacheShare {
             Self::Results => "fastgate-cache",
             Self::Go => "fastgate-run",
             Self::GoTemp => "fastgate-lang-go",
+            Self::Jest => "fastgate-lang-web",
             Self::Lanes => "fastgate-lang-rust",
             Self::Cmake => "fastgate-lang-cmake",
         }

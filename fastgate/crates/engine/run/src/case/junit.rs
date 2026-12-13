@@ -13,7 +13,7 @@
 //! explicit count proves that a case passed on its first attempt.
 //! `fastgate.retry-count-unknown` marks invalid retry metadata without inventing a count.
 
-use crate::case::{CaseResult, Reported};
+use crate::case::{CaseId, CaseResult, Reported};
 use attributes::{attr, declared_kind, testcase, time_of, totals, unescape};
 mod attributes;
 pub use file::read_copy;
@@ -28,23 +28,23 @@ const MAX_RETRIES: usize = 100_000;
 
 /// The cases in a JUnit document, or why it could not be read.
 pub fn parse(xml: &str) -> Result<Vec<CaseResult>, String> {
-    let mut reader = Reader::from_str(xml);
-    let mut doc = Doc::default();
-    loop {
-        let event = reader
-            .read_event()
-            .map_err(|e| format!("at byte {}: {e}", reader.buffer_position()))?;
-        if matches!(event, Event::Eof) {
-            break;
-        }
-        doc.event(event)?;
-    }
-    doc.finish()
+    Doc::default().read(xml)
+}
+
+/// As [`parse`], but a case is named by the suites it lies in, as in Bun's report: the outermost,
+/// which is its file, then a space, then the inner ones and its own name joined by ` > `.
+pub fn parse_by_suite(xml: &str) -> Result<Vec<CaseResult>, String> {
+    let doc = Doc {
+        by_suite: true,
+        ..Doc::default()
+    };
+    doc.read(xml)
 }
 
 /// The reader's state.
 #[derive(Default)]
 struct Doc {
+    by_suite: bool,
     cases: Vec<CaseResult>,
     open: Option<CaseResult>,
     case_depth: usize,
@@ -115,6 +115,32 @@ struct Totals {
 }
 
 impl Doc {
+    fn read(mut self, xml: &str) -> Result<Vec<CaseResult>, String> {
+        let mut reader = Reader::from_str(xml);
+        loop {
+            let event = reader
+                .read_event()
+                .map_err(|e| format!("at byte {}: {e}", reader.buffer_position()))?;
+            if matches!(event, Event::Eof) {
+                return self.finish();
+            }
+            self.event(event)?;
+        }
+    }
+
+    /// The case that `e` opens, named as this report names its cases.
+    fn testcase(&self, e: &BytesStart<'_>) -> Result<CaseResult, String> {
+        let mut case = testcase(e)?;
+        if self.by_suite {
+            let suites = self.suites.iter().filter(|suite| !suite.wraps_suites);
+            let mut names = suites.map(|suite| suite.name.clone());
+            let file = names.next().unwrap_or_default();
+            let names: Vec<_> = names.chain(attr(e, "name")?).collect();
+            case.id = CaseId(format!("{file} {}", names.join(" > ")));
+        }
+        Ok(case)
+    }
+
     /// Takes one event of the document.
     fn event(&mut self, event: Event<'_>) -> Result<(), String> {
         match event {
@@ -207,7 +233,7 @@ impl Doc {
                 if !self.in_suite(depth, true) {
                     return Err("a <testcase> must be a direct child of a <testsuite>".into());
                 }
-                let case = testcase(e)?;
+                let case = self.testcase(e)?;
                 self.parts.clear();
                 self.messages.clear();
                 self.case_depth = depth;

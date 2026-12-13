@@ -1,0 +1,123 @@
+//! What one start of a tool left, and what it adds up to. A pass needs a whole report, a clean
+//! exit and no error outside the cases.
+
+use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_run::contract::{
+    Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, ToolObservation,
+};
+use fastgate_run::process::Ended;
+use fastgate_run::{CaseResult, Reported};
+
+/// What the tool reported so far.
+pub(super) struct Results<'a> {
+    filter: Option<&'a Filter>,
+    sink: &'a mut dyn ResultSink,
+    rows: Vec<CaseResult>,
+    /// The tool and its version, in its own words.
+    pub tool: Option<String>,
+    /// Errors that belong to no case, such as a rejection nobody handled. Each is the code's fault.
+    pub errors: Vec<String>,
+    /// Why the report is no evidence.
+    pub fault: Option<String>,
+    pub warning: Option<String>,
+}
+
+impl<'a> Results<'a> {
+    pub(super) fn new(filter: Option<&'a Filter>, sink: &'a mut dyn ResultSink) -> Self {
+        Self {
+            filter,
+            sink,
+            rows: Vec::new(),
+            tool: None,
+            errors: Vec::new(),
+            fault: None,
+            warning: None,
+        }
+    }
+
+    /// Keeps the case, unless the filter left it out: the tool reports such a case as skipped, and
+    /// its pattern can take a few too many. A failure always stays, because it explains the exit.
+    pub(super) fn case(&mut self, row: CaseResult) {
+        if failed(&row) || self.filter.is_none_or(|filter| filter.matches(&row.id)) {
+            self.sink.case(row.clone());
+            self.rows.push(row);
+        }
+    }
+}
+
+fn failed(row: &CaseResult) -> bool {
+    matches!(row.reported, Reported::Failed | Reported::TimedOut)
+}
+
+pub(super) fn executed(
+    ctx: &RunCtx<'_>,
+    tool: &str,
+    ended: &Ended,
+    results: Results<'_>,
+) -> Executed {
+    let Results { filter, rows, .. } = results;
+    let outside = outside(ctx.target, tool, &results.errors);
+    let silent = rows.is_empty() && outside.is_none() && results.fault.is_none() && !ended.killed;
+    let inventory = match filter {
+        Some(filter) if silent => Listing::Missed(missed(ctx.target, filter)),
+        _ => Listing::Cases(judged(filter, &rows)),
+    };
+    // An error outside the cases has its own fault, which explains the exit when no case does.
+    let exit = match ended.exit {
+        Some(1) if outside.is_some() && !rows.iter().any(failed) => Some(0),
+        exit => exit,
+    };
+    let end = RunEnd {
+        exit,
+        killed: ended.killed,
+        crashed: ended.exit.is_none() && !ended.killed,
+        no_cases: silent,
+        report: match results.fault {
+            Some(why) => Report::Unreadable(why),
+            None => Report::Read(rows),
+        },
+    };
+    let mut executed = Executed::new(inventory, Some(end), outside.into_iter().collect());
+    executed.tool = ToolObservation::Read(results.tool.unwrap_or_else(|| tool.to_owned()));
+    executed.warnings.extend(results.warning.map(|why| {
+        Diagnostic::warning(
+            &code::FOREIGN_KEY,
+            format!("target `{}`: {why}", ctx.target),
+        )
+    }));
+    executed
+}
+
+/// The cases that must give a result. One that skips itself is counted apart, unless the run asks
+/// for it by name, because then nothing else proves what was asked.
+fn judged(filter: Option<&Filter>, rows: &[CaseResult]) -> Vec<fastgate_run::CaseId> {
+    let by_name = matches!(filter, Some(Filter::Case(_)));
+    rows.iter()
+        .filter(|row| by_name || row.reported != Reported::Skipped)
+        .map(|row| row.id.clone())
+        .collect()
+}
+
+fn outside(target: &str, tool: &str, errors: &[String]) -> Option<Diagnostic> {
+    let first = errors.first()?;
+    let fault = Diagnostic::error(
+        &code::TARGET_FAILED,
+        format!("target `{target}`: {tool} met an error outside its cases: {first}"),
+    );
+    Some(
+        errors[1..]
+            .iter()
+            .fold(fault, |fault, more| fault.note(more)),
+    )
+}
+
+pub(super) fn missed(target: &str, filter: &Filter) -> Diagnostic {
+    Diagnostic::error(
+        &code::FILTER_MATCHES_NOTHING,
+        format!(
+            "target `{target}`: {} `{}` matches none of its cases",
+            filter.flag(),
+            filter.text()
+        ),
+    )
+}

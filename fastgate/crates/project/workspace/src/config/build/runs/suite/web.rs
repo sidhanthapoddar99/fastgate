@@ -8,13 +8,18 @@ const WIDTH: &str = "set `threads` on the target";
 const WATCH: &str = "a run ends when its tests do";
 const UPDATE: &str = "a run never writes the snapshots it compares with";
 const SHARD: &str = "a target runs its whole suite";
-const CHANGED: &str = "use `fastgate run --changed`";
+const CHANGED: &str = "a target runs its whole suite; use `fastgate run --changed`";
 
 pub(super) const VITEST: Rules = Rules {
     keys: &["cwd", "paths", "args", "executable", "launcher"],
     owned: &[
         Owned {
-            flags: &["--reporter", "--reporters", "--outputFile"],
+            flags: &[
+                "--reporter",
+                "--reporters",
+                "--outputFile",
+                "--mergeReports",
+            ],
             why: RESULTS,
         },
         Owned {
@@ -34,7 +39,7 @@ pub(super) const VITEST: Rules = Rules {
             why: SHARD,
         },
         Owned {
-            flags: &["--changed"],
+            flags: &["--changed", "--sinceLastRun", "--lastFailed"],
             why: CHANGED,
         },
     ],
@@ -48,7 +53,7 @@ pub(super) const JEST: Rules = Rules {
             why: RESULTS,
         },
         Owned {
-            flags: &["--maxWorkers", "-w"],
+            flags: &["--maxWorkers", "-w", "--runInBand", "-i"],
             why: WIDTH,
         },
         Owned {
@@ -64,7 +69,15 @@ pub(super) const JEST: Rules = Rules {
             why: SHARD,
         },
         Owned {
-            flags: &["--changedSince", "--onlyChanged", "-o"],
+            flags: &[
+                "--changedSince",
+                "--onlyChanged",
+                "-o",
+                "--lastCommit",
+                "--onlyFailures",
+                "-f",
+                "--findRelatedTests",
+            ],
             why: CHANGED,
         },
     ],
@@ -74,7 +87,7 @@ pub(super) const BUN: Rules = Rules {
     keys: &["cwd", "paths", "args", "executable", "launcher", "isolate"],
     owned: &[
         Owned {
-            flags: &["--reporter", "--reporter-outfile"],
+            flags: &["--reporter", "--reporter-outfile", "--only-failures"],
             why: RESULTS,
         },
         Owned {

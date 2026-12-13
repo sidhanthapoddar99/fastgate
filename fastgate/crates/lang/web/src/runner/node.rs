@@ -1,0 +1,155 @@
+//! Vitest and Jest: Node starts the tool from the project's own `node_modules`, and fastgate's
+//! reporter writes each case to a file of this start alone.
+
+use super::report::Results;
+use super::{OLDEST_JEST, OLDEST_VITEST, Start, stopped};
+use crate::{Folder, install};
+use fastgate_run::events::{EVENTS_ENV, Event, Events, Fault, ROOT_ENV};
+use fastgate_run::process::Ended;
+use fastgate_workspace::config::SuiteTool;
+use std::cell::RefCell;
+use std::time::{Duration, Instant};
+
+const VITEST: &str = include_str!("../../../../../reporters/vitest.mjs");
+const JEST: &str = include_str!("../../../../../reporters/jest.cjs");
+/// How often new results are read while the tool prints.
+const PAUSE: Duration = Duration::from_millis(50);
+
+pub(super) fn run(
+    start: &Start<'_>,
+    jest_cache: Folder<'_>,
+    fresh: bool,
+    results: &mut Results<'_>,
+) -> fastgate_diag::Result<Ended> {
+    let ctx = start.ctx;
+    let (program, ours) = match start.suite.tool {
+        SuiteTool::Vitest => vitest(start)?,
+        _ => jest(start, jest_cache, fresh)?,
+    };
+    let events = start.folder.join("events");
+    let root = fastgate_base::path::canonical(ctx.root)
+        .map_err(|e| stopped(ctx, &format!("the project's folder could not be read: {e}")))?;
+    let mut env = vec![
+        (EVENTS_ENV.to_owned(), events.to_string_lossy().into_owned()),
+        (ROOT_ENV.to_owned(), root.to_string_lossy().into_owned()),
+    ];
+    if fresh {
+        env.push(("VITEST_FS_MODULE_CACHE".to_owned(), "false".to_owned()));
+    }
+    let seen = RefCell::new(Seen {
+        events: Events::follow(&events),
+        results,
+        read: Instant::now(),
+    });
+    let ended = ctx.launcher.run_observed(
+        &start.argv(&program, ours),
+        &env,
+        ctx.target_cap(),
+        &mut |_| {
+            seen.borrow_mut().look();
+            true
+        },
+        &mut |_| seen.borrow_mut().look(),
+    )?;
+    let retired = ctx.launcher.freeze().map_err(|fault| fault.cause);
+    seen.into_inner().finish(retired.err());
+    Ok(ended)
+}
+
+/// What starts the tool, and the flags fastgate gives it.
+type Command = (Vec<String>, Vec<String>);
+
+fn vitest(start: &Start<'_>) -> fastgate_diag::Result<Command> {
+    let mut program = program(start, OLDEST_VITEST)?;
+    program.push("run".to_owned());
+    let ours = vec![
+        format!("--reporter={}", reporter(start, "vitest.mjs", VITEST)?),
+        "--reporter=default".to_owned(),
+        format!("--maxWorkers={}", start.width),
+    ];
+    Ok((program, ours))
+}
+
+fn jest(start: &Start<'_>, cache: Folder<'_>, fresh: bool) -> fastgate_diag::Result<Command> {
+    let program = program(start, OLDEST_JEST)?;
+    let mut ours = vec![
+        format!("--maxWorkers={}", start.width),
+        format!("--cacheDirectory={}", cache()?.display()),
+        // A missing snapshot fails, and none is written.
+        "--ci".to_owned(),
+        // Without it, Jest ends before it opens a reporter when it finds no test file.
+        "--passWithNoTests".to_owned(),
+        // Jest would start Watchman's server, which outlives the run.
+        "--watchman=false".to_owned(),
+        format!("--reporters={}", reporter(start, "jest.cjs", JEST)?),
+        "--reporters=default".to_owned(),
+    ];
+    ours.extend(fresh.then(|| "--no-cache".to_owned()));
+    Ok((program, ours))
+}
+
+/// The target's own program, or Node with the tool's script.
+fn program(start: &Start<'_>, oldest: u32) -> fastgate_diag::Result<Vec<String>> {
+    if let Some(own) = start.executable() {
+        return Ok(vec![own]);
+    }
+    let name = start.suite.tool.name();
+    let found = install::tool(start.ctx.root, start.cwd, name, oldest)
+        .map_err(|why| stopped(start.ctx, &why))?;
+    let script = found.script.to_string_lossy().into_owned();
+    Ok(vec!["node".to_owned(), script])
+}
+
+/// Writes fastgate's reporter beside the report of this start.
+fn reporter(start: &Start<'_>, name: &str, text: &str) -> fastgate_diag::Result<String> {
+    let path = start.folder.join(name);
+    std::fs::write(&path, text).map_err(|e| {
+        stopped(
+            start.ctx,
+            &format!("its reporter could not be written: {e}"),
+        )
+    })?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// The tool's results as they are written.
+struct Seen<'r, 'a> {
+    events: Events,
+    results: &'r mut Results<'a>,
+    read: Instant,
+}
+
+impl Seen<'_, '_> {
+    /// Reads what is new. A fault stays and is told at the end.
+    fn look(&mut self) {
+        if self.read.elapsed() >= PAUSE {
+            let _ = self.events.more(&mut |event| take(self.results, event));
+            self.read = Instant::now();
+        }
+    }
+
+    /// Reads the rest. `unretired` says why a process of the tool may still write.
+    fn finish(mut self, unretired: Option<String>) {
+        let end = self.events.finish(&mut |event| take(self.results, event));
+        let fault = match end {
+            Ok(_) => None,
+            // The errors the tool reported are told one by one.
+            Err(Fault::Tool(_)) if !self.results.errors.is_empty() => None,
+            Err(why) => Some(why.to_string()),
+        };
+        let running: Vec<_> = self.events.running().map(|key| key.id().0).collect();
+        self.results.fault = unretired.or(fault).map(|why| match running.as_slice() {
+            [] => why,
+            cases => format!("{why}. These cases had not ended: {}", cases.join(", ")),
+        });
+    }
+}
+
+fn take(results: &mut Results<'_>, event: Event) {
+    match event {
+        Event::Start(start) => results.tool = Some(format!("{} {}", start.tool, start.version)),
+        Event::Case(case) => results.case(case.result()),
+        Event::Fault { message } => results.errors.push(message),
+        _ => {}
+    }
+}

@@ -47,9 +47,12 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 | `rust` | Cargo tests with the built-in `fastgate` runner | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `run-ignored`, `case-wrap` (native case command prefix) |
 | `go` | `go test` over `packages` (default `["./..."]`), each top-level test, example and fuzz target judged on its own | `packages`, `cwd`, `trimpath` |
 | `cmake` | a CMake project's CTest tests, after a build in a folder of fastgate's own, each test judged on its own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `args` (words for CTest, such as `["-LE", "slow"]`) |
+| `vitest`, `jest`, `bun` | the project's own installed tool, once, with each case read from its report | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate` (Bun) |
 | `command` | one command or one launch per tracked test file, with optional JUnit reports | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
 | `parts` | named opt-in leaf targets in a fixed order, as one target | `parts` |
 | `ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`, `mypy`, `ty`, `tsc` | a lint, format or typecheck unit | see the units section below |
+
+For `vitest`, `jest` and `bun`, fastgate installs nothing, so install the packages first. It sets the reporter, the worker count and the snapshot mode itself, and refuses those flags in `args`. Snapshots behave as on CI: a missing one fails, and so does a Vitest file with an obsolete one. Update them with the tool itself. Vitest needs version 3 or newer and Jest 29 or newer; run an older one with `command`. A test that skips itself is counted and does not fail the target.
 
 With `junit = true`, fastgate names a fresh report for each launch. It passes the path in `FASTGATE_JUNIT` and in place of `{junit}` in the command's arguments.
 

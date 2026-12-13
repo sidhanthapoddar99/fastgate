@@ -19,6 +19,8 @@ export default class FastgateReporter {
     delete process.env.FASTGATE_EVENTS;
     delete process.env.FASTGATE_ROOT;
     this.vitest = vitest;
+    // A missing snapshot fails, and none is written. The workers read this setting when they start.
+    vitest.config.snapshotOptions.updateSnapshot = "none";
     this.fd = openSync(this.#events, "a");
     this.#put("start", { v: 1, tool: "vitest", version: vitest.version, root: this.#root });
   }

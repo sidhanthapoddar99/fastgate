@@ -55,6 +55,11 @@ the home, never in the source tree, with Ninja when it is installed. CTest sched
 every test property keeps its meaning. A case is named by its program, a space and the test's name,
 or by `ctest` and the name when its command is not a program of the build.
 
+For Vitest, Jest and Bun, declare runner = "vitest", "jest" or "bun". paths lists the files
+or folders to run and defaults to all. fastgate starts the project's own installed tool once
+and never installs it. --case takes the file's path, a space and the test's suites and name,
+joined by " > ". A missing snapshot fails and is not written.
+
 cache-inputs on a target says when it may reuse an earlier pass. "auto", the default, leaves
 that to fastgate, which runs the target fresh for now. "declared" promises that the rules name
 every file the target reads, so a pass can be reused. "never" always runs the target.

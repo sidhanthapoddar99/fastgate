@@ -22,3 +22,4 @@ mod rust_pool;
 mod rust_test_profile;
 mod rust_workspace;
 mod shared_build_pass;
+mod web;

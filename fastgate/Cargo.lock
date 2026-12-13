@@ -819,8 +819,14 @@ dependencies = [
 name = "fastgate-lang-web"
 version = "0.0.0"
 dependencies = [
+ "fastgate-base",
+ "fastgate-diag",
  "fastgate-run",
  "fastgate-workspace",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
 ]
 
 [[package]]

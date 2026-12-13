@@ -1,0 +1,182 @@
+//! The tools themselves over small projects.
+
+use super::*;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// A project with the packages of `modules`, a `node_modules` folder that is copied by links.
+fn project(runner: &str, modules: &str, files: &[(&str, &str)]) -> Sample {
+    let sample = Sample::new();
+    sample.write(
+        "fastgate.toml",
+        &format!("[target.web]\nrunner = '{runner}'\nthreads = 2\n"),
+    );
+    sample.write(".gitignore", "node_modules\n.git-fixture-home/\n/logs/\n");
+    sample.write("package.json", "{\"private\":true}");
+    if !modules.is_empty() {
+        let modules = std::env::var_os(modules).expect("the node_modules folder of the tool");
+        let to = sample.dir.path().join("node_modules");
+        let copied = std::process::Command::new("cp")
+            .arg("-a")
+            .arg(modules)
+            .arg(to)
+            .status();
+        assert!(copied.expect("cp").success());
+    }
+    for (name, text) in files {
+        sample.write(name, text);
+    }
+    git_command(sample.dir.path(), &["add", "-A"])
+        .status()
+        .expect("git add");
+    git_command(sample.dir.path(), &["commit", "-qm", "web"])
+        .status()
+        .expect("git commit");
+    sample
+}
+
+fn status(dir: &Path) -> String {
+    let out = git_command(dir, &["status", "--porcelain"]).output();
+    String::from_utf8(out.expect("git status").stdout).expect("text")
+}
+
+/// Each case that did not pass with its reason, and how many passed and were skipped.
+fn run(sample: &Sample, args: &[&str]) -> (i32, u64, u64, BTreeMap<String, String>, Value) {
+    let args = [&["run", "web", "--no-fail-fast"], args].concat();
+    let (doc, out) = sample.json_env(&args, &[LIGHT_JOBS]);
+    let failures = doc["failures"].as_array().into_iter().flatten();
+    let failures = failures
+        .map(|row| {
+            let text = |key: &str| row[key].as_str().unwrap_or_default().to_owned();
+            (text("case"), text("why"))
+        })
+        .collect();
+    let count = |key: &str| doc["cases"][key].as_u64().expect("a count");
+    (code(&out), count("passed"), count("skipped"), failures, doc)
+}
+
+/// The tool's own pass, then a missing snapshot, which is red and stays unwritten.
+fn passes_and_writes_nothing(runner: &str, modules: &str, import: &str) {
+    let name = format!(
+        "{import}describe('math', () => {{ test('adds', () => {{ expect(1).toBe(1); }}); }});\n"
+    );
+    let snap =
+        format!("{import}test('snap', () => {{ expect({{ a: 1 }}).toMatchSnapshot(); }});\n");
+    let sample = project(
+        runner,
+        modules,
+        &[("a.test.js", &name), ("b/b.test.js", &name)],
+    );
+    let (exit, passed, skipped, _, doc) = run(&sample, &[]);
+    assert_eq!((exit, passed, skipped), (0, 2, 0), "{doc:#}");
+    let (exit, passed, ..) = run(&sample, &["--case", "b/b.test.js math > adds"]);
+    assert_eq!((exit, passed), (0, 1));
+    let (exit, passed, ..) = run(&sample, &["--filter", "h > ad"]);
+    assert_eq!((exit, passed), (0, 2));
+    let (exit, .., doc) = run(&sample, &["--filter", "nothing"]);
+    assert_eq!(exit, 2, "{doc:#}");
+    assert_eq!(status(sample.dir.path()), "");
+    // Bun writes an empty snapshot file where there is none, so its project has one.
+    let bun = runner == "bun";
+    if bun {
+        sample.write(
+            "__snapshots__/a.test.js.snap",
+            "exports[`other 1`] = `1`;
+",
+        );
+    }
+    sample.write("a.test.js", &snap);
+    let before = status(sample.dir.path());
+    let (exit, _, _, failures, doc) = run(&sample, &[]);
+    assert_eq!((exit, failures.len()), (1, 1), "{doc:#}");
+    assert_eq!(status(sample.dir.path()), before);
+    let kept = std::fs::read_to_string(sample.dir.path().join("__snapshots__/a.test.js.snap"));
+    assert_eq!(
+        kept.ok(),
+        bun.then(|| "exports[`other 1`] = `1`;
+"
+        .to_owned())
+    );
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn vitest_passes_and_writes_nothing_into_the_checkout() {
+    let import = "import { describe, expect, test } from 'vitest';\n";
+    passes_and_writes_nothing("vitest", "FG_WEB_VITEST", import);
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_JEST, a node_modules folder with Jest 29 or 30"]
+fn jest_passes_and_writes_nothing_into_the_checkout() {
+    passes_and_writes_nothing("jest", "FG_WEB_JEST", "");
+}
+
+/// Without `--passWithNoTests` Jest ends before it opens a reporter, so nothing would say why.
+#[test]
+#[ignore = "requires node and FG_WEB_JEST, a node_modules folder with Jest 29 or 30"]
+fn jest_without_a_test_file_is_no_pass_and_says_so() {
+    let sample = project("jest", "FG_WEB_JEST", &[]);
+    let (exit, .., doc) = run(&sample, &[]);
+    assert_eq!(exit, 1, "{doc:#}");
+    says(&doc, "FG6013", "no test case");
+}
+
+#[test]
+#[ignore = "requires bun"]
+fn bun_passes_and_writes_nothing_into_the_checkout() {
+    let import = "import { describe, expect, test } from 'bun:test';\n";
+    passes_and_writes_nothing("bun", "", import);
+}
+
+/// A failure, a second try, a skip, a pass, and a file that does not load.
+fn gives_each_kind_of_result(runner: &str, modules: &str, import: &str, flaky: &str) {
+    let text = format!(
+        "{import}let n = 0;\n{flaky}\ntest('fails', () => {{ expect(1).toBe(2); }});\n\
+         test.skip('later', () => {{}});\ntest('passes', () => {{}});\n"
+    );
+    let files = [
+        ("cases.test.js", text.as_str()),
+        ("lost.test.js", "import './lost.js';"),
+    ];
+    let sample = project(runner, modules, &files);
+    let (exit, passed, skipped, mut failures, doc) = run(&sample, &[]);
+    assert_eq!((exit, passed, skipped), (1, 1, 1), "{doc:#}");
+    // Bun reports no case for such a file, only an error.
+    let lost = failures.remove("lost.test.js");
+    assert_eq!(lost.is_none(), runner == "bun", "{doc:#}");
+    if lost.is_none() {
+        says(&doc, "FG6012", "lost.js");
+    }
+    let want = [
+        ("cases.test.js fails", "failed"),
+        ("cases.test.js flaky", "flaky"),
+    ];
+    let want = want.map(|(case, why)| (case.to_owned(), why.to_owned()));
+    assert_eq!(failures, want.into(), "{doc:#}");
+}
+
+const AGAIN: &str = "() => { if (n++ < 2) throw new Error('again'); }";
+
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn vitest_gives_each_kind() {
+    let import = "import { expect, test } from 'vitest';\n";
+    let flaky = format!("test('flaky', {{ retry: 3 }}, {AGAIN});");
+    gives_each_kind_of_result("vitest", "FG_WEB_VITEST", import, &flaky);
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_JEST, a node_modules folder with Jest 29 or 30"]
+fn jest_gives_each_kind() {
+    let flaky = format!("jest.retryTimes(3);\ntest('flaky', {AGAIN});");
+    gives_each_kind_of_result("jest", "FG_WEB_JEST", "", &flaky);
+}
+
+#[test]
+#[ignore = "requires bun"]
+fn bun_gives_each_kind() {
+    let import = "import { expect, test } from 'bun:test';\n";
+    let flaky = format!("test('flaky', {AGAIN}, {{ retry: 3 }});");
+    gives_each_kind_of_result("bun", "", import, &flaky);
+}

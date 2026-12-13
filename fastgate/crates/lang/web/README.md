@@ -1,14 +1,49 @@
 # fastgate-lang-web
 
-Holds everything fastgate knows about Vitest, Jest and Bun, behind the run crate's `Language` hook, so the run crate never names it. It recognises its targets and has no runner yet, so the config loader refuses them with `FG2040`.
+Holds everything fastgate knows about Vitest, Jest and Bun, behind the run crate's `Language` hook, so the run crate never names them.
 
 ## Public API
 
 | Item | What it gives |
 |---|---|
-| `Web` | the run's `Language` for the tests of a TypeScript or JavaScript project. The CLI registers it |
+| `Web` | the run's `Language` for the tests of a TypeScript or JavaScript project: its runner, and what a pass depends on beside the checkout. `Web::new` takes the folder for Jest's cache, made only when a Jest target asks for it, and whether the run reuses nothing. The CLI registers it |
+| `Folder` | the type of that folder's maker |
+
+## How a target runs
+
+One start of the tool runs the whole target, with the run's thread grant as its worker count.
+
+| Tool | Found in | Results from |
+|---|---|---|
+| Vitest 3 or newer, Jest 29 or newer | the nearest `node_modules` up to the top of the checkout, started with `node` | fastgate's reporter in `fastgate/reporters/`, which writes one line for each event |
+| Bun | `PATH` | Bun's JUnit file, plus the retries and the errors between cases that only its printed output tells |
+
+`executable` replaces the program and `launcher` goes before it. Nothing is ever installed: a missing tool is an error that names the project's install command.
+
+A pass needs a whole report, a clean exit, one passed case and no error outside the cases. A missing snapshot fails and is not written. A case that skips itself is counted and proves nothing.
+
+| Module | What it does |
+|---|---|
+| `install` | finds the tool, and what tells one install from another |
+| `pass` | lists what a pass depends on beside the checkout's files |
+| `runner` | starts the tool; `chosen` turns a filter into a file and a pattern, `node` and `bun` read the results, and `report` adds them up |
+
+## Limits
+
+- Snapshots behave as they do on CI. Vitest then also fails a file that holds an obsolete snapshot, which it only mentions on a developer's machine.
+- Vitest keeps its transform cache in `node_modules`, where it always does.
+- Bun has no flag against writing snapshots, so its tests run with `CI=true`, under which `test.only` is an error. With no snapshot file at all, the red run still leaves an empty one.
+- A Bun without `--parallel` ignores the flag. Its files then run one after another, and the run says so.
 
 ## Depends on
 
-- `fastgate-run`, for the `Language` trait this crate fills and the runner contract.
+- `fastgate-run`, for the `Language` trait this crate fills, the runner contract, the reporters' event reader and the JUnit reader.
 - `fastgate-workspace`, for the typed run config: `Run`, `Suite` and `SuiteTool`.
+- `fastgate-diag`, for the diagnostics a run reports.
+- `fastgate-base`, for paths, hex text and trace spans.
+- serde and serde_json read `package.json`.
+- sha2 names the packages of an install that has no file of its own.
+
+## Tests
+
+Unit tests sit beside the code (`cargo test -p fastgate-lang-web`). The end-to-end tests are the CLI's, in `crates/interface/cli/tests/runners/web.rs`, with a stand-in for each tool. The ignored ones in `web/real.rs` start the real tools: `FG_WEB_VITEST` and `FG_WEB_JEST` each name a `node_modules` folder.

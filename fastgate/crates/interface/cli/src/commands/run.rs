@@ -908,12 +908,14 @@ fn targets(
     let go = fastgate_lang_go::Go::new(&go_cache, &go_temp, run.fresh);
     let cmake_builds = || folder(fastgate_store::CacheShare::Cmake);
     let cmake = fastgate_lang_cmake::Cmake::new(&cmake_builds);
+    let jest_cache = || folder(fastgate_store::CacheShare::Jest);
+    let web = fastgate_lang_web::Web::new(&jest_cache, run.fresh);
     // A build the coordinator funds with its pool's threads runs as wide as the pool funds it.
     let funding = run
         .job
         .and_then(|job| job.funding(&run.loaded.config, run.machine.gate_memory()));
     let rust = fastgate_lang_rust::language::Rust::with_funding(funding);
-    let languages = crate::languages::run(&go, &cmake, &rust);
+    let languages = crate::languages::run(&go, &web, &cmake, &rust);
     let req = Request {
         root: &run.loaded.root,
         config,

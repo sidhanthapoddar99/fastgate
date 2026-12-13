@@ -17,14 +17,7 @@ use std::path::PathBuf;
 
 /// The runners whose language crate cannot run a target yet. The change that gives a crate its
 /// runner deletes the runner's line here, and nothing else switches it on.
-const NOT_BUILT: &[Runner] = &[
-    Runner::Pytest,
-    Runner::Vitest,
-    Runner::Jest,
-    Runner::Bun,
-    Runner::Dotnet,
-    Runner::Unity,
-];
+const NOT_BUILT: &[Runner] = &[Runner::Pytest, Runner::Dotnet, Runner::Unity];
 
 /// The fault of a target whose runner this version cannot run. The load stops on it, because a
 /// target that starts no test must never look green.
