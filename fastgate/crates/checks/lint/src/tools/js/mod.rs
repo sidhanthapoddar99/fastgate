@@ -12,24 +12,18 @@ use crate::parse::{Warnings, json_error};
 use crate::run::{Ctx, invoke};
 use crate::tool::{Argv, Exit};
 use crate::tools::ThreadLimit;
-use fastgate_workspace::check::{Mode, Tool, Unit};
+use fastgate_workspace::check::{Tool, Unit};
 use std::process::Command;
 
 /// The names that decide how these tools resolve their inputs.
 pub(crate) const RESOLUTION_NAMES: &[&str] = &["package.json", "node_modules"];
 
 /// The words before and after the project's arguments.
-pub(crate) fn command(
-    tool: Tool,
-    mode: Mode,
-) -> Option<(&'static [&'static str], &'static [&'static str])> {
-    Some(match (tool, mode) {
-        (Tool::Oxlint, Mode::Check) => (&["-f", "json"], &[]),
-        (Tool::Oxlint, Mode::Fix) => (&["-f", "json"], &["--fix"]),
-        (Tool::Oxlint, Mode::FixUnsafe) => (&["-f", "json"], &["--fix", "--fix-suggestions"]),
-        (Tool::Oxfmt, Mode::Check) => (&[], &["--check"]),
-        (Tool::Oxfmt, _) => (&[], &["--write"]),
-        (Tool::Tsc, _) => (
+pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [&'static str])> {
+    Some(match tool {
+        Tool::Oxlint => (&["-f", "json"], &[]),
+        Tool::Oxfmt => (&[], &["--check"]),
+        Tool::Tsc => (
             &["--pretty", "false"],
             &[
                 "--noEmit",
@@ -61,15 +55,10 @@ pub(crate) fn thread_limit(tool: Tool, n: &str) -> Option<ThreadLimit> {
 /// - oxfmt: 1 a file would change, 2 a file it cannot parse, reported; its other exit 2, every
 ///   file excluded, the report reader tells apart.
 /// - tsc: 1 errors and no output, 2 errors and output written.
-pub(crate) fn exit(tool: Tool, mode: Mode, code: i32) -> Option<Exit> {
-    Some(match (tool, mode, code) {
-        (Tool::Oxlint, Mode::Check, 1) => Exit::Findings,
-        (Tool::Tsc, Mode::Check, 1 | 2) => Exit::Findings,
-        (Tool::Oxfmt, Mode::Check, 1 | 2) => Exit::Findings,
-        // Fixing reports what is left, and exits 1 when something is.
-        (Tool::Oxlint, Mode::Fix | Mode::FixUnsafe, 1) => Exit::Findings,
-        (Tool::Oxfmt, Mode::Fix | Mode::FixUnsafe, 2) => Exit::Findings,
-        (Tool::Oxlint | Tool::Oxfmt | Tool::Tsc, _, _) => Exit::Other,
+pub(crate) fn exit(tool: Tool, code: i32) -> Option<Exit> {
+    Some(match (tool, code) {
+        (Tool::Oxlint, 1) | (Tool::Tsc | Tool::Oxfmt, 1 | 2) => Exit::Findings,
+        (Tool::Oxlint | Tool::Oxfmt | Tool::Tsc, _) => Exit::Other,
         _ => return None,
     })
 }
@@ -164,26 +153,6 @@ fn printed_policy(stdout: &str) -> Result<Warnings, String> {
             options.max_warnings
         },
     })
-}
-
-/// Whether the tool writes its findings or progress to stderr.
-pub(crate) fn reports_on_stderr(tool: Tool) -> bool {
-    tool == Tool::Oxfmt
-}
-
-/// Whether the tool explicitly reports an empty input, which needs no finding to agree with.
-pub(crate) fn reports_empty_input(tool: Tool) -> bool {
-    tool == Tool::Oxfmt
-}
-
-/// Whether the tool checks a whole program, so a changed file can change any finding.
-pub(crate) fn checks_whole_program(tool: Tool) -> bool {
-    tool == Tool::Tsc
-}
-
-/// Whether the tool's units share one walk of the checkout for their native candidates.
-pub(crate) fn shares_project_walk(tool: Tool) -> bool {
-    tool == Tool::Tsc
 }
 
 /// The variables the tool's process gets besides the thread limit. tsc's native compiler reads

@@ -13,8 +13,7 @@ use crate::tool::Argv;
 use fastgate_diag::findings::result::{Status, UnitResult};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::Session;
-use fastgate_workspace::check::Unit;
-use fastgate_workspace::check::{Mode, Tool};
+use fastgate_workspace::check::{Tool, Unit};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -29,7 +28,6 @@ pub struct Ctx<'a> {
     pub project_files: &'a [String],
     /// Every tracked name, including tracked files absent from disk.
     pub tracked_files: &'a [String],
-    pub mode: Mode,
     /// The cores this unit's tool may use.
     pub threads: usize,
     /// How long one tool process may run.
@@ -202,16 +200,15 @@ fn checked(
     Ok(checked)
 }
 
-/// The unit's words in the context's mode, with its project file.
+/// The unit's words, with its project file.
 pub fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
-    let mut argv = Argv::new(unit.tool, ctx.mode, ctx.threads).ok_or_else(|| {
+    let mut argv = Argv::new(unit.tool, ctx.threads).ok_or_else(|| {
         invoke::error(
             &code::BAD_UNIT,
             format!(
-                "{}: {} has nothing to do in {:?} mode",
+                "{}: {} has nothing to do in Check mode",
                 unit.name,
-                unit.tool.name(),
-                ctx.mode
+                unit.tool.name()
             ),
         )
     })?;
@@ -232,33 +229,14 @@ pub fn checked_args(unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<Argv> {
 #[derive(Default)]
 pub struct Watch {
     pub(crate) before: Snapshot,
-    candidates: BTreeMap<String, Candidate>,
+    candidates: BTreeSet<String>,
     pub(crate) configs: BTreeSet<String>,
     /// What the unit's tool itself needs bound before it starts.
     pub(crate) native: crate::tools::Native,
 }
 
-enum Candidate {
-    Before,
-    Observed,
-    Gone,
-}
-
-impl Candidate {
-    fn advance(self, listed: bool, has_file: bool) -> Self {
-        match self {
-            Self::Before if listed && has_file => Self::Observed,
-            Self::Before => Self::Gone,
-            terminal => terminal,
-        }
-    }
-}
-
 impl Watch {
     fn start(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths) -> invoke::Result<Self> {
-        if ctx.mode != Mode::Check {
-            return Ok(Self::default());
-        }
         let WatchPaths {
             candidates,
             configs,
@@ -294,10 +272,6 @@ impl Watch {
             ));
         }
         native.observe(unit, ctx, &candidates, &before)?;
-        let candidates = candidates
-            .into_iter()
-            .map(|name| (name, Candidate::Before))
-            .collect();
         if let Some(receipts) = ctx.control.receipts {
             let mut roots = inputs::Roots::default();
             native.import_roots(unit, &mut roots)?;
@@ -321,26 +295,24 @@ impl Watch {
     }
 
     pub(crate) fn native_source(&self, file: &str) -> bool {
-        self.candidates.contains_key(file) && self.before.has_file(file)
+        self.candidates.contains(file) && self.before.has_file(file)
     }
 
     /// `Err` when a file the tool read, or a config it reads for them, was not seen before it
     /// started.
     pub fn require(&self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {
-        if ctx.mode == Mode::Check {
-            let configs = if whole_inputs_known(unit.tool) {
-                BTreeSet::new()
-            } else {
-                observed_configs(unit, ctx.root, files)?
-            };
-            if files.iter().any(|file| !self.before.has_file(file))
-                || configs.iter().any(|config| !self.before.contains(config))
-            {
-                return Err(invoke::unreadable(
-                    unit,
-                    "a native input had no pre-launch observation",
-                ));
-            }
+        let configs = if whole_inputs_known(unit.tool) {
+            BTreeSet::new()
+        } else {
+            observed_configs(unit, ctx.root, files)?
+        };
+        if files.iter().any(|file| !self.before.has_file(file))
+            || configs.iter().any(|config| !self.before.contains(config))
+        {
+            return Err(invoke::unreadable(
+                unit,
+                "a native input had no pre-launch observation",
+            ));
         }
         Ok(())
     }
@@ -431,34 +403,24 @@ impl WatchPaths {
 
 pub use publication::PublicationInputs;
 
-/// `Err` when a check's inputs changed while the tool ran. A fix changes them on purpose.
+/// `Err` when a check's inputs changed while the tool ran.
 fn unchanged(unit: &Unit, ctx: &Ctx<'_>, paths: &Paths, watch: Watch) -> invoke::Result<()> {
-    if ctx.mode != Mode::Check {
-        return Ok(());
-    }
     let (members, after) = inputs::baseline::final_view(ctx.root, watch.before.paths(), || {
         inputs::baseline::candidates(unit, ctx.root, paths)
     })
     .map_err(|why| invoke::error(&code::INPUT_CHANGED, format!("{}: {why}", unit.name)))?;
-    if members
-        .iter()
-        .any(|name| !watch.candidates.contains_key(name))
-    {
+    if !members.is_subset(&watch.candidates) {
         return Err(invoke::error(
             &code::INPUT_CHANGED,
             format!("{}: a native input candidate appeared", unit.name),
         ));
     }
-    for (name, state) in watch.candidates {
-        if matches!(
-            state.advance(members.contains(&name), after.has_file(&name)),
-            Candidate::Gone
-        ) {
-            return Err(invoke::error(
-                &code::INPUT_CHANGED,
-                format!("{}: a native input candidate disappeared", unit.name),
-            ));
-        }
+    let present = |name: &String| members.contains(name) && after.has_file(name);
+    if !watch.candidates.iter().all(present) {
+        return Err(invoke::error(
+            &code::INPUT_CHANGED,
+            format!("{}: a native input candidate disappeared", unit.name),
+        ));
     }
     let changed = after.changed_since(&watch.before);
     let Some(first) = changed.first() else {

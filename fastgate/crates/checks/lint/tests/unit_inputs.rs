@@ -232,7 +232,6 @@ fn change_during_mypy_authorization(
 ) -> (Project, fastgate_diag::findings::UnitResult) {
     use fastgate_exec::process::owned::WorkPhase;
     use fastgate_lint::{Control, Ctx};
-    use fastgate_workspace::check::Mode;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "")]);
@@ -259,7 +258,6 @@ fn change_during_mypy_authorization(
             root: p.root(),
             project_files: &p.files,
             tracked_files: &p.files,
-            mode: Mode::Check,
             threads: 1,
             limit: std::time::Duration::from_secs(30),
             control: Control {

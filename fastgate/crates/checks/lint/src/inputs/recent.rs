@@ -31,7 +31,8 @@ use std::io;
 #[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
 #[cfg(target_os = "linux")]
-use std::path::{Component, Path, PathBuf};
+use std::path::PathBuf;
+use std::path::{Component, Path};
 #[cfg(target_os = "linux")]
 use std::sync::{
     Mutex,
@@ -272,6 +273,17 @@ fn unchanged(meta: &Stat, not_before: (i64, i64)) -> io::Result<()> {
         || (meta.st_mtime, meta.st_mtime_nsec as i64) >= not_before
     {
         return Err(changed("a native input changed during the check"));
+    }
+    Ok(())
+}
+
+/// Refuses a path that is not absolute, climbs to a parent or names a credential file.
+pub(super) fn safe(path: &Path) -> io::Result<()> {
+    if !path.is_absolute()
+        || path.components().any(|part| part == Component::ParentDir)
+        || fastgate_base::forbidden(path)
+    {
+        return Err(invalid());
     }
     Ok(())
 }

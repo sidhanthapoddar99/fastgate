@@ -54,10 +54,7 @@ pub(crate) fn run(
         .filter(|name| watch.before.has_file(name))
         .cloned()
         .collect();
-    let witness = report.report.dependencies.clone();
-    let mut evidence = verified(unit, result, sources, report, &configs)?;
-    evidence.witness(witness);
-    Ok(evidence)
+    verified(unit, result, sources, report, &configs)
 }
 
 fn bind_roots(unit: &Unit, ctx: &Ctx<'_>, paths: &[String]) -> invoke::Result<()> {

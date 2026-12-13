@@ -47,43 +47,6 @@ fn is_zero(count: &usize) -> bool {
 }
 
 impl UnitResult {
-    /// Credit a stored pass after its record was verified for the current checkout. The record's
-    /// covered paths become this result's coverage, so its checked count must name exactly that
-    /// many paths; a record whose count and set disagree is refused rather than trusted.
-    pub fn from_verified_pass(
-        name: &str,
-        tool: &str,
-        version: &str,
-        files: usize,
-        checked: usize,
-        covered_paths: BTreeSet<String>,
-    ) -> Option<Self> {
-        if checked != covered_paths.len() {
-            return None;
-        }
-        let mut pass = Self::from_counted_pass(name, tool, version, files, checked)?;
-        pass.covered_paths = covered_paths;
-        Some(pass)
-    }
-
-    /// Credit a stored pass whose record keeps counts only. It proves the verdict but not which
-    /// sources were checked, so it covers no path under the gate's coverage rule.
-    pub fn from_counted_pass(
-        name: &str,
-        tool: &str,
-        version: &str,
-        files: usize,
-        checked: usize,
-    ) -> Option<Self> {
-        (checked > 0 && checked <= files).then(|| Self {
-            status: Status::Passed,
-            version: Some(version.to_owned()),
-            files,
-            checked,
-            ..Self::new(name, tool)
-        })
-    }
-
     pub fn new(name: &str, tool: &str) -> Self {
         Self {
             name: name.to_owned(),
@@ -139,8 +102,7 @@ impl UnitResult {
         self.checked
     }
 
-    /// The source paths this invocation, or the stored pass it was credited from, proved it
-    /// checked. A pass stored with counts only supplies none.
+    /// The source paths this invocation proved it checked.
     pub fn covered_paths(&self) -> &BTreeSet<String> {
         &self.covered_paths
     }
@@ -187,7 +149,6 @@ pub struct Evidence {
     answered: BTreeSet<String>,
     checked: BTreeSet<String>,
     findings: Vec<Finding>,
-    problems: Vec<Diagnostic>,
     kind: EvidenceKind,
 }
 
@@ -242,7 +203,6 @@ impl Evidence {
             answered: BTreeSet::new(),
             checked: BTreeSet::new(),
             findings: Vec::new(),
-            problems: Vec::new(),
             kind,
         }
     }
@@ -304,10 +264,6 @@ impl Evidence {
         Ok(())
     }
 
-    pub fn problem(&mut self, problem: Diagnostic) {
-        self.problems.push(problem);
-    }
-
     pub fn witness(&mut self, paths: impl IntoIterator<Item = String>) {
         self.unit.input_witness.extend(paths);
     }
@@ -319,7 +275,6 @@ impl Evidence {
         unit.checked = self.checked.len();
         unit.covered_paths = self.checked;
         unit.findings = self.findings;
-        unit.problems.extend(self.problems);
         unit.findings.sort_by(|a, b| {
             (&a.file, a.line, a.column, a.level).cmp(&(&b.file, b.line, b.column, b.level))
         });

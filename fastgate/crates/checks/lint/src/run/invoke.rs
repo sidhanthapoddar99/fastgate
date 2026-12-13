@@ -145,7 +145,7 @@ pub struct Checked {
     pub exit: InvocationExit,
 }
 
-/// The tool run over `paths` in the context's mode, its report read whole.
+/// The tool run over `paths`, its report read whole.
 pub(crate) fn check(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, paths: &[String]) -> Result<Checked> {
     check_with_policy(unit, ctx, argv, paths, |_| {
         Ok(Warnings::of(unit.tool, &unit.args))
@@ -189,8 +189,7 @@ fn decode_with_policy(
         root: ctx.root,
         cwd: &cwd,
     };
-    let native = parse::read_native(unit.tool, ctx.mode, out, place)
-        .map_err(|why| unreadable(unit, &why))?;
+    let native = parse::read_native(unit.tool, out, place).map_err(|why| unreadable(unit, &why))?;
     let warnings = policy(&native.report)?;
     let report = native
         .finish(warnings)
@@ -198,7 +197,7 @@ fn decode_with_policy(
     if let Some(budget) = ctx.control.report_budget {
         budget.charge(unit, report.findings.len())?;
     }
-    let exit = match out.code.map(|code| meaning(unit.tool, ctx.mode, code)) {
+    let exit = match out.code.map(|code| meaning(unit.tool, code)) {
         Some(Exit::Clean) => InvocationExit::Clean,
         Some(Exit::Findings) => InvocationExit::Findings,
         _ => return Err(unreadable(unit, "has no recognized check exit")),

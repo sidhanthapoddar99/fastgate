@@ -80,14 +80,13 @@ impl NativeReport {
 
 pub(crate) fn read_native(
     tool: Tool,
-    mode: Mode,
     out: &Output,
     place: Place<'_>,
 ) -> Result<NativeReport, String> {
     let code = out
         .code
         .ok_or_else(|| "the tool was ended by a signal".to_owned())?;
-    let exit = meaning(tool, mode, code);
+    let exit = meaning(tool, code);
     if exit == Exit::Other {
         return Err(format!(
             "it exited {code}, which it does not use for findings"
@@ -99,10 +98,10 @@ pub(crate) fn read_native(
         ));
     }
     // A reader's outer fault is its whole sentence; the inner one is told with the exit code.
-    let report = match crate::tools::report(tool, mode, exit, code, out, place) {
+    let report = match crate::tools::report(tool, exit, code, out, place) {
         Some(read) => read?,
         None => match crate::language::of(tool) {
-            Some(language) => language.report(tool, mode, out, place)?,
+            Some(language) => language.report(tool, Mode::Check, out, place)?,
             None => Err(format!("{} is a tool this build cannot run", tool.name())),
         },
     }

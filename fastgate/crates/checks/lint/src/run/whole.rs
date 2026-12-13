@@ -11,8 +11,7 @@ use fastgate_diag::findings::finding::{Level, Place};
 use fastgate_diag::findings::result::{
     Evidence, Invocation, InvocationExit, UnitResult, findings_fit,
 };
-use fastgate_workspace::check::Unit;
-use fastgate_workspace::check::{Discovery, Mode};
+use fastgate_workspace::check::{Discovery, Unit};
 
 pub(super) fn run(
     unit: &Unit,
@@ -43,11 +42,6 @@ fn check_selected(
     files: &[String],
 ) -> invoke::Result<invoke::Checked> {
     let batches = by_file::chunks(files);
-    if ctx.mode != Mode::Check {
-        return check_native(unit, ctx, argv, files, |_| {
-            Ok(Warnings::of(unit.tool, &unit.args))
-        });
-    }
     if batches.len() == 1 {
         return check_native(unit, ctx, argv, files, |report| {
             if report
@@ -93,14 +87,6 @@ fn check_selected(
     Ok(invoke::Checked { report, exit })
 }
 
-fn words(unit: &Unit, files: &[String]) -> Vec<String> {
-    files
-        .iter()
-        .filter_map(|file| unit.from_root(file))
-        .map(fastgate_workspace::check::paths::word)
-        .collect()
-}
-
 fn check_native(
     unit: &Unit,
     ctx: &Ctx<'_>,
@@ -108,7 +94,7 @@ fn check_native(
     files: &[String],
     policy: impl FnOnce(&Report) -> invoke::Result<Warnings>,
 ) -> invoke::Result<invoke::Checked> {
-    let checked = invoke::check_with_policy(unit, ctx, argv, &words(unit, files), policy)?;
+    let checked = invoke::check_with_policy(unit, ctx, argv, &by_file::words(unit, files), policy)?;
     crate::tools::verify_reported(unit, ctx, files, &checked.report.sources)?;
     Ok(checked)
 }

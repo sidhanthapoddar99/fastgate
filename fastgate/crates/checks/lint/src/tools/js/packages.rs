@@ -1,5 +1,6 @@
 //! Observe the installed package tree of a Node/Bun launcher and its resolved dependencies.
 
+use super::inventory::dependency;
 use crate::run::launch::{InputPaths, invalid, utf8};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -24,23 +25,18 @@ pub(crate) fn roots(
     entry: &Path,
     physical: &Path,
 ) -> io::Result<()> {
-    if in_node_modules(physical) {
+    if dependency(physical) {
         roots.dependency(project, physical)?;
-    } else if in_node_modules(entry) && !physical.starts_with(project) {
+    } else if dependency(entry) && !physical.starts_with(project) {
         let package = crate::inputs::nearest_package(physical)?.ok_or_else(invalid)?;
         roots.tree(package.to_owned());
     }
     Ok(())
 }
 
-fn in_node_modules(path: &Path) -> bool {
-    path.components()
-        .any(|part| part.as_os_str() == "node_modules")
-}
-
 pub(crate) fn inputs(entry: &Path, paths: &mut InputPaths) -> io::Result<()> {
     let physical = fastgate_base::path::canonical(entry)?;
-    if !in_node_modules(&physical) {
+    if !dependency(&physical) {
         return Ok(());
     }
     let package = crate::inputs::nearest_package(&physical)?.ok_or_else(invalid)?;

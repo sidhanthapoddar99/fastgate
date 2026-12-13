@@ -63,7 +63,7 @@ fn stamp(unit: &Unit, ctx: &Ctx<'_>, watch: &Watch) -> invoke::Result<String> {
     let mut all = Sha256::new();
     all.update(format!("{unit:?}"));
     for config in &watch.configs {
-        let text = regular::read(&ctx.root.join(config), super::settings::MAX_CONFIG)
+        let text = regular::read(&ctx.root.join(config), crate::tools::chains::MAX_CONFIG)
             .map_err(|_| invoke::unreadable(unit, &format!("could not read `{config}`")))?;
         all.update(format!("\0{config}\0{:?}\0", text.as_ref().map(Vec::len)));
         all.update(text.unwrap_or_default());

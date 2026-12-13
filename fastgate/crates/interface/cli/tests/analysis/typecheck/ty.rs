@@ -79,25 +79,6 @@ fn ty_rejects_a_clean_report_that_omits_a_glob_operand() {
 }
 
 #[test]
-fn ty_rejects_the_wrong_pinned_version() {
-    let sample = fixture("x: int = 1\n", "pkg");
-    fs::write(
-        sample.dir.path().join("app/ty"),
-        TY.replace("ty 1.0.0", "ty 1.1.0"),
-    )
-    .unwrap();
-    let (doc, out) = sample.json(&["typecheck", "python-types"]);
-    assert_eq!(code(&out), 3, "{doc}");
-    assert_eq!(doc["units"][0]["status"], "not-run");
-    assert!(
-        doc["diagnostics"][0]["cause"]
-            .as_str()
-            .unwrap()
-            .contains("did not match the configured version")
-    );
-}
-
-#[test]
 fn ty_scrubs_overrides_for_both_the_version_probe_and_check() {
     let sample = fixture("x: int = 1\n", "pkg");
     let (doc, out) = sample.json_env(

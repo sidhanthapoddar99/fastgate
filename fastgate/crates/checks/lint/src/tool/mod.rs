@@ -1,4 +1,4 @@
-//! How lint runs a tool: its command line in a mode, what its exit codes mean and how it prints
+//! How lint runs a tool: its command line, what its exit codes mean and how it prints
 //! its version.
 
 mod args;

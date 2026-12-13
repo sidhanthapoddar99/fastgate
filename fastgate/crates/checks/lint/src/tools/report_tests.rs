@@ -6,31 +6,25 @@ use crate::tool::meaning;
 use fastgate_diag::findings::finding::Place;
 use fastgate_diag::findings::finding::{Finding, Level};
 use fastgate_exec::process::capture::Output;
-use fastgate_workspace::check::{Mode, Tool};
+use fastgate_workspace::check::Tool;
 use std::path::Path;
 
 /// The report a unit's run reads from `out`, with the warning limit `warnings`.
 pub(crate) fn read_with(
     tool: Tool,
-    mode: Mode,
     out: &Output,
     place: Place<'_>,
     warnings: Warnings,
 ) -> Result<Report, String> {
-    read_native(tool, mode, out, place)?.finish(warnings)
+    read_native(tool, out, place)?.finish(warnings)
 }
 
 /// As [`read_with`], with the limit a unit with no arguments has.
-pub(crate) fn read(
-    tool: Tool,
-    mode: Mode,
-    out: &Output,
-    place: Place<'_>,
-) -> Result<Report, String> {
-    read_with(tool, mode, out, place, Warnings::of(tool, &[]))
+pub(crate) fn read(tool: Tool, out: &Output, place: Place<'_>) -> Result<Report, String> {
+    read_with(tool, out, place, Warnings::of(tool, &[]))
 }
 
-fn out(code: i32, stdout: &str, stderr: &str) -> Output {
+pub(crate) fn out(code: i32, stdout: &str, stderr: &str) -> Output {
     Output {
         code: Some(code),
         stdout: stdout.to_owned(),
@@ -38,7 +32,7 @@ fn out(code: i32, stdout: &str, stderr: &str) -> Output {
     }
 }
 
-fn place() -> Place<'static> {
+pub(crate) fn place() -> Place<'static> {
     Place {
         root: Path::new("/p"),
         cwd: Path::new("/p"),
@@ -54,11 +48,9 @@ fn every_formatter_error_block_must_be_placed() {
         "   ,-[other.ts:2:1]\n `----\nError occurred when checking code style in the above files.",
     );
     let stdout = "Checking formatting...\n";
-    let valid =
-        read(Tool::Oxfmt, Mode::Check, &out(2, stdout, &valid), place()).expect("two blocks");
+    let valid = read(Tool::Oxfmt, &out(2, stdout, &valid), place()).expect("two blocks");
     assert_eq!(valid.findings.len(), 2);
-    let error = read(Tool::Oxfmt, Mode::Check, &out(2, stdout, stderr), place())
-        .expect_err("unplaced block");
+    let error = read(Tool::Oxfmt, &out(2, stdout, stderr), place()).expect_err("unplaced block");
     assert!(
         error.contains("a formatter error has no location"),
         "{error}"
@@ -68,26 +60,26 @@ fn every_formatter_error_block_must_be_placed() {
 #[test]
 fn a_formatter_error_with_a_clean_exit_is_unreadable() {
     let stderr = "\n  x Unexpected token\n   ,-[bad.ts:1:7]\n";
-    assert!(read(Tool::Oxfmt, Mode::Check, &out(0, "", stderr), place()).is_err());
+    assert!(read(Tool::Oxfmt, &out(0, "", stderr), place()).is_err());
 }
 
 #[test]
 fn mypy_exit_2_with_a_syntax_error_is_a_finding() {
     let line = r#"{"file": "a.py", "line": 1, "column": 6, "message": "Expected a parameter", "hint": null, "code": "syntax", "severity": "error"}"#;
-    let found = read(Tool::Mypy, Mode::Check, &out(2, line, ""), place()).expect("read");
+    let found = read(Tool::Mypy, &out(2, line, ""), place()).expect("read");
     assert_eq!(found.findings[0].rule.as_deref(), Some("syntax"));
     let fixture = include_str!("../../tests/fixtures/mypy-2.4.1-syntax.jsonl");
-    let both = read(Tool::Mypy, Mode::Check, &out(2, fixture, ""), place()).expect("fixture");
+    let both = read(Tool::Mypy, &out(2, fixture, ""), place()).expect("fixture");
     assert_eq!(both.findings.len(), 2);
 }
 
 #[test]
 fn an_unreadable_report_is_quoted_short() {
     let long = format!("{}\n", "z".repeat(5000));
-    let why = read(Tool::Tsc, Mode::Check, &out(1, &long, ""), place()).expect_err("unknown");
+    let why = read(Tool::Tsc, &out(1, &long, ""), place()).expect_err("unknown");
     assert!(why.len() < 400, "{} bytes", why.len());
     let jsonl = format!("{{\"file\": \"{}\n", "q".repeat(5000));
-    let why = read(Tool::Mypy, Mode::Check, &out(1, &jsonl, ""), place()).expect_err("broken");
+    let why = read(Tool::Mypy, &out(1, &jsonl, ""), place()).expect_err("broken");
     assert!(why.len() < 400, "{} bytes", why.len());
 }
 
@@ -108,7 +100,7 @@ fn every_tool_accounts_for_stderr_before_a_clean_exit_can_pass() {
         ),
         (Tool::Tsc, ""),
     ] {
-        let why = read(tool, Mode::Check, &out(0, stdout, secret), place()).expect_err(tool.name());
+        let why = read(tool, &out(0, stdout, secret), place()).expect_err(tool.name());
         assert!(!why.contains(secret), "{why}");
     }
 }
@@ -117,15 +109,7 @@ fn every_tool_accounts_for_stderr_before_a_clean_exit_can_pass() {
 fn a_formatter_cannot_report_clean_and_no_target_together() {
     let stdout = include_str!("../../tests/fixtures/oxfmt-0.80.0-check-clean.txt");
     let no_target = "Expected at least one target file. All matched files may have been excluded by ignore rules.";
-    assert!(
-        read(
-            Tool::Oxfmt,
-            Mode::Check,
-            &out(0, stdout, no_target),
-            place()
-        )
-        .is_err()
-    );
+    assert!(read(Tool::Oxfmt, &out(0, stdout, no_target), place()).is_err());
 }
 
 #[test]
@@ -133,16 +117,7 @@ fn oxlints_warning_count_and_exit_must_agree_in_both_directions() {
     let stdout = r#"{"diagnostics":[{"message":"w","filename":"a.ts","severity":"warning"}],"number_of_files":1}"#;
     for (exit, limit) in [(1, 1), (0, 0)] {
         let out = out(exit, stdout, "");
-        assert!(
-            read_with(
-                Tool::Oxlint,
-                Mode::Check,
-                &out,
-                place(),
-                Warnings { limit: Some(limit) }
-            )
-            .is_err()
-        );
+        assert!(read_with(Tool::Oxlint, &out, place(), Warnings { limit: Some(limit) }).is_err());
     }
 }
 
@@ -152,10 +127,9 @@ fn malformed_report_errors_keep_secrets_out_of_the_cause() {
     let json = format!(
         r#"{{"diagnostics":[{{"message":"m","severity":"{secret}","filename":"a.ts"}}],"number_of_files":1}}"#
     );
-    let why =
-        read(Tool::Oxlint, Mode::Check, &out(1, &json, ""), place()).expect_err("bad severity");
+    let why = read(Tool::Oxlint, &out(1, &json, ""), place()).expect_err("bad severity");
     assert!(!why.contains(secret), "{why}");
-    let why = read(Tool::Tsc, Mode::Check, &out(1, secret, ""), place()).expect_err("bad line");
+    let why = read(Tool::Tsc, &out(1, secret, ""), place()).expect_err("bad line");
     assert!(!why.contains(secret), "{why}");
 }
 
@@ -166,38 +140,33 @@ fn a_mypy_error_with_a_hint_or_a_repeat_is_a_finding() {
         format!("{source}LOG:  Build finished in 0.1 seconds with 1 modules, and {errors} errors\n")
     };
     let missing = r#"{"file": "a.py", "line": 1, "column": 0, "end_line": 1, "end_column": 1, "message": "Cannot find implementation or library stub for module named \"nothere\"", "hint": "See https://mypy.readthedocs.io/en/stable/running_mypy.html#missing-imports", "code": "import-not-found", "severity": "error"}"#;
-    let told = read(
-        Tool::Mypy,
-        Mode::Check,
-        &out(1, missing, &summary(2)),
-        place(),
-    )
-    .expect("mypy counts the hint as an error of its own");
+    let told = read(Tool::Mypy, &out(1, missing, &summary(2)), place())
+        .expect("mypy counts the hint as an error of its own");
     assert_eq!(told.findings.len(), 1);
     assert!(told.findings[0].message.contains("missing-imports"));
     // Fewer errors than findings, or errors with nothing printed, is a report nobody can trust.
     for (stdout, errors) in [(missing, 0), ("", 1)] {
         let refused = out(1, stdout, &summary(errors));
-        assert!(read(Tool::Mypy, Mode::Check, &refused, place()).is_err());
+        assert!(read(Tool::Mypy, &refused, place()).is_err());
     }
 }
 
 #[test]
 fn a_mypy_build_summary_must_agree_with_what_it_printed() {
-    let source = "LOG:  Found source:           BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\n";
+    let source = "LOG:  Found source:           BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\nLOG:  Loaded graph with 1 nodes (0.001 sec)\n";
     let clean = format!(
         "{source}LOG:  Found 1 SCCs; largest has 1 nodes\nLOG:  Build finished in 0.1 seconds with 1 modules, and 0 errors\n"
     );
     assert_eq!(
-        read(Tool::Mypy, Mode::Check, &out(0, "", &clean), place())
+        read(Tool::Mypy, &out(0, "", &clean), place())
             .expect("native report")
             .sources,
         ["a.py"]
     );
     let mismatch =
         format!("{source}LOG:  Build finished in 0.1 seconds with 1 modules, and 2 errors\n");
-    assert!(read(Tool::Mypy, Mode::Check, &out(0, "", &mismatch), place()).is_err());
-    assert!(read(Tool::Mypy, Mode::Check, &out(0, "", source), place()).is_err());
+    assert!(read(Tool::Mypy, &out(0, "", &mismatch), place()).is_err());
+    assert!(read(Tool::Mypy, &out(0, "", source), place()).is_err());
 }
 
 #[test]
@@ -206,8 +175,7 @@ fn oxlint_rejects_zero_coordinates_before_they_reach_sarif() {
         let stdout = format!(
             r#"{{"diagnostics":[{{"message":"w","filename":"a.ts","severity":"warning","labels":[{{"span":{{"line":{line},"column":{column}}}}}]}}],"number_of_files":1}}"#
         );
-        let why = read(Tool::Oxlint, Mode::Check, &out(0, &stdout, ""), place())
-            .expect_err("invalid location");
+        let why = read(Tool::Oxlint, &out(0, &stdout, ""), place()).expect_err("invalid location");
         assert!(why.contains("invalid oxlint location"));
     }
 }
@@ -223,7 +191,6 @@ fn mypy_cannot_finish_clean_with_fewer_modules_than_sources() {
         assert!(
             read(
                 Tool::Mypy,
-                Mode::Check,
                 &out(0, "", &format!("{source}{progress}")),
                 place()
             )
@@ -243,7 +210,7 @@ fn mypy_rejects_bailouts_and_unstructured_progress_on_a_clean_exit() {
         malformed_source.to_owned(),
     ] {
         let output = out(0, "", &format!("{records}{summary}"));
-        assert!(read(Tool::Mypy, Mode::Check, &output, place()).is_err());
+        assert!(read(Tool::Mypy, &output, place()).is_err());
     }
 }
 
@@ -255,7 +222,6 @@ fn typescript_progress_moves_from_diagnostics_to_inventory_once() {
     let inventory = format!("{drive}/p/a.ts\n{drive}/p/lib.ts\n");
     let report = read(
         Tool::Tsc,
-        Mode::Check,
         &out(1, &format!("{first}{inventory}"), ""),
         place(),
     )
@@ -264,37 +230,10 @@ fn typescript_progress_moves_from_diagnostics_to_inventory_once() {
     assert_eq!(report.sources.len(), 2);
     for late in ["/p/a.ts(1,1): error TS2322: bad type\n", "  Late detail.\n"] {
         let output = out(1, &format!("{first}{inventory}{late}"), "");
-        let error = read(Tool::Tsc, Mode::Check, &output, place()).expect_err("late diagnostic");
+        let error = read(Tool::Tsc, &output, place()).expect_err("late diagnostic");
         assert!(error.contains("a diagnostic follows the TypeScript inventory"));
     }
-    assert!(
-        read(
-            Tool::Tsc,
-            Mode::Check,
-            &out(0, "  No diagnostic.\n", ""),
-            place()
-        )
-        .is_err()
-    );
-}
-
-#[test]
-fn mypy_graph_receipt_freezes_roots_and_agrees_with_the_summary() {
-    let graph = "LOG:  Loaded graph with 1 nodes (0.001 sec)\n";
-    let source = "LOG:  Found source: BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\n";
-    let summary = "LOG:  Build finished in 0.001 seconds with 1 modules, and 0 errors\n";
-    let valid = out(0, "", &format!("{source}{graph}{summary}"));
-    assert!(read(Tool::Mypy, Mode::Check, &valid, place()).is_ok());
-    for text in [
-        format!("{source}{graph}{graph}{summary}"),
-        format!("{graph}{source}{summary}"),
-        format!(
-            "{source}{graph}{}",
-            summary.replace("1 modules", "2 modules")
-        ),
-    ] {
-        assert!(read(Tool::Mypy, Mode::Check, &out(0, "", &text), place()).is_err());
-    }
+    assert!(read(Tool::Tsc, &out(0, "  No diagnostic.\n", ""), place()).is_err());
 }
 
 #[test]
@@ -302,7 +241,7 @@ fn mypy_completion_counts_distinct_roots_and_parsed_imports() {
     let inventory = "LOG:  Found source: BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\nLOG:  Parsing a.py (a)\nLOG:  Parsing helper.py (helper)\n";
     let summary = "LOG:  Build finished in 0.001 seconds with 2 modules, and 0 errors\n";
     let valid = out(0, "", &format!("{inventory}{summary}"));
-    assert!(read(Tool::Mypy, Mode::Check, &valid, place()).is_ok());
+    assert!(read(Tool::Mypy, &valid, place()).is_ok());
     for count in [1, 3] {
         let invalid = out(
             0,
@@ -312,33 +251,30 @@ fn mypy_completion_counts_distinct_roots_and_parsed_imports() {
                 summary.replace("2 modules", &format!("{count} modules"))
             ),
         );
-        assert!(read(Tool::Mypy, Mode::Check, &invalid, place()).is_err());
+        assert!(read(Tool::Mypy, &invalid, place()).is_err());
     }
 }
 
 #[test]
-fn ruff_progress_requires_a_real_timestamp_and_a_complete_message_shape() {
+fn ruff_progress_requires_a_timestamps_shape_and_a_complete_message_shape() {
     let files = "[2026-11-29][16:20:00][ruff::diagnostics][DEBUG] Checking: a.py\n[2026-11-29][16:20:00][ruff::commands::check][DEBUG] Checked 1 files in: 1ms\n";
     let known = "[2026-11-29][16:20:00][ruff::resolve][DEBUG] Using configuration file (via cwd) at: /p/ruff.toml";
     assert!(
         read(
             Tool::Ruff,
-            Mode::Check,
             &out(0, "[]", &format!("{known}\n{files}")),
             place()
         )
         .is_ok()
     );
     for note in [
-        known.replace("2026-11-29", "2026-02-30"),
-        known.replace("16:20:00", "99:99:99"),
+        known.replace("2026-11-29", "2026-1x-29"),
         known.replace("(via cwd) at: /p/ruff.toml", "arbitrary text"),
         known.replace(" (via cwd) at: /p/ruff.toml", ""),
     ] {
         assert!(
             read(
                 Tool::Ruff,
-                Mode::Check,
                 &out(0, "[]", &format!("{note}\n{files}")),
                 place()
             )
@@ -356,12 +292,12 @@ fn mypy_must_use_one_path_for_each_module_it_counts() {
         "LOG:  Parsing b.py (a)\n",
     ] {
         let output = out(0, "", &format!("{root}{record}{summary}"));
-        let error = read(Tool::Mypy, Mode::Check, &output, place()).expect_err("contradiction");
+        let error = read(Tool::Mypy, &output, place()).expect_err("contradiction");
         assert!(error.contains("more than one path for the same module"));
     }
     let parsed = format!("LOG:  Parsing {} (a)\n", place().cwd.join("a.py").display());
     let output = out(0, "", &format!("{root}{parsed}{summary}"));
-    assert!(read(Tool::Mypy, Mode::Check, &output, place()).is_ok());
+    assert!(read(Tool::Mypy, &output, place()).is_ok());
 }
 
 #[test]
@@ -373,8 +309,7 @@ fn mypy_cannot_alias_a_module_through_a_parent_component() {
         format!("{root}{parsing}{summary}"),
         format!("{}{summary}", root.replace("'a.py'", "'link/../a.py'")),
     ] {
-        let err = read(Tool::Mypy, Mode::Check, &out(0, "", &report), place())
-            .expect_err("parent component");
+        let err = read(Tool::Mypy, &out(0, "", &report), place()).expect_err("parent component");
         assert!(err.contains("invalid mypy"));
     }
 }
@@ -392,12 +327,7 @@ fn mypy_with_a_cache_must_still_name_every_module_of_its_graph() {
     let fresh = "LOG:  Metadata fresh for a: file a.py\nLOG:  Metadata fresh for b: file b.py\n";
     let check = |code: i32, stdout: &str, log: &str| {
         let stderr = format!("{roots}{log}");
-        read(
-            Tool::Mypy,
-            Mode::Check,
-            &out(code, stdout, &stderr),
-            place(),
-        )
+        read(Tool::Mypy, &out(code, stdout, &stderr), place())
     };
 
     // A cold cache parses and writes every module.
@@ -459,7 +389,7 @@ fn mypy_with_a_cache_must_still_name_every_module_of_its_graph() {
 }
 
 fn agrees_for(tool: Tool, code: i32, found: &[Finding]) -> Result<(), String> {
-    agrees(meaning(tool, Mode::Check, code), code, found)
+    agrees(meaning(tool, code), code, found)
 }
 
 #[test]
@@ -499,5 +429,5 @@ fn a_signal_is_never_a_result() {
         code: None,
         ..Output::default()
     };
-    assert!(read(Tool::Ruff, Mode::Check, &out, place()).is_err());
+    assert!(read(Tool::Ruff, &out, place()).is_err());
 }

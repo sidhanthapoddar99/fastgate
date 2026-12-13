@@ -29,13 +29,11 @@ pub(crate) fn run(
             &owned
         }
     };
-    let capture = Capture {
-        command: &command,
-        session,
-        limit: launch.limit,
-        control,
-    };
-    let run = || capture.run();
+    let bytes = control.report_budget.map_or_else(
+        || ByteBudget::new(MAX_OUTPUT),
+        |budget| budget.capture_budget(),
+    );
+    let run = || session.run_checked(&command, launch.limit, bytes, control.before_child);
     if control.inherit_affinity {
         run()
     } else {
@@ -60,32 +58,6 @@ pub(crate) fn command(
     command.env("NO_COLOR", "1").env("FORCE_COLOR", "0");
     configure(&mut command);
     Ok(command)
-}
-
-/// One child's capture.
-struct Capture<'a> {
-    command: &'a Command,
-    session: &'a Session,
-    limit: Duration,
-    control: Control<'a>,
-}
-
-impl<'a> Capture<'a> {
-    fn run(&self) -> Result<Output, Failed> {
-        self.session.run_checked(
-            self.command,
-            self.limit,
-            self.bytes(),
-            self.control.before_child,
-        )
-    }
-
-    fn bytes(&self) -> ByteBudget {
-        self.control.report_budget.map_or_else(
-            || ByteBudget::new(MAX_OUTPUT),
-            |budget| budget.capture_budget(),
-        )
-    }
 }
 
 #[cfg(all(unix, test))]

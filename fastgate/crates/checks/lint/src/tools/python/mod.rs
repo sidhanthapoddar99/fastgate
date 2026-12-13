@@ -14,7 +14,7 @@ use crate::run::{Ctx, invoke};
 use crate::tool::Exit;
 use crate::tools::ThreadLimit;
 use fastgate_diag::findings::finding::Place;
-use fastgate_workspace::check::{Mode, Tool, Unit};
+use fastgate_workspace::check::{Tool, Unit};
 use std::path::Path;
 use std::process::Command;
 
@@ -33,36 +33,13 @@ pub(crate) const RESOLUTION_NAMES: &[&str] =
 pub(crate) const REMOVED_ENV: &[&str] = &["RUFF_OUTPUT_FILE", "MYPY_CACHE_DIR"];
 
 /// The words before and after the project's arguments.
-pub(crate) fn command(
-    tool: Tool,
-    mode: Mode,
-) -> Option<(&'static [&'static str], &'static [&'static str])> {
-    Some(match (tool, mode) {
-        (Tool::Ruff, Mode::Check) => (
+pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [&'static str])> {
+    Some(match tool {
+        Tool::Ruff => (
             &["check", "--output-format", "json", "--verbose"],
             &["--no-fix", "--no-fix-only", "--no-cache", "--force-exclude"],
         ),
-        (Tool::Ruff, Mode::Fix) => (
-            &["check", "--output-format", "json", "--verbose"],
-            &[
-                "--fix",
-                "--no-unsafe-fixes",
-                "--no-fix-only",
-                "--force-exclude",
-                "--no-cache",
-            ],
-        ),
-        (Tool::Ruff, Mode::FixUnsafe) => (
-            &["check", "--output-format", "json", "--verbose"],
-            &[
-                "--fix",
-                "--unsafe-fixes",
-                "--no-fix-only",
-                "--force-exclude",
-                "--no-cache",
-            ],
-        ),
-        (Tool::Ty, _) => (
+        Tool::Ty => (
             &[
                 "check",
                 "--output-format",
@@ -74,7 +51,7 @@ pub(crate) fn command(
             ],
             &["--error-on-warning"],
         ),
-        (Tool::Mypy, _) => (
+        Tool::Mypy => (
             &["-O", "json", "-v"],
             &["--no-incremental", MYPY_NULL_CACHE, "--junit-xml="],
         ),
@@ -104,13 +81,11 @@ pub(crate) fn thread_limit(tool: Tool, n: &str) -> Option<ThreadLimit> {
 /// - Ruff: 1 violations, 2 abnormal end (a bad config or argument).
 /// - mypy: 1 errors, 2 a blocking error such as a syntax error, still reported.
 /// - ty: 1 diagnostics.
-pub(crate) fn exit(tool: Tool, mode: Mode, code: i32) -> Option<Exit> {
-    Some(match (tool, mode, code) {
-        (Tool::Ruff | Tool::Ty, Mode::Check, 1) => Exit::Findings,
-        (Tool::Mypy, Mode::Check, 1 | 2) => Exit::Findings,
-        // Fixing reports what is left, and exits 1 when something is.
-        (Tool::Ruff, Mode::Fix | Mode::FixUnsafe, 1) => Exit::Findings,
-        (Tool::Ruff | Tool::Mypy | Tool::Ty, _, _) => Exit::Other,
+pub(crate) fn exit(tool: Tool, code: i32) -> Option<Exit> {
+    Some(match (tool, code) {
+        (Tool::Ruff | Tool::Ty, 1) => Exit::Findings,
+        (Tool::Mypy, 1 | 2) => Exit::Findings,
+        (Tool::Ruff | Tool::Mypy | Tool::Ty, _) => Exit::Other,
         _ => return None,
     })
 }
@@ -139,26 +114,6 @@ pub(crate) fn over_limit(tool: Tool, warned: usize) -> Option<String> {
     (tool == Tool::Ty).then(|| format!("{warned} ty warning(s) fail this check"))
 }
 
-/// Whether the tool writes its progress or inventory to stderr.
-pub(crate) fn reports_on_stderr(tool: Tool) -> bool {
-    matches!(tool, Tool::Mypy | Tool::Ruff | Tool::Ty)
-}
-
-/// Whether the tool reads the project's other files besides the ones it checks.
-pub(crate) fn reads_project_files(tool: Tool) -> bool {
-    matches!(tool, Tool::Mypy | Tool::Ty)
-}
-
-/// Whether the tool checks a whole program, so a changed file can change any finding.
-pub(crate) fn checks_whole_program(tool: Tool) -> bool {
-    matches!(tool, Tool::Mypy | Tool::Ty)
-}
-
-/// Whether the tool runs on one thread, so its lane gives it one.
-pub(crate) fn single_threaded(tool: Tool) -> bool {
-    tool == Tool::Mypy
-}
-
 /// The variables the tool's process gets besides the thread limit.
 pub(crate) fn environment(command: &mut Command, tool: Tool, _ctx: &Ctx<'_>) {
     match tool {
@@ -175,13 +130,6 @@ pub(crate) fn environment(command: &mut Command, tool: Tool, _ctx: &Ctx<'_>) {
         }
         _ => {}
     }
-}
-
-/// Whether a lister's whole output says it found no file to list, which is not a fault.
-pub(crate) fn quiet_empty_listing(tool: Tool, stdout: &str, stderr: &str) -> bool {
-    stdout.is_empty()
-        && tool == Tool::Ruff
-        && stderr == "warning: No Python files found under the given path(s)\n"
 }
 
 /// Whether a path is a source a Python checker walking its folders reads.

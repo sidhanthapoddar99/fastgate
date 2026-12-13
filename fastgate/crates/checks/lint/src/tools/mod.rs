@@ -19,7 +19,7 @@ use fastgate_diag::findings::finding::Place;
 use fastgate_diag::findings::result::{Evidence, UnitResult};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::Output;
-use fastgate_workspace::check::{Discovery, Mode, Tool, Unit};
+use fastgate_workspace::check::{Discovery, Tool, Unit};
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -30,11 +30,8 @@ use std::process::Command;
 pub(crate) type Read = Result<Result<Report, String>, String>;
 
 /// The words before and after the project's arguments; `None` for a tool neither module owns.
-pub(crate) fn command(
-    tool: Tool,
-    mode: Mode,
-) -> Option<(&'static [&'static str], &'static [&'static str])> {
-    python::command(tool, mode).or_else(|| js::command(tool, mode))
+pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [&'static str])> {
+    python::command(tool).or_else(|| js::command(tool))
 }
 
 /// Turns on the cache a tool keeps between runs, for a unit that asks for it.
@@ -51,9 +48,9 @@ pub(crate) fn thread_limit(tool: Tool, n: &str) -> ThreadLimit {
 }
 
 /// What a nonzero exit code means; `Other` for a code the tool does not use for findings.
-pub(crate) fn exit(tool: Tool, mode: Mode, code: i32) -> Exit {
-    python::exit(tool, mode, code)
-        .or_else(|| js::exit(tool, mode, code))
+pub(crate) fn exit(tool: Tool, code: i32) -> Exit {
+    python::exit(tool, code)
+        .or_else(|| js::exit(tool, code))
         .unwrap_or(Exit::Other)
 }
 
@@ -74,25 +71,24 @@ pub(crate) fn over_limit(tool: Tool, warned: usize) -> Option<String> {
 
 /// Whether the tool writes its progress, inventory or findings to stderr.
 pub(crate) fn reports_on_stderr(tool: Tool) -> bool {
-    python::reports_on_stderr(tool) || js::reports_on_stderr(tool)
+    matches!(tool, Tool::Mypy | Tool::Ruff | Tool::Ty | Tool::Oxfmt)
 }
 
 /// Whether the tool explicitly reports an empty input, which needs no finding to agree with.
 pub(crate) fn reports_empty_input(tool: Tool) -> bool {
-    js::reports_empty_input(tool)
+    tool == Tool::Oxfmt
 }
 
 /// The tool's report read whole; `None` for a tool neither module owns.
 pub(crate) fn report(
     tool: Tool,
-    mode: Mode,
     exit: Exit,
     code: i32,
     out: &Output,
     place: Place<'_>,
 ) -> Option<Read> {
     python::parse::report(tool, code, out, place)
-        .or_else(|| js::parse::report(tool, mode, exit, code, out, place))
+        .or_else(|| js::parse::report(tool, exit, code, out, place))
 }
 
 /// The whole-unit check of a type checker that proves its own inventory; `None` for a tool the
@@ -135,28 +131,30 @@ pub(crate) fn verify_reported(
 
 /// Whether a lister's whole output says it found no file, which is not a fault.
 pub(crate) fn quiet_empty_listing(tool: Tool, stdout: &str, stderr: &str) -> bool {
-    python::quiet_empty_listing(tool, stdout, stderr)
+    stdout.is_empty()
+        && tool == Tool::Ruff
+        && stderr == "warning: No Python files found under the given path(s)\n"
 }
 
 /// Whether the tool reads the project's other files besides the ones it checks, so the snapshot
 /// before it starts covers them all.
 pub(crate) fn reads_project_files(tool: Tool) -> bool {
-    python::reads_project_files(tool)
+    matches!(tool, Tool::Mypy | Tool::Ty)
 }
 
 /// Whether the tool checks a whole program, so a partial scope becomes the whole unit.
 pub(crate) fn checks_whole_program(tool: Tool) -> bool {
-    python::checks_whole_program(tool) || js::checks_whole_program(tool)
+    matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc)
 }
 
 /// Whether the tool runs on one thread, so its lane gives it one.
 pub(crate) fn single_threaded(tool: Tool) -> bool {
-    python::single_threaded(tool)
+    tool == Tool::Mypy
 }
 
 /// Whether the tool's units share one walk of the checkout for their native candidates.
 pub(crate) fn shares_project_walk(tool: Tool) -> bool {
-    js::shares_project_walk(tool)
+    tool == Tool::Tsc
 }
 
 /// Whether a file a native walk finds is a source the walking tool reads.

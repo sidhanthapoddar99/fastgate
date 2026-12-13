@@ -1,8 +1,7 @@
 #!/bin/sh
 # A stand-in for Ruff 0.17. It prints `version.txt` for --version, lists its files for
 # --show-files, and otherwise reports one F401 finding per file that holds the word in
-# `--config FILE`, or `bad`. A file importing `foo` is bad once a folder `foo` sits beside it, as
-# Ruff's import sorting reads the tree. `state` makes it crash, die, print garbage or edit files.
+# `--config FILE`, or `bad`. `state` makes it crash, die, print garbage or edit files.
 printf 'argv: %s\n' "$*" >> calls.log
 if [ "$1" = "--version" ]; then cat version.txt 2>/dev/null || echo "ruff 0.17.6"; exit 0; fi
 [ -n "$RAYON_NUM_THREADS" ] && printf 'rayon: %s\n' "$RAYON_NUM_THREADS" >> calls.log
@@ -41,7 +40,6 @@ for f in $files; do
   checked=$((checked + 1))
   hit=0
   grep -q "$word" "$f" && hit=1
-  grep -q "import foo" "$f" && [ -d "$(dirname "$f")/foo" ] && hit=1
   if [ $hit = 1 ]; then
     item="{\"code\":\"F401\",\"filename\":\"$(pwd)/$f\",\"location\":{\"row\":1,\"column\":1},\"message\":\"bad\",\"fix\":null}"
     if [ -z "$out" ]; then out="$item"; else out="$out,$item"; fi

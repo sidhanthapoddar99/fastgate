@@ -28,6 +28,7 @@ fn a_formatter_checks_all_inputs_each_time() {
     assert_eq!((second.checked(), second.status()), (2, Status::Failed));
     assert_eq!(second.findings(), first.findings());
     assert!(p.calls().contains("src/a.ts") && p.calls().contains("src/b.ts"));
+    p.clear_calls();
     std::fs::write(p.root().join("app/src/b.ts"), "const b = 2;\n").expect("edit");
     let edited = p.run(&unit);
     assert_eq!((edited.checked(), edited.status()), (2, Status::Passed));
@@ -36,21 +37,6 @@ fn a_formatter_checks_all_inputs_each_time() {
         "{}",
         p.calls()
     );
-}
-
-#[test]
-fn a_linter_runs_the_whole_unit_again_after_any_change() {
-    let p = Project::new(
-        Tool::Ruff,
-        &[("app/pkg/a.py", "x = 1\n"), ("app/pkg/b.py", "bad = 1\n")],
-    );
-    let unit = p.unit(Tool::Ruff, &["pkg"], &[]);
-    assert_eq!(p.run(&unit).status(), Status::Failed);
-    let warm = p.run(&unit);
-    assert_eq!((warm.checked(), warm.status()), (2, Status::Failed));
-    std::fs::write(p.root().join("app/pkg/b.py"), "fixed = 1\n").expect("edit");
-    let r = p.run(&unit);
-    assert_eq!((r.checked(), r.status()), (2, Status::Passed));
 }
 
 #[test]

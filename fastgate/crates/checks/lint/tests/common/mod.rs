@@ -4,7 +4,7 @@
 
 use fastgate_diag::findings::UnitResult;
 use fastgate_lint::{Ctx, Job, Scope, run_jobs};
-use fastgate_workspace::check::{Mode, Tool, Unit};
+use fastgate_workspace::check::{Tool, Unit};
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
@@ -102,7 +102,7 @@ impl Project {
     }
 
     pub(crate) fn run(&self, unit: &Unit) -> UnitResult {
-        self.run_with(unit, Mode::Check, 4)
+        self.run_with(unit, 4)
     }
 
     pub(crate) fn run_limit(&self, unit: &Unit, limit: Duration) -> UnitResult {
@@ -112,7 +112,6 @@ impl Project {
                 root: self.root(),
                 project_files: &self.files,
                 tracked_files: &self.files,
-                mode: Mode::Check,
                 threads: 1,
                 limit,
                 control: Default::default(),
@@ -121,12 +120,11 @@ impl Project {
         )
     }
 
-    pub(crate) fn run_with(&self, unit: &Unit, mode: Mode, cores: usize) -> UnitResult {
+    pub(crate) fn run_with(&self, unit: &Unit, cores: usize) -> UnitResult {
         let ctx = Ctx {
             root: self.root(),
             project_files: &self.files,
             tracked_files: &self.files,
-            mode,
             threads: cores,
             limit: Duration::from_secs(30),
             control: Default::default(),

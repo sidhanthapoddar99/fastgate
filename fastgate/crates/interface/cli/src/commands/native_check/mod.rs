@@ -252,7 +252,6 @@ fn check_context<'a>(
         root: &loaded.root,
         project_files: &pick.files,
         tracked_files: &pick.tracked,
-        mode: fastgate_workspace::check::Mode::Check,
         threads,
         limit: fastgate_workspace::config::DEFAULT_TIMEOUT,
         control: fastgate_lint::Control {

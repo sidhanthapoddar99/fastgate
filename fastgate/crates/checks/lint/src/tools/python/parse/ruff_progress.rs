@@ -66,43 +66,16 @@ fn debug(line: &str) -> Option<(&str, &str)> {
     let (header, message) = line.split_once("][DEBUG] ")?;
     let (date, rest) = header.strip_prefix('[')?.split_once("][")?;
     let (time, target) = rest.split_once("][")?;
-    (valid_date(date) && valid_time(time)).then_some((target, message))
+    (shaped(date, "0000-00-00") && shaped(time, "00:00:00")).then_some((target, message))
 }
 
-fn valid_date(date: &str) -> bool {
-    let fields: Vec<_> = date.split('-').collect();
-    let [year, month, day] = fields.as_slice() else {
-        return false;
-    };
-    let (Some(year), Some(month), Some(day)) = (digits(year, 4), digits(month, 2), digits(day, 2))
-    else {
-        return false;
-    };
-    let leap = year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400));
-    let limit = match month {
-        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
-        4 | 6 | 9 | 11 => 30,
-        2 if leap => 29,
-        2 => 28,
-        _ => return false,
-    };
-    year > 0 && (1..=limit).contains(&day)
-}
-
-fn valid_time(time: &str) -> bool {
-    let fields: Vec<_> = time.split(':').collect();
-    let [hour, minute, second] = fields.as_slice() else {
-        return false;
-    };
-    digits(hour, 2).is_some_and(|n| n < 24)
-        && digits(minute, 2).is_some_and(|n| n < 60)
-        && digits(second, 2).is_some_and(|n| n < 60)
-}
-
-fn digits(text: &str, width: usize) -> Option<u32> {
-    (text.len() == width && text.bytes().all(|byte| byte.is_ascii_digit()))
-        .then(|| text.parse().ok())
-        .flatten()
+/// Whether `text` holds a digit at each `0` of `shape` and the same separators elsewhere.
+fn shaped(text: &str, shape: &str) -> bool {
+    text.len() == shape.len()
+        && text.bytes().zip(shape.bytes()).all(|(byte, at)| match at {
+            b'0' => byte.is_ascii_digit(),
+            separator => byte == separator,
+        })
 }
 
 fn summary(message: &str) -> Option<usize> {

@@ -184,7 +184,7 @@ mod tests {
     use crate::parse;
     use fastgate_diag::findings::finding::{Level, Place};
     use fastgate_exec::process::capture::Output;
-    use fastgate_workspace::check::{Mode, Tool};
+    use fastgate_workspace::check::Tool;
     use std::path::Path;
 
     /// ty's inventory of one checked file, named by an absolute path on this platform.
@@ -220,7 +220,7 @@ mod tests {
             root: Path::new("/p"),
             cwd: Path::new("/p"),
         };
-        crate::tools::report_tests::read(Tool::Ty, Mode::Check, &output, place)
+        crate::tools::report_tests::read(Tool::Ty, &output, place)
     }
 
     #[test]

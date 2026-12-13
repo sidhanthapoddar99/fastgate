@@ -14,16 +14,16 @@ pub enum Exit {
     Other,
 }
 
-/// What `code` means for `tool` in `mode`. 0 is always clean; each tool's module reads the rest
+/// What `code` means for `tool`. 0 is always clean; each tool's module reads the rest
 /// of its codes, and a tool a language crate owns reads them from that language.
-pub fn meaning(tool: Tool, mode: Mode, code: i32) -> Exit {
+pub fn meaning(tool: Tool, code: i32) -> Exit {
     if code != 0
         && let Some(language) = crate::language::of(tool)
     {
-        return language.exit(tool, mode, code);
+        return language.exit(tool, Mode::Check, code);
     }
     if code == 0 {
         return Exit::Clean;
     }
-    crate::tools::exit(tool, mode, code)
+    crate::tools::exit(tool, code)
 }

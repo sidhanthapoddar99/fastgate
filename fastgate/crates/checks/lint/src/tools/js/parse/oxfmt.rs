@@ -28,7 +28,6 @@ use crate::parse::Report;
 use crate::tool::Exit;
 use fastgate_diag::findings::finding::{Finding, Fix, Level, Place};
 use fastgate_exec::process::capture::Output;
-use fastgate_workspace::check::Mode;
 
 const HEADER: &str = "Checking formatting...";
 const ALL_GOOD: &str = "All matched files use the correct format.";
@@ -45,14 +44,13 @@ enum Stderr {
 }
 
 pub(super) fn read(
-    mode: Mode,
     exit: Exit,
     code: i32,
     out: &Output,
     place: Place<'_>,
 ) -> Result<Report, String> {
     let mut lines = out.stdout.lines().filter(|line| !line.is_empty());
-    if mode == Mode::Check && lines.next() != Some(HEADER) {
+    if lines.next() != Some(HEADER) {
         return Err("missing check header".into());
     }
     let errors = errors(&out.stderr, place)?;
@@ -67,7 +65,7 @@ pub(super) fn read(
             Ok(report(found, None))
         }
         (Exit::Clean, 0, Stderr::Empty) | (Exit::Findings, 1, Stderr::Empty) => {
-            finished(mode, exit, &lines, place)
+            finished(exit, &lines, place)
         }
         _ => Err("the formatter's exit and streams disagree".into()),
     }
@@ -81,14 +79,12 @@ fn report(findings: Vec<Finding>, checked: Option<usize>) -> Report {
     }
 }
 
-fn finished(mode: Mode, exit: Exit, lines: &[&str], place: Place<'_>) -> Result<Report, String> {
+fn finished(exit: Exit, lines: &[&str], place: Place<'_>) -> Result<Report, String> {
     let (&summary, lines) = lines.split_last().ok_or("missing file count")?;
     let checked = finished_count(summary).ok_or("invalid file count")?;
-    let found = match (mode, exit, lines) {
-        (Mode::Check, Exit::Clean, [ALL_GOOD]) | (Mode::Fix | Mode::FixUnsafe, Exit::Clean, []) => {
-            Vec::new()
-        }
-        (Mode::Check, Exit::Findings, [items @ .., summary]) => {
+    let found = match (exit, lines) {
+        (Exit::Clean, [ALL_GOOD]) => Vec::new(),
+        (Exit::Findings, [items @ .., summary]) => {
             let found = changed(items, place)?;
             if found.is_empty()
                 || found.len() > checked
@@ -239,25 +235,8 @@ fn placed(message: &str, at: &str, place: Place<'_>) -> Option<Finding> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::tools::report_tests::read as check;
+    use crate::tools::report_tests::{out, place, read as check};
     use fastgate_workspace::check::Tool;
-    use std::path::Path;
-
-    fn place() -> Place<'static> {
-        Place {
-            root: Path::new("/p"),
-            cwd: Path::new("/p"),
-        }
-    }
-
-    fn out(code: i32, stdout: &str, stderr: &str) -> Output {
-        Output {
-            code: Some(code),
-            stdout: stdout.to_owned(),
-            stderr: stderr.to_owned(),
-        }
-    }
 
     fn fixture(name: &str) -> &'static str {
         match name {
@@ -269,21 +248,9 @@ mod tests {
 
     #[test]
     fn reads_oxfmt_0_80_check() {
-        let clean = check(
-            Tool::Oxfmt,
-            Mode::Check,
-            &out(0, fixture("clean"), ""),
-            place(),
-        )
-        .expect("clean");
+        let clean = check(Tool::Oxfmt, &out(0, fixture("clean"), ""), place()).expect("clean");
         assert_eq!((clean.findings.len(), clean.checked), (0, Some(1)));
-        let r = check(
-            Tool::Oxfmt,
-            Mode::Check,
-            &out(1, fixture("issues"), ""),
-            place(),
-        )
-        .expect("issues");
+        let r = check(Tool::Oxfmt, &out(1, fixture("issues"), ""), place()).expect("issues");
         let files: Vec<_> = r
             .findings
             .iter()
@@ -296,13 +263,7 @@ mod tests {
     #[test]
     fn reads_a_parse_error_and_the_all_ignored_case() {
         let stdout = "Checking formatting...\n\nsrc/a.ts (0ms)\n";
-        let r = check(
-            Tool::Oxfmt,
-            Mode::Check,
-            &out(2, stdout, fixture("parse")),
-            place(),
-        )
-        .expect("read");
+        let r = check(Tool::Oxfmt, &out(2, stdout, fixture("parse")), place()).expect("read");
         assert_eq!(r.findings.len(), 2);
         assert_eq!(r.findings[1].file.as_deref(), Some("bad.ts"));
         assert_eq!(
@@ -317,7 +278,7 @@ mod tests {
             "Expected at least one target file. All matched files may have been excluded by ignore rules.\n",
         );
         assert_eq!(
-            check(Tool::Oxfmt, Mode::Check, &ignored, place())
+            check(Tool::Oxfmt, &ignored, place())
                 .expect("ignored")
                 .checked,
             Some(0)
@@ -326,21 +287,12 @@ mod tests {
 
     #[test]
     fn output_that_does_not_explain_the_exit_is_unreadable() {
-        assert!(check(Tool::Oxfmt, Mode::Check, &out(1, "", ""), place()).is_err());
-        assert!(check(Tool::Oxfmt, Mode::Check, &out(2, "", "panic"), place()).is_err());
+        assert!(check(Tool::Oxfmt, &out(1, "", ""), place()).is_err());
+        assert!(check(Tool::Oxfmt, &out(2, "", "panic"), place()).is_err());
+        assert!(check(Tool::Oxfmt, &out(0, "src/a.ts (0ms)\n", ""), place()).is_err());
         assert!(
             check(
                 Tool::Oxfmt,
-                Mode::Check,
-                &out(0, "src/a.ts (0ms)\n", ""),
-                place()
-            )
-            .is_err()
-        );
-        assert!(
-            check(
-                Tool::Oxfmt,
-                Mode::Check,
                 &out(0, "Checking formatting...\n", ""),
                 place()
             )
@@ -348,15 +300,6 @@ mod tests {
             "no count"
         );
         let wrong_count = "src/a.ts (0ms)\nFormat issues found in above 2 files. Run without `--check` to fix.\nFinished in 0ms on 3 files using 1 threads.\n";
-        assert!(check(Tool::Oxfmt, Mode::Check, &out(1, wrong_count, ""), place()).is_err());
-        assert!(
-            check(
-                Tool::Oxfmt,
-                Mode::Fix,
-                &out(0, "Finished in 3ms on 1 files using 1 threads.", ""),
-                place()
-            )
-            .is_ok()
-        );
+        assert!(check(Tool::Oxfmt, &out(1, wrong_count, ""), place()).is_err());
     }
 }

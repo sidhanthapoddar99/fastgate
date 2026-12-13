@@ -8,7 +8,7 @@ pub(super) const TSC: &str = r#"
 case "$PWD" in */app|*/peer) prefix=; top=${PWD%/*} ;; *) prefix=app/; top=$PWD ;; esac
 if [ "$1" = "--version" ]; then
     printf '%s\n' version >> "$top/.git/tsc.versions"
-    if [ -f "$top/.git/wrong-tsc" ]; then echo 'Version 8.0.0'; else echo 'Version 7.0.2'; fi
+    echo 'Version 7.0.2'
     exit 0
 fi
 case "$*" in *--showConfig*) echo '{"compilerOptions":{}}'; exit 0 ;; esac
@@ -197,21 +197,4 @@ fn normalized_typecheck_roots_cover_git_ignored_program_sources() {
         assert_eq!(unit["status"], "failed", "{unit}");
         assert_eq!(unit["findings"][0]["rule"], "TS2322", "{unit}");
     }
-}
-
-#[test]
-fn a_new_version_probe_detects_a_tool_version_change() {
-    let sample = fixture("");
-    let root = sample.dir.path();
-    run(&sample, 0, &["app-types"]);
-    fs::write(root.join(".git/wrong-tsc"), "").unwrap();
-    let changed = run(&sample, 3, &["app-types"]);
-    assert!(
-        changed["diagnostics"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|d| d["code"] == "FG9003"),
-        "{changed}"
-    );
 }

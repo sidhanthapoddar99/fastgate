@@ -3,7 +3,7 @@
 use crate::common::{Project, codes};
 use fastgate_diag::findings::Status;
 use fastgate_lint::{Control, Ctx, ReportBudget};
-use fastgate_workspace::check::{Mode, Tool};
+use fastgate_workspace::check::Tool;
 
 #[test]
 fn the_formatter_checks_every_kind_it_formats_not_a_fixed_list() {
@@ -67,64 +67,20 @@ fn a_path_that_starts_with_a_dash_is_never_read_as_an_option() {
 }
 
 #[test]
-fn a_changed_config_changes_the_result() {
-    let p = Project::new(
-        Tool::Ruff,
-        &[
-            ("app/policy.txt", "bad"),
-            ("app/pkg/a.py", "x = 1\n"),
-            ("app/pkg/b.py", "bad\n"),
-        ],
-    );
-    let unit = p.unit(Tool::Ruff, &["pkg"], &["--config", "policy.txt"]);
-    assert_eq!(p.run(&unit).findings().len(), 1);
-    std::fs::write(p.root().join("app/policy.txt"), "x").expect("policy");
-    let r = p.run(&unit);
-    let files: Vec<_> = r
-        .findings()
-        .iter()
-        .filter_map(|f| f.file.as_deref())
-        .collect();
-    assert_eq!(files, ["app/pkg/a.py"]);
-}
-
-#[test]
-fn a_new_module_changes_the_result_for_an_unchanged_file() {
-    let mut p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "import foo\n")]);
-    let unit = p.unit(Tool::Ruff, &["pkg"], &[]);
-    assert_eq!(p.run(&unit).status(), Status::Passed);
-    p.put("app/pkg/foo/__init__.py", "");
-    let r = p.run(&unit);
-    assert_eq!(
-        r.status(),
-        Status::Failed,
-        "the import's kind changed with the tree"
-    );
-}
-
-#[test]
 fn each_tool_is_held_to_the_cores_it_was_given() {
     let threads = std::thread::available_parallelism()
         .expect("fixture CPU allowance")
         .get()
         .min(3);
     let p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
-    p.run_with(
-        &p.unit(Tool::Ruff, &["pkg"], &[]),
-        fastgate_workspace::check::Mode::Check,
-        3,
-    );
+    p.run_with(&p.unit(Tool::Ruff, &["pkg"], &[]), 3);
     assert!(
         p.calls().contains(&format!("rayon: {threads}")),
         "{}",
         p.calls()
     );
     let t = Project::new(Tool::Tsc, &[("app/tsconfig.json", "{}"), ("app/a.ts", "")]);
-    t.run_with(
-        &t.unit(Tool::Tsc, &[], &[]),
-        fastgate_workspace::check::Mode::Check,
-        3,
-    );
+    t.run_with(&t.unit(Tool::Tsc, &[], &[]), 3);
     assert!(
         t.calls().contains(&format!("--checkers {threads}")),
         "{}",
@@ -674,7 +630,6 @@ fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
             root: p.root(),
             project_files: &p.files,
             tracked_files: &p.files,
-            mode: Mode::Check,
             threads: 1,
             limit: std::time::Duration::from_secs(30),
             control: Control {

@@ -1,7 +1,7 @@
 use super::{Claim, rule};
 use crate::commands::native_check::Kind;
 use fastgate_diag::codes::lint;
-use fastgate_diag::findings::{Status, UnitResult};
+use fastgate_diag::findings::result::{Evidence, Invocation, InvocationExit, Status, UnitResult};
 use fastgate_workspace::select::Rung;
 use std::collections::BTreeSet;
 
@@ -13,21 +13,26 @@ fn set(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(|name| (*name).to_owned()).collect()
 }
 
-fn stored(covered: &[&str]) -> UnitResult {
-    UnitResult::from_verified_pass(
-        "web-tsc",
-        "tsc",
-        "7.0.2",
-        covered.len() + 1,
-        covered.len(),
-        set(covered),
-    )
-    .expect("a stored pass whose count matches its covered paths")
+fn passed(covered: &[&str]) -> UnitResult {
+    let files = paths(covered);
+    let mut evidence = Evidence::files(UnitResult::new("web-tsc", "tsc"), &files);
+    evidence
+        .record_invocation(Invocation {
+            unit: ("web-tsc", "tsc"),
+            exit: InvocationExit::Clean,
+            supplied: &files,
+            checked: &files,
+            excluded: &[],
+            dependencies: &[],
+            findings: Vec::new(),
+        })
+        .expect("a clean check of every file");
+    evidence.finish()
 }
 
 #[test]
 fn a_verified_pass_that_carries_its_covered_paths_satisfies_the_rule() {
-    let unit = stored(&["app/a.ts", "app/b.ts"]);
+    let unit = passed(&["app/a.ts", "app/b.ts"]);
     let claims = [Claim::of(Rung::Typecheck, &unit)];
     let sources = paths(&["app/a.ts", "app/b.ts"]);
     assert!(rule(Kind::Typecheck, &sources, &claims).is_none());
@@ -35,7 +40,7 @@ fn a_verified_pass_that_carries_its_covered_paths_satisfies_the_rule() {
 
 #[test]
 fn one_missing_gate_source_gives_uncovered() {
-    let unit = stored(&["app/a.ts"]);
+    let unit = passed(&["app/a.ts"]);
     let claims = [Claim::of(Rung::Typecheck, &unit)];
     let sources = paths(&["app/a.ts", "outside.ts"]);
     let missing = rule(Kind::Typecheck, &sources, &claims).expect("an uncovered source");
@@ -75,15 +80,6 @@ fn only_a_passing_unit_covers_and_a_failure_reports_no_coverage() {
     };
     assert!(rule(Kind::Typecheck, &sources, &[claim(Status::NotRun)]).is_some());
     assert!(rule(Kind::Typecheck, &sources, &[claim(Status::Failed)]).is_none());
-}
-
-#[test]
-fn a_pass_stored_with_counts_only_covers_nothing() {
-    let unit =
-        UnitResult::from_counted_pass("web-tsc", "tsc", "7.0.2", 1, 1).expect("a counted pass");
-    assert_eq!(unit.status(), Status::Passed);
-    let claims = [Claim::of(Rung::Typecheck, &unit)];
-    assert!(rule(Kind::Typecheck, &paths(&["app/a.ts"]), &claims).is_some());
 }
 
 #[test]

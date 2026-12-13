@@ -5,7 +5,7 @@
 use crate::common;
 use crate::common::{Project, codes};
 use fastgate_diag::findings::Status;
-use fastgate_workspace::check::{Mode, Tool};
+use fastgate_workspace::check::Tool;
 
 fn ruff_project() -> Project {
     Project::new(
@@ -20,47 +20,29 @@ fn ruff_project() -> Project {
 
 #[test]
 fn each_state_of_a_tools_run_has_one_verdict() {
-    let rows: &[(&str, Status, Option<&str>)] = &[
-        ("", Status::Passed, None),
-        ("crash", Status::NotRun, Some("FG9004")),
-        ("signal", Status::NotRun, Some("FG9004")),
-        ("garbage", Status::NotRun, Some("FG9004")),
-        ("exit7", Status::NotRun, Some("FG9004")),
-        ("edit", Status::NotRun, Some("FG9013")),
-    ];
-    for (state, status, code) in rows {
+    for (state, code) in [
+        ("crash", "FG9004"),
+        ("signal", "FG9004"),
+        ("garbage", "FG9004"),
+        ("exit7", "FG9004"),
+        ("edit", "FG9013"),
+    ] {
         let mut p = ruff_project();
         p.put("app/pkg/c.py", "bad = 3\n");
         p.set("state", state);
         let r = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
-        let want = if state.is_empty() {
-            Status::Failed
-        } else {
-            *status
-        };
-        assert_eq!(r.status(), want, "state `{state}`: {:?}", r.problems());
-        if let Some(code) = code {
-            assert!(codes(&r).contains(code), "state `{state}`: {:?}", codes(&r));
-        }
+        assert_eq!(
+            r.status(),
+            Status::NotRun,
+            "state `{state}`: {:?}",
+            r.problems()
+        );
+        assert!(
+            codes(&r).contains(&code),
+            "state `{state}`: {:?}",
+            codes(&r)
+        );
     }
-}
-
-#[test]
-fn a_check_that_edits_a_file_is_not_run() {
-    let mut p = ruff_project();
-    p.put("app/pkg/c.py", "bad = 3\n");
-    p.set("state", "edit");
-    let unit = p.unit(Tool::Ruff, &["pkg"], &[]);
-    let edited = p.run(&unit);
-    assert_eq!(edited.status(), Status::NotRun, "{:?}", edited.problems());
-    p.set("state", "");
-    std::fs::write(p.root().join("app/pkg/c.py"), "bad = 3\n").expect("restore");
-    let again = p.run(&unit);
-    assert_eq!(
-        again.status(),
-        Status::Failed,
-        "the restored fault must fail the next check"
-    );
 }
 
 #[test]
@@ -123,13 +105,6 @@ fn a_mypy_syntax_error_fails_with_its_finding() {
     let r = p.run(&p.unit(Tool::Mypy, &["pkg"], &[]));
     assert_eq!(r.status(), Status::Failed, "{:?}", r.problems());
     assert_eq!(r.findings()[0].rule.as_deref(), Some("syntax"));
-}
-
-#[test]
-fn a_typechecker_asked_to_fix_has_not_run() {
-    let p = Project::new(Tool::Mypy, &[("app/pkg/a.py", "x = 1\n")]);
-    let r = p.run_with(&p.unit(Tool::Mypy, &["pkg"], &[]), Mode::Fix, 4);
-    assert_eq!(r.status(), Status::NotRun);
 }
 
 #[test]
@@ -220,7 +195,7 @@ case "$*" in
 esac
 "#,
     );
-    let r = p.run_with(&p.unit(Tool::Ruff, &["pkg"], &[]), Mode::Check, 1);
+    let r = p.run_with(&p.unit(Tool::Ruff, &["pkg"], &[]), 1);
     assert_eq!(r.status(), Status::Passed, "{:?}", r.problems());
     let masks = std::fs::read_to_string(p.root().join("app/cores.log")).expect("three phases");
     let cpus: Vec<_> = masks.lines().map(str::parse::<usize>).collect();
@@ -424,16 +399,15 @@ esac
 }
 
 #[test]
-fn an_unsupported_entry_is_detected_before_the_formatter_writes() {
+fn an_entry_the_formatter_skips_whole_is_not_run() {
     let p = Project::new(
         Tool::Oxfmt,
         &[("app/src/a.ts", "ugly\n"), ("app/image/a.png", "image\n")],
     );
     let unit = p.unit(Tool::Oxfmt, &["src", "image"], &[]);
-    let result = p.run_with(&unit, Mode::Fix, 4);
+    let result = p.run(&unit);
     assert_eq!(result.status(), Status::NotRun);
     assert_eq!(codes(&result), ["FG9007"]);
-    assert!(!p.calls().contains("--write"));
 }
 
 #[test]

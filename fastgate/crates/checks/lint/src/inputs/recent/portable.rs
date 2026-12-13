@@ -1,12 +1,12 @@
 //! Filesystem change checks for native inputs on macOS and Windows.
 
-use super::{Roots, changed, invalid};
+use super::{Roots, changed, invalid, safe};
 use fastgate_base::fs::file::{self, FileId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 use std::fs::Metadata;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -122,14 +122,4 @@ fn physical(path: &Path) -> io::Result<PathBuf> {
     let physical = fastgate_base::path::canonical(path)?;
     safe(&physical)?;
     Ok(physical)
-}
-
-fn safe(path: &Path) -> io::Result<()> {
-    if !path.is_absolute()
-        || path.components().any(|part| part == Component::ParentDir)
-        || fastgate_base::forbidden(path)
-    {
-        return Err(invalid());
-    }
-    Ok(())
 }

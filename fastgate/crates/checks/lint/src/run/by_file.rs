@@ -8,7 +8,6 @@ use fastgate_diag::findings::finding::Finding;
 use fastgate_diag::findings::result::{
     Evidence, Invocation, InvocationExit, UnitResult, findings_fit,
 };
-use fastgate_workspace::check::Mode;
 use fastgate_workspace::check::Unit;
 
 const ARGV_BYTES: usize = 96 * 1024;
@@ -30,15 +29,9 @@ pub fn run(
     if files.is_empty() && scope.partial() {
         return Ok(None);
     }
-    let check = Ctx {
-        mode: Mode::Check,
-        ..*ctx
-    };
-    let check_argv = Argv::new(unit.tool, Mode::Check, ctx.threads)
-        .ok_or_else(|| invoke::unreadable(unit, "formatter cannot check its inputs"))?;
     let mut observed = Observation::default();
     for chunk in chunks(&files) {
-        observed.append(observe(unit, &check, &check_argv, chunk)?);
+        observed.append(observe(unit, ctx, argv, chunk)?);
     }
     if scope.partial() && observed.files.is_empty() {
         return Ok(None);
@@ -48,12 +41,9 @@ pub fn run(
             .ensure_covered(unit, &observed.files)
             .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
         if custom_walk(unit) {
-            let native = invoke::check(unit, &check, &check_argv, &paths.formatter_paths())?;
+            let native = invoke::check(unit, ctx, argv, &paths.formatter_paths())?;
             consistent(unit, native.report, &observed)?;
         }
-    }
-    if ctx.mode != Mode::Check {
-        observed = write(unit, ctx, argv, &observed.files)?;
     }
     let checked: std::collections::BTreeSet<_> = observed.files.iter().collect();
     let excluded: Vec<_> = files
@@ -175,30 +165,8 @@ fn consistent(
     Ok(())
 }
 
-fn write(unit: &Unit, ctx: &Ctx<'_>, argv: &Argv, files: &[String]) -> invoke::Result<Observation> {
-    let mut observed = Observation::default();
-    for chunk in chunks(files) {
-        let checked = invoke::check(unit, ctx, argv, &words(unit, chunk))?;
-        let report = checked.report;
-        let count = report.checked.unwrap_or(chunk.len());
-        findings_fit(chunk, count, &report.findings)
-            .map_err(|why| invoke::unreadable(unit, why))?;
-        if count != chunk.len() {
-            return Err(invoke::unreadable(
-                unit,
-                "formatter count differs from the read-only preflight",
-            ));
-        }
-        observed.append(Observation {
-            files: chunk.to_vec(),
-            findings: report.findings,
-            exit: checked.exit,
-        });
-    }
-    Ok(observed)
-}
-
-fn words(unit: &Unit, chunk: &[String]) -> Vec<String> {
+/// The files as the tool's own operands.
+pub(super) fn words(unit: &Unit, chunk: &[String]) -> Vec<String> {
     chunk
         .iter()
         .filter_map(|f| unit.from_root(f))
@@ -206,7 +174,6 @@ fn words(unit: &Unit, chunk: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The files in runs short enough for one command line.
 /// The files split into batches that fit one command line.
 pub fn chunks(files: &[String]) -> Vec<&[String]> {
     let mut out = Vec::new();

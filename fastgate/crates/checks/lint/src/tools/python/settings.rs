@@ -1,10 +1,8 @@
 //! Inspect mypy settings that can introduce side effects or unreported runtime inputs.
 
-use fastgate_base::fs::regular;
+use crate::tools::chains;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-
-pub(super) const MAX_CONFIG: usize = 4 * 1024 * 1024;
 
 pub(crate) enum MypyFault {
     Report(String),
@@ -21,15 +19,15 @@ pub(crate) fn check_mypy(
         let path = root.join(config);
         let unreadable =
             || MypyFault::Unverified(format!("`{config}` could not be checked for mypy settings"));
-        let bytes = regular::read(&path, MAX_CONFIG).map_err(|_| unreadable())?;
-        let Some(bytes) = bytes else { continue };
-        let text = std::str::from_utf8(&bytes).map_err(|_| unreadable())?;
+        let Some(text) = chains::read(&path).map_err(|_| unreadable())? else {
+            continue;
+        };
         let values = if path.extension().is_some_and(|ext| ext == "toml") {
-            let table = toml::from_str::<toml::Table>(text).map_err(|_| unreadable())?;
+            let table = toml::from_str::<toml::Table>(&text).map_err(|_| unreadable())?;
             toml_paths(config, &table)?
         } else {
-            inspect(config, ini_keys(text))?;
-            ini_paths(text)
+            inspect(config, ini_keys(&text))?;
+            ini_paths(&text)
         };
         for value in values {
             paths.insert(literal_path(&path, cwd, &value).ok_or_else(unreadable)?);

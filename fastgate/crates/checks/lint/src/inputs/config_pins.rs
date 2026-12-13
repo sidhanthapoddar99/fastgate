@@ -1,5 +1,6 @@
 //! Pin native config candidates before admission and check them without reopening any path.
 
+use super::recent::safe;
 use super::snapshot::Snapshot;
 use fastgate_base::fs::inspect::Identity;
 use fastgate_base::io_pool::IoPool;
@@ -15,7 +16,7 @@ use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::fs::File;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -139,12 +140,7 @@ impl Pin {
 
 #[cfg(target_os = "linux")]
 fn open(path: &Path, flags: OFlags) -> rustix::io::Result<OwnedFd> {
-    if !path.is_absolute()
-        || path.components().any(|part| part == Component::ParentDir)
-        || fastgate_base::forbidden(path)
-    {
-        return Err(Errno::INVAL);
-    }
+    safe(path).map_err(|_| Errno::INVAL)?;
     openat2(
         CWD,
         path,
@@ -164,12 +160,7 @@ struct Pin {
 #[cfg(not(target_os = "linux"))]
 impl Pin {
     fn open(path: &Path, expected: Option<Identity>, _: &mut ()) -> io::Result<Self> {
-        if !path.is_absolute()
-            || path.components().any(|part| part == Component::ParentDir)
-            || fastgate_base::forbidden(path)
-        {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
+        safe(path).map_err(|_| io::ErrorKind::InvalidInput)?;
         let file = match expected {
             Some(_) => Some(super::verified::open(path)?),
             None => None,

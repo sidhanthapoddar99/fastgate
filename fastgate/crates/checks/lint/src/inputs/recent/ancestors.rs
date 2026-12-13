@@ -1,6 +1,6 @@
 //! Bind the directories and names used to resolve scanned inputs.
 
-use super::{Roots, Window, changed, invalid};
+use super::{Roots, Window, changed, invalid, safe};
 use fastgate_base::fs::file;
 #[cfg(target_os = "linux")]
 use rustix::fs::{AtFlags, CWD, FileType, Stat, statat};
@@ -9,7 +9,7 @@ use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::io;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 type Id = (u64, u64);
 
@@ -97,16 +97,6 @@ fn agree<T: Eq>(existing: &mut BTreeMap<PathBuf, T>, next: BTreeMap<PathBuf, T>)
             }
             _ => (),
         }
-    }
-    Ok(())
-}
-
-fn safe(path: &Path) -> io::Result<()> {
-    if !path.is_absolute()
-        || path.components().any(|part| part == Component::ParentDir)
-        || fastgate_base::forbidden(path)
-    {
-        return Err(invalid());
     }
     Ok(())
 }

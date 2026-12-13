@@ -6,7 +6,7 @@ use fastgate_workspace::check::Tool;
 use std::path::{Path, PathBuf};
 
 /// The longest config file read; a longer one is not a config.
-const MAX_CONFIG: usize = 4 * 1024 * 1024;
+pub(crate) const MAX_CONFIG: usize = 4 * 1024 * 1024;
 
 /// How many configs one chain may hold before it is taken for a loop.
 pub(crate) const MAX_CHAIN: usize = 32;

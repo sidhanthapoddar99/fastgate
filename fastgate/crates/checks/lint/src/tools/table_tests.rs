@@ -1,15 +1,15 @@
 //! Each tool's command line, exit codes and version record, read through the tables.
 
 use crate::tool::{Argv, Exit, meaning, version_in};
-use fastgate_workspace::check::{Mode, Tool};
+use fastgate_workspace::check::Tool;
 
 fn s(words: &[&str]) -> Vec<String> {
     words.iter().map(|w| (*w).to_owned()).collect()
 }
 
 #[test]
-fn the_modes_own_words_and_the_thread_limit_come_after_the_projects() {
-    let a = Argv::new(Tool::Ruff, Mode::Check, 3).expect("ruff checks");
+fn a_checks_own_words_and_the_thread_limit_come_after_the_projects() {
+    let a = Argv::new(Tool::Ruff, 3).expect("ruff checks");
     let w = a.words(&s(&["--line-length", "90"]), &s(&["pkg"]));
     assert_eq!(
         w,
@@ -28,7 +28,6 @@ fn the_modes_own_words_and_the_thread_limit_come_after_the_projects() {
         ])
     );
     assert_eq!(a.env, [("RAYON_NUM_THREADS".to_owned(), "3".to_owned())]);
-    assert!(Argv::new(Tool::Mypy, Mode::Fix, 1).is_none());
 }
 
 /// Each tool's whole check. A check must leave the checkout as it found it, so no line here holds a
@@ -39,7 +38,7 @@ fn a_check_never_writes_and_mypys_cache_changes_only_its_own_words() {
     const MYPY: &str = "-O json -v --no-incremental --cache-dir=/dev/null --junit-xml=";
     #[cfg(windows)]
     const MYPY: &str = "-O json -v --no-incremental --cache-dir=NUL --junit-xml=";
-    let check = |tool| Argv::new(tool, Mode::Check, 2).expect("the tool checks");
+    let check = |tool| Argv::new(tool, 2).expect("the tool checks");
     let pair = |name: &str| vec![(name.to_owned(), "2".to_owned())];
     for (tool, line, env) in [
         (
@@ -73,27 +72,15 @@ fn a_check_never_writes_and_mypys_cache_changes_only_its_own_words() {
 
 #[test]
 fn each_tool_reads_its_own_codes() {
-    assert_eq!(
-        meaning(Tool::Ruff, Mode::Check, 2),
-        Exit::Other,
-        "a config error"
-    );
-    assert_eq!(
-        meaning(Tool::Mypy, Mode::Check, 2),
-        Exit::Findings,
-        "a syntax error"
-    );
-    assert_eq!(meaning(Tool::Tsc, Mode::Check, 2), Exit::Findings);
-    assert_eq!(
-        meaning(Tool::Tsc, Mode::Check, 3),
-        Exit::Other,
-        "an invalid project"
-    );
-    assert_eq!(meaning(Tool::Oxlint, Mode::Check, 2), Exit::Other);
+    assert_eq!(meaning(Tool::Ruff, 2), Exit::Other, "a config error");
+    assert_eq!(meaning(Tool::Mypy, 2), Exit::Findings, "a syntax error");
+    assert_eq!(meaning(Tool::Tsc, 2), Exit::Findings);
+    assert_eq!(meaning(Tool::Tsc, 3), Exit::Other, "an invalid project");
+    assert_eq!(meaning(Tool::Oxlint, 2), Exit::Other);
     for t in Tool::ALL {
-        assert_eq!(meaning(t, Mode::Check, 0), Exit::Clean);
+        assert_eq!(meaning(t, 0), Exit::Clean);
         if t != Tool::Clippy {
-            assert_eq!(meaning(t, Mode::Check, 101), Exit::Other, "{t:?}");
+            assert_eq!(meaning(t, 101), Exit::Other, "{t:?}");
         }
     }
 }
@@ -101,6 +88,7 @@ fn each_tool_reads_its_own_codes() {
 #[test]
 fn each_tool_prints_its_version_its_own_way() {
     assert_eq!(version_in(Tool::Ruff, "ruff 0.17.6\n"), Ok("0.17.6".into()));
+    assert_eq!(version_in(Tool::Ty, "ty 1.0.0\n"), Ok("1.0.0".into()));
     assert_eq!(
         version_in(Tool::Mypy, "mypy 2.4.1 (compiled: yes)\n"),
         Ok("2.4.1".into())
