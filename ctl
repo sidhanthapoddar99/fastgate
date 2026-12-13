@@ -10,7 +10,6 @@
 # one `row` in ctl_help below, one `run <group>/<name>` line in the case. New groups are fine.
 # Logic never lives in this file. Delete verbs that stop being used.
 #
-#   Development    dev · dev stop · ps · stop
 #   Test           test (also gate test)
 #   Gates          gate [static|dynamic] [--changed | --delta <base> | --all] [--dry-run] · gate <rung> (lint typecheck dead audit test check build e2e)
 #                  gate clones|fuzz|perf run BY NAME — not in the ladder
@@ -31,12 +30,7 @@ run() { local s="$CTL_ROOT/scripts/$1.sh"; shift; [[ -f $s ]] || die "missing $s
 
 ctl_help() {
   printf '%s%s%s — control plane. One entrypoint for development and checks.\n\n' "$C_B$C_CYN" "ctl" "$C_RESET"
-  printf '%sDevelopment%s (host loop)\n' "$C_B" "$C_RESET"
-  row "dev [app…] [--detach] [--all]"   "show the host development targets"
-  row "dev stop [--all]"                "stop the host development processes"
-  row "ps [--list | kill [port…]]"      "browse everything running — attach · kill · port map"
-  row "stop [--dry-run]"                "stop owned development processes"
-  printf '\n%sTest%s\n' "$C_B" "$C_RESET"
+  printf '%sTest%s\n' "$C_B" "$C_RESET"
   row "test [app…] | gate test [app…]"                "run every app suite or name the apps to test"
   row "gate test <app> -- <filter>"     "run tests matching a name filter in one app"
   row "gate test --changed [ref] [--dry-run]" "run suites reached by changes, or preview the targets"
@@ -85,16 +79,8 @@ cmd="${1:-help}"; shift || true
 # WORKTREE_ONLY, on unless 0, keeps the main tree for git, ctl setup and ctl worktree: the verbs
 # that write build outputs into a checkout refuse there (worktree_guard). setup is never guarded, because a new
 # checkout must always be able to set itself up.
-case "$cmd" in dev|test|gate) source "$CTL_ROOT/scripts/worktree/_pool.sh"; worktree_guard "$cmd" "$@" ;; esac
+case "$cmd" in test|gate) source "$CTL_ROOT/scripts/worktree/_pool.sh"; worktree_guard "$cmd" "$@" ;; esac
 case "$cmd" in
-  # ── development ──────────────────────────────────────────
-  # `dev stop` stops the development loop, and other arguments go to its worker.
-  dev)      case "${1:-}" in
-              stop) shift; run dev/dev-stop "$@" ;;
-              *)    run dev/dev "$@" ;;
-            esac ;;
-  ps)       run dev/ps        "$@" ;;
-  stop)     run dev/stop      "$@" ;;
   test)     run gate/test     "$@" ;;
   # ── gates ────────────────────────────────────────────────
   # `ctl gate` (what the uncommitted changes reach), `--delta <base>`, `--all` or `all`, `static`,
