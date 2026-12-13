@@ -8,7 +8,6 @@ mod tiles;
 
 use crate::cx::{Cx, Width};
 use crate::fmt;
-use crate::model::runs::runs_uncounted;
 use crate::model::totals::{Range, outcomes};
 use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Room, Section, Sort, Tile};
 use crate::say;
@@ -32,20 +31,8 @@ struct Counted {
     counted: u64,
     /// The rows.
     shown: u64,
-    /// The rows from before the key numbers begin.
-    older: u64,
     /// Those that the document lists, of every project and time.
     listed: u64,
-}
-
-/// `87 runs from before 00:17 are not counted`. `None` when every row is.
-fn older(cx: &Cx<'_>, n: u64) -> Option<String> {
-    let before = cx.commands().ok()?.oldest_ms;
-    let before = before.map_or_else(String::new, |ms| {
-        format!(" from before {}", say::moment(&cx.facts.time, ms))
-    });
-    let are = if n == 1 { "is" } else { "are" };
-    (n > 0).then(|| format!("{}{before} {are} not counted", fmt::count(n, "run", "runs")))
 }
 
 const SORTS: &[Sort] = &[
@@ -64,7 +51,6 @@ pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
             let counted = Counted {
                 counted: o.runs() + o.interrupted,
                 shown: rows.len() as u64,
-                older: runs_uncounted(cx, c),
                 listed: c.runs.len() as u64,
             };
             (rows, counted)
@@ -106,7 +92,7 @@ impl Runs {
 
 impl PageModel for Runs {
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile> {
-        tiles::tiles(cx, self.counted.older)
+        tiles::tiles(cx)
     }
 
     /// The legend of the bars, and how much of the range the list holds.
@@ -123,7 +109,7 @@ impl PageModel for Runs {
             line.push_span(Span::styled(phase.glyph(), t.phase(phase)));
             line.push_span(t.span(Role::Dim, format!(" {}", phase.words())));
         }
-        if let Some(cut) = older(cx, self.counted.older).or_else(|| self.cut()) {
+        if let Some(cut) = self.cut() {
             line.push_span(t.span(Role::Dim, format!("   {cut}")));
         }
         Some(line)
@@ -154,11 +140,8 @@ impl PageModel for Runs {
         }
     }
 
-    fn more(&self, cx: &Cx<'_>, _: &[usize]) -> String {
-        // Wider windows say it over the list.
-        let older = older(cx, self.counted.older).filter(|_| cx.width == Width::Compact);
-        older
-            .or_else(|| self.cut())
+    fn more(&self, _: &Cx<'_>, _: &[usize]) -> String {
+        self.cut()
             .map_or_else(String::new, |cut| format!(", {cut}"))
     }
 

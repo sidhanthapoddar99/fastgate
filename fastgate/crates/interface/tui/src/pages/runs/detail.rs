@@ -40,12 +40,13 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
 
 /// What broke, or after how long it was stopped. Nothing for a run that passed.
 fn result(cx: &Cx<'_>, run: &CommandRun) -> Line<'static> {
-    let (role, text) = match (fault::broke(run), run.whole_ms) {
-        (Some(broke), _) if run.result == "not_run" => (Role::Warn, format!("! {broke}")),
-        (Some(broke), _) => (Role::Bad, format!("✗ {broke}")),
-        (None, Some(ms)) if run.result == "interrupted" => {
-            (Role::Dim, format!("– stopped after {}", fmt::took(ms)))
-        }
+    let (role, text) = match fault::broke(run) {
+        Some(broke) if run.result == "not_run" => (Role::Warn, format!("! {broke}")),
+        Some(broke) => (Role::Bad, format!("✗ {broke}")),
+        None if run.result == "interrupted" => (
+            Role::Dim,
+            format!("– stopped after {}", fmt::took(run.whole_ms)),
+        ),
         _ => return Line::default(),
     };
     Line::from(cx.theme.span(role, text))

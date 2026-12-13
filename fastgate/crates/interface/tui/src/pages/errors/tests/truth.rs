@@ -59,23 +59,6 @@ fn a_pass_of_some_tests_is_told_and_does_not_settle_the_failure() {
 }
 
 #[test]
-fn runs_that_an_older_fastgate_kept_are_not_counted_in_silence() {
-    let older = |c: &mut Commands| {
-        // Counting began just now, so every listed run is older.
-        c.oldest_ms = Some(c.runs[0].started_ms + 1);
-        c.days.clear();
-    };
-    let screen = page(changed(older), FULL, "");
-    line(&screen, "older not counted");
-    assert!(!screen.contains("none before"), "{screen}");
-    let empty = changed(|c| {
-        older(c);
-        c.causes.clear();
-    });
-    line(&page(empty, FULL, ""), "An older fastgate kept ");
-}
-
-#[test]
 fn the_row_names_the_file_with_as_many_folders_as_fit() {
     let full = page(story(), FULL, "");
     let row = line(&full, "create returns 201");

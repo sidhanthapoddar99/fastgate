@@ -1,7 +1,7 @@
 mod truth;
 mod waited;
 
-use crate::testing::{Stage, blank, committed, fits, fresh, sample, story};
+use crate::testing::{Stage, blank, committed, fits, fresh, story};
 use fastgate_status::{CommandParts, CommandRun, Commands, Part, Status};
 
 const SMALL: (u16, u16) = (80, 24);
@@ -89,17 +89,6 @@ fn a_run_older_than_a_week_shows_its_date_and_its_time() {
 }
 
 #[test]
-fn a_run_of_an_older_fastgate_is_unknown_and_never_0() {
-    let doc = sample();
-    let small = screen(doc.clone(), SMALL, "down");
-    let line = row(&small, "00:33");
-    assert_eq!(line.matches("unknown").count(), 3, "{line}");
-    assert!(!line.contains(" 0 "), "{line}");
-    let why = screen(doc, FULL, "down ?");
-    says(&why, &["Its time", "Its usual time", "older fastgate"]);
-}
-
-#[test]
 fn a_run_that_reused_everything_wrote_nothing_that_could_be_measured() {
     let screen = screen(story(), FULL, "down ".repeat(8).as_str());
     let row = row(&screen, "13:31");
@@ -148,7 +137,7 @@ fn a_run_of_no_time_draws() {
     let doc = only(
         |r| r.result == "passed",
         |r| {
-            r.whole_ms = Some(0);
+            r.whole_ms = 0;
             r.parts = Part::Read(CommandParts {
                 waited_ms: 0,
                 ready_ms: 0,

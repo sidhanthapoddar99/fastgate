@@ -6,7 +6,7 @@ pub(crate) mod waited;
 use crate::LogText;
 use crate::app::log::Log;
 use crate::app::{Effect, Msg};
-use crate::testing::{Stage, committed, fits, sample, story};
+use crate::testing::{Stage, committed, fits, story};
 use fastgate_status::{CommandFailure, CommandRun, Commands, Part, Status, TargetCost};
 
 const SMALL: (u16, u16) = (80, 24);
@@ -209,18 +209,5 @@ fn where_it_built_is_said_only_for_a_target_that_built() {
     says(
         &built(Some(1_000)),
         &["built on disk: no RAM budget is set"],
-    );
-}
-
-#[test]
-fn a_run_of_an_older_fastgate_is_unknown_and_never_0() {
-    let mut stage = Stage::new(sample());
-    stage.styled(120, 40);
-    stage.press("2 down enter");
-    let screen = stage.screen(120, 40);
-    says(&screen, &["time unknown", "an older fastgate"]);
-    assert!(
-        !screen.contains(" 0 GB") && !screen.contains(" 0s"),
-        "{screen}"
     );
 }

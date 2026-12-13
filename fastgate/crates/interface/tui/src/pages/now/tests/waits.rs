@@ -150,7 +150,7 @@ fn the_wait_in_line_is_no_part_of_how_a_run_compares() {
                 let mut run = like.clone();
                 run.id = format!("run-{n}");
                 run.started_ms -= n as i64 * 600_000;
-                run.whole_ms = Some(30_000 + waited_ms);
+                run.whole_ms = 30_000 + waited_ms;
                 if let fastgate_status::Part::Read(parts) = &mut run.parts {
                     parts.waited_ms = waited_ms;
                 }

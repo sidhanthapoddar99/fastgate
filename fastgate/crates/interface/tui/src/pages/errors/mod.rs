@@ -83,17 +83,13 @@ impl PageModel for Errors {
     }
 
     fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {
-        let (sums, older) = match &self.sums {
-            Ok(sums) => (sums.now, sums.older),
+        let sums = match &self.sums {
+            Ok(sums) => sums.now,
             Err(gap) => return say::unread(cx, gap),
         };
         let during = say::during(cx.scope.range);
         let runs = |n| fmt::count(n, "run", "runs");
         let text = match (sums.runs(), sums.failed + sums.not_run) {
-            (0, _) if older > 0 => format!(
-                "An older fastgate kept {} {during}, without counting what failed. Runs has them.",
-                runs(older)
-            ),
             (0, _) => format!("No run {during}. Start one with `fastgate run` in a project."),
             (all, 0) => format!("Nothing failed {during}. {} passed.", runs(all)),
             (_, failed) => format!(

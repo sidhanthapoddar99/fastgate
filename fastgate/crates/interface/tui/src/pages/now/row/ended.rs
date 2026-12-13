@@ -78,7 +78,7 @@ fn broke(cx: &Cx<'_>, r: &CommandRun, width: u16, most: usize) -> Vec<Line<'stat
 fn took(cx: &Cx<'_>, r: &CommandRun) -> Option<Line<'static>> {
     let t = cx.theme;
     let usual = run_usual(r, cx.runs()).filter(|_| r.result == "passed");
-    let whole = fmt::took(r.whole_ms?);
+    let whole = fmt::took(r.whole_ms);
     let usually = usual.map(fmt::took).unwrap_or_default();
     let waited = run_waited(r).filter(|ms| *ms >= 1000);
     let against = match change(run_worked(r), usual) {

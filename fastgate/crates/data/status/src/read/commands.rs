@@ -2,8 +2,7 @@
 
 use crate::doc::{
     CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
-    Commands, Cpu, FailureCause, Part, ReusedPass, RunResult, TargetCost, TargetDay, TargetPhases,
-    Writes,
+    Commands, Cpu, FailureCause, Part, ReusedPass, TargetCost, TargetDay, TargetPhases, Writes,
 };
 use fastgate_analytics::Reader;
 use fastgate_analytics::commands::{self as kept, KEEP_DAYS, Measured};
@@ -16,10 +15,6 @@ use std::time::Duration;
 const RUNS: usize = 100;
 /// How many causes the document lists, the ones met last first.
 pub const CAUSES: usize = 100;
-/// A run an older fastgate kept started this long at most before its command's row says, because
-/// the two are read from the clock apart.
-const SLACK_MS: i64 = 2_000;
-const OLDER: &str = "this run was kept by an older fastgate, which did not measure it";
 
 /// One read of the store.
 pub(crate) struct Read {
@@ -31,12 +26,8 @@ pub(crate) struct Read {
     pub today: Option<kept::Today>,
 }
 
-/// Reads the kept commands. `history` gives the runs of fastgate versions that kept no commands.
-pub(crate) fn read(
-    reader: &Reader,
-    now_ms: u64,
-    history: &[RunResult],
-) -> fastgate_diag::Result<Read> {
+/// Reads the kept commands.
+pub(crate) fn read(reader: &Reader, now_ms: u64) -> fastgate_diag::Result<Read> {
     let read = kept::read(
         reader,
         i64::try_from(now_ms).unwrap_or(i64::MAX),
@@ -45,11 +36,6 @@ pub(crate) fn read(
     let today = read.as_ref().map(|read| read.today.clone());
     let read = read.unwrap_or_default();
     let mut runs: Vec<CommandRun> = read.commands.iter().map(run).collect();
-    let older = history.iter().filter(|h| !covered(h, &runs)).map(older);
-    let older: Vec<CommandRun> = older.collect();
-    runs.extend(older);
-    runs.sort_by_key(|run| std::cmp::Reverse(run.started_ms));
-    runs.truncate(RUNS);
     mark_gone(&mut runs);
     Ok(Read {
         commands: Commands {
@@ -84,84 +70,6 @@ fn gone(worktree: &str) -> bool {
     matches!(Path::new(worktree).try_exists(), Ok(false))
 }
 
-/// Whether a kept command is the one that made this run.
-fn covered(run: &RunResult, commands: &[CommandRun]) -> bool {
-    commands.iter().any(|c| {
-        let whole = i64::try_from(c.whole_ms.unwrap_or(0)).unwrap_or(i64::MAX);
-        let ended = c.started_ms.saturating_add(whole);
-        c.worktree == run.worktree
-            && c.fastgate == run.fastgate
-            && run.started_ms >= c.started_ms.saturating_sub(SLACK_MS)
-            && run.started_ms <= ended.saturating_add(SLACK_MS)
-    })
-}
-
-/// A run of a version that kept no command: its targets are known, its cost is not.
-fn older(run: &RunResult) -> CommandRun {
-    let any = |status: &str| run.targets.iter().any(|t| t.status == status);
-    let result = match () {
-        () if any("failed") => "failed",
-        () if any("not_run") => "not_run",
-        () => "passed",
-    };
-    CommandRun {
-        id: run.id.clone(),
-        project: run.project.clone(),
-        worktree: run.worktree.clone(),
-        worktree_gone: false,
-        command: "run".into(),
-        result: result.into(),
-        started_ms: run.started_ms,
-        commit: run.commit.clone(),
-        filter: run.filter.clone(),
-        fastgate: run.fastgate.clone(),
-        whole_ms: None,
-        parts: unknown(OLDER),
-        wait_reason: None,
-        wait_kind: None,
-        args: None,
-        edited: None,
-        grant_bytes: None,
-        targets: run
-            .targets
-            .iter()
-            .map(|t| TargetCost {
-                kind: "test".into(),
-                target: t.target.clone(),
-                status: t.status.clone(),
-                start_ms: None,
-                end_ms: None,
-                wall_ms: t.wall_ms,
-                cases: None,
-                writes: unknown(OLDER),
-                cpu: unknown(OLDER),
-                phases: unknown(OLDER),
-                placement: None,
-                placement_reason: None,
-                peak_bytes: t.peak_bytes,
-                log: t.log.clone(),
-            })
-            .collect(),
-        reused: Vec::new(),
-        failures: run
-            .failures
-            .iter()
-            .map(|f| CommandFailure {
-                target: f.target.clone(),
-                case_id: Some(f.case_id.clone()),
-                status: "failed".into(),
-                why: None,
-                location: None,
-                cause: Vec::new(),
-                same_cause: 0,
-                same_cases: Vec::new(),
-                rerun: None,
-                log: None,
-            })
-            .collect(),
-    }
-}
-
 fn run(c: &kept::Command) -> CommandRun {
     CommandRun {
         id: c.id.clone(),
@@ -174,7 +82,7 @@ fn run(c: &kept::Command) -> CommandRun {
         commit: c.commit.clone(),
         filter: c.filter.clone(),
         fastgate: c.fastgate.clone(),
-        whole_ms: Some(millis(c.whole)),
+        whole_ms: millis(c.whole),
         parts: part(&c.parts, |p| whole_parts(p, c.whole)),
         wait_reason: c.wait_reason.clone(),
         wait_kind: c.wait_kind.clone(),
@@ -464,33 +372,5 @@ mod tests {
         let p = whole_parts(&parts, us(8_100));
         let sum = p.waited_ms + p.ready_ms + p.built_ms + p.tested_ms + p.finished_ms;
         assert_eq!(sum, 8);
-    }
-
-    #[test]
-    fn a_run_no_command_made_is_shown_as_an_older_fastgates() {
-        let run = |worktree: &str, started_ms| RunResult {
-            id: "r".into(),
-            project: "p".into(),
-            worktree: worktree.into(),
-            started_ms,
-            commit: None,
-            filter: None,
-            fastgate: "0.1.125".into(),
-            targets: Vec::new(),
-            failures: Vec::new(),
-        };
-        let mut command = older(&run("/w", 100_000));
-        command.whole_ms = Some(60_000);
-        let commands = [command];
-        assert!(covered(&run("/w", 130_000), &commands));
-        assert!(!covered(&run("/other", 130_000), &commands));
-        assert!(!covered(&run("/w", 200_000), &commands));
-        let other = RunResult {
-            fastgate: "0.1.99".into(),
-            ..run("/w", 130_000)
-        };
-        assert!(!covered(&other, &commands), "another version's run");
-        let shown = older(&run("/w", 200_000));
-        assert_eq!((shown.whole_ms, shown.parts.why()), (None, Some(OLDER)));
     }
 }

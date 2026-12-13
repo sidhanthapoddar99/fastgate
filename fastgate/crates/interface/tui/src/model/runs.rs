@@ -6,7 +6,7 @@ use crate::model::speed::middle;
 use crate::model::sum::Sum;
 use crate::model::time::DAY_MS;
 use crate::theme::Role;
-use fastgate_status::{CommandRun, Commands, Part, TargetCost};
+use fastgate_status::{CommandRun, Part, TargetCost};
 
 /// What stands in an argument whose value was hidden.
 const HIDDEN: &str = "[redacted]";
@@ -155,7 +155,7 @@ pub(crate) fn run_waited(r: &CommandRun) -> Option<u64> {
 /// How long it took without its wait in line, which says how busy the computer was and nothing
 /// of the run. `None`: not known.
 pub(crate) fn run_worked(r: &CommandRun) -> Option<u64> {
-    Some(r.whole_ms?.saturating_sub(run_waited(r)?))
+    Some(r.whole_ms.saturating_sub(run_waited(r)?))
 }
 
 /// The middle of at least 3 runs like it that passed, each without its wait in line.
@@ -168,10 +168,10 @@ pub(crate) fn run_usual(r: &CommandRun, runs: &[CommandRun]) -> Option<u64> {
     middle(&like)
 }
 
-/// When it ended, or when it began while its whole time is not known.
+/// When it ended.
 pub(crate) fn run_ended(r: &CommandRun) -> i64 {
-    let whole = r.whole_ms.and_then(|ms| i64::try_from(ms).ok());
-    r.started_ms.saturating_add(whole.unwrap_or(0))
+    let whole = i64::try_from(r.whole_ms).unwrap_or(i64::MAX);
+    r.started_ms.saturating_add(whole)
 }
 
 /// By the day it ended, as the totals of the days count. Without the local time, by how long ago
@@ -186,13 +186,6 @@ pub(crate) fn run_in_range(cx: &Cx<'_>, run: &CommandRun) -> bool {
         (Some(_), None) => true,
         (None, _) => time.at_ms.saturating_sub(ended) < (i64::from(window.to) + 1) * DAY_MS,
     }
-}
-
-/// How many listed runs of the range are in no number, because an older fastgate kept them.
-pub(crate) fn runs_uncounted(cx: &Cx<'_>, c: &Commands) -> u64 {
-    let old = |r: &&CommandRun| c.oldest_ms.is_none_or(|oldest| r.started_ms < oldest);
-    let shown = c.runs.iter().filter(|r| cx.shows(&r.project));
-    shown.filter(old).filter(|r| run_in_range(cx, r)).count() as u64
 }
 
 /// Sign, word and colour of `result` or of a target's `status`.

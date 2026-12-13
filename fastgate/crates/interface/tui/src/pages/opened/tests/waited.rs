@@ -6,7 +6,7 @@ use fastgate_status::{CommandParts, CommandRun, Part, Status, TargetPhases};
 
 /// A run that stood in line this long and then worked this long.
 fn took(run: &mut CommandRun, waited_ms: u64, worked_ms: u64) {
-    run.whole_ms = Some(waited_ms + worked_ms);
+    run.whole_ms = waited_ms + worked_ms;
     run.parts = Part::Read(CommandParts {
         waited_ms,
         ready_ms: 0,
@@ -58,7 +58,7 @@ fn one_build_for_two() -> Status {
     friday(|run| {
         run.result = "passed".into();
         run.failures.clear();
-        run.whole_ms = Some(1_708);
+        run.whole_ms = 1_708;
         run.targets.truncate(2);
         let times = [
             ("a", (227, 1_452, 1_286), Some(1_039), 923),

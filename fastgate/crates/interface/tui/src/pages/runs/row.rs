@@ -74,7 +74,7 @@ fn item(cx: &Cx<'_>, run: &CommandRun, name: &str, written: &Sum) -> Item {
             Val::Num(u64::try_from(run.started_ms).unwrap_or(0)),
             Val::Text(project.to_lowercase()),
             Val::Text(name.to_lowercase()),
-            run.whole_ms.map_or(Val::Missing, Val::Num),
+            Val::Num(run.whole_ms),
             if none {
                 Val::Missing
             } else {
@@ -189,12 +189,9 @@ fn result(cx: &Cx<'_>, run: &CommandRun) -> Line<'static> {
 /// The time, and a column for the mark of a slow run, so the digits stay under each other.
 fn whole(cx: &Cx<'_>, row: &Row, run: &CommandRun, compact: bool) -> Line<'static> {
     let t = cx.theme;
-    let Some(ms) = run.whole_ms else {
-        return Line::from(t.span(Role::Dim, format!("{UNKNOWN} ")));
-    };
     let gap = if compact { "" } else { " " };
     Line::from(vec![
-        Span::raw(format!("{}{gap}", fmt::took(ms))),
+        Span::raw(format!("{}{gap}", fmt::took(run.whole_ms))),
         match say::usual::marked(run, row.usual_ms) {
             true => t.span(Role::Warn, "▲"),
             false => Span::raw(" "),
@@ -214,13 +211,11 @@ fn written(cx: &Cx<'_>, row: &Row, run: &CommandRun) -> Line<'static> {
 /// No target ran, and that is known.
 fn nothing_ran(run: &CommandRun) -> bool {
     let untold = silent(run).is_some_and(|s| s != Silent::BeforeWork);
-    run.targets.is_empty() && run.whole_ms.is_some() && !untold
+    run.targets.is_empty() && !untold
 }
 
 fn reused(cx: &Cx<'_>, run: &CommandRun) -> Line<'static> {
     match run_reused(run) {
-        // An older fastgate kept no reused target, so "0 of 1" would be a guess.
-        _ if run.whole_ms.is_none() => unknown(cx),
         Some((reused, all)) => Line::raw(format!("{reused} of {all}")),
         None => Line::from(dash(cx.theme)),
     }

@@ -1,14 +1,13 @@
 //! What `?` says on the Runs page: why something of the selected run is not known, and what the
 //! page's words mean.
 
+use super::Counted;
 use super::row::Row;
-use super::{Counted, older};
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::totals::outcomes;
 use crate::pages::Copied;
 use crate::pages::opened::facts;
-use crate::say;
 use fastgate_status::{CommandRun, TargetCost};
 
 pub(super) const ABOUT: &str = "One row is one command, such as one `fastgate gate`, newest first. Every bar has the same \
@@ -89,10 +88,6 @@ pub(super) fn explain(
         if let Some(text) = the_list(counted) {
             say("The list", text);
         }
-        if let Some(text) = older(cx, counted.older) {
-            let why = "The key numbers begin there, because an older fastgate kept no totals.";
-            say("Older runs", format!("{}. {why}", say::first_up(&text)));
-        }
         let window = cx.scope.range.window();
         let stopped = outcomes(c, cx.scope.project.as_deref(), window).interrupted;
         if stopped > 0 {
@@ -111,12 +106,11 @@ pub(super) fn explain(
 
 /// How many runs the list leaves out. `None` when it has them all.
 fn the_list(n: &Counted) -> Option<String> {
-    let shown = n.shown - n.older;
-    (n.counted > shown).then(|| {
+    (n.counted > n.shown).then(|| {
         format!(
             "{} of {} of the range. A list holds the newest {} of all projects, and the key \
              numbers count every one.",
-            fmt::number(shown),
+            fmt::number(n.shown),
             fmt::count(n.counted, "run", "runs"),
             fmt::count(n.listed, "run", "runs"),
         )

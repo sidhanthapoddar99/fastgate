@@ -53,11 +53,11 @@ fn of_run(cx: &Cx<'_>, run: &CommandRun, width: u16) -> (String, Span<'static>) 
     } else {
         "in"
     };
-    let took = match run.whole_ms {
-        Some(ms) => format!(" {after} {}", fmt::took(ms)),
-        None => ", time unknown".into(),
-    };
-    (more, cx.theme.span(role, format!("{sign} {word}{took}")))
+    let took = fmt::took(run.whole_ms);
+    (
+        more,
+        cx.theme.span(role, format!("{sign} {word} {after} {took}")),
+    )
 }
 
 fn of_cause(cx: &Cx<'_>, cause: &FailureCause) -> (String, Span<'static>) {

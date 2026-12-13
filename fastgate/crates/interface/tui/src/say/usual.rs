@@ -35,7 +35,7 @@ fn expected(run: &CommandRun, usual_ms: u64) -> String {
     let usual = fmt::took(usual_ms);
     match run_waited(run) {
         None => format!("{usual} without a wait"),
-        Some(ms) if ms >= 1_000 || ms > 0 && ms >= run.whole_ms.unwrap_or(0) / 20 => {
+        Some(ms) if ms >= 1_000 || ms > 0 && ms >= run.whole_ms / 20 => {
             format!("{usual} + {} wait", fmt::took(ms))
         }
         Some(_) => usual,

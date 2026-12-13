@@ -39,7 +39,7 @@ fn told(value: impl Into<String>, context: impl Into<String>) -> Told {
 /// The whole time with the same mark as in the list of runs, and the usual time beside it.
 fn whole(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
     let usual = run_usual(run, cx.runs());
-    let mut value = Line::raw(run.whole_ms.map_or_else(|| UNKNOWN.into(), fmt::took));
+    let mut value = Line::raw(fmt::took(run.whole_ms));
     if say::usual::marked(run, usual) {
         value.push_span(cx.theme.span(Role::Warn, " ▲"));
     }

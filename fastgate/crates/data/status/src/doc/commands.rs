@@ -47,8 +47,8 @@ pub struct CommandRun {
     pub filter: Option<String>,
     #[serde(rename = "fast_gate")]
     pub fastgate: String,
-    /// From the command to its verdict, or `None` for a run an older fastgate kept.
-    pub whole_ms: Option<u64>,
+    /// From the command to its verdict.
+    pub whole_ms: u64,
     /// Where the whole time went. The five add up to it.
     pub parts: Part<CommandParts>,
     /// What held it in the queue, when anything did.

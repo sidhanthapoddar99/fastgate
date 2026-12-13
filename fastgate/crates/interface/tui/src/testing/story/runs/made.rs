@@ -81,7 +81,7 @@ pub(super) fn run(
         commit: Some("4be19c2".into()),
         filter: None,
         fastgate: "0.1.230".into(),
-        whole_ms: Some(parts.iter().sum::<u64>() * SECOND),
+        whole_ms: parts.iter().sum::<u64>() * SECOND,
         parts: Part::Read(CommandParts {
             waited_ms: waited,
             ready_ms: ready,

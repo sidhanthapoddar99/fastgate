@@ -11,7 +11,7 @@ pub(crate) fn older(run: &mut CommandRun) {
     run.command = "run".into();
     run.args = Some(vec!["long".into()]);
     run.result = "interrupted".into();
-    run.whole_ms = Some(566_000);
+    run.whole_ms = 566_000;
     run.parts = Part::Read(CommandParts {
         waited_ms: 9_000,
         ready_ms: 4_000,
@@ -98,7 +98,7 @@ fn several_targets_stopped_at_work_are_not_called_idle() {
     let doc = friday(|run| {
         newer(run);
         run.args = Some(vec!["one".into(), "two".into(), "late".into()]);
-        run.whole_ms = Some(5_300);
+        run.whole_ms = 5_300;
         run.targets = vec![cut("one", 5_000), cut("two", 5_000), cut("late", 0)];
     });
     for size in SIZES {
@@ -165,7 +165,7 @@ fn a_run_stopped_in_line_says_that_nothing_ran() {
     for (ready_ms, finished_ms) in [(0, 0), (4, 1)] {
         let doc = friday(|run| {
             older(run);
-            run.whole_ms = Some(9_000 + ready_ms + finished_ms);
+            run.whole_ms = 9_000 + ready_ms + finished_ms;
             run.parts = Part::Read(CommandParts {
                 waited_ms: 9_000,
                 ready_ms,
@@ -192,7 +192,7 @@ pub(crate) fn with_three_before(change: impl FnOnce(&mut CommandRun)) -> Status 
     let mut doc = friday(|run| {
         run.result = "passed".into();
         run.failures.clear();
-        run.whole_ms = Some(120_000);
+        run.whole_ms = 120_000;
         (run.edited, run.reused) = (None, Vec::new());
         (run.wait_reason, run.wait_kind) = (None, None);
         if let Part::Read(parts) = &mut run.parts {

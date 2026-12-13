@@ -8,7 +8,7 @@ use fastgate_status::{CaseCounts, CommandParts, CommandRun, Part};
 pub(crate) fn missing_program(run: &mut CommandRun) {
     run.command = "run".into();
     (run.args, run.result) = (Some(vec!["broken".into()]), "not_run".into());
-    (run.edited, run.whole_ms) = (None, Some(40));
+    (run.edited, run.whole_ms) = (None, 40);
     run.reused.clear();
     run.targets.truncate(1);
     run.failures.truncate(1);

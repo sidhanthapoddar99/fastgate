@@ -35,10 +35,6 @@ pub(super) fn lines(
         run,
         targets: &targets,
         selected: opened.target,
-        // A run whose whole time was not kept has the scale of its targets.
-        whole: run
-            .whole_ms
-            .or_else(|| run.targets.iter().filter_map(|t| t.end_ms).max()),
         columns,
     };
     let mut lines = vec![line.head()];
@@ -51,7 +47,6 @@ struct Timeline<'a> {
     run: &'a CommandRun,
     targets: &'a [OpenTarget<'a>],
     selected: usize,
-    whole: Option<u64>,
     columns: Columns,
 }
 
@@ -69,13 +64,13 @@ impl Timeline<'_> {
         // The wait in line is no part of the usual time, so that begins when the wait ends.
         let waited = run_waited(self.run);
         let usual = run_usual(self.run, self.cx.runs()).and_then(|usual| Some(waited? + usual));
-        let text = self.whole.map(|whole| axis(whole, usual, self.columns.bar));
+        let text = axis(self.run.whole_ms, usual, self.columns.bar);
         let dim = |text: &str| self.cx.theme.span(Role::Dim, text.to_owned());
         let mut line = self.line(
             Span::raw("  "),
             dim("Time line"),
             Cells {
-                bar: vec![dim(&text.unwrap_or_default())],
+                bar: vec![dim(&text)],
                 took: "Took".into(),
                 written: "Written".into(),
                 result: Line::from(dim("Result")),
@@ -147,13 +142,12 @@ impl Timeline<'_> {
     fn untold(&self, mark: Span<'static>) -> Line<'static> {
         let (sign, word, role) = outcome("interrupted");
         let took = match silent(self.run) {
-            Some(Silent::After(ms)) => Some(ms),
+            Some(Silent::After(ms)) => ms,
             _ => self.run.whole_ms,
         };
-        let (ms, whole) = (took.unwrap_or(0), self.whole.unwrap_or(0));
         let cells = Cells {
-            bar: lane::until_stopped(self.cx.theme, ms, whole, self.columns.bar),
-            took: took.map_or_else(|| UNKNOWN.into(), fmt::took),
+            bar: lane::until_stopped(self.cx.theme, took, self.run.whole_ms, self.columns.bar),
+            took: fmt::took(took),
             written: UNKNOWN.into(),
             result: Line::from(self.cx.theme.span(role, format!("{sign} {word}"))),
         };
@@ -171,7 +165,7 @@ impl Timeline<'_> {
             Phase::Finished => parts.finished_ms,
             _ => 0,
         };
-        let whole = self.whole.unwrap_or(0);
+        let whole = self.run.whole_ms;
         let start = match phases {
             [Phase::Ready] => parts.waited_ms,
             [Phase::Finished] => whole.saturating_sub(parts.finished_ms),
@@ -222,7 +216,7 @@ impl Timeline<'_> {
             return self.line(mark, name, cells);
         };
         let cells = Cells {
-            bar: lane::of(t, cost, self.whole.unwrap_or(0), self.columns.bar),
+            bar: lane::of(t, cost, self.run.whole_ms, self.columns.bar),
             took: match started(cost) {
                 true => fmt::took(cost.wall_ms),
                 false => "—".into(),

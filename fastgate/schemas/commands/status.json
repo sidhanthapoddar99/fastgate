@@ -176,7 +176,7 @@
         "commit": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "filter": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "fast_gate": {"type": "string"},
-        "whole_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "whole_ms": {"type": "integer", "minimum": 0},
         "parts": {
           "oneOf": [
             {
@@ -214,7 +214,7 @@
         },
         "failures": {"type": "array", "items": {"$ref": "#/$defs/command_failure"}}
       },
-      "description": "One command, such as one gate. whole_ms is null and parts is unknown for a run an older fastgate kept. wait_kind is what it waited for most, args are the arguments after run or gate, edited says that files changed while it ran, and grant_bytes is the memory that its targets shared. Each is absent when it was not recorded. worktree_gone is there only when that folder is gone."
+      "description": "One command, such as one gate. wait_kind is what it waited for most, args are the arguments after run or gate, edited says that files changed while it ran, and grant_bytes is the memory that its targets shared. Each is absent when it was not recorded. worktree_gone is there only when that folder is gone."
     },
     "failure_cause": {
       "type": "object",

@@ -35,9 +35,9 @@ fn the_mark_of_a_row_and_the_words_under_it_agree() {
     for (usual, now, marked, words) in cases {
         let mut doc = with_three_before(|_| {});
         for run in &mut commands(&mut doc).runs {
-            run.whole_ms = Some(usual);
+            run.whole_ms = usual;
         }
-        commands(&mut doc).runs[0].whole_ms = Some(now);
+        commands(&mut doc).runs[0].whole_ms = now;
         for size in [FULL, WIDE] {
             let list = screen(doc.clone(), size, "");
             says(&list, &[words]);
@@ -59,6 +59,7 @@ fn a_stopped_run_says_so_and_has_no_bar_of_finishing_up() {
             let row = selected(&screen).to_owned();
             assert!(row.contains("long") && row.contains("╌╌╌"), "{row}");
             assert!(!row.contains('▒'), "{row}");
+            assert!(row.contains("unknown"), "what it wrote: {row}");
             says(
                 &screen,
                 &["– stopped after 9m 26s", "It ran 9m 13s, then was stopped"],
@@ -72,7 +73,7 @@ fn a_stopped_run_says_so_and_has_no_bar_of_finishing_up() {
 fn a_stopped_run_is_told_its_usual_time_without_a_mark() {
     let doc = with_three_before(|run| {
         run.result = "interrupted".into();
-        run.whole_ms = Some(900);
+        run.whole_ms = 900;
     });
     let screen = screen(doc, FULL, "");
     says(&screen, &["– stopped after 900ms", "usual 2m 00s"]);
@@ -109,23 +110,6 @@ fn a_run_whose_program_is_missing_has_no_place_and_no_path_of_a_log() {
         says(&screen, &["! broken could not run"]);
         never(&screen, &["no file or line", "; see", "✗ broken"]);
     }
-}
-
-#[test]
-fn runs_that_no_number_counts_are_named() {
-    let mut doc = story();
-    let c = commands(&mut doc);
-    // It began to count after all but the four newest runs.
-    let began = c.runs[3].started_ms;
-    c.oldest_ms = Some(began);
-    let small = screen(doc.clone(), SMALL, "");
-    says(&small, &["are not counted"]);
-    let full = screen(doc.clone(), FULL, "");
-    says(&full, &["12 runs from before 14:11 are not counted"]);
-    let today = screen(doc.clone(), FULL, "t t");
-    says(&today, &["5 failed, 6 older …"]);
-    let help = screen(doc, (200, 60), "?");
-    says(&help, &["Older runs", "an older fastgate kept no totals"]);
 }
 
 #[test]
@@ -189,7 +173,7 @@ fn a_commit_as_an_opened_run_shows_it_finds_the_run() {
 fn a_run_stopped_in_line_has_no_part_that_ran() {
     let in_line = |run: &mut CommandRun| {
         older(run);
-        run.whole_ms = Some(27_007);
+        run.whole_ms = 27_007;
         if let Part::Read(parts) = &mut run.parts {
             (parts.waited_ms, parts.ready_ms, parts.finished_ms) = (27_000, 3, 4);
         }
@@ -205,7 +189,7 @@ fn the_usual_time_is_that_of_runs_that_reused_the_same_targets() {
     let runs = &mut commands(&mut doc).runs;
     for n in 0..4 {
         let mut other = runs[1].clone();
-        (other.id, other.whole_ms) = (format!("other-{n}"), Some(7_000));
+        (other.id, other.whole_ms) = (format!("other-{n}"), 7_000);
         let last = other.targets.pop().expect("a target");
         other.reused = vec![fastgate_status::ReusedPass {
             target: last.target,

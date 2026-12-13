@@ -15,16 +15,13 @@ use ratatui::text::{Line, Span};
 struct Sums<'a> {
     c: &'a Commands,
     days: Totals,
-    /// The listed runs that no number here counts.
-    older: u64,
 }
 
-pub(super) fn tiles(cx: &Cx<'_>, older: u64) -> Vec<Tile> {
+pub(super) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
     let of = |c| days(c, cx.scope.project.as_deref(), cx.scope.range.window());
     let sums = cx.commands().map(|c| Sums {
         c,
         days: total(of(c)),
-        older,
     });
     let small = cx.width == Width::Compact;
     let width = |small_one: u16, wide: u16| if small { small_one } else { wide };
@@ -45,7 +42,7 @@ fn last(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
         return (Line::raw("none"), Line::raw("no run is kept yet"));
     };
     let (sign, _, role) = outcome(&run.result);
-    let took = run.whole_ms.map_or_else(|| UNKNOWN.into(), fmt::took);
+    let took = fmt::took(run.whole_ms);
     let (project, name) = (cx.facts.names.project(&run.project), run_name(run));
     let name = fitting(
         &[
@@ -63,7 +60,7 @@ fn last(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
 
 fn runs(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
     let o = outcomes(sums.c, cx.scope.project.as_deref(), cx.scope.range.window());
-    let others = others(&o, sums.older);
+    let others = others(&o);
     let Some(passed) = fmt::percent(o.passed, o.runs()) else {
         return (Line::raw("none"), Line::raw(some_of(&others, room)));
     };
@@ -83,10 +80,9 @@ fn runs(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
 
 /// What the number and the share of the tile do not hold, the most telling first. The list shows
 /// all of these runs, so the tile must not be silent about them.
-fn others(o: &Outcomes, older: u64) -> Vec<String> {
+fn others(o: &Outcomes) -> Vec<String> {
     [
         (o.failed, "failed"),
-        (older, "older"),
         (o.not_run, "not run"),
         (o.interrupted, "stopped"),
     ]

@@ -48,10 +48,6 @@ pub(super) fn ended(cx: &Cx<'_>, r: &CommandRun) -> Vec<Line<'static>> {
     let t = cx.theme;
     let names = &cx.facts.names;
     let (sign, word, role) = outcome(&r.result);
-    let took = match r.whole_ms {
-        Some(ms) => t.span(Role::Text, fmt::took(ms)),
-        None => t.span(Role::Dim, fmt::UNKNOWN),
-    };
     let time = &cx.facts.time;
     let mut row = vec![
         Line::from(t.span(role, format!("{sign} {word}"))),
@@ -59,7 +55,7 @@ pub(super) fn ended(cx: &Cx<'_>, r: &CommandRun) -> Vec<Line<'static>> {
         Line::raw(run_name(r)),
         Line::raw(names.worktree(&r.worktree)),
         Line::raw(broke(r).unwrap_or_default()),
-        Line::from(took),
+        Line::from(t.span(Role::Text, fmt::took(r.whole_ms))),
         Line::raw(time.short(run_ended(r))),
     ];
     if cx.width > Width::Compact {

@@ -611,52 +611,6 @@
       "log": "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
      }
     ]
-   },
-   {
-    "id": "20261130T170200-0c41",
-    "project": "studio-3c1d2e4f5a6b",
-    "worktree": "/work/studio/.worktrees/slot-2",
-    "command": "run",
-    "result": "passed",
-    "started_ms": 1764529400000,
-    "commit": "77aa10c2",
-    "filter": null,
-    "fast_gate": "0.1.40",
-    "whole_ms": null,
-    "parts": {
-     "state": "unknown",
-     "why": "this run was kept by an older fastgate, which did not measure it"
-    },
-    "wait_reason": null,
-    "targets": [
-     {
-      "kind": "test",
-      "target": "api",
-      "status": "passed",
-      "start_ms": null,
-      "end_ms": null,
-      "wall_ms": 150000,
-      "cases": null,
-      "writes": {
-       "state": "unknown",
-       "why": "this run was kept by an older fastgate, which did not measure it"
-      },
-      "cpu": {
-       "state": "unknown",
-       "why": "this run was kept by an older fastgate, which did not measure it"
-      },
-      "phases": {
-       "state": "unknown",
-       "why": "this run was kept by an older fastgate, which did not measure it"
-      },
-      "placement": null,
-      "placement_reason": null,
-      "peak_bytes": null,
-      "log": null
-     }
-    ],
-    "reused": [],
-    "failures": []
    }
   ],
   "ahead": 0,

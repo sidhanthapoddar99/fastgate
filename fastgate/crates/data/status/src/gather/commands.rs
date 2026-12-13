@@ -3,7 +3,6 @@
 use super::disks::Kept;
 use crate::doc::{Commands, Part};
 use crate::read::commands::{Read, read};
-use crate::read::history;
 use crate::stored::{Stamp, Stored};
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -12,12 +11,11 @@ use std::time::{Duration, Instant};
 pub(super) struct Reader(Option<Stored<Read>>);
 
 impl Reader {
-    /// Reads the store again when it is due. `history` gives the runs of older versions.
+    /// Reads the store again when it is due.
     pub(super) fn refresh(
         &mut self,
         home: &Path,
         stamp: Stamp,
-        history: Option<&history::Read>,
         (now, at_ms): (Instant, u64),
         every: Duration,
     ) {
@@ -29,8 +27,7 @@ impl Reader {
                 .is_ok_and(|at_ms| !(today.starts_ms..today.ends_ms).contains(&at_ms))
         });
         if new_day || !Stored::stands(self.0.as_ref(), &stamp, now, every) {
-            let runs = history.map_or(&[][..], |read| &read.history.runs);
-            self.0 = Some(Stored::read(home, stamp, now, |r| read(r, at_ms, runs)));
+            self.0 = Some(Stored::read(home, stamp, now, |r| read(r, at_ms)));
         }
     }
 

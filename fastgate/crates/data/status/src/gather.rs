@@ -380,12 +380,7 @@ impl Gatherer {
             let read = Stored::read(home, stamp, now, |r| history::read(r, at_ms, known));
             self.store = Some(read);
         }
-        let history = self
-            .store
-            .as_ref()
-            .and_then(|s| s.read.as_ref().ok()?.as_ref());
-        self.commands
-            .refresh(home, stamp, history, (now, at_ms), every);
+        self.commands.refresh(home, stamp, (now, at_ms), every);
         if self.cases_wanted && !Stored::stands(self.cases.as_ref(), &stamp, now, CASES_EVERY) {
             let read = Stored::read(home, stamp, now, |r| history::read_cases(r, at_ms));
             self.cases = Some(read);

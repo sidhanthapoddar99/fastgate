@@ -5,7 +5,6 @@ use super::Errors;
 use super::row::Row;
 use crate::cx::{Cx, Width};
 use crate::fmt::{self, count, percent};
-use crate::model::runs::runs_uncounted;
 use crate::model::time::DAY_MS;
 use crate::model::totals::{Outcomes, Range, Window, all_counted, outcomes};
 use crate::pages::{self, Tile, Told};
@@ -27,8 +26,6 @@ pub(super) struct Sums {
     strip: (String, &'static str),
     /// fastgate counts for less than a day, so nothing can be called new.
     young: bool,
-    /// Runs of the range that an older fastgate kept: they are listed, and no number has them.
-    pub(super) older: u64,
 }
 
 pub(super) fn sums(cx: &Cx<'_>, c: &Commands) -> Sums {
@@ -55,7 +52,6 @@ pub(super) fn sums(cx: &Cx<'_>, c: &Commands) -> Sums {
         young: c
             .oldest_ms
             .is_some_and(|ms| now.saturating_sub(ms) < DAY_MS),
-        older: runs_uncounted(cx, c),
     }
 }
 
@@ -145,22 +141,18 @@ fn places(cx: &Cx<'_>, rows: &[&Row], room: usize) -> String {
 /// How many runs failed of all, and whether that share moved against the time before.
 fn failed(cx: &Cx<'_>, _: &[Row], sums: &Sums, room: usize) -> Told {
     let now = sums.now;
-    let older = fmt::number(sums.older);
-    let older = [
-        format!("{older} older not counted"),
-        format!("{older} not counted"),
-    ];
-    let older = (sums.older > 0).then(|| Line::raw(fitting(&older, room)));
     let Some(share) = percent(now.failed, now.runs()) else {
-        return (Line::from(dash(cx.theme)), older.unwrap_or_default());
+        return (Line::from(dash(cx.theme)), Line::default());
     };
     let (some, all) = (fmt::number(now.failed), fmt::number(now.runs()));
     let value = [
         format!("{some} of {all}, {share}"),
         format!("{some}, {share}"),
     ];
-    let context = older.unwrap_or_else(|| against(cx, sums, &share, room));
-    (Line::raw(fitting(&value, room)), context)
+    (
+        Line::raw(fitting(&value, room)),
+        against(cx, sums, &share, room),
+    )
 }
 
 /// The failed runs of each day, and the share of the time before with the way it went.

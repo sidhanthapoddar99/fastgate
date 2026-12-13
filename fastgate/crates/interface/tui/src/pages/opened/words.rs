@@ -47,11 +47,10 @@ pub(crate) fn reused_names(run: &CommandRun) -> String {
 
 /// What happened to a run that was stopped before it told what it did.
 pub(crate) fn stopped(run: &CommandRun, silent: Silent) -> String {
-    match (silent, run.whole_ms) {
-        (Silent::After(ms), _) => format!("It ran {}, then was stopped", fmt::took(ms)),
-        (Silent::BeforeWork, _) => "It was stopped before any target ran".into(),
-        (Silent::Unknown, Some(ms)) => format!("It was stopped after {}", fmt::took(ms)),
-        (Silent::Unknown, None) => "It was stopped".into(),
+    match silent {
+        Silent::After(ms) => format!("It ran {}, then was stopped", fmt::took(ms)),
+        Silent::BeforeWork => "It was stopped before any target ran".into(),
+        Silent::Unknown => format!("It was stopped after {}", fmt::took(run.whole_ms)),
     }
 }
 
