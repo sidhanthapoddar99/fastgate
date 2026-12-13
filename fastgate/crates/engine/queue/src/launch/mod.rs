@@ -23,6 +23,9 @@ mod worker;
 mod write_cap;
 pub use ack::HandoffWait;
 pub use temp::{TempUsage, staging_logs};
+
+/// Whether every run that takes a lease of its own gets a `TMPDIR` of its own with it.
+pub const OWN_TMPDIR: bool = temp::AVAILABLE;
 mod wait;
 mod watch;
 

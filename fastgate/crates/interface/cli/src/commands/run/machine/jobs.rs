@@ -122,7 +122,7 @@ pub(super) fn dispatch(
             parallel,
             groups: fastgate_lang_rust::builds::group::together(
                 &work.loaded.config,
-                &work.picked.targets,
+                work.selection,
             ),
         }
     };

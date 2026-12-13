@@ -34,6 +34,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The targets a run takes, and those it leaves out with the reason.
+#[derive(Clone)]
 pub(crate) struct Picked {
     pub targets: Vec<String>,
     pub header: String,

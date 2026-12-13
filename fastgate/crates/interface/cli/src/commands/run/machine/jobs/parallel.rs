@@ -275,7 +275,7 @@ impl Driver<'_, '_> {
                 // none itself still names its compiler.
                 let started_at = batch.started_at.filter(|_| !batch.snapshots.is_empty());
                 let job = TargetJob {
-                    selection: self.work.picked.targets.clone(),
+                    selection: self.work.selection.to_vec(),
                     target: target.into(),
                     part: part.map(str::to_owned),
                     registration: self.lease.registration(),

@@ -283,3 +283,54 @@ fn a_fence_observed_during_publication_keeps_the_exact_failure_trigger() {
         Some(State::NotRun(StopReason::CaseFailure))
     );
 }
+
+#[test]
+fn only_a_ready_job_finishes_as_reused_and_it_never_publishes() {
+    let mut graph = graph(None, true);
+    let mut queue = Queue::default();
+    let (reused, peer) = (target("consumer"), target("peer"));
+    assert_eq!(graph.reuse(&reused), Ok(()));
+    assert_eq!(
+        graph.state(&reused),
+        Some(State::Finished(Completion::Passed))
+    );
+    assert_eq!(graph.stopped(), None, "a reused pass stops nothing");
+    assert_eq!(graph.reuse(&reused), Err(EventError::UnexpectedEvent));
+    assert_eq!(
+        graph.reuse(&target("absent")),
+        Err(EventError::UnknownJob),
+        "only a selected job is reused"
+    );
+    queue.publish(&mut graph);
+    assert_eq!(
+        queue.submitted,
+        [part("first"), part("second"), peer.clone()]
+    );
+    assert_eq!(graph.reuse(&peer), Err(EventError::UnexpectedEvent));
+    queue.retired(
+        &mut graph,
+        &part("first"),
+        Completion::Failed(StopReason::CaseFailure),
+    );
+    queue.retired(&mut graph, &peer, Completion::Passed);
+    assert_eq!(graph.reuse(&peer), Err(EventError::UnexpectedEvent));
+}
+
+#[test]
+fn a_stopped_run_reuses_nothing_more() {
+    let mut graph = graph(None, true);
+    let mut queue = Queue::default();
+    let peer = target("peer");
+    queue.publish_where(&mut graph, |id| *id == peer);
+    queue.retired(
+        &mut graph,
+        &peer,
+        Completion::Failed(StopReason::CaseFailure),
+    );
+    let waiting = target("consumer");
+    assert_eq!(graph.reuse(&waiting), Err(EventError::UnexpectedEvent));
+    assert_eq!(
+        graph.state(&waiting),
+        Some(State::NotRun(StopReason::CaseFailure))
+    );
+}

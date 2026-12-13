@@ -148,6 +148,19 @@ impl Results {
         Ok(Self { folder, keys })
     }
 
+    /// Whether any pass of `project` is stored, so that a first run hashes nothing to look for one.
+    pub fn holds_a_pass(home: &Home, project: &ProjectId) -> bool {
+        let folder = Self::open_read_only(home, project).map(|results| results.folder);
+        let entries = folder
+            .ok()
+            .and_then(|folder| std::fs::read_dir(folder).ok());
+        entries
+            .into_iter()
+            .flatten()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().starts_with("pass-"))
+    }
+
     fn open_writable(home: &Home, project: &ProjectId) -> Result<Self, Unkeyable> {
         let (directory, _) = home
             .cache_dir(CacheShare::Results, project)

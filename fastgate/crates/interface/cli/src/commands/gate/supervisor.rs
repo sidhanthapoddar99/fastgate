@@ -3,7 +3,7 @@
 use super::{
     Admission, TARGET, limits,
     plan::{Inputs, Mode, Selection},
-    report::Report,
+    report::{Report, Row},
 };
 use crate::commands::{queue, run};
 use crate::frame::spec::{Ctx, Failure};
@@ -20,7 +20,7 @@ use fastgate_queue::{
 use fastgate_schedule::{Cap, Class, Wait};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::git::Repo;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod settle;
 mod work;
@@ -110,6 +110,7 @@ fn work(
     report.lease = Some(lease.run().to_string());
     let cap = limits::read(args);
     let binding = inputs.binding(tests.as_ref().ok())?;
+    let answered = worker.answered();
     verify_worker(
         &inputs,
         &machine,
@@ -127,6 +128,8 @@ fn work(
         project: &machine.project,
         queue: machine.queue,
         lease: &lease,
+        // The binding holds, so what the supervisor settled is for this very content.
+        answered: &answered,
     };
     work.run(tests, &binding, report)?;
     Ok(machine.warnings)
@@ -150,7 +153,7 @@ fn verify_worker(
     let who = &lease.record().ticket.who;
     if who.target != TARGET
         || who.class != Class::Suite
-        || !matches!(worker, crate::frame::WorkerPlan::Gate { binding: expected } if *expected == binding)
+        || !matches!(worker, crate::frame::WorkerPlan::Gate { binding: expected, .. } if *expected == binding)
     {
         return Err(fault("the gate plan changed while waiting for its lease"));
     }
@@ -192,7 +195,10 @@ fn supervise(
     queue.disk_paths.push(inputs.loaded.root.clone());
     let coordinator = Coordinator {
         ctx,
+        args,
+        mode,
         inputs,
+        home: &home,
         project: &project,
         queue,
         admission: Admission {
@@ -221,7 +227,10 @@ fn supervise(
 
 struct Coordinator<'a, 'b> {
     ctx: &'a Ctx<'b>,
+    args: &'a ArgMatches,
+    mode: &'a Mode<'a>,
     inputs: &'a Inputs,
+    home: &'a Home,
     project: &'a ProjectId,
     queue: Queue,
     admission: Admission,
@@ -239,16 +248,46 @@ impl Coordinator<'_, '_> {
         let loaded = &self.inputs.loaded;
         let queue = &self.queue;
         let id = RunId::generate();
-        let request = run::gate_request(
-            queue,
+        let ask = |picked: &Picked| {
+            let mut told = Vec::new();
+            let (project, admission) = (self.project, self.admission);
+            run::gate_request(queue, loaded, project, picked, &id, admission, &mut told)
+                .map(|request| (request, told))
+        };
+        let (mut request, mut told) = ask(picked)?;
+        let start = Instant::now();
+        let tests = run::Tests {
+            args: self.args,
             loaded,
-            self.project,
             picked,
-            &id,
-            self.admission,
-            warnings,
-        )?;
-        let timeout = fastgate_run::session::start_budget(&loaded.config, &picked.targets);
+            home: self.home,
+            project: self.project,
+        };
+        let answered = tests.look(queue, &request);
+        let left = tests.left(&answered);
+        if self.admission.test_only && left.targets.is_empty() && !picked.targets.is_empty() {
+            // Every answer is stored, so the gate needs no grant and no worker. An edit since the
+            // selection was made could have selected more, which no worker is left to notice.
+            let now = Inputs::binding_now(self.args, self.mode)?;
+            if limits::bind(&now, self.mode, self.admission.cap) != binding {
+                return Err(fault(
+                    "the gate plan changed while its stored passes were read",
+                ));
+            }
+            let outcome = tests.reused(self.ctx, &answered);
+            report.rungs[work::TESTS] = Row::outcome("run", outcome, start.elapsed());
+            warnings.extend(told);
+            return Ok(());
+        }
+        if !answered.passes.is_empty() {
+            (request, told) = ask(&left)?;
+        }
+        warnings.extend(told);
+        if interrupt.requested() {
+            report.interrupt_worker();
+            return Ok(());
+        }
+        let timeout = fastgate_run::session::start_budget(&loaded.config, &left.targets);
         let admitting = fastgate_base::trace::span("queue_admission");
         let admitted = queue.admit_observed(
             request,
@@ -266,13 +305,14 @@ impl Coordinator<'_, '_> {
         if let Some(origin) = &mut report.origin {
             origin.grant_bytes = Some(lease.memory());
         }
-        launch_worker(&mut lease, binding, timeout, interrupt, report)
+        let plan = crate::frame::WorkerPlan::Gate { binding, answered };
+        launch_worker(&mut lease, &plan, timeout, interrupt, report)
     }
 }
 
 fn launch_worker(
     lease: &mut Lease,
-    binding: String,
+    plan: &crate::frame::WorkerPlan,
     timeout: Duration,
     interrupt: &Interrupt,
     report: &mut Report,
@@ -280,8 +320,7 @@ fn launch_worker(
     // Only the inherited stdout handle reaches the worker.
     let capture = tempfile::tempfile().map_err(io_fault)?;
     let writer = capture.try_clone().map_err(io_fault)?;
-    let mut argv =
-        crate::frame::worker_args(&crate::frame::WorkerPlan::Gate { binding }).map_err(io_fault)?;
+    let mut argv = crate::frame::worker_args(plan).map_err(io_fault)?;
     argv.splice(1..1, super::git_target::handoff_args());
     let launched = lease.run_to_end(
         &argv,

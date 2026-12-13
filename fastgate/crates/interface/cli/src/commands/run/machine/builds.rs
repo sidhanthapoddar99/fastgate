@@ -32,9 +32,6 @@ pub(super) fn shares(config: &Config, targets: &[String], checkout: &Checkout) -
         }
 }
 
-/// Why a run that reuses its passes has no lane, which is no fault to tell of.
-const REUSED: &str = "every build lane was busy, and the run looked set to reuse its passes";
-
 /// Takes a build lane for the run of `work`, which has not joined `queue` yet and holds the lane to
 /// its end, or says why the run has none. It waits only when every lane is busy and the run would
 /// build in one, until `limit` at most. `waits` hears why, and its no ends the wait. Nobody asked
@@ -58,12 +55,9 @@ pub(super) fn take_lane(
     let checkout = lane::Checkout::of(root, &runs, &cargo_runs(config, &every), work.run_id)?;
     let shared = home.cache_dir(CacheShare::Lanes, work.project);
     let dir = shared.map_err(|why| why.cause)?.0;
-    let lanes = Lanes::at(dir.clone());
+    let lanes = Lanes::at(dir);
     if let Some(held) = lanes.free(&checkout)? {
         return Ok(held);
-    }
-    if !lanes.numbers().is_empty() && work.all_reused(home, &dir) {
-        return Err(REUSED.into());
     }
     let room = || {
         let now = queue.snapshot();
@@ -101,7 +95,7 @@ pub(super) fn not_shared(config: &Config, why: &str) -> Option<Diagnostic> {
          `rust.test.share-builds`"
     );
     let asked = config.rust.share_builds == ShareBuilds::Always;
-    (asked && why != REUSED).then(|| Diagnostic::warning(&BUILDS_NOT_SHARED, cause))
+    asked.then(|| Diagnostic::warning(&BUILDS_NOT_SHARED, cause))
 }
 
 /// The runs of `targets` and their parts that build with Cargo.

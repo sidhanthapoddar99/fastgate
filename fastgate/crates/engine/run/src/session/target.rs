@@ -65,6 +65,21 @@ impl In<'_> {
     }
 }
 
+/// Keeps the width variables that `env` has from a lease within the threads that `run` declares.
+pub(super) fn cap_width(run: &Run, env: &mut BTreeMap<String, String>) {
+    let Some(width) = run.kind.command_width() else {
+        return;
+    };
+    let names = std::iter::once(THREADS_ENV).chain(TOOL_WIDTH_ENV_NAMES);
+    for name in names.filter(|name| !run.env.contains_key(*name)) {
+        if let Some(value) = env.get_mut(name)
+            && let Ok(threads) = value.parse::<u32>()
+        {
+            *value = width.min(threads).to_string();
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct Part<'a> {
     pub parent: &'a str,

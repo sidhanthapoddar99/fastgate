@@ -21,8 +21,11 @@ fn queued_verdicts_keep_the_metered_tmpdir() {
                 .unwrap(),
         )
     };
+    // Only a run that starts the command writes the note again.
     let metered = || {
-        let path = fs::read_to_string(f.root().join(".git/tmpdir")).unwrap();
+        let note = f.root().join(".git/tmpdir");
+        let path = fs::read_to_string(&note).unwrap();
+        fs::remove_file(note).unwrap();
         let path = Path::new(path.trim());
         assert!(path.starts_with(&ram) && path.ends_with("data"), "{path:?}");
         assert!(!path.exists(), "{path:?} survived lease retirement");
@@ -39,9 +42,10 @@ fn queued_verdicts_keep_the_metered_tmpdir() {
         ),
     );
     let origin = invoke()["run_id"].clone();
-    assert_ne!(metered(), first);
+    assert_eq!(metered(), first, "the next run takes the free folder");
     let run = invoke();
     assert_reused(&run, &["t"]);
+    assert!(!f.root().join(".git/tmpdir").exists());
     assert_eq!(run["targets"][0]["cache"]["origin"], origin, "{run}");
 }
 

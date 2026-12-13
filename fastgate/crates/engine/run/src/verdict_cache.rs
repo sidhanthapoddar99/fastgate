@@ -1,6 +1,7 @@
 //! The run's reused verdicts: Rust targets by default, and command targets whose inputs are
 //! declared when the run asks. No cache fault can replace the runner's judgment.
 
+mod answered;
 mod compiled;
 mod decide;
 mod key;
@@ -8,6 +9,7 @@ mod proof;
 mod shadow;
 mod tools;
 
+pub use answered::{Answer, Answered};
 pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use tools::SharedMetadata;
@@ -31,7 +33,7 @@ use fastgate_workspace::{
 use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     path::PathBuf,
     time::{Duration, Instant},
@@ -86,6 +88,8 @@ pub struct Run<'a> {
     shadow: Option<shadow::Ledger>,
     /// How often a matching pass is run fresh to verify it.
     sample: SampleRate,
+    /// The targets whose matching pass is always run fresh to verify it.
+    drawn: BTreeSet<String>,
     /// Starting snapshot digests captured before the run started any target, keyed by target name.
     starting_snapshots: BTreeMap<String, String>,
     /// When the run took the starting snapshots of its cacheable targets, as Unix `(secs, nanos)`,
@@ -245,6 +249,7 @@ impl<'a> Run<'a> {
             decisions: BTreeMap::new(),
             shadow: run.shadow.then(shadow::Ledger::default),
             sample: decide::first_rate(),
+            drawn: BTreeSet::new(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),

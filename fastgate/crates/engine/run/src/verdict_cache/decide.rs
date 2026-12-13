@@ -374,6 +374,11 @@ impl<'a> Run<'a> {
             },
         );
         snapshots.insert(target.clone(), before.digest());
+        let sample = if self.drawn.contains(&target) {
+            SampleRate::ALWAYS
+        } else {
+            self.sample
+        };
         let (attempt, decision) = match self
             .store
             .lookup_verdict(
@@ -382,7 +387,7 @@ impl<'a> Run<'a> {
                 &key,
                 before.inputs.stamps(),
                 listing,
-                self.sample,
+                sample,
             )
             .into_attempt()
         {

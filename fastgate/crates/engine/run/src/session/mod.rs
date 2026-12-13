@@ -116,7 +116,7 @@ pub struct TargetReport {
     pub parts: Vec<PartReport>,
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ReusedPass {
     pub origin: String,
     pub passed: usize,
@@ -661,21 +661,25 @@ fn reuse(
     reused_report(req.dir, t.name, reused, skipped)
 }
 
-/// The environment the whole Rust target `run` runs with, as its reuse is keyed, with `configured`
-/// the lease's variables and the target's own. `None` when it cannot be keyed, so the target reuses
-/// nothing.
+/// The environment the whole target `run` runs with, as its reuse is keyed, with `configured` the
+/// lease's variables under the target's own: the very one `run_target` gives it. `None` when it
+/// cannot be keyed, so the target reuses nothing.
 pub fn keyed_environment(
     config: &Config,
     languages: &crate::language::Languages<'_>,
     root: &Path,
     run: &fastgate_workspace::config::Run,
-    configured: BTreeMap<String, String>,
+    mut configured: BTreeMap<String, String>,
 ) -> Option<BTreeMap<String, String>> {
-    if !config.strict_env {
+    target::cap_width(run, &mut configured);
+    let cwd = run.cwd.as_deref().unwrap_or(root);
+    if config.strict_env {
+        return environment::strict(config, languages, cwd, &run.env, configured).ok();
+    }
+    if matches!(run.kind, fastgate_workspace::config::RunKind::Rust(_)) {
         return environment::kept(configured, &run.env, &config.pass_env);
     }
-    let cwd = run.cwd.as_deref().unwrap_or(root);
-    environment::strict(config, languages, cwd, &run.env, configured).ok()
+    environment::isolate(config, languages, cwd, &run.env, configured).ok()
 }
 
 /// The report of `name`, which reuses a verified pass, after its log in `dir` names the run the

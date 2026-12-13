@@ -15,11 +15,12 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_queue::{Lease, Queue, launch::Interrupt};
+use fastgate_run::verdict_cache::Answered;
 use fastgate_store::{Home, ProjectId};
 use std::time::{Duration, Instant};
 
 /// The test step's place among the gate's steps.
-const TESTS: usize = 2;
+pub(super) const TESTS: usize = 2;
 
 pub(super) struct Work<'a, 'b> {
     pub(super) ctx: &'a Ctx<'a>,
@@ -30,6 +31,8 @@ pub(super) struct Work<'a, 'b> {
     pub(super) project: &'a ProjectId,
     pub(super) queue: Queue,
     pub(super) lease: &'a Lease,
+    /// What the gate's supervisor settled before it asked the queue.
+    pub(super) answered: &'a Answered,
 }
 
 impl Work<'_, '_> {
@@ -108,9 +111,7 @@ impl Work<'_, '_> {
 
     fn verify_test_selection(&self, binding: &str) -> Result<(), Failure> {
         // Native checkers have finished. Check the original selection before test work starts.
-        let current = Inputs::load(self.args, self.mode)?;
-        let tests = current.tests(self.mode);
-        if current.binding(tests.as_ref().ok())? != binding {
+        if Inputs::binding_now(self.args, self.mode)? != binding {
             return Err(fault("the gate plan changed before its test rung"));
         }
         Ok(())
@@ -157,16 +158,14 @@ impl Work<'_, '_> {
                 insight_receipts: Some(&receipts),
                 ..self.ctx.clone()
             };
-            let outcome = run::gate_tests(
-                &ctx,
-                self.args,
-                &self.inputs.loaded,
-                &picked,
-                self.home,
-                self.project,
-                self.queue.clone(),
-                self.lease,
-            )?;
+            let tests = run::Tests {
+                args: self.args,
+                loaded: &self.inputs.loaded,
+                picked: &picked,
+                home: self.home,
+                project: self.project,
+            };
+            let outcome = tests.run(&ctx, (&self.queue, self.lease), self.answered)?;
             *memory = receipts
                 .into_inner()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);

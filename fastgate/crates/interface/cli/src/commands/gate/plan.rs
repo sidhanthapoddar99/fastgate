@@ -245,6 +245,13 @@ impl Inputs {
         Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
     }
 
+    /// The digest that a gate with `args` would have if it selected its checks again now.
+    pub(super) fn binding_now(args: &ArgMatches, mode: &Mode<'_>) -> Result<String, Failure> {
+        let current = Self::load(args, mode)?;
+        let tests = current.tests(mode);
+        current.binding(tests.as_ref().ok())
+    }
+
     fn snapshot(&self, changed: Option<&Changed>) -> Result<Snapshot, Failure> {
         let mut paths = if let Some(changed) = changed {
             let outside = changed

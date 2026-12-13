@@ -26,7 +26,7 @@ mod reuse;
 pub(crate) use machine::lease_unit;
 pub(super) use machine::{fault, queue_fault};
 pub(crate) mod per_file;
-pub(super) use gate::{gate_request, gate_tests};
+pub(super) use gate::{Tests, gate_request};
 mod checkout;
 pub(crate) mod session_environment;
 use fastgate_run::session::{self, Report, Request};
@@ -426,11 +426,20 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             picked: picked.targets.clone(),
         });
     }
-    let reused = || reuse::mode(m, &loaded.config, &picked.targets).map(|mode| (mode, m));
+    let selection = picked.targets.clone();
+    // This worker runs what the run's starter left over, and only reports the rest.
+    let answered = (ctx.run_worker.as_ref()).map(crate::frame::WorkerPlan::answered);
+    if let Some(answered) = &answered {
+        picked.targets = answered.left(&selection);
+    }
+    let picked = &picked;
+    let reused = || reuse::mode(m, &loaded.config, &selection).map(|mode| (mode, m));
     let work = |run_id| machine::Work {
         loaded,
         project: &project,
-        picked: &picked,
+        picked,
+        selection: &selection,
+        answered: answered.as_ref(),
         filter: filter.as_ref(),
         run_id,
         started,
@@ -556,7 +565,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         (Some(why), _) => {
             Scratch::sweep_only(&mut scratch_warnings);
             (
-                runview::early(&picked, why, &mut diags),
+                runview::early(picked, why, &mut diags),
                 None,
                 Default::default(),
             )
@@ -578,12 +587,14 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 fail_fast,
                 commit: commit.as_deref(),
                 verdicts: reused(),
+                selection: &selection,
+                answered: answered.unwrap_or_default(),
                 fresh: crate::selection::reuses_nothing(m, &loaded.config),
             };
             let mut progress = Progress::new(ctx, &run_id, &rerun);
             targets(
                 &run,
-                &picked,
+                picked,
                 filter.as_ref(),
                 guard,
                 &mut progress,
@@ -614,7 +625,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         runs: &loaded.config.runs,
         setting_sources: &loaded.setting_sources,
         set_overrides: &set_overrides,
-        picked: &picked,
+        picked,
         report: &report,
         run_id: &run_id,
         run_dir: run_dir.path(),
@@ -842,6 +853,10 @@ struct Started<'a> {
     /// Which targets may reuse a pass, and the arguments that load the config again to confirm
     /// it did not change under the run; `None` when none may.
     verdicts: Option<(fastgate_run::verdict_cache::Mode, &'a ArgMatches)>,
+    /// Every target of the run, also those that its starter settled.
+    selection: &'a [String],
+    /// What the run's starter settled before it asked the queue.
+    answered: fastgate_run::verdict_cache::Answered,
     /// Whether the run reuses nothing.
     fresh: bool,
 }
@@ -883,7 +898,7 @@ fn targets(
         .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
     // Rust targets of one group share one Cargo build, chosen from the whole run's selection. A
     // reused pass is keyed by that plan, so the verdict cache reads the planned config too.
-    let selection = run.job.map_or(&picked.targets, |job| &job.selection);
+    let selection = run.job.map_or(run.selection, |job| &job.selection);
     let planned = fastgate_lang_rust::builds::group::loaded_for_run(run.loaded, selection);
     let config = &planned.config;
     let scoped = fastgate_lang_rust::cargo::scoped_runs(&config.runs, &picked.rust_scopes);
@@ -946,6 +961,9 @@ fn targets(
             }),
         )
     });
+    if let Some(verdicts) = verdicts.as_mut() {
+        verdicts.sample(&run.answered.sampled);
+    }
     if let Some(verdicts) = verdicts.as_mut()
         && let Some(job) = run.job
     {
@@ -965,13 +983,13 @@ fn targets(
             verdicts.with_shared_metadata(metadata);
         }
     }
-    let report = session::run(
+    let mut report = session::run(
         &req,
         &mut |e| progress.borrow_mut().event(e),
         verdicts.as_mut(),
     )?;
     // Every target here has ended, so a cap hit counted after this read cannot have reached one.
-    let finished = verdicts.map_or_else(Default::default, |verdicts| {
+    let mut finished = verdicts.map_or_else(Default::default, |verdicts| {
         let clear = run
             .machine
             .memory_cap_clear()
@@ -984,6 +1002,12 @@ fn targets(
     {
         diags.extend(machine::builds::settle(cache, report.exit() == 0));
     }
+    machine::look::merge(
+        &run.answered,
+        run.selection,
+        run.run_dir,
+        (&mut report, &mut finished.notes),
+    )?;
 
     let timing = if part.is_some() || keys.is_none() {
         None
@@ -1014,7 +1038,9 @@ fn timing_row(
 
 /// The most lines of failures a report shows, as `--max-output` asks.
 fn max_output(m: &ArgMatches) -> usize {
-    m.get_one::<usize>("max-output").copied().unwrap_or(30)
+    // `gate` has no such flag.
+    let asked = m.try_get_one::<usize>("max-output").ok().flatten();
+    asked.copied().unwrap_or(30)
 }
 
 fn targets_use_cargo(config: &fastgate_workspace::config::Config, names: &[String]) -> bool {

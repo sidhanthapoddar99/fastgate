@@ -28,7 +28,7 @@ pub(super) fn render_selection(
     let mut warnings = std::mem::take(&mut batch.warnings);
     let mut stale_shared = Vec::new();
     let mut reports = reports::Reports::new(driver.work);
-    for target in &driver.work.picked.targets {
+    for target in driver.work.selection {
         if let Some(parts) = driver.parts(target) {
             let packet = render(driver, target, parts, dir, &mut batch)?;
             if packet.worker.document["targets"][0]["state"]

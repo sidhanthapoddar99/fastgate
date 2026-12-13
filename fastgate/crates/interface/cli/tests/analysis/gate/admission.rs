@@ -1,4 +1,5 @@
-use super::{CONFIG, Sample, fixture, gate, guard_off};
+use super::{CONFIG, Sample, fixture, gate, guard_off, statuses, with_test_command};
+use crate::common::{assert_reused, commit, conforms};
 use std::{fs, path::Path};
 
 #[test]
@@ -81,4 +82,41 @@ command = ["/bin/true"]
 "#
     );
     fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+}
+
+/// The test rung is answered before the gate asks the queue, so the gate's grant needs to fund the
+/// other rungs alone, and the worker reports the rung without starting anything for it.
+#[test]
+fn a_whole_gate_runs_its_other_rungs_when_stored_passes_answer_its_tests() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    let report = r#"<testsuite name="s"><testcase name="one" time="0"><properties><property name="fastgate.retries" value="0"/></properties></testcase></testsuite>"#;
+    fs::write(root.join("app/report.xml"), report).unwrap();
+    let command = "echo ran >> .git/tests; cp app/report.xml \\\"$FASTGATE_JUNIT\\\"";
+    let config = with_test_command(command).replacen(
+        "cache-inputs = \"declared\"\nowns",
+        "cache-inputs = \"declared\"\njunit = true\nthreads = 1\npath-independent = true\nowns",
+        1,
+    );
+    fs::write(root.join("fastgate.toml"), config).unwrap();
+    commit(root, "a test rung that stores its pass");
+    let ran = |log: &str| {
+        let text = fs::read_to_string(root.join(".git").join(log)).unwrap();
+        text.lines().count()
+    };
+    let first = gate(&sample, &["--all", "--cache"], 0);
+    assert_eq!(statuses(&first), ["passed"; 4], "{first}");
+    let checks = ran("tsc.checks");
+    let second = gate(&sample, &["--all", "--cache"], 0);
+    assert_eq!(statuses(&second), ["passed"; 4], "{second}");
+    conforms(&sample, &["gate"], &second);
+    let tests = &second["rungs"][2]["details"];
+    assert_reused(tests, &["app-tests"]);
+    assert_eq!(tests["width"], 0, "{second}");
+    assert_eq!(ran("tests"), 1, "{second}");
+    assert!(ran("tsc.checks") >= checks, "{second}");
+    assert!(second["lease"].is_string(), "{second}");
 }

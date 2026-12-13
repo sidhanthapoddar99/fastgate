@@ -1,6 +1,7 @@
 //! The selected work a supervised worker may replay.
 
 use fastgate_link::{Link, report::Report};
+use fastgate_run::verdict_cache::Answered;
 use fastgate_schedule::model::Limits;
 use fastgate_schedule::model::Registration;
 use fastgate_workspace::config::Loaded;
@@ -13,6 +14,9 @@ use std::io;
 pub(crate) enum WorkerPlan {
     Gate {
         binding: String,
+        /// The test targets the gate settled from their stored passes before it asked the queue.
+        #[serde(default, skip_serializing_if = "Answered::is_empty")]
+        answered: Answered,
     },
     Native {
         binding: String,
@@ -24,6 +28,10 @@ pub(crate) enum WorkerPlan {
         /// `None` when it was not asked to.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         lane: Option<Result<fastgate_run::placement::Lane, String>>,
+        /// Which of `targets` the run's starter settled before it asked the queue, so this worker
+        /// only reports them, and which it drew for a verification sample.
+        #[serde(default, skip_serializing_if = "Answered::is_empty")]
+        answered: Answered,
     },
     Target(Box<TargetJob>),
 }
@@ -172,6 +180,14 @@ impl WorkerPlan {
             Self::Target(job) => {
                 job.selection == selected && selected.iter().any(|name| name == &job.target)
             }
+        }
+    }
+
+    /// What was settled before the queue, for the worker that runs the rest.
+    pub(crate) fn answered(&self) -> Answered {
+        match self {
+            Self::Gate { answered, .. } | Self::Run { answered, .. } => answered.clone(),
+            Self::Native { .. } | Self::Target(_) => Answered::default(),
         }
     }
 
@@ -364,6 +380,7 @@ needs = ["prep"]
             targets: current.clone(),
             coordinator: None,
             lane: None,
+            answered: Answered::default(),
         };
         let written = serde_json::to_string(&plan).unwrap();
         let decoded: WorkerPlan = serde_json::from_str(&written).unwrap();

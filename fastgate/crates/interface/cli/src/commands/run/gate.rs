@@ -8,6 +8,7 @@ use crate::runview::Picked;
 use clap::ArgMatches;
 use fastgate_base::RunId;
 use fastgate_queue::{Lease, Queue};
+use fastgate_run::verdict_cache::Answered;
 use fastgate_schedule::Request;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
@@ -63,35 +64,86 @@ fn size_suite(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(in crate::commands) fn gate_tests(
-    ctx: &Ctx<'_>,
-    args: &ArgMatches,
-    loaded: &Loaded,
-    picked: &Picked,
-    home: &Home,
-    project: &ProjectId,
-    queue: Queue,
-    lease: &Lease,
-) -> Result<Outcome, Failure> {
-    let command = test_command(args, picked);
-    let run = RunId::generate();
-    let opened = Checkout::new(&loaded.root);
-    let commit = super::head_of(&opened);
-    let work = machine::Work {
-        commit: commit.as_deref(),
-        fail_fast: loaded.config.fail_fast,
-        worker_command: Some(&command),
-        write_cap: None,
-        ..work(loaded, project, picked, &run, &opened)
-    };
-    let coordinator = Ctx {
+/// The test rung of a gate.
+pub(in crate::commands) struct Tests<'a> {
+    pub args: &'a ArgMatches,
+    pub loaded: &'a Loaded,
+    pub picked: &'a Picked,
+    pub home: &'a Home,
+    pub project: &'a ProjectId,
+}
+
+impl Tests<'_> {
+    /// What the stored passes of the gate's tests answer, for a gate that would ask `queue` for
+    /// `request`.
+    pub(in crate::commands) fn look(&self, queue: &Queue, request: &Request) -> Answered {
+        self.with(self.picked, None, |work| {
+            work.look(self.home, queue, request)
+        })
+    }
+
+    /// Reports the rung from `answered` alone, which holds every one of its targets.
+    pub(in crate::commands) fn reused(
+        &self,
+        ctx: &Ctx<'_>,
+        answered: &Answered,
+    ) -> Result<Outcome, Failure> {
+        self.with(self.picked, Some(answered), |work| {
+            machine::look::finished(&coordinator(ctx), self.home, work, answered, Vec::new())
+        })
+    }
+
+    /// Runs what `answered` leaves of the rung inside the gate's `lease`.
+    pub(in crate::commands) fn run(
+        &self,
+        ctx: &Ctx<'_>,
+        (queue, lease): (&Queue, &Lease),
+        answered: &Answered,
+    ) -> Result<Outcome, Failure> {
+        let left = self.left(answered);
+        if left.targets.is_empty() {
+            return self.reused(ctx, answered);
+        }
+        self.with(&left, Some(answered), |work| {
+            machine::gate_launch(&coordinator(ctx), self.home, queue, lease, work)
+        })
+    }
+
+    /// What `answered` leaves of the rung.
+    pub(in crate::commands) fn left(&self, answered: &Answered) -> Picked {
+        machine::look::left(self.picked, answered)
+    }
+
+    fn with<T>(
+        &self,
+        left: &Picked,
+        answered: Option<&Answered>,
+        then: impl FnOnce(&machine::Work<'_>) -> T,
+    ) -> T {
+        let command = test_command(self.args, self.picked);
+        let run = RunId::generate();
+        let opened = Checkout::new(&self.loaded.root);
+        let commit = super::head_of(&opened);
+        let selection = &self.picked.targets;
+        let mode = super::reuse::mode(self.args, &self.loaded.config, selection);
+        then(&machine::Work {
+            selection,
+            answered,
+            commit: commit.as_deref(),
+            worker_command: Some(&command),
+            reuse: mode.map(|mode| (mode, self.args)),
+            ..work(self.loaded, self.project, left, &run, &opened)
+        })
+    }
+}
+
+fn coordinator<'a>(ctx: &Ctx<'a>) -> Ctx<'a> {
+    Ctx {
         run_worker: None,
         path: vec!["run".into()],
         json: true,
         ..ctx.clone()
-    };
-    machine::gate_launch(&coordinator, home, &queue, lease, &work)
+    }
 }
 
 fn test_command(args: &ArgMatches, picked: &Picked) -> Vec<OsString> {
@@ -127,6 +179,8 @@ pub(super) fn work<'a>(
         loaded,
         project,
         picked,
+        selection: &picked.targets,
+        answered: None,
         filter: None,
         run_id: run.as_str(),
         commit: None,

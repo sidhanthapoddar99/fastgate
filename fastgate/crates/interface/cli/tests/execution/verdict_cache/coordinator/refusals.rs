@@ -132,7 +132,7 @@ fn a_drawn_sample_runs_fresh_in_its_worker_and_a_disagreement_turns_reuse_off() 
 /// `FIXTURE_ROLE = 'edits'` asks it for metadata. Only beta has that role and gets its own answer,
 /// so `edit` runs during the coordinator's first look at beta: after its first look at a target
 /// named before beta, and before its second look at any target.
-fn editing_cargo(tools: &Path, edit: &str) -> String {
+pub(super) fn editing_cargo(tools: &Path, edit: &str) -> String {
     let arm = tools.join("arm");
     let arm = arm.display();
     fixture::cargo_shim(
@@ -144,7 +144,7 @@ fn editing_cargo(tools: &Path, edit: &str) -> String {
     )
 }
 
-fn beta_edits(name: &str) -> String {
+pub(super) fn beta_edits(name: &str) -> String {
     match name {
         "beta" => "env = { FIXTURE_ROLE = 'edits' }\n".into(),
         _ => String::new(),

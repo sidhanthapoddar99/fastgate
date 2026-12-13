@@ -10,6 +10,7 @@ use fastgate_run::placement::Placement;
 pub(super) mod builds;
 mod forecast;
 mod jobs;
+pub(super) mod look;
 #[cfg(test)]
 mod retirement_tests;
 
@@ -19,6 +20,7 @@ use fastgate_queue::launch::{Role, StartWait};
 use fastgate_queue::{Ended, Lease, Queue};
 use fastgate_run::contract::Filter;
 use fastgate_run::machine::{Machine, Share};
+use fastgate_run::verdict_cache::Answered;
 use fastgate_schedule::{Ask, Class, Request, Wait};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Loaded, RunKind};
@@ -306,7 +308,12 @@ impl Share for ShareOf {
 pub(super) struct Work<'a> {
     pub loaded: &'a Loaded,
     pub project: &'a ProjectId,
+    /// What is left to run: the selection without the targets in `answered`.
     pub picked: &'a Picked,
+    /// Every selected target, as the command line and the config give them.
+    pub selection: &'a [String],
+    /// What the run's stored passes settled before it asked the queue; `None` before that look.
+    pub answered: Option<&'a Answered>,
     pub filter: Option<&'a Filter>,
     pub run_id: &'a str,
     /// When the command started; the history row keeps it, because the ID does not say it.
@@ -394,6 +401,7 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
+    let (given, unscoped) = (warnings.clone(), queue);
     let graph = graph(work);
     let mut scoped = queue.clone();
     if graph.is_none() {
@@ -437,13 +445,32 @@ pub(super) fn launch(
             .min(memory);
     }
     let (history, asked, interrupt, lane, mut lease) = {
-        let _admit = fastgate_base::trace::span("queue_admission");
+        let sizing = fastgate_base::trace::span("run_setup");
         let history = forecast::load(queue, work, &mut request)?;
         warnings.extend(
             queue
                 .fit_default_memory(&mut request)
                 .map_err(queue_fault)?,
         );
+        drop(sizing);
+        if work.answered.is_none() {
+            let answered = work.look(home, queue, &request);
+            let picked = &look::left(work.picked, &answered);
+            if picked.targets.is_empty() {
+                return look::finished(ctx, home, work, &answered, given);
+            }
+            if !answered.is_empty() {
+                // The run starts over for what is left, so it asks for that alone.
+                let answered = Some(&answered);
+                let work = &Work {
+                    picked,
+                    answered,
+                    ..*work
+                };
+                return launch(ctx, home, unscoped, given, work);
+            }
+        }
+        let _admit = fastgate_base::trace::span("queue_admission");
         if queue
             .disk_policy(&request.worktree)?
             .is_some_and(|policy| fastgate_queue::disk::needs_reclamation(&policy))
@@ -508,16 +535,19 @@ pub(super) fn launch(
     if let Some(live) = ctx.live {
         live.granted(lease.memory());
     }
+    let answered = work.answered.cloned().unwrap_or_default();
+    look::tell(ctx, work, &answered);
     let (plan, output) = {
         let _setup = fastgate_base::trace::span("run_setup");
         let plan = crate::frame::WorkerPlan::Run {
-            targets: work.picked.targets.clone(),
+            targets: work.selection.to_vec(),
             coordinator: None,
             lane: (lane.as_ref()).map(|lane| {
                 lane.as_ref()
                     .map(|held| held.lane.clone())
                     .map_err(Clone::clone)
             }),
+            answered,
         };
         let output =
             crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)
@@ -600,11 +630,12 @@ pub(super) fn gate_launch(
     })
     .map_err(jobs::capture_fault)?;
     let plan = crate::frame::WorkerPlan::Run {
-        targets: work.picked.targets.clone(),
+        targets: work.selection.to_vec(),
         coordinator: Some(crate::frame::worker::Coordinator::current(RunId::new(
             work.run_id,
         )?)?),
         lane: None,
+        answered: work.answered.cloned().unwrap_or_default(),
     };
     let report =
         crate::frame::worker::Recipe::new(work.loaded, &queue.limits, &work.picked.rust_scopes)

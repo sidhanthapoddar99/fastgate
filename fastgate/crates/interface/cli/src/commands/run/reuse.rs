@@ -29,7 +29,8 @@ pub(super) fn args() -> [Arg; 3] {
 
 /// Whether the run reuses nothing and records, for each target, what reuse would have done.
 pub(super) fn shadow(m: &ArgMatches) -> bool {
-    m.get_flag("cache-shadow")
+    // `gate` has no such flag.
+    matches!(m.try_get_one::<bool>("cache-shadow"), Ok(Some(true)))
 }
 
 /// Which targets of `targets` may reuse a pass, or `None` when none may, so a run with nothing to

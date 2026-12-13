@@ -223,20 +223,20 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
 fn assert_reused_run(reused: &Value) {
     assert_valid_spans(reused);
     assert!(has_stage(reused, "coordinator_reuse"));
-    assert!(has_stage(reused, "coordinator_scope_start"));
-    assert!(has_stage(reused, "launcher_retire"));
-    assert!(has_stage(reused, "scope_retire"));
+    for never in ["queue_admission", "coordinator_scope_start", "scope_start"] {
+        assert!(!has_stage(reused, never), "{never}: {reused}");
+    }
     let counts = reused["counts"].as_object().expect("counts object");
     let workers = counts["worker_processes"].as_u64().unwrap_or(0);
     let re_execs = counts["re_execs"].as_u64().unwrap_or(0);
-    assert_eq!(workers, 1, "{counts:?}");
-    assert_eq!(re_execs, 0, "coordinator must not restart: {counts:?}");
+    assert_eq!(workers, 0, "{counts:?}");
+    assert_eq!(re_execs, 0, "the starter must not restart: {counts:?}");
     assert_eq!(
         counts["config_loads"].as_u64(),
         Some(1 + workers),
         "{counts:?}"
     );
-    assert_eq!(counts["git_processes"].as_u64(), Some(14), "{counts:?}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(11), "{counts:?}");
     assert_eq!(counts["list_calls"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(counts["case_temp_dirs"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(

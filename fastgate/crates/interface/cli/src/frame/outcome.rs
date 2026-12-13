@@ -163,6 +163,12 @@ impl Outcome {
         self
     }
 
+    /// Suggests no command, as the report of targets that ran side by side does.
+    pub(crate) fn no_next(mut self) -> Self {
+        self.next.clear();
+        self
+    }
+
     /// An exit the diagnostics alone do not give, such as [`Exit::Failed`] when a check ran and
     /// failed.
     pub(crate) fn exit(mut self, exit: Exit) -> Self {

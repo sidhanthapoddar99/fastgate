@@ -48,6 +48,8 @@ enum Phase<H> {
 }
 
 enum Move<H> {
+    /// A stored pass answers the job, so nothing of it starts.
+    Reuse,
     Submit(H),
     SubmitFailed,
     Observe(H, Observation),
@@ -57,6 +59,7 @@ impl<H: Eq> Phase<H> {
     fn advance(&mut self, event: Move<H>) -> Result<(), EventError> {
         use Observation::{CaseFailed, Finished};
         let next = match (&*self, event) {
+            (Self::Pending, Move::Reuse) => Self::Finished(Completion::Passed),
             (Self::Pending, Move::Submit(handle)) => Self::Submitted(handle),
             (Self::Pending, Move::SubmitFailed) => Self::Finished(Completion::Unjudged),
             (Self::Submitted(owned), Move::Observe(handle, CaseFailed)) if *owned == handle => {
@@ -208,6 +211,16 @@ impl<H: Eq> Graph<H> {
             (Phase::Submitted(_) | Phase::CaseFailed(_), _) => State::Submitted,
             (Phase::Finished(result), _) => State::Finished(*result),
         })
+    }
+
+    /// Finishes a ready job as passed by a stored pass. Its own worker would have run its prepare
+    /// steps, so a step that only such jobs need never starts.
+    pub fn reuse(&mut self, id: &JobId) -> Result<(), EventError> {
+        let phase = self.jobs.get_mut(id).ok_or(EventError::UnknownJob)?;
+        if matches!(self.admission, Admission::Closed { .. }) {
+            return Err(EventError::UnexpectedEvent);
+        }
+        phase.advance(Move::Reuse)
     }
 
     /// Publish every ready job that `eligible` lets through. Submission returns an exact handle

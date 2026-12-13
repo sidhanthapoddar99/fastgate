@@ -3,6 +3,7 @@
 //! target in the same run still goes to a worker and runs fresh. Because `PWD` is stripped before
 //! admission, even a run whose `PWD` names another folder still reuses in the coordinator.
 
+mod look_first;
 mod plan;
 mod refusals;
 

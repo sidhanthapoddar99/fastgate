@@ -1,0 +1,80 @@
+//! A gate looks at the stored passes of its tests while it holds the checkout, before it asks the
+//! queue. Its worker refuses what was found when the checkout changed during the wait.
+
+use super::super::refusals::{beta_edits, editing_cargo};
+use super::super::{NAMES, executions, run_all, workspace, workspace_with};
+use super::busy::{Busy, piped};
+use super::{at_once, edit, tickets};
+use crate::common::{assert_json_exit, assert_reused, conforms, target};
+use std::fs;
+
+#[test]
+fn a_gate_looks_first_too() {
+    let project = workspace();
+    let gate = ["gate", "--test-all", "--json"];
+    // A gate's one grant must fund a Rust case.
+    let env = [("FG_TEST_COLD_MEMORY_MIB", "2048")];
+    run_all(&project, &env);
+    let busy = Busy::new(&project);
+    let before = tickets(&project);
+    let report = at_once(piped(project.kept_command().args(gate).envs(env)));
+    assert_eq!(tickets(&project), before, "{report}");
+    conforms(&project, &["gate"], &report);
+    assert!(report["lease"].is_null(), "{report}");
+    let tests = &report["rungs"][2];
+    assert_eq!(tests["status"], "passed", "{report}");
+    assert_reused(&tests["details"], &NAMES);
+
+    edit(&project, "alpha", "edited");
+    let (run, ticket) = busy.waiting(&gate, &env);
+    assert_eq!(ticket["who"]["target"], "gate", "{ticket}");
+    busy.free();
+    let report = assert_json_exit(&run.wait_with_output().unwrap(), 0);
+    let details = &report["rungs"][2]["details"];
+    assert_reused(details, &["beta", "gamma"]);
+    assert!(target(details, "alpha")["reused"].is_null(), "{report}");
+    assert!(report["lease"].is_string(), "{report}");
+}
+
+#[test]
+fn a_gate_that_waited_refuses_a_checkout_edited_since_its_look() {
+    let project = workspace();
+    run_all(&project, &[]);
+    edit(&project, "alpha", "edited");
+    let busy = Busy::new(&project);
+    let (run, _) = busy.waiting(&["gate", "--test-all", "--json"], &[]);
+    edit(&project, "beta", "edited while the gate waits");
+    busy.free();
+    let report = assert_json_exit(&run.wait_with_output().unwrap(), 3);
+    assert!(report.to_string().contains("plan changed"), "{report}");
+    assert_eq!(executions(&project).len(), 3);
+}
+
+/// The new file is no input of any target, so every stored pass still matches, but the gate chose
+/// its targets without it.
+#[test]
+fn a_gate_refuses_a_checkout_edited_while_it_looks() {
+    let project = workspace_with(beta_edits);
+    let tools = tempfile::tempdir().unwrap();
+    let new = project.dir.path().join("notes.txt");
+    let path = editing_cargo(tools.path(), &format!("echo new > '{}'", new.display()));
+    let env = [("PATH", path.as_str()), ("FG_TEST_COLD_MEMORY_MIB", "2048")];
+    run_all(&project, &env);
+    let gate = ["gate", "--test-all", "--json"];
+    let run = || {
+        project
+            .kept_command()
+            .args(gate)
+            .envs(env)
+            .output()
+            .unwrap()
+    };
+    let before = tickets(&project);
+    let whole = assert_json_exit(&run(), 0);
+    assert_reused(&whole["rungs"][2]["details"], &NAMES);
+    fs::write(tools.path().join("arm"), "").unwrap();
+    let report = assert_json_exit(&run(), 3);
+    assert!(new.exists(), "the edit never ran: {report}");
+    assert!(report.to_string().contains("plan changed"), "{report}");
+    assert_eq!(tickets(&project), before, "{report}");
+}
