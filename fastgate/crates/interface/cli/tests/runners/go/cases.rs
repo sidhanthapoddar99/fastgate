@@ -165,3 +165,22 @@ func TestSecond(t *testing.T) { if second && BROKEN { t.Fatal("in the second run
         "{doc}"
     );
 }
+
+#[test]
+fn a_go_run_that_prints_too_much_keeps_the_end_of_its_log() {
+    let source = r#"package fixture
+import ("fmt"; "strings"; "testing")
+func TestLoud(t *testing.T) { for range 6 { fmt.Println(strings.Repeat("loud ", 200_000)) } }
+func TestQuiet(t *testing.T) { t.Fatal("the last word") }
+"#;
+    let sample = project(source);
+    let (doc, exit) = run(&sample, sample.dir.path(), &[], &[]);
+    assert_eq!(exit, 1, "{}", doc["verdict"]);
+    let log = std::fs::read_to_string(doc["targets"][0]["log"].as_str().unwrap()).unwrap();
+    let (start, end) = log
+        .split_once("[fastgate log truncated]")
+        .expect("a cut log");
+    assert!(start.contains("loud") && !start.contains("the last word"));
+    assert!(end.contains("the last word"));
+    assert!(log.len() <= 4 << 20, "{} bytes", log.len());
+}

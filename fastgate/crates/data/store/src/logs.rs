@@ -3,6 +3,7 @@
 use crate::PROJECT_ID_FILE;
 use fastgate_base::fs::{file, regular};
 use std::{
+    collections::VecDeque,
     fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Component, Path, PathBuf},
@@ -13,7 +14,10 @@ const LOCK: &str = ".retention-lock";
 /// How long fastgate keeps what no run touched, such as a log or a build lane.
 pub const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const MAX_RETAINED: u64 = 256 * 1024 * 1024;
-const MAX_TEXT: usize = 4 * 1024 * 1024;
+/// How much of a long text is kept from its start, and from its end, where the summary and the
+/// notes about the run stand.
+const HEAD: usize = 3 * 1024 * 1024;
+const TAIL: usize = 1024 * 1024;
 const TRUNCATED: &[u8] = b"\n[fastgate log truncated]\n";
 
 /// Resolve a caller-chosen destination and reject traversal and redirected ancestors.
@@ -199,11 +203,14 @@ fn prune(root: &Path, now: SystemTime, keep: Duration, max: u64) -> io::Result<(
     Ok(())
 }
 
-/// Bound retained text while continuing to drain the producer.
+/// Bound retained text while continuing to drain the producer. The end of a text that is too long
+/// is written when the log is published or dropped.
 #[derive(Debug)]
 pub struct TextLog {
     file: File,
     remaining: usize,
+    tail: VecDeque<u8>,
+    tail_limit: usize,
     staging: Option<tempfile::NamedTempFile>,
 }
 
@@ -211,9 +218,25 @@ impl TextLog {
     pub fn new(file: File) -> Self {
         Self {
             file,
-            remaining: MAX_TEXT,
+            remaining: HEAD,
+            tail: VecDeque::new(),
+            tail_limit: TAIL,
             staging: None,
         }
+    }
+
+    /// Writes the end that was held back, from its first whole line.
+    fn finish(&mut self) -> io::Result<()> {
+        let mut tail = std::mem::take(&mut self.tail);
+        let tail = tail.make_contiguous();
+        let from = if tail.len() < self.tail_limit {
+            0
+        } else {
+            tail.iter()
+                .position(|byte| *byte == b'\n')
+                .map_or(0, |at| at + 1)
+        };
+        self.writer().write_all(&tail[from..])
     }
 
     pub fn stage(&mut self, directory: &Path) -> io::Result<()> {
@@ -223,6 +246,7 @@ impl TextLog {
 
     pub fn publish(&mut self) -> io::Result<()> {
         use std::io::Seek;
+        self.finish()?;
         if let Some(staging) = self.staging.as_mut() {
             self.file.set_len(0)?;
             self.file.rewind()?;
@@ -240,8 +264,15 @@ impl TextLog {
     }
 }
 
+impl Drop for TextLog {
+    fn drop(&mut self) {
+        let _ = self.finish();
+    }
+}
+
 impl Write for TextLog {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let mut rest = bytes;
         if self.remaining > 0 {
             let payload = self.remaining.saturating_sub(TRUNCATED.len());
             let mut take = bytes.len().min(payload);
@@ -250,11 +281,16 @@ impl Write for TextLog {
             }
             self.writer().write_all(&bytes[..take])?;
             self.remaining -= take;
-            if take < bytes.len() {
+            rest = &bytes[take..];
+            if !rest.is_empty() {
                 self.writer().write_all(TRUNCATED)?;
                 self.remaining = 0;
             }
         }
+        self.tail
+            .extend(&rest[rest.len().saturating_sub(self.tail_limit)..]);
+        let over = self.tail.len().saturating_sub(self.tail_limit);
+        self.tail.drain(..over);
         Ok(bytes.len())
     }
 
@@ -267,16 +303,46 @@ impl Write for TextLog {
 mod tests {
     use super::*;
 
-    #[test]
-    fn writer_drains_after_the_first_truncation_marker() {
+    /// What a log that keeps 6 bytes of the start and `tail` of the end holds after `writes`.
+    fn kept(tail: usize, staged: bool, writes: &[&str]) -> String {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("run.log");
         let mut log = TextLog::new(new_file(&path).unwrap());
-        log.remaining = TRUNCATED.len() + 6;
-        log.write_all("1234文x".as_bytes()).unwrap();
-        log.write_all(b"still drained").unwrap();
-        let bytes = fs::read(path).unwrap();
-        assert_eq!(bytes, [b"1234".as_slice(), TRUNCATED].concat());
+        (log.remaining, log.tail_limit) = (TRUNCATED.len() + 6, tail);
+        if staged {
+            log.stage(dir.path()).unwrap();
+        }
+        for text in writes {
+            log.write_all(text.as_bytes()).unwrap();
+        }
+        if staged {
+            log.publish().unwrap();
+            log.write_all(b"after\n").unwrap();
+        }
+        drop(log);
+        fs::read_to_string(path).unwrap()
+    }
+
+    #[test]
+    fn a_long_log_keeps_its_start_and_its_last_whole_lines() {
+        let cut = std::str::from_utf8(TRUNCATED).unwrap();
+        assert_eq!(kept(99, false, &["1234"]), "1234", "a short log is whole");
+        assert_eq!(
+            kept(99, false, &["1234文x\n", "more\n"]),
+            format!("1234{cut}文x\nmore\n"),
+            "nothing is lost while the end has room"
+        );
+        let long = ["123456 one\n", "two\n", "three\n", "the end\n"];
+        assert_eq!(
+            kept(12, false, &long),
+            format!("123456{cut}the end\n"),
+            "the line that was cut goes with what was left out"
+        );
+        assert_eq!(
+            kept(12, true, &long),
+            format!("123456{cut}the end\nafter\n"),
+            "a staged log keeps the same, and what is written after it"
+        );
     }
 
     #[test]
