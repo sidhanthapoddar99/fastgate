@@ -93,20 +93,13 @@ pub(crate) mod systemd {
                 match self.never {}
             }
 
-            pub(crate) fn create(
+            pub(crate) fn create_held(
                 &self,
+                _: Option<std::fs::File>,
                 _: &str,
                 _: u64,
                 _: u32,
-            ) -> Result<SliceOwnership, RunError> {
-                match self.never {}
-            }
-
-            pub(crate) fn create_gate(
-                &self,
-                _: &str,
-                _: u64,
-                _: u32,
+                _: MemoryHigh,
             ) -> Result<SliceOwnership, RunError> {
                 match self.never {}
             }
@@ -121,10 +114,10 @@ pub(crate) mod systemd {
                 match self.never {}
             }
 
-            pub(crate) fn bind_ownership(
+            pub(crate) fn settle_submission(
                 &self,
-                _: &SliceOwnership,
-            ) -> Result<SliceOwnership, String> {
+                _: &str,
+            ) -> Result<Option<SliceOwnership>, String> {
                 match self.never {}
             }
 

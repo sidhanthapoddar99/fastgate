@@ -86,9 +86,21 @@ pub fn plain_busctl_stderr(cmd: &mut Command) {
 /// busctl exits 1 after a single `Call failed: <message>` line when the manager answers with an
 /// error. Callers must still recognize a specific pre-job message.
 pub fn manager_refusal(status: ExitStatus, stderr: &[u8]) -> Option<&str> {
+    only_error_line(status, stderr)?.strip_prefix("Call failed: ")
+}
+
+/// busctl writes one of these lines when it finds no bus, so it sent no request.
+pub fn bus_connect_refusal(status: ExitStatus, stderr: &[u8]) -> Option<&str> {
+    only_error_line(status, stderr).filter(|line| {
+        line.starts_with("Failed to connect to user scope bus via ")
+            || line.starts_with("Failed to connect to bus: ")
+    })
+}
+
+fn only_error_line(status: ExitStatus, stderr: &[u8]) -> Option<&str> {
     let mut lines = std::str::from_utf8(stderr).ok()?.trim().lines();
     match (lines.next(), lines.next()) {
-        (Some(line), None) if status.code() == Some(1) => line.strip_prefix("Call failed: "),
+        (Some(line), None) if status.code() == Some(1) => Some(line),
         _ => None,
     }
 }

@@ -90,10 +90,11 @@ fn running_line(r: &Running) -> String {
     } else {
         ", its starter gone"
     };
-    let uncertainty = r
-        .group_uncertainty
-        .as_ref()
-        .map_or(String::new(), |why| format!(", {why}"));
+    let uncertainty: String = [&r.group_uncertainty, &r.launch_uncertainty]
+        .into_iter()
+        .flatten()
+        .map(|why| format!(", {why}"))
+        .collect();
     format!(
         "  {}  {}  {}  {} ({})  {} threads, {}{used}  for {}{orphan}{uncertainty}\n",
         r.run,
@@ -247,6 +248,9 @@ fn why_text(w: &Why) -> String {
         {
             let _ = write!(text, "; new work must wait: {why}");
         }
+        if let Some(why) = &r.launch_uncertainty {
+            let _ = write!(text, "; {why}");
+        }
         text.push('\n');
         return text;
     }
@@ -300,6 +304,7 @@ mod tests {
             parent_project: None,
             claim: false,
             group_uncertainty: None,
+            launch_uncertainty: None,
             disk_start_block: None,
         }
     }

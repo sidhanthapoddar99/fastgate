@@ -160,7 +160,7 @@ impl Store {
         else {
             return Ok(());
         };
-        if self.has_pending_monitor(&registration.run, record)? {
+        if self.pending_monitor(&registration.run, record)?.is_some() {
             return Ok(());
         }
         if let Some(slice) = record
@@ -268,13 +268,14 @@ impl Store {
         remove(&self.monitor_claim_path(ack))
     }
 
-    pub(super) fn has_pending_monitor(
+    /// The claim of a launch that was submitted and has not been settled.
+    pub(crate) fn pending_monitor(
         &self,
         run: &RunId,
         record: &super::LaunchRecord,
-    ) -> fastgate_diag::Result<bool> {
+    ) -> fastgate_diag::Result<Option<SliceOwnership>> {
         let (Some(seq), Some(ack)) = (record.registered, record.ack.as_deref()) else {
-            return Ok(false);
+            return Ok(None);
         };
         if !valid_monitor_ack(run, ack) {
             return Err(super::unknown(
@@ -284,7 +285,7 @@ impl Store {
         }
         let path = self.monitor_claim_path(ack);
         let Some(claim) = read_monitor(&path)? else {
-            return Ok(false);
+            return Ok(None);
         };
         if claim.registration.run != *run || claim.registration.seq != seq {
             return Err(super::unknown(
@@ -292,10 +293,8 @@ impl Store {
                 "its monitor claim belongs to another registration",
             ));
         }
-        Ok(!matches!(
-            claim.pending.ownership,
-            SliceOwnership::Claimed { .. }
-        ))
+        Ok(Some(claim.pending.ownership)
+            .filter(|owned| !matches!(owned, SliceOwnership::Claimed { .. })))
     }
 
     fn monitor_claim_path(&self, ack: &str) -> PathBuf {
@@ -363,7 +362,7 @@ impl Store {
     fn cleanup_one(&self, path: &Path) {
         if is_monitor(path) {
             if let Ok(Some(claim)) = read_monitor(path) {
-                self.cleanup_monitor(path, &claim.registration);
+                let _ = self.cleanup_monitor(path, &claim.registration);
             }
         } else if let Ok(Some(bytes)) = super::open::read_small(path)
             && let Ok(pending) = serde_json::from_slice::<Pending>(&bytes)
@@ -372,25 +371,26 @@ impl Store {
         }
     }
 
-    fn cleanup_monitor(&self, path: &Path, registration: &Registration) {
+    /// Retires what `registration`'s unstarted launch left, or says why it is not proved gone.
+    fn cleanup_monitor(&self, path: &Path, registration: &Registration) -> Result<(), String> {
         let Some(ack) = path
             .file_stem()
             .and_then(|name| name.to_str())
             .filter(|ack| valid_monitor_ack(&registration.run, ack))
         else {
-            return;
+            return Ok(());
         };
-        let Ok(record) = self.unlocked_monitor(registration, ack) else {
-            return;
-        };
+        let record = self
+            .unlocked_monitor(registration, ack)
+            .map_err(|fault| fault.cause)?;
         // Re-read the phase after confirming the starter's flock is gone. The first read
         // may have preceded promotion to Submitting.
-        let Ok(Some(claim)) = read_monitor(path) else {
-            return;
+        let Some(claim) = read_monitor(path)
+            .map_err(|fault| fault.cause)?
+            .filter(|claim| claim.registration == *registration)
+        else {
+            return Ok(());
         };
-        if claim.registration != *registration {
-            return;
-        }
         let impossible = record
             .as_ref()
             .is_some_and(|record| claim.impossible_submission(record, ack));
@@ -403,7 +403,7 @@ impl Store {
             ) {
                 // Attachment published the verified tree but did not unlink the claim.
                 let _ = remove(path);
-                return;
+                return Ok(());
             }
             if record.pending_creation()
                 && !matches!(
@@ -420,33 +420,38 @@ impl Store {
                 pending = &confirmed;
             }
         }
-        if impossible || self.monitor_retired(path, registration, pending) {
-            self.finish_monitor_cleanup(path, registration, ack, None);
+        if !impossible {
+            self.retire_monitor(path, registration, pending)?;
         }
+        self.finish_monitor_cleanup(path, registration, ack, None);
+        Ok(())
     }
 
     /// Settles a cancelled launch when its starter has left and its exact charge can be retired.
-    /// Manager calls run outside the admission lock.
+    /// A running starter that still holds the lease reads the mark itself. Manager calls run
+    /// outside the admission lock.
     pub(crate) fn recover_cancelled_start(
         &self,
         registration: &Registration,
     ) -> fastgate_diag::Result<()> {
         let path = self.lease_path(&registration.run);
         let same_lease = || {
-            self.read_lease(&path).map(|lease| {
-                lease.is_some_and(|lease| lease.ticket.registration() == *registration)
-            })
+            self.read_lease(&path)
+                .map(|lease| lease.filter(|lease| lease.ticket.registration() == *registration))
         };
         let record = {
             let _admission = self.admission()?;
-            if super::liveness(&path) != super::Liveness::Dead
-                || !same_lease()?
-                || !self.cancelled(registration)?
-            {
+            let Some(lease) = same_lease()? else {
+                return Ok(());
+            };
+            let attended = super::liveness(&path) != super::Liveness::Dead
+                && crate::machine::procs::starter_runs(&lease.ticket.who);
+            if attended || !self.cancelled(registration)? {
                 return Ok(());
             }
             self.registered_launch(registration)?
         };
+        let mut unproved = None;
         if record.awaiting_attachment()
             && let Some(ack) = record.ack.as_deref()
             && valid_monitor_ack(&registration.run, ack)
@@ -456,12 +461,12 @@ impl Store {
                 // This observation sends no manager command and leaves the monitor untouched
                 // until it can recheck the exact registration under the admission lock.
                 self.finish_monitor_cleanup(&monitor, registration, ack, Some(&claim));
-            } else if let Some(_cleaner) = self.cleaner() {
-                self.cleanup_monitor(&monitor, registration);
+            } else if let Some(_cleaner) = self.cleaner_waiting() {
+                unproved = self.cleanup_monitor(&monitor, registration).err();
             }
         }
         let admission = self.admission()?;
-        if !same_lease()? {
+        if same_lease()?.is_none() {
             return Ok(());
         }
         match self.lease_liveness(&path) {
@@ -470,8 +475,9 @@ impl Store {
             _ => Err(Box::new(Diagnostic::error(
                 &code::SIGNAL_FAILED,
                 format!(
-                    "run {} is marked cancelled before launch and its lease remains charged until retirement is proved",
-                    registration.run
+                    "run {} is marked cancelled before launch and its lease remains charged until retirement is proved{}",
+                    registration.run,
+                    unproved.map_or(String::new(), |why| format!(": {why}"))
                 ),
             ))),
         }
@@ -493,27 +499,30 @@ impl Store {
         .then_some(claim)
     }
 
-    fn monitor_retired(&self, path: &Path, registration: &Registration, pending: &Pending) -> bool {
-        if matches!(pending.ownership, SliceOwnership::Claimed { .. }) {
-            return true;
-        }
-        let Ok(boot) = super::boot_id() else {
-            return false;
-        };
-        if pending.boot_id != boot {
-            return true;
+    fn retire_monitor(
+        &self,
+        path: &Path,
+        registration: &Registration,
+        pending: &Pending,
+    ) -> Result<(), String> {
+        if matches!(pending.ownership, SliceOwnership::Claimed { .. })
+            || pending.boot_id != super::boot_id().map_err(|fault| fault.cause)?
+        {
+            return Ok(());
         }
         let Some(slice) = Slice::from_dir(&pending.dir).filter(|slice| slice.name == pending.slice)
         else {
-            return false;
+            return Err("its claim names no slice of the queue".into());
         };
-        if !matches!(pending.ownership, SliceOwnership::Submitting { .. }) {
-            return slice.stop_owned(&pending.ownership, true).is_ok();
-        }
-        // An uncertain submission with no unit can still arrive. Once bound, save that proof
-        // before trying to retire it, so a lost Stop reply can be checked on the next sweep.
-        let Ok(owned) = slice.bind_ownership(&pending.ownership) else {
-            return false;
+        let SliceOwnership::Submitting { claim } = &pending.ownership else {
+            return slice
+                .stop_owned(&pending.ownership, true)
+                .map_err(|fault| fault.to_string());
+        };
+        // Once bound, save that proof before trying to retire it, so a lost Stop reply can be
+        // checked on the next sweep.
+        let Some(owned) = slice.settle_submission(claim)? else {
+            return Ok(());
         };
         let claim = MonitorClaim {
             registration: registration.clone(),
@@ -522,8 +531,11 @@ impl Store {
                 ..pending.clone()
             },
         };
-        self.write_cleanup(path, &claim).is_ok()
-            && slice.stop_owned(&claim.pending.ownership, true).is_ok()
+        self.write_cleanup(path, &claim)
+            .map_err(|fault| fault.cause)?;
+        slice
+            .stop_owned(&claim.pending.ownership, false)
+            .map_err(|fault| fault.to_string())
     }
 
     fn unlocked_monitor(
@@ -542,7 +554,7 @@ impl Store {
         if super::liveness(&path) != super::Liveness::Dead {
             return Err(super::unknown(
                 &registration.run,
-                "its starter may still be running",
+                "its starter, or the starter's request to systemd, has not ended",
             ));
         }
         self.launch_for_ack(registration, ack).map(Some)
@@ -591,6 +603,18 @@ impl Store {
     pub(crate) fn prune_for_space(&self) {
         if let Some(_stamp) = self.cleaner() {
             self.prune();
+        }
+    }
+
+    /// [`Self::cleaner`], waiting a while for another process that cleans now.
+    fn cleaner_waiting(&self) -> Option<fastgate_base::fs::flock::FileLock> {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let lock = self.cleaner();
+            if lock.is_some() || std::time::Instant::now() >= end {
+                return lock;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
     }
 
@@ -897,6 +921,9 @@ mod tests {
 
     #[test]
     fn the_cleaner_reads_submission_after_the_starters_flock_is_gone() {
+        if !crate::scope::available() {
+            return;
+        }
         let root = tempfile::tempdir().expect("private store");
         let store = Store::at(&root.path().join("queue")).expect("store");
         let run = RunId::new("monitor-phase").expect("run");
@@ -916,11 +943,14 @@ mod tests {
             .write_monitor(&registration, ack, &slice, SliceOwnership::submitting(ack))
             .expect("promote");
 
-        store.cleanup_monitor(&path, &discovered.registration);
-        let state = read_monitor(&path)
-            .expect("read")
-            .expect("keep the uncertain submission");
-        assert_eq!(state.pending.ownership, SliceOwnership::submitting(ack));
+        let owner = slice.create(ack, 256 << 20, 100).expect("accepted launch");
+        slice.unstarted_ownership(&owner).expect("realized slice");
+        let settled = store.cleanup_monitor(&path, &discovered.registration);
+        let left = slice.dir().exists();
+        let _ = slice.stop_owned(&owner, false);
+        settled.expect("the accepted launch is retired");
+        assert!(!left, "the first phase read would have kept the slice");
+        assert!(!path.exists());
     }
 
     #[test]

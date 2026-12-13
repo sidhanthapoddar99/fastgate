@@ -50,7 +50,8 @@ impl Drop for TicketFile {
     }
 }
 
-/// A running run's lease. Its lock descriptor closes on exec. After the starter releases it,
+/// A running run's lease. Its lock descriptor closes on exec, except in the client that asks
+/// systemd for the run's slice ([`Self::share`]). After the starter releases it,
 /// the run's slice or group keeps the lease while anything of the run is left.
 #[derive(Debug)]
 pub struct LeaseFile {
@@ -61,6 +62,12 @@ pub struct LeaseFile {
 impl LeaseFile {
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// The locked file, for a child that must hold the lease too. If this process is killed, the
+    /// lease stays locked until the child ends.
+    pub(crate) fn share(&self) -> std::io::Result<std::fs::File> {
+        self.file.file().try_clone()
     }
 
     pub(crate) fn release(self) -> std::io::Result<()> {

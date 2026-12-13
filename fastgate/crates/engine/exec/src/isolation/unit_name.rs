@@ -54,6 +54,7 @@ pub fn check(unit: &str, logical: &str) -> Result<(), String> {
 #[cfg(test)]
 #[test]
 fn fixed_width_slice_names_fit_to_the_computed_depth() {
+    assert!(impossible(&"a".repeat(256)) && !impossible(&"a".repeat(255)));
     let maximum_depth = (MAX_UNIT_BYTES + 1 - ".slice".len()) / (WIDTH + 1);
     assert_eq!(maximum_depth, 19);
     let mut parent = None;

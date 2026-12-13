@@ -259,6 +259,9 @@
         "group_uncertainty": {
           "type": "string"
         },
+        "launch_uncertainty": {
+          "type": "string"
+        },
         "holder_alive": {
           "type": "boolean"
         }

@@ -3,7 +3,7 @@
 use crate::admit::Queue;
 use crate::admit::plan_observed;
 use crate::machine::procs;
-use crate::store::{CpuWindow, Damaged};
+use crate::store::{CpuWindow, Damaged, Liveness, liveness};
 use fastgate_base::RunId;
 use fastgate_base::time::now_ms;
 use fastgate_schedule::model::Machine;
@@ -89,6 +89,8 @@ pub struct Running {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group_uncertainty: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub launch_uncertainty: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub disk_start_block: Option<String>,
 }
 
@@ -114,6 +116,7 @@ impl Running {
             claim: false,
             disk_start_block: None,
             group_uncertainty: None,
+            launch_uncertainty: None,
         }
     }
 }
@@ -305,7 +308,7 @@ fn running(
 ) -> Running {
     let t = &l.lease.ticket;
     let parent = fastgate_schedule::schedule::holding_parent(t, leases);
-    let holder_alive = procs::same_process(t.who.pid, t.who.pid_start);
+    let holder_alive = procs::starter_runs(&t.who);
     Running {
         machine_charge: parent.is_none(),
         parent_project: parent.map(|p| p.lease.ticket.who.project.clone()),
@@ -316,8 +319,38 @@ fn running(
             .map(reason_text),
         group_uncertainty: group_uncertainty(store, t)
             .unwrap_or_else(|why| Some(format!("its process group cannot be verified: {why}"))),
+        launch_uncertainty: launch_uncertainty(store, t, holder_alive),
         ..Running::from_live(l, now, holder_alive)
     }
+}
+
+fn launch_uncertainty(
+    store: &crate::Store,
+    ticket: &fastgate_schedule::model::Ticket,
+    holder_alive: bool,
+) -> Option<String> {
+    if holder_alive {
+        return None;
+    }
+    let record = store.launch_record(&ticket.run).ok()??;
+    if !record.awaiting_attachment() {
+        return None;
+    }
+    let detail = match store.pending_monitor(&ticket.run, &record).ok()?? {
+        // The request holds the lease's lock, so no cancel can settle the launch yet.
+        _ if liveness(&store.lease_path(&ticket.run)) == Liveness::Alive => {
+            return Some(
+                "its request to systemd has not ended, so its threads stay held until it does"
+                    .into(),
+            );
+        }
+        crate::scope::SliceOwnership::Submitting { .. } => "its launch was not confirmed",
+        _ => "its unstarted slice is still retiring",
+    };
+    Some(format!(
+        "{detail}; run `fastgate queue cancel {}` to settle it",
+        ticket.run
+    ))
 }
 
 fn group_uncertainty(

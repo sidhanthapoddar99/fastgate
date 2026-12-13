@@ -189,7 +189,8 @@ impl Lease {
         wait: StartWait,
         setup: impl FnOnce(&mut Command),
     ) -> fastgate_diag::Result<Launch> {
-        self.launch_with_creator(argv, wait, setup, Slice::create)
+        let create = self.slice_creator(MemoryHigh::Unlimited)?;
+        self.launch_configured(argv, wait, setup, create, LaunchBinding::default())
     }
 
     /// Keep the user's foreground interrupt connected to startup, through the payload gate.
@@ -257,14 +258,12 @@ impl Lease {
         memory_high: MemoryHigh,
         write_cap: Option<u64>,
     ) -> fastgate_diag::Result<Launch> {
+        let create = self.slice_creator(memory_high)?;
         self.launch_configured(
             argv,
             wait,
             setup,
-            |slice, ack, bytes, weight| match memory_high {
-                MemoryHigh::Unlimited => slice.create(ack, bytes, weight),
-                MemoryHigh::Gate => slice.create_gate(ack, bytes, weight),
-            },
+            create,
             LaunchBinding {
                 interrupt: Some(interrupt),
                 memory_high,
@@ -273,14 +272,24 @@ impl Lease {
         )
     }
 
-    fn launch_with_creator(
-        &mut self,
-        argv: &[OsString],
-        wait: StartWait,
-        setup: impl FnOnce(&mut Command),
-        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, RunError>,
-    ) -> fastgate_diag::Result<Launch> {
-        self.launch_configured(argv, wait, setup, create, LaunchBinding::default())
+    /// Asks systemd for the run's slice through a client that holds the lease's lock too. So once
+    /// the lease reads as free, the request was sent or never will be.
+    fn slice_creator(
+        &self,
+        memory_high: MemoryHigh,
+    ) -> fastgate_diag::Result<
+        impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, RunError> + use<>,
+    > {
+        let lock = match &self.file {
+            Some(held) => Some(
+                held.share()
+                    .map_err(|e| crate::store::io(held.path(), "shared", &e))?,
+            ),
+            None => None,
+        };
+        Ok(move |slice: &Slice, ack: &str, bytes, weight| {
+            slice.create_held(lock, ack, bytes, weight, memory_high)
+        })
     }
 
     fn launch_configured(

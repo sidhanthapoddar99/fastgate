@@ -148,11 +148,23 @@ impl Queue {
             marked
         };
         let mut done = Vec::new();
+        let mut unstarted = Vec::new();
         for m in marked {
+            let registration = m.registration.clone();
             match reach(m) {
-                Ok(c) => done.push(c),
+                Ok(c) => {
+                    if c.reached == Reached::BeforeLaunch {
+                        unstarted.extend(registration);
+                    }
+                    done.push(c);
+                }
                 Err(d) => drop(first.get_or_insert(d)),
             }
+        }
+        drop(a);
+        for registration in unstarted {
+            let settled = self.store.recover_cancelled_start(&registration);
+            first = first.or(settled.err());
         }
         first.map_or(Ok(done), Err)
     }

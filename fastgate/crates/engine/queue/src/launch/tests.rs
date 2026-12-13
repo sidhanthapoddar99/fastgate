@@ -15,6 +15,19 @@ use crate::{Probe, Queue};
 use fastgate_schedule::model::Machine;
 use fastgate_schedule::{Limits, Request, Wait};
 
+impl Lease {
+    /// Launches through a slice request the test makes itself.
+    fn launch_with_creator(
+        &mut self,
+        argv: &[OsString],
+        wait: StartWait,
+        setup: impl FnOnce(&mut Command),
+        create: impl FnOnce(&Slice, &str, u64, u32) -> Result<SliceOwnership, RunError>,
+    ) -> fastgate_diag::Result<Launch> {
+        self.launch_configured(argv, wait, setup, create, LaunchBinding::default())
+    }
+}
+
 pub(crate) fn planned(root: &Path) -> (Store, Lease, Slice) {
     assert!(scope::available(), "the monitor proof needs a user manager");
     use std::os::unix::fs::DirBuilderExt;
@@ -278,9 +291,10 @@ fn a_definite_create_refusal_releases_the_grant_without_a_slice() {
 }
 
 #[test]
-fn an_unknown_create_reply_keeps_the_grant_charged() {
+fn a_foreign_unit_of_the_name_proves_an_unknown_create_refused_and_is_never_stopped() {
     let root = tempfile::tempdir().expect("private store");
     let (store, mut lease, slice) = planned(root.path());
+    let foreign = Monitor::accepted(&slice, "foreign-owner", 256 << 20, 100);
     let ack = fake_create_reply(&store, &mut lease, |slice| {
         format!(
             "Call failed: Unit {} was already loaded or has a fragment file.",
@@ -290,7 +304,12 @@ fn an_unknown_create_reply_keeps_the_grant_charged() {
     let pending = check_submission(&store, lease.run(), &slice, &ack);
     assert_pending_charge(&store, lease, &pending);
     store.cleanup();
-    assert!(pending.is_file());
+    assert!(!pending.exists(), "one unit per name, so the launch is out");
+    assert!(
+        slice.bind_ownership(&foreign.owner).is_ok(),
+        "cleanup must never stop a foreign unit"
+    );
+    full_width(&store, root.path()).expect("the grant was freed");
 }
 
 #[test]
@@ -478,7 +497,12 @@ fn check_held_create(replied: bool) {
         pending.is_file(),
         "no manager retirement proof before the job can run"
     );
-    assert!(!slice.dir().exists());
+    let fault = fixture_queue(&store)
+        .cancel(&id)
+        .expect_err("a cancel frees no queued launch");
+    assert_eq!(fault.code.id, code::SIGNAL_FAILED.id, "{fault:?}");
+    assert!(replied || fault.cause.contains("queued"), "{fault:?}");
+    assert!(pending.is_file() && !slice.dir().exists());
     assert!(!marker.exists());
 
     held.release();
@@ -583,7 +607,7 @@ fn with_blocked_pin<T>(work: impl FnOnce(Instant) -> T) -> T {
 }
 
 #[test]
-fn a_dead_starters_claim_waits_for_delayed_manager_creation() {
+fn a_dead_starters_unsubmitted_claim_settles_once_systemd_has_no_such_unit() {
     let root = tempfile::tempdir().expect("private store");
     let (store, mut lease, slice) = planned(root.path());
     let id = lease.run().clone();
@@ -593,21 +617,17 @@ fn a_dead_starters_claim_waits_for_delayed_manager_creation() {
             &["true".into()],
             StartWait::No,
             |_| panic!("the launcher must not be spawned"),
-            |planned, ack, cap, weight| {
-                let pending = check_submission(&store, &id, planned, ack);
-                submitted = Some((ack.to_owned(), cap, weight, pending));
-                panic!("starter lost after sending before the reply");
+            |planned, ack, _, _| {
+                submitted = Some(check_submission(&store, &id, planned, ack));
+                panic!("starter killed between claim and request");
             },
         );
     }));
     assert!(died.is_err());
-    let (ack, cap, weight, pending) = submitted.expect("a claim preceded submission");
+    let pending = submitted.expect("a claim preceded submission");
     assert_pending_charge(&store, lease, &pending);
-    store.cleanup();
-    assert!(pending.is_file(), "a late create is still possible");
     let fault = full_width(&store, root.path()).expect_err("the pending grant must still count");
     assert_eq!(fault.code.id, code::WOULD_WAIT.id, "{fault:?}");
-    let _monitor = Monitor::accepted(&slice, &ack, cap, weight);
     removed(&store, &slice, &pending);
     assert_eq!(
         full_width(&store, root.path())

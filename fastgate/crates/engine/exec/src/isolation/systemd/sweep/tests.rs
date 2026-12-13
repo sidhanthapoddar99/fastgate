@@ -1,7 +1,7 @@
 use super::*;
 use crate::isolation::systemd::cgroup::manager;
-use crate::isolation::systemd::lease::Slice;
 use crate::isolation::systemd::lease::testing::{bind_live, populated, start_payload};
+use crate::isolation::systemd::lease::{MemoryHigh, Slice};
 use std::process::Child;
 use std::time::Duration;
 
@@ -107,7 +107,7 @@ fn owned_slice(run: &str) -> (Slice, SliceOwnership, Child) {
     let run = fastgate_base::RunId::new(&format!("{run}-{}", std::process::id())).expect("run");
     let slice = Slice::for_run(&run);
     let created = slice
-        .create_gate(run.as_str(), 256 << 20, 100)
+        .create_held(None, run.as_str(), 256 << 20, 100, MemoryHigh::Gate)
         .expect("the lease's slice");
     let owned = bind_live(&slice, &created);
     let payload = start_payload(&slice);

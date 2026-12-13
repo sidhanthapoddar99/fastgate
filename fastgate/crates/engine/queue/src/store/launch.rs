@@ -279,9 +279,9 @@ impl Store {
                 {
                     return presence;
                 }
-                match self.has_pending_monitor(&run, &record) {
-                    Ok(true) => Presence::Retiring,
-                    Ok(false) => Presence::Absent,
+                match self.pending_monitor(&run, &record) {
+                    Ok(Some(_)) => Presence::Retiring,
+                    Ok(None) => Presence::Absent,
                     Err(d) => Presence::Unknown(d.cause),
                 }
             }

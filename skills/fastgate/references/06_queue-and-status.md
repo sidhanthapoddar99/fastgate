@@ -30,6 +30,8 @@ Interactive work can go ahead of newer eligible requests. Once a request reaches
 
 Cancel only the runs you started. Ask the user before you touch another run, because it may belong to another agent's work.
 
+When systemd refuses to start a run, the run ends with systemd's reason and its threads are free at once. When systemd never answered, the run's threads stay held until fastgate proves that nothing of it started. The next run that waits proves it by itself, so you need to do nothing. `fastgate queue` names a run in that state and the `fastgate queue cancel <run>` that settles it now. FG8015 from that cancel names what is not settled yet, such as a request to systemd that has not ended or a launch systemd still has queued, so try it again later.
+
 `fastgate queue exec` is how a project's own heavy steps, such as `cargo clippy`, join the same queue. `--threads <n>` or a range such as `1-4` asks for threads, `--memory <size>` for memory (default 1 GiB per thread), `--edit` asks for interactive priority, and `--no-wait` exits 3 instead of waiting. The lease's width reaches the command in `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL`.
 
 For repeated commands, `fastgate queue exec --estimate KEY` uses recorded peaks from the same checkout and width to estimate memory for admission. Choose a stable key for comparable invocations. Every run keeps its declared memory limit.

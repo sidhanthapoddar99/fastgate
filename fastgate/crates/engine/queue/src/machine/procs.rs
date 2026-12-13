@@ -236,6 +236,11 @@ pub fn same_process(pid: u32, start: u64) -> bool {
     start_of(pid) == Some(start)
 }
 
+/// Whether the process that asked for a run still runs. One that cannot be read counts as running.
+pub(crate) fn starter_runs(who: &fastgate_schedule::model::Who) -> bool {
+    running(who.pid, who.pid_start) != Ok(false)
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn running(pid: u32, start: u64) -> Result<bool, String> {
     crate::machine::units::group::members::leader_running(pid, start)

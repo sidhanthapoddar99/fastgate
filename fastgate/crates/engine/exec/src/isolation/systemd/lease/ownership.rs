@@ -6,9 +6,7 @@ pub use crate::isolation::ownership::{SliceOwnership, description};
 use crate::isolation::systemd::cgroup;
 use crate::isolation::systemd::cgroup::manager::user_command;
 use crate::isolation::systemd::cgroup::transient;
-use crate::isolation::systemd::client::{
-    Capture, RunError, property, run_tracked_until, valid_invocation,
-};
+use crate::isolation::systemd::client::{RunError, property, valid_invocation};
 use crate::isolation::systemd::scope::{RetirementError, RetirementStage, inactive_without_job};
 use rustix::fd::OwnedFd;
 use std::io;
@@ -20,6 +18,7 @@ mod argv_snapshot;
 mod monitor;
 mod pin;
 mod retire;
+mod settle;
 #[cfg(any(test, feature = "test-lease"))]
 pub(in crate::isolation::systemd::lease) use retire::pinned as retire_pinned;
 
@@ -96,7 +95,7 @@ impl SliceOwnership {
 
 impl Slice {
     pub fn create(&self, ack: &str, bytes: u64, weight: u32) -> Result<SliceOwnership, RunError> {
-        self.create_with_client(user_command("busctl"), ack, bytes, weight)
+        self.create_held(None, ack, bytes, weight, MemoryHigh::Unlimited)
     }
 
     pub fn create_with_client(
@@ -109,18 +108,27 @@ impl Slice {
         self.create_budgeted(cmd, ack, bytes, weight, MemoryHigh::Unlimited)
     }
 
-    pub fn create_gate(
+    /// As [`Self::create`], through a client that keeps `lock` open while it lives. A lock on that
+    /// file then outlives a killed caller for as long as the client can still send its request.
+    pub fn create_held(
         &self,
+        lock: Option<std::fs::File>,
         ack: &str,
         bytes: u64,
         weight: u32,
+        memory_high: MemoryHigh,
     ) -> Result<SliceOwnership, RunError> {
-        self.create_budgeted(user_command("busctl"), ack, bytes, weight, MemoryHigh::Gate)
+        let mut cmd = user_command("busctl");
+        if let Some(lock) = lock {
+            // busctl reads nothing, so its input can carry the file.
+            cmd.stdin(lock);
+        }
+        self.create_budgeted(cmd, ack, bytes, weight, memory_high)
     }
 
     fn create_budgeted(
         &self,
-        mut cmd: std::process::Command,
+        cmd: std::process::Command,
         ack: &str,
         bytes: u64,
         weight: u32,
@@ -143,11 +151,7 @@ impl Slice {
             ["ManagedOOMMemoryPressure", "s", "kill"],
             ["ManagedOOMMemoryPressureLimit", "u", &pressure],
         ];
-        // Use the same manager runtime as systemd-run. The caller's bus belongs to the payload.
-        crate::isolation::systemd::client::plain_busctl_stderr(&mut cmd);
-        cmd.env_remove("DBUS_SESSION_BUS_ADDRESS");
-        transient::call(&mut cmd, deadline, &self.name, &properties);
-        let (status, stderr) = run_tracked_until(&mut cmd, Capture::Stderr, deadline)?;
+        let (status, stderr) = transient::submit(cmd, deadline, &self.name, &properties)?;
         transient::outcome(status, &stderr, &self.name, &properties)?;
         Ok(SliceOwnership::Created { claim })
     }
@@ -271,10 +275,13 @@ impl Slice {
         if !matches!(owned, SliceOwnership::Created { claim } if *claim == description(ack)) {
             return false;
         }
-        self.retirement_properties().is_ok_and(|output| {
-            (inactive_without_job(&output) || owned.inactive_created_record(&output))
-                && self.cgroup_missing().is_ok_and(|missing| missing)
-        })
+        self.retirement_properties()
+            .is_ok_and(|output| self.created_retired(owned, &output))
+    }
+
+    fn created_retired(&self, owned: &SliceOwnership, output: &str) -> bool {
+        (inactive_without_job(output) || owned.inactive_created_record(output))
+            && self.cgroup_missing().is_ok_and(|missing| missing)
     }
 
     #[cfg(any(test, feature = "test-lease"))]

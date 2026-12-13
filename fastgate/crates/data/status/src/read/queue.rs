@@ -172,10 +172,14 @@ fn view(s: &Snapshot, running: Vec<Running>, clock: Clock) -> QueueView {
 }
 
 fn running(r: &fastgate_queue::view::Running, target: String, usual_ms: Option<u64>) -> Running {
-    let note = [r.disk_start_block.clone(), r.group_uncertainty.clone()]
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
+    let note = [
+        r.disk_start_block.clone(),
+        r.group_uncertainty.clone(),
+        r.launch_uncertainty.clone(),
+    ]
+    .into_iter()
+    .flatten()
+    .collect::<Vec<_>>();
     Running {
         run: r.run.to_string(),
         project: r.project.clone(),

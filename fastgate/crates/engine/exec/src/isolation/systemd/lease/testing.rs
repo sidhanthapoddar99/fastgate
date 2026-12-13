@@ -160,7 +160,7 @@ pub struct LiveSlice {
 pub fn live_slice(run: &fastgate_base::RunId, bytes: u64, weight: u32) -> LiveSlice {
     let slice = Slice::for_run(run);
     let created = slice
-        .create_gate(run.as_str(), bytes, weight)
+        .create_held(None, run.as_str(), bytes, weight, super::MemoryHigh::Gate)
         .expect("the lease's slice");
     let bound = bind_live(&slice, &created);
     let mut payload = start_payload(&slice);

@@ -10,6 +10,9 @@ use fastgate_schedule::model::{self, Grant, Registration, Ticket};
 use fastgate_schedule::schedule::Verdict;
 use std::time::{Duration, Instant};
 
+/// How long a run that does not wait may clean up what holds the machine before it leaves.
+const REFUSED_CLEANUP: Duration = Duration::from_secs(2);
+
 pub(super) struct Pending {
     pub(super) ticket: Ticket,
     file: TicketFile,
@@ -181,7 +184,11 @@ impl Queue {
         let step = fastgate_base::bounded_io::within(deadline, || {
             self.commit_offer(pending, waiting_for, &disk)
         });
-        if recovery_due || matches!(&step, Ok(Step::Granted(_))) {
+        if recovery_due && waiting_for.mode().poll().is_none() && step.is_err() {
+            // A refused run that does not wait exits now and ends its threads, so it cleans here.
+            let end = Instant::now() + REFUSED_CLEANUP;
+            fastgate_base::bounded_io::within(Some(end), || self.store.cleanup());
+        } else if recovery_due || matches!(&step, Ok(Step::Granted(_))) {
             let store = self.store.clone();
             let _ = std::thread::Builder::new().spawn(move || store.cleanup());
         }

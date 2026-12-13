@@ -653,19 +653,6 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_slice_with_a_valid_length_keeps_its_submission_charged() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = Store::at(&dir.path().join("queue")).unwrap();
-        let (run, claim) = incomplete_submission(&store, 255);
-        store.cleanup();
-        assert!(claim.exists());
-        assert_eq!(
-            store.lease_liveness(&store.lease_path(&run)),
-            Liveness::Retiring
-        );
-    }
-
-    #[test]
     fn a_claim_in_a_runs_slice_leaves_the_slices_use_to_the_run() {
         let dir = tempfile::tempdir().expect("temp");
         let store = Store::at(&dir.path().join("queue")).expect("store");
