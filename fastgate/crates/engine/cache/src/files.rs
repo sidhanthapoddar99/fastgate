@@ -1,0 +1,186 @@
+//! What a checkout contains right now: every file that Git tracks or would add.
+//!
+//! One look lists the files, hashes those whose revision moved since the last look, and keeps the
+//! result in one index file for each checkout. A caller trusts a look only after [`Files::again`]
+//! says that nothing moved since, because a file can change while the others are read.
+
+mod changes;
+mod git;
+pub mod ignored;
+mod list;
+mod pool;
+mod scan;
+mod seen;
+mod stamp;
+mod store;
+
+pub use changes::Changed;
+pub use seen::Kind;
+
+use crate::Unkeyable;
+use crate::key::feed;
+use fastgate_workspace::git::Repo;
+use git::Tree;
+use list::list;
+use scan::{Table, look, scan};
+use sha2::{Digest, Sha256};
+use stamp::unreadable;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::thread;
+use std::time::{Instant, SystemTime};
+
+/// An index is written again only when this many rows of it are out of date, because reading a few
+/// files costs less than writing every row.
+const STALE: usize = 100;
+
+/// Why a look gave no answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Stop {
+    Late,
+    Refused(String),
+}
+
+impl From<Stop> for Unkeyable {
+    fn from(stop: Stop) -> Self {
+        Self(match stop {
+            Stop::Late => "could not finish looking at the checkout's files in time".into(),
+            Stop::Refused(why) => why,
+        })
+    }
+}
+
+/// One file's part of the key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileState {
+    pub kind: Kind,
+    pub executable: bool,
+    /// What stands for the content. All zeros for an absent file.
+    pub digest: [u8; 32],
+}
+
+/// The files of a whole checkout, also those above a project that lies in one of its folders.
+/// Paths are relative to the checkout's top.
+pub struct Files {
+    repo: Repo,
+    root: PathBuf,
+    exclude: BTreeSet<String>,
+    /// The checkout and its submodules.
+    trees: Vec<Tree>,
+    table: Table,
+    whole: OnceLock<[u8; 32]>,
+    /// The index this look began with.
+    kept: Option<Kept>,
+    /// How many files this look read.
+    hashed: usize,
+}
+
+/// What the index on disk said, for the questions about what changed.
+#[derive(Debug, PartialEq)]
+struct Kept {
+    written: SystemTime,
+    table: Table,
+}
+
+impl Files {
+    /// Looks at the checkout of `repo`. `folder` holds the index of each checkout. `exclude` is
+    /// the config's list of names: it takes out untracked files, and credential files that Git
+    /// does not vouch for. A look that runs out of time keeps what it finished for the next one.
+    pub fn look(
+        repo: &Repo,
+        folder: &Path,
+        exclude: &BTreeSet<String>,
+        until: Instant,
+    ) -> Result<Self, Unkeyable> {
+        let root = fastgate_base::path::canonical(&repo.top)
+            .map_err(|why| unreadable(&repo.top.to_string_lossy(), &why))?;
+        let index = store::path(folder, &root, exclude);
+        let look = look(&root, exclude, until);
+        let (kept, list) = thread::scope(|threads| {
+            let kept = threads.spawn(|| store::read(&index, &root));
+            let list = list(repo, &look);
+            (kept.join().expect("an index of any form can be read"), list)
+        });
+        let mut list = list?;
+        let empty = Table::default();
+        let was = kept.as_ref().map_or(&empty, |kept| &kept.table);
+        let scan = scan(look, &mut list, was)?;
+        if kept.is_none() || scan.stale > STALE {
+            // A lost index costs time and never an answer.
+            let _ = store::write(&index, &root, &scan);
+        }
+        let hashed = scan.read;
+        Ok(Self {
+            repo: repo.clone(),
+            root,
+            exclude: exclude.clone(),
+            trees: list.trees,
+            table: scan.finish()?,
+            whole: OnceLock::new(),
+            kept,
+            hashed,
+        })
+    }
+
+    /// The digest of the files that `keep` accepts.
+    pub fn digest(&self, keep: &dyn Fn(&Path) -> bool) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        for (path, seen) in self.table.rows() {
+            // A deleted file is like one that was never there, so a commit of the deletion keeps
+            // the digest.
+            let Some(seen) = seen.filter(|seen| seen.kind != Kind::Absent) else {
+                continue;
+            };
+            if keep(Path::new(path)) {
+                let state = [seen.kind as u8, u8::from(seen.executable)];
+                feed(&mut hash, path.as_bytes(), &seen.digest);
+                hash.update(state);
+            }
+        }
+        hash.finalize().into()
+    }
+
+    /// The digest of every file, made once.
+    pub fn whole(&self) -> [u8; 32] {
+        *self.whole.get_or_init(|| self.digest(&|_| true))
+    }
+
+    /// The digest of every file but those in `minus`.
+    pub fn digest_without(&self, minus: &BTreeSet<PathBuf>) -> [u8; 32] {
+        match minus.is_empty() {
+            true => self.whole(),
+            false => self.digest(&|path| !minus.contains(path)),
+        }
+    }
+
+    /// The file at `path`, or `None` when Git would not list it. A tracked file that is gone from
+    /// disk is [`Kind::Absent`].
+    pub fn file(&self, path: &Path) -> Option<FileState> {
+        let path = fastgate_base::path::slashes(path)?;
+        self.table.at(&path).map(|seen| FileState {
+            kind: seen.kind,
+            executable: seen.executable,
+            digest: seen.digest,
+        })
+    }
+
+    /// Every listed path, sorted, with the deleted ones.
+    pub fn paths(&self) -> impl Iterator<Item = &Path> {
+        self.table.rows().map(|(path, _)| Path::new(path))
+    }
+
+    /// The files that count by size and time alone, because they may hold credentials. They keep
+    /// another checkout from sharing the key, so a message should name them.
+    pub fn unopened(&self) -> Vec<PathBuf> {
+        self.those(|_, seen| seen.unopened)
+    }
+
+    /// How many files this look read. A file whose revision the index knows is not read.
+    pub fn hashed(&self) -> usize {
+        self.hashed
+    }
+}
+
+#[cfg(test)]
+mod tests;

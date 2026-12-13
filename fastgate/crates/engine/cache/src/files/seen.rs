@@ -1,0 +1,265 @@
+//! What one look at one path finds.
+
+use super::Stop;
+use super::list::excluded;
+use super::stamp::{Stamp, Time, refused, sealed, unreadable};
+use fastgate_base::forbidden;
+use fastgate_base::fs::{file, regular};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::{self, Read};
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    File,
+    /// Counts by its text, and by the content of the file it leads to.
+    Link,
+    /// A tracked credential file that Git says is unmodified. It counts by its blob ID.
+    Blob,
+    /// A credential file that counts by its size and time, because fastgate never opens one.
+    Private,
+    /// A tracked path with no file on disk.
+    Absent,
+}
+
+impl Kind {
+    pub(super) const ALL: [Self; 5] = {
+        use Kind::*;
+        [File, Link, Blob, Private, Absent]
+    };
+}
+
+/// What one look at a listed path found.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Seen {
+    pub(super) kind: Kind,
+    pub(super) executable: bool,
+    pub(super) digest: [u8; 32],
+    pub(super) stamp: Option<Stamp>,
+    /// The file that a link leads to.
+    pub(super) behind: Option<Stamp>,
+    /// The stamps were old enough to vouch for `digest`.
+    pub(super) quiet: bool,
+    /// A credential file was read by its size and time alone.
+    pub(super) unopened: bool,
+}
+
+impl Seen {
+    pub(super) const ABSENT: Self = Self {
+        kind: Kind::Absent,
+        executable: false,
+        digest: [0; 32],
+        stamp: None,
+        behind: None,
+        quiet: true,
+        unopened: false,
+    };
+
+    /// The same for a file that holds no credentials, only too many bytes to read.
+    pub(super) fn opened(self) -> Self {
+        Self {
+            kind: Kind::File,
+            unopened: false,
+            ..self
+        }
+    }
+
+    pub(super) fn newest(&self) -> Option<Time> {
+        let stamps = [self.stamp, self.behind].into_iter().flatten();
+        stamps.map(|stamp| stamp.newest()).max()
+    }
+
+    /// Neither the content nor the revision moved between two looks.
+    pub(super) fn same(&self, other: &Self) -> bool {
+        (self.kind, self.digest, self.stamp, self.behind)
+            == (other.kind, other.digest, other.stamp, other.behind)
+    }
+
+    /// Still the truth for a path with this revision.
+    fn vouches(&self, kind: Kind, stamp: &Stamp, behind: Option<&Stamp>) -> bool {
+        self.quiet
+            && self.kind == kind
+            && self.stamp.as_ref() == Some(stamp)
+            && self.behind.as_ref() == behind
+    }
+}
+
+/// How one pass over the files looks.
+pub(super) struct Look {
+    pub(super) root: PathBuf,
+    /// Names that the config takes out of the key.
+    pub(super) exclude: BTreeSet<String>,
+    pub(super) quiet: Time,
+    pub(super) until: Instant,
+}
+
+impl Look {
+    /// The path as it is now. `hint` saves reading a file whose revision did not move.
+    pub(super) fn at(&self, path: &str, hint: Option<&Seen>) -> Result<Seen, Stop> {
+        let full = self.root.join(path);
+        for _ in 0..3 {
+            let found = Stamp::at(&full).map_err(|why| unreadable(path, &why))?;
+            let Some((meta, stamp)) = found else {
+                return Ok(Seen::ABSENT);
+            };
+            if file::is_link(&meta) {
+                return self.link(path, &full, stamp, hint);
+            }
+            if meta.is_dir() {
+                return Ok(Seen::ABSENT);
+            }
+            if !meta.is_file() {
+                return Err(refused(path, "is no file, link or folder"));
+            }
+            if forbidden(Path::new(path)) {
+                return Ok(self.seen(Kind::Private, stamp, stamp.unopened()));
+            }
+            if let Some(hint) = hint.filter(|hint| hint.vouches(Kind::File, &stamp, None)) {
+                return Ok(*hint);
+            }
+            if let Some(digest) = self.read(path, &full, &stamp)? {
+                return Ok(self.seen(Kind::File, stamp, digest));
+            }
+        }
+        Err(refused(path, "kept changing while it was read"))
+    }
+
+    fn seen(&self, kind: Kind, stamp: Stamp, digest: [u8; 32]) -> Seen {
+        Seen {
+            kind,
+            executable: stamp.executable(),
+            digest,
+            stamp: Some(stamp),
+            behind: None,
+            quiet: stamp.quiet(self.quiet),
+            unopened: kind == Kind::Private,
+        }
+    }
+
+    /// A tracked credential file. Its `stamp` was taken before Git said whether the file is the
+    /// blob of its index, so an edit after that answer shows as another revision.
+    pub(super) fn private(&self, stamp: Stamp, blob: Option<&str>) -> Seen {
+        match blob {
+            Some(blob) => self.seen(Kind::Blob, stamp, blob_digest(blob)),
+            None => self.seen(Kind::Private, stamp, stamp.unopened()),
+        }
+    }
+
+    /// A link counts by its text. A file behind it is an input too, wherever it lives, so its
+    /// content counts with the link.
+    fn link(
+        &self,
+        path: &str,
+        full: &Path,
+        stamp: Stamp,
+        hint: Option<&Seen>,
+    ) -> Result<Seen, Stop> {
+        let text = fs::read_link(full).map_err(|why| unreadable(path, &why))?;
+        let behind = match Stamp::behind(full) {
+            Err(why) if circle(&why) => None,
+            behind => behind.map_err(|why| unreadable(path, &why))?,
+        };
+        let mut seen = self.seen(Kind::Link, stamp, [0; 32]);
+        let (what, content) = match behind {
+            None => ("nothing", [0; 32]),
+            Some((meta, _)) if meta.is_dir() => {
+                let real = resolved(path, full)?;
+                if !real.starts_with(&self.root) {
+                    return Err(refused(path, "is a link to a folder outside the checkout"));
+                }
+                ("folder", [0; 32])
+            }
+            Some((meta, behind)) if meta.is_file() => {
+                seen.behind = Some(behind);
+                seen.quiet &= behind.quiet(self.quiet);
+                seen.executable = behind.executable();
+                let vouched = |hint: &&Seen| hint.vouches(Kind::Link, &stamp, Some(&behind));
+                if let Some(hint) = hint.filter(vouched) {
+                    return Ok(*hint);
+                }
+                let (what, content) = self.destination(path, full, &behind)?;
+                seen.unopened = what == "unopened";
+                (what, content)
+            }
+            Some(_) => ("device", [0; 32]),
+        };
+        seen.digest = sealed(&[
+            text.as_os_str().as_encoded_bytes(),
+            what.as_bytes(),
+            &content,
+        ]);
+        Ok(seen)
+    }
+
+    /// What stands for the file that a link leads to.
+    fn destination(
+        &self,
+        path: &str,
+        full: &Path,
+        behind: &Stamp,
+    ) -> Result<(&'static str, [u8; 32]), Stop> {
+        let real = resolved(path, full)?;
+        if forbidden(Path::new(path)) || forbidden(&real) {
+            return Ok(match excluded(&self.exclude, &real) {
+                true => ("lifted", [0; 32]),
+                false => ("unopened", behind.unopened()),
+            });
+        }
+        let content = self.read(path, &real, behind)?;
+        let why = "leads to a file that changed while it was read";
+        Ok(("file", content.ok_or_else(|| refused(path, why))?))
+    }
+
+    /// The digest of the file's bytes, or `None` when they were not those of `stamp` from the
+    /// first to the last.
+    fn read(&self, path: &str, full: &Path, stamp: &Stamp) -> Result<Option<[u8; 32]>, Stop> {
+        let mut file = match regular::open(full) {
+            Ok(Some(file)) => file,
+            Ok(None) | Err(regular::Refused::NotRegular(_)) => return Ok(None),
+            Err(regular::Refused::Failed(why)) => return Err(unreadable(path, &why)),
+            Err(regular::Refused::TooLong) => return Err(refused(path, "is too long")),
+        };
+        let failed = |why: io::Error| unreadable(path, &why);
+        if Stamp::of(&file).map_err(failed)? != *stamp {
+            return Ok(None);
+        }
+        let mut hash = Sha256::new();
+        // One byte more than the file holds, so one read sees its end.
+        let room = usize::try_from(stamp.size).map_or(usize::MAX, |size| size.saturating_add(1));
+        let mut buffer = vec![0; room.min(1 << 17)];
+        loop {
+            if Instant::now() >= self.until {
+                return Err(Stop::Late);
+            }
+            match file.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(count) => hash.update(&buffer[..count]),
+                Err(why) if why.kind() == io::ErrorKind::Interrupted => {}
+                Err(why) => return Err(failed(why)),
+            }
+        }
+        #[cfg(test)]
+        super::tests::after_read();
+        Ok((Stamp::of(&file).map_err(failed)? == *stamp).then(|| hash.finalize().into()))
+    }
+}
+
+/// Whether a link leads back to itself, and so to nothing.
+fn circle(why: &io::Error) -> bool {
+    #[cfg(unix)]
+    let code = rustix::io::Errno::LOOP.raw_os_error();
+    #[cfg(windows)]
+    let code = 1921; // ERROR_CANT_RESOLVE_FILENAME
+    why.raw_os_error() == Some(code)
+}
+
+fn blob_digest(blob: &str) -> [u8; 32] {
+    sealed(&[b"blob", blob.as_bytes()])
+}
+
+fn resolved(path: &str, full: &Path) -> Result<PathBuf, Stop> {
+    fastgate_base::path::canonical(full).map_err(|why| unreadable(path, &why))
+}

@@ -1,0 +1,103 @@
+//! The list of a checkout's files, which Git gives anew for every look.
+
+use super::Stop;
+use super::git::{Tracked, Tree, submodule};
+use super::scan::Table;
+use super::seen::{Look, Seen};
+use super::stamp::{Stamp, refused, unreadable};
+use fastgate_workspace::git::Repo;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// The files of a checkout and of every submodule that is checked out in it.
+pub(super) struct List {
+    /// Relative to the project's checkout, with `/` between names, sorted.
+    pub(super) paths: Vec<String>,
+    pub(super) trees: Vec<Tree>,
+    /// The credential files of each tree that have a blob ID, relative to the tree.
+    private: Vec<Vec<(String, String)>>,
+}
+
+pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
+    let mut list = List {
+        paths: Vec::new(),
+        trees: Vec::new(),
+        private: Vec::new(),
+    };
+    let mut next = vec![Tree {
+        prefix: String::new(),
+        repo: repo.clone(),
+    }];
+    while let Some(tree) = next.pop() {
+        let (tracked, others) = tree.files(look.until)?;
+        let mut private = Vec::new();
+        for entry in tracked {
+            match entry {
+                Tracked::File(path) => list.paths.push(tree.prefix.clone() + &path),
+                Tracked::Private(path, blob) => {
+                    list.paths.push(tree.prefix.clone() + &path);
+                    private.push((path, blob));
+                }
+                Tracked::Submodule(path) => {
+                    let prefix = tree.prefix.clone() + &path;
+                    if let Some(repo) = submodule(&look.root, &prefix)? {
+                        let prefix = prefix + "/";
+                        next.push(Tree { prefix, repo });
+                    }
+                }
+            }
+        }
+        for path in others {
+            let path = tree.prefix.clone() + &path;
+            if excluded(&look.exclude, path.as_ref()) {
+                continue;
+            }
+            if let Some(nested) = path.strip_suffix('/') {
+                let why = "is a Git repository of its own, whose files this checkout does not \
+                           list. Add it to `.gitignore`, or to `[cache] exclude`";
+                return Err(refused(nested, why));
+            }
+            list.paths.push(path);
+        }
+        list.trees.push(tree);
+        list.private.push(private);
+    }
+    list.paths.sort_unstable();
+    // A path in conflict has several entries, and Git's two answers can both name a new one.
+    list.paths.dedup();
+    Ok(list)
+}
+
+impl List {
+    /// The tracked credential files that Git says are the blobs of its index. Their stamps are
+    /// taken before Git is asked, so a later edit shows as another revision.
+    pub(super) fn vouched(&self, look: &Look, was: &Table) -> Result<BTreeMap<String, Seen>, Stop> {
+        let mut vouched = BTreeMap::new();
+        for (tree, private) in self.trees.iter().zip(&self.private) {
+            let mut asked = Vec::new();
+            for (short, blob) in private {
+                let path = tree.prefix.clone() + short;
+                let stamp = Stamp::at(&look.root.join(&path));
+                let stamp = stamp.map_err(|why| unreadable(&path, &why))?;
+                if let Some((_, stamp)) = stamp.filter(|(meta, _)| meta.is_file()) {
+                    let seen = look.private(stamp, Some(blob));
+                    let hint = was.at(&path);
+                    if !hint.is_some_and(|hint| hint.quiet && hint.same(&seen)) {
+                        asked.push(short.as_str());
+                    }
+                    vouched.insert(path, seen);
+                }
+            }
+            for path in tree.modified(&asked, look.until)? {
+                vouched.remove(&(tree.prefix.clone() + &path));
+            }
+        }
+        Ok(vouched)
+    }
+}
+
+/// Whether the config takes out one of the path's names.
+pub(super) fn excluded(exclude: &BTreeSet<String>, path: &Path) -> bool {
+    let named = |name: &str| exclude.contains(name);
+    !exclude.is_empty() && path.iter().any(|name| name.to_str().is_some_and(named))
+}

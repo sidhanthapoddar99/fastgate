@@ -1,0 +1,154 @@
+//! The index file of one checkout: what stands for each file whose stamps can vouch for it.
+//!
+//! The file is written whole under another name and renamed, and it begins with the digest of the
+//! rest. A file that is cut short, damaged, of another build or of another checkout reads as no
+//! index, so every file is hashed again.
+
+use super::Kept;
+use super::scan::{Scan, Table};
+use super::seen::{Kind, Seen};
+use super::stamp::{Stamp, sealed, time};
+use fastgate_base::fs::{atomic, regular};
+use fastgate_base::hex;
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+/// Raised with every change of the form below.
+const FORM: &[u8] = b"fastgate files 1";
+const LARGEST: usize = 1 << 30;
+
+/// One index serves one checkout and one list of excluded names.
+pub(super) fn path(folder: &Path, root: &Path, exclude: &BTreeSet<String>) -> PathBuf {
+    let mut parts = vec![root.as_os_str().as_encoded_bytes()];
+    parts.extend(exclude.iter().map(|name| name.as_bytes()));
+    folder.join(format!("files-{}.idx", hex::encode(sealed(&parts))))
+}
+
+/// Writes what a pass found, also one that ran out of time: a path it did not reach has no row.
+pub(super) fn write(path: &Path, root: &Path, scan: &Scan) -> io::Result<()> {
+    let mut out = Out(vec![0; 32]);
+    out.bytes(FORM);
+    out.bytes(root.as_os_str().as_encoded_bytes());
+    out.number(time(SystemTime::now()).0.cast_unsigned());
+    for (path, row) in scan.paths.iter().zip(&scan.rows) {
+        out.bytes(path.as_bytes());
+        let seen = row.as_ref().ok().and_then(Option::as_ref);
+        out.seen(seen.filter(|seen| seen.quiet));
+    }
+    let digest = Sha256::digest(&out.0[32..]);
+    out.0[..32].copy_from_slice(&digest);
+    if let Some(folder) = path.parent() {
+        let _ = atomic::create_dir(folder).map_err(io::Error::other)?;
+        regular::open_plain_dir(folder)?;
+    }
+    atomic::write_unflushed(path, &out.0).map_err(io::Error::other)
+}
+
+pub(super) fn read(path: &Path, root: &Path) -> Option<Kept> {
+    let bytes = regular::read(path, LARGEST).ok()??;
+    let (digest, body) = bytes.split_at_checked(32)?;
+    if Sha256::digest(body)[..] != *digest {
+        return None;
+    }
+    let mut body = In(body);
+    if body.bytes()? != FORM || body.bytes()? != root.as_os_str().as_encoded_bytes() {
+        return None;
+    }
+    // Rounded up to whole seconds, because only an index from before a moment can say what was
+    // there at that moment.
+    let since = Duration::from_secs(body.number()?.checked_add(1)?);
+    let (mut paths, mut seen) = (Vec::new(), Vec::new());
+    while !body.0.is_empty() {
+        paths.push(String::from_utf8(body.bytes()?.to_vec()).ok()?);
+        seen.push(body.seen()?);
+    }
+    Some(Kept {
+        written: UNIX_EPOCH.checked_add(since)?,
+        table: Table {
+            paths: Arc::new(paths),
+            seen: Arc::new(seen),
+        },
+    })
+}
+
+struct Out(Vec<u8>);
+
+/// Every number takes eight bytes.
+impl Out {
+    fn number(&mut self, number: u64) {
+        self.0.extend(number.to_le_bytes());
+    }
+
+    fn bytes(&mut self, bytes: &[u8]) {
+        self.number(bytes.len() as u64);
+        self.0.extend(bytes);
+    }
+
+    /// One byte says whether the row and each of its stamps is there.
+    fn seen(&mut self, seen: Option<&Seen>) {
+        let Some(seen) = seen else {
+            return self.0.push(0);
+        };
+        let flags = [true, seen.executable, seen.unopened]
+            .into_iter()
+            .chain([seen.stamp.is_some(), seen.behind.is_some()]);
+        let flags = flags.enumerate().map(|(bit, set)| u8::from(set) << bit);
+        self.0.extend([flags.sum(), seen.kind as u8]);
+        self.0.extend(seen.digest);
+        for stamp in [seen.stamp, seen.behind].into_iter().flatten() {
+            stamp
+                .numbers()
+                .into_iter()
+                .for_each(|number| self.number(number));
+        }
+    }
+}
+
+struct In<'a>(&'a [u8]);
+
+impl<'a> In<'a> {
+    fn take(&mut self, count: usize) -> Option<&'a [u8]> {
+        let (taken, rest) = self.0.split_at_checked(count)?;
+        self.0 = rest;
+        Some(taken)
+    }
+
+    fn number(&mut self) -> Option<u64> {
+        Some(u64::from_le_bytes(self.take(8)?.try_into().ok()?))
+    }
+
+    fn bytes(&mut self) -> Option<&'a [u8]> {
+        let count = self.number()?.try_into().ok()?;
+        self.take(count)
+    }
+
+    fn stamp(&mut self) -> Option<Stamp> {
+        let mut numbers = [0; 8];
+        for number in &mut numbers {
+            *number = self.number()?;
+        }
+        Stamp::from_numbers(numbers)
+    }
+
+    fn seen(&mut self) -> Option<Option<Seen>> {
+        let flags = self.take(1)?[0];
+        if flags == 0 {
+            return Some(None);
+        }
+        let set = |bit: u8| flags & (1 << bit) != 0;
+        let kind = self.take(1)?[0];
+        Some(Some(Seen {
+            kind: Kind::ALL.into_iter().find(|known| *known as u8 == kind)?,
+            executable: set(1),
+            unopened: set(2),
+            digest: self.take(32)?.try_into().ok()?,
+            stamp: if set(3) { Some(self.stamp()?) } else { None },
+            behind: if set(4) { Some(self.stamp()?) } else { None },
+            quiet: true,
+        }))
+    }
+}

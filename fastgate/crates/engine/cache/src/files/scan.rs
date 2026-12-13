@@ -1,0 +1,118 @@
+//! One pass over a checkout: what is at each path that Git lists.
+
+use super::Stop;
+use super::list::{List, excluded};
+use super::pool::each;
+use super::seen::{Kind, Look, Seen};
+use super::stamp::quiet_before;
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::sync::Arc;
+use std::time::{Instant, SystemTime};
+
+/// What a look found at each path.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct Table {
+    /// Sorted.
+    pub(super) paths: Arc<Vec<String>>,
+    /// `None` where the config takes a credential file out.
+    pub(super) seen: Arc<Vec<Option<Seen>>>,
+}
+
+impl Table {
+    pub(super) fn position(&self, path: &str) -> Option<usize> {
+        let found = self
+            .paths
+            .binary_search_by(|known| known.as_str().cmp(path));
+        found.ok()
+    }
+
+    /// Where `path` is, which is most often the place `at` that it has in another list.
+    pub(super) fn near(&self, at: usize, path: &str) -> Option<usize> {
+        match self.paths.get(at) {
+            Some(known) if known == path => Some(at),
+            _ => self.position(path),
+        }
+    }
+
+    pub(super) fn at(&self, path: &str) -> Option<Seen> {
+        self.seen[self.position(path)?]
+    }
+
+    pub(super) fn rows(&self) -> impl Iterator<Item = (&str, Option<Seen>)> {
+        let paths = self.paths.iter().map(String::as_str);
+        paths.zip(self.seen.iter().copied())
+    }
+}
+
+/// One pass over the files, which may have run out of time halfway.
+pub(super) struct Scan {
+    pub(super) paths: Arc<Vec<String>>,
+    pub(super) rows: Vec<Result<Option<Seen>, Stop>>,
+    /// How many files this pass read.
+    pub(super) read: usize,
+    /// How many of those an index could answer for next time, if it were written again.
+    pub(super) stale: usize,
+}
+
+impl Scan {
+    /// The whole answer, or why there is none.
+    pub(super) fn finish(self) -> Result<Table, Stop> {
+        let seen = self.rows.into_iter().collect::<Result<Vec<_>, _>>()?;
+        Ok(Table {
+            paths: self.paths,
+            seen: Arc::new(seen),
+        })
+    }
+}
+
+pub(super) fn look(root: &Path, exclude: &BTreeSet<String>, until: Instant) -> Look {
+    Look {
+        root: root.into(),
+        exclude: exclude.clone(),
+        quiet: quiet_before(now()),
+        until,
+    }
+}
+
+fn now() -> SystemTime {
+    #[cfg(test)]
+    return SystemTime::now() + super::tests::AHEAD.get();
+    #[cfg(not(test))]
+    SystemTime::now()
+}
+
+/// Looks at every file of `list`. `was` saves reading a file whose stamps still vouch.
+pub(super) fn scan(look: Look, list: &mut List, was: &Table) -> Result<Scan, Stop> {
+    #[cfg(test)]
+    super::tests::after_git_lists();
+    let vouched = list.vouched(&look, was)?;
+    let paths = Arc::new(std::mem::take(&mut list.paths));
+    let (until, listed, known) = (look.until, Arc::clone(&paths), was.clone());
+    let places = Arc::new((0..paths.len()).collect());
+    let rows = each(places, until, move |&at: &usize| {
+        let path = &listed[at];
+        let hint = known.near(at, path).and_then(|at| known.seen[at]);
+        let found = match vouched.get(path) {
+            Some(seen) => *seen,
+            None => look.at(path, hint.as_ref())?,
+        };
+        let read = matches!(found.kind, Kind::File | Kind::Link)
+            && !hint.is_some_and(|hint| hint.quiet && hint.same(&found));
+        let lifted = found.kind == Kind::Private && excluded(&look.exclude, path.as_ref());
+        Ok(((!lifted).then_some(found), read))
+    });
+    let (mut read, mut stale) = (0, 0);
+    let rows = rows.into_iter().map(|row| {
+        let (seen, fresh) = row.unwrap_or(Err(Stop::Late))?;
+        read += usize::from(fresh);
+        stale += usize::from(fresh && seen.is_some_and(|seen| seen.quiet));
+        Ok(seen)
+    });
+    Ok(Scan {
+        rows: rows.collect(),
+        paths,
+        read,
+        stale,
+    })
+}

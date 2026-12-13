@@ -2,6 +2,7 @@
 
 pub mod declared;
 mod evidence;
+pub mod files;
 pub mod input;
 mod inventory;
 mod key;

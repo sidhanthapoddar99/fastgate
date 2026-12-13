@@ -1,0 +1,143 @@
+use super::*;
+use seen::Seen;
+use std::cell::{Cell, RefCell};
+use std::fs::{self, File, FileTimes};
+use std::process::Command;
+use std::thread::sleep;
+use std::time::Duration;
+
+mod ignored;
+mod index;
+mod key;
+mod list;
+mod private;
+
+type Hook = Box<dyn FnOnce()>;
+
+thread_local! {
+    /// How far this thread's looks are ahead of the clock, so a fixture's new files are quiet.
+    pub(super) static AHEAD: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+    static AFTER_LIST: RefCell<Option<Hook>> = const { RefCell::new(None) };
+    static AFTER_READ: RefCell<Option<Hook>> = const { RefCell::new(None) };
+}
+
+pub(super) fn after_git_lists() {
+    if let Some(hook) = AFTER_LIST.take() {
+        hook();
+    }
+}
+
+pub(super) fn after_read() {
+    if let Some(hook) = AFTER_READ.take() {
+        hook();
+    }
+}
+
+/// A checkout and a folder for its index.
+struct Fixture {
+    home: tempfile::TempDir,
+    root: PathBuf,
+    exclude: BTreeSet<String>,
+}
+
+fn git(root: &Path, args: &[&str]) {
+    let ran = Command::new("git")
+        .args(["-c", "user.name=a", "-c", "user.email=a@example.com"])
+        .args([
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "protocol.file.allow=always",
+        ])
+        .args(args)
+        .current_dir(root)
+        .output()
+        .expect("git starts");
+    let why = String::from_utf8_lossy(&ran.stderr);
+    assert!(ran.status.success(), "git {args:?}: {why}");
+}
+
+fn until() -> Instant {
+    Instant::now() + Duration::from_secs(60)
+}
+
+impl Fixture {
+    /// A commit of `files`, each with its own path as its text.
+    fn new(files: &[&str]) -> Self {
+        let home = tempfile::tempdir().expect("a folder");
+        let root = home.path().join("checkout");
+        fs::create_dir(&root).expect("a checkout");
+        let root = fastgate_base::path::canonical(root).expect("resolved");
+        git(&root, &["init", "-q"]);
+        let fixture = Self {
+            home,
+            root,
+            exclude: BTreeSet::new(),
+        };
+        for path in files {
+            fixture.write(path, path);
+        }
+        git(&fixture.root, &["add", "-A"]);
+        git(&fixture.root, &["commit", "-q", "--allow-empty", "-m", "x"]);
+        fixture
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.root.join(path);
+        fs::create_dir_all(path.parent().expect("a parent")).expect("folders");
+        fs::write(path, text).expect("written");
+    }
+
+    /// Other bytes of the same length and with the same write time.
+    fn swap(&self, path: &str, text: &str) {
+        let path = self.root.join(path);
+        let meta = fs::metadata(&path).expect("a file");
+        assert_eq!(meta.len(), text.len() as u64, "the same size");
+        // A tick, so the change time moves on a kernel with a coarse clock.
+        sleep(Duration::from_millis(10));
+        fs::write(&path, text).expect("written");
+        let times = FileTimes::new().set_modified(meta.modified().expect("a time"));
+        let file = File::options().write(true).open(&path).expect("opened");
+        file.set_times(times).expect("the old time");
+    }
+
+    fn index(&self) -> PathBuf {
+        self.home.path().join("index")
+    }
+
+    fn try_at(&self, root: &Path) -> Result<Files, Unkeyable> {
+        let repo = Repo::open(root).expect("a checkout");
+        Files::look(&repo, &self.index(), &self.exclude, until())
+    }
+
+    fn look(&self) -> Files {
+        self.try_at(&self.root).expect("a look")
+    }
+
+    fn refusal(&self) -> String {
+        self.try_at(&self.root).err().expect("no look").0
+    }
+
+    /// A look that trusts no index.
+    fn afresh(&self) -> Files {
+        fs::remove_dir_all(self.index()).ok();
+        self.look()
+    }
+}
+
+/// Looks from now on treat every stamp so far as old enough to vouch.
+fn later() {
+    AHEAD.set(Duration::from_secs(10));
+}
+
+fn names(files: &[&str]) -> Vec<PathBuf> {
+    files.iter().map(PathBuf::from).collect()
+}
+
+fn changed(files: &[&str]) -> Result<(), Changed> {
+    Err(Changed::Files(names(files)))
+}
+
+fn link(target: impl AsRef<Path>, at: PathBuf) {
+    fastgate_base::fs::link::symlink(target.as_ref(), &at).expect("a link");
+}

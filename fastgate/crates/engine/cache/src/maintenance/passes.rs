@@ -127,9 +127,52 @@ fn ordinary_kind(name: &str) -> Option<Lane> {
     };
     if tagged("pass-", ".json") {
         Some(Lane::Ordinary)
-    } else if tagged("stat-", ".json") {
+    } else if tagged("stat-", ".json") || tagged("files-", ".idx") {
+        // Losing a note or a checkout's file index costs time and never a pass.
         Some(Lane::Trace)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::files::Files;
+    use crate::maintenance::{ORDINARY, Policy, prune, status};
+    use crate::ordinary::Results;
+    use fastgate_store::{Area, CacheShare, Home, ProjectId};
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_checkouts_file_index_is_a_note_that_prune_removes() {
+        let temp = tempfile::tempdir().unwrap();
+        let home = Home::fixture(temp.path());
+        let project = ProjectId::explicit("index-tests").unwrap();
+        Results::open_verdict(&home, &project).unwrap();
+        let folder = home.path(Area::Cache).join(project.folder_name());
+        let folder = folder.join(CacheShare::Results.name()).join(ORDINARY);
+        let checkout = tempfile::tempdir().unwrap();
+        let mut git = std::process::Command::new("git");
+        assert!(
+            git.args(["init", "-q"])
+                .arg(checkout.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+        let repo = fastgate_workspace::git::Repo::open(checkout.path()).unwrap();
+        let until = Instant::now() + Duration::from_secs(60);
+        Files::look(&repo, &folder, &[].into(), until).unwrap();
+        assert_ne!(status(&home, Some(&project)).unwrap()[0].trace_bytes, 0);
+        let removed = |max_trace_bytes| {
+            let policy = Policy {
+                max_pass_bytes: 0,
+                max_trace_bytes,
+            };
+            prune(&home, Some(&project), policy, true).unwrap()[project.as_str()].traces
+        };
+        assert_eq!(removed(1 << 20), 0);
+        assert_eq!(removed(0), 1);
+        assert_eq!(status(&home, Some(&project)).unwrap()[0].trace_bytes, 0);
     }
 }
