@@ -1,14 +1,48 @@
 # fastgate-lang-cmake
 
-Holds everything fastgate knows about CMake and CTest, behind the run crate's `Language` hook, so the run crate never names it. It recognises its targets and has no runner yet, so the config loader refuses them with `FG2040`.
+Holds everything fastgate knows about CMake and CTest, behind the run crate's `Language` hook, so the run crate never names them.
 
 ## Public API
 
 | Item | What it gives |
 |---|---|
-| `Cmake` | the run's `Language` for the tests of a C or C++ project. The CLI registers it |
+| `Cmake` | the run's `Language` for the tests of a C or C++ project. `Cmake::new` takes the project's folder of CMake builds in fastgate's home, made only when a target asks for it. The CLI registers it |
+| `Builds` | the type of that folder's maker |
+
+## A run
+
+1. **Folder** (`folder.rs`). Each checkout and each set of options (the source folder, preset, build type, configure words, compilers and the environment CMake reads) has a build folder of its own, so nothing is built in the source tree and two configurations never share an object. A run holds the folder's lock from its configure call to its last test. A folder goes when its checkout is gone, or after 30 days without a run.
+2. **Configure** (`build.rs`). It runs only when something it read changed. Another CMake, compiler or settings file empties the folder. A changed `CMakeLists.txt` or `*.cmake` file drops CMake's cache alone, because the cache keeps the old defaults of `option()` and `set(... CACHE)`. Files that came or went only configure again, for `file(GLOB)`. The generator is Ninja when it is installed, unless the words, the environment or a preset name one.
+3. **Changes that file times do not show** (`changes.rs`). Make and Ninja compare times. A file with new contents and an old time, or a new header that hides another one, would stay built from the old text. Such a file makes the next build a clean one, and the log names it.
+4. **Build**. It runs on the run's thread grant. A failed configure or build is a failed target with the first error of CMake, the compiler or the linker, and no test runs. A build that was cut off can leave a file written in part, which Make takes for a finished one, so the next build removes every file made since the cut-off one started. Ninja keeps a log of what it finished, so there the finished files stay.
+5. **List, run, report** (`listing.rs`, `runner.rs`, `report.rs`). One `ctest` call runs the tests, so `RUN_SERIAL`, `PROCESSORS`, fixtures, locks, `DEPENDS` and `WILL_FAIL` keep their meaning. CTest's JUnit report is what is judged.
+
+## How CTest's results are read
+
+| CTest says | Verdict |
+|---|---|
+| passed, or failed as `WILL_FAIL` expects | passed |
+| failed, crashed or timed out | failed |
+| its program or a required file is missing, or its set-up failed | failed, as CTest counts it |
+| `SKIP_RETURN_CODE` or `SKIP_REGULAR_EXPRESSION` matched, or `DISABLED` | skipped; when no other test was chosen, not run |
+| listed, and not in the report | not run, so never a pass |
+
+A test without a `TIMEOUT` of its own is stopped at three times the target's budget.
+
+## What it does not see
+
+- A file that a new file hides through `__has_include`, when nothing of that name was compiled before.
+- A settings file outside the checkout that a toolchain file includes.
 
 ## Depends on
 
-- `fastgate-run`, for the `Language` trait this crate fills and the runner contract.
-- `fastgate-workspace`, for the typed run config: `Run`, `Suite` and `SuiteTool`.
+- `fastgate-run`, for the `Language` trait this crate fills, the runner contract, the case results and the thread width a target is given.
+- `fastgate-workspace`, for the typed run config and for Git's list of the checkout's files.
+- `fastgate-exec`, to stop waiting for a folder when the run is stopped.
+- `fastgate-base`, for file locks, private files and the search for programs.
+- `fastgate-diag`, for the diagnostics a run reports.
+- quick-xml reads CTest's report, serde and serde_json its list and this crate's own records, and sha2 names the build folders.
+
+## Tests
+
+Unit tests sit beside the code (`cargo test -p fastgate-lang-cmake`). The end-to-end tests are the CLI's, in `crates/interface/cli/tests/runners/cmake.rs`. They drive the real CMake, CTest and compilers on `PATH`; without one of them each test says so and checks nothing.

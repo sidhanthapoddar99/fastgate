@@ -15,7 +15,8 @@ Each entry has one owner crate, named in parentheses, and only it writes there. 
 temporary name, flushed, then renamed, so a reader never sees half a file. A project's ID is
 `general.id`, else one derived from the repository's git common folder, so every worktree of a repo
 shares it. Cargo build folders stay beside each checkout. The Go runner shares its trimmed build
-cache at cache/<project>/go in this home.
+cache at cache/<project>/go in this home. The CMake runner builds at cache/<project>/cmake, in one
+folder for each checkout and each set of options.
 
 Repairs. fastgate never deletes state and never advises it. `fastgate home status` lists what is
 wrong as warnings and still describes the rest. To keep working while you look into a problem, point

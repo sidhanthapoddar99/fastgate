@@ -134,6 +134,9 @@ fn an_argument_fastgate_gives_the_tool_itself_is_refused() {
         ),
         ("cmake", "--repeat", "--repeat", "second try"),
         ("cmake", "--rerun-failed", "--rerun-failed", "whole suite"),
+        ("cmake", "--test-dir=b", "--test-dir", "lists the tests"),
+        ("cmake", "-N", "--show-only", "lists the tests"),
+        ("cmake", "-I", "--tests-information", "number"),
     ] {
         let (code, at, cause) = fault(&format!("runner = '{runner}'\nargs = ['a', '{arg}']"));
         assert_eq!((code, &*at), ("FG2013", "target.t.args[1]"), "{arg}");
@@ -169,6 +172,14 @@ fn a_value_that_cannot_be_one_word_of_the_command_is_refused() {
         ("runner = 'cmake'\npreset = ''", "target.t.preset"),
         ("runner = 'cmake'\nprofile = '-G'", "target.t.profile"),
         ("runner = 'cmake'\nsource = '/'", "target.t.source"),
+        (
+            "runner = 'cmake'\nconfigure = ['-GNinja', '-Bbuild']",
+            "target.t.configure[1]",
+        ),
+        (
+            "runner = 'cmake'\nconfigure = ['-S', 'x']",
+            "target.t.configure[0]",
+        ),
         ("runner = 'dotnet'\nprofile = ' '", "target.t.profile"),
     ] {
         let (code, key, _) = fault(body);

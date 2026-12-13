@@ -902,16 +902,18 @@ fn targets(
     let planned = fastgate_lang_rust::builds::group::loaded_for_run(run.loaded, selection);
     let config = &planned.config;
     let scoped = fastgate_lang_rust::cargo::scoped_runs(&config.runs, &picked.rust_scopes);
-    let go_folder = |share| run.home.cache_dir(share, run.project).map(|(path, _)| path);
-    let go_cache = || go_folder(fastgate_store::CacheShare::Go);
-    let go_temp = || go_folder(fastgate_store::CacheShare::GoTemp);
+    let folder = |share| run.home.cache_dir(share, run.project).map(|(path, _)| path);
+    let go_cache = || folder(fastgate_store::CacheShare::Go);
+    let go_temp = || folder(fastgate_store::CacheShare::GoTemp);
     let go = fastgate_lang_go::Go::new(&go_cache, &go_temp, run.fresh);
+    let cmake_builds = || folder(fastgate_store::CacheShare::Cmake);
+    let cmake = fastgate_lang_cmake::Cmake::new(&cmake_builds);
     // A build the coordinator funds with its pool's threads runs as wide as the pool funds it.
     let funding = run
         .job
         .and_then(|job| job.funding(&run.loaded.config, run.machine.gate_memory()));
     let rust = fastgate_lang_rust::language::Rust::with_funding(funding);
-    let languages = crate::languages::run(&go, &rust);
+    let languages = crate::languages::run(&go, &cmake, &rust);
     let req = Request {
         root: &run.loaded.root,
         config,

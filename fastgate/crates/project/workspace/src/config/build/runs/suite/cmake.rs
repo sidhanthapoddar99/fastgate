@@ -19,8 +19,19 @@ pub(super) const RULES: Rules = Rules {
             flags: &["--rerun-failed"],
             why: "a target runs its whole suite",
         },
+        Owned {
+            flags: &["--show-only", "-N", "--output-junit", "--test-dir"],
+            why: "fastgate lists the tests of its own build and reads their results itself",
+        },
+        Owned {
+            flags: &["--tests-information", "-I"],
+            why: "fastgate picks tests by their number itself",
+        },
     ],
 };
+
+/// The configure words that name a folder. Each is also read with its folder joined on.
+const FOLDERS: [&str; 2] = ["-B", "-S"];
 
 pub(super) fn tool(
     def: &TargetDef,
@@ -37,6 +48,14 @@ pub(super) fn tool(
         }
         None => ".".to_owned(),
     };
+    for word in &def.configure {
+        if let Some(flag) = FOLDERS.iter().find(|flag| word.value.starts_with(**flag)) {
+            faults.push(word.diagnostic(
+                &BAD_VALUE,
+                format!("`{flag}` is fastgate's own argument: it builds in a folder of its own, and `source` names the project's"),
+            ));
+        }
+    }
     Some(SuiteTool::Cmake {
         source,
         preset: (def.preset.as_ref()).map(|key| word(key, "a preset", faults)),

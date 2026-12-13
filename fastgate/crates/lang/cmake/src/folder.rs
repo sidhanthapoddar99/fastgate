@@ -1,0 +1,181 @@
+//! The build folders fastgate keeps in its home, one for each checkout and each set of options, so
+//! nothing is ever built in the source tree and two configurations never share an object.
+//!
+//! The folder `<id>` holds:
+//! - `lock`: locked by the run that has the folder. It holds the checkout's path, and its time says
+//!   when a run last took it.
+//! - `record.json`: what the last build in it was made from.
+//! - `build`: CMake's own build folder.
+
+use crate::changes::{Files, Moment};
+use fastgate_base::fs::{atomic, file, flock, regular};
+use fastgate_exec::process::owned;
+use serde::{Deserialize, Serialize};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+/// How long a folder stays after its last run.
+const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+const POLL: Duration = Duration::from_millis(50);
+const LOCK: &str = "lock";
+const RECORD: &str = "record.json";
+const MAX_RECORD: usize = 256 << 20;
+
+/// How far the folder's last build came.
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize)]
+pub(crate) enum Build {
+    #[default]
+    Never,
+    /// It started at this moment. A later run that finds this knows that it was cut off.
+    Running(Moment),
+    /// It ended at this moment.
+    Ended(Moment),
+}
+
+/// What the folder's last build was made from. A folder without a readable one is emptied.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Record {
+    /// The program `cmake`, and the version it gave.
+    pub cmake: (String, String),
+    /// The compilers of the last configure call that succeeded.
+    pub compilers: Vec<PathBuf>,
+    /// The tools and the settings files the folder was configured with. Another of them needs an
+    /// empty folder, because CMake settles the compiler and its flags once.
+    pub made_with: Vec<String>,
+    /// The last configure call succeeded.
+    pub configured: bool,
+    /// Every built file must go before the next build.
+    pub clean: bool,
+    pub build: Build,
+    pub files: Files,
+}
+
+/// A build folder this run has to itself. Its lock goes when this is dropped.
+pub(crate) struct Folder {
+    dir: PathBuf,
+    _lock: flock::FileLock,
+}
+
+impl Folder {
+    /// Takes the folder `id` below `all` for the checkout at `root`, waiting at most until `limit`
+    /// while another run has it. `waits` is told once that it waits.
+    pub(crate) fn take(
+        all: &Path,
+        id: &str,
+        root: &Path,
+        limit: Instant,
+        waits: &dyn Fn(),
+    ) -> Result<Self, String> {
+        let dir = all.join(id);
+        let failed = |why: io::Error| format!("{}: {why}", dir.display());
+        let mut told = false;
+        loop {
+            match atomic::private_dir_builder().create(&dir) {
+                Err(why) if why.kind() != io::ErrorKind::AlreadyExists => return Err(failed(why)),
+                _ => {}
+            }
+            if let Some(lock) = locked(&dir).map_err(failed)? {
+                let mut file = lock.file();
+                file.set_len(0).map_err(failed)?;
+                let root = root.as_os_str().as_encoded_bytes();
+                file.write_all(root).map_err(failed)?;
+                return Ok(Self { dir, _lock: lock });
+            }
+            if Instant::now() >= limit {
+                return Err(format!(
+                    "another run kept the build folder {} busy for this target's whole time",
+                    dir.display()
+                ));
+            }
+            owned::hold_if_stopping();
+            if !told {
+                waits();
+                told = true;
+            }
+            std::thread::sleep(POLL);
+        }
+    }
+
+    pub(crate) fn build(&self) -> PathBuf {
+        self.dir.join("build")
+    }
+
+    pub(crate) fn record(&self) -> Option<Record> {
+        let bytes = regular::read(&self.dir.join(RECORD), MAX_RECORD).ok()??;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    pub(crate) fn write(&self, record: &Record) -> Result<(), String> {
+        let bytes = serde_json::to_vec(record).map_err(|why| why.to_string())?;
+        atomic::write_unflushed(&self.dir.join(RECORD), &bytes).map_err(|why| why.cause)
+    }
+
+    /// Empties the folder, its record first, so a removal that stops leaves no record of files
+    /// that are gone.
+    pub(crate) fn empty(&self) -> Result<(), String> {
+        remove(&self.dir.join(RECORD), |path| fs::remove_file(path))?;
+        remove(&self.build(), |path| fs::remove_dir_all(path))
+    }
+
+    /// Forgets the values CMake kept from earlier configure calls. Every object stays.
+    pub(crate) fn forget_cache(&self) -> Result<(), String> {
+        remove(&self.build().join("CMakeCache.txt"), |path| {
+            fs::remove_file(path)
+        })
+    }
+}
+
+fn remove(path: &Path, remove: impl Fn(&Path) -> io::Result<()>) -> Result<(), String> {
+    match remove(path) {
+        Err(why) if why.kind() != io::ErrorKind::NotFound => {
+            Err(format!("{}: {why}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The lock of the folder at `dir`, or `None` when another run has it or it was removed meanwhile.
+fn locked(dir: &Path) -> io::Result<Option<flock::FileLock>> {
+    let path = dir.join(LOCK);
+    let open = match flock::open_lock_file(&path) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        open => open?,
+    };
+    let lock = match flock::FileLock::try_exclusive(open) {
+        Ok(lock) => lock,
+        Err(fs::TryLockError::WouldBlock) => return Ok(None),
+        Err(fs::TryLockError::Error(why)) => return Err(why),
+    };
+    let same = |file: &File| Some(file::id_from_file(file).ok()? == file::id_at(&path).ok()?);
+    Ok(same(lock.file()).unwrap_or(false).then_some(lock))
+}
+
+/// Removes each folder below `all` that no run has and whose checkout is gone, or that no run took
+/// for [`KEPT`]. One that cannot be removed stays for the next time.
+pub(crate) fn expire(all: &Path) {
+    for entry in fs::read_dir(all).into_iter().flatten().flatten() {
+        let dir = entry.path();
+        if unused(&dir) == Some(true)
+            && let Ok(Some(_lock)) = locked(&dir)
+            && unused(&dir) == Some(true)
+        {
+            // The lock goes last, so what a removal that stops leaves is found again.
+            let _ = fs::remove_dir_all(dir.join("build"));
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+}
+
+fn unused(dir: &Path) -> Option<bool> {
+    let lock = dir.join(LOCK);
+    let root = fs::read_to_string(&lock).ok()?;
+    let age = fs::metadata(&lock).ok()?.modified().ok()?.elapsed();
+    // A folder whose lock holds no path is being made right now.
+    let gone = !root.is_empty() && !Path::new(&root).exists();
+    Some(gone || age.is_ok_and(|age| age > KEPT))
+}
+
+#[cfg(test)]
+mod tests;

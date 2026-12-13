@@ -135,15 +135,18 @@ pub enum CacheShare {
     GoTemp,
     /// Cargo build folders that the project's checkouts take turns on.
     Lanes,
+    /// CMake build folders, one for each checkout and each set of options.
+    Cmake,
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 5] = [
+    pub const ALL: [CacheShare; 6] = [
         Self::Lint,
         Self::Results,
         Self::Go,
         Self::GoTemp,
         Self::Lanes,
+        Self::Cmake,
     ];
 
     /// The subfolder's name inside the project's cache folder.
@@ -154,6 +157,7 @@ impl CacheShare {
             Self::Go => "go",
             Self::GoTemp => "go-tmp",
             Self::Lanes => "lanes",
+            Self::Cmake => "cmake",
         }
     }
 
@@ -165,6 +169,7 @@ impl CacheShare {
             Self::Go => "fastgate-run",
             Self::GoTemp => "fastgate-lang-go",
             Self::Lanes => "fastgate-lang-rust",
+            Self::Cmake => "fastgate-lang-cmake",
         }
     }
 }

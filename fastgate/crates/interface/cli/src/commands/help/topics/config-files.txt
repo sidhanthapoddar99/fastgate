@@ -48,6 +48,13 @@ keep absolute source paths. A -trimpath flag in target or inherited GOFLAGS take
 precedence. Set GOCACHE in the target or process environment to choose another build
 cache. Run with --why to see the build cache and trimpath decisions.
 
+For CMake, declare runner = "cmake". Set source when the top CMakeLists.txt is in a subfolder.
+preset, profile (the build type) and configure (more words) shape the configure call, and args are
+words for CTest, such as ["-LE", "slow"]. fastgate configures and builds in a folder of its own in
+the home, never in the source tree, with Ninja when it is installed. CTest schedules the tests, so
+every test property keeps its meaning. A case is named by its program, a space and the test's name,
+or by `ctest` and the name when its command is not a program of the build.
+
 cache-inputs on a target says when it may reuse an earlier pass. "auto", the default, leaves
 that to fastgate, which runs the target fresh for now. "declared" promises that the rules name
 every file the target reads, so a pass can be reused. "never" always runs the target.

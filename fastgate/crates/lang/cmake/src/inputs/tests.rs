@@ -1,0 +1,132 @@
+use super::*;
+use fastgate_workspace::config::{Suite, SuiteTool};
+
+fn suite(configure: &[&str], build_type: Option<&str>) -> Suite {
+    Suite {
+        tool: SuiteTool::Cmake {
+            source: ".".into(),
+            preset: None,
+            build_type: build_type.map(str::to_owned),
+            configure: configure.iter().map(|word| (*word).to_owned()).collect(),
+        },
+        paths: Vec::new(),
+        args: Vec::new(),
+        executable: None,
+        launcher: Vec::new(),
+        threads: None,
+    }
+}
+
+struct Machine {
+    root: tempfile::TempDir,
+    env: BTreeMap<String, String>,
+    /// What each program answers to `--version`.
+    versions: BTreeMap<&'static str, &'static str>,
+}
+
+impl Machine {
+    fn new() -> Self {
+        let root = tempfile::tempdir().expect("a project");
+        let bin = root.path().join("bin");
+        std::fs::create_dir(&bin).expect("a folder");
+        for name in ["gcc", "g++", "ninja", "clang"] {
+            let path = bin.join(name);
+            std::fs::write(&path, "").expect("a program");
+            std::fs::set_permissions(&path, std::os::unix::fs::PermissionsExt::from_mode(0o700))
+                .expect("an executable");
+        }
+        let env = [("PATH", bin.to_str().expect("UTF-8")), ("HOME", "/h")];
+        let env = env.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        Self {
+            root,
+            env: env.into(),
+            versions: [
+                ("cmake", "4.4"),
+                ("gcc", "15"),
+                ("g++", "15"),
+                ("ninja", "1"),
+            ]
+            .into(),
+        }
+    }
+
+    fn inputs(&self, suite: &Suite) -> Result<PassInputs, String> {
+        let ask = |query: &ToolQuery| {
+            assert_eq!(query.args, ["--version"]);
+            let name = Path::new(&query.program).file_name().expect("a name");
+            let version = name.to_str().and_then(|name| self.versions.get(name));
+            version
+                .map(|said| (*said).to_owned())
+                .ok_or_else(|| "no such program".to_owned())
+        };
+        let project = Project::of(suite).expect("a CMake suite");
+        of(&project, self.root.path(), &self.env, &ask)
+    }
+}
+
+#[test]
+fn everything_the_build_rests_on_changes_the_facts() {
+    let plain = suite(&["-DA=1"], None);
+    let mut machine = Machine::new();
+    let first = machine.inputs(&plain).expect("the inputs");
+    assert_eq!(first.folders, [machine.root.path()]);
+    assert_eq!(first.ignored, Ignored::Everything);
+    assert_eq!(first, machine.inputs(&plain).expect("the same inputs"));
+    let mut seen = vec![first.facts];
+    let mut differs = |what: &str, inputs: Result<PassInputs, String>| {
+        let facts = inputs.expect(what).facts;
+        assert!(!seen.contains(&facts), "{what}: {facts:?}");
+        seen.push(facts);
+    };
+    differs("an argument", machine.inputs(&suite(&["-DA=2"], None)));
+    differs(
+        "a build type",
+        machine.inputs(&suite(&["-DA=1"], Some("Debug"))),
+    );
+    for (program, what) in [
+        ("cmake", "CMake's version"),
+        ("gcc", "the C compiler's version"),
+        ("g++", "the C++ compiler's version"),
+        ("ninja", "Ninja's version"),
+    ] {
+        machine.versions.insert(program, "new");
+        differs(what, machine.inputs(&plain));
+    }
+    machine.versions.insert("clang", "15");
+    for (name, value) in [
+        ("CC", "clang"),
+        ("CFLAGS", "-O3"),
+        ("CXXFLAGS", "-O3"),
+        ("LDFLAGS", "-static"),
+        ("CMAKE_PREFIX_PATH", "/opt"),
+        ("CMAKE_GENERATOR", "Unix Makefiles"),
+    ] {
+        machine.env.insert(name.into(), value.into());
+        differs(name, machine.inputs(&plain));
+    }
+    machine.env.insert("HOME".into(), "/other".into());
+    let last = machine.inputs(&plain).expect("the inputs").facts;
+    assert_eq!(Some(&last), seen.last());
+}
+
+#[test]
+fn a_compiler_that_is_not_known_gives_no_inputs() {
+    let mut machine = Machine::new();
+    let put = |name: &str, text: &str| {
+        std::fs::write(machine.root.path().join(name), text).expect("a file");
+    };
+    put("flags.cmake", "set(CMAKE_C_FLAGS -O1)");
+    put("cross.cmake", "set(CMAKE_C_COMPILER arm-gcc)");
+    let with = |file: &str| suite(&[&format!("-DCMAKE_TOOLCHAIN_FILE={file}")], None);
+    let inputs = machine.inputs(&with("flags.cmake")).expect("the inputs");
+    assert_eq!(inputs.files, [machine.root.path().join("flags.cmake")]);
+    for file in ["cross.cmake", "gone.cmake"] {
+        let why = machine.inputs(&with(file)).expect_err(file);
+        assert!(why.contains(file), "{why}");
+    }
+    machine.versions.remove("gcc");
+    assert!(machine.inputs(&suite(&[], None)).is_err());
+    machine.env.insert("PATH".into(), "/nonexistent".into());
+    let why = machine.inputs(&suite(&[], None)).expect_err("no compiler");
+    assert!(why.contains("compiler") || why.contains("no such"), "{why}");
+}

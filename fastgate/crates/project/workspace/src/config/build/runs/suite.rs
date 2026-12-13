@@ -22,7 +22,6 @@ const NOT_BUILT: &[Runner] = &[
     Runner::Vitest,
     Runner::Jest,
     Runner::Bun,
-    Runner::Cmake,
     Runner::Dotnet,
     Runner::Unity,
 ];

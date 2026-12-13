@@ -46,6 +46,7 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 |---|---|---|
 | `rust` | Cargo tests with the built-in `fastgate` runner | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `run-ignored`, `case-wrap` (native case command prefix) |
 | `go` | `go test` over `packages` (default `["./..."]`), each top-level test, example and fuzz target judged on its own | `packages`, `cwd`, `trimpath` |
+| `cmake` | a CMake project's CTest tests, after a build in a folder of fastgate's own, each test judged on its own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `args` (words for CTest, such as `["-LE", "slow"]`) |
 | `command` | one command or one launch per tracked test file, with optional JUnit reports | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
 | `parts` | named opt-in leaf targets in a fixed order, as one target | `parts` |
 | `ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`, `mypy`, `ty`, `tsc` | a lint, format or typecheck unit | see the units section below |
@@ -128,7 +129,7 @@ A `command` target with `rung = "lint"` or `"typecheck"` loads, but `fastgate ga
 
 ## Budgets and tiers
 
-Each test case is judged on its own time against its target's `budget`. A target that reports cases (a `rust` or `go` target, or a `command` target with `per-file` or `junit = true`) takes `[rust.test] budget` or `[go.test] budget` when set, otherwise `[test] budget`, `30s` unless set, in the `fast` tier. In the `heavy` tier such a target sets its own `budget`, and FG6003 stops it without one. A case over its budget fails the run with FG6011, and the runner stops a case at three times its budget. Durations are whole numbers with `h`, `m`, `s` and `ms`, largest first, such as `1m30s`. `timeout` (default `60m`) is a separate backstop for a process that hangs outside any one case.
+Each test case is judged on its own time against its target's `budget`. A target that reports cases (a `rust`, `go` or `cmake` target, or a `command` target with `per-file` or `junit = true`) takes `[rust.test] budget` or `[go.test] budget` when set, otherwise `[test] budget`, `30s` unless set, in the `fast` tier. In the `heavy` tier such a target sets its own `budget`, and FG6003 stops it without one. A case over its budget fails the run with FG6011, and the runner stops a case at three times its budget. Durations are whole numbers with `h`, `m`, `s` and `ms`, largest first, such as `1m30s`. `timeout` (default `60m`) is a separate backstop for a process that hangs outside any one case.
 
 A whole-command target without `junit`, and a `parts` target, run as one case and get no budget unless they set one, so only `timeout` limits them. Set `budget` to judge the whole command's time, or turn on `junit` so each case is judged.
 

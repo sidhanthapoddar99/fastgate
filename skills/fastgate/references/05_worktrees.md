@@ -14,6 +14,8 @@ Two separate clones have two common directories, so they are two projects and sh
 
 ## Not shared
 
+CMake builds: each checkout and each set of options has a build folder of its own at `cache/<project>/cmake` in the fastgate home, so a new worktree builds a CMake project from nothing once. A folder goes when its checkout is gone or after 30 days without a run.
+
 | What | Why |
 |---|---|
 | Results and history views | `fastgate status` and `fastgate last` show this worktree's runs only. |

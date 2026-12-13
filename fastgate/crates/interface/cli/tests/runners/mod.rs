@@ -1,4 +1,5 @@
 mod build_lanes;
+mod cmake;
 mod fail_fast;
 mod fixtures;
 mod go;

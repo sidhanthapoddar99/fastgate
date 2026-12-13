@@ -1,0 +1,55 @@
+use super::*;
+
+#[test]
+fn a_compilers_list_gives_each_file_by_its_real_name() {
+    let list = "CMakeFiles/t.dir/a.c.o: /p/a.c \\\n /p/with\\ space.h /p/cost$$.h \\\r\n  gen/b.h\n/p/a.c:\n";
+    assert_eq!(
+        paths(list),
+        ["/p/a.c", "/p/with space.h", "/p/cost$.h", "gen/b.h"]
+    );
+}
+
+#[test]
+fn only_files_outside_the_build_count_and_only_of_this_build() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let put = |name: &str, text: &str| {
+        fs::write(dir.path().join(name), text).expect("a list");
+    };
+    put("a.c.o.d", "a.c.o: /p/a.c gen/made.h\n");
+    put("notes.txt", "a.c.o: /p/no.c\n");
+    let none = BTreeMap::new();
+    let run: Run<'_> = &|_, _| unreachable!("Make has no list of its own");
+    let found = read(&none, dir.path(), (0, 0), run).expect("the files");
+    assert_eq!(found.into_iter().collect::<Vec<_>>(), ["/p/a.c"]);
+    let later = (crate::changes::now().0 + 60, 0);
+    assert!(
+        read(&none, dir.path(), later, run)
+            .expect("none")
+            .is_empty()
+    );
+}
+
+#[test]
+fn ninja_is_asked_for_its_own_list() {
+    let dir = tempfile::tempdir().expect("a folder");
+    fs::write(dir.path().join(".ninja_deps"), "").expect("its file");
+    let program = ("CMAKE_MAKE_PROGRAM".to_owned(), "/bin/ninja".to_owned());
+    let entries = BTreeMap::from([program]);
+    let run: Run<'_> = &|argv, give| {
+        assert_eq!((&*argv[0], &*argv[4]), ("/bin/ninja", "deps"));
+        let said = "a.o: #deps 2, deps mtime 1 (VALID)\n    /p/a.c\n    gen/made.h\n";
+        said.lines().for_each(give);
+        Ok(())
+    };
+    let found = read(&entries, dir.path(), (0, 0), run).expect("the files");
+    assert_eq!(found.into_iter().collect::<Vec<_>>(), ["/p/a.c"]);
+}
+
+#[test]
+fn a_file_no_rule_names_changes_no_build() {
+    let rules = ["cp /p/data.txt out".to_owned()];
+    assert!(named(&rules, "/p/data.txt"));
+    assert!(!named(&rules, "/p/README.md"));
+    assert!(named(&rules, "/p/with space.txt"));
+    assert!(named(&[], "/p/README.md"));
+}

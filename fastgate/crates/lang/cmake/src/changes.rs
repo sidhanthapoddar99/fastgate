@@ -1,0 +1,228 @@
+//! What changed since the last build in a folder, where the build tool itself would miss it. Make
+//! and Ninja compare times, so a file with new contents and an old time, as `mv`, `cp -p` or a
+//! system update leaves one, stays built from its old contents. And no build tool sees a new file
+//! that a `file(GLOB)` would take.
+
+use fastgate_base::fs::file;
+use fastgate_workspace::git::{Repo, in_a_checkout};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// A moment, in seconds and nanoseconds of Unix time.
+pub(crate) type Moment = (i64, i64);
+
+/// Whether a file with the time `at` was written at or after `moment`. A file's time comes from a
+/// clock that ticks up to 10 ms late, so a little before counts too.
+pub(crate) fn since(at: Moment, moment: Moment) -> bool {
+    (at.0 - moment.0) * 1_000_000_000 + at.1 - moment.1 > -50_000_000
+}
+
+/// A file's size, the time its contents changed and the time its record changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Stamp(u64, Moment, Option<Moment>);
+
+impl Stamp {
+    /// The stamp of the file at `path`, links followed, or `None` when there is none.
+    pub(crate) fn of(path: &Path) -> Option<Self> {
+        let meta = fs::metadata(path).ok()?;
+        let written = moment(meta.modified().ok()?);
+        Some(Self(meta.len(), written, file::changed(&meta)))
+    }
+
+    fn touched_since(self, moment: Moment) -> bool {
+        since(self.1, moment) || self.2.is_some_and(|changed| since(changed, moment))
+    }
+}
+
+/// One file the folder's builds can read, as the last one found it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Known {
+    /// `None` when it was gone, or changed while the build ran, so what the build read of it is not
+    /// known.
+    stamp: Option<Stamp>,
+    /// It is one of the checkout's own files.
+    listed: bool,
+    /// A compiler read it.
+    compiled: bool,
+}
+
+/// Every file that mattered to a build in the folder, by its path.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Files(BTreeMap<String, Known>);
+
+/// What the configure call has to do about the files that changed, the least first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Configure {
+    /// Nothing: the build tool calls CMake itself when a file it read is newer.
+    Keep,
+    /// Run in the folder as it is, because files came or went.
+    Again,
+    /// Run without the old cache, because a project's file changed and the cache keeps the values
+    /// its old text set.
+    FreshCache,
+}
+
+impl Files {
+    /// The files as they are now: those the checkout lists at this moment, and those a build read
+    /// before.
+    pub(crate) fn look(&self, root: &Path) -> Result<Self, String> {
+        let mut now: BTreeMap<String, Known> = BTreeMap::new();
+        for path in listed(root)? {
+            let compiled = self.0.get(&path).is_some_and(|known| known.compiled);
+            let stamp = Stamp::of(Path::new(&path));
+            let known = Known {
+                stamp,
+                listed: true,
+                compiled,
+            };
+            now.insert(path, known);
+        }
+        for (path, known) in &self.0 {
+            now.entry(path.clone()).or_insert_with(|| Known {
+                stamp: Stamp::of(Path::new(path)),
+                listed: false,
+                compiled: known.compiled,
+            });
+        }
+        Ok(Self(now))
+    }
+
+    /// What the files `now` ask of the configure call, after a build that found these ones.
+    pub(crate) fn configure(&self, now: &Self) -> Configure {
+        let here = |known: &&Known| known.listed && known.stamp.is_some();
+        let mut names_differ = false;
+        for (path, new) in &now.0 {
+            let old = self.0.get(path);
+            let (was, is) = (old.filter(here), Some(new).filter(here));
+            let changed = was.map(|was| was.stamp) != is.map(|is| is.stamp);
+            if changed && is_cmake(path) {
+                return Configure::FreshCache;
+            }
+            names_differ |= was.is_some() != is.is_some();
+        }
+        if names_differ {
+            return Configure::Again;
+        }
+        Configure::Keep
+    }
+
+    /// A file among `now` whose change the build tool cannot see, when there is one: it differs
+    /// from what the build that ended at `built` read, and its time is older than that end. Or it is
+    /// a new file that can hide a header of the same name from an include. `named` says whether a
+    /// build rule names a file no compiler read.
+    pub(crate) fn unseen<'n>(
+        &self,
+        now: &'n Self,
+        built: Moment,
+        named: &dyn Fn(&str) -> bool,
+    ) -> Option<&'n str> {
+        let compiled = self.0.iter().filter(|(_, known)| known.compiled);
+        let read: BTreeSet<&OsStr> = compiled.filter_map(|(path, _)| name(path)).collect();
+        let unseen = |(path, new): &(&String, &Known)| {
+            let Some(stamp) = new.stamp else {
+                return false;
+            };
+            match self.0.get(*path) {
+                Some(old) => {
+                    let late = old.stamp != new.stamp && stamp.1 <= built;
+                    late && (new.compiled || named(path))
+                }
+                None => !is_source(path) && name(path).is_some_and(|name| read.contains(name)),
+            }
+        };
+        now.0.iter().find(unseen).map(|(path, _)| path.as_str())
+    }
+
+    /// Adds the files `paths` that compilers read in a build that started at `started`, after the
+    /// look that made these ones.
+    pub(crate) fn read(&mut self, paths: impl IntoIterator<Item = String>, started: Moment) {
+        for path in paths {
+            let now = Stamp::of(Path::new(&path));
+            let known = self.0.entry(path).or_insert_with(|| Known {
+                stamp: now.filter(|stamp| !stamp.touched_since(started)),
+                listed: false,
+                compiled: true,
+            });
+            known.compiled = true;
+            known.stamp = known.stamp.filter(|stamp| Some(*stamp) == now);
+        }
+    }
+}
+
+/// Whether CMake reads the file as a part of the project's own description.
+fn is_cmake(path: &str) -> bool {
+    name(path) == Some(OsStr::new("CMakeLists.txt"))
+        || path.ends_with(".cmake")
+        || path.ends_with(".cmake.in")
+}
+
+/// Whether the file is compiled by itself, so no `#include` finds it by its name.
+fn is_source(path: &str) -> bool {
+    let end = Path::new(path).extension().and_then(OsStr::to_str);
+    end.is_some_and(|end| matches!(end, "c" | "cc" | "cpp" | "cxx" | "c++" | "C" | "m" | "mm"))
+}
+
+fn name(path: &str) -> Option<&OsStr> {
+    Path::new(path).file_name()
+}
+
+/// The absolute path of every file below `root` that Git tracks or would add, with the files of
+/// its submodules. Outside Git, every file.
+fn listed(root: &Path) -> Result<Vec<String>, String> {
+    if !in_a_checkout(root) {
+        let mut files = Vec::new();
+        walk(root, &mut |path, _| keep(path, &mut files))?;
+        return Ok(files);
+    }
+    let names = Repo::open(root).and_then(|repo| repo.file_candidates());
+    let mut files = Vec::new();
+    for name in names.map_err(|why| why.cause)? {
+        let path = root.join(name);
+        if path.is_dir() && !path.is_symlink() {
+            walk(&path, &mut |path, _| keep(path, &mut files))?;
+        } else {
+            keep(path, &mut files);
+        }
+    }
+    Ok(files)
+}
+
+fn keep(path: PathBuf, files: &mut Vec<String>) {
+    // A name that is not UTF-8 cannot be recorded, and no CMake file can name it.
+    files.extend(path.into_os_string().into_string().ok());
+}
+
+/// Gives every file below `dir` with its metadata, and enters no link and no `.git`.
+pub(crate) fn walk(dir: &Path, give: &mut dyn FnMut(PathBuf, fs::Metadata)) -> Result<(), String> {
+    let unread = |why: std::io::Error| format!("{}: {why}", dir.display());
+    for entry in fs::read_dir(dir).map_err(unread)? {
+        let entry = entry.map_err(unread)?;
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        if !meta.is_dir() {
+            give(entry.path(), meta);
+        } else if entry.file_name() != ".git" {
+            walk(&entry.path(), give)?;
+        }
+    }
+    Ok(())
+}
+
+/// This moment by the machine's clock.
+pub(crate) fn now() -> Moment {
+    moment(SystemTime::now())
+}
+
+pub(crate) fn moment(time: SystemTime) -> Moment {
+    let age = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+    let seconds = i64::try_from(age.as_secs()).unwrap_or(i64::MAX);
+    (seconds, i64::from(age.subsec_nanos()))
+}
+
+#[cfg(test)]
+mod tests;
