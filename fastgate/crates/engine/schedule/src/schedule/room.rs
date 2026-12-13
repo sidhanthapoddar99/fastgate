@@ -12,6 +12,8 @@ use crate::model::{Budget, Cap, LockMode, Machine, Registration, Ticket};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
+mod grow;
+
 /// Memory pressure, as `full avg10`, at or above which nothing new starts: a tenth of the time,
 /// every task on the machine stalled on memory.
 pub const PRESSURE_STOP: f64 = 10.0;

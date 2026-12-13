@@ -7,7 +7,7 @@ use std::{fs, path::PathBuf};
 const MIB: u64 = 1 << 20;
 const COLD: u64 = 384 * MIB;
 
-fn sample() -> Sample {
+pub(super) fn sample() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     fs::write(
@@ -82,7 +82,7 @@ fn warm_sample() -> Sample {
     sample
 }
 
-fn grants(sample: &Sample) -> Vec<(u64, String)> {
+pub(super) fn grants(sample: &Sample) -> Vec<(u64, String)> {
     fs::read_to_string(sample.dir.path().join("grants"))
         .unwrap()
         .lines()

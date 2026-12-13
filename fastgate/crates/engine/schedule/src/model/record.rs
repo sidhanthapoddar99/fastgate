@@ -186,6 +186,18 @@ pub struct Ask {
     /// It starts only when no other run holds a lease, and nothing new starts beside it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub alone: bool,
+    /// How far its grant may grow past `memory`. Only the run's own plan grants it, so a reader
+    /// that does not know the field plans with the least the run may get.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grow: Option<Growth>,
+}
+
+/// Memory that follows the threads a run is granted, because a run on a quarter of the machine's
+/// threads needs about a quarter of the memory. The run waits only for `Ask::memory`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Growth {
+    pub per_thread: u64,
+    pub most: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

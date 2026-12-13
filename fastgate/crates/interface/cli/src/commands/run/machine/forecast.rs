@@ -2,6 +2,7 @@
 
 use super::{Failure, Queue, Request, RunKind, Work};
 use fastgate_base::env::TOOL_WIDTH_ENV_NAMES;
+use fastgate_base::format::bytes;
 use fastgate_queue::Finished;
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_run::contract::Filter;
@@ -16,17 +17,96 @@ pub(super) fn load(
         return Ok(None);
     };
     let key = format!("{}:{workload}", request.target);
-    Ok(Some(queue.store.workload_for(request, &key)?))
+    Ok(Some(queue.size_from_history(request, &key)?))
 }
 
-pub(super) fn record(history: Option<WorkloadHistory>, finished: &Finished, exit: u8) {
-    if exit == 0
-        && let Some(history) = history
-        && let Some(sample) =
-            MeasuredRun::exited_at_kernel_peak(finished).or_else(|| MeasuredRun::exited(finished))
-    {
-        let _ = history.learn(sample);
+/// A run whose report judged every selected case, so its peak is the peak of the whole work.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Judged {
+    exit: u8,
+    /// No target reused an earlier pass, so this run did all of the work itself.
+    fresh: bool,
+}
+
+impl Judged {
+    /// `None` for a run that says less: one that was stopped, could not run, or failed to build.
+    /// A run with failed tests counts only when the report shows a result for every case.
+    pub(super) fn read(doc: &serde_json::Value, exit: u8) -> Option<Self> {
+        let targets = doc["targets"].as_array()?;
+        let whole = match exit {
+            0 => true,
+            1 => nothing_left(&doc["stopped"]) && targets.iter().all(every_case_ran),
+            _ => false,
+        };
+        let fresh = !targets
+            .iter()
+            .any(|target| target["reused"]["origin"].is_string());
+        whole.then_some(Self { exit, fresh })
     }
+}
+
+/// Whether a run that stopped at its first failure had no case, part or target left by then.
+fn nothing_left(stopped: &serde_json::Value) -> bool {
+    let none = |key: &str| stopped[key].as_array().is_some_and(Vec::is_empty);
+    stopped.is_null()
+        || (none("not_run")
+            && none("untouched_targets")
+            && (stopped["untouched_parts"].is_null() || none("untouched_parts")))
+}
+
+fn every_case_ran(target: &serde_json::Value) -> bool {
+    let cases = |key: &str| target["cases"][key].as_u64();
+    match target["status"].as_str() {
+        Some("passed") => true,
+        // A build that failed has no failed case.
+        Some("failed") => cases("failed") > Some(0) && cases("not_run") == Some(0),
+        _ => false,
+    }
+}
+
+/// Teaches the workload's next run what this one used.
+pub(super) fn record(
+    history: Option<WorkloadHistory>,
+    finished: &Finished,
+    judged: Option<Judged>,
+) {
+    if let (Some(history), Some(judged)) = (history, judged)
+        && let Some(sample) = MeasuredRun::judged(finished, judged.exit.into())
+    {
+        let _ = if judged.fresh {
+            history.record_whole(sample)
+        } else {
+            history.record_pass(sample)
+        };
+    }
+}
+
+/// After a run was stopped at its own cap: records the stop, and says what the next run asks for.
+/// `None` when the run was not stopped there, or nothing would make the next run ask for more.
+pub(super) fn after_stop(
+    queue: &Queue,
+    asked: &Request,
+    history: Option<&WorkloadHistory>,
+    finished: &Finished,
+    cap: u64,
+) -> Option<String> {
+    if !finished.stopped_at_cap() || queue.child_memory_budget().is_some() {
+        return None;
+    }
+    let most = queue.most_memory(asked).ok()?;
+    let recorded = history.and_then(|history| history.record_stop(cap).ok());
+    if cap >= most {
+        return Some(format!(
+            "the run already had {}, the most its limits allow. Run it on fewer threads \
+             (`threads` on the target, or `[share] cpu`), or allow it more with a larger \
+             `[share] memory`",
+            bytes(cap)
+        ));
+    }
+    recorded.map(|()| {
+        let next = cap.saturating_mul(2).min(most);
+        format!("the next run asks for at least {}", bytes(next))
+    })
 }
 
 fn workload(work: &Work<'_>) -> Option<String> {
@@ -88,3 +168,6 @@ fn contains_secret(value: &serde_json::Value, hidden: &impl Fn(&str) -> bool) ->
         _ => false,
     }
 }
+
+#[cfg(test)]
+mod tests;

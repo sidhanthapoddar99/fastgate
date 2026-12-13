@@ -116,6 +116,7 @@ pub(crate) fn request(root: &Path) -> Request {
             slots: Default::default(),
             locks: Default::default(),
             alone: false,
+            grow: None,
         },
     }
 }

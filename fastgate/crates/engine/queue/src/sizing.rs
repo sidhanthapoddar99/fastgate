@@ -1,24 +1,85 @@
-//! Sizing a request from what the queue holds: a fixture's cold estimate on a fixed machine, and
-//! the cycle that sizes a request from its workload's measured runs.
+//! Sizing a request: what a run nothing has measured asks for, a fixture's own estimate on a fixed
+//! machine, and the cycle that sizes a request from its workload's recent runs.
 
 use crate::history::WorkloadHistory;
 use crate::store::Store;
+use fastgate_schedule::model::Growth;
 use fastgate_schedule::request::Request;
+
+/// What a run asks for before anything has measured it.
+const FIRST_MEMORY: u64 = 4 << 30;
+/// What each thread it is granted adds, once that is more than the first ask.
+const THREAD_MEMORY: u64 = 2 << 30;
+/// The most one run grows to, or asks for because an earlier run was stopped.
+const MOST_MEMORY: u64 = 32 << 30;
+const FIRST_SETTING: &str = "FG_TEST_COLD_MEMORY_MIB";
+const THREAD_SETTING: &str = "FG_TEST_THREAD_MEMORY_MIB";
 
 impl crate::Queue {
     /// Private fixtures can give their small workload a cold estimate of their own: on a fixed
     /// machine, `setting` names an environment variable that holds the estimate in MiB, at least
     /// 256. Anywhere else, and for any other value, the estimate is `default`.
     pub fn fixture_memory(&self, setting: &str, default: u64) -> u64 {
+        self.fixture_setting(setting).unwrap_or(default)
+    }
+
+    fn fixture_setting(&self, setting: &str) -> Option<u64> {
         if !matches!(self.probe, crate::Probe::Fixed(_)) {
-            return default;
+            return None;
         }
         std::env::var(setting)
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
             .and_then(|mib| mib.checked_mul(1 << 20))
             .filter(|bytes| *bytes >= 256 << 20)
-            .unwrap_or(default)
+    }
+
+    /// Sizes a run nothing has measured: the least it starts with, at most `ceiling`, and the
+    /// memory each granted thread adds. It waits only for the least, so a busy machine starts it
+    /// as soon as before. A child of another run keeps its cold share of that run's grant.
+    pub fn size_first(&self, request: &mut Request, ceiling: u64) -> fastgate_diag::Result<()> {
+        let fixture = self.fixture_setting(FIRST_SETTING);
+        let first = fixture.unwrap_or(FIRST_MEMORY).min(ceiling);
+        request.ask.memory = self.cold_memory_for_run(first)?;
+        // A fixture that sets its own first ask grows only with a thread's memory of its own.
+        let per_thread = self
+            .fixture_setting(THREAD_SETTING)
+            .or(fixture.is_none().then_some(THREAD_MEMORY));
+        if let Some(per_thread) = per_thread.filter(|_| self.child_memory_budget().is_none()) {
+            let most = self.most_memory(request)?;
+            request.ask.grow = Some(Growth { per_thread, most });
+        }
+        Ok(())
+    }
+
+    /// The most memory `request`'s run may be given with nothing else running.
+    pub fn most_memory(&self, request: &Request) -> fastgate_diag::Result<u64> {
+        let (_, memory) = self.stable_capacity(request)?;
+        Ok(memory.min(MOST_MEMORY))
+    }
+
+    /// Sizes `request` from the recent runs of its workload `key`: it asks for at least what they
+    /// show it needs, and forecasts its live use from their peaks. The caller records how the run
+    /// ended in the history it gets back.
+    pub fn size_from_history(
+        &self,
+        request: &mut Request,
+        key: &str,
+    ) -> fastgate_diag::Result<WorkloadHistory> {
+        let history = self
+            .store
+            .workload_history(&request.project, key, request.class)?;
+        let mut least = 0;
+        if let Some(need) = history.needs()
+            && self.child_memory_budget().is_none()
+        {
+            least = need.min(self.most_memory(request)?);
+            request.ask.memory = request.ask.memory.max(least);
+        }
+        if let Some(estimate) = history.estimate() {
+            estimate.apply(request, least);
+        }
+        Ok(history)
     }
 }
 
@@ -38,3 +99,6 @@ impl Store {
         Ok(history)
     }
 }
+
+#[cfg(test)]
+mod tests;

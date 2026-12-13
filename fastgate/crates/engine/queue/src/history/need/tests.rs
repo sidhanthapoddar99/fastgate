@@ -1,0 +1,138 @@
+//! What stopped, red and passing runs teach the next ask.
+
+use super::*;
+use crate::history::{KEEP, Measured};
+use crate::launch::{Ended, Finished};
+use crate::store::Store;
+use fastgate_schedule::model::Class;
+
+const GIB: u64 = 1 << 30;
+
+/// A run that exited `code`, with `used` bytes sampled and `peak` as the kernel's own peak.
+fn exited(code: i32, used: u64, peak: u64) -> Finished {
+    Finished {
+        ended: Ended::Exited(crate::machine::procs::status_from_raw(code << 8)),
+        wall_ms: 5,
+        measured: Some(Measured {
+            at_ms: 0,
+            peak: used,
+            cpu_usec: None,
+            wall_ms: 5,
+        }),
+        left: 0,
+        cap_at_peak: None,
+        hard_memory_limit: false,
+        memory_max_events: 0,
+        kernel_memory_peak: Some(peak),
+        write_cap: None,
+        handoff_wait: None,
+        temp: None,
+        unmeasured: None,
+    }
+}
+
+fn whole(code: i32, used: u64, peak: u64) -> MeasuredRun {
+    MeasuredRun::judged(&exited(code, used, peak), code).expect("a measured run")
+}
+
+struct Fixture {
+    store: Store,
+    _dir: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().expect("temp");
+        Self {
+            store: Store::at(dir.path()).expect("store"),
+            _dir: dir,
+        }
+    }
+
+    fn history(&self) -> WorkloadHistory {
+        self.store
+            .workload_history("p", "t", Class::Suite)
+            .expect("history")
+    }
+}
+
+#[test]
+fn a_stopped_run_doubles_the_next_ask_and_leaves_the_estimate_alone() {
+    let fixture = Fixture::new();
+    fixture.history().record_whole(whole(0, GIB, GIB)).unwrap();
+    let before = fixture.history().estimate();
+    fixture.history().record_stop(4 * GIB).unwrap();
+    assert_eq!(fixture.history().needs(), Some(8 * GIB));
+    assert_eq!(fixture.history().estimate(), before);
+    // A later stop at a smaller cap, such as on a busy machine, teaches nothing new.
+    fixture.history().record_stop(2 * GIB).unwrap();
+    assert_eq!(fixture.history().needs(), Some(8 * GIB));
+}
+
+#[test]
+fn a_run_with_failed_tests_counts_as_any_other() {
+    let fixture = Fixture::new();
+    fixture
+        .history()
+        .record_whole(whole(1, 6 * GIB, 7 * GIB))
+        .unwrap();
+    assert_eq!(fixture.history().needs(), Some(15 * GIB / 2));
+    assert!(MeasuredRun::judged(&exited(3, GIB, GIB), 1).is_none());
+}
+
+/// File cache fills any cap, so it may not raise the ask.
+#[test]
+fn file_cache_never_raises_the_ask() {
+    let fixture = Fixture::new();
+    fixture
+        .history()
+        .record_whole(whole(0, GIB, 20 * GIB))
+        .unwrap();
+    assert_eq!(fixture.history().needs(), Some(5 * GIB / 4));
+}
+
+#[test]
+fn a_stop_ends_once_a_whole_run_shows_what_the_workload_needs() {
+    for (used, peak, needs) in [
+        (GIB, 3 * GIB, 5 * GIB / 4),
+        (6 * GIB, 9 * GIB, 15 * GIB / 2),
+        // Between the two, a burst that no sample saw looks like file cache.
+        (GIB, 6 * GIB, 8 * GIB),
+    ] {
+        let fixture = Fixture::new();
+        fixture.history().record_stop(4 * GIB).unwrap();
+        fixture
+            .history()
+            .record_whole(whole(0, used, peak))
+            .unwrap();
+        assert_eq!(fixture.history().needs(), Some(needs), "{used} {peak}");
+    }
+}
+
+#[test]
+fn a_run_that_reused_passes_never_ends_a_stop() {
+    let fixture = Fixture::new();
+    fixture.history().record_stop(4 * GIB).unwrap();
+    for _ in 0..=KEEP {
+        fixture
+            .history()
+            .record_pass(whole(0, GIB / 8, GIB / 8))
+            .unwrap();
+    }
+    assert_eq!(fixture.history().needs(), Some(8 * GIB));
+}
+
+#[test]
+fn only_a_stop_at_its_own_cap_says_the_run_needs_more() {
+    let stopped = |why: &str, hard_memory_limit| Finished {
+        ended: Ended::Retired(why.into()),
+        hard_memory_limit,
+        ..exited(0, GIB, GIB)
+    };
+    assert!(stopped("an allocation hit the run's hard memory cap", true).stopped_at_cap());
+    assert!(stopped(&crate::launch::budget_kill((2, 1)), false).stopped_at_cap());
+    assert!(!stopped("machine memory low", false).stopped_at_cap());
+    let mut passed = exited(0, GIB, GIB);
+    passed.hard_memory_limit = true;
+    assert!(!passed.stopped_at_cap(), "a run that ended was not stopped");
+}

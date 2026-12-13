@@ -1,0 +1,63 @@
+//! How far a grant grows past its ask, from the room as it is before the grant is taken.
+
+use super::{Room, as_i64};
+use crate::model::Ticket;
+
+/// Memory and threads that are free at one level: the machine, a project's share or a checkout's.
+struct Free {
+    memory: i64,
+    threads: i64,
+}
+
+impl Free {
+    /// What `threads` of the free threads may take of the free memory: their equal part.
+    fn part(&self, threads: u32) -> u64 {
+        let threads = u128::from(threads);
+        let free = u128::try_from(self.threads)
+            .unwrap_or(0)
+            .max(threads)
+            .max(1);
+        let memory = u128::try_from(self.memory).unwrap_or(0);
+        u64::try_from(memory * threads / free).unwrap_or(u64::MAX)
+    }
+}
+
+impl Room {
+    /// The memory `t` gets with `threads`: what it asked for, or more when its ask may grow. Each
+    /// granted thread brings its own memory, but at every level no more than its equal part of
+    /// what is free there, so the threads that stay free keep memory for the next run. `bound` is
+    /// the least room a cgroup above the run leaves. A child keeps what it asked for, because its
+    /// enclosing grant is what its peers share.
+    pub(in crate::schedule) fn grown(&self, t: &Ticket, threads: u32, bound: Option<u64>) -> u64 {
+        let asked = t.ask.memory;
+        let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
+            return asked;
+        };
+        let memory = self.memory.min(self.live.saturating_sub(self.floor));
+        let machine = Free {
+            memory: bound.map_or(memory, |room| memory.min(as_i64(room))),
+            threads: self.threads,
+        };
+        let project = self.projects.get(&t.who.project);
+        let checkout = project.and_then(|p| p.checkouts.get(&t.who.worktree));
+        let shares = [
+            (project.map(|p| p.total), t.cap),
+            (checkout.copied(), t.checkout_cap),
+        ];
+        shares
+            .into_iter()
+            .map(|(share, cap)| share.unwrap_or_default().free(cap, &self.budget))
+            .map(|(free, memory)| Free {
+                memory,
+                threads: free.min(self.threads),
+            })
+            .chain([machine])
+            .map(|free| free.part(threads))
+            .fold(
+                growth.per_thread.saturating_mul(u64::from(threads)),
+                u64::min,
+            )
+            .min(growth.most)
+            .max(asked)
+    }
+}

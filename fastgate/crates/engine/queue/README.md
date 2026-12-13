@@ -17,7 +17,8 @@ The Linux modules below read cgroups, `/proc` and pidfds. On macOS and Windows a
 | `steer` | `Queue::cancel` and `Queue::cancel_project`, with `Cancelled` and `Reached`: mark a run cancelled against its registration, never by a process name |
 | `view` | `Snapshot`, `Running`, `Waiting`, `Containment`, and `Queue::snapshot` and `Queue::glimpse`: what `fastgate queue` shows, read without changing anything |
 | `tree` | `TreeState` and `Store::tree`: whether a run's process tree has exited, for anything that reclaims what a run left |
-| `history` | `WorkloadHistory`, `Measured`, `MeasuredRun`, `Estimate`, `estimate` and `KEEP`: recent peaks and wall times per project, target and class, which size a run's memory ask and its expected length |
+| `history` | `WorkloadHistory`, `Measured`, `MeasuredRun`, `Estimate`, `estimate` and `KEEP`: recent peaks, wall times and memory stops per project, target and class, which size a run's memory ask and its expected length |
+| `sizing` | `Queue::size_first`, `Queue::size_from_history` and `Queue::most_memory`: what a run nothing has measured asks for, what its recent runs make it ask for, and the most it may have |
 | `machine` | `probe`, `swap`, `busy_threads`, `own_threads`, `cpu_ticks`, `pressure`, `usage`, `CpuTicks`, and the `cgroup` and `procs` submodules: the host's live threads, memory, load, pressure and the cgroup limits above a process. A launch's group witness stays here, because it lives in the queue's store |
 | `scope` | `available` and `state`: whether this user's manager can make the lease slices that `fastgate-exec`'s `isolation::systemd::lease` makes and retires |
 | `disk` | `DiskProbes`, `Space`, `blocked` and `needs_reclamation`: admission on the filesystems that receive a run's outputs |

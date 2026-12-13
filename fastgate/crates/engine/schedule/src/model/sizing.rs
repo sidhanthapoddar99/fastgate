@@ -15,6 +15,7 @@ impl Ask {
             slots: Default::default(),
             locks: Default::default(),
             alone: false,
+            grow: None,
         }
     }
 

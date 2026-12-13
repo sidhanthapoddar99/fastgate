@@ -298,6 +298,7 @@ pub fn plan_with_child_rooms(
     let mut walk = Walk {
         room,
         ahead: None,
+        passing: false,
         spent,
         claims: walk::claims(waiters),
         child_rooms,

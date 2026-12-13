@@ -33,8 +33,15 @@ fn finished(report: &str, ended: Ended, interrupted: bool) -> (u8, String) {
         unmeasured: None,
     };
     let peaks = std::iter::empty();
-    let outcome = finish(&ctx, file, (&finished, interrupted), Vec::new(), peaks);
-    let printed = emit::result(false, "run", outcome.map(|(outcome, _)| outcome));
+    let outcome = finish(
+        &ctx,
+        file,
+        (&finished, interrupted),
+        Vec::new(),
+        peaks,
+        None,
+    );
+    let printed = emit::result(false, "run", outcome.map(|settled| settled.outcome));
     (printed.exit, printed.stderr)
 }
 

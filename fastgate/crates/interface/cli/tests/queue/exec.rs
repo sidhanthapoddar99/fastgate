@@ -482,6 +482,7 @@ fn explicit_exec_cutoff_child() {
             locks: Default::default(),
             slots: Default::default(),
             alone: false,
+            grow: None,
         },
         cap: parent.record().ticket.cap,
         expected_ms: None,

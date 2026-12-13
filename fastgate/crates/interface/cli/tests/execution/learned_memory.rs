@@ -1,0 +1,224 @@
+//! What a run gets before anything measured it, and what a stopped or a red run teaches the next.
+
+use super::grant_pressure::{grants, sample};
+use crate::common::fixture::lock;
+use crate::common::{Sample, code, document, guard_off};
+use serde_json::Value;
+use std::fs;
+use std::process::Stdio;
+
+const MIB: u64 = 1 << 20;
+const THREAD_MEMORY: (&str, &str) = ("FG_TEST_THREAD_MEMORY_MIB", "512");
+
+/// The notes of the one memory stop that `doc` reports.
+fn stop_notes(doc: &Value) -> String {
+    doc["diagnostics"]
+        .as_array()
+        .and_then(|found| found.iter().find(|item| item["code"] == "FG8024"))
+        .map(|stop| stop["notes"].to_string())
+        .unwrap_or_else(|| panic!("no memory stop: {doc}"))
+}
+
+fn allow(sample: &Sample, memory: &str) {
+    let path = sample.dir.path().join("fastgate.toml");
+    let config = fs::read_to_string(&path).unwrap();
+    fs::write(path, config.replace("384MiB", memory)).unwrap();
+}
+
+#[test]
+fn a_run_stopped_at_its_first_cap_gets_twice_as_much_the_next_time() {
+    if guard_off() {
+        return;
+    }
+    let sample = sample();
+    allow(&sample, "2048MiB");
+    sample.write("asked", "600");
+    let (stopped, out) = sample.json(&["run", "work"]);
+    assert_eq!(code(&out), 3, "{stopped}");
+    let notes = stop_notes(&stopped);
+    assert!(
+        notes.contains("the next run asks for at least 1.0 GiB"),
+        "{notes}"
+    );
+    let (passed, out) = sample.json(&["run", "work"]);
+    assert_eq!(code(&out), 0, "{passed}");
+    let limits: Vec<u64> = grants(&sample).iter().map(|(hard, _)| *hard).collect();
+    assert_eq!(limits, [512 * MIB, 1024 * MIB]);
+}
+
+#[test]
+fn a_run_stopped_with_all_it_may_have_names_the_ways_out() {
+    if guard_off() {
+        return;
+    }
+    let sample = sample();
+    sample.write("asked", "420");
+    let (stopped, out) = sample.json(&["run", "work"]);
+    assert_eq!(code(&out), 3, "{stopped}");
+    let notes = stop_notes(&stopped);
+    for part in ["already had 384.0 MiB", "fewer threads", "`[share] memory`"] {
+        assert!(notes.contains(part), "{part}: {notes}");
+    }
+    assert!(!notes.contains("the next run asks"), "{notes}");
+}
+
+/// Holds 480 MiB under a first cap of 512 MiB, long enough to be sampled.
+fn holding(exit: u8) -> Sample {
+    let sample = Sample::new();
+    sample.write(
+        "hold.py",
+        "import sys, time\nheld = bytearray(480 << 20)\nheld[::4096] = b'x' * (len(held) // 4096)\n\
+         time.sleep(1)\nsys.exit(int(sys.argv[1]))\n",
+    );
+    sample.write(
+        "fastgate.toml",
+        &format!(
+            r#"
+[target.work]
+runner = "command"
+timeout = "30s"
+command = ["sh", "-c", 'echo "$FASTGATE_LEASE_MEMORY" >> granted; exec python3 hold.py {exit}']
+"#
+        ),
+    );
+    sample
+}
+
+#[test]
+fn a_red_run_teaches_its_peak_as_a_green_one_does() {
+    if guard_off() {
+        return;
+    }
+    for exit in [0, 1] {
+        let sample = holding(exit);
+        for _ in 0..2 {
+            let (doc, out) = sample.json(&["run", "work"]);
+            assert_eq!(code(&out), i32::from(exit), "{doc}");
+        }
+        let granted: Vec<u64> = fs::read_to_string(sample.dir.path().join("granted"))
+            .unwrap()
+            .lines()
+            .map(|line| line.parse().unwrap())
+            .collect();
+        assert_eq!(granted[0], 512 * MIB);
+        // The peak and a quarter, with a little more for the interpreter.
+        assert!((600 * MIB..700 * MIB).contains(&granted[1]), "{granted:?}");
+    }
+}
+
+/// Four threads and 1200 MiB for the project. Each run may grow to 1 GiB on its two threads, so a
+/// run that took all of that would leave the other one waiting, where 512 MiB each had fitted.
+#[test]
+fn two_first_runs_at_once_both_start_on_a_small_share() {
+    if guard_off() {
+        return;
+    }
+    let sample = Sample::new();
+    let target = |own: &str, other: &str| {
+        format!(
+            r#"
+[target.{own}]
+runner = "command"
+threads = 2
+timeout = "20s"
+command = ["sh", "-c", 'echo "$FASTGATE_LEASE_MEMORY" > {own}.granted; n=0; until test -s {other}.granted; do n=$((n+1)); test $n -lt 100 || exit 1; sleep 0.1; done']
+"#
+        )
+    };
+    sample.write(
+        "fastgate.toml",
+        &format!(
+            "[share]\ncpu = \"4\"\nmemory = \"1200MiB\"\n{}{}",
+            target("left", "right"),
+            target("right", "left")
+        ),
+    );
+    let runs = ["left", "right"].map(|name| {
+        sample
+            .command()
+            .env(THREAD_MEMORY.0, THREAD_MEMORY.1)
+            .args(["run", name, "--json"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap()
+    });
+    for run in runs {
+        let (doc, exit) = document(&run.wait_with_output().unwrap());
+        assert_eq!(exit, 0, "{doc}");
+    }
+    for name in ["left.granted", "right.granted"] {
+        let granted = fs::read_to_string(sample.dir.path().join(name)).unwrap();
+        assert_eq!(granted.trim(), (600 * MIB).to_string(), "{name}");
+    }
+}
+
+/// A Rust target that takes 600 MiB under a first cap of 512 MiB, in its build script or a test.
+fn rust_sample(in_build: bool) -> Sample {
+    let sample = sample();
+    let root = sample.dir.path();
+    // A tool the kernel killed fails its build, so the script fails when its payload was killed.
+    let take = r#"use std::io::Write;
+    println!("cargo::rerun-if-changed=asked");
+    let mut log = std::fs::File::options().create(true).append(true).open("tries").unwrap();
+    writeln!(log, "try").unwrap();
+    let _ = std::fs::remove_file("quiet-kill");
+    let done = std::process::Command::new("python3").arg("payload.py").status().unwrap();
+    assert!(done.success() && !std::path::Path::new("quiet-kill").exists());"#;
+    let (build, test) = if in_build { (take, "") } else { ("", take) };
+    sample.write(
+        "Cargo.toml",
+        "[package]\nname = \"heavy\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    lock(root, "heavy");
+    sample.write("build.rs", &format!("fn main() {{\n{build}\n}}\n"));
+    sample.write(
+        "src/lib.rs",
+        &format!("#[test]\nfn works() {{\n{test}\n}}\n"),
+    );
+    sample.write(
+        "fastgate.toml",
+        "[share]\nmemory = \"2048MiB\"\n[target.heavy]\nrunner = \"rust\"\n",
+    );
+    sample.write("asked", "600");
+    sample
+}
+
+fn run_rust(sample: &Sample) -> (Value, i32, usize) {
+    let out = sample
+        .kept_command()
+        .args(["run", "heavy", "--json"])
+        .output()
+        .unwrap();
+    let (doc, exit) = document(&out);
+    let tries = fs::read_to_string(sample.dir.path().join("tries")).unwrap();
+    (doc, exit, tries.lines().count())
+}
+
+#[test]
+fn a_build_stopped_at_its_first_cap_passes_the_next_time() {
+    if guard_off() {
+        return;
+    }
+    let sample = rust_sample(true);
+    let (doc, exit, _) = run_rust(&sample);
+    assert_eq!(exit, 3, "{doc}");
+    let notes = stop_notes(&doc);
+    assert!(notes.contains("at least 1.0 GiB"), "{notes}");
+    let (doc, exit, _) = run_rust(&sample);
+    assert_eq!(exit, 0, "{doc}");
+    let last = grants(&sample).last().map(|(hard, _)| *hard);
+    assert_eq!(last, Some(1024 * MIB));
+}
+
+#[test]
+fn a_stop_during_tests_is_not_run_again_in_the_same_command() {
+    if guard_off() {
+        return;
+    }
+    let sample = rust_sample(false);
+    let (doc, exit, tries) = run_rust(&sample);
+    assert_eq!((exit, tries), (3, 1), "{doc}");
+    let notes = stop_notes(&doc);
+    assert!(notes.contains("at least 1.0 GiB"), "{notes}");
+}

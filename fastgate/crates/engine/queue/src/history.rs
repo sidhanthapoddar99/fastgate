@@ -19,6 +19,8 @@ use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+mod need;
+
 /// How many recent runs a target keeps.
 pub const KEEP: usize = 20;
 
@@ -53,6 +55,9 @@ struct Peaks {
     /// The largest complete measurements of the two temporary roots.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     temp_peak: Option<TempLimits>,
+    /// The largest hard cap a run was stopped at, until a complete run shows what it needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stopped_at: Option<u64>,
     /// Each run as it was written, so a field this version does not know is kept.
     runs: Vec<Sample>,
     #[serde(flatten)]
@@ -81,8 +86,11 @@ impl MeasuredRun {
         Self::exited_sample(finished, code, finished.measured)
     }
 
-    pub fn exited_at_kernel_peak(finished: &Finished) -> Option<Self> {
-        Self::exited_sample(finished, 0, Measured::at_kernel_peak(finished))
+    /// Sample a worker that judged its whole selection and exited `code`, at the kernel's peak
+    /// where it kept one. A run with failed tests used its memory as any other.
+    pub fn judged(finished: &Finished, code: i32) -> Option<Self> {
+        let measured = Measured::at_kernel_peak(finished).or(finished.measured);
+        Self::exited_sample(finished, code, measured)
     }
 
     fn exited_sample(finished: &Finished, code: i32, measured: Option<Measured>) -> Option<Self> {
@@ -94,6 +102,7 @@ impl MeasuredRun {
         }
         Some(Self(Sample {
             measured: measured.filter(|sample| sample.peak != 0)?,
+            used: finished.measured.map(|sample| sample.peak),
             temp_peaks: finished.temp.as_ref().map(TempUsage::peaks),
             rest: Map::new(),
         }))
@@ -142,6 +151,9 @@ impl WorkloadHistory {
 struct Sample {
     #[serde(flatten)]
     measured: Measured,
+    /// The peak without the file cache the kernel can drop, when the run's use was sampled.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    used: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     temp_peaks: Option<TempLimits>,
     #[serde(flatten)]
@@ -356,6 +368,7 @@ mod tests {
             }
             .record_pass(MeasuredRun(Sample {
                 measured,
+                used: None,
                 temp_peaks: None,
                 rest: Map::new(),
             }))
@@ -427,6 +440,7 @@ mod tests {
         };
         let sample = |temp| Sample {
             measured: m(120 << 20, 100),
+            used: None,
             temp_peaks: Some(temp),
             rest: Map::new(),
         };

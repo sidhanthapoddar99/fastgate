@@ -12,6 +12,6 @@ pub use limits::{Budget, Limits, WaitingPolicy};
 pub use machine::{CgroupMemory, Machine};
 pub use record::{
     ALONE, APPLICATION_GRANT, Ask, CHECKOUT_CAP, CHILD_ALLOCATION, Cap, Class, EXPLICIT_SHARE,
-    FORMAT, Grant, KNOWN_NEEDS, Kept, Lease, LockMode, POOL_PREFIX, Priority, Registration,
+    FORMAT, Grant, Growth, KNOWN_NEEDS, Kept, Lease, LockMode, POOL_PREFIX, Priority, Registration,
     SHARE_PERCENT, Slot, TempLimits, Ticket, Who, connection_pool,
 };

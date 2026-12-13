@@ -1,0 +1,125 @@
+//! Grants that follow the threads a run is granted, and never make any run wait longer.
+
+use super::*;
+use crate::model::Growth;
+
+/// Asks for 4 GiB at least and 2 GiB for each thread.
+fn growing(run: &str, threads: (u32, u32), at: u64) -> Ticket {
+    let mut ticket = ticket(run, "p", Class::Suite, threads, 4, at);
+    ticket.ask.grow = Some(Growth {
+        per_thread: 2 * GIB,
+        most: 32 * GIB,
+    });
+    ticket
+}
+
+fn grants(plan: &Plan) -> Vec<(u32, u64)> {
+    plan.entries
+        .iter()
+        .filter_map(|(_, verdict)| match verdict {
+            Verdict::Granted { threads, memory } => Some((*threads, *memory / GIB)),
+            Verdict::Waits { .. } => None,
+        })
+        .collect()
+}
+
+/// The machine in `budget` is 24 threads and about 102 GiB, so memory follows the threads there.
+#[test]
+fn memory_follows_the_threads_that_were_granted() {
+    for (threads, memory) in [(1, 4), (2, 4), (3, 6), (8, 16), (16, 32), (24, 32)] {
+        let plan = run(&machine(), &[], vec![growing("a", (threads, threads), 0)]);
+        assert_eq!(grants(&plan), [(threads, memory)]);
+    }
+    // Six of 24 threads are free, whatever the run could use.
+    let busy = live(ticket("x", "q", Class::Suite, (18, 18), 8, 0), 18);
+    let plan = run(&machine(), &[busy], vec![growing("a", (1, u32::MAX), 0)]);
+    assert_eq!(grants(&plan), [(6, 12)]);
+}
+
+/// 20 GiB stay free past the reserve. The first run takes half of the threads, so it leaves half
+/// of the memory, and a run beside it starts as it did before grants could grow.
+#[test]
+fn a_grown_grant_leaves_the_free_threads_their_part_of_the_memory() {
+    let m = Machine::fixed(32, 128 * GIB, 46 * GIB);
+    let plan = run(
+        &m,
+        &[],
+        vec![growing("a", (12, 12), 0), growing("b", (12, 12), 1)],
+    );
+    let [(_, first), (_, second)] = grants(&plan)[..] else {
+        panic!("both start: {plan:?}")
+    };
+    assert!((9..=11).contains(&first), "{plan:?}");
+    assert!((9..=11).contains(&second), "{plan:?}");
+}
+
+#[test]
+fn a_run_that_fits_with_its_least_memory_never_waits_for_more() {
+    let reserve = budget(&machine()).reserve_memory;
+    let m = Machine::fixed(32, 128 * GIB, reserve + 4 * GIB);
+    let plan = run(&m, &[], vec![growing("a", (24, 24), 0)]);
+    assert_eq!(grants(&plan), [(24, 4)]);
+}
+
+#[test]
+fn growth_stays_inside_the_project_and_checkout_shares() {
+    let capped = |run, at| {
+        let mut ticket = growing(run, (4, 4), at);
+        ticket.cap.threads = Some(8);
+        ticket.cap.memory = Some(10 * GIB);
+        ticket
+    };
+    let plan = run(&machine(), &[], vec![capped("a", 0), capped("b", 1)]);
+    assert_eq!(grants(&plan), [(4, 5), (4, 5)]);
+    let mut local = growing("a", (8, 8), 0);
+    local.checkout_cap.memory = Some(6 * GIB);
+    let mut plan = run(&machine(), &[], vec![local.clone()]);
+    // With no thread cap, the checkout's part is a third of its memory, so the ask stays.
+    assert_eq!(grants(&plan), [(8, 4)]);
+    local.checkout_cap.threads = Some(8);
+    plan = run(&machine(), &[], vec![local]);
+    assert_eq!(grants(&plan), [(8, 6)]);
+}
+
+#[test]
+fn growth_stays_inside_a_cgroup_above_the_run() {
+    let dir = PathBuf::from("/sys/fs/cgroup/user.slice/capped.slice");
+    let under = |run, at| {
+        let mut ticket = growing(run, (12, 12), at);
+        ticket.bounds = vec![dir.clone()];
+        let read = Ok(CgroupMemory {
+            max: 24 * GIB,
+            used: 4 * GIB,
+        });
+        let bounds = vec![Bound {
+            dir: dir.clone(),
+            read,
+        }];
+        Waiter { ticket, bounds }
+    };
+    let m = machine();
+    let waiters = [under("a", 0), under("b", 1)];
+    let plan = plan(&budget(&m), &m, &[], &waiters, 1_000);
+    assert_eq!(grants(&plan), [(12, 10), (12, 10)]);
+}
+
+/// The earlier run needs more than is free now. The one that passes it may not take the memory
+/// the earlier one waits for.
+#[test]
+fn a_run_that_passes_one_waiting_for_memory_takes_only_its_ask() {
+    let m = Machine::fixed(32, 128 * GIB, 66 * GIB);
+    let first = ticket("first", "q", Class::Suite, (1, 1), 60, 0);
+    let plan = run(&m, &[], vec![first, growing("next", (8, 8), 1)]);
+    assert!(matches!(reason(&plan, "first"), Reason::Floor { .. }));
+    assert_eq!(grants(&plan), [(8, 4)]);
+}
+
+#[test]
+fn a_child_keeps_the_share_it_asked_for() {
+    let mut outer = ticket("outer", "p", Class::Suite, (8, 8), 32, 0);
+    outer.seq = 1;
+    let mut inner = growing("inner", (8, 8), 2);
+    inner.parent = Some(outer.registration());
+    let plan = run(&machine(), &[live(outer, 8)], vec![inner]);
+    assert_eq!(grants(&plan), [(8, 4)]);
+}

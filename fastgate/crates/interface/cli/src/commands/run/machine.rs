@@ -26,9 +26,6 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
-const FIRST_MEMORY: u64 = 4 << 30;
-const FIXTURE_MEMORY: &str = "FG_TEST_COLD_MEMORY_MIB";
-
 pub(super) fn verify_scope(
     queue: &Queue,
     lease: &Lease,
@@ -439,7 +436,7 @@ pub(super) fn launch(
             .saturating_mul(jobs.min(u64::from(threads)).max(1))
             .min(memory);
     }
-    let (history, interrupt, lane, mut lease) = {
+    let (history, asked, interrupt, lane, mut lease) = {
         let _admit = fastgate_base::trace::span("queue_admission");
         let history = forecast::load(queue, work, &mut request)?;
         warnings.extend(
@@ -453,6 +450,7 @@ pub(super) fn launch(
         {
             fastgate_exec::scratch::Scratch::sweep_only(&mut warnings);
         }
+        let asked = request.clone();
         let run = request.run.clone();
         let target = match work.picked.targets.as_slice() {
             [target] => target.as_str(),
@@ -499,7 +497,13 @@ pub(super) fn launch(
         if let Some(Err(why)) = &lane {
             warnings.extend(builds::not_shared(&work.loaded.config, why));
         }
-        (history, interrupt, lane, admitted.map_err(queue_fault)?)
+        (
+            history,
+            asked,
+            interrupt,
+            lane,
+            admitted.map_err(queue_fault)?,
+        )
     };
     if let Some(live) = ctx.live {
         live.granted(lease.memory());
@@ -538,15 +542,22 @@ pub(super) fn launch(
         let _retire = fastgate_base::trace::span("scope_retire");
         fastgate_exec::scratch::Scratch::sweep_only(&mut warnings);
     }
-    let (outcome, mut timings) = finish(
+    let next_ask =
+        forecast::after_stop(queue, &asked, history.as_ref(), &finished.0, lease.memory());
+    let Settled {
+        outcome,
+        mut timings,
+        judged,
+    } = finish(
         ctx,
         output,
         (&finished.0, finished.1),
         warnings,
         work.picked.targets.iter().zip(peaks),
+        next_ask,
     )?;
     let _report = fastgate_base::trace::span("report");
-    forecast::record(history, &finished.0, outcome.exit_code(ctx.json));
+    forecast::record(history, &finished.0, judged);
     if let Some(timing) = &mut timings
         && let [target] = work.picked.targets.as_slice()
     {
@@ -620,7 +631,7 @@ pub(super) fn gate_launch(
         ObservedExit::Stopped => 130,
     };
     let (outcome, timing) = match settled_run(ctx, report, exit, Vec::new(), None) {
-        Ok(proved) => proved,
+        Ok(settled) => (settled.outcome, settled.timings),
         Err(_) if exit == 130 => (interrupted_outcome(ctx, &[]), None),
         Err(fault) => return Err(fault),
     };
@@ -743,22 +754,20 @@ pub(super) fn request(
         }
     }
     let ceiling = memory_ceiling(queue, cap, checkout_cap)?;
-    let memory = queue
-        .fixture_memory(FIXTURE_MEMORY, FIRST_MEMORY)
-        .min(ceiling);
-    let memory = queue.cold_memory_for_run(memory)?;
-    Ok(Request {
+    let mut request = Request {
         run: RunId::new(work.run_id)?,
         project,
         target,
         worktree: work.checkout.folder(work.loaded)?,
         class,
-        ask: Ask::resources(u32::MAX, memory),
+        ask: Ask::resources(u32::MAX, 0),
         cap,
         expected_ms: None,
         memory_estimate: None,
         checkout_cap,
-    })
+    };
+    queue.size_first(&mut request, ceiling)?;
+    Ok(request)
 }
 
 pub(super) fn memory_ceiling(
@@ -871,13 +880,31 @@ fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
     }
 }
 
+/// A finished run's outcome, with what its report proves for the stores.
+struct Settled {
+    outcome: Outcome,
+    timings: Option<crate::runview::record::Pending>,
+    judged: Option<forecast::Judged>,
+}
+
+impl Settled {
+    fn unproved(outcome: Outcome) -> Self {
+        Self {
+            outcome,
+            timings: None,
+            judged: None,
+        }
+    }
+}
+
 fn finish<'a>(
     ctx: &Ctx<'_>,
     file: File,
     (finished, interrupted): (&fastgate_queue::Finished, bool),
     mut warnings: Vec<Diagnostic>,
     peaks: impl Iterator<Item = (&'a String, Option<u64>)>,
-) -> Result<(Outcome, Option<crate::runview::record::Pending>), Failure> {
+    next_ask: Option<String>,
+) -> Result<Settled, Failure> {
     let exit = match &finished.ended {
         Ended::Retired(why) => {
             let mut d = Diagnostic::error(fastgate_queue::launch::retirement_code(why), why);
@@ -892,11 +919,13 @@ fn finish<'a>(
             if let Some(usage) = &finished.temp {
                 d.notes.push(usage.summary());
             }
+            d.notes.extend(next_ask);
             let mut outcome = Outcome::new().field("tmpfs", &finished.temp);
             if let Some(mode) = finished.write_cap {
                 outcome = outcome.field("write_cap", mode);
             }
-            return Ok((outcome.diagnostics(warnings).diagnostic(d), None));
+            let outcome = outcome.diagnostics(warnings).diagnostic(d);
+            return Ok(Settled::unproved(outcome));
         }
         Ended::NotRun(why) => return Err(fault(why.as_str())),
         Ended::Cancelled(_) if interrupted => 130,
@@ -916,7 +945,7 @@ fn finish<'a>(
     // An interrupted run reports the interrupt even when its partial report is refused.
     settled_run(ctx, file, 130, warnings.clone(), Some(finished)).or_else(|partial| {
         warnings.extend(partial.0);
-        Ok((interrupted_outcome(ctx, &warnings), None))
+        Ok(Settled::unproved(interrupted_outcome(ctx, &warnings)))
     })
 }
 
@@ -931,7 +960,7 @@ fn settled_run(
     exit: u8,
     mut warnings: Vec<Diagnostic>,
     finished: Option<&fastgate_queue::Finished>,
-) -> Result<(Outcome, Option<crate::runview::record::Pending>), Failure> {
+) -> Result<Settled, Failure> {
     let _report = fastgate_base::trace::span("report");
     let (mut packet, _) = emit::read_job_packet(file).map_err(output_fault)?;
     fastgate_base::trace::merge_settled(std::mem::take(&mut packet.trace));
@@ -941,6 +970,7 @@ fn settled_run(
     {
         return Err(fault("the runner's final report contradicts its exit"));
     }
+    let judged = forecast::Judged::read(&packet.document, exit);
     let timings = match std::mem::take(&mut packet.timings) {
         emit::JobTimings::Pending(rows) if rows.matches_subset(&packet.document) => Some(*rows),
         emit::JobTimings::Omitted => {
@@ -986,7 +1016,11 @@ fn settled_run(
             ..Printed::new(exit, String::new(), packet.diagnostics)
         }
     };
-    Ok((Outcome::supervised(printed), timings))
+    Ok(Settled {
+        outcome: Outcome::supervised(printed),
+        timings,
+        judged,
+    })
 }
 
 fn with_handoff_waits(

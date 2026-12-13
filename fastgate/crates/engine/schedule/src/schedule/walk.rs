@@ -3,7 +3,7 @@
 
 use super::room::Room;
 use super::{Live, Reason, Verdict, Waiter};
-use crate::model::{LockMode, Ticket};
+use crate::model::{CgroupMemory, LockMode, Ticket};
 use fastgate_base::RunId;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -35,6 +35,8 @@ pub(super) struct Walk<'a> {
     pub room: Room,
     /// The first starved run that cannot start until shared room frees up.
     pub ahead: Option<RunId>,
+    /// Whether an earlier run waits for memory, so a run granted after it passes it.
+    pub passing: bool,
     /// What each waiter's cgroup has spent: the leases under it, then the grants of this pass.
     pub spent: BTreeMap<PathBuf, u64>,
     /// Each lock the waiters ask for, with when each asked, its run and its mode.
@@ -70,17 +72,15 @@ impl Walk<'_> {
         let t = &w.ticket;
         match check {
             Ok(threads) => {
-                self.room.take(t, threads, t.ask.memory, true);
+                let memory = self.grant_memory(w, threads);
+                self.room.take(t, threads, memory, true);
                 if t.allocation_parent().is_none() {
                     for b in &w.bounds {
                         let charge = self.spent.entry(b.dir.clone()).or_default();
-                        *charge = charge.saturating_add(t.ask.memory);
+                        *charge = charge.saturating_add(memory);
                     }
                 }
-                Verdict::Granted {
-                    threads,
-                    memory: t.ask.memory,
-                }
+                Verdict::Granted { threads, memory }
             }
             Err(reason) => {
                 if !super::nested_claim(t) {
@@ -91,8 +91,23 @@ impl Walk<'_> {
         }
     }
 
+    /// The memory `w` gets with `threads`. A run that passes an earlier one which waits for memory
+    /// takes no more than it asked for, because the rest is what the earlier one waits for.
+    fn grant_memory(&self, w: &Waiter, threads: u32) -> u64 {
+        if self.passing {
+            return w.ticket.ask.memory;
+        }
+        let bounds = w.bounds.iter().map(|b| {
+            let spent = self.spent.get(&b.dir).copied().unwrap_or_default();
+            let room = b.read.as_ref().map_or(0, CgroupMemory::room);
+            room.saturating_sub(spent)
+        });
+        self.room.grown(&w.ticket, threads, bounds.min())
+    }
+
     /// Keep the oldest blocked run's place when letting newer work start would starve it.
     fn waits(&mut self, t: &Ticket, starved: bool, reason: &Reason) {
+        self.passing |= matches!(reason, Reason::Memory { .. } | Reason::Floor { .. });
         if starved && self.ahead.is_none() && shared(reason) && self.room.could_start_freed(t) {
             self.ahead = Some(t.run.clone());
         }

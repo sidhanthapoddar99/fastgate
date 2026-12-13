@@ -59,6 +59,13 @@ impl Finished {
         self.hard_memory_limit || self.memory_max_events > 0
     }
 
+    /// Whether the run was stopped because it used all of its own grant. A stop for the machine's
+    /// floor says that the machine ran short, not that the run needs more.
+    pub fn stopped_at_cap(&self) -> bool {
+        matches!(&self.ended, Ended::Retired(why)
+            if self.hard_memory_limit || why.starts_with(MEMORY_BUDGET_KILLED))
+    }
+
     /// The warning a run earns when it reached its memory limit and still ended with `success`.
     pub fn limit_warning(&self, success: i32) -> Option<Diagnostic> {
         let passed = matches!(&self.ended, Ended::Exited(status) if status.code() == Some(success));
