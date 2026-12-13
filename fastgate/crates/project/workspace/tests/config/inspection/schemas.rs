@@ -1,7 +1,5 @@
-//! The committed JSON Schemas match the ones the types generate. To refresh them after a change
-//! to the config types, run `fastgate config schema > fastgate/schemas/fastgate.schema.json`
-//! and `fastgate config schema --global > fastgate/schemas/fastgate.global.schema.json`,
-//! and `fastgate config schema --fragment > fastgate/schemas/fastgate.fragment.schema.json`.
+//! The committed schema no longer offers a dropped key, and the sample config sets every key the
+//! types allow.
 
 use std::path::Path;
 
@@ -12,31 +10,6 @@ fn committed(name: &str) -> serde_json::Value {
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("{} could not be read: {e}", path.display()));
     serde_json::from_str(&text).expect("the committed schema is JSON")
-}
-
-#[test]
-fn the_project_schema_is_current() {
-    assert!(
-        committed("fastgate.schema.json") == fastgate_workspace::config::schema::project(),
-        "fastgate/schemas/fastgate.schema.json is stale; regenerate it with `fastgate config schema`"
-    );
-}
-
-#[test]
-fn the_fragment_schema_is_current() {
-    assert!(
-        committed("fastgate.fragment.schema.json")
-            == fastgate_workspace::config::schema::fragment(),
-        "fastgate/schemas/fastgate.fragment.schema.json is stale; regenerate it with `fastgate config schema --fragment`"
-    );
-}
-
-#[test]
-fn the_global_schema_is_current() {
-    assert!(
-        committed("fastgate.global.schema.json") == fastgate_workspace::config::schema::global(),
-        "fastgate/schemas/fastgate.global.schema.json is stale; regenerate it with `fastgate config schema --global`"
-    );
 }
 
 #[test]

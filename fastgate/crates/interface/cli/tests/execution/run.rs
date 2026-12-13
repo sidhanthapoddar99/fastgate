@@ -127,6 +127,16 @@ fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
     assert_eq!(doc["targets"][0]["status"], "passed");
     assert_eq!(doc["cases"]["passed"], 1);
     assert_eq!(doc["queue"], "machine");
+    let target = &doc["targets"][0];
+    assert!(
+        matches!(
+            target["write_source"].as_str(),
+            Some("getrusage" | "io.stat")
+        ),
+        "{doc}",
+    );
+    assert!(target["write_bytes"].is_u64(), "{doc}");
+    assert!(target["write_reason"].is_null(), "{doc}");
 
     let (times, out) = s.json(&["times"]);
     assert_eq!(code(&out), 0);
@@ -140,25 +150,8 @@ fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
 }
 
 #[test]
-fn a_target_reports_the_source_and_value_of_its_write_charge() {
-    let s = Sample::new();
-    let (doc, out) = s.json(&["run", "t"]);
-    assert_eq!(code(&out), 0, "{}", stdout(&out));
-    let target = &doc["targets"][0];
-    assert!(
-        matches!(
-            target["write_source"].as_str(),
-            Some("getrusage" | "io.stat")
-        ),
-        "{doc}",
-    );
-    assert!(target["write_bytes"].is_u64(), "{doc}");
-    assert!(target["write_reason"].is_null(), "{doc}");
-}
-
-#[test]
 fn a_command_receives_its_exact_cpu_grant_alone_and_beside_a_default_leaf() {
-    let s = command_width_sample();
+    let s = crate::queue::sample();
     std::fs::write(
         s.dir.path().join("fastgate.toml"),
         r#"
@@ -215,19 +208,9 @@ command = ["touch", "started"]
     assert!(!s.dir.path().join("started").exists());
 }
 
-fn command_width_sample() -> Sample {
-    let s = crate::queue::sample();
-    std::fs::write(
-        s.home.path().join("fastgate/fastgate.toml"),
-        crate::queue::GLOBAL,
-    )
-    .expect("fixture reserve");
-    s
-}
-
 #[test]
 fn a_lone_unset_command_can_use_its_full_project_cap() {
-    let s = command_width_sample();
+    let s = crate::queue::sample();
     let config = r#"
 [share]
 cpu = "2"
@@ -247,7 +230,7 @@ command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > width"]
 
 #[test]
 fn one_queue_lease_covers_build_and_test() {
-    let s = command_width_sample();
+    let s = crate::queue::sample();
     let config = r#"
 [share]
 cpu = "2"
@@ -310,7 +293,7 @@ printf '%s\n%s\n%s\n' "$FASTGATE_LEASE" "$FASTGATE_LEASE_THREADS" "$file" > "$1"
 
 #[test]
 fn serial_commands_see_their_own_width_when_they_share_a_wider_lease() {
-    let s = command_width_sample();
+    let s = crate::queue::sample();
     let config = r#"
 [step.build]
 command = ["sh", "-ec", 'echo "build-width:$FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL"']
@@ -352,7 +335,7 @@ needs = ["build"]
 
 #[test]
 fn a_nested_command_checks_its_width_and_uses_the_verified_enclosing_environment() {
-    let s = command_width_sample();
+    let s = crate::queue::sample();
     let config = r#"
 [target.t]
 runner = "command"
@@ -714,28 +697,6 @@ fn target_variables_with_guard_local_names_do_not_change_the_command() {
 }
 
 #[test]
-fn ignored_changes_record_the_verified_reason_for_zero_targets() {
-    let s = Sample::new();
-    let dir = s.dir.path();
-    let config = dir.join("fastgate.toml");
-    std::fs::write(
-        &config,
-        "[[rule]]\npaths = [\"**/*.md\"]\nignore = true\n\
-         [target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
-    )
-    .expect("config");
-    common::git(dir, &["add", "--", "fastgate.toml"]);
-    common::git(dir, &["commit", "-qm", "ignore docs"]);
-    std::fs::write(dir.join("note.md"), "ignored\n").expect("note");
-    let (doc, out) = s.json(&["run", "--changed", "main"]);
-    assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(doc["no_work"], "every_change_ignored");
-    assert_eq!(doc["targets"], serde_json::json!([]));
-    let out = s.run(&["run", "--changed", "main"]);
-    assert!(common::stdout(&out).contains("every changed path was ignored"));
-}
-
-#[test]
 fn guard_options_cannot_be_taken_from_the_configured_executable() {
     if common::guard_off() {
         return;
@@ -764,11 +725,17 @@ fn short_marked_secrets_and_argument_url_passwords_stay_out_of_logs() {
     let settings = r#"
 [target.t]
 runner = "command"
-command = ["sh", "-c", "printf '%s\\n' \"$SHORT_SECRET\" \"$1\"", "probe", "https://user:argPass9@host"]
+command = ["sh", "-c", "printf '%s\\n' \"$SHORT_SECRET\" \"$1\"; cat bare-output.txt", "probe", "https://user:argPass9@host"]
 wrap = ["sh", "-c", "printf '%s\\n' \"$1\"; shift; exec \"$@\"", "wrap", "https://user:wrapPass8@host"]
 env = { SHORT_SECRET = "qZ" }
 "#;
     std::fs::write(s.dir.path().join("fastgate.toml"), settings).expect("config");
+    // Without its URL, a password is known only from the command line.
+    std::fs::write(
+        s.dir.path().join("bare-output.txt"),
+        "argPass9\nwrapPass8\n",
+    )
+    .expect("bare passwords");
     let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 0, "{doc}");
     let log = doc["targets"][0]["log"].as_str().expect("log");
@@ -776,87 +743,8 @@ env = { SHORT_SECRET = "qZ" }
     for secret in ["qZ", "argPass9", "wrapPass8"] {
         assert!(!kept.contains(secret), "an unmasked credential in the log");
     }
-    assert!(kept.lines().any(|line| line == "[redacted]"));
+    assert_eq!(kept.lines().filter(|line| *line == "[redacted]").count(), 3);
     assert_eq!(kept.matches("https://user:[redacted]@host").count(), 2);
-}
-
-#[test]
-fn every_url_password_in_one_command_argument_stays_out_of_the_log() {
-    let sample = Sample::new();
-    let settings = r#"
-[target.t]
-runner = "command"
-command = ["sh", "-c", "echo 'https://public.example/some/path' 'https://user:firstPass74@a.example'EMAIL=reader@example.invalid 'https://user:secondPass85@b.example'"]
-"#;
-    std::fs::write(sample.dir.path().join("fastgate.toml"), settings).expect("config");
-    let (doc, out) = sample.json(&["run"]);
-    assert_eq!(code(&out), 0, "{doc}");
-    let log = doc["targets"][0]["log"].as_str().expect("log");
-    let kept = std::fs::read_to_string(log).expect("read");
-    assert!(!kept.contains("firstPass74") && !kept.contains("secondPass85"));
-    assert!(kept.contains("https://public.example/some/path"));
-    assert!(kept.contains("https://user:[redacted]@a.example"));
-    assert!(kept.contains("https://user:[redacted]@b.example"));
-}
-
-#[test]
-fn a_url_before_a_shell_separator_and_urls_discovered_in_output_are_masked() {
-    let sample = Sample::new();
-    let settings = r#"
-[target.t]
-runner = "command"
-command = ["sh", "-c", "echo https://user:configuredPass71@configured.invalid;EMAIL=reader@example.invalid; echo ${UPSTREAM:-https://user:defaultPass82@fallback.invalid}; cat producer-urls.txt"]
-"#;
-    std::fs::write(sample.dir.path().join("fastgate.toml"), settings).expect("config");
-    std::fs::write(
-        sample.dir.path().join("producer-urls.txt"),
-        "configuredPass71\ndefaultPass82\nfrom the tool: https://user:produced;raw'Pass@produced.invalid\n\
-         https://build.example:8443;notify=ops@example.test\n",
-    )
-    .expect("producer data");
-    let (doc, out) = sample.json(&["run"]);
-    assert_eq!(code(&out), 0, "{doc}");
-    let log = doc["targets"][0]["log"].as_str().expect("log");
-    let kept = std::fs::read_to_string(log).expect("read");
-    assert!(
-        !kept.contains("configuredPass71"),
-        "configured password retained"
-    );
-    assert!(
-        !kept.contains("produced;raw'Pass"),
-        "producer password retained"
-    );
-    assert!(kept.lines().any(|line| line == "[redacted]"));
-    assert!(kept.contains("https://user:[redacted]@configured.invalid"));
-    assert!(
-        !kept.contains("defaultPass82"),
-        "shell default password retained"
-    );
-    assert!(kept.contains("https://user:[redacted]@fallback.invalid"));
-    // A bare endpoint and email assignment can also be a valid userinfo password.
-    assert!(kept.contains("https://build.example:[redacted]@example.test"));
-    assert!(kept.contains("https://user:[redacted]@produced.invalid"));
-}
-
-#[test]
-fn a_shell_default_ending_at_a_brace_cannot_hide_a_bare_password() {
-    let sample = Sample::new();
-    let settings = r#"
-[target.t]
-runner = "command"
-command = ["sh", "-c", "printf '%s' \"$1\" >/dev/null; cat bare-output.txt", "probe", "${UPSTREAM:-https://u:sample@db},${CONTACT:-ops@example.invalid}"]
-"#;
-    std::fs::write(sample.dir.path().join("fastgate.toml"), settings).expect("config");
-    std::fs::write(sample.dir.path().join("bare-output.txt"), "sample\n").expect("bare password");
-    let (doc, out) = sample.json(&["run"]);
-    assert_eq!(code(&out), 0, "{doc}");
-    let log = doc["targets"][0]["log"].as_str().expect("log");
-    let kept = std::fs::read_to_string(log).expect("read");
-    assert!(
-        !kept.lines().any(|line| line == "sample"),
-        "the log retained the bare password"
-    );
-    assert!(kept.lines().any(|line| line == "[redacted]"));
 }
 
 #[test]
@@ -1025,33 +913,6 @@ command = ["sh", "-c", 'printf "%s" "$FASTGATE_LEASE" > second-lease; until test
 }
 
 #[test]
-fn selecting_two_consumers_does_not_repeat_their_shared_prepare() {
-    let s = Sample::new();
-    std::fs::write(
-        s.dir.path().join("fastgate.toml"),
-        r#"
-[step.seed]
-command = ["sh", "-c", 'printf good > "$FASTGATE_RUN_DIR/seed"']
-
-[target.first]
-runner = "command"
-needs = ["seed"]
-command = ["sh", "-c", 'printf broken > "$FASTGATE_RUN_DIR/seed"']
-
-[target.second]
-runner = "command"
-needs = ["seed"]
-command = ["sh", "-c", 'test "$(cat "$FASTGATE_RUN_DIR/seed")" = good']
-"#,
-    )
-    .unwrap();
-    let (doc, out) = s.json(&["run", "first", "second"]);
-    assert_eq!(code(&out), 1, "{}", stdout(&out));
-    assert_eq!(doc["steps"].as_array().unwrap().len(), 1);
-    assert_eq!(doc["targets"][1]["status"], "failed");
-}
-
-#[test]
 fn independent_leaves_refuse_a_changed_command_under_the_same_names() {
     changed_recipe(
         "[target.second]\nrunner = \"command\"\ncommand = [\"touch\", \"ran-changed\"]\n",
@@ -1150,14 +1011,12 @@ fn interrupting_a_queued_leaf_stops_it_while_the_holder_stays() {
     use std::process::Stdio;
     use std::time::{Duration, Instant};
 
-    let s = Sample::new();
+    let s = crate::queue::sample();
+    let full = crate::queue::fill(&s);
     let root = s.dir.path();
     std::fs::write(
         root.join("fastgate.toml"),
         r#"
-[share]
-cpu = "1"
-
 [target.t]
 runner = "command"
 command = ["touch", "leaf-ran"]
@@ -1165,37 +1024,6 @@ timeout = "30s"
 "#,
     )
     .unwrap();
-    let live = s.runtime().join("fastgate/queue");
-    std::fs::create_dir_all(live.parent().unwrap()).unwrap();
-    let ledger = fastgate_queue::Store::at(&live).unwrap();
-    let mut holder = s
-        .command()
-        .args([
-            "queue", "exec", "--threads", "1", "--memory", "256MiB", "--run", "holder", "--",
-            "sh", "-c",
-            "touch holder-ready; until test -e holder-go; do test -d \"$PWD\" || exit 88; sleep 0.01; done",
-        ])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    let holder_lease = ledger.lease_path(&fastgate_base::RunId::new("holder").unwrap());
-    while !holder_lease.exists() {
-        assert!(
-            holder.try_wait().unwrap().is_none(),
-            "holder exited before admission"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let admitted = Instant::now();
-    while !root.join("holder-ready").exists() {
-        assert!(
-            admitted.elapsed() < Duration::from_secs(20),
-            "holder payload"
-        );
-        assert!(holder.try_wait().unwrap().is_none(), "holder exited early");
-        std::thread::sleep(Duration::from_millis(10));
-    }
     let mut queued = s
         .command()
         .args(["run", "t", "--json"])
@@ -1226,13 +1054,16 @@ timeout = "30s"
     while queued.try_wait().unwrap().is_none() && sent.elapsed() < Duration::from_secs(4) {
         std::thread::sleep(Duration::from_millis(10));
     }
-    let was_prompt = queued.try_wait().unwrap().is_some() && holder.try_wait().unwrap().is_none();
-    std::fs::write(root.join("holder-go"), "").unwrap();
-    assert!(holder.wait().unwrap().success());
+    let was_prompt = queued.try_wait().unwrap().is_some();
+    let holder = crate::queue::queue(&s)["running"][0].clone();
+    drop(full);
+    assert_eq!(holder["run"], "full", "{holder}");
+    assert_eq!(holder["holder_alive"], true, "{holder}");
     let out = queued.wait_with_output().unwrap();
     assert!(was_prompt, "interrupt was deferred until the holder left");
     assert_eq!(code(&out), 130, "{}", stdout(&out));
     assert!(!root.join("leaf-ran").exists());
+    let ledger = fastgate_queue::Store::at(&s.runtime().join("fastgate/queue")).unwrap();
     let run = fastgate_base::RunId::new(&run).unwrap();
     assert_eq!(ledger.state(&run).unwrap(), None);
     assert!(!ledger.root().join(format!("job-{run}.json")).exists());

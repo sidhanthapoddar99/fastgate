@@ -201,16 +201,8 @@ fn closing_runs(
     let Some(queue) = queue else {
         return Ok(());
     };
-    let folder = dir.join("runs");
-    let entries = match std::fs::read_dir(&folder) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(e) => return Err(server::state_error(&folder, "read", &e)),
-    };
-    for entry in entries {
-        let path = entry
-            .map_err(|e| server::state_error(&folder, "read", &e))?
-            .path();
+    for path in server::run_paths(dir)? {
+        let path = path?;
         if path.extension().is_none_or(|ext| ext != CLOSING_EXTENSION) {
             continue;
         }

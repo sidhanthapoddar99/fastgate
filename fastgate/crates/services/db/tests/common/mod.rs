@@ -9,7 +9,7 @@ use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
 use fastgate_db::gc::{self, Stop};
 use fastgate_db::test_fixture::wait_until;
-use fastgate_db::wire::{Conn, Endpoint, Target};
+use fastgate_db::wire::{Conn, Target};
 use fastgate_db::{BorrowerAction, Borrowers, Database, Session, SessionOptions};
 use fastgate_queue::{Lease, Queue, Store};
 use fastgate_schedule::Machine;
@@ -169,10 +169,8 @@ pub(crate) fn connect(url: &str) -> Conn {
     let (hostport, database) = rest.split_once('/').expect("database");
     let (host, port) = hostport.split_once(':').expect("port");
     Conn::connect(&Target {
-        endpoint: Endpoint::Tcp {
-            host: host.into(),
-            port: port.parse().expect("port"),
-        },
+        host: host.into(),
+        port: port.parse().expect("port"),
         user: user.into(),
         password: Some(password.into()),
         database: database.into(),

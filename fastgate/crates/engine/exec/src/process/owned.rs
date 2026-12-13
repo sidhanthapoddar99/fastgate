@@ -16,13 +16,13 @@ mod unsliced;
 #[cfg(target_os = "linux")]
 use linux as os;
 #[cfg(target_os = "linux")]
-pub(super) use linux::launch_gate;
+pub(super) use linux::launch_in;
+#[cfg(all(test, target_os = "linux"))]
+use linux::record_group;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{kill_child, kill_children, launching};
 #[cfg(target_os = "linux")]
 pub use linux::{launch, own, prepare_slice, release};
-#[cfg(all(test, target_os = "linux"))]
-use linux::{launch_in, record_group};
 pub use report::{StopReport, on_stop};
 #[cfg(not(target_os = "linux"))]
 use unsliced as os;
@@ -169,9 +169,6 @@ pub fn hold_if_stopping() {
     }
 }
 
-/// The children fastgate started and has not reaped, by process ID, each the leader of its own
-/// group. An unreaped child keeps its ID, so its group can be killed by that ID with no chance of
-/// hitting another process, even when the process table cannot be read.
 static SCRATCH: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 pub fn own_scratch(path: &std::path::Path) {
@@ -186,6 +183,9 @@ fn clean_scratch(keep_records: bool) -> Result<(), String> {
     path.map_or(Ok(()), |path| os::clean_scratch(&path, keep_records))
 }
 
+/// The children fastgate started and has not reaped, by process ID, each the leader of its own
+/// group. An unreaped child keeps its ID, so its group can be killed by that ID with no chance of
+/// hitting another process, even when the process table cannot be read.
 static CHILDREN: Mutex<BTreeSet<i32>> = Mutex::new(BTreeSet::new());
 
 /// Preflight can wait for resources. The final handoff takes a fresh reading once.

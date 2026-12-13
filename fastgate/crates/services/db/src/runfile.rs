@@ -57,10 +57,6 @@ pub struct RunFile {
 }
 
 impl RunFile {
-    pub(crate) fn active_width(&self) -> u32 {
-        self.active_width
-    }
-
     pub(crate) fn closing_path(&self) -> PathBuf {
         self.cases_dir.with_extension(CLOSING_EXTENSION)
     }
@@ -151,7 +147,7 @@ impl RunFile {
             file.capacity.is_none()
                 || depth == 0
                 || depth > crate::lifecycle::pool::MAX_DEPTH
-                || depth > file.active_width()
+                || depth > file.active_width
         }) {
             return Err(bad(
                 "the database pool exceeds its run's width or limit".into()

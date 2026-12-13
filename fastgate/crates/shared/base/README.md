@@ -24,7 +24,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `env` | the `FASTGATE_*` variable names and the lease's names: `LEASE_ENV`, `THREADS_ENV`, `TOOL_WIDTH_ENV_NAMES`, `LEASE_ENV_NAMES` and the rest, with `ALL` and `PREFIX` |
 | `forbidden` | `forbidden(path)`: whether a path names a credential file (`.env`, `.env.*` but `.env.template`, `.cswap`) |
 | `executable` | `candidates`, `is_executable`: the `PATH` lookup order and the executable check |
-| `amount` | `Amount`, `Unit`, `parse` and the `THREADS_PATTERN`, `MEMORY_PATTERN` and `PERCENT_PATTERN` schema patterns: thread counts, memory sizes and percentages written as text |
+| `amount` | `Amount`, `Unit`, `parse` and the `THREADS_PATTERN` and `MEMORY_PATTERN` schema patterns: thread counts, memory sizes and percentages written as text |
 | `duration` | `parse` and `PATTERN`: durations such as `1m30s` |
 | `process` | `Identity` (`this`, `of`, `parent`, `alive`), `Birth`, `Alive`, `same_boot` and `ExitWaiter`: a process named by its ID and its start, so a reused ID never passes for it. `parent` gives the parent recorded at its first call, and `None` once that parent has died, even after another process adopts this one |
 | `bounded_io`, `io_pool`, `deadline` | bounded reads and writes of small local files on worker pools that a stalled kernel call cannot block (`read_before`, `write_before`, `within`, `READ_TIMEOUT`), the pools themselves (`WORKER_THREADS`, `WORKER_BACKLOG`) and `MonotonicDeadline` |

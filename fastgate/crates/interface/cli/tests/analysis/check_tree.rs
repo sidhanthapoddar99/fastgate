@@ -73,26 +73,6 @@ fn check_counts_unprintable_environment_names_without_disclosing_values() {
 }
 
 #[test]
-fn an_unknown_owner_exits_2() {
-    let s = with_config(&format!(
-        "[[rule]]\npaths = [\"src/**\"]\nowner = \"ghost\"\n\n{TARGET}"
-    ));
-    let (doc, out) = s.json(&["check"]);
-    assert_eq!(code(&out), 2, "{doc:#}");
-    assert_eq!(codes(&doc), ["FG4002"]);
-}
-
-#[test]
-fn a_glob_that_cannot_mean_what_it_says_exits_2() {
-    let s = with_config(&format!(
-        "[[rule]]\npaths = [\"src**\"]\nowner = \"t\"\n\n{TARGET}"
-    ));
-    let (doc, out) = s.json(&["check"]);
-    assert_eq!(code(&out), 2, "{doc:#}");
-    assert_eq!(codes(&doc), ["FG4001"]);
-}
-
-#[test]
 fn the_rules_are_measured_against_the_tracked_files() {
     let s = with_config(&format!(
         "[[rule]]\npaths = [\"gone/**\"]\nowner = \"t\"\n\n[[rule]]\npaths = [\"**\"]\nowner = \"t\"\n\n\

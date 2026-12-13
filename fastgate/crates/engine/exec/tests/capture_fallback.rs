@@ -55,8 +55,6 @@ fn capture(session: &Session, script: &str, files: &[&Path]) -> Result<Output, F
         Command::new("sh")
             .args(["-c", script, "fixture"])
             .args(files),
-        false,
-        Vec::new(),
         DEADLINE,
         1024,
     )
@@ -102,6 +100,19 @@ printf 'clean\n'
                 matches!(result, Err(Failed::Incomplete(_))),
                 "a capture that had to kill an escaped helper returned {result:?}"
             );
+        },
+    );
+}
+
+#[test]
+fn a_captured_tool_that_reads_its_input_finds_the_end_at_once() {
+    in_fallback(
+        "capture_fallback::a_captured_tool_that_reads_its_input_finds_the_end_at_once",
+        |_| {
+            let session = Session::new().expect("fallback");
+            let output = capture(&session, "cat && printf done", &[]).expect("the input ended");
+            assert_eq!(output.code, Some(0));
+            assert_eq!(output.stdout, "done", "no start word reaches the tool");
         },
     );
 }
@@ -214,8 +225,6 @@ fn a_second_capture_can_lose_admission_after_preflight() {
                 Command::new("sh")
                     .args(["-c", r#": > "$1""#, "fixture"])
                     .arg(&later),
-                false,
-                Vec::new(),
                 DEADLINE,
                 1024,
                 Some(&check),

@@ -1,14 +1,14 @@
 //! Queue admission status and cancellation.
 
 use super::*;
-use crate::common::{assert_json_exit, code, stderr, stdout};
+use crate::common::{assert_json_exit, code, conforms, stderr, stdout};
 use std::time::Duration;
 
 #[test]
 fn a_full_budget_makes_the_next_run_wait_and_why_says_so() {
     let s = sample();
     let _full = fill(&s);
-    let _next = wait_one(&s, "next");
+    let mut next = wait_one(&s, "next");
     let q = settles(&s, 1, 1);
     assert_eq!(q["running"][0]["run"], "full");
     assert_eq!(q["waiting"][0]["run"], "next");
@@ -30,6 +30,13 @@ fn a_full_budget_makes_the_next_run_wait_and_why_says_so() {
         rows.clone().count() == 2 && rows.clone().all(|l| l.contains(folder)),
         "{text}"
     );
+    assert_eq!(code(&s.run(&["queue", "cancel", "next"])), 0);
+    assert_eq!(
+        next.ends(Duration::from_secs(10)),
+        Some(3),
+        "a cancelled waiter exits 3"
+    );
+    settles(&s, 1, 0);
 }
 
 #[test]
@@ -69,17 +76,6 @@ fn cancelling_the_live_holder_frees_budget_for_a_waiter() {
     );
     assert_eq!(next.ends(Duration::from_secs(10)), Some(0));
     assert_eq!(std::fs::read_to_string(marker).unwrap(), legacy);
-}
-
-#[test]
-fn a_cancelled_waiter_exits_3() {
-    let s = sample();
-    let _full = fill(&s);
-    let mut next = wait_one(&s, "next");
-    settles(&s, 1, 1);
-    assert_eq!(code(&s.run(&["queue", "cancel", "next"])), 0);
-    assert_eq!(next.ends(Duration::from_secs(10)), Some(3));
-    settles(&s, 1, 0);
 }
 
 #[test]

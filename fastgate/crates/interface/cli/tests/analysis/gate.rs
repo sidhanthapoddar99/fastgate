@@ -1,4 +1,4 @@
-use crate::common::{LIGHT_JOBS, Sample, code, git, guard_off};
+use crate::common::{LIGHT_JOBS, Sample, code, conforms, git, guard_off};
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
@@ -8,7 +8,6 @@ mod delta;
 mod follow_ups;
 mod git_target;
 mod review;
-mod shared_store;
 mod suite_budget;
 mod tmpfs_fit;
 mod worker;
@@ -185,7 +184,11 @@ fn delta_reaches_a_committed_failure_outside_the_working_diff() {
         ["no-work", "no-work", "no-work", "passed"]
     );
     let delta = gate(&sample, &["--delta", "HEAD~1"], 1);
+    assert_eq!(delta["command"], "gate");
+    assert_eq!(delta["mode"], "delta");
+    assert!(delta["base"].is_string(), "{delta}");
     assert_ne!(delta["base"], changed["base"]);
     assert_eq!(delta["base_ref"], "HEAD~1");
     assert_eq!(delta["rungs"][2]["status"], "failed");
+    conforms(&sample, &["gate"], &delta);
 }

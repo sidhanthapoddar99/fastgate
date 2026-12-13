@@ -30,14 +30,10 @@ pub mod signal;
 pub mod sweep;
 #[cfg(target_os = "linux")]
 pub mod systemd;
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-mod unbuilt;
 #[cfg(target_os = "macos")]
 pub use darwin::backend::sweep;
 #[cfg(windows)]
 pub use job::backend::sweep;
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-pub use unbuilt::sweep;
 
 #[cfg(all(test, target_os = "linux"))]
 mod contract;
@@ -277,36 +273,6 @@ impl Backend {
         }
     }
 
-    /// The unit this process runs in, as this backend names it: the innermost systemd slice that
-    /// holds it, the process group it runs in, or the innermost fake unit its tag names. `None`
-    /// when it runs in no unit of this backend.
-    #[cfg(target_os = "linux")]
-    pub fn current(&self) -> Result<Option<Handle>, String> {
-        match self {
-            Self::Systemd(_) => Ok(systemd::cgroup::own()?
-                .ancestors()
-                .find(|dir| {
-                    dir.file_name()
-                        .and_then(|name| name.to_str())
-                        .is_some_and(|name| name.ends_with(".slice"))
-                })
-                .map(|dir| Handle::Slice {
-                    unit: dir
-                        .file_name()
-                        .and_then(|name| name.to_str())
-                        .unwrap_or_default()
-                        .to_owned(),
-                    dir: dir.to_path_buf(),
-                    ownership: Default::default(),
-                })),
-            Self::Group(_) => unit::group_leader()
-                .map(|leader| Some(Handle::Group { leader }))
-                .map_err(|fault| fault.why().to_owned()),
-            #[cfg(any(test, feature = "test-isolation"))]
-            Self::Fake(_) => Ok(fake::unit::current().map(|id| Handle::Fake { id })),
-        }
-    }
-
     /// The backend that names `handle`: a slice is the `systemd` backend's and a process group the
     /// `group` backend's, whichever backend this host picked, because a record outlives the choice
     /// that made it. A fake unit is the fake this test build selected.
@@ -388,9 +354,4 @@ fn pick() -> Result<Backend, String> {
 #[cfg(target_os = "macos")]
 fn pick() -> Result<Backend, String> {
     Ok(Backend::Darwin(darwin::Driver))
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-fn pick() -> Result<Backend, String> {
-    Err(unbuilt::NOT_BUILT.into())
 }

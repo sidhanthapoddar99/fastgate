@@ -67,31 +67,6 @@ fn a_step_two_targets_need_runs_once_before_them() {
 }
 
 #[test]
-fn a_failed_step_keeps_every_target_that_needs_it_from_running() {
-    let s = Sample::new();
-    let config = needing(&s, 7);
-    let (doc, out) = s.json(&["run", "--config", &config]);
-    assert_eq!(code(&out), 3, "{doc}");
-    assert_eq!(
-        prepare_calls(&doc),
-        1,
-        "a failed step is not tried again: {doc}"
-    );
-    assert!(!ran(&s, "a") && !ran(&s, "b"), "neither ran: {doc}");
-    assert_eq!(doc["steps"][0]["passed"], false);
-    for t in doc["targets"].as_array().expect("targets") {
-        assert_eq!(t["status"], "not_run", "{doc}");
-    }
-    let blocked = doc["diagnostics"]
-        .as_array()
-        .expect("diagnostics")
-        .iter()
-        .filter(|d| d["code"] == "FG6025")
-        .count();
-    assert_eq!(blocked, 2, "one for each target: {doc}");
-}
-
-#[test]
 fn run_changed_runs_exactly_the_targets_plan_names() {
     let s = Sample::new();
     let dir = s.dir.path();
@@ -203,10 +178,26 @@ fn a_failed_prerequisite_blocks_only_its_dependents() {
     .expect("append");
     let (doc, out) = s.json(&["run", "--config", &config]);
     assert_eq!(code(&out), 3, "{doc}");
-    assert_eq!(prepare_calls(&doc), 1);
-    assert!(!ran(&s, "a") && !ran(&s, "b"));
+    assert_eq!(
+        prepare_calls(&doc),
+        1,
+        "a failed step is not tried again: {doc}"
+    );
+    assert_eq!(doc["steps"][0]["passed"], false);
+    assert!(!ran(&s, "a") && !ran(&s, "b"), "neither ran: {doc}");
     assert!(ran(&s, "independent"));
     assert_eq!(doc["cases"]["passed"], 1, "{doc}");
+    for t in doc["targets"].as_array().expect("targets") {
+        let blocked = t["name"] != "independent";
+        assert_eq!(t["status"] == "not_run", blocked, "{doc}");
+    }
+    let blocked = doc["diagnostics"]
+        .as_array()
+        .expect("diagnostics")
+        .iter()
+        .filter(|d| d["code"] == "FG6025")
+        .count();
+    assert_eq!(blocked, 2, "one for each blocked target: {doc}");
 }
 
 #[test]

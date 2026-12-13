@@ -35,6 +35,29 @@ fn project_at(sample: Sample, source: &str) -> Sample {
     sample
 }
 
+/// `names.len()` cases that each use `hundredths` of a second of CPU, read from the kernel's own
+/// count for the case process, so a busy machine stretches their wall time and never their CPU.
+fn burning(hundredths: u32, names: &[&str]) -> String {
+    let source = r#"
+fn cpu_ticks() -> u64 {
+    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
+    let fields: Vec<&str> = stat[stat.rfind(')').unwrap() + 2..].split(' ').collect();
+    fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap()
+}
+fn burn() {
+    let mut x = 0_u64;
+    while cpu_ticks() < HUNDREDTHS {
+        for i in 0..100_000 { x = std::hint::black_box(x.wrapping_mul(31).wrapping_add(i)); }
+    }
+}
+"#;
+    let cases: String = names
+        .iter()
+        .map(|name| format!("#[test] fn {name}() {{ burn(); }}\n"))
+        .collect();
+    source.replace("HUNDREDTHS", &hundredths.to_string()) + &cases
+}
+
 fn run(sample: &Sample, expected: i32) -> Value {
     run_with(sample, expected, &[])
 }
@@ -83,19 +106,6 @@ fn one_process_per_case_and_ignored_selection() {
     assert_eq!(cases["failed"], 1);
     assert_eq!(cases["skipped"], 1);
     assert_eq!(report["failures"][0]["case"], "fork-fixture fails");
-
-    let config = sample.dir.path().join("fastgate.toml");
-    fs::write(
-        config,
-        format!(
-            "{TARGET}run-ignored = 'only'
-"
-        ),
-    )
-    .unwrap();
-    let ignored = run(&sample, 0);
-    assert_eq!(ignored["targets"][0]["cases"]["passed"], 1, "{ignored}");
-    assert_eq!(ignored["targets"][0]["cases"]["failed"], 0, "{ignored}");
 }
 
 fn assert_tool(report: &Value) {

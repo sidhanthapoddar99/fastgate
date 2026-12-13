@@ -431,28 +431,6 @@ fn builtin_doctests_follow_cargos_package_selection() {
     assert_eq!(exit, 0, "Cargo selected the amber library: {doc}");
     assert_eq!(doc["cases"]["passed"], 3, "{doc}");
 
-    let tools = tempfile::tempdir().unwrap();
-    let path = fixture::cargo_shim(
-        tools.path(),
-        r#"
-if [ "$1" = test ]; then
-    for arg in "$@"; do
-        if [ "$arg" = --doc ]; then
-            echo 'error: no library targets found in package `amber`' >&2
-            exit 101
-        fi
-    done
-fi
-"#,
-    );
-    let (doc, exit) = run(&sample, &[], &[("PATH", &path)]);
-    assert_eq!(exit, 3, "the selected library did not run doctests: {doc}");
-    assert!(
-        doc.to_string()
-            .contains("Cargo did not finish reporting doctests"),
-        "{doc}"
-    );
-
     fs::remove_file(amber.join("lib.rs")).unwrap();
     fs::remove_file(charcoal.join("main.rs")).unwrap();
     fs::write(

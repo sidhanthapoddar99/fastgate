@@ -13,8 +13,6 @@
 mod reader;
 use super::capture::ByteBudget;
 use crate::producer::{Ending, Exited, Leader, Producer, Stream};
-#[cfg(target_os = "linux")]
-pub(super) use reader::read_bytes;
 use reader::{Reading, reader};
 use std::io;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};

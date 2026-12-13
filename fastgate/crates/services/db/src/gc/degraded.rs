@@ -4,7 +4,7 @@ use super::{Report, copies_of, finish_report, prepared_tree};
 use crate::Borrowers;
 use crate::ident;
 use crate::records::{self, RunRow};
-use crate::runfile::{CLOSING_EXTENSION, RunFile};
+use crate::runfile::RunFile;
 use crate::server::{self, Record, sql_error};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::db as code};
@@ -75,22 +75,9 @@ fn retired(queue: Option<Borrowers<'_>>, run: &RunId) -> fastgate_diag::Result<(
 
 fn run_files(dir: &Path, record: &Record) -> fastgate_diag::Result<BTreeMap<String, RunFile>> {
     let folder = dir.join("runs");
-    let entries = match std::fs::read_dir(&folder) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(BTreeMap::new()),
-        Err(e) => return Err(server::state_error(&folder, "read", &e)),
-    };
     let mut runs = BTreeMap::new();
-    for entry in entries {
-        let path = entry
-            .map_err(|e| server::state_error(&folder, "read", &e))?
-            .path();
-        if !path
-            .extension()
-            .is_some_and(|ext| ext == "json" || ext == CLOSING_EXTENSION)
-        {
-            continue;
-        }
+    for path in server::run_paths(dir)? {
+        let path = path?;
         let run = RunFile::read(&path)?;
         let ports_match = run
             .ports

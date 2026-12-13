@@ -665,7 +665,6 @@ name = "fastgate-cache"
 version = "0.0.0"
 dependencies = [
  "fastgate-base",
- "fastgate-diag",
  "fastgate-store",
  "fastgate-workspace",
  "getrandom 0.4.3",
@@ -716,7 +715,6 @@ dependencies = [
 name = "fastgate-exec"
 version = "0.0.0"
 dependencies = [
- "abistr",
  "fastgate-base",
  "fastgate-diag",
  "firehazard",
@@ -839,16 +837,12 @@ dependencies = [
  "fastgate-exec",
  "fastgate-store",
  "fastgate-workspace",
- "libc",
- "nix",
  "quick-xml",
- "rustix",
  "serde",
  "serde_json",
  "sha2",
  "strsim",
  "tempfile",
- "winapi-util",
 ]
 
 [[package]]

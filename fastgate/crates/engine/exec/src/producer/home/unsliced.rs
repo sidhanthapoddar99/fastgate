@@ -43,7 +43,8 @@ pub fn slice_cpu(slice: Option<&Slice>) -> Cpu {
 }
 
 impl Home {
-    /// A home of its own, for a launcher that no run unit holds.
+    /// A home of its own, for a launcher or a capture that no run unit holds, inside whatever tree
+    /// this process already runs in.
     pub fn own(slice: Option<Slice>, grace: Duration) -> Home {
         if let Some(slice) = slice {
             match slice {}
@@ -56,16 +57,6 @@ impl Home {
         return Home {
             os: HomeOs::Darwin(super::macos::DarwinHome::new(grace)),
         };
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = grace;
-            unreachable!("a build with no producer home has no launcher")
-        }
-    }
-
-    /// The units here keep no kill evidence of their own to hold.
-    pub fn holding(self, _hold: Option<HoldEvidence>) -> Home {
-        self
     }
 
     /// No producer here runs in a cgroup slice.

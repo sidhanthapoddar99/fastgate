@@ -254,7 +254,7 @@ pub(crate) fn copy_lock(rf: &RunFile, name: &str) -> fastgate_diag::Result<crate
 
 /// Check the active or parked half of the run's lease budget while holding its width lock.
 pub(crate) fn check_width(rf: &RunFile, parked: bool) -> fastgate_diag::Result<()> {
-    let width = rf.active_width();
+    let width = rf.active_width;
     let mut count = 0;
     for path in crate::lease::list(&rf.cases_dir)? {
         if Lease::read(&path)?.charges(parked) {

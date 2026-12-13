@@ -2,7 +2,7 @@
 //! its own process group, with only its own CPU counted, and a supervisor's failure reads as a
 //! supervisor started for that case alone would give it.
 
-use super::{TARGET, assert_tool, project, run, run_with};
+use super::{TARGET, assert_tool, burning, project, run, run_with};
 use crate::common::Sample;
 use serde_json::Value;
 use std::fs;
@@ -63,27 +63,9 @@ fn cases_at_one_thread_share_one_supervisor_and_keep_their_own_groups() {
     );
 }
 
-/// Three cases that each use 0.5 s of CPU, read from the kernel's own count for the case process.
-const BURN: &str = r#"
-fn cpu_ticks() -> u64 {
-    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
-    let fields: Vec<&str> = stat[stat.rfind(')').unwrap() + 2..].split(' ').collect();
-    fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap()
-}
-fn burn() {
-    let mut x = 0_u64;
-    while cpu_ticks() < 50 {
-        for i in 0..100_000 { x = std::hint::black_box(x.wrapping_mul(31).wrapping_add(i)); }
-    }
-}
-#[test] fn burns_one() { burn(); }
-#[test] fn burns_two() { burn(); }
-#[test] fn burns_three() { burn(); }
-"#;
-
 #[test]
 fn cases_on_one_supervisor_count_only_their_own_cpu() {
-    let sample = project(BURN);
+    let sample = project(&burning(50, &["burns_one", "burns_two", "burns_three"]));
     one_worker(&sample);
     let report = run(&sample, 0);
     let target = &report["targets"][0];

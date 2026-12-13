@@ -46,7 +46,6 @@ cognitive_complexity = "deny"
 # changes the dependency for every crate built with it, so `cargo test -p <crate>` and
 # `cargo build` would each rebuild it and everything above it. Dev-dependency features count too.
 [workspace.dependencies]
-abistr = { version = "=0.2.0-rc3", features = ["widestring"] }
 clap = "4.6.10"
 ctrlc = "=3.5.4"
 dirs-sys = "=0.5.0"

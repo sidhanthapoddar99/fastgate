@@ -1,5 +1,5 @@
 use super::*;
-use crate::capabilities::{Enforcement, Kind, Limit, NotApplied, Probed};
+use crate::capabilities::{Enforcement, Kind, Probed};
 use crate::isolation::spec::UnitSpec;
 use crate::isolation::types::CpuClass;
 use std::time::{Duration, Instant};
@@ -63,86 +63,6 @@ fn each_profile_declares_the_backend_it_imitates() {
         Profile::Windows.declared().memory_cap,
         Probed::Known(Enforcement::Kernel)
     );
-}
-
-#[test]
-fn an_unread_probe_is_never_the_best_value() {
-    let driver = Driver::new(Profile::LinuxSystemd, &[Fault::ProbeUnread]).expect("driver");
-    let declared = driver.declared();
-    for probed in [
-        &declared.memory_cap,
-        &declared.memory_soft,
-        &declared.swap_off,
-        &declared.cpu_weight,
-        &declared.write_cap,
-    ] {
-        assert!(matches!(probed, Probed::Unread(_)), "{probed:?}");
-    }
-    let mut spec = UnitSpec::run("fixture", Instant::now());
-    spec.memory = Some(1 << 30);
-    assert!(matches!(
-        reads_back(&driver, &spec).memory,
-        Limit::NotApplied {
-            why: NotApplied::Unverified { .. },
-            ..
-        }
-    ));
-}
-
-#[test]
-fn a_refused_cpu_weight_reads_back_refused_with_the_os_words() {
-    let mut spec = UnitSpec::run("fixture", Instant::now());
-    spec.cpu = Some(CpuClass::Edit);
-    let plain = Driver::new(Profile::Windows, &[]).expect("driver");
-    assert_eq!(reads_back(&plain, &spec).cpu_weight, Limit::Kernel(5));
-    let refused = Driver::new(Profile::Windows, &[Fault::CpuRefused]).expect("driver");
-    assert!(matches!(
-        reads_back(&refused, &spec).cpu_weight,
-        Limit::NotApplied { asked: 5, why: NotApplied::Refused { os } } if os.contains("error 50")
-    ));
-}
-
-/// What a unit made by `driver` for `spec` reads back from what its OS reports.
-fn reads_back(driver: &Driver, spec: &UnitSpec) -> crate::capabilities::Applied {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let id =
-        (1 << 63) | (u64::from(std::process::id()) << 16) | NEXT.fetch_add(1, Ordering::Relaxed);
-    let dir = state::make(id).expect("the unit's folder");
-    driver.report(id, spec).expect("the OS reports its limits");
-    let applied = driver.read_back(spec, &dir);
-    state::remove(id);
-    applied
-}
-
-/// The `linux-systemd` fake reads its CPU weight back from `cpu.weight` as the real lease read
-/// does, so a cgroup with no CPU controller, which has no such file, leaves the weight unverified
-/// while the memory cap and swap still hold.
-#[test]
-fn a_systemd_fake_without_cpu_weight_reads_the_weight_back_unverified() {
-    let driver = Driver::new(Profile::LinuxSystemd, &[]).expect("driver");
-    let mut spec = UnitSpec::run("fixture", Instant::now());
-    spec.memory = Some(1 << 30);
-    spec.cpu = Some(CpuClass::Suite);
-    let id = (1 << 62) | u64::from(std::process::id());
-    let dir = state::make(id).expect("the unit's folder");
-    driver.report(id, &spec).expect("the OS reports its limits");
-    assert!(matches!(
-        driver.read_back(&spec, &dir).cpu_weight,
-        Limit::Kernel(_)
-    ));
-    std::fs::remove_file(dir.join("cpu.weight")).expect("no CPU controller");
-    let applied = driver.read_back(&spec, &dir);
-    state::remove(id);
-    assert!(
-        matches!(
-            &applied.cpu_weight,
-            Limit::NotApplied { why: NotApplied::Unverified { why }, .. } if why.contains("cpu.weight")
-        ),
-        "{applied:?}"
-    );
-    assert_eq!(applied.memory, Limit::Kernel(1 << 30));
-    assert_eq!(applied.swap_off, Limit::Kernel(()));
 }
 
 /// The fake refuses what the real Linux backends refuse.

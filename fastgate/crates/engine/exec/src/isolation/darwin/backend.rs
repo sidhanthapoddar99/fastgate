@@ -110,19 +110,6 @@ impl Backend {
         }
     }
 
-    /// The session this process runs in, when another process leads it as a lease's unit: its
-    /// leader is found by the session's number.
-    pub fn current(&self) -> Result<Option<Handle>, String> {
-        let number = super::source::own_session()?;
-        match Identity::of(number).map_err(|e| e.to_string())? {
-            Some(leader) => Ok(Some(Handle::Session {
-                leader,
-                session: number,
-            })),
-            None => Ok(None),
-        }
-    }
-
     /// A session found by its name can be shown gone; while it may hold work, only a sweep ends it.
     pub fn reopen(&self, handle: &Handle) -> Result<Reopened, String> {
         match self.presence(handle, None) {

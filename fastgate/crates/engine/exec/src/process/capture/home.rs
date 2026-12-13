@@ -27,15 +27,9 @@ pub struct Session {
 
 impl Session {
     pub fn new() -> Result<Self, Failed> {
-        Home::capture(GRACE).map_err(Failed::Start)?;
         Ok(Self {
             folder: tempfile::tempdir().map_err(|e| Failed::Start(e.to_string()))?,
         })
-    }
-
-    /// A fresh home for one capture.
-    fn home() -> Result<Home, Failed> {
-        Home::capture(GRACE).map_err(Failed::Start)
     }
 
     /// Placement under an enclosing unit's directory is a Linux cgroup's; here a capture runs in
@@ -47,41 +41,22 @@ impl Session {
         if parent.is_some() {
             return Err(Failed::Start("cgroup placement requires Linux".into()));
         }
-        Self::in_lease_tree(register)
-    }
-
-    pub fn in_lease_tree(
-        register: impl FnOnce(&Path) -> Result<(), String>,
-    ) -> Result<Self, Failed> {
         let session = Self::new()?;
         register(session.folder.path()).map_err(Failed::Start)?;
         Ok(session)
     }
 
-    pub fn run(
-        &self,
-        command: &Command,
-        isolated: bool,
-        input: Vec<u8>,
-        limit: Duration,
-        bytes: usize,
-    ) -> Result<Output, Failed> {
-        self.run_checked(command, isolated, input, limit, bytes, None)
+    pub fn run(&self, command: &Command, limit: Duration, bytes: usize) -> Result<Output, Failed> {
+        self.run_checked(command, limit, bytes, None)
     }
 
-    /// A producer here has no input pipe, so a capture that brings input is refused.
     pub fn run_checked(
         &self,
         command: &Command,
-        isolated: bool,
-        input: Vec<u8>,
         limit: Duration,
         bytes: impl Into<ByteBudget>,
         check: Option<WorkCheck<'_>>,
     ) -> Result<Output, Failed> {
-        if !input.is_empty() {
-            return Err(Failed::Start("a tool here cannot be given input".into()));
-        }
         let limits = drain::Limits {
             cap: Some(limit),
             grace: GRACE,
@@ -91,7 +66,7 @@ impl Session {
         let cwd = folder(command)?;
         let spec = Spec {
             argv: &argv,
-            env: environment(command, isolated)?,
+            env: environment(command)?,
             unexported: &[],
             removed: &[],
             // The whole environment is named above, so nothing else reaches the tool.
@@ -99,7 +74,7 @@ impl Session {
             cwd: &cwd,
             marker: self.folder.path().join("ready"),
         };
-        let home = Self::home()?;
+        let home = Home::own(None, GRACE);
         let started = Instant::now();
         let deadline = started + limit;
         let producer = start(&home, &spec, deadline, limit, check)?;
@@ -138,8 +113,7 @@ impl Session {
         if let Err(why) = limits.check() {
             return failed(Failed::Start(why));
         }
-        let (argv, cwd, env) = match (words(command), folder(command), environment(command, false))
-        {
+        let (argv, cwd, env) = match (words(command), folder(command), environment(command)) {
             (Ok(argv), Ok(cwd), Ok(env)) => (argv, cwd, env),
             (Err(why), _, _) | (_, Err(why), _) | (_, _, Err(why)) => return failed(why),
         };
@@ -152,10 +126,7 @@ impl Session {
             cwd: &cwd,
             marker: self.folder.path().join("ready"),
         };
-        let home = match Self::home() {
-            Ok(home) => home,
-            Err(why) => return failed(why),
-        };
+        let home = Home::own(None, GRACE);
         let started = Instant::now();
         let deadline = started + startup_limit;
         let producer = match start(&home, &spec, deadline, startup_limit, Some(check)) {
@@ -365,9 +336,8 @@ fn folder(command: &Command) -> Result<PathBuf, Failed> {
     }
 }
 
-/// Every variable the tool gets: this process's own unless `isolated`, then the command's sets
-/// and removals, each name compared the way the platform compares names.
-fn environment(command: &Command, isolated: bool) -> Result<Vec<(String, String)>, Failed> {
+/// Every variable the tool gets: this process's own, then the command's sets and removals, each name compared the way the platform compares names.
+fn environment(command: &Command) -> Result<Vec<(String, String)>, Failed> {
     let text = |value: &std::ffi::OsStr| {
         value
             .to_str()
@@ -375,11 +345,9 @@ fn environment(command: &Command, isolated: bool) -> Result<Vec<(String, String)
             .ok_or_else(|| Failed::Start("a variable of the command is not UTF-8".into()))
     };
     let mut env = BTreeMap::new();
-    if !isolated {
-        for (name, value) in std::env::vars_os() {
-            // A variable this process holds that is not text cannot reach the tool unchanged.
-            env.insert(fastgate_base::env::fold_name(text(&name)?), text(&value)?);
-        }
+    for (name, value) in std::env::vars_os() {
+        // A variable this process holds that is not text cannot reach the tool unchanged.
+        env.insert(fastgate_base::env::fold_name(text(&name)?), text(&value)?);
     }
     for (name, value) in command.get_envs() {
         let name = fastgate_base::env::fold_name(text(name)?);
@@ -389,4 +357,29 @@ fn environment(command: &Command, isolated: bool) -> Result<Vec<(String, String)
         };
     }
     Ok(env.into_iter().collect())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_job_that_could_not_be_made_fails_the_first_start_with_its_cause() {
+        let home = Home::unmade("the Job could not be made: fixture refusal");
+        let spec = Spec {
+            argv: &["never-started".to_owned()],
+            env: Vec::new(),
+            unexported: &[],
+            removed: &[],
+            isolated: true,
+            cwd: Path::new("."),
+            marker: PathBuf::new(),
+        };
+        let limit = Duration::from_secs(60);
+        let started = start(&home, &spec, Instant::now() + limit, limit, None);
+        assert!(
+            matches!(started, Err(Failed::Start(why)) if why.contains("fixture refusal")),
+            "a capture reports the cause as a failed start"
+        );
+    }
 }

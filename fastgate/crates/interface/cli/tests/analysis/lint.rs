@@ -73,27 +73,6 @@ reads = ["app/*.py"]
 }
 
 #[test]
-fn lint_runs_again_even_with_a_declared_cache_setting() {
-    let sample = fixture();
-    let root = sample.dir.path();
-    let config = root.join("fastgate.toml");
-    let text = fs::read_to_string(&config).unwrap() + "cache-inputs = \"declared\"\n";
-    fs::write(config, text).unwrap();
-    fs::write(root.join("app/b.py"), "clean\n").unwrap();
-    let run = || {
-        let (doc, output) = sample.json(&["lint", "python"]);
-        assert_eq!(code(&output), 0, "{doc}");
-        assert!(doc.get("cache").is_none(), "{doc}");
-        fs::read_to_string(root.join(".git/calls.log"))
-            .unwrap()
-            .lines()
-            .count()
-    };
-    let first = run();
-    assert!(run() > first);
-}
-
-#[test]
 fn a_foreground_interrupt_preserves_lints_retirement_refusal_and_exits_130() {
     use common::interrupt::{RefusedStop, interrupt_when_ready};
 
@@ -129,13 +108,7 @@ fn a_foreground_interrupt_preserves_lints_retirement_refusal_and_exits_130() {
     assert_eq!(doc["base_ref"], "HEAD", "{doc}");
     assert_eq!(doc["base"].as_str().unwrap().len(), 40, "{doc}");
     assert!(text.contains("retirement was not proved"), "{text}");
-    let (schema, output) = sample.json(&["schema", "lint"]);
-    assert_eq!(code(&output), 0);
-    assert!(
-        jsonschema::validator_for(&schema["schema"])
-            .unwrap()
-            .is_valid(&doc)
-    );
+    common::conforms(sample, &["lint"], &doc);
     let scan = fx.store().scan().expect("queue scan");
     let run = scan.leases.first().expect("retained grant").lease.run();
     assert!(fx.assert_retirement_pending(run) > 0);
@@ -266,32 +239,6 @@ fn an_unreadable_native_report_is_exit_three_with_its_base() {
     assert_eq!(doc["base_ref"], "HEAD");
     assert_eq!(doc["units"][0]["status"], "not-run", "{doc}");
     assert_eq!(doc["diagnostics"][0]["code"], "FG9004", "{doc}");
-}
-
-#[test]
-fn oxlint_suppression_writers_are_refused_before_any_child() {
-    let sample = fixture();
-    let root = sample.dir.path();
-    let project = root.join("fastgate.toml");
-    let config = fs::read_to_string(&project)
-        .unwrap()
-        .replace("runner = \"ruff\"", "runner = \"oxlint\"")
-        .replace("./ruff", "./oxlint")
-        .replace("0.17.6", "1.95.0");
-    fs::write(
-        root.join("app/oxlint"),
-        "touch ../.git/calls.log oxlint-suppressions.json",
-    )
-    .unwrap();
-    for flag in ["--suppress-all", "--prune-suppressions"] {
-        fs::write(&project, format!("{config}args = [{flag:?}]\n")).unwrap();
-        let (doc, out) = sample.json(&["lint"]);
-        assert_eq!(code(&out), 2, "{doc}");
-        assert_eq!(doc["diagnostics"][0]["code"], "FG9008", "{doc}");
-        assert_eq!(doc["diagnostics"][0]["location"]["file"], "fastgate.toml");
-        assert!(!root.join(".git/calls.log").exists());
-        assert!(!root.join("app/oxlint-suppressions.json").exists());
-    }
 }
 
 #[test]

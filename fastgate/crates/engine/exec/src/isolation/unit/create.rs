@@ -106,7 +106,7 @@ pub(in crate::isolation) fn create_group(
 }
 
 /// The leader of the process group this process runs in.
-pub(in crate::isolation) fn group_leader() -> Result<Identity, CreateFault> {
+fn group_leader() -> Result<Identity, CreateFault> {
     let unnamed = |e: std::io::Error| {
         CreateFault::Unsubmitted(format!("this process's group could not be named: {e}"))
     };

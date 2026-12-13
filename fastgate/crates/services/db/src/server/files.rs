@@ -3,7 +3,7 @@
 use super::Record;
 use crate::wire;
 use fastgate_diag::{Diagnostic, codes::db as code};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The format of `server.json`. A record in another format is not this build's to use.
 pub(super) const RECORD_FORMAT: u32 = 1;
@@ -50,25 +50,33 @@ pub fn read_password(dir: &Path) -> fastgate_diag::Result<String> {
     Ok(text.trim().to_owned())
 }
 
+/// Each run file and cleanup record in the server folder `dir`; none when it has no runs folder.
+pub(crate) fn run_paths(
+    dir: &Path,
+) -> fastgate_diag::Result<impl Iterator<Item = fastgate_diag::Result<PathBuf>>> {
+    let folder = dir.join("runs");
+    let entries = match std::fs::read_dir(&folder) {
+        Ok(entries) => Some(entries),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(state_error(&folder, "read", &e)),
+    };
+    let paths = entries.into_iter().flatten().map(move |entry| {
+        entry
+            .map(|entry| entry.path())
+            .map_err(|e| state_error(&folder, "read", &e))
+    });
+    Ok(paths.filter(|path| {
+        path.as_ref().map_or(true, |path| {
+            path.extension()
+                .is_some_and(|ext| ext == "json" || ext == crate::runfile::CLOSING_EXTENSION)
+        })
+    }))
+}
+
 /// Whether a client could still hold a copy on this server.
 pub(crate) fn has_run_files(dir: &Path) -> fastgate_diag::Result<bool> {
-    let path = dir.join("runs");
-    let entries = match std::fs::read_dir(&path) {
-        Ok(entries) => entries,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(e) => return Err(state_error(&path, "read", &e)),
-    };
-    for entry in entries {
-        if entry
-            .map_err(|e| state_error(&path, "read", &e))?
-            .path()
-            .extension()
-            .is_some_and(|ext| ext == "json" || ext == crate::runfile::CLOSING_EXTENSION)
-        {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    let first = run_paths(dir)?.next().transpose()?;
+    Ok(first.is_some())
 }
 
 pub(super) fn write_private(path: &Path, bytes: &[u8]) -> fastgate_diag::Result<()> {

@@ -19,10 +19,6 @@ pub const RECORD_LOCK_OFFSET: u64 = 1 << 62;
 /// How many bytes a record lock covers.
 pub const RECORD_LOCK_LENGTH: u64 = 1;
 
-/// `ERROR_ACCESS_DENIED`.
-pub const ERROR_ACCESS_DENIED: i32 = 5;
-/// `ERROR_SHARING_VIOLATION`: another handle denies the sharing this open asked for.
-pub const ERROR_SHARING_VIOLATION: i32 = 32;
 /// `ERROR_LOCK_VIOLATION`: another handle holds a lock over the bytes this call touched.
 pub const ERROR_LOCK_VIOLATION: i32 = 33;
 /// `ERROR_FILE_EXISTS`.
@@ -52,23 +48,10 @@ pub const FOLDER_LOCK_NAME: &str = ".folder.lock";
 /// `FILE_LIST_DIRECTORY`, a folder's read-data right.
 pub const FILE_LIST_DIRECTORY: u32 = 0x1;
 
-/// The access a pinned folder's handle asks for. Its share mode binds other opens only when it
-/// asks for data access (see [`share_mode_binds`]); listing the folder is the least that does.
+/// The access a pinned folder's handle asks for. Windows checks and records sharing only for a
+/// handle that asks for data access or delete: one with no access, or with attribute access alone,
+/// denies nothing, whatever share mode it names. Listing the folder is the least that binds.
 pub const PINNED_DIR_ACCESS: u32 = FILE_LIST_DIRECTORY;
-
-/// Whether the share mode of a handle opened with `access` binds later opens of the same file.
-/// Windows checks and records sharing only for a handle that asks for read data, write data,
-/// append data, execute or delete, directly or through a generic right. A handle with no access,
-/// or with attribute access alone, denies nothing, whatever share mode it names.
-pub fn share_mode_binds(access: u32) -> bool {
-    const READ_DATA: u32 = 0x1;
-    const WRITE_DATA: u32 = 0x2;
-    const APPEND_DATA: u32 = 0x4;
-    const EXECUTE: u32 = 0x20;
-    const DELETE: u32 = 0x0001_0000;
-    const GENERIC_ANY: u32 = 0x8000_0000 | 0x4000_0000 | 0x2000_0000 | 0x1000_0000;
-    access & (READ_DATA | WRITE_DATA | APPEND_DATA | EXECUTE | DELETE | GENERIC_ANY) != 0
-}
 
 /// `GENERIC_WRITE`, the access a folder flush needs.
 pub const GENERIC_WRITE: u32 = 0x4000_0000;
@@ -138,155 +121,6 @@ pub fn comparable(path: &str) -> std::borrow::Cow<'_, str> {
         return rest.into();
     }
     path.into()
-}
-
-/// Why two Windows paths could not be compared by their text alone.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Undecided {
-    /// A path is relative, drive-relative, or a device path, so what it names depends on more
-    /// than its text.
-    NotAbsolute,
-    /// A path is a verbatim path with no plain form, such as a volume GUID path, and the other is
-    /// not in the same form, so the two may name one file.
-    NoPlainForm,
-    /// A name holds `.` or `..`, a trailing dot or space, or an empty part, which Windows rewrites
-    /// before it looks the path up.
-    Rewritten,
-    /// Two names differ in letters beyond ASCII, which Windows may fold to the same name by its
-    /// own case table.
-    CaseBeyondAscii,
-    /// A name may be a short 8.3 name (`PROGRA~1`), which can name the same file as a long one.
-    ShortName,
-}
-
-impl std::fmt::Display for Undecided {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(match self {
-            Self::NotAbsolute => "a path is not absolute",
-            Self::NoPlainForm => "a verbatim path has no plain form to compare",
-            Self::Rewritten => "a name is one Windows rewrites before it looks it up",
-            Self::CaseBeyondAscii => "names differ in letters beyond ASCII",
-            Self::ShortName => "a name may be a short 8.3 name",
-        })
-    }
-}
-
-/// Whether two Windows paths name the same place by their text, or why their text cannot tell.
-/// Each is first put in its [`comparable`] form. In a plain path both `\` and `/` separate names;
-/// in a verbatim one only `\` does. Names are compared with ASCII case ignored, as Windows does
-/// on its default filesystems. Where Windows could map two different texts to one file, the
-/// answer is [`Undecided`], never a guess. Links, junctions and substituted drives are not
-/// followed: a caller that must know whether two paths reach one file compares file identities.
-pub fn same_path(a: &str, b: &str) -> Result<bool, Undecided> {
-    let (a, b) = (Parsed::of(a)?, Parsed::of(b)?);
-    if a.plain != b.plain || (!a.plain && a.names[0] != b.names[0]) {
-        return Err(Undecided::NoPlainForm);
-    }
-    if a.names[0].starts_with("//") != b.names[0].starts_with("//") {
-        // A drive and a share can be one place, as `\\host\C$` is `C:` on that host.
-        return Err(Undecided::NoPlainForm);
-    }
-    if a.names.len() != b.names.len() {
-        // A short name stands for exactly one name, so depth alone tells them apart.
-        return Ok(false);
-    }
-    let mut unsure = None;
-    for (x, y) in a.names.iter().zip(&b.names) {
-        if x.eq_ignore_ascii_case(y) {
-            continue;
-        }
-        if maybe_short(x) || maybe_short(y) {
-            unsure.get_or_insert(Undecided::ShortName);
-        } else if !x.is_ascii() || !y.is_ascii() {
-            unsure.get_or_insert(Undecided::CaseBeyondAscii);
-        } else {
-            return Ok(false);
-        }
-    }
-    unsure.map_or(Ok(true), Err)
-}
-
-/// Whether `name` has the shape of a generated short name: a `~` followed by a digit.
-fn maybe_short(name: &str) -> bool {
-    name.as_bytes()
-        .windows(2)
-        .any(|pair| pair[0] == b'~' && pair[1].is_ascii_digit())
-}
-
-/// A path split into its names, the root first, with whether it has a plain form.
-struct Parsed {
-    plain: bool,
-    names: Vec<String>,
-}
-
-impl Parsed {
-    fn of(path: &str) -> Result<Self, Undecided> {
-        if path.starts_with(r"\\.\") || path.starts_with(r"\??\") {
-            return Err(Undecided::NotAbsolute);
-        }
-        // A verbatim path is taken as written: only `\` separates its names, and Windows rewrites
-        // none of them, so `/`, `.` and a trailing dot are part of a name there.
-        let verbatim = path.starts_with(r"\\?\");
-        let separators: &[char] = if verbatim { &['\\'] } else { &['\\', '/'] };
-        let form = comparable(path);
-        let plain = !form.starts_with(r"\\?\");
-        let (root, rest) = root_of(&form, separators)?;
-        let mut names = vec![root];
-        let rest = rest.trim_end_matches(separators);
-        for name in rest.split(separators).skip(1) {
-            let rewritten =
-                name == "." || name == ".." || name.ends_with(['.', ' ']) || name.is_empty();
-            if rewritten && !(name.is_empty() && !verbatim) {
-                return Err(Undecided::Rewritten);
-            }
-            if !name.is_empty() {
-                names.push(name.to_owned());
-            }
-        }
-        Ok(Self { plain, names })
-    }
-}
-
-/// The root of a path in its comparable form, in one spelling, and the rest after it: a drive
-/// (`c:`), a share (`//host/share`), or a verbatim path's first name.
-fn root_of<'a>(form: &'a str, separators: &[char]) -> Result<(String, &'a str), Undecided> {
-    if let Some(body) = form.strip_prefix(r"\\?\") {
-        let cut = body.find('\\').unwrap_or(body.len());
-        return Ok((
-            format!(r"\\?\{}", body[..cut].to_ascii_lowercase()),
-            &body[cut..],
-        ));
-    }
-    let bytes = form.as_bytes();
-    if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-        let rest = &form[2..];
-        if rest.is_empty() || rest.starts_with(separators) {
-            return Ok((form[..2].to_ascii_lowercase(), rest));
-        }
-        // `C:name` is relative to the drive's current folder.
-        return Err(Undecided::NotAbsolute);
-    }
-    let Some(body) = form
-        .strip_prefix(separators)
-        .and_then(|rest| rest.strip_prefix(separators))
-    else {
-        return Err(Undecided::NotAbsolute);
-    };
-    let mut parts = body.splitn(3, separators);
-    let (host, share) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-    if host.is_empty() || share.is_empty() {
-        return Err(Undecided::NotAbsolute);
-    }
-    let used = host.len() + 1 + share.len();
-    let rest = body.get(used..).unwrap_or("");
-    Ok((
-        format!(
-            "//{}/{}",
-            host.to_ascii_lowercase(),
-            share.to_ascii_lowercase()
-        ),
-        rest,
-    ))
 }
 
 fn is_drive_path(rest: &str) -> bool {

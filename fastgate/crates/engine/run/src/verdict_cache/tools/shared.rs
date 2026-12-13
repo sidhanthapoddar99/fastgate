@@ -217,7 +217,9 @@ mod tests {
 
     fn make_executable(path: &Path, body: &str) {
         fs::write(path, body).unwrap();
-        fastgate_base::executable::mark_executable(path).unwrap();
+        // The running test is executable, so its permissions work on every platform.
+        let running = fs::metadata(std::env::current_exe().unwrap()).unwrap();
+        fs::set_permissions(path, running.permissions()).unwrap();
     }
 
     fn effective(env: &BTreeMap<String, String>) -> Vec<(OsString, OsString)> {

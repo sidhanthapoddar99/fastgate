@@ -36,12 +36,6 @@ pub(super) fn stop_everything() -> Result<(), String> {
     crate::producer::end_jobs(EMPTY)
 }
 
-/// No count of the run's processes is read here, so retirement is never claimed proved.
-#[cfg(not(any(target_os = "macos", windows)))]
-pub(super) fn stop_everything() -> Result<(), String> {
-    Err("this platform's stop does not count the processes of the run".to_owned())
-}
-
 /// The run's scratch is a temporary folder removed when its owner drops it.
 pub(super) fn clean_scratch(_path: &std::path::Path, _keep_records: bool) -> Result<(), String> {
     Ok(())

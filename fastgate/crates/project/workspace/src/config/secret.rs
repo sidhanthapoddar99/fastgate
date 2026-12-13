@@ -115,4 +115,44 @@ mod tests {
         assert_eq!(url_passwords("https://example.com/a@b").next(), None);
         assert_eq!(url_passwords("https://user@example.com").next(), None);
     }
+
+    #[test]
+    fn a_url_password_is_found_and_masked_wherever_a_shell_command_or_an_output_line_holds_it() {
+        // Each row: the text, its passwords, and the text with each of them masked.
+        let rows: [(&str, &[&str], &str); 5] = [
+            // Quoted, and with another word joined to the closing quote.
+            (
+                "echo 'https://public.example/some/path' 'https://user:firstPass74@a.example'EMAIL=reader@example.invalid 'https://user:secondPass85@b.example'",
+                &["firstPass74", "secondPass85"],
+                "echo 'https://public.example/some/path' 'https://user:[redacted]@a.example'EMAIL=reader@example.invalid 'https://user:[redacted]@b.example'",
+            ),
+            // Before a shell separator, and as a shell default.
+            (
+                "echo https://user:configuredPass71@configured.invalid;EMAIL=reader@example.invalid; echo ${UPSTREAM:-https://user:defaultPass82@fallback.invalid}; cat producer-urls.txt",
+                &["configuredPass71", "defaultPass82"],
+                "echo https://user:[redacted]@configured.invalid;EMAIL=reader@example.invalid; echo ${UPSTREAM:-https://user:[redacted]@fallback.invalid}; cat producer-urls.txt",
+            ),
+            // The brace that ends a shell default does not hide the password before it.
+            (
+                "${UPSTREAM:-https://u:sample@db},${CONTACT:-ops@example.invalid}",
+                &["sample"],
+                "${UPSTREAM:-https://u:[redacted]@db},${CONTACT:-ops@example.invalid}",
+            ),
+            (
+                "from the tool: https://user:produced;raw'Pass@produced.invalid",
+                &["produced;raw'Pass"],
+                "from the tool: https://user:[redacted]@produced.invalid",
+            ),
+            // A bare endpoint and email assignment can also be a valid userinfo password.
+            (
+                "https://build.example:8443;notify=ops@example.test",
+                &["8443;notify=ops"],
+                "https://build.example:[redacted]@example.test",
+            ),
+        ];
+        for (text, passwords, masked) in rows {
+            assert_eq!(url_passwords(text).collect::<Vec<_>>(), passwords, "{text}");
+            assert_eq!(mask_values(text, &[] as &[&str]), masked);
+        }
+    }
 }

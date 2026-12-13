@@ -229,6 +229,13 @@ fn a_path_that_reaches_nothing_falls_back_even_beside_a_path_that_selects() {
     let alone = plan(&c, &["x/1"]);
     let mixed = plan(&c, &["x/1", "b/2"]);
     assert_eq!(alone.outcome, Outcome::NoTargetReached);
+    assert_eq!(run(&alone), ["a", "b"]);
+    let reason = &alone.run[0].reasons[0];
+    assert_eq!(reason.path.as_deref(), Some("x/1"));
+    assert!(
+        matches!(&reason.why, Why::NoTargetReached { owner: Some(o), rule } if o == "nothing" && rule.index == 0),
+        "{reason:?}"
+    );
     assert_eq!(
         mixed.outcome,
         Outcome::NoTargetReached,
@@ -268,33 +275,6 @@ fn every_suite_reaches_every_default_target_through_at_default() {
     assert_eq!(run(&p), ["api", "ctl", "service", "service-db", "web"]);
     let api = &p.run[0].reasons[0].why;
     assert!(matches!(api, Why::Owner { via, .. } if via == &["@default", "api"]));
-}
-
-#[test]
-fn rules_that_reach_no_target_run_every_default_target() {
-    let c = M::new()
-        .owner(&["x/**"], "nothing")
-        .reaches("nothing", &[])
-        .target("a")
-        .target("b")
-        .compile();
-    let p = plan(&c, &["x/1"]);
-    assert_eq!(p.outcome, Outcome::NoTargetReached);
-    assert_eq!(run(&p), ["a", "b"]);
-    let reason = &p.run[0].reasons[0];
-    assert_eq!(reason.path.as_deref(), Some("x/1"));
-    assert!(
-        matches!(&reason.why, Why::NoTargetReached { owner: Some(o), rule } if o == "nothing" && rule.index == 0),
-        "{reason:?}"
-    );
-}
-
-#[test]
-fn no_change_is_an_empty_plan_that_says_so() {
-    let c = studio_like().compile();
-    let p = select(&c, &changes(&[])).unwrap();
-    assert_eq!(p.outcome, Outcome::NothingChanged);
-    assert!(p.run.is_empty() && p.covered.is_empty());
 }
 
 #[test]
@@ -339,7 +319,7 @@ fn a_docs_only_change_and_an_empty_change_differ() {
     assert_eq!(docs.outcome, Outcome::AllIgnored);
     let none = plan(&c, &[]);
     assert_eq!(none.outcome, Outcome::NothingChanged);
-    assert!(docs.run.is_empty() && none.run.is_empty());
+    assert!(docs.run.is_empty() && none.run.is_empty() && none.covered.is_empty());
     assert_eq!(docs.outcome.run_exit(), Some(0));
     assert_eq!(none.outcome.run_exit(), Some(3));
     assert_eq!(plan(&c, &["Cargo.lock"]).outcome.run_exit(), None);

@@ -150,23 +150,9 @@ impl JobHome {
         })
     }
 
-    /// A Job of its own for captures, which no run unit holds and nothing records; its handle,
-    /// dropped with the home, ends whatever it still holds.
-    pub(super) fn capture(grace: Duration) -> Result<Self, String> {
-        Ok(Self {
-            unit: Ok(held(job(
-                None,
-                format!("capture{}", std::process::id()),
-                Level::Lease,
-                Instant::now() + MAKE,
-            )?)),
-            outer: None,
-            grace,
-        })
-    }
-
-    /// A Job of its own for a launcher that no run unit holds. A Job that could not be made is
-    /// kept as its cause, so every start here refuses with it.
+    /// A Job of its own for a launcher or a capture, which no run unit holds and nothing records;
+    /// its handle, dropped with the home, ends whatever it still holds. A Job that could not be
+    /// made is kept as its cause, so every start here refuses with it.
     pub(super) fn own(grace: Duration) -> Self {
         static MADE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let n = MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -191,6 +177,15 @@ impl JobHome {
             .iter()
             .any(|held| held.upgrade().is_some_and(|held| Arc::ptr_eq(&held, unit)));
         Some((Arc::clone(unit), found))
+    }
+
+    #[cfg(test)]
+    pub(super) fn unmade(why: &str) -> Self {
+        Self {
+            unit: Err(why.to_owned()),
+            outer: None,
+            grace: Duration::ZERO,
+        }
     }
 
     fn unit(&self) -> Result<&Arc<Unit>, String> {
@@ -278,11 +273,5 @@ impl JobHome {
             Ok(Ok((cpu, _))) => Cpu::Usec(u64::try_from(cpu.as_micros()).unwrap_or(u64::MAX)),
             _ => Cpu::Unknown,
         }
-    }
-
-    /// A case runs in a Job nested in this home's, which the case runner makes itself, so no
-    /// allocation of the lease's is needed.
-    pub(super) fn authorize_cases(&self, _lease: Option<&Unit>) -> Result<(), String> {
-        self.unit().map(drop)
     }
 }

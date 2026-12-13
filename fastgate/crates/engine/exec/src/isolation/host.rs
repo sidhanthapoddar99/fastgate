@@ -49,7 +49,7 @@ pub const HOLDS_WRITE_CAP: bool = cfg!(target_os = "linux");
 
 /// What this host's memory peaks count, fixed per platform, so it is known without a probe: a
 /// cgroup's charged pages on Linux, whichever backend runs there, the Job's commit on Windows,
-/// and the summed resident memory the case supervisor samples on macOS.
+/// and the summed footprints the darwin backend samples on macOS.
 pub fn peak_kind() -> PeakKind {
     #[cfg(target_os = "linux")]
     return PeakKind::ChargedPages;

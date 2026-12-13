@@ -1,10 +1,12 @@
-//! The run model's scenarios at the unit level, once per backend: leaves of one lease run at
-//! once and retire apart except in a process group, and a failing leaf stops its siblings.
+//! The run model's scenario at the unit level, once per backend: leaves of one lease run at once
+//! and retire apart except in a process group.
 
 use super::harness::{self, SUBJECTS, Subject, alive, ends, folder, made, pid_in};
+use crate::capabilities::Kind;
 use crate::isolation::fake::Profile;
 use crate::isolation::handle::{Census, Membership, Retirement};
-use crate::isolation::stop::StopReason;
+use crate::isolation::stop::{StopReason, StopSent, StopStep};
+use std::path::Path;
 
 /// A workload that names itself and sleeps.
 const SLEEPS: &str = "echo $$ > \"$1\"; exec sleep 30";
@@ -35,8 +37,11 @@ fn apart(subject: Subject) {
         .backend
         .create(Some(&made.lease), &harness::target_spec(1), &|_| Ok(()))
         .expect("the second target's unit");
-    assert_eq!(made.target.parallel(), !in_a_group(subject));
-    assert_eq!(second.parallel(), !in_a_group(subject));
+    assert_eq!(made.backend.declared().parallel, !in_a_group(subject));
+    for unit in [&made.lease, &made.target, &second] {
+        assert_eq!(unit.parallel(), !in_a_group(subject));
+        assert_eq!(unit.kind() == Kind::Group, in_a_group(subject));
+    }
     let dir = folder();
     let (one, two) = (dir.path().join("one"), dir.path().join("two"));
     let mut first = made.run(dir.path(), SLEEPS, &[&one]);
@@ -52,13 +57,31 @@ fn apart(subject: Subject) {
     made.retire_target();
     assert!(ends(one));
     after_one_retired(subject, &second, two);
-    assert!(matches!(
-        second.retire(StopReason::Cancel, harness::GRACE),
-        Retirement::Proved(_)
-    ));
+    // A run over a limit is killed at once, with no polite step first.
+    match second.retire(StopReason::OverLimit, harness::GRACE) {
+        Retirement::Proved(proof) => assert!(proof.meets(second.kind().retirement())),
+        Retirement::Unknown(why) => panic!("the second target was not shown retired: {why}"),
+    }
     assert!(ends(two));
+    assert!(matches!(second.census(), Census::Empty(_)));
     first.child.wait().expect("reap the first leaf");
     other.child.wait().expect("reap the second leaf");
+    if matches!(subject, Subject::Group | Subject::GroupFollower) {
+        hard_stop(&made, dir.path());
+    }
+}
+
+/// Sends the hard step alone to a leaf of a real group that ignores the polite one: in `apart` the
+/// first retire already ended the group's whole tree, so no step was left to send there.
+fn hard_stop(made: &harness::Made, dir: &Path) {
+    let file = dir.join("three");
+    let mut last = made.run(dir, &format!("trap '' TERM; {SLEEPS}"), &[&file]);
+    let pid = pid_in(&file);
+    let sent = made.target.stop(StopStep::Hard);
+    assert_eq!(sent, Ok(StopSent::Sent(StopStep::Hard)));
+    assert!(ends(pid), "a hard stop ends a group's leaf");
+    last.child.wait().expect("reap the last leaf");
+    made.retire_target();
 }
 
 /// Where the backend holds the leaves apart, the second runs on once the first is retired; in a
@@ -72,51 +95,7 @@ fn after_one_retired(subject: Subject, second: &crate::isolation::Unit, two: u32
     }
 }
 
-#[test]
-fn a_failing_leaf_stops_its_siblings() {
-    harness::each(
-        module_path!(),
-        "a_failing_leaf_stops_its_siblings",
-        &SUBJECTS,
-        fail_fast,
-    );
-}
-
-/// One leaf fails while a sibling runs; the sibling's unit is stopped, as fail-fast does, and
-/// shown empty before its room comes back.
-fn fail_fast(subject: Subject) {
-    let made = made(subject, &[]);
-    let sibling = made
-        .backend
-        .create(Some(&made.lease), &harness::target_spec(1), &|_| Ok(()))
-        .expect("the sibling's unit");
-    let dir = folder();
-    let started = dir.path().join("sibling");
-    let mut running = made
-        .backend
-        .spawn(
-            &sibling,
-            &sleeping(&started),
-            &dir.path().join("marker-sibling"),
-        )
-        .expect("held")
-        .release()
-        .expect("released");
-    let pid = pid_in(&started);
-    let mut failing = made.run(dir.path(), "exit 3", &[]);
-    let status = failing.child.wait().expect("the failing leaf ends");
-    assert_eq!(status.code(), Some(3));
-    match sibling.retire(StopReason::Cancel, harness::GRACE) {
-        Retirement::Proved(proof) => assert!(proof.meets(sibling.kind().retirement())),
-        Retirement::Unknown(why) => panic!("the sibling was not shown retired: {why}"),
-    }
-    assert!(ends(pid), "fail-fast ends the sibling");
-    assert!(matches!(sibling.census(), Census::Empty(_)));
-    running.child.wait().expect("reap the sibling");
-    made.retire_target();
-}
-
-fn sleeping(file: &std::path::Path) -> std::process::Command {
+fn sleeping(file: &Path) -> std::process::Command {
     let mut command = std::process::Command::new("/bin/sh");
     command.args(["-c", SLEEPS, "scenario"]).arg(file);
     command

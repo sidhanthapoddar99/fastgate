@@ -102,35 +102,6 @@ fn each_linux_reading_lands_in_its_own_field() {
     assert_eq!(systemd_unsampled.writes, Probed::Known(Measure::Exact));
 }
 
-#[test]
-fn the_case_supervisors_off_linux_declare_what_they_hold() {
-    let windows = Declared::windows_supervisor();
-    assert_eq!(
-        (windows.backend, &windows.memory_cap, windows.polite_stop),
-        (Kind::Job, &Probed::Known(Enforcement::Kernel), false)
-    );
-    assert_eq!(
-        (windows.kill, windows.retirement, windows.owner_death),
-        (Reach::Unit, Proof::Kernel, OwnerDeath::KernelKill)
-    );
-    assert_eq!(windows.write_cap, Probed::Known(Enforcement::Absent));
-    assert_eq!(windows.cap_evidence, CapEvidence::Absent);
-    let macos = Declared::macos_supervisor();
-    assert_eq!(
-        macos.memory_cap,
-        Probed::Known(Enforcement::Policed {
-            every: Duration::from_millis(100)
-        })
-    );
-    assert_eq!(macos.peak, (Measure::LowerBound, PeakKind::Footprint));
-    assert_eq!(
-        (macos.kill, macos.retirement, macos.escape),
-        (Reach::Tracked, Proof::Observed, Escape::SetsidPossible)
-    );
-    assert_eq!(macos.write_cap, Probed::Known(Enforcement::Absent));
-    assert!(!windows.parallel && !macos.parallel);
-}
-
 /// Today's Linux decisions: a write cap is never refused before the launcher checks it, the gate
 /// needs a user systemd scope whatever the guard says, and a required guard needs one too.
 #[test]
@@ -198,7 +169,11 @@ fn plan_matches_todays_decisions_for_every_linux_backend_and_guard() {
 
 #[test]
 fn plan_refuses_a_write_cap_only_where_the_host_declares_none() {
-    for declared in [Declared::windows_supervisor(), Declared::macos_supervisor()] {
+    let kernel = Probed::Known(Enforcement::Kernel);
+    for declared in [
+        Declared::job(kernel.clone(), kernel),
+        Declared::darwin(Ok(1)),
+    ] {
         assert_eq!(
             plan(&declared, &Asked::write_cap(), Guard::Required),
             Err(Refusal::WriteCap)
@@ -242,7 +217,7 @@ fn plan_grades_each_limit_and_drops_what_the_guard_turned_off() {
         })
     );
     let macos = plan(
-        &Declared::macos_supervisor(),
+        &Declared::darwin(Ok(1)),
         &Asked::memory_soft(),
         Guard::Required,
     );
@@ -261,7 +236,7 @@ const GIB: u64 = 1 << 30;
 /// `polite_stop` set, as each unit reads them.
 fn seen(peak: PeakKind, polite_stop: bool) -> Evidence {
     let (escape, retirement) = match peak {
-        PeakKind::Resident | PeakKind::Footprint => (Escape::SetsidPossible, Proof::Observed),
+        PeakKind::Footprint => (Escape::SetsidPossible, Proof::Observed),
         PeakKind::ChargedPages | PeakKind::Commit => (Escape::BrokerOnly, Proof::Kernel),
     };
     Evidence {
@@ -349,7 +324,7 @@ fn describe_names_each_degraded_limit_in_words() {
                 why: lacks(),
             },
         ),
-        Some(&seen(PeakKind::Resident, true)),
+        Some(&seen(PeakKind::Footprint, true)),
     )
     .expect("memory is policed");
     assert_eq!(

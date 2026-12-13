@@ -21,16 +21,11 @@ use std::io::{self, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
-/// Where a server listens.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Endpoint {
-    Tcp { host: String, port: u16 },
-}
-
 /// How to reach and sign in to a server.
 #[derive(Debug, Clone)]
 pub struct Target {
-    pub endpoint: Endpoint,
+    pub host: String,
+    pub port: u16,
     pub user: String,
     pub password: Option<String>,
     pub database: String,
@@ -65,31 +60,27 @@ pub struct Conn {
 
 impl Conn {
     pub fn connect(target: &Target) -> Result<Self, PgError> {
+        let (host, port) = (target.host.as_str(), target.port);
         let mut admission = None;
-        let stream: Box<dyn Stream> = match &target.endpoint {
-            Endpoint::Tcp { host, port } => {
-                if target.user == crate::server::USER {
-                    use crate::server::admin::Traffic;
-                    let traffic = if target.database == crate::ident::MANAGEMENT_DB {
-                        Traffic::Management
-                    } else {
-                        Traffic::Schema
-                    };
-                    admission = Some(crate::server::admin::take(*port, traffic, target.timeout)?);
-                }
-                let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), *port))?
-                    .next()
-                    .ok_or_else(|| PgError::Io(format!("{host}:{port} resolves to nothing")))?;
-                let s = TcpStream::connect_timeout(&addr, target.timeout)
-                    .map_err(|e| PgError::Io(format!("{host}:{port}: {e}")))?;
-                s.set_nodelay(true)?;
-                s.set_read_timeout(Some(target.timeout))?;
-                s.set_write_timeout(Some(target.timeout))?;
-                Box::new(s)
-            }
-        };
+        if target.user == crate::server::USER {
+            use crate::server::admin::Traffic;
+            let traffic = if target.database == crate::ident::MANAGEMENT_DB {
+                Traffic::Management
+            } else {
+                Traffic::Schema
+            };
+            admission = Some(crate::server::admin::take(port, traffic, target.timeout)?);
+        }
+        let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
+            .next()
+            .ok_or_else(|| PgError::Io(format!("{host}:{port} resolves to nothing")))?;
+        let stream = TcpStream::connect_timeout(&addr, target.timeout)
+            .map_err(|e| PgError::Io(format!("{host}:{port}: {e}")))?;
+        stream.set_nodelay(true)?;
+        stream.set_read_timeout(Some(target.timeout))?;
+        stream.set_write_timeout(Some(target.timeout))?;
         let mut conn = Self {
-            stream,
+            stream: Box::new(stream),
             _admission: admission,
         };
         conn.start(target)?;

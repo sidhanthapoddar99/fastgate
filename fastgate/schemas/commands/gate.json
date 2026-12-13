@@ -57,8 +57,7 @@
           "enum": [
             "charged pages",
             "commit",
-            "footprint",
-            "resident"
+            "footprint"
           ],
           "description": "What a kernel memory cap counts."
         },

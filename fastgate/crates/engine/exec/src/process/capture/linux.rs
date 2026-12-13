@@ -1,7 +1,7 @@
 //! Linux captures: a scratch claim and, when available, a systemd slice shared by a set of
 //! captures, each tool started under the slice's guard or in fastgate's own subreaped tree.
 
-use super::launch::Launch;
+use super::launch::launcher;
 use super::{
     ByteBudget, Failed, GRACE, ObservedExit, ObservedRun, Output, Retired, WorkCheck, text,
     verify_completion,
@@ -15,12 +15,11 @@ use crate::process::{Retire, drain, guard, lock, owned};
 use crate::scratch::Scratch;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
-use std::io::{self, Write};
+use std::io;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::thread::JoinHandle;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// A scratch claim and, when available, a systemd slice shared by this set of captures.
@@ -33,7 +32,6 @@ pub struct Session {
 pub(super) enum Placement<'a> {
     Independent,
     Leased(Option<&'a Path>),
-    LeaseTree,
 }
 
 pub(super) enum CaptureOutput<'a, 'observer> {
@@ -49,8 +47,6 @@ pub(super) struct Redirected<'a, 'observer> {
     stopped: &'a std::cell::Cell<bool>,
     observe: Option<Observer<'observer>>,
 }
-
-pub(super) type InputWriter = JoinHandle<io::Result<()>>;
 
 /// The target slice a capture ran in, with the OOM kills of the scope it was placed in.
 struct Placed {
@@ -74,29 +70,14 @@ impl Session {
             .map_err(Failed::Start)?
     }
 
-    /// Use a verified enclosing lease's unit. A fallback lease keeps each capture in its tree.
+    /// Use a verified enclosing lease's unit. Without one, as under a fallback lease or for
+    /// captures that run one at a time, each capture runs in this process's own tree: the lease
+    /// owns the cgroup and its limits, and each capture still retires its descendants.
     pub fn under(
         parent: Option<&crate::isolation::Unit>,
         register: impl FnOnce(&Path) -> Result<(), String>,
     ) -> Result<Self, Failed> {
-        Self::registered(
-            Placement::Leased(parent.and_then(crate::isolation::Unit::dir)),
-            register,
-        )
-    }
-
-    /// Serialize captures in this process under an already verified queue lease.
-    /// The lease owns the cgroup and its limits. Each capture still retires its descendants.
-    pub fn in_lease_tree(
-        register: impl FnOnce(&Path) -> Result<(), String>,
-    ) -> Result<Self, Failed> {
-        Self::registered(Placement::LeaseTree, register)
-    }
-
-    fn registered(
-        placement: Placement<'_>,
-        register: impl FnOnce(&Path) -> Result<(), String>,
-    ) -> Result<Self, Failed> {
+        let placement = Placement::Leased(parent.and_then(crate::isolation::Unit::dir));
         let session =
             tree::with_parallel_children(|| Self::prepare(placement)).map_err(Failed::Start)??;
         register(session.scratch.path()).map_err(Failed::Start)?;
@@ -124,24 +105,14 @@ impl Session {
         })
     }
 
-    /// Isolated commands use only the explicit entries of their prepared environment.
     /// Callers that launch other children concurrently must use [tree::with_parallel_children].
-    pub fn run(
-        &self,
-        command: &Command,
-        isolated: bool,
-        input: Vec<u8>,
-        limit: Duration,
-        bytes: usize,
-    ) -> Result<Output, Failed> {
-        self.run_checked(command, isolated, input, limit, bytes, None)
+    pub fn run(&self, command: &Command, limit: Duration, bytes: usize) -> Result<Output, Failed> {
+        self.run_checked(command, limit, bytes, None)
     }
 
     pub fn run_checked(
         &self,
         command: &Command,
-        isolated: bool,
-        input: Vec<u8>,
         limit: Duration,
         bytes: impl Into<ByteBudget>,
         check: Option<WorkCheck<'_>>,
@@ -149,7 +120,6 @@ impl Session {
         fastgate_base::trace::observe_command(command);
         self.run_with_gate(
             command,
-            Launch { isolated, input },
             limit,
             CaptureOutput::Bounded(bytes.into()),
             check,
@@ -192,7 +162,6 @@ impl Session {
         let exit = self
             .run_with_gate(
                 command,
-                Launch::inherited(),
                 limit,
                 CaptureOutput::Redirected(Redirected {
                     streams,
@@ -224,13 +193,12 @@ impl Session {
     fn run_with_gate(
         &self,
         command: &Command,
-        launch: Launch,
         limit: Duration,
         output: CaptureOutput<'_, '_>,
         check: Option<WorkCheck<'_>>,
         proved: &std::cell::Cell<bool>,
     ) -> Result<Output, Failed> {
-        let run = || self.run_owned(command, launch, limit, output, check, proved);
+        let run = || self.run_owned(command, limit, output, check, proved);
         if self.slice.is_some() {
             tree::with_parallel_children(run).map_err(Failed::Start)?
         } else {
@@ -241,7 +209,6 @@ impl Session {
     fn run_owned(
         &self,
         command: &Command,
-        launch: Launch,
         limit: Duration,
         output: CaptureOutput<'_, '_>,
         check: Option<WorkCheck<'_>>,
@@ -250,7 +217,7 @@ impl Session {
         let index = self.index.fetch_add(1, Ordering::Relaxed);
         let slice = self.slice.as_ref().map(|scope| scope.target(index));
         let marker = self.scratch.path().join(format!("ready-{index}"));
-        let mut command = launch.command(command, slice.as_ref(), &marker)?;
+        let mut command = launcher(command, slice.as_ref(), &marker)?;
         let (bytes, redirect) = match output {
             CaptureOutput::Bounded(bytes) => (bytes, None),
             CaptureOutput::Redirected(Redirected {
@@ -275,16 +242,9 @@ impl Session {
         };
         let started = Instant::now();
         let deadline = started + limit;
-        let (mut child, spawned, kills) =
+        let (child, spawned, kills) =
             self.start(&mut command, slice.as_ref(), check, deadline, limit)?;
         let pid = child.id() as i32;
-        let writer = match write_input(&mut child, launch.into_input(), deadline) {
-            Ok(writer) => writer,
-            Err(why) => {
-                self.retire(child, slice, true, proved)?;
-                return Err(incomplete(why));
-            }
-        };
         let mut poll = observer.map(|observe| {
             let marker = &marker;
             let mut ready = None;
@@ -334,7 +294,7 @@ impl Session {
             seen
         });
         let placed = Placed { slice, kills };
-        self.finish(captured, placed, &marker, writer, limit, proved)
+        self.finish(captured, placed, &marker, limit, proved)
     }
 
     fn start(
@@ -379,7 +339,7 @@ impl Session {
                         .prepare(Some(deadline))
                         .map_err(|why| fault(&io::Error::other(why)))?;
                 }
-                owned::launch_gate(
+                owned::launch_in(
                     || {
                         if Instant::now() >= deadline {
                             return Err(io::ErrorKind::TimedOut.into());
@@ -390,7 +350,7 @@ impl Session {
                     Some(self.scratch.path()),
                     Some(deadline),
                     place,
-                    |open| authorize(owned::WorkPhase::Handoff, &mut || open(b"start\n")),
+                    |open| authorize(owned::WorkPhase::Handoff, open),
                     fault,
                 )
                 .map(|child| (child, spawned.get(), kills.take()))
@@ -414,7 +374,6 @@ impl Session {
         monitored: Result<drain::Drained, drain::MonitorFailed>,
         Placed { slice, kills }: Placed,
         marker: &Path,
-        writer: Option<InputWriter>,
         limit: Duration,
         proved: &std::cell::Cell<bool>,
     ) -> Result<Output, Failed> {
@@ -459,12 +418,6 @@ impl Session {
         }
         if !ready.is_ok_and(|bytes| bytes == b"ready") {
             return Err(Failed::Start("could not start the launcher".into()));
-        }
-        if let Some(writer) = writer {
-            writer
-                .join()
-                .map_err(|_| Failed::Incomplete("the input writer stopped".into()))?
-                .map_err(incomplete)?;
         }
         let [stdout, stderr] = seen.captured;
         Ok(Output {
@@ -622,7 +575,7 @@ pub(super) fn guarded_slice(
         Placement::Leased(Some(parent)) => {
             (Some(parent), manager::guarded().map_err(Failed::Start)?)
         }
-        Placement::Leased(None) | Placement::LeaseTree => return fallback(),
+        Placement::Leased(None) => return fallback(),
     };
     owned::launching(|| open_slice(id, scratch, parent, manager)).map(Some)
 }
@@ -662,44 +615,6 @@ pub(in crate::process) fn stop_scopes() -> bool {
         }
     }
     proved
-}
-
-pub(super) fn write_input(
-    child: &mut Child,
-    input: Vec<u8>,
-    deadline: Instant,
-) -> io::Result<Option<InputWriter>> {
-    let mut pipe = child
-        .stdin
-        .take()
-        .ok_or_else(|| io::Error::other("the input pipe was not created"))?;
-    if input.is_empty() {
-        return Ok(None);
-    }
-    use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
-    let flags = fcntl_getfl(&pipe)?;
-    fcntl_setfl(&pipe, flags | OFlags::NONBLOCK)?;
-    std::thread::Builder::new()
-        .name("tool stdin".into())
-        .spawn(move || {
-            let mut rest = input.as_slice();
-            while !rest.is_empty() {
-                if Instant::now() >= deadline {
-                    return Err(io::Error::other("tool input exceeded its deadline"));
-                }
-                match pipe.write(rest) {
-                    Ok(0) => return Err(io::Error::other("the tool input pipe stopped")),
-                    Ok(written) => rest = &rest[written..],
-                    Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(2))
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            Ok(())
-        })
-        .map(Some)
 }
 
 fn start(error: impl std::fmt::Display) -> Failed {

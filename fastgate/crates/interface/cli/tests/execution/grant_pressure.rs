@@ -135,7 +135,7 @@ fn command_memory_limit_is_independent_of_matching_width_history() {
     if crate::common::guard_off() {
         return;
     }
-    let sample = width_sample();
+    let sample = crate::queue::sample();
     assert_eq!(command_grant(&sample, 1, "", 1024), 512 * MIB);
     seed_peak(&sample);
     assert_eq!(command_grant(&sample, 1, "", 1024), 512 * MIB);
@@ -152,7 +152,7 @@ fn a_whole_junit_command_records_admission_history_after_a_verified_pass() {
     if crate::common::guard_off() {
         return;
     }
-    let sample = width_sample();
+    let sample = crate::queue::sample();
     let script = r#"
 echo "$FASTGATE_LEASE_MEMORY" > granted-memory
 printf '%s\n' '<testsuite name="bun"><testcase name="first" time="0.001"/><testcase name="second" time="0.001"/></testsuite>' > "$FASTGATE_JUNIT"
@@ -185,7 +185,7 @@ fn an_independently_charged_child_keeps_its_parent_bounded_cap() {
     if crate::common::guard_off() {
         return;
     }
-    let sample = width_sample();
+    let sample = crate::queue::sample();
     assert_eq!(command_grant(&sample, 1, "", 1024), 512 * MIB);
     seed_peak(&sample);
     let path = sample.dir.path().join("fastgate.toml");
@@ -213,16 +213,6 @@ command = ["sh", "-ec", 'exec "$1" run work --json > nested.json', "fixture", {b
     assert_eq!(nested["verdict"]["state"], "green", "{nested}");
     let grant = granted_memory(&sample);
     assert!(grant > 0 && grant <= 128 * MIB, "child grant {grant}");
-}
-
-fn width_sample() -> Sample {
-    let sample = crate::queue::sample();
-    fs::write(
-        sample.home.path().join("fastgate/fastgate.toml"),
-        crate::queue::GLOBAL,
-    )
-    .unwrap();
-    sample
 }
 
 fn seed_peak(sample: &Sample) {

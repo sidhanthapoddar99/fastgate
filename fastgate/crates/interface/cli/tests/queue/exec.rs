@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::common::interrupt::RefusedStop;
-use crate::common::{assert_json_exit, code, stderr, stdout};
+use crate::common::{assert_json_exit, code, conforms, stderr, stdout};
 use fastgate_base::RunId;
 use serde_json::Value;
 use std::time::Duration;
@@ -434,6 +434,7 @@ fn a_waiting_exec_under_an_explicit_lease_keeps_one_cutoff() {
     );
     assert_eq!(code(&out), 0, "{}{}", stdout(&out), stderr(&out));
     assert!(s.dir.path().join("checked-cutoff").is_file());
+    assert!(stdout(&out).contains("run shared ran"), "{}", stdout(&out));
 }
 
 #[test]
@@ -537,29 +538,17 @@ fn exec_passes_the_lease_width_down() {
 }
 
 #[test]
-fn exec_shows_what_its_run_measured_and_the_next_run_keeps_its_declared_ask() {
+fn exec_shows_what_its_run_measured() {
     let s = sample();
     // Long enough to be sampled: a run that ends before its first sample is not measured.
-    let first = [
+    let out = s.run(&[
         "queue", "exec", "--json", "--edit", "--target", "m", "--", "sleep", "0.3",
-    ];
-    let run = |args: &[&str]| -> (Value, std::process::Output) {
-        let out = s.run(args);
-        let doc = serde_json::from_slice(&out.stdout).expect("one JSON document");
-        (doc, out)
-    };
-    let (doc, out) = run(&first);
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    ]);
+    let doc = assert_json_exit(&out, 0);
     assert_eq!(doc["exec"]["memory"], 1u64 << 30, "a GiB per thread");
     assert!(
         doc["exec"]["measured"]["peak"].is_u64(),
         "the run was measured"
-    );
-    let (doc, _) = run(&first);
-    assert_eq!(
-        doc["exec"]["memory"],
-        1u64 << 30,
-        "a command may move its work out of the scope, so its peak never becomes an ask"
     );
 }
 
@@ -614,12 +603,13 @@ fn each_json_run_gets_a_log_of_its_own_with_a_repeated_id_and_inside_a_json_run(
     let second = s.run(&[&args[..], &["true"]].concat());
     assert_eq!(code(&second), 0, "the same ID again: {}", stderr(&second));
     assert_ne!(log(&first), log(&second));
-    // A run inside it has its ID, and writes its own document to the outer run's log.
+    // A run inside it takes no second share: it has the outer run's ID and lease, whatever ID it
+    // asks for, and writes its own document to the outer run's log.
     let nested = s.run(
         &[
             &args[..],
             &[
-                bin, "queue", "exec", "--json", "--memory", memory, "--", "true",
+                bin, "queue", "exec", "--json", "--run", "inner", "--memory", memory, "--", "true",
             ],
         ]
         .concat(),
@@ -628,6 +618,7 @@ fn each_json_run_gets_a_log_of_its_own_with_a_repeated_id_and_inside_a_json_run(
     let outer_log = std::fs::read_to_string(log(&nested)).expect("the outer log");
     let inner: Value = serde_json::from_str(&outer_log).expect("the inner run's document");
     assert_eq!(inner["exec"]["run"], "again");
+    assert!(inner["exec"]["measured"].is_null(), "{inner}");
     assert_ne!(
         inner["exec"]["output"].as_str(),
         Some(log(&nested).as_str())
@@ -655,29 +646,6 @@ fn a_program_that_cannot_start_and_a_commands_own_exit_3_are_could_not_run() {
     let out = s.run(&[args.as_slice(), &["sh", "-c", "exit 127"]].concat());
     let doc = assert_json_exit(&out, 1);
     assert_eq!(doc["exec"]["exit_code"], 127, "{doc}");
-}
-
-#[test]
-fn a_run_inside_a_lease_takes_no_second_share() {
-    let s = sample();
-    let bin = env!("CARGO_BIN_EXE_fastgate");
-    // Give both CLI processes room to start. This fixture measures lease inheritance.
-    let out = s.run(&[
-        "queue", "exec", "--edit", "--run", "outer", "--memory", "64MiB", "--", bin, "queue",
-        "exec", "--json", "--run", "inner", "--memory", "64MiB", "--", "true",
-    ]);
-    assert_eq!(code(&out), 0, "{}\n{}", stderr(&out), stdout(&out));
-    let inner: Value = serde_json::Deserializer::from_slice(&out.stdout)
-        .into_iter()
-        .next()
-        .expect("the inner run printed a document")
-        .expect("JSON");
-    assert_eq!(
-        inner["exec"]["run"], "outer",
-        "the inner run is the outer run's lease"
-    );
-    assert!(inner["exec"]["measured"].is_null());
-    assert!(stdout(&out).contains("run outer ran"), "{}", stdout(&out));
 }
 
 #[test]
@@ -1142,23 +1110,6 @@ fn assert_checkout_boundary(inner_project: &str) {
 }
 
 #[test]
-fn a_run_gets_a_private_tmpdir_that_is_removed() {
-    let s = super::sample();
-    let out = s.run(&[
-        "queue", "exec", "--edit", "--memory", "64MiB", "--json", "--", "sh", "-c",
-        r#"printf '%s\n' "$TMPDIR" > temp-location; dd if=/dev/zero of="$TMPDIR/work" bs=1M count=2 status=none"#,
-    ]);
-    let text = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{text}");
-    let result: serde_json::Value = serde_json::from_str(&text).expect("report");
-    assert!(result["exec"].get("tmpfs").is_none(), "{result}");
-    let path = std::fs::read_to_string(s.dir.path().join("temp-location")).expect("directory used");
-    let path = std::path::Path::new(path.trim());
-    assert!(path.starts_with("/tmp"));
-    assert!(!path.exists(), "{path:?} survived retirement");
-}
-
-#[test]
 fn an_opt_in_tmpfs_stages_logs_and_publishes_them_to_the_home() {
     let s = super::sample();
     let ram = s.runtime();
@@ -1243,6 +1194,7 @@ fn an_unreadable_tmpdir_subtree_preserves_the_command_verdict() {
     let path = std::fs::read_to_string(s.dir.path().join("temp-location")).expect("directory used");
     let root = path.trim();
     assert!(result["exec"].get("tmpfs").is_none(), "{result}");
+    assert!(root.starts_with("/tmp/"), "{root}");
     assert!(
         !std::path::Path::new(root).exists(),
         "{root} survived retirement"

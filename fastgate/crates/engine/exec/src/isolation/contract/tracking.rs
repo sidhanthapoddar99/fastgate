@@ -162,10 +162,7 @@ fn nested_across_processes(subject: Subject) {
 /// own, starts a workload there, and names that workload and the chain it carries.
 fn nest_inside(subject: Subject) {
     let shared = PathBuf::from(std::env::var_os(SHARED_ENV).expect("the shared folder"));
-    let backend = subject.backend(&[]);
-    let Some(Handle::Fake { id }) = backend.current().expect("the unit it runs in") else {
-        panic!("it runs in a fake unit");
-    };
+    let id = crate::isolation::fake::unit::current().expect("it runs in a fake unit");
     publish(&shared, "current", &id.to_string());
     let inner = made(subject, &[]);
     let dir = folder();

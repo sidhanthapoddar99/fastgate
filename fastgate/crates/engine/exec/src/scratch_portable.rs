@@ -20,20 +20,10 @@ pub struct Scratch {
 impl Scratch {
     pub fn start(
         home: &Path,
-        run: &str,
-        warnings: &mut Vec<Diagnostic>,
-    ) -> fastgate_diag::Result<Self> {
-        let parent = scratch_parent().map_err(cannot)?;
-        Self::start_in(home, &parent, run, warnings)
-    }
-
-    /// Create run scratch beneath a directory already owned by the outer supervisor.
-    pub fn start_in(
-        home: &Path,
-        parent: &Path,
         _run: &str,
         _warnings: &mut Vec<Diagnostic>,
     ) -> fastgate_diag::Result<Self> {
+        let parent = scratch_parent().map_err(cannot)?;
         let folder = Builder::new()
             .prefix("fastgate-run-")
             .tempdir_in(parent)

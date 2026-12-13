@@ -4,18 +4,6 @@ use std::fs;
 use std::process::Output;
 
 #[test]
-fn a_rust_leaf_uses_the_shared_run_memory_limit() {
-    if guard_off() {
-        return;
-    }
-    let sample = project("true", "");
-    let doc = suite(&sample);
-    let held = fs::read_to_string(sample.dir.path().join(".git/wide-memory")).unwrap();
-    let held = held.parse::<u64>().unwrap();
-    assert_eq!(held, 4 << 30, "{held} bytes: {doc}");
-}
-
-#[test]
 fn a_flexible_gate_leaf_leaves_each_waiting_sibling_its_minimum_width() {
     if guard_off() {
         return;
@@ -30,7 +18,14 @@ while !(std::path::Path::new(".git/oracle").exists() && std::path::Path::new(".g
 }
 "#,
     );
-    suite(&sample);
+    let doc = suite(&sample);
+    let held = fs::read_to_string(sample.dir.path().join(".git/wide-memory")).unwrap();
+    let held = held.parse::<u64>().unwrap();
+    assert_eq!(
+        held,
+        4 << 30,
+        "a Rust leaf gets the run's limit, {held} bytes: {doc}"
+    );
 }
 
 #[test]

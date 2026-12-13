@@ -13,8 +13,6 @@ pub(super) struct ChildArgs {
 }
 
 impl Launcher {
-    /// The full command line, and with a slice, the marker its check leaves once the child is
-    /// seen inside the guard, named for this one start.
     /// Every setting the command gets on top of fastgate's own environment: the target's, the
     /// runner's `extra`, and the slice's name.
     pub(super) fn child_env(&self, extra: &[(String, String)]) -> Vec<(String, String)> {

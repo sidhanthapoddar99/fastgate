@@ -321,36 +321,9 @@ fn a_path_json_cannot_hold_is_an_error_not_a_panic() {
 fn config_show_hides_secret_env_values_and_url_passwords_but_keeps_their_keys() {
     let s = common::Sample::new();
     let text = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\
-                env = { API_TOKEN = \"tok-very-secret\", DB = \"postgres://app:pw-hidden-1@db/x connect to 'https://other:pw'hidden-2@other.invalid/x'\", JOBS = \"4\" }\n";
+                env = { API_TOKEN = \"tok-very-secret\", \"API_TOKEN.prod\" = \"low-secret-1\", DB = \"postgres://app:pw-hidden-1@db/x connect to 'https://other:pw'hidden-2@other.invalid/x'\", JOBS = \"4\" }\n";
     std::fs::write(s.dir.path().join("fastgate.toml"), text).expect("write");
-    for args in [
-        vec!["config", "show"],
-        vec!["config", "show", "--json"],
-        vec!["config", "show", "--effective"],
-    ] {
-        let out = s.run(&args);
-        let all = format!("{}{}", common::stdout(&out), common::stderr(&out));
-        assert!(
-            !all.contains("tok-very-secret")
-                && !all.contains("pw-hidden-1")
-                && !all.contains("pw'hidden-2"),
-            "{args:?}: {all}"
-        );
-        assert!(
-            all.contains("API_TOKEN")
-                && all.contains("postgres://app:[redacted]@db/x")
-                && all.contains("https://other:[redacted]@other.invalid/x"),
-            "{args:?}: {all}"
-        );
-    }
-}
-
-#[test]
-fn a_quoted_secret_env_name_with_a_dot_is_hidden_winning_and_overridden() {
-    let s = common::Sample::new();
-    let text = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n\
-                env = { \"API_TOKEN.prod\" = \"low-secret-1\" }\n";
-    std::fs::write(s.dir.path().join("fastgate.toml"), text).expect("write");
+    // A later layer overrides one secret, so both its values must stay hidden.
     std::fs::write(
         s.dir.path().join("fastgate.extra.json"),
         r#"{"target": {"t": {"env": {"API_TOKEN.prod": "high-secret-2"}}}}"#,
@@ -364,9 +337,25 @@ fn a_quoted_secret_env_name_with_a_dot_is_hidden_winning_and_overridden() {
         let out = s.run(&args);
         let all = format!("{}{}", common::stdout(&out), common::stderr(&out));
         assert_eq!(out.status.code(), Some(0), "{args:?}: {all}");
+        for secret in [
+            "tok-very-secret",
+            "pw-hidden-1",
+            "pw'hidden-2",
+            "low-secret-1",
+            "high-secret-2",
+        ] {
+            assert!(!all.contains(secret), "{args:?} shows {secret}: {all}");
+        }
+        for kept in [
+            "API_TOKEN.prod",
+            "postgres://app:[redacted]@db/x",
+            "https://other:[redacted]@other.invalid/x",
+        ] {
+            assert!(all.contains(kept), "{args:?} lost {kept}: {all}");
+        }
         assert!(
-            !all.contains("low-secret-1") && !all.contains("high-secret-2"),
-            "{args:?}: {all}"
+            all.replace("API_TOKEN.prod", "").contains("API_TOKEN"),
+            "{args:?} lost the plain key: {all}"
         );
     }
 }
@@ -478,41 +467,6 @@ fn the_status_document_masks_the_config_as_config_show_does() {
     assert_eq!(value("target.t.env.DB"), "postgres://app:[redacted]@db/x");
     // `AUTHORIZATION` joined the secret words when the two lists became one.
     assert_eq!(value("target.t.env.AUTHORIZATION"), "[redacted]");
-}
-
-#[test]
-fn rust_native_runner_config_supports_both_clippy_rungs_and_rustfmt() {
-    let p = Project::new(&[(
-        "fastgate.toml",
-        r#"
-[target.test]
-runner = "command"
-command = ["true"]
-owns = ["**"]
-
-[target.clippy]
-runner = "clippy"
-rung = "lint"
-version = "0.1.100"
-follows = ["test"]
-
-[target.rust-types]
-runner = "clippy"
-rung = "typecheck"
-version = "0.1.100"
-follows = ["test"]
-
-[target.rustfmt]
-runner = "rustfmt"
-rung = "format"
-version = "1.11.0-stable"
-follows = ["test"]
-"#,
-    )]);
-    for rung in ["lint", "typecheck", "format"] {
-        let out = p.run(&["plan", "--rung", rung], &[]);
-        assert!(out.status.success(), "{rung}: {}", stderr(&out));
-    }
 }
 
 #[cfg(feature = "schema")]

@@ -31,9 +31,6 @@ pub const THREADS_PATTERN: &str = r"^((100|[1-9]?[0-9])%|0|[1-9][0-9]*)$";
 pub const MEMORY_PATTERN: &str =
     r"^((100|[1-9]?[0-9])%|(0|[1-9][0-9]*)(\.[0-9]+)?(KiB|MiB|GiB|TiB))$";
 
-/// The form of a percentage alone.
-pub const PERCENT_PATTERN: &str = r"^(100|[1-9]?[0-9])%$";
-
 /// What an amount counts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Unit {
@@ -151,7 +148,6 @@ mod tests {
         ];
         check(THREADS_PATTERN, Unit::Threads, &texts);
         check(MEMORY_PATTERN, Unit::Memory, &texts);
-        check(PERCENT_PATTERN, Unit::Percent, &texts);
     }
 
     #[test]

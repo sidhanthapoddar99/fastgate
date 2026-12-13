@@ -91,19 +91,6 @@ impl Backend {
         }
     }
 
-    /// The run Job this process runs inside, named by the variable its launcher set.
-    pub fn current(&self) -> Result<Option<Handle>, String> {
-        let Some(name) = std::env::var_os(super::start::RUN_JOB_ENV) else {
-            return Ok(None);
-        };
-        let name = name
-            .into_string()
-            .map_err(|_| "the run Job's name is not text".to_owned())?;
-        let unit = Unit::enclosing_job(&name, crate::capabilities::Applied::not_asked())
-            .map_err(|e| e.to_string())?;
-        Ok(Some(unit.handle().clone()))
-    }
-
     /// A run Job found by its name cannot be ended by another process: only its launcher holds
     /// a handle that ends it, so it is gone or it waits for its launcher.
     pub fn reopen(&self, handle: &Handle) -> Result<Reopened, String> {

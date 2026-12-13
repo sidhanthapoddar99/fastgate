@@ -234,6 +234,36 @@ fn a_cap_distinguishes_startup_from_the_running_workload() {
     }
 }
 
+/// The failed kill releases the child, which then exits 0 on its own after its cap.
+#[test]
+fn a_kill_that_fails_before_the_child_exits_zero_is_never_a_natural_end() {
+    let mut child = Command::new("sh")
+        .args(["-c", "read release; exit 0"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("sh starts");
+    let mut release = child.stdin.take().expect("the release pipe");
+    let mut d = capture(
+        Producer::from_child(child),
+        &Limits {
+            cap: Some(Duration::from_millis(100)),
+            grace: Duration::ZERO,
+        },
+        Instant::now(),
+        ByteBudget::new(1024),
+        &mut || {
+            io::Write::write_all(&mut release, b"release\n").expect("release the child");
+            false
+        },
+    )
+    .expect("monitors start");
+    assert_eq!(d.exit, Some(0));
+    assert_eq!(d.termination, Termination::StartupCap);
+    crate::producer::reap(d.child.take().expect("the exited leader")).expect("reap");
+}
+
 #[test]
 fn a_leader_that_exits_before_its_output_closes_is_timed_at_its_exit_and_drained_to_the_end() {
     let child = producer("(sleep 0.4; echo late) & echo early; exit 0");

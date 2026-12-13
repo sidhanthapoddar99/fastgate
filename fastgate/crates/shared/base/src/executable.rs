@@ -34,20 +34,6 @@ pub fn is_executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && native(path, &metadata))
 }
 
-/// Marks an existing regular file executable on platforms that require permission bits.
-pub fn mark_executable(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-    }
-    #[cfg(windows)]
-    {
-        let _ = path;
-        Ok(())
-    }
-}
-
 #[cfg(unix)]
 fn native(_: &Path, metadata: &fs::Metadata) -> bool {
     use std::os::unix::fs::PermissionsExt;

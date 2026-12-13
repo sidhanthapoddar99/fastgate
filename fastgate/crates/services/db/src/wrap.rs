@@ -66,15 +66,6 @@ pub fn wrap_scoped(
         )
         .boxed()
     })?;
-    wrap_inner(run_file, program, args, true)
-}
-
-fn wrap_inner(
-    run_file: &Path,
-    program: &OsString,
-    args: &[OsString],
-    tracks_descendants: bool,
-) -> fastgate_diag::Result<Ended> {
     // Held from here, so a signal during the copy or after-copy keeps the test from starting and
     // still lets the copy be cleaned up and the attempt recorded.
     let guard = Guard::install().map_err(|e| {
@@ -90,7 +81,7 @@ fn wrap_inner(
     };
     let rf = read_run_file(run_file, &mut rec)?;
     write_record(&rf.cases_dir, &rec)?;
-    let result = run(&rf, &guard, program, args, &mut rec, tracks_descendants);
+    let result = run(&rf, &guard, program, args, &mut rec);
     if let Err(d) = &result {
         rec.status = BROKER_FAILED;
         rec.error = Some(d.cause.clone());
@@ -124,7 +115,6 @@ fn run(
     program: &OsString,
     args: &[OsString],
     rec: &mut CaseRecord,
-    tracks_descendants: bool,
 ) -> fastgate_diag::Result<(ExitStatus, Vec<Diagnostic>)> {
     let opened = lifecycle::open(rf, rec.case.as_deref(), By::Wrap, std::process::id())?;
     rec.copy = opened.lease.name.clone();
@@ -133,26 +123,21 @@ fn run(
     rec.copy_timings = opened.copy_timings;
     rec.after_copy_ms = opened.after_copy_ms;
     let child = run_child(rf, guard, &opened, program, args, rec);
-    let warnings = finish_copy(rf, &opened, rec, tracks_descendants);
+    let warnings = finish_copy(rf, &opened, rec);
     let status = child?;
     record_exit(&status, rec);
     Ok((status, warnings))
 }
 
-fn finish_copy(
-    rf: &RunFile,
-    opened: &Opened,
-    rec: &mut CaseRecord,
-    tracks_descendants: bool,
-) -> Vec<Diagnostic> {
-    let result = if tracks_descendants && !descendants_retired() {
+fn finish_copy(rf: &RunFile, opened: &Opened, rec: &mut CaseRecord) -> Vec<Diagnostic> {
+    let result = if !descendants_retired() {
         Err(Diagnostic::error(
             &code::DROP_FAILED,
             "the case still has descendants, so the session will retire its copy",
         )
         .boxed())
     } else {
-        cleanup_copy(rf, opened, rec, tracks_descendants)
+        cleanup_copy(rf, opened, rec)
     };
     result
         .err()
@@ -167,13 +152,8 @@ fn finish_copy(
         .collect()
 }
 
-fn cleanup_copy(
-    rf: &RunFile,
-    opened: &Opened,
-    rec: &mut CaseRecord,
-    tracks_descendants: bool,
-) -> fastgate_diag::Result<()> {
-    if tracks_descendants && let Some(hook_ms) = lifecycle::pool::defer(rf, opened)? {
+fn cleanup_copy(rf: &RunFile, opened: &Opened, rec: &mut CaseRecord) -> fastgate_diag::Result<()> {
+    if let Some(hook_ms) = lifecycle::pool::defer(rf, opened)? {
         rec.before_drop_ms = hook_ms;
         rec.drop_deferred = true;
         return Ok(());

@@ -1,6 +1,6 @@
 mod timing_history;
 
-use crate::common::{Sample, code, git, stderr, stdout};
+use crate::common::{Sample, code, conforms, git, stderr, stdout};
 use fastgate_analytics::Store;
 use fastgate_analytics::timings::{Completion, RunRow, TargetRow};
 use fastgate_store::{Home, Located, ProjectId, Source};
@@ -51,7 +51,7 @@ fn status_finds_each_targets_latest_result_in_this_checkout() {
 
     let (doc, output) = sample.json(&["status"]);
     assert_eq!(code(&output), 0, "{}", stdout(&output));
-    validate(&sample, "status", &doc);
+    conforms(&sample, &["status"], &doc);
     let latest = &doc["worktree"]["targets"]["t"];
     assert_eq!(latest["run_id"], "newer");
     assert_eq!(latest["status"], "passed");
@@ -158,7 +158,7 @@ fn last_can_find_a_failure_behind_a_newer_pass_in_one_worktree() {
     let (failed, out) = sample.json(&["last", "--failed"]);
     assert_eq!(code(&out), 0, "{}", stdout(&out));
     assert_eq!(report(&failed)["exit_code"], 1);
-    validate(&sample, "last", &failed);
+    conforms(&sample, &["last"], &failed);
     let managed = sample.home.path().join("fastgate/logs");
     let saved = std::path::Path::new(failed["last"]["report_path"].as_str().unwrap())
         .parent()
@@ -248,13 +248,6 @@ fn report(doc: &Value) -> &Value {
     let report = &doc["last"]["report"];
     assert_eq!(report["command"], "run", "{doc:#}");
     report
-}
-
-fn validate(sample: &Sample, name: &str, document: &Value) {
-    let (schema, shown) = sample.json(&["schema", name]);
-    assert_eq!(code(&shown), 0);
-    let validator = jsonschema::validator_for(&schema["schema"]).unwrap();
-    assert!(validator.is_valid(document), "{document:#}");
 }
 
 fn home(sample: &Sample) -> Home {

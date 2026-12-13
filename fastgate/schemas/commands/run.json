@@ -399,8 +399,7 @@
           "enum": [
             "charged pages",
             "commit",
-            "footprint",
-            "resident"
+            "footprint"
           ],
           "description": "What a kernel memory cap counts."
         },
@@ -697,7 +696,6 @@
             "cgroup slice",
             "job commit",
             "footprint, sampled, at least",
-            "resident, sampled, at least",
             "none"
           ],
           "description": "What the peak covers: a cgroup slice on Linux, a Job's commit on Windows, and on macOS a sampled sum, which is a lower bound; `none` when nothing measured it."

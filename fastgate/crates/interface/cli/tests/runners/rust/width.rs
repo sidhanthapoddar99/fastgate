@@ -1,29 +1,11 @@
 //! A Rust target's report counts its cases' CPU and says where its time went.
 
-use super::{project, run};
+use super::{burning, project, run};
 use serde_json::Value;
 use std::fs::{self, File};
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::time::{Duration, Instant};
-
-/// Two cases that each use 1.5 s of CPU, read from the kernel's own count for the case process,
-/// so a busy machine stretches their wall time and never their CPU.
-const BURN: &str = r#"
-fn cpu_ticks() -> u64 {
-    let stat = std::fs::read_to_string("/proc/self/stat").unwrap();
-    let fields: Vec<&str> = stat[stat.rfind(')').unwrap() + 2..].split(' ').collect();
-    fields[11].parse::<u64>().unwrap() + fields[12].parse::<u64>().unwrap()
-}
-fn burn() {
-    let mut x = 0_u64;
-    while cpu_ticks() < 150 {
-        for i in 0..100_000 { x = std::hint::black_box(x.wrapping_mul(31).wrapping_add(i)); }
-    }
-}
-#[test] fn burns_one() { burn(); }
-#[test] fn burns_two() { burn(); }
-"#;
 
 fn measured(target: &Value) -> bool {
     target["peak_scope"] == "cgroup slice"
@@ -31,7 +13,7 @@ fn measured(target: &Value) -> bool {
 
 #[test]
 fn two_busy_cases_count_their_cpu_and_the_phases_are_reported_apart() {
-    let sample = project(BURN);
+    let sample = project(&burning(150, &["burns_one", "burns_two"]));
     let report = run(&sample, 0);
     let target = &report["targets"][0];
     let phases = &target["phases"];
@@ -63,7 +45,7 @@ fn two_busy_cases_count_their_cpu_and_the_phases_are_reported_apart() {
 
 #[test]
 fn a_held_cargo_lock_is_reported_as_lock_wait() {
-    let sample = project(BURN.replace("150", "1").as_str());
+    let sample = project(&burning(1, &["burns_one", "burns_two"]));
     let root = sample.dir.path();
     let dir = root.join("target/debug");
     fs::create_dir_all(&dir).expect("target directory");

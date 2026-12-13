@@ -80,7 +80,7 @@ fn drain(mgmt: &mut Conn, name: &str) -> fastgate_diag::Result<()> {
     }
 }
 
-fn sql(error: PgError) -> Box<Diagnostic> {
+pub(crate) fn sql(error: PgError) -> Box<Diagnostic> {
     failed(format!(
         "could not change a worker copy's admission: {error}"
     ))

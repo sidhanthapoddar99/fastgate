@@ -48,25 +48,29 @@ fn snapshot() -> String {
         target.prefix(marker, &names),
     );
     let part = run.target(4);
+    let isolated = Environment {
+        isolated: true,
+        ..Environment::default()
+    };
     render(
         &mut out,
         "start in a slice",
-        start_prefix(Some(&part), marker, &names),
+        startup_prefix(Some(&part), marker, &names, Environment::default()),
     );
     render(
         &mut out,
         "isolated start in a slice",
-        start_isolated_prefix(Some(&part), marker, &names),
+        startup_prefix(Some(&part), marker, &names, isolated),
     );
     render(
         &mut out,
         "start without a slice",
-        start_prefix(None, marker, &names),
+        startup_prefix(None, marker, &names, Environment::default()),
     );
     render(
         &mut out,
         "isolated start without a slice",
-        start_isolated_prefix(None, marker, &names),
+        startup_prefix(None, marker, &names, isolated),
     );
     out
 }

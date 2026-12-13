@@ -1,6 +1,5 @@
 use super::{LIB, code, fs, project, report};
 use std::path::Path;
-use std::process::Command;
 
 #[test]
 fn a_rust_edit_selecting_every_lint_unit_skips_cargo_graph_discovery() {
@@ -116,61 +115,22 @@ fn rustfmt_reads_target_edition_and_defers_to_its_config() {
     }
 }
 
+/// `cargo fmt` finds a module only through a plain `mod` line, so each file and folder of the
+/// commands needs one, or its code is never formatted.
 #[test]
-fn cargo_fmt_checks_command_modules_from_the_crate_root() {
-    let fixture = tempfile::tempdir().unwrap();
-    let root = fixture.path();
-    let commands = root.join("src/commands");
-    fs::create_dir_all(&commands).unwrap();
-    fs::write(root.join("src/main.rs"), "mod commands;\n\nfn main() {}\n").unwrap();
-    fs::write(
-        root.join("Cargo.toml"),
-        "[package]\nname = 'format-commands'\nversion = '0.0.0'\nedition = '2024'\n[workspace]\n",
-    )
-    .unwrap();
-    fs::write(
-        commands.join("mod.rs"),
-        include_str!("../../../src/commands/mod.rs"),
-    )
-    .unwrap();
-    stub_command_modules(&commands);
-
-    fs::write(commands.join("run.rs"), "pub const SENTINEL:u8=0;\n").unwrap();
-    let cargo_fmt = || {
-        let cargo = Path::new(env!("CARGO"));
-        Command::new(cargo)
-            .current_dir(root)
-            .env("RUSTFMT", cargo.with_file_name("rustfmt"))
-            .args(["fmt", "--check"])
-            .output()
-            .unwrap()
-    };
-    let red = cargo_fmt();
-    assert!(
-        !red.status.success()
-            && String::from_utf8_lossy(&red.stdout).contains("src/commands/run.rs:"),
-        "{red:?}"
-    );
-
-    fs::write(commands.join("run.rs"), "pub const SENTINEL: u8 = 0;\n").unwrap();
-    let green = cargo_fmt();
-    assert!(green.status.success(), "{green:?}");
-}
-
-fn stub_command_modules(target: &Path) {
+fn every_command_module_is_declared_where_cargo_fmt_finds_it() {
     let commands = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/commands");
-    for entry in fs::read_dir(commands).unwrap() {
+    let text = fs::read_to_string(commands.join("mod.rs")).unwrap();
+    let declared: Vec<&str> = text
+        .lines()
+        .map(|line| line.strip_prefix("pub(crate) ").unwrap_or(line))
+        .collect();
+    for entry in fs::read_dir(&commands).unwrap() {
         let path = entry.unwrap().path();
-        let filename = path.file_name().unwrap();
-        if filename == "mod.rs" {
-            continue;
-        }
-        if path.extension().is_some_and(|ext| ext == "rs") || path.join("mod.rs").is_file() {
-            fs::write(
-                target.join(filename).with_extension("rs"),
-                "pub const STUB: u8 = 0;\n",
-            )
-            .unwrap();
-        }
+        let name = path.file_stem().unwrap().to_str().unwrap();
+        assert!(
+            name == "mod" || declared.contains(&format!("mod {name};").as_str()),
+            "`src/commands/mod.rs` has no plain `mod {name};` line"
+        );
     }
 }

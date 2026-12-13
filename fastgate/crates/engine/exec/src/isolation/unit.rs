@@ -12,7 +12,6 @@ mod create;
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod retire;
 #[cfg(windows)]
 mod windows;
@@ -24,7 +23,7 @@ pub(super) use windows::create_job;
 #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
 pub(super) use create::create_fake;
 #[cfg(target_os = "linux")]
-pub(super) use create::{create_group, create_slice, create_target, group_leader};
+pub(super) use create::{create_group, create_slice, create_target};
 #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
 pub(super) use create::{refuse_beyond_nested, refuse_beyond_run, refuse_limits, refuse_slice};
 #[cfg(target_os = "linux")]
@@ -119,7 +118,7 @@ enum Os {
     /// A fake backend's unit.
     #[cfg(all(target_os = "linux", any(test, feature = "test-isolation")))]
     Fake(super::fake::unit::FakeUnit),
-    /// A Job, made by this process or the run Job it runs inside.
+    /// A Job this process made.
     #[cfg(windows)]
     Job(windows::JobUnit),
     /// A session this process leads, or a process group inside one.
@@ -213,13 +212,7 @@ impl Unit {
 
     /// The unit's evidence, read to its backend's retirement bar.
     fn shown(&self, kind: Kind) -> crate::capabilities::Evidence {
-        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-        return self.seen(kind.retirement());
-        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-        {
-            let _ = kind;
-            match self.os {}
-        }
+        self.seen(kind.retirement())
     }
 
     /// Whether units nested in this one can run side by side: only when each one's retirement can
@@ -300,17 +293,6 @@ impl Unit {
         return self.close_job();
         #[cfg(target_os = "macos")]
         return self.close_darwin();
-        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-        match self.os {}
-    }
-}
-
-/// No unit can be made where no backend is built, so no stop can reach one.
-#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-impl Unit {
-    pub fn stop(&self, step: super::stop::StopStep) -> Result<super::stop::StopSent, String> {
-        let _ = step;
-        match self.os {}
     }
 }
 

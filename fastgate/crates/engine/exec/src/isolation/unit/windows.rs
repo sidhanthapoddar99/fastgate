@@ -46,8 +46,6 @@ impl RunWatch {
 #[derive(Debug)]
 pub(in crate::isolation) struct JobUnit {
     job: Arc<Job>,
-    /// Whether this process made the Job and holds its only handle.
-    made: bool,
     run: Option<RunWatch>,
     started: Instant,
 }
@@ -145,7 +143,6 @@ pub(in crate::isolation) fn create_job(
         applied: limits::applied(spec, &read),
         os: Os::Job(JobUnit {
             job,
-            made: true,
             run,
             started: Instant::now(),
         }),
@@ -153,38 +150,6 @@ pub(in crate::isolation) fn create_job(
 }
 
 impl Unit {
-    /// The run Job this process was started in, found by `name`, whose launcher is this process's
-    /// parent. The launcher holds the Job, so this process neither ends nor closes it.
-    pub fn enclosing_job(name: &str, applied: crate::capabilities::Applied) -> io::Result<Self> {
-        if !crate::isolation::job::is_run_job_name(name) {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "no run Job name",
-            ));
-        }
-        let job = Arc::new(Job::open(name).map_err(crate::isolation::job::os::os_error)?);
-        if !job.holds_self()? {
-            return Err(io::Error::other("this process is not in the named run Job"));
-        }
-        let launcher = Identity::parent()?
-            .ok_or_else(|| io::Error::other("this process's launcher has exited"))?;
-        let session = crate::isolation::job::os::session().map_err(io::Error::other)?;
-        Ok(Self {
-            handle: Handle::Job {
-                name: name.to_owned(),
-                launcher,
-                session,
-            },
-            applied,
-            os: Os::Job(JobUnit {
-                run: Some(RunWatch::new(job.clone())),
-                job,
-                made: false,
-                started: Instant::now(),
-            }),
-        })
-    }
-
     fn job_unit(&self) -> &JobUnit {
         match &self.os {
             Os::Job(unit) => unit,
@@ -193,13 +158,7 @@ impl Unit {
 
     /// Starts `plan` in this unit's Job, suspended until the returned process is released.
     pub fn spawn_job(&self, plan: &Plan<'_>) -> io::Result<Held> {
-        let unit = self.job_unit();
-        if !unit.made {
-            return Err(io::Error::other(
-                "work starts in a Job this process made, never in the run Job it runs inside",
-            ));
-        }
-        spawn(&unit.job, plan).map(Held::new)
+        spawn(&self.job_unit().job, plan).map(Held::new)
     }
 
     /// Starts `plan` in this unit's Job, suspended until resumed. With `outer`, the process is
@@ -214,11 +173,6 @@ impl Unit {
         removed: &[&str],
     ) -> io::Result<JobChild> {
         let unit = self.job_unit();
-        if !unit.made {
-            return Err(io::Error::other(
-                "work starts in a Job this process made, never in the run Job it runs inside",
-            ));
-        }
         match outer {
             Some(outer) => spawn_env(&[&outer.job_unit().job, &unit.job], plan, inherit, removed),
             None => spawn_env(&[&unit.job], plan, inherit, removed),
@@ -241,8 +195,7 @@ impl Unit {
         }
     }
 
-    /// Ends every process of the unit. A Job has no polite stop. The run Job this process runs
-    /// inside is ended by its launcher, never by this process.
+    /// Ends every process of the unit. A Job has no polite stop.
     pub fn stop(&self, step: StopStep) -> Result<StopSent, String> {
         if step == StopStep::Polite {
             return Ok(StopSent::Unavailable {
@@ -250,24 +203,15 @@ impl Unit {
                 why: "a Job has no polite stop",
             });
         }
-        let unit = self.job_unit();
-        if !unit.made {
-            return Err("this process runs inside the run Job; its launcher ends it".into());
-        }
-        unit.job.terminate().map_err(|e| e.to_string())?;
+        self.job_unit().job.terminate().map_err(|e| e.to_string())?;
         Ok(StopSent::Sent(step))
     }
 
     /// Writes to `file` this process's proof that the unit's Job is empty, once the kernel counts
-    /// no process in it. Only the process that made the Job and holds its only handle can prove
-    /// that nothing will join it, so any other unit, or a Job that still holds a process, is an
-    /// error and leaves no proof.
+    /// no process in it. This process made the Job and holds its only handle, so nothing can join
+    /// it after that. A Job that still holds a process is an error and leaves no proof.
     pub fn note_empty(&self, file: &std::path::Path) -> Result<(), String> {
-        let unit = self.job_unit();
-        if !unit.made {
-            return Err("only the process that made a Job can prove it empty".into());
-        }
-        match unit.job.active() {
+        match self.job_unit().job.active() {
             Ok(0) => {}
             Ok(n) => return Err(format!("the Job still holds {n} process(es)")),
             Err(e) => return Err(format!("the Job's processes could not be counted: {e}")),
@@ -312,9 +256,6 @@ impl Unit {
     /// Ends a unit this process made and waits until the kernel counts no process in it.
     pub(super) fn close_job(&self) -> Result<(), String> {
         let unit = self.job_unit();
-        if !unit.made {
-            return Ok(());
-        }
         unit.job.terminate().map_err(|e| e.to_string())?;
         let mut last = Ok(());
         let empty = poll::wait(Duration::from_secs(10), || match unit.job.active() {

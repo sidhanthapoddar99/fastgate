@@ -443,6 +443,18 @@ fn an_unread_probe_plans_nothing_stronger_than_absent() {
     for profile in Profile::ALL {
         let driver = Driver::new(profile, &[Fault::ProbeUnread]).expect("driver");
         let declared = driver.declared();
+        for probed in [
+            &declared.memory_cap,
+            &declared.memory_soft,
+            &declared.swap_off,
+            &declared.cpu_weight,
+            &declared.write_cap,
+        ] {
+            assert!(
+                matches!(probed, Probed::Unread(_)),
+                "{profile:?}: {probed:?}"
+            );
+        }
         assert_eq!(
             plan(&declared, &Asked::memory(), Guard::Required),
             Err(Refusal::MemoryGuard),

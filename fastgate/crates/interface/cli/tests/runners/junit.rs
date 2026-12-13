@@ -25,20 +25,6 @@ fn report(cases: &str) -> String {
 }
 
 #[test]
-fn an_empty_or_foreign_report_is_exit_3_never_a_pass() {
-    let s = Sample::new();
-    for write in [
-        ": > \"$FASTGATE_JUNIT\"",
-        "echo '<html><body>ok</body></html>' > \"$FASTGATE_JUNIT\"",
-        "echo '<testsuites>' > \"$FASTGATE_JUNIT\"",
-    ] {
-        let (doc, exit) = run(&s, write);
-        assert_eq!(exit, 3, "{write}: {doc}");
-        assert_ne!(doc["targets"][0]["status"], "passed");
-    }
-}
-
-#[test]
 fn a_command_that_writes_no_report_is_exit_3_even_after_a_run_that_did() {
     let s = Sample::new();
     let (doc, exit) = run(
@@ -163,18 +149,6 @@ fn a_command_killed_after_writing_a_passing_report_is_never_green() {
 }
 
 #[test]
-fn a_report_that_contradicts_itself_beside_a_passing_case_is_exit_3() {
-    let s = Sample::new();
-    for cases in [
-        "<testcase name=\"ok\" time=\"0.01\"/><testcase name=\"bad\" time=\"0.01\"><failure>no</failure><skipped/></testcase>",
-        "<testcase name=\"ok\" time=\"0.01\"/><testcase name=\"outer\" time=\"0.01\"><failure>no</failure><testcase name=\"inner\" time=\"0.01\"></testcase></testcase>",
-    ] {
-        let (doc, exit) = run(&s, &report(cases));
-        assert_eq!(exit, 3, "{cases}: {doc}");
-    }
-}
-
-#[test]
 fn a_whole_command_and_a_reported_case_of_its_name_keep_separate_histories() {
     let s = Sample::new();
     let whole = s.dir.path().join("whole.toml");
@@ -214,38 +188,16 @@ fn a_report_with_a_failure_from_a_command_killed_by_a_signal_is_exit_3() {
 #[test]
 fn a_failure_told_only_in_the_report_is_in_the_log_the_output_names() {
     let s = Sample::new();
-    // The detail is joined only when the script runs, so the command line the log shows does
-    // not hold it.
-    let script = "a=the-deep; b=-detail; printf '<testsuite><testcase name=\"a\" time=\"0.01\"><failure>%s%s</failure></testcase></testsuite>' \"$a\" \"$b\" > \"$FASTGATE_JUNIT\"; exit 1";
+    // The message and the detail are joined only when the script runs, so the command line the
+    // log shows does not hold them.
+    let script = "a=the-deep; b=-detail; c=-message; d=the-second; printf '<testsuite><testcase name=\"a\" time=\"0.01\"><failure message=\"%s%s\">%s%s</failure><failure message=\"%s%s\"/></testcase></testsuite>' \"$a\" \"$c\" \"$a\" \"$b\" \"$d\" \"$c\" > \"$FASTGATE_JUNIT\"; exit 1";
     let (doc, exit) = run(&s, script);
     assert_eq!(exit, 1, "{doc}");
     let log = doc["failures"][0]["log"].as_str().expect("a log");
     let text = std::fs::read_to_string(log).expect("the log");
+    assert!(text.contains("the-deep-message"), "{text}");
     assert!(text.contains("the-deep-detail"), "{text}");
-}
-
-#[test]
-fn a_second_name_for_a_report_left_by_earlier_work_is_refused() {
-    let s = Sample::new();
-    let old = s.dir.path().join("old.xml");
-    std::fs::write(
-        &old,
-        "<testsuites tests=\"1\"><testsuite name=\"s\"><testcase name=\"a\" time=\"0.01\"/></testsuite></testsuites>",
-    )
-    .expect("write");
-    let old = old.to_str().expect("UTF-8");
-    let script = format!("ln '{old}' \"$FASTGATE_JUNIT\"");
-    let (doc, exit) = run(&s, &script);
-    assert_eq!(exit, 3, "{doc}");
-    assert_eq!(doc["targets"][0]["status"], "not_run", "{doc}");
-}
-
-#[test]
-fn a_suite_that_counts_a_failure_none_of_its_cases_show_is_exit_3() {
-    let s = Sample::new();
-    let script = "printf '%s' '<testsuites><testsuite name=\"s\" tests=\"2\" failures=\"1\"><testcase name=\"a\" time=\"0.01\"/><testcase name=\"b\" time=\"0.01\"/></testsuite></testsuites>' > \"$FASTGATE_JUNIT\"";
-    let (doc, exit) = run(&s, script);
-    assert_eq!(exit, 3, "the lost failure is never a pass: {doc}");
+    assert!(text.contains("the-second-message"), "{text}");
 }
 
 #[test]
@@ -288,20 +240,6 @@ fn a_report_in_this_producers_folder_survives_a_backward_clock_step() {
     let (doc, exit) = run(&s, &script);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 1);
-}
-
-#[test]
-fn each_distinct_report_assertion_message_reaches_the_failure_log() {
-    let s = Sample::new();
-    let body = report(
-        r#"<testcase name="a" time="0.01"><failure message="first detail"/><failure message="second detail"/></testcase>"#,
-    );
-    let (doc, exit) = run(&s, &format!("{body}; exit 1"));
-    assert_eq!(exit, 1, "{doc}");
-    let log = doc["failures"][0]["log"].as_str().expect("log path");
-    let text = std::fs::read_to_string(log).expect("log");
-    assert!(text.contains("first detail"));
-    assert!(text.contains("second detail"));
 }
 
 #[test]

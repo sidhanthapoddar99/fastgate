@@ -1,5 +1,5 @@
 use super::{CONFIG, Sample, code, fifo, fixture, gate, guard_off};
-use crate::common::LIGHT_JOBS;
+use crate::common::{LIGHT_JOBS, conforms};
 use serde_json::Value;
 use std::{
     fs,
@@ -149,7 +149,5 @@ owns = ["noise.txt"]
             .any(|item| { item["code"] == "FG6916" && item["target"] == "noisy" }),
         "{doc}"
     );
-    let (schema, out) = sample.json(&["schema", "gate"]);
-    assert_eq!(code(&out), 0);
-    jsonschema::validate(&schema["schema"], &doc).unwrap();
+    conforms(&sample, &["gate"], &doc);
 }

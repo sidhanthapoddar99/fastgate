@@ -246,14 +246,15 @@ mod tests {
         );
     }
 
-    /// The rows the case supervisors off Linux show keep their words when built from what they
-    /// declare.
+    /// The rows the backends off Linux show keep their words when built from what they declare.
     #[test]
     fn the_off_linux_rows_keep_their_words() {
+        let kernel = Probed::Known(Enforcement::Kernel);
+        let job = Declared::job(kernel.clone(), kernel);
         let rows: Vec<String> = [
-            memory_cap(&Declared::windows_supervisor()),
-            memory_cap(&Declared::macos_supervisor()),
-            write_cap(&Declared::windows_supervisor()),
+            memory_cap(&job),
+            memory_cap(&Declared::darwin(Ok(1))),
+            write_cap(&job),
         ]
         .iter()
         .map(row)

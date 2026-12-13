@@ -59,7 +59,6 @@ pub enum PolicerEvent<'a> {
     StopSent,
     /// The victim retired; the sample was taken after.
     VictimRetired(Sample<'a>),
-    LeaseEnding,
 }
 
 /// The unit with the largest footprint in `targets`; the first one on a tie. The lease when no
@@ -82,7 +81,6 @@ impl Policer {
     pub fn advance(self, event: PolicerEvent<'_>) -> Result<Self, Illegal> {
         let illegal = || Illegal::new(self.name(), event.name());
         match (self, event) {
-            (_, PolicerEvent::LeaseEnding) => Ok(Self::Done),
             (Self::Done, PolicerEvent::Sample(_)) => Ok(Self::Done),
             (Self::Watching, PolicerEvent::Sample(sample)) => Ok(if sample.over() {
                 Self::over(&sample)
@@ -131,7 +129,6 @@ impl PolicerEvent<'_> {
             Self::Sample(_) => "sample",
             Self::StopSent => "stop-sent",
             Self::VictimRetired(_) => "victim-retired",
-            Self::LeaseEnding => "lease-ending",
         }
     }
 }

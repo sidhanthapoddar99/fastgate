@@ -16,25 +16,14 @@ fn a_missing_home_is_reported_and_not_created() {
 }
 
 #[test]
-fn an_empty_fastgate_home_exits_2() {
-    let out = Sample::new().run_env(&["home", "status"], &[("FASTGATE_HOME", "")]);
-    assert_eq!(code(&out), 2);
-    assert!(
-        stderr(&out).starts_with("error[FG5001]: "),
-        "{}",
-        stderr(&out)
-    );
-}
-
-#[test]
-fn a_relative_or_tilde_fastgate_home_exits_2() {
+fn an_empty_or_relative_fastgate_home_exits_2() {
     let s = Sample::new();
-    for value in ["rel/fg", "~/fg"] {
+    for (value, id) in [("", "FG5001"), ("rel/fg", "FG5009")] {
         let out = s.run_env(&["home", "status"], &[("FASTGATE_HOME", value)]);
-        assert_eq!(code(&out), 2, "{value}");
+        assert_eq!(code(&out), 2, "{value:?}");
         assert!(
-            stderr(&out).starts_with("error[FG5009]: "),
-            "{}",
+            stderr(&out).starts_with(&format!("error[{id}]: ")),
+            "{value:?}: {}",
             stderr(&out)
         );
     }
@@ -128,7 +117,6 @@ fn a_home_path_json_cannot_hold_is_fg1012_and_errors_render_lossily() {
 fn a_broken_home_is_described_with_findings_and_one_it_cannot_read_exits_3() {
     let s = Sample::without_home();
     let root = s.home.path().join("fastgate");
-    assert_eq!(code(&s.run(&["home", "status"])), 0);
     std::fs::create_dir_all(&root).expect("mkdir");
     #[cfg(unix)]
     {

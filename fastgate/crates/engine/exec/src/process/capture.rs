@@ -6,20 +6,14 @@ use fastgate_diag::Diagnostic;
 use std::time::{Duration, Instant};
 
 mod budget;
-#[cfg(target_os = "linux")]
-mod case;
 #[cfg(not(target_os = "linux"))]
 mod home;
 #[cfg(target_os = "linux")]
 mod launch;
 #[cfg(target_os = "linux")]
 mod linux;
-#[cfg(target_os = "linux")]
-mod pipe;
 mod sealed;
 pub use budget::{ByteBudget, MAX_OUTPUT};
-#[cfg(target_os = "linux")]
-pub use case::{RawOutput, capture_case};
 #[cfg(not(target_os = "linux"))]
 pub use home::Session;
 #[cfg(not(target_os = "linux"))]
@@ -30,8 +24,6 @@ pub use linux::Session;
 pub(super) use linux::stop_scopes;
 #[cfg(all(test, target_os = "linux"))]
 use linux::*;
-#[cfg(target_os = "linux")]
-pub use pipe::OutputPipes;
 
 /// How long a capture gives the command's descendants to retire after it exits.
 pub const GRACE: Duration = Duration::from_secs(2);

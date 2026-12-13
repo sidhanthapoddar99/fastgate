@@ -476,6 +476,11 @@ command = ["true"]
     assert_eq!(code(&out), 0, "{terminal}");
     assert_eq!(terminal["verdict"]["state"], "no_work");
     assert_eq!(terminal["verdict"]["targets"]["selected"], 0);
+    let text = stdout(&sample.run(&["run", "--changed", "HEAD"]));
+    assert!(
+        text.contains("no work") && text.contains("every changed path was ignored"),
+        "{text}"
+    );
 }
 
 #[test]

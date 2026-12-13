@@ -22,16 +22,6 @@ impl Home {
         }
     }
 
-    /// Each producer's units hold their kill evidence through `hold`, the enclosing unit's.
-    pub fn holding(mut self, hold: Option<HoldEvidence>) -> Home {
-        match &mut self.os {
-            HomeOs::Linux(home) => home.hold = hold,
-            #[cfg(any(test, feature = "test-isolation"))]
-            HomeOs::Fake(_) => {}
-        }
-        self
-    }
-
     fn linux_arm(&self) -> &LinuxHome {
         match &self.os {
             HomeOs::Linux(home) => home,

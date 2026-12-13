@@ -7,15 +7,16 @@
 //! - I4: a unit keeps its room until a census shows it empty at its backend's bar.
 //! - I5: a dead supervisor frees no room while its tree may run, and a backend that sweeps ends
 //!   the tree once the supervisor is proved dead.
-//! - I6: a unit is retired by its census, never by its leader's exit.
+//! - I6: a unit is retired by its census, never by its leader's exit. The I4 test and the
+//!   scenario test check it.
 //! - I7: no unit claims a limit it did not get.
 //! - I8: an unknown answer carries its reason and is read again at the next ask.
 //! - I9: a sweeper never touches a unit whose supervisor lives, or one it cannot prove is the
 //!   run's, and two sweepers that race end the tree once and reach nothing outside it.
 //!
-//! The scenario tests run the run model's unit-level scenarios on every backend: leaves run apart
-//! except in a process group, and a failing leaf stops its siblings. A dead supervisor, an
-//! escaped process and a cap are the I5 and fault tests.
+//! The scenario test runs the run model's unit-level scenario on every backend: leaves run apart
+//! except in a process group, and a hard stop ends a leaf. A dead supervisor, an escaped process
+//! and a cap are the I5 and fault tests.
 //!
 //! The tracking tests check that a unit keeps a process that cleared its environment or whose
 //! parent exited, and that a lease made inside a unit by another process stays inside it. The

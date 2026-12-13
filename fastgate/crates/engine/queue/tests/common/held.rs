@@ -1,11 +1,11 @@
 //! Ownership for a test payload that runs in a queue launcher, including in another cgroup.
 
-use fastgate_queue::machine::procs::{exited_within, pin, same_process, start_of};
+use fastgate_queue::machine::procs::{exited_within, pin, same_process};
 use fastgate_queue::store::LaunchRecord;
 use rustix::process::{Signal, pidfd_send_signal};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::Shutdown;
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -285,29 +285,4 @@ fn stop(pid: &OwnedFd) {
         let _ = pidfd_send_signal(pid, Signal::KILL);
         let _ = exited_within(pid, Duration::from_secs(4));
     }
-}
-
-/// The nested connection-claim helper already runs as a Rust test binary.
-#[allow(dead_code)] // This payload variant is used by the CLI harness only.
-pub(super) fn hold_stdin() {
-    let input = io::stdin();
-    let parent = rustix::process::getppid().expect("launcher parent");
-    let pid = std::process::id();
-    let parent = parent.as_raw_nonzero().get() as u32;
-    let born = start_of(pid).expect("payload start");
-    let launcher_born = start_of(parent).expect("launcher start");
-    let msg = format!("{pid} {born} {parent} {launcher_born}\n");
-    assert_eq!(
-        rustix::io::write(input.as_fd(), msg.as_bytes()),
-        Ok(msg.len())
-    );
-    let mut poll = [rustix::event::PollFd::new(
-        &input,
-        rustix::event::PollFlags::IN,
-    )];
-    let limit = rustix::event::Timespec {
-        tv_sec: 45,
-        tv_nsec: 0,
-    };
-    let _ = rustix::event::poll(&mut poll, Some(&limit));
 }

@@ -3,11 +3,11 @@
 
 use super::harness::{self, FAKES, GRACE, ROLE_ENV, Subject, alive, folder, made, pid_in};
 use crate::capabilities::{CapEvent, Escape, Limit, NotApplied, Probed, Proof};
-use crate::isolation::CreateFault;
 use crate::isolation::fake::{Driver, Fault, Profile, reported};
 use crate::isolation::handle::{Presence, Retirement};
 use crate::isolation::stop::StopReason;
 use crate::isolation::types::CpuClass;
+use crate::isolation::{CreateFault, job};
 use fastgate_base::process::Identity;
 use std::time::Duration;
 
@@ -273,7 +273,8 @@ fn cpu_refused(subject: Subject) {
     let lease = backend.create(None, &spec, &|_| Ok(())).expect("a lease");
     assert!(matches!(
         &lease.applied().cpu_weight,
-        Limit::NotApplied { why: NotApplied::Refused { os }, .. } if !os.is_empty()
+        Limit::NotApplied { asked, why: NotApplied::Refused { os } }
+            if *asked == job::limits::weight(CpuClass::Suite) && os.contains("error 50")
     ));
     let words = crate::capabilities::describe(lease.applied(), None).expect("degraded");
     assert!(

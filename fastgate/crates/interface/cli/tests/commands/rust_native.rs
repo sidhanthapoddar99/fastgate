@@ -107,20 +107,13 @@ fn report_with_env(sample: &Sample, args: &[&str], expected: i32, env: &[(&str, 
 }
 
 #[test]
-fn rust_native_gate_credits_the_lint_run_for_typecheck() {
-    let sample = project();
-    let doc = report(&sample, &["gate", "--all"], 0);
-    let rows = doc["rungs"].as_array().unwrap();
-    assert!(rows.iter().all(|row| row["status"] == "passed"), "{doc:#}");
-    assert_eq!(rows[1]["details"]["outcome"], "checked");
-    assert_eq!(rows[1]["details"]["shared_clippy"]["rust-types"], "clippy");
-}
-
-#[test]
 fn rust_native_fresh_full_gate_runs_identical_clippy_once() {
     let sample = project();
     let (doc, invocations) = fresh_gate_invocations(&sample);
     assert_eq!(invocations, 1, "{doc:#}");
+    let rows = doc["rungs"].as_array().unwrap();
+    assert!(rows.iter().all(|row| row["status"] == "passed"), "{doc:#}");
+    assert_eq!(rows[1]["details"]["outcome"], "checked");
     let lint = &doc["rungs"][0]["details"]["units"];
     let types = &doc["rungs"][1]["details"]["units"];
     let clippy = lint

@@ -55,14 +55,6 @@ pub enum StartFailure {
 
 impl RunSlice {
     /// Checks the manager, records ownership, and submits one guarded slice.
-    pub fn start(
-        run_id: &str,
-        parent: Option<&Path>,
-        record: impl Fn(&SliceClaim) -> Result<(), String>,
-    ) -> Result<Self, StartFailure> {
-        Self::start_until(run_id, parent, client::default_deadline(), record)
-    }
-
     pub fn start_until(
         run_id: &str,
         parent: Option<&Path>,
@@ -236,10 +228,6 @@ impl RunSlice {
 
 use crate::isolation::systemd::cgroup::ROOT as CGROUP_ROOT;
 
-/// The exit of a child that refused to start its work, because it could not see itself under its
-/// slice with swap off.
-pub const REFUSED_EXIT: i32 = 125;
-
 mod start;
 pub(crate) use start::{Environment, clear_isolated_command};
 use start::{check_script, start_transient, wait_script};
@@ -253,36 +241,6 @@ pub fn guard_env(env: &[(String, String)]) -> Vec<(String, String)> {
         .enumerate()
         .map(|(i, (_, v))| (format!("FASTGATE_GUARD_V_{i}"), v.clone()))
         .collect()
-}
-
-pub fn start_prefix(
-    slice: Option<&Slice>,
-    marker: &Path,
-    names: &[&str],
-) -> Result<Vec<String>, String> {
-    start_prefix_with(slice, marker, names, false)
-}
-
-/// Starts a producer with only the explicitly carried variables exported.
-pub fn start_isolated_prefix(
-    slice: Option<&Slice>,
-    marker: &Path,
-    names: &[&str],
-) -> Result<Vec<String>, String> {
-    start_prefix_with(slice, marker, names, true)
-}
-
-fn start_prefix_with(
-    slice: Option<&Slice>,
-    marker: &Path,
-    names: &[&str],
-    isolated: bool,
-) -> Result<Vec<String>, String> {
-    let environment = Environment {
-        isolated,
-        ..Environment::default()
-    };
-    startup_prefix(slice, marker, names, environment)
 }
 
 /// The guarded startup in `slice`, or the startup shell alone without one, with the environment

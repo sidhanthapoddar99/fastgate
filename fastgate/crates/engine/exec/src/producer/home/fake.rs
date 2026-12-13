@@ -379,9 +379,4 @@ impl FakeHome {
             Measure::Absent => Cpu::Unknown,
         }
     }
-
-    /// Cases may start where the imitated backend's stop reaches each case's tree.
-    pub(super) fn authorize_cases(&self, _lease: Option<&Unit>) -> Result<(), String> {
-        Ok(())
-    }
 }

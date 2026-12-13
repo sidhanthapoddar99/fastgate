@@ -93,6 +93,16 @@ fn a_red_part_stops_by_default_and_both_opt_outs_preserve_order_and_shared_steps
             assert_eq!(parts[1]["cases"]["passed"], 1, "{doc}");
             assert_eq!(parts[2]["cases"]["passed"], 1, "{doc}");
             assert_eq!(doc["steps"].as_array().unwrap().len(), 1);
+            let diagnostics = doc["diagnostics"].as_array().unwrap();
+            assert!(
+                diagnostics.iter().any(|row| {
+                    row["code"] == "FG6015"
+                        && row["cause"]
+                            .as_str()
+                            .is_some_and(|cause| cause.contains("shared preparation for prepare"))
+                }),
+                "the serial route says why: {doc}"
+            );
         }
     }
 }
@@ -487,25 +497,6 @@ fn fail_fast_stops_a_started_sibling_and_opt_outs_keep_it_running() {
             assert!(sample.dir.path().join("completed").exists());
         }
     }
-}
-
-#[test]
-fn a_shared_prepare_uses_the_serial_route_and_reports_why() {
-    let sample = Sample::new();
-    config(&sample, PARTS);
-    let (doc, out) = sample.json(&["run", "mix", "--no-fail-fast"]);
-    assert_eq!(code(&out), 1, "{doc}");
-    let diagnostics = doc["diagnostics"].as_array().unwrap();
-    assert!(
-        diagnostics.iter().any(|row| {
-            row["code"] == "FG6015"
-                && row["cause"]
-                    .as_str()
-                    .is_some_and(|cause| cause.contains("shared preparation for prepare"))
-        }),
-        "{doc}"
-    );
-    assert_eq!(order(&sample), "firststepsecondthird");
 }
 
 #[test]

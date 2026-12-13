@@ -131,7 +131,7 @@ impl<'a> Catalog<'a> {
             .ok_or(Starved)?;
         // A run that fails, including one stopped at the deadline, gives no answer to share.
         let output = session
-            .run(&command, false, Vec::new(), remaining, MAX_BYTES)
+            .run(&command, remaining, MAX_BYTES)
             .map_err(|_| Starved)?;
         if output.code != Some(0) {
             return Ok(None);

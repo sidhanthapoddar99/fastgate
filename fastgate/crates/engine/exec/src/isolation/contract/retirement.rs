@@ -1,17 +1,15 @@
-//! I4, I5 and I6: room and width come back only once a unit is shown empty.
+//! I4 and I5: room and width come back only once a unit is shown empty.
 
 use super::harness::{self, ROLE_ENV, SUBJECTS, Subject, alive, ends, folder, made, pid_in};
 use crate::capabilities::OwnerDeath;
 use crate::isolation::handle::{Census, Handle, Presence, Swept};
-use crate::isolation::phase::{UnitEvent, UnitPhase};
-use crate::isolation::stop::StopStep;
 use crate::isolation::{group, signal};
 use fastgate_base::process::Identity;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// A workload that leaves a grandchild behind and exits at once.
-const LEAVES_ONE: &str = "sleep 30 & echo $! > \"$1\"; exit 0";
+/// A workload that leaves a grandchild behind and fails at once.
+const LEAVES_ONE: &str = "sleep 30 & echo $! > \"$1\"; exit 3";
 
 #[test]
 fn i4_a_unit_keeps_its_room_until_a_census_shows_it_empty() {
@@ -28,7 +26,8 @@ fn charged_until_empty(subject: Subject) {
     let dir = folder();
     let left = dir.path().join("left");
     let mut running = made.run(dir.path(), LEAVES_ONE, &[&left]);
-    assert!(running.child.wait().expect("the leader exits").success());
+    let status = running.child.wait().expect("the leader exits");
+    assert_eq!(status.code(), Some(3), "the leader's own exit code");
     let pid = pid_in(&left);
     assert!(alive(pid));
     assert!(
@@ -334,101 +333,4 @@ fn stop_orphaned_slice(unit: &str) {
     let _ = std::process::Command::new("systemctl")
         .args(["--user", "stop", unit])
         .status();
-}
-
-#[test]
-fn i6_a_unit_is_retired_by_its_census_never_by_its_leaders_exit() {
-    harness::each(
-        module_path!(),
-        "i6_a_unit_is_retired_by_its_census_never_by_its_leaders_exit",
-        &SUBJECTS,
-        census_retires,
-    );
-}
-
-fn census_retires(subject: Subject) {
-    let made = made(subject, &[]);
-    let bar = made.target.kind().retirement();
-    let dir = folder();
-    let left = dir.path().join("left");
-    let mut phase = UnitPhase::Creating
-        .advance(UnitEvent::Created(made.target.applied().clone()))
-        .expect("armed");
-    let mut running = made.run(dir.path(), LEAVES_ONE, &[&left]);
-    phase = phase.advance(UnitEvent::Released).expect("populated");
-    running.child.wait().expect("the leader exits");
-    let pid = pid_in(&left);
-    phase = phase.advance(UnitEvent::LeaderExited).expect("draining");
-    let census = made.target.census();
-    phase = phase
-        .advance(UnitEvent::Census { census, bar })
-        .expect("a census");
-    assert_eq!(
-        phase,
-        UnitPhase::Draining,
-        "the leader's exit returned nothing"
-    );
-    made.target.stop(StopStep::Hard).expect("killed");
-    let retired = crate::isolation::poll::wait(Duration::from_secs(5), || {
-        let census = made.target.census();
-        phase = phase
-            .clone()
-            .advance(UnitEvent::Census { census, bar })
-            .expect("a census");
-        matches!(phase, UnitPhase::Retired(_))
-    });
-    assert!(retired, "the census shows the unit empty: {phase:?}");
-    assert!(ends(pid), "retirement ends the leftover process");
-}
-
-#[test]
-fn i6_side_by_side_targets_retire_apart_where_the_backend_allows_it() {
-    harness::each(
-        module_path!(),
-        "i6_side_by_side_targets_retire_apart_where_the_backend_allows_it",
-        &SUBJECTS,
-        retire_apart,
-    );
-}
-
-fn retire_apart(subject: Subject) {
-    let made = made(subject, &[]);
-    let parallel = made.lease.parallel();
-    assert_eq!(
-        parallel,
-        made.backend.declared().parallel,
-        "the unit and its backend agree"
-    );
-    if !parallel {
-        // A group cannot tell one target's tree from another's, so its targets run one by one.
-        assert_eq!(made.lease.kind(), crate::capabilities::Kind::Group);
-        return;
-    }
-    let other = made
-        .backend
-        .create(Some(&made.lease), &harness::target_spec(1), &|_| Ok(()))
-        .expect("a second target");
-    let dir = folder();
-    let mut first = made.run(dir.path(), "exec sleep 30", &[]);
-    let started = dir.path().join("other");
-    let mut command = std::process::Command::new("/bin/sh");
-    command
-        .args(["-c", "echo $$ > \"$1\"; exec sleep 30", "contract"])
-        .arg(&started);
-    let mut second = made
-        .backend
-        .spawn(&other, &command, &dir.path().join("marker-other"))
-        .expect("held")
-        .release()
-        .expect("released");
-    let pid = pid_in(&started);
-    made.retire_target();
-    first.child.wait().expect("reap the first target");
-    assert!(alive(pid), "retiring one target leaves its sibling running");
-    assert!(matches!(other.census(), Census::Populated { .. }));
-    assert!(matches!(
-        other.retire(crate::isolation::stop::StopReason::Cancel, harness::GRACE),
-        crate::isolation::handle::Retirement::Proved(_)
-    ));
-    second.child.wait().expect("reap the second target");
 }

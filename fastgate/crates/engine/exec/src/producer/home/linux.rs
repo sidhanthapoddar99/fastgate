@@ -3,9 +3,7 @@
 //! which reaps their trees as their subreaper. Both place a producer with the startup shell: it
 //! blocks on its gate, and leaves a marker just before the workload's exec.
 
-use super::super::texts::{
-    BAD_ISOLATED_NAME, NATIVE_NEEDS_ALLOCATION, SLICE_NOT_RETIRED, TREE_OUTLIVED_KILL, not_started,
-};
+use super::super::texts::{BAD_ISOLATED_NAME, SLICE_NOT_RETIRED, TREE_OUTLIVED_KILL, not_started};
 use super::super::{Cpu, Exited, Gate, Placement, Producer, Retired, Sample, Sharing, Spec};
 use super::{ComposeFault, Composed, HomeOs, Settled};
 use crate::isolation::group::{retire, tree};
@@ -30,8 +28,6 @@ pub(crate) struct LinuxHome {
     /// The target's slice; none when the guard is off and the run's groups hold its trees.
     slice: Option<Arc<Slice>>,
     grace: Duration,
-    /// How each producer's units hold their kill evidence through the enclosing unit's owner.
-    hold: Option<HoldEvidence>,
     /// The checks that read each producer's units' kill evidence once they retired.
     checks: Mutex<Vec<UnitCheck>>,
 }
@@ -47,7 +43,6 @@ impl LinuxHome {
         Self {
             slice,
             grace,
-            hold: None,
             checks: Mutex::new(Vec::new()),
         }
     }
@@ -74,11 +69,7 @@ impl LinuxHome {
             Some(slice) => Some(Arc::new(slice.case(index, deadline)?)),
             None => None,
         };
-        // A case holds its units' kill evidence the way its target does.
-        Ok(Self {
-            hold: self.hold,
-            ..Self::new(slice, self.grace)
-        })
+        Ok(Self::new(slice, self.grace))
     }
 
     pub(super) fn placement(&self) -> Placement {
@@ -156,7 +147,7 @@ impl LinuxHome {
                 Diagnostic::error(&code::CANNOT_START, why).boxed()
             }
         })?;
-        self.start_composed(&composed, spec.cwd, gate, self.hold)
+        self.start_composed(&composed, spec.cwd, gate, None)
     }
 
     /// The order of a start: the queue's preflight, the slice made ready, the spawn behind the
@@ -370,16 +361,6 @@ impl LinuxHome {
 
     pub(super) fn cpu(&self) -> Cpu {
         super::slice_cpu(self.slice.as_deref())
-    }
-
-    /// A scoped home's cases need the enclosing allocation, and run inside it; a local one's run
-    /// in process groups under this process as their reaper.
-    pub(super) fn authorize_cases(&self, lease: Option<&Unit>) -> Result<(), String> {
-        let lease = lease.and_then(Unit::dir);
-        if self.slice.is_some() && lease.is_none() {
-            return Err(NATIVE_NEEDS_ALLOCATION.to_owned());
-        }
-        crate::process::native_case::verify_allocation(lease).map_err(|why| why.to_string())
     }
 }
 

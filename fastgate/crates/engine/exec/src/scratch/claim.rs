@@ -120,7 +120,6 @@ impl Claim {
     }
 }
 
-/// Gives the unnamed `file` the name `to`, which must not exist yet.
 fn valid(name: &str) -> bool {
     let mut components = Path::new(name).components();
     matches!(components.next(), Some(Component::Normal(part)) if part == name)

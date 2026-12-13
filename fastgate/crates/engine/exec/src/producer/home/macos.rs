@@ -92,10 +92,4 @@ impl DarwinHome {
     pub(super) fn cpu(&self) -> Cpu {
         Cpu::Unknown
     }
-
-    /// A case's process group is stopped through its tracked members and shown empty by its
-    /// census, so cases may start.
-    pub(super) fn authorize_cases(&self, _lease: Option<&Unit>) -> Result<(), String> {
-        Ok(())
-    }
 }

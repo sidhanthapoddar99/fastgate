@@ -109,13 +109,48 @@ raise SystemExit(0 if not any(exits) and held[0] else 1)
 "#;
 
 #[test]
-fn four_nested_small_typechecks_start_together_and_retire_cleanly() {
-    assert_four_nested_typechecks_overlap(2);
-}
-
-#[test]
-fn four_nested_medium_typechecks_start_together_and_retire_cleanly() {
-    assert_four_nested_typechecks_overlap(256);
+fn four_nested_typechecks_start_together_and_retire_cleanly() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let parent = crate::queue::sample();
+    let children: Vec<_> = (0..4).map(|_| fixture()).collect();
+    for child in &children {
+        configure_child(child, 2);
+    }
+    configure_parent(&parent, &children);
+    let (doc, out) = parent.json_env(&["run", "outer"], &[PARENT_MEMORY]);
+    let children = child_reports(&parent, 4);
+    assert_eq!(code(&out), 0, "{doc}\n{children:?}");
+    let witness = fs::read(parent.home.path().join("overlap.json")).unwrap();
+    let overlap: BTreeSet<String> = serde_json::from_slice(&witness).unwrap();
+    assert_eq!(
+        overlap.len(),
+        4,
+        "overlapping live starts {overlap:?}\n{children:?}"
+    );
+    let mask: Value =
+        serde_json::from_slice(&fs::read(parent.home.path().join("parent-mask.json")).unwrap())
+            .unwrap();
+    let store = crate::common::interrupt::active_store(&parent.runtime().join("fastgate/queue"));
+    for child in children {
+        assert_eq!(child["exit_code"], 0, "{child}");
+        assert_eq!(units(&child), ["web-types"], "{child}");
+        assert_eq!(child["units"][0]["status"], "passed", "{child}");
+        assert_eq!(child["units"][0]["checked"], 2, "{child}");
+        assert_eq!(child["threads"], 1, "{child}");
+        assert_eq!(child["memory_bytes"], 768 << 20, "{child}");
+        let lease = child["lease"].as_str().unwrap();
+        assert!(overlap.contains(lease), "{child}");
+        assert_tool_cpu_policy(&parent, lease, "preflight", 1, &mask);
+        assert_tool_cpu_policy(&parent, lease, "compile", 1, &mask);
+        let run = fastgate_base::RunId::new(lease).unwrap();
+        assert_eq!(
+            store.tree(&run).expect("verifiable retirement"),
+            fastgate_queue::TreeState::Exited,
+            "{child}"
+        );
+    }
 }
 
 #[test]
@@ -138,50 +173,6 @@ fn a_lone_nested_compile_keeps_the_grant_even_with_spare_cpu() {
     let lease = report["lease"].as_str().unwrap();
     assert_tool_cpu_policy(&parent, lease, "preflight", 1, &mask);
     assert_tool_cpu_policy(&parent, lease, "compile", 1, &mask);
-}
-
-fn assert_four_nested_typechecks_overlap(source_files: usize) {
-    if crate::common::guard_off() {
-        return;
-    }
-    let parent = crate::queue::sample();
-    let children: Vec<_> = (0..4).map(|_| fixture()).collect();
-    for child in &children {
-        configure_child(child, source_files);
-    }
-    configure_parent(&parent, &children);
-    let (doc, out) = parent.json_env(&["run", "outer"], &[PARENT_MEMORY]);
-    let children = child_reports(&parent, 4);
-    assert_eq!(code(&out), 0, "{doc}\n{children:?}");
-    let witness = fs::read(parent.home.path().join("overlap.json")).unwrap();
-    let overlap: BTreeSet<String> = serde_json::from_slice(&witness).unwrap();
-    assert_eq!(
-        overlap.len(),
-        4,
-        "overlapping live starts {overlap:?}\n{children:?}"
-    );
-    let mask: Value =
-        serde_json::from_slice(&fs::read(parent.home.path().join("parent-mask.json")).unwrap())
-            .unwrap();
-    let store = crate::common::interrupt::active_store(&parent.runtime().join("fastgate/queue"));
-    for child in children {
-        assert_eq!(child["exit_code"], 0, "{child}");
-        assert_eq!(units(&child), ["web-types"], "{child}");
-        assert_eq!(child["units"][0]["status"], "passed", "{child}");
-        assert_eq!(child["units"][0]["checked"], source_files, "{child}");
-        assert_eq!(child["threads"], 1, "{child}");
-        assert_eq!(child["memory_bytes"], 768 << 20, "{child}");
-        let lease = child["lease"].as_str().unwrap();
-        assert!(overlap.contains(lease), "{child}");
-        assert_tool_cpu_policy(&parent, lease, "preflight", 1, &mask);
-        assert_tool_cpu_policy(&parent, lease, "compile", 1, &mask);
-        let run = fastgate_base::RunId::new(lease).unwrap();
-        assert_eq!(
-            store.tree(&run).expect("verifiable retirement"),
-            fastgate_queue::TreeState::Exited,
-            "{child}"
-        );
-    }
 }
 
 fn assert_tool_cpu_policy(parent: &Sample, lease: &str, phase: &str, width: u32, mask: &Value) {

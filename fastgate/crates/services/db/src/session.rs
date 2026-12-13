@@ -115,7 +115,7 @@ impl Session {
                     .capacity
                     .is_none_or(|c| options.pool_copies > c.test_threads))
         {
-            return Err(bad_worker_slots(
+            return Err(bad_state(
                 "pool copies require a sized run and fit within its width (at most four)",
             ));
         }
@@ -135,18 +135,10 @@ impl Session {
             .iter()
             .collect::<std::collections::BTreeSet<_>>();
         if !isolated.is_empty() && options.capacity.is_none() {
-            return Err(fastgate_diag::Diagnostic::error(
-                &fastgate_diag::codes::db::BAD_STATE,
-                "CREATEDB cases need a reserved test width",
-            )
-            .boxed());
+            return Err(bad_state("CREATEDB cases need a reserved test width"));
         }
         if isolated.len() != options.createdb_cases.len() {
-            return Err(fastgate_diag::Diagnostic::error(
-                &fastgate_diag::codes::db::BAD_STATE,
-                "each CREATEDB case must be declared once",
-            )
-            .boxed());
+            return Err(bad_state("each CREATEDB case must be declared once"));
         }
         let borrowers = Borrowers::new(&queue.store, maintenance);
         let server =
@@ -198,7 +190,7 @@ impl Session {
             started_at: String::new(),
         };
         lease.retain_tree()?;
-        record(&server, &row, Some(grant.reserved))?;
+        record(&server, &row, grant.reserved)?;
         let (file, run_file) =
             match write_run_file(&server, db, &name, &row, options, grant, worker) {
                 Ok(written) => written,
@@ -227,9 +219,7 @@ impl Session {
         queue: &Queue,
     ) -> fastgate_diag::Result<Prepared> {
         if !queue.owns_current_process(&file.queue_run)? {
-            return Err(bad_worker_slots(
-                "database setup is outside the run's queue scope",
-            ));
+            return Err(bad_state("database setup is outside the run's queue scope"));
         }
         #[cfg(feature = "test-fixtures")]
         crate::test_fixture::startup_stage(
@@ -255,19 +245,15 @@ impl Session {
     /// The run owns the leases, including any made before an error.
     pub fn worker_slots(file: &RunFile) -> fastgate_diag::Result<Vec<String>> {
         let Some(capacity) = file.capacity else {
-            return Err(bad_worker_slots(
+            return Err(bad_state(
                 "preparing worker slots needs a reserved test width",
             ));
         };
         if file.schemas.len() != 1 {
-            return Err(bad_worker_slots(
-                "a worker slot needs exactly one template schema",
-            ));
+            return Err(bad_state("a worker slot needs exactly one template schema"));
         }
         if !crate::lease::list(&file.cases_dir)?.is_empty() {
-            return Err(bad_worker_slots(
-                "preparing worker slots needs an empty run",
-            ));
+            return Err(bad_state("preparing worker slots needs an empty run"));
         }
         (0..capacity.test_threads)
             .map(|_| {
@@ -275,7 +261,7 @@ impl Session {
                 copy.urls
                     .into_iter()
                     .next()
-                    .ok_or_else(|| bad_worker_slots("a worker copy has no schema URL"))
+                    .ok_or_else(|| bad_state("a worker copy has no schema URL"))
             })
             .collect()
     }
@@ -284,14 +270,11 @@ impl Session {
     pub fn close(self) -> Closed {
         let store = self.lease.store().clone();
         if let Err(e) = self.lease.release() {
-            return Closed {
-                cleaned: Vec::new(),
-                failures: vec![*server::state_error(
-                    store.root(),
-                    "released the run's lease",
-                    &e,
-                )],
-            };
+            return Closed::failed(*server::state_error(
+                store.root(),
+                "released the run's lease",
+                &e,
+            ));
         }
         let dir = &self.server.dir;
         let parent = dir.parent().expect("a server has a home");
@@ -301,18 +284,12 @@ impl Session {
             Ok(server::Found::Degraded { available, .. }) => {
                 finish_available(&self.file, borrowers, &available)
             }
-            Ok(server::Found::Gone) => Closed {
-                cleaned: Vec::new(),
-                failures: vec![*server::state_error(
-                    dir,
-                    "read for run cleanup",
-                    &std::io::ErrorKind::NotFound.into(),
-                )],
-            },
-            Err(e) => Closed {
-                cleaned: Vec::new(),
-                failures: vec![*e],
-            },
+            Ok(server::Found::Gone) => Closed::failed(*server::state_error(
+                dir,
+                "read for run cleanup",
+                &std::io::ErrorKind::NotFound.into(),
+            )),
+            Err(e) => Closed::failed(*e),
         };
         if let Err(e) = server::touch(&self.server.dir) {
             closed.failures.push(*e);
@@ -333,7 +310,7 @@ fn prepare_templates(
     Ok(built)
 }
 
-fn bad_worker_slots(why: &str) -> Box<fastgate_diag::Diagnostic> {
+fn bad_state(why: &str) -> Box<fastgate_diag::Diagnostic> {
     fastgate_diag::Diagnostic::error(&fastgate_diag::codes::db::BAD_STATE, why).boxed()
 }
 
@@ -344,6 +321,16 @@ pub struct Closed {
     pub cleaned: Vec<String>,
     /// What is not done. The run's record and file stay, so `db gc` tries again.
     pub failures: Vec<fastgate_diag::Diagnostic>,
+}
+
+impl Closed {
+    /// An end that `why` stopped before it cleaned up anything.
+    fn failed(why: fastgate_diag::Diagnostic) -> Self {
+        Self {
+            cleaned: Vec::new(),
+            failures: vec![why],
+        }
+    }
 }
 
 /// End the run of `rf`: clean up every copy it still leases, then end its record on every shard
@@ -362,28 +349,17 @@ pub(crate) fn finish_available(
     let path = crate::lifecycle::admissions(rf);
     let _closed = match crate::lock::acquire(&path, crate::lock::Mode::Exclusive) {
         Ok(held) => held,
-        Err(e) => {
-            return Closed {
-                cleaned: Vec::new(),
-                failures: vec![*crate::server::state_error(&path, "locked", &e)],
-            };
-        }
+        Err(e) => return Closed::failed(*server::state_error(&path, "locked", &e)),
     };
     if borrowers.proof(&rf.queue_run) != TreeState::Exited {
-        return Closed {
-            cleaned: Vec::new(),
-            failures: vec![*crate::server::state_error(
-                &rf.cases_dir,
-                "cleaned up while the run's processes may still be alive",
-                &std::io::Error::other("the process tree has not been verified retired"),
-            )],
-        };
+        return Closed::failed(*server::state_error(
+            &rf.cases_dir,
+            "cleaned up while the run's processes may still be alive",
+            &std::io::Error::other("the process tree has not been verified retired"),
+        ));
     }
     if let Err(e) = rf.revoke() {
-        return Closed {
-            cleaned: Vec::new(),
-            failures: vec![*e],
-        };
+        return Closed::failed(*e);
     }
     let (cleaned, mut failures) = crate::lifecycle::cleanup_all(rf, available, borrowers);
     for &shard in available {
@@ -447,7 +423,7 @@ fn unleased(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Vec<String>> {
 }
 
 /// Record the run on every shard before any copy is made, so every copy has a recorded owner.
-fn record(server: &Server, row: &RunRow, connections: Option<u32>) -> fastgate_diag::Result<()> {
+fn record(server: &Server, row: &RunRow, connections: u32) -> fastgate_diag::Result<()> {
     let path = server.dir.join("capacity.lock");
     let _held = lock::acquire(&path, Mode::Exclusive)
         .map_err(|e| server::state_error(&path, "locked", &e))?;
@@ -463,7 +439,7 @@ fn record_shard(
     server: &Server,
     shard: usize,
     row: &RunRow,
-    connections: Option<u32>,
+    connections: u32,
 ) -> fastgate_diag::Result<()> {
     let mut mgmt = server
         .management(shard)

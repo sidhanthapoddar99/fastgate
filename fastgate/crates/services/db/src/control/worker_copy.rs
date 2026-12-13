@@ -2,7 +2,7 @@
 //! no client connections and uses only a parked slot.
 
 use crate::lease::{By, Lease};
-use crate::{lifecycle, runfile::RunFile, wire};
+use crate::{access, lifecycle, runfile::RunFile};
 use fastgate_diag::{Diagnostic, codes::db as code};
 
 pub(super) fn switch(
@@ -25,25 +25,19 @@ pub(super) fn switch(
     {
         return Err(wrong_peer());
     }
-    let mut mgmt = run.management(lease.shard).map_err(failed)?;
-    if !crate::records::has_registration(&mut mgmt, &run.run, &run.queue_run).map_err(failed)? {
+    let mut mgmt = run.management(lease.shard).map_err(access::sql)?;
+    if !crate::records::has_registration(&mut mgmt, &run.run, &run.queue_run)
+        .map_err(access::sql)?
+    {
         return Err(wrong_peer());
     }
-    crate::access::change(run, &mut lease, &mut mgmt, parked, false)
+    access::change(run, &mut lease, &mut mgmt, parked, false)
 }
 
 pub(super) fn wrong_peer() -> Box<Diagnostic> {
     Diagnostic::error(
         &code::BAD_STATE,
         "the control connection cannot park or resume this copy",
-    )
-    .boxed()
-}
-
-fn failed(error: wire::PgError) -> Box<Diagnostic> {
-    Diagnostic::error(
-        &code::BAD_STATE,
-        format!("could not change a worker copy's admission: {error}"),
     )
     .boxed()
 }

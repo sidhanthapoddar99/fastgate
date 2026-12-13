@@ -224,8 +224,6 @@ fn a_previous_boot_record_cannot_signal_an_identical_live_process_identity() {
 }
 
 fn scratch_root(sample: &Sample) -> PathBuf {
-    let prepare = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
-    assert_eq!(code(&prepare), 0, "{}", common::stdout(&prepare));
     let root = common::scratch_runtime(sample.home.path()).join("fastgate/scratch");
     std::fs::DirBuilder::new()
         .recursive(true)
@@ -294,23 +292,6 @@ fn an_unretirable_scope_record_warns_and_both_guard_modes_start() {
 }
 
 #[test]
-fn a_kept_record_has_no_raw_junit_or_stream() {
-    let sample = Sample::new();
-    let path = orphan(&scratch_root(&sample), "retained-producer");
-    let group = path.join("group-1");
-    std::fs::write(&group, "1 1 1").expect("unstamped group record");
-    let work = path.join("producer-fixture/work");
-    std::fs::create_dir_all(&work).expect("raw work folder");
-    for name in ["junit.xml", "stream.jsonl"] {
-        std::fs::write(work.join(name), "raw producer secret").expect("raw file");
-    }
-    let out = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
-    assert_eq!(code(&out), 0, "{}", common::stdout(&out));
-    assert!(group.is_file(), "the record was lost");
-    assert!(!work.exists(), "raw files remained beside the record");
-}
-
-#[test]
 fn a_home_inside_a_scratch_root_keeps_its_history() {
     let outer = Sample::new();
     let inner = Sample::new();
@@ -374,73 +355,110 @@ fn a_failed_raw_cleanup_leaves_the_claim_for_the_next_sweep() {
     assert!(!path.exists(), "the sweep did not retry");
 }
 
-#[test]
-fn the_second_sweep_clears_read_only_raw_output_without_following_links() {
-    clear_locked_output(0o555);
+/// An orphan whose raw output folder was left at `mode`, with a kept group record beside it and a
+/// link to a read-only folder outside the claim. A `lock` holds its run lock, as a live run does.
+struct RawOutput {
+    mode: u32,
+    group: PathBuf,
+    work: PathBuf,
+    outside: PathBuf,
+    lock: Option<std::fs::File>,
 }
 
-#[test]
-fn a_sweep_restores_search_on_a_readable_output_directory() {
-    clear_locked_output(0o444);
-}
+impl RawOutput {
+    fn new(sample: &Sample, root: &Path, mode: u32, locked: bool) -> Self {
+        use std::fs::{self, File};
+        use std::os::unix::fs::symlink;
 
-#[test]
-fn a_sweep_restores_access_on_an_inaccessible_output_directory() {
-    clear_locked_output(0o000);
-}
-
-fn clear_locked_output(mode: u32) {
-    use std::fs::{self, File, Permissions};
-    use std::os::unix::fs::{PermissionsExt, symlink};
-
-    let sample = Sample::new();
-    let path = orphan(&scratch_root(&sample), "read-only-output");
-    let group = path.join("group-1");
-    fs::write(&group, "1 1 1").expect("unstamped group record");
-    let work = path.join("producer-fixture/work");
-    fs::create_dir_all(&work).expect("producer work");
-    fs::write(work.join("junit.xml"), "raw producer secret").expect("report");
-    let outside = sample.dir.path().join("outside");
-    fs::create_dir(&outside).expect("directory outside the claim");
-    fs::write(outside.join("keep"), "outside data").expect("outside file");
-    fs::set_permissions(&outside, Permissions::from_mode(0o555)).expect("read-only outside");
-    symlink(&outside, work.join("outside-link")).expect("producer symlink");
-    fs::set_permissions(&work, Permissions::from_mode(mode)).expect("restricted producer");
-    let lock = File::create(path.join(".lock")).expect("run lock");
-    lock.lock().expect("hold the run lock");
-
-    let sweep = || sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
-    let first = sweep();
-    assert_eq!(code(&first), 0, "{}", common::stdout(&first));
-    assert_eq!(
-        fs::metadata(&work)
-            .expect("locked producer stayed")
-            .permissions()
-            .mode()
-            & 0o777,
-        mode,
-        "the first sweep changed a locked run"
-    );
-    lock.unlock().expect("release the run lock");
-
-    let second = sweep();
-    let outside_mode = fs::metadata(&outside)
-        .expect("outside survived")
-        .permissions()
-        .mode();
-    fs::set_permissions(&outside, Permissions::from_mode(0o700)).expect("allow fixture cleanup");
-    assert_eq!(code(&second), 0, "{}", common::stdout(&second));
-    let raw_survived = work.exists();
-    if raw_survived {
-        fs::set_permissions(&work, Permissions::from_mode(0o700)).expect("allow fixture cleanup");
+        let path = orphan(root, &format!("raw-output-{mode:04o}"));
+        let group = path.join("group-1");
+        fs::write(&group, "1 1 1").expect("unstamped group record");
+        let work = path.join("producer-fixture/work");
+        fs::create_dir_all(&work).expect("producer work");
+        for name in ["junit.xml", "stream.jsonl"] {
+            fs::write(work.join(name), "raw producer secret").expect("raw file");
+        }
+        let outside = sample.dir.path().join(format!("outside-{mode:04o}"));
+        fs::create_dir(&outside).expect("directory outside the claim");
+        fs::write(outside.join("keep"), "outside data").expect("outside file");
+        set_mode(&outside, 0o555);
+        symlink(&outside, work.join("outside-link")).expect("producer symlink");
+        set_mode(&work, mode);
+        let lock = locked.then(|| {
+            let lock = File::create(path.join(".lock")).expect("run lock");
+            lock.lock().expect("hold the run lock");
+            lock
+        });
+        Self {
+            mode,
+            group,
+            work,
+            outside,
+            lock,
+        }
     }
-    assert!(
-        !raw_survived,
-        "the second sweep left raw evidence at mode {mode:04o}"
-    );
-    assert!(group.is_file(), "the second sweep lost the record");
-    assert!(outside.join("keep").is_file());
-    assert_eq!(outside_mode & 0o777, 0o555);
+}
+
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).expect("set the mode");
+}
+
+/// The permission bits of `path`, or `None` when nothing is there.
+fn mode_of(path: &Path) -> Option<u32> {
+    use std::os::unix::fs::PermissionsExt;
+    let meta = path.symlink_metadata().ok()?;
+    Some(meta.permissions().mode() & 0o777)
+}
+
+/// A sweep clears the raw output of a dead run beside its kept record, whatever mode its folder
+/// was left at, and changes nothing while the run's lock is held.
+#[test]
+fn a_sweep_clears_raw_output_at_every_mode_without_following_links() {
+    let sample = Sample::new();
+    let root = scratch_root(&sample);
+    // The first run has no `.lock` file; each other one is locked and cannot be listed, searched
+    // or written.
+    let mut runs = [(0o700, false), (0o555, true), (0o444, true), (0o000, true)]
+        .map(|(mode, locked)| RawOutput::new(&sample, &root, mode, locked));
+    let sweep = || sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+
+    let first = sweep();
+    let after_first = runs.each_ref().map(|run| mode_of(&run.work));
+    for run in &mut runs {
+        drop(run.lock.take());
+    }
+    let second = sweep();
+    let after_second = runs
+        .each_ref()
+        .map(|run| (mode_of(&run.work), mode_of(&run.outside)));
+    // Restored before any assertion, so a failed test leaves nothing its fixture cannot remove.
+    for run in &runs {
+        set_mode(&run.outside, 0o700);
+        if run.work.exists() {
+            set_mode(&run.work, 0o700);
+        }
+    }
+
+    assert_eq!(code(&first), 0, "{}", common::stdout(&first));
+    assert_eq!(code(&second), 0, "{}", common::stdout(&second));
+    for (run, (first, (work, outside))) in
+        runs.iter().zip(after_first.into_iter().zip(after_second))
+    {
+        let mode = run.mode;
+        assert_eq!(
+            first,
+            (mode != 0o700).then_some(mode),
+            "{mode:04o}: the first sweep clears the unlocked run and leaves a locked one"
+        );
+        assert_eq!(work, None, "{mode:04o}: the sweeps left raw evidence");
+        assert!(run.group.is_file(), "{mode:04o}: the record was lost");
+        assert!(
+            run.outside.join("keep").is_file(),
+            "{mode:04o}: outside data"
+        );
+        assert_eq!(outside, Some(0o555), "{mode:04o}: the link was followed");
+    }
 }
 
 #[test]

@@ -33,20 +33,18 @@ pub fn launch(
     fault: impl Fn(&io::Error) -> Box<fastgate_diag::Diagnostic>,
 ) -> fastgate_diag::Result<Child> {
     let scratch = crate::process::lock(&SCRATCH).clone();
-    let mut child = launch_in(
+    launch_in(
         || command.spawn(),
         scratch.as_deref(),
         deadline,
         prepare,
         before_work,
         fault,
-    )?;
-    child.stdin.take();
-    Ok(child)
+    )
 }
 
 /// Stage a producer, then open its payload gate through the caller's final authorization.
-/// Captures retain the pipe, since some producers also receive framed input after the gate.
+/// The gate's pipe closes once it opened, so the producer's input is then at its end.
 pub(in crate::process) fn launch_in(
     start: impl FnOnce() -> io::Result<Child>,
     scratch: Option<&std::path::Path>,
@@ -55,43 +53,23 @@ pub(in crate::process) fn launch_in(
     before_work: impl FnOnce(&mut dyn FnMut() -> fastgate_diag::Result<()>) -> fastgate_diag::Result<()>,
     fault: impl Fn(&io::Error) -> Box<fastgate_diag::Diagnostic>,
 ) -> fastgate_diag::Result<Child> {
-    launch_gate(
-        start,
-        scratch,
-        deadline,
-        prepare,
-        |open| before_work(&mut || open(b"start\n")),
-        fault,
-    )
-}
-
-pub(in crate::process) fn launch_gate(
-    start: impl FnOnce() -> io::Result<Child>,
-    scratch: Option<&std::path::Path>,
-    deadline: Option<std::time::Instant>,
-    prepare: impl FnOnce(u32) -> fastgate_diag::Result<()>,
-    before_work: impl FnOnce(
-        &mut dyn FnMut(&[u8]) -> fastgate_diag::Result<()>,
-    ) -> fastgate_diag::Result<()>,
-    fault: impl Fn(&io::Error) -> Box<fastgate_diag::Diagnostic>,
-) -> fastgate_diag::Result<Child> {
     let mut child = launching(|| stage(start, scratch, deadline)).map_err(|e| fault(&e))?;
     let pid = child.id();
     let result = prepare(pid).and_then(|()| {
         let _held = crate::process::lock(&LAUNCH);
         can_authorize(deadline).map_err(|e| fault(&e))?;
-        before_work(&mut |message| {
+        before_work(&mut || {
             can_authorize(deadline).map_err(|e| fault(&e))?;
             child
                 .stdin
                 .as_mut()
                 .ok_or_else(|| fault(&io::Error::other("the producer has no gate pipe")))?
-                .write_all(message)
+                .write_all(b"start\n")
                 .map_err(|e| fault(&e))
         })
     });
+    child.stdin.take();
     if let Err(why) = result {
-        child.stdin.take();
         if let Err(cleanup) = super::reap(child) {
             block_launches();
             return Err(fault(&io::Error::other(format!(
@@ -219,17 +197,11 @@ pub(super) fn kill_leader(child: &mut Child) -> Result<(), String> {
 pub fn prepare_slice<E>(
     start: impl FnOnce() -> Result<scope::RunSlice, E>,
 ) -> Result<scope::RunSlice, E> {
-    let held = LAUNCH
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if STOPPING.load(Ordering::SeqCst) {
-        drop(held);
-        hold_if_stopping();
-        unreachable!();
-    }
-    let slice = start()?;
-    own(Some(&slice));
-    Ok(slice)
+    launching(|| {
+        let slice = start()?;
+        own(Some(&slice));
+        Ok(slice)
+    })
 }
 
 /// Records the run's slice, or that the run has none and its trees are found through `/proc`.

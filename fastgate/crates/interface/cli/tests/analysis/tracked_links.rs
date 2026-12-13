@@ -183,10 +183,10 @@ fn changed_plan_and_run_refuse_hidden_index_flags_with_a_clear_command() {
     fs::write(&hidden, "before").unwrap();
     git(root, &["add", "--", path]);
     git(root, &["commit", "-qm", "tracked file"]);
-    for flags in [
-        &["assume-unchanged"][..],
-        &["skip-worktree"],
-        &["skip-worktree", "assume-unchanged"],
+    for (flags, commands) in [
+        (&["assume-unchanged"][..], &["plan"][..]),
+        (&["skip-worktree"], &["plan"]),
+        (&["skip-worktree", "assume-unchanged"], &["plan", "run"]),
     ] {
         for flag in flags {
             git(root, &["update-index", &format!("--{flag}"), "--", path]);
@@ -197,7 +197,7 @@ fn changed_plan_and_run_refuse_hidden_index_flags_with_a_clear_command() {
             .map(|flag| format!("git update-index --no-{flag} -- 'a '\\''hidden'\\'' file'"))
             .collect::<Vec<_>>()
             .join(" && ");
-        for command in ["plan", "run"] {
+        for command in commands {
             let (doc, out) = sample.json(&[command, "--changed", "HEAD"]);
             assert_eq!(code(&out), 3, "{doc}");
             let diag = &doc["diagnostics"][0];

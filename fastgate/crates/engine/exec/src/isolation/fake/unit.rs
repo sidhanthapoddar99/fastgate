@@ -119,6 +119,7 @@ fn enclosing_tag() -> String {
 }
 
 /// The fake unit this process runs in: the innermost its tag names.
+#[cfg(test)]
 pub(crate) fn current() -> Option<u64> {
     scan::chain(&enclosing_tag()).last().copied()
 }

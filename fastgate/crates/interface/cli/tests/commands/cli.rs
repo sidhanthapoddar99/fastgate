@@ -95,20 +95,6 @@ fn the_root_help_documents_the_git_shorthand() {
 }
 
 #[test]
-fn the_retired_delta_git_flag_is_a_usage_error() {
-    let s = crate::common::Sample::new();
-    for words in [
-        &["gate", "--delta-git", "HEAD~1"][..],
-        &["--delta-git", "HEAD~1"],
-    ] {
-        let (doc, out) = s.json(words);
-        assert_eq!(crate::common::code(&out), 2, "{words:?}: {doc}");
-        let cause = doc["diagnostics"][0]["cause"].as_str().unwrap_or_default();
-        assert!(cause.contains("--delta-git"), "{words:?}: {doc}");
-    }
-}
-
-#[test]
 fn delta_with_another_selection_is_a_usage_error() {
     let s = crate::common::Sample::new();
     for other in ["--all", "--changed"] {

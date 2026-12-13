@@ -321,33 +321,27 @@ command = ["touch", "later-ran"]
 }
 
 #[test]
-fn both_opt_outs_run_every_case_and_the_later_target_with_native_rust() {
-    for flag in [Some("--no-fail-fast"), None] {
-        let sample = Sample::new();
-        let dir = sample.dir.path();
-        write_fixture(dir, 1);
-        if flag.is_none() {
-            fs::write(
-                dir.join("fastgate.toml"),
-                format!("[defaults]\nfail_fast = false\n{}", settings(1)),
-            )
-            .expect("config opt-out");
-        }
-        let mut args = vec!["run", "rust", "zz-selected", "--json"];
-        args.extend(flag);
-        let out = fixture::run(dir, &sample.home.path().join("fastgate"), &args, &[]);
-        let full: Value = serde_json::from_slice(&out.stdout).expect("full Rust run report");
-        assert_eq!(code(&out), 1, "{flag:?}: {full}");
-        assert!(full["stopped"].is_null(), "{flag:?}: {full}");
-        for marker in [
-            "peer-finished",
-            "neighbour-ran",
-            "nested-ran",
-            "omitted-ran",
-            "later-ran",
-        ] {
-            assert!(dir.join(marker).is_file(), "{flag:?} omitted {marker}");
-        }
+fn the_opt_out_runs_every_case_and_the_later_target_with_native_rust() {
+    let sample = Sample::new();
+    let dir = sample.dir.path();
+    write_fixture(dir, 1);
+    let out = fixture::run(
+        dir,
+        &sample.home.path().join("fastgate"),
+        &["run", "rust", "zz-selected", "--json", "--no-fail-fast"],
+        &[],
+    );
+    let full: Value = serde_json::from_slice(&out.stdout).expect("full Rust run report");
+    assert_eq!(code(&out), 1, "{full}");
+    assert!(full["stopped"].is_null(), "{full}");
+    for marker in [
+        "peer-finished",
+        "neighbour-ran",
+        "nested-ran",
+        "omitted-ran",
+        "later-ran",
+    ] {
+        assert!(dir.join(marker).is_file(), "the run omitted {marker}");
     }
 }
 

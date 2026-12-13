@@ -257,7 +257,7 @@ fn gc_drops_only_retired_runs(session: &Session, marks: &Path) {
             pid: 2_000_000_000,
             started_at: String::new(),
         };
-        records::start_run(&mut mgmt, &row).expect("recorded");
+        records::reserve_run(&mut mgmt, &row, 1).expect("recorded");
     }
     rf.run = leased.into();
     rf.cases_dir = session.file.cases_dir.with_file_name(leased);

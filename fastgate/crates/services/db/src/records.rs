@@ -53,17 +53,8 @@ pub fn check_format(conn: &mut Conn) -> Result<(), PgError> {
     }
 }
 
-/// Record a run before it makes its first copy.
-pub fn start_run(conn: &mut Conn, row: &RunRow) -> Result<(), PgError> {
-    reserve_run(conn, row, None)
-}
-
-pub(crate) fn reserve_run(
-    conn: &mut Conn,
-    row: &RunRow,
-    connections: Option<u32>,
-) -> Result<(), PgError> {
-    let connections = connections.map_or_else(|| "NULL".into(), |n| n.to_string());
+/// Record a run and the connections it reserves before it makes its first copy.
+pub fn reserve_run(conn: &mut Conn, row: &RunRow, connections: u32) -> Result<(), PgError> {
     conn.execute(&format!(
         "INSERT INTO fastgate_runs (run, database, project_root, queue_run, pid, connections) VALUES ({}, {}, {}, {}, {}, {connections})",
         literal(&row.run),

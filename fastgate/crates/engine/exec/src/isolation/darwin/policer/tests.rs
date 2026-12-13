@@ -18,7 +18,6 @@ fn event_index(event: &PolicerEvent<'_>) -> usize {
         PolicerEvent::Sample(_) => 0,
         PolicerEvent::StopSent => 1,
         PolicerEvent::VictimRetired(_) => 2,
-        PolicerEvent::LeaseEnding => 3,
     }
 }
 
@@ -73,11 +72,9 @@ fn every_policer_move_is_in_the_table_and_the_table_is_complete() {
         (watching, E::Sample(over), To::Over(Victim::Target(1))),
         (watching, E::StopSent, To::Illegal),
         (watching, E::VictimRetired(under), To::Illegal),
-        (watching, E::LeaseEnding, To::Done),
         (over_state, E::Sample(over), To::Same),
         (over_state, E::StopSent, To::Killing(Victim::Target(1))),
         (over_state, E::VictimRetired(under), To::Illegal),
-        (over_state, E::LeaseEnding, To::Done),
         (killing, E::Sample(over), To::Same),
         (killing, E::StopSent, To::Illegal),
         (killing, E::VictimRetired(under), To::Watching),
@@ -86,11 +83,9 @@ fn every_policer_move_is_in_the_table_and_the_table_is_complete() {
             E::VictimRetired(still_over),
             To::Over(Victim::Target(0)),
         ),
-        (killing, E::LeaseEnding, To::Done),
         (done, E::Sample(over), To::Same),
         (done, E::StopSent, To::Illegal),
         (done, E::VictimRetired(under), To::Illegal),
-        (done, E::LeaseEnding, To::Same),
     ];
     let mut covered = BTreeSet::new();
     for (from, event, to) in rows {
@@ -105,7 +100,7 @@ fn every_policer_move_is_in_the_table_and_the_table_is_complete() {
         };
         assert_eq!(got, to, "{from:?} on {event:?}");
     }
-    assert_eq!(covered.len(), 4 * 4, "a (state, event) pair has no row");
+    assert_eq!(covered.len(), 4 * 3, "a (state, event) pair has no row");
 }
 
 #[test]

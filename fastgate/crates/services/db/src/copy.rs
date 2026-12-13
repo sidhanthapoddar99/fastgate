@@ -35,10 +35,8 @@ impl Copy {
     /// The sign-in of the copy's own role, to `database`, on the server at `port`.
     pub fn target(&self, port: u16, database: &str) -> Target {
         Target {
-            endpoint: crate::wire::Endpoint::Tcp {
-                host: "127.0.0.1".into(),
-                port,
-            },
+            host: "127.0.0.1".into(),
+            port,
             user: self.name.clone(),
             password: Some(self.password.clone()),
             database: database.into(),

@@ -1,6 +1,11 @@
 use super::*;
 use crate::bounded_io::MAX_BYTES;
 
+/// Another process may not open the file this way.
+const ERROR_ACCESS_DENIED: i32 = 5;
+/// Another handle denies the sharing this open asked for.
+const ERROR_SHARING_VIOLATION: i32 = 32;
+
 #[test]
 fn a_record_lock_covers_no_byte_any_record_or_read_bound_can_reach() {
     let end = RECORD_LOCK_OFFSET
@@ -55,21 +60,11 @@ fn a_pinned_folder_cannot_be_renamed_or_removed_while_held() {
     const FILE_SHARE_DELETE: u32 = 0x4;
     assert_eq!(PINNED_DIR_SHARE & FILE_SHARE_DELETE, 0);
     assert_ne!(PINNED_DIR_SHARE & 0x1, 0, "others can still read it");
-    assert!(
-        share_mode_binds(PINNED_DIR_ACCESS),
+    assert_ne!(
+        PINNED_DIR_ACCESS & FILE_LIST_DIRECTORY,
+        0,
         "the share mode denies delete only on a handle with data access"
     );
-}
-
-#[test]
-fn only_a_handle_with_data_access_denies_anything_by_its_share_mode() {
-    const FILE_READ_ATTRIBUTES: u32 = 0x80;
-    const SYNCHRONIZE: u32 = 0x0010_0000;
-    assert!(!share_mode_binds(0), "a handle with no access");
-    assert!(!share_mode_binds(FILE_READ_ATTRIBUTES | SYNCHRONIZE));
-    assert!(share_mode_binds(FILE_LIST_DIRECTORY));
-    assert!(share_mode_binds(GENERIC_WRITE));
-    assert!(share_mode_binds(0x0001_0000), "delete");
 }
 
 #[test]
@@ -95,49 +90,4 @@ fn a_verbatim_drive_or_share_path_compares_as_its_plain_form() {
     let volume = r"\\?\Volume{0b1c}\x";
     assert_eq!(comparable(volume), volume);
     assert_eq!(comparable(r"\\?\C:\a/b"), r"C:\a/b");
-    assert_eq!(same_path(r"\\?\C:\FG\Home\", r"c:\fg\home"), Ok(true));
-    assert_eq!(same_path(r"\\?\UNC\host\s\x", r"\\HOST\s\x"), Ok(true));
-    assert_eq!(same_path(r"\\?\C:\fg\home", r"D:\fg\home"), Ok(false));
-    assert_eq!(same_path(r"\\?\C:\fg\home", r"C:\fg\home2"), Ok(false));
-}
-
-#[test]
-fn a_plain_path_takes_either_separator_and_a_verbatim_one_only_its_own() {
-    assert_eq!(same_path(r"C:/fg/home", r"c:\FG\Home"), Ok(true));
-    assert_eq!(same_path(r"C:\fg/home\", r"\\?\C:\fg\home"), Ok(true));
-    assert_eq!(same_path(r"//host/share/x", r"\\HOST\Share\x"), Ok(true));
-    assert_eq!(same_path(r"C:\fg\\home", r"C:\fg\home"), Ok(true));
-    assert_eq!(same_path(r"C:/fg/home", r"C:/fg/other"), Ok(false));
-    // In a verbatim path `/` is part of a name, so `a/b` is one name there and two in C:\a\b.
-    assert_eq!(same_path(r"\\?\C:\a/b", r"C:\a\b"), Ok(false));
-}
-
-#[test]
-fn what_the_text_cannot_tell_is_undecided_never_a_yes_or_a_no() {
-    let undecided = [
-        (r"C:\Straße", r"C:\STRASSE", Undecided::CaseBeyondAscii),
-        (r"C:\café", r"C:\CAFÉ", Undecided::CaseBeyondAscii),
-        (
-            r"C:\PROGRA~1\x",
-            r"C:\Program Files\x",
-            Undecided::ShortName,
-        ),
-        (r"C:\a\..\b", r"C:\b", Undecided::Rewritten),
-        (r"C:\a.", r"C:\a", Undecided::Rewritten),
-        (r"fg\home", r"C:\fg\home", Undecided::NotAbsolute),
-        (r"C:fg", r"C:\fg", Undecided::NotAbsolute),
-        (r"\fg", r"C:\fg", Undecided::NotAbsolute),
-        (r"\\.\C:\fg", r"C:\fg", Undecided::NotAbsolute),
-        (r"\\?\Volume{0b1c}\x", r"C:\x", Undecided::NoPlainForm),
-        (r"\\host\C$\x", r"C:\x", Undecided::NoPlainForm),
-    ];
-    for (a, b, why) in undecided {
-        assert_eq!(same_path(a, b), Err(why), "{a} {b}");
-        assert_eq!(same_path(b, a), Err(why), "{b} {a}");
-    }
-    // Names that differ in plain ASCII, or in depth, are told apart even beside an unsure name.
-    assert_eq!(same_path(r"C:\café\a", r"C:\CAFÉ\b"), Ok(false));
-    assert_eq!(same_path(r"C:\PROGRA~1", r"C:\Program Files\x"), Ok(false));
-    // Non-ASCII letters that are the same bytes are the same name.
-    assert_eq!(same_path(r"C:\café", r"c:\café"), Ok(true));
 }

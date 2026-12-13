@@ -308,6 +308,8 @@ mod tests {
         assert!(refused(Tool::Ruff, &s(&["--output-format=text"])).is_some());
         assert!(refused(Tool::Ruff, &s(&["-e"])).is_some());
         assert!(refused(Tool::Oxlint, &s(&["-fjson"])).is_some());
+        assert!(refused(Tool::Oxlint, &s(&["--suppress-all"])).is_some());
+        assert!(refused(Tool::Oxlint, &s(&["--prune-suppressions"])).is_some());
         assert!(refused(Tool::Tsc, &s(&["-b"])).is_some());
         assert!(
             refused(

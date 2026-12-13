@@ -9,8 +9,8 @@ mod files;
 mod found;
 mod start;
 
-pub(crate) use files::has_run_files;
 use files::{RECORD_FORMAT, write_private};
+pub(crate) use files::{has_run_files, run_paths};
 pub use files::{read_password, read_record, sql_error, state_error, touch};
 pub use found::{Found, found};
 use start::start;
@@ -18,7 +18,7 @@ use start::start;
 use crate::docker;
 use crate::ident::{self, Identity};
 use crate::lock::{self, Held, Mode};
-use crate::wire::{Conn, Endpoint, Target};
+use crate::wire::{Conn, Target};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -126,10 +126,8 @@ impl Server {
 /// The sign-in, as the broker, to `database` on the shard on `port`.
 pub fn target(port: u16, password: &str, database: &str) -> Target {
     Target {
-        endpoint: Endpoint::Tcp {
-            host: "127.0.0.1".into(),
-            port,
-        },
+        host: "127.0.0.1".into(),
+        port,
         user: USER.into(),
         password: Some(password.into()),
         database: database.into(),

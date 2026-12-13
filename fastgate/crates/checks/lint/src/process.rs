@@ -74,8 +74,6 @@ impl<'a> Capture<'a> {
     fn run(&self) -> Result<Output, Failed> {
         self.session.run_checked(
             self.command,
-            false,
-            Vec::new(),
             self.limit,
             self.bytes(),
             self.control.before_child,

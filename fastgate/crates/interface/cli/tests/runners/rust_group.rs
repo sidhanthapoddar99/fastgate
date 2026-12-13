@@ -152,36 +152,26 @@ fn expect_extra(sample: &Sample) {
 }
 
 #[test]
-fn three_targets_of_one_workspace_ask_cargo_metadata_once() {
-    let sample = workspace("");
-    expect_extra(&sample);
-    let tools = tempfile::tempdir().expect("tools");
-    let path = recording(tools.path());
-    let (doc, exit) = run(&sample, &["alpha", "beta", "gamma", "--no-cache"], &path);
-    assert_eq!(exit, 0, "{doc}");
-    let asked = logged(tools.path(), "metadata");
-    assert_eq!(asked.len(), 1, "{asked:?}");
-    for name in ["alpha", "beta", "gamma"] {
-        assert_eq!(target(&doc, name)["status"], "passed", "{doc}");
-    }
-}
-
-#[test]
-fn the_group_build_runs_on_every_waiting_members_threads() {
+fn an_uncached_group_run_asks_metadata_once_and_builds_once_on_every_members_threads() {
     let sample = workspace("[share]\ncpu = \"4\"\n");
     expect_extra(&sample);
     let tools = tempfile::tempdir().expect("tools");
     let path = recording(tools.path());
     let (doc, exit) = run(&sample, &["alpha", "beta", "gamma", "--no-cache"], &path);
     assert_eq!(exit, 0, "{doc}");
+    let asked = logged(tools.path(), "metadata");
+    assert_eq!(asked.len(), 1, "one metadata question: {asked:?}");
     let calls = calls(tools.path());
-    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls.len(), 1, "one build: {calls:?}");
     let jobs = logged(tools.path(), "jobs");
     assert_eq!(
         jobs,
         ["4"],
         "the whole lease's 4 threads, not one member's share"
     );
+    for name in ["alpha", "beta", "gamma"] {
+        assert_eq!(target(&doc, name)["status"], "passed", "{name}: {doc}");
+    }
 }
 
 /// A `cargo` that records, in `builds`, when each test build started and ended and the compiler

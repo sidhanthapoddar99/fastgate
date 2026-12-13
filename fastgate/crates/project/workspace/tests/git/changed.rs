@@ -4,7 +4,7 @@ use crate::child_tests;
 #[cfg(unix)]
 use crate::git::common::isolated;
 use crate::git::common::{commit, git, hook_index, none, repo, write};
-use fastgate_workspace::git::Repo;
+use fastgate_workspace::git::{Changed, Repo};
 use std::fs;
 use std::path::Path;
 
@@ -25,13 +25,15 @@ fn a_fixture_child_inherits_nothing_from_the_caller() {
     );
 }
 
+/// What changed in the checkout at `dir` since it left `main`.
+fn changed(dir: &Path) -> Changed {
+    Repo::open(dir).unwrap().changed("main", none).unwrap()
+}
+
 child_tests! {
     fn a_clean_tree_has_no_changed_paths() {
         let tmp = repo(&["a.txt"]);
-        let changed = Repo::open(tmp.path())
-            .unwrap()
-            .changed("main", none)
-            .unwrap();
+        let changed = changed(tmp.path());
         assert!(changed.paths.is_empty() && changed.outside.is_empty());
         assert_eq!(changed.base, git(tmp.path(), &["rev-parse", "main"]));
     }
@@ -41,20 +43,14 @@ child_tests! {
         fs::create_dir_all(tmp.path().join("new")).unwrap();
         git(tmp.path(), &["mv", "old/name.txt", "new/name.txt"]);
         commit(tmp.path());
-        let changed = Repo::open(tmp.path())
-            .unwrap()
-            .changed("main", none)
-            .unwrap();
+        let changed = changed(tmp.path());
         assert_eq!(changed.paths, ["new/name.txt", "old/name.txt"]);
     }
 
     fn a_deletion_counts() {
         let tmp = repo(&["gone.txt", "kept.txt"]);
         fs::remove_file(tmp.path().join("gone.txt")).unwrap();
-        let changed = Repo::open(tmp.path())
-            .unwrap()
-            .changed("main", none)
-            .unwrap();
+        let changed = changed(tmp.path());
         assert_eq!(changed.paths, ["gone.txt"]);
     }
 
@@ -67,7 +63,7 @@ child_tests! {
         git(dir, &["add", "s.txt"]);
         write(dir, "u.txt", "two\n");
         write(dir, "new/file.txt", "new\n");
-        let changed = Repo::open(dir).unwrap().changed("main", none).unwrap();
+        let changed = changed(dir);
         assert_eq!(changed.paths, ["c.txt", "new/file.txt", "s.txt", "u.txt"]);
     }
 
@@ -146,11 +142,14 @@ child_tests! {
         assert_eq!(d.exit_code(), 2);
     }
 
-    fn a_folder_outside_git_is_not_a_repo() {
-        let tmp = tempfile::tempdir().unwrap();
-        let d = Repo::open(tmp.path()).unwrap_err();
-        assert_eq!(d.code.id, "FG3001", "{d}");
-        assert_eq!(d.exit_code(), 2);
+    fn a_folder_outside_git_and_a_git_directory_are_no_work_tree() {
+        let plain = tempfile::tempdir().unwrap();
+        let tmp = repo(&["a.txt"]);
+        for folder in [plain.path().to_path_buf(), tmp.path().join(".git")] {
+            let d = Repo::open(&folder).unwrap_err();
+            assert_eq!(d.code.id, "FG3001", "{}: {d}", folder.display());
+            assert_eq!(d.exit_code(), 2);
+        }
     }
 
     fn the_library_side_runs_with_the_fixture_settings() {
@@ -175,13 +174,6 @@ child_tests! {
         let r = Repo::open(&top.join("sub\nproj")).unwrap();
         assert_eq!(r.top, fastgate_base::path::canonical(&top).unwrap());
         assert_eq!(r.prefix, "sub\nproj/");
-    }
-
-    fn a_git_directory_is_not_a_work_tree() {
-        let tmp = repo(&["a.txt"]);
-        let d = Repo::open(&tmp.path().join(".git")).unwrap_err();
-        assert_eq!(d.code.id, "FG3001", "{d}");
-        assert_eq!(d.exit_code(), 2);
     }
 
     #[cfg(unix)]
@@ -281,7 +273,7 @@ child_tests! {
         write(dir, "src/new.py", "x\n");
         git(dir, &["add", "src/new.py"]);
         fs::remove_file(dir.join("src/new.py")).unwrap();
-        let changed = Repo::open(dir).unwrap().changed("main", none).unwrap();
+        let changed = changed(dir);
         assert_eq!(changed.paths, ["src/new.py"]);
     }
 }

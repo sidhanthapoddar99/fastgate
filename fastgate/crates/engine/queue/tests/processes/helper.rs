@@ -103,8 +103,6 @@ pub(super) enum Mode {
     NoWait,
     /// Take the admission lock, then sleep until killed.
     Admission,
-    /// Take a lease, launch `sleep` that closes its copy of the lease, and exit.
-    HoldClosed,
     /// Take a lease, launch a socket-held command and write how it ends.
     Run,
     /// Inside a run: claim 2 connections per thread of the pool `pg`, which holds 4, without
@@ -491,15 +489,6 @@ fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl
     };
     write(&format!("started-{run}"), &lease.threads().to_string());
     match mode {
-        "HoldClosed" => {
-            let argv = ["sh", "-c", "exec sleep 600"].map(OsString::from);
-            let fastgate_queue::Launch::Started(started) =
-                lease.launch(&argv, |_| {}).expect("launches")
-            else {
-                std::process::exit(3);
-            };
-            write(&format!("child-{run}"), &command_pid(&started).to_string());
-        }
         "Run" | "HoldChild" | "HoldLeaf" => {
             let script = if mode == "HoldLeaf" {
                 let leaf = root.join("leaf-pid");

@@ -22,11 +22,11 @@ The broker runs on Linux only. On other systems the crate holds just `unavailabl
 | `control` | `Control`: the session's private copy and drop socket for a test worker |
 | `gc` | `collect`, `Report`, `Stop`, `KEEP`: drop the copies of ended runs, forget those runs and stop idle servers; anything uncertain is kept and reported |
 | `status` | `report`, `Report` and its server, shard, database and run parts, `server_folders`, `idle_seconds`: what the broker holds, read only |
-| `records` | `RunRow`, `DbRow`, `start_run`, `forget_run`, `runs`, `databases`, `check_format`: the run rows in each server's management database |
+| `records` | `RunRow`, `DbRow`, `reserve_run`, `forget_run`, `runs`, `databases`, `check_format`: the run rows in each server's management database |
 | `roles` | `OWNER`, `server_setup_sql`, `build_sql`, `lost`: who signs in where; each copy has a login role of its own, and `lost` finds roles whose copy is gone |
 | `ident` | `Identity` and the name rules: the `fg` prefixes, `copy_name`, `run_of_copy`, `template_name` |
 | `runfile` | `RunFile` and `FORMAT`: everything a case needs for one run, in one JSON file of format 3; a reader refuses any other format by its number |
-| `wire` | `Conn`, `Target`, `Endpoint`, `Row`, `PgError`, `scram`, `base64`: a small PostgreSQL client with SCRAM-SHA-256 sign-in and simple queries |
+| `wire` | `Conn`, `Target`, `Row`, `PgError`, `scram`, `base64`: a small PostgreSQL client with SCRAM-SHA-256 sign-in and simple queries |
 | `procs`, `timing` | the start time that authenticates a socket peer, and `CopyTimings` and `DropTimings` |
 
 The `test-fixtures` feature adds the hidden `test_fixture` module: disposable Docker servers for the live tests.

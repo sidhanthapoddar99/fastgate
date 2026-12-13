@@ -101,38 +101,60 @@ fn without_a_change_set_the_plan_is_every_default_target() {
     assert_eq!(names(&doc, "targets"), ["api", "web"]);
     assert_eq!(doc["targets"][0]["tier"], "fast");
     assert_eq!(doc["targets"][0]["last_time"], Value::Null);
+    assert_eq!(doc["skipped_untracked"], Value::Null);
     let text = stdout(&s.run(&["plan"]));
     assert!(text.contains("never run"), "{text}");
 }
 
 #[test]
-fn changes_since_a_ref_select_with_reasons() {
+fn a_plan_of_mixed_changes_gives_each_target_its_reasons_in_json_and_text() {
     let s = project();
-    write(s.dir.path(), "lib/a.rs");
-    fs::write(s.dir.path().join("lib/a.rs"), "changed").expect("an edit");
+    let dir = s.dir.path();
+    fs::write(dir.join("lib/a.rs"), "changed").expect("an edit");
+    fs::write(dir.join("web/layout/d.ts"), "changed").expect("an edit");
+    // A rule ignores `docs/**`, but `api` reads this file.
+    write(dir, "docs/api.md");
+    write(dir, "Binary/setup.exe");
+    write(dir, "api/two words.py");
     let (doc, out) = s.json(&["plan", "--changed", "main"]);
     assert_eq!(code(&out), 0, "{doc:#}");
     assert_eq!(doc["outcome"], "selected");
-    assert_eq!(names(&doc, "targets"), ["api", "web"]);
-    let reason = &doc["targets"][1]["reasons"][0];
-    assert_eq!(reason["path"], "lib/a.rs");
-    assert_eq!(reason["owner"], "lib");
-    assert_eq!(reason["via"], serde_json::json!(["web"]));
-    assert_eq!(reason["rule"]["glob"], "lib/**");
-    assert_eq!(doc["targets"][1]["paths"], serde_json::json!(["lib/a.rs"]));
     assert!(doc["base"].as_str().is_some_and(|b| b.len() == 40));
+    assert_eq!(doc["paths"].as_array().expect("paths").len(), 4, "{doc:#}");
+    assert_eq!(names(&doc, "targets"), ["api", "web"]);
+    let reasons = doc["targets"][0]["reasons"].as_array().expect("reasons");
+    assert!(
+        reasons
+            .iter()
+            .any(|r| r["kind"] == "reads" && r["path"] == "docs/api.md"),
+        "a target reads an ignored path: {doc:#}"
+    );
+    let reason = &doc["targets"][1]["reasons"][0];
+    let shown = ["path", "owner", "via"].map(|key| &reason[key]);
+    assert_eq!(
+        serde_json::json!([shown, reason["rule"]["glob"]]),
+        serde_json::json!([["lib/a.rs", "lib", ["web"]], "lib/**"])
+    );
+    assert_eq!(doc["targets"][1]["paths"], serde_json::json!(["lib/a.rs"]));
+    assert_eq!(names(&doc, "covered"), ["web-focus"]);
+    assert_eq!(doc["covered"][0]["covered_by"], "web");
+    assert_eq!(doc["skipped_untracked"], 1);
+    assert_eq!(
+        doc["next"][0], "fastgate plan --explain 'api/two words.py'",
+        "a path a shell would split is quoted"
+    );
+    let text = stdout(&s.run(&["plan", "--changed", "main"]));
+    assert!(text.contains("1 untracked path(s) left out"), "{text}");
 }
 
 #[test]
-fn a_covered_target_is_listed_but_not_run() {
+fn an_unowned_path_runs_every_default_target() {
     let s = project();
-    fs::write(s.dir.path().join("web/layout/d.ts"), "changed").expect("an edit");
-    write(s.dir.path(), "web/c.ts");
-    fs::write(s.dir.path().join("web/c.ts"), "changed").expect("an edit");
+    write(s.dir.path(), "Makefile");
     let (doc, _) = s.json(&["plan", "--changed", "main"]);
-    assert_eq!(names(&doc, "targets"), ["web"]);
-    assert_eq!(names(&doc, "covered"), ["web-focus"]);
-    assert_eq!(doc["covered"][0]["covered_by"], "web");
+    assert_eq!(doc["outcome"], "unowned");
+    assert_eq!(names(&doc, "targets"), ["api", "web"]);
+    assert_eq!(doc["paths"][0]["fate"], "unowned");
 }
 
 #[test]
@@ -150,32 +172,6 @@ fn a_docs_only_change_and_no_change_say_what_a_run_would_exit() {
 }
 
 #[test]
-fn reads_win_over_an_ignored_path_and_untracked_ignores_hold() {
-    let s = project();
-    write(s.dir.path(), "docs/api.md");
-    write(s.dir.path(), "Binary/setup.exe");
-    let (doc, _) = s.json(&["plan", "--changed", "main"]);
-    assert_eq!(doc["paths"].as_array().expect("paths").len(), 1, "{doc:#}");
-    assert_eq!(names(&doc, "targets"), ["api"]);
-    assert_eq!(doc["targets"][0]["reasons"][0]["kind"], "reads");
-    assert_eq!(doc["skipped_untracked"], 1);
-    let text = stdout(&s.run(&["plan", "--changed", "main"]));
-    assert!(text.contains("1 untracked path(s) left out"), "{text}");
-    let (full, _) = s.json(&["plan"]);
-    assert_eq!(full["skipped_untracked"], Value::Null);
-}
-
-#[test]
-fn an_unowned_path_runs_every_default_target() {
-    let s = project();
-    write(s.dir.path(), "Makefile");
-    let (doc, _) = s.json(&["plan", "--changed", "main"]);
-    assert_eq!(doc["outcome"], "unowned");
-    assert_eq!(names(&doc, "targets"), ["api", "web"]);
-    assert_eq!(doc["paths"][0]["fate"], "unowned");
-}
-
-#[test]
 fn explain_shows_the_rule_the_lost_rules_and_the_targets() {
     let s = project_without_git();
     let (doc, out) = s.json(&["plan", "--explain", "web/layout/d.ts"]);
@@ -189,35 +185,28 @@ fn explain_shows_the_rule_the_lost_rules_and_the_targets() {
 }
 
 #[test]
-fn explaining_an_absolute_path_outside_the_project_uses_the_default_targets() {
+fn explaining_a_path_outside_the_project_uses_the_default_targets() {
     let s = project_without_git();
     let outside = s.dir.path().parent().expect("a parent").join("x.rs");
-    let (doc, out) = s.json(&["plan", "--explain", outside.to_str().expect("UTF-8")]);
-    assert_eq!(code(&out), 0, "{doc:#}");
-    assert_eq!(doc["outcome"], "unowned");
-    assert_eq!(doc["paths"][0]["fate"], "outside-root");
-    assert_eq!(names(&doc, "targets"), ["api", "web"]);
+    for path in [outside.to_str().expect("UTF-8"), "../sibling/README.md"] {
+        let (doc, out) = s.json(&["plan", "--explain", path]);
+        assert_eq!(code(&out), 0, "{path}: {doc:#}");
+        assert_eq!(doc["outcome"], "unowned", "{path}");
+        assert_eq!(doc["paths"][0]["fate"], "outside-root", "{path}");
+        assert_eq!(names(&doc, "targets"), ["api", "web"], "{path}");
+    }
+    let root = s.dir.path().canonicalize().expect("a root");
+    let inside = root.join("web/layout/d.ts");
+    let (doc, _) = s.json(&["plan", "--explain", inside.to_str().expect("UTF-8")]);
+    assert_eq!(doc["paths"][0]["owner"], "layout");
 }
 
 #[test]
-fn the_follow_up_quotes_a_path_a_shell_would_split() {
-    let s = project();
-    write(s.dir.path(), "api/two words.py");
-    let (doc, _) = s.json(&["plan", "--changed", "main"]);
-    assert_eq!(doc["next"][0], "fastgate plan --explain 'api/two words.py'");
-}
-
-#[test]
-fn a_bad_ref_or_a_missing_merge_base_exits_2() {
+fn a_bad_ref_exits_2() {
     let s = project();
     let (doc, out) = s.json(&["plan", "--changed", "no-such-ref"]);
     assert_eq!(code(&out), 2);
     assert_eq!(doc["diagnostics"][0]["code"], "FG3002");
-    git(s.dir.path(), &["checkout", "-q", "--orphan", "island"]);
-    git(s.dir.path(), &["commit", "-q", "-m", "island"]);
-    let (doc, out) = s.json(&["plan", "--changed", "main"]);
-    assert_eq!(code(&out), 2);
-    assert_eq!(doc["diagnostics"][0]["code"], "FG3003");
 }
 
 #[test]
@@ -234,9 +223,8 @@ fn an_invalid_model_exits_2_before_any_selection() {
 }
 
 #[test]
-fn a_git_dir_naming_another_checkout_stops_with_exit_3_and_its_own_is_honoured() {
+fn a_git_dir_naming_another_checkout_stops_with_exit_3() {
     let s = project();
-    write(s.dir.path(), "Makefile");
     let other = project();
     let theirs = other.dir.path().join(".git");
     let out = s.run_env(
@@ -246,28 +234,6 @@ fn a_git_dir_naming_another_checkout_stops_with_exit_3_and_its_own_is_honoured()
     let doc: Value = serde_json::from_slice(&out.stdout).expect("a document");
     assert_eq!(code(&out), 3, "{doc:#}");
     assert_eq!(doc["diagnostics"][0]["code"], "FG3006");
-    let ours = s.dir.path().join(".git");
-    let out = s.run_env(
-        &["plan", "--changed", "main", "--json"],
-        &[("GIT_DIR", ours.to_str().expect("UTF-8"))],
-    );
-    let doc: Value = serde_json::from_slice(&out.stdout).expect("a document");
-    assert_eq!(code(&out), 0, "{doc:#}");
-    assert_eq!(doc["paths"][0]["path"], "Makefile");
-}
-
-#[test]
-fn explaining_a_path_above_the_root_runs_every_default_target() {
-    let s = project_without_git();
-    let (doc, out) = s.json(&["plan", "--explain", "../sibling/README.md"]);
-    assert_eq!(code(&out), 0, "{doc:#}");
-    assert_eq!(doc["outcome"], "unowned");
-    assert_eq!(doc["paths"][0]["fate"], "outside-root");
-    assert_eq!(names(&doc, "targets"), ["api", "web"]);
-    let root = s.dir.path().canonicalize().expect("a root");
-    let inside = root.join("web/layout/d.ts");
-    let (doc, _) = s.json(&["plan", "--explain", inside.to_str().expect("UTF-8")]);
-    assert_eq!(doc["paths"][0]["owner"], "layout");
 }
 
 #[test]

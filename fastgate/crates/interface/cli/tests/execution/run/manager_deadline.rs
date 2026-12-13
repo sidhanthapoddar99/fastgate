@@ -215,30 +215,7 @@ fn a_refused_empty_slice_keeps_its_charge_until_unlink_is_proved() {
     }
     let fx = RefusedStop::by_manager(Sample::new());
     let s = &fx.sample;
-    let threads = fastgate_queue::machine::own_threads().expect("caller width");
-    std::fs::write(
-        s.home.path().join("fastgate/fastgate.toml"),
-        crate::queue::GLOBAL,
-    )
-    .expect("reserve policy");
-    let (queue, out) = s.json(&["queue"]);
-    assert_eq!(code(&out), 0, "{}", stdout(&out));
-    let machine = queue["queue"]["machine"]["threads"]
-        .as_u64()
-        .expect("machine width");
-    if machine > u64::from(threads) {
-        let policy = crate::queue::GLOBAL.replace(
-            "cpu = \"0\"",
-            &format!("cpu = \"{}\"", machine - u64::from(threads)),
-        );
-        std::fs::write(s.home.path().join("fastgate/fastgate.toml"), policy)
-            .expect("caller reserve");
-    }
-    let (queue, _) = s.json(&["queue"]);
-    let width = queue["queue"]["budget"]["threads"]
-        .as_u64()
-        .expect("queue width")
-        .to_string();
+    let width = crate::queue::reserve_caller_width(s);
     let args = [
         "queue",
         "exec",

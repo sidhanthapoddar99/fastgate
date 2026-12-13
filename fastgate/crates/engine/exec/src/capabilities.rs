@@ -51,8 +51,6 @@ pub enum PeakKind {
     Commit,
     /// The sum of each process's own footprint.
     Footprint,
-    /// The sum of each process's resident pages.
-    Resident,
 }
 
 impl PeakKind {
@@ -63,7 +61,6 @@ impl PeakKind {
             Self::ChargedPages => "cgroup slice",
             Self::Commit => "job commit",
             Self::Footprint => "footprint, sampled, at least",
-            Self::Resident => "resident, sampled, at least",
         }
     }
 
@@ -75,7 +72,6 @@ impl PeakKind {
             Self::ChargedPages => None,
             Self::Commit => Some("commit"),
             Self::Footprint => Some("footprint"),
-            Self::Resident => Some("resident"),
         }
     }
 }
@@ -132,7 +128,6 @@ impl Proof {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CapEvidence {
     KernelEvents,
-    Inferred,
     OwnKill,
     Absent,
 }
@@ -286,7 +281,7 @@ pub struct Readings {
 
 /// How often the launcher checks a running lease's write counter against its cap.
 const LAUNCHER_POLL: Duration = Duration::from_millis(100);
-/// How often the macOS supervisor samples its tree's resident memory and members.
+/// How often the macOS backend samples its tree's footprints and members.
 pub(crate) const MACOS_SAMPLE_EVERY: Duration = Duration::from_millis(100);
 
 impl Declared {
@@ -352,19 +347,6 @@ impl Declared {
         }
     }
 
-    /// The Windows case supervisor that runs off Linux today: one Job per tree with
-    /// kill-on-close and the declared memory as its commit limit. A commit the limit refuses
-    /// leaves the Job's violation flags clear, so it cannot show that its limit acted.
-    pub fn windows_supervisor() -> Self {
-        Self {
-            memory_cap: Probed::Known(Enforcement::Kernel),
-            owner_death: OwnerDeath::KernelKill,
-            peak: (Measure::Exact, PeakKind::Commit),
-            cpu_time: Measure::Exact,
-            ..Self::absent(Kind::Job)
-        }
-    }
-
     /// The `job` backend: Job Objects nested from a run Job its launcher holds, with
     /// `memory_cap` and `cpu_weight` as a test Job on this host kept them. A commit the cap
     /// refuses leaves the Job's violation flags clear, so it cannot show that its cap acted.
@@ -377,20 +359,6 @@ impl Declared {
             cpu_time: Measure::Exact,
             parallel: true,
             ..Self::absent(Kind::Job)
-        }
-    }
-
-    /// The macOS case supervisor that runs off Linux today: process groups whose summed memory
-    /// footprint it samples, stopping the tree at its declared limit.
-    pub fn macos_supervisor() -> Self {
-        Self {
-            memory_cap: Probed::Known(Enforcement::Policed {
-                every: MACOS_SAMPLE_EVERY,
-            }),
-            peak: (Measure::LowerBound, PeakKind::Footprint),
-            cpu_time: Measure::LowerBound,
-            cap_evidence: CapEvidence::OwnKill,
-            ..Self::absent(Kind::Darwin)
         }
     }
 

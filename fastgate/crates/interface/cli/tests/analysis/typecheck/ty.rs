@@ -45,15 +45,6 @@ fn ty_turns_sarif_errors_into_native_findings() {
 }
 
 #[test]
-fn ty_passes_only_with_a_complete_clean_report() {
-    let sample = fixture("x: int = 1\n", "pkg");
-    let (doc, out) = sample.json(&["typecheck", "python-types"]);
-    assert_eq!(code(&out), 0, "{doc}");
-    assert_eq!(doc["units"][0]["status"], "passed");
-    assert_eq!(doc["units"][0]["checked"], 1);
-}
-
-#[test]
 fn ty_unavailable_or_incomplete_is_not_a_pass() {
     let sample = fixture("# incomplete\n", "pkg");
     let check = || {
@@ -121,6 +112,7 @@ fn ty_scrubs_overrides_for_both_the_version_probe_and_check() {
     );
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["units"][0]["status"], "passed");
+    assert_eq!(doc["units"][0]["checked"], 1);
 }
 
 #[test]

@@ -59,7 +59,7 @@ fn an_observed_capture_confirms_the_requested_stop() {
 }
 
 fn assert_observed_capture_stops() {
-    let session = Session::in_lease_tree(|_| Ok(())).unwrap();
+    let session = Session::under(None, |_| Ok(())).unwrap();
     let mut command = Command::new("sleep");
     command.arg("30");
     let check = |_, _, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| authorize();
@@ -122,8 +122,6 @@ sleep 20"#;
     let began = std::time::Instant::now();
     let result = session.run(
         Command::new("sh").args(["-c", SCRIPT]),
-        false,
-        Vec::new(),
         Duration::from_secs(60),
         4096,
     );
@@ -203,8 +201,6 @@ exit 0"#;
             .args(["-c", SCRIPT, "fixture"])
             .arg(&named)
             .arg(&go),
-        false,
-        Vec::new(),
         Duration::from_secs(60),
         4096,
     );
@@ -290,7 +286,8 @@ fn assert_refusal(root: &Path) {
     for attempt in 0..2 {
         let id = format!("old-manager-{}-{attempt}", std::process::id());
         let scratch = Scratch::for_test(&dir, &id);
-        let required = scope::RunSlice::start(&id, None, |claim| {
+        let deadline = crate::isolation::systemd::client::default_deadline();
+        let required = scope::RunSlice::start_until(&id, None, deadline, |claim| {
             scratch.record_slice(claim).map_err(|d| d.cause)
         });
         assert!(
@@ -374,13 +371,13 @@ fn a_direct_capture_timeout_leaves_an_unrelated_group_member_alive() {
 }
 
 fn time_out_direct_capture(root: &Path) {
-    let session = Session::in_lease_tree(|_| Ok(())).unwrap();
+    let session = Session::under(None, |_| Ok(())).unwrap();
     let mut command = Command::new("sh");
     command.current_dir(root).args([
         "-c",
         "sleep 30 & printf '%s\\n' \"$!\" > descendant; printf '%s\\n' \"$$\" > leader; wait",
     ]);
-    let result = session.run(&command, false, Vec::new(), Duration::from_secs(4), 4096);
+    let result = session.run(&command, Duration::from_secs(4), 4096);
     assert!(matches!(result, Err(Failed::Timeout(_))), "{result:?}");
 }
 

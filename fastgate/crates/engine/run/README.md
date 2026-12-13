@@ -37,7 +37,6 @@ The `test-retirement` feature lets a fixture shorten the retirement grace. The `
 - `strsim`, for the closest case names shown when a name filter matches nothing.
 - `serde` and `serde_json`, for the contract types that serialize and the verdict cache's proof.
 - `tempfile`, for a producer's working folder in the run's scratch, which goes when the producer ends.
-- `nix`, `rustix` and `libc` (Unix), for the folder's no-follow opens, the effective user and the file type check; `winapi-util` (Windows), for a folder's file identity.
 
 ## Tests
 

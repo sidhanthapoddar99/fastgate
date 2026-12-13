@@ -131,15 +131,8 @@ fn on_signal(state: &Mutex<State>, origin: &libc::siginfo_t) {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn kernel_signal(origin: &libc::siginfo_t) -> bool {
     origin.si_code == libc::SI_KERNEL
-}
-
-#[cfg(target_os = "macos")]
-fn kernel_signal(_: &libc::siginfo_t) -> bool {
-    // Darwin has no SI_KERNEL signal origin code.
-    false
 }
 
 pub use crate::ending::{PassOn, die_by, pass_on, shell_code};

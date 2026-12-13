@@ -103,6 +103,13 @@ impl Home {
         let HomeOs::Job(home) = &self.os;
         home.held_job()
     }
+
+    /// A home whose Job could not be made, because of `why`.
+    pub(crate) fn unmade(why: &str) -> Home {
+        Home {
+            os: HomeOs::Job(windows::JobHome::unmade(why)),
+        }
+    }
 }
 
 impl Home {
@@ -133,30 +140,6 @@ impl Home {
         return macos::DarwinHome::target(run, index, part, grace).map(|os| Home {
             os: HomeOs::Darwin(os),
         });
-        #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-        {
-            let _ = (run, index, part, grace);
-            None
-        }
-    }
-
-    /// A home of its own for captures that no run unit holds, inside whatever tree this process
-    /// already runs in. Linux captures keep their own slice or subreaped tree instead.
-    #[cfg(not(target_os = "linux"))]
-    pub fn capture(grace: Duration) -> Result<Home, String> {
-        #[cfg(windows)]
-        return windows::JobHome::capture(grace).map(|os| Home {
-            os: HomeOs::Job(os),
-        });
-        #[cfg(target_os = "macos")]
-        return Ok(Home {
-            os: HomeOs::Darwin(macos::DarwinHome::new(grace)),
-        });
-        #[cfg(not(any(target_os = "macos", windows)))]
-        {
-            let _ = grace;
-            Err("this platform has no producer home".into())
-        }
     }
 
     /// A case's home inside this one, made before `deadline`.
@@ -208,10 +191,5 @@ impl Home {
     /// The home's CPU counter now.
     pub fn cpu(&self) -> super::Cpu {
         each_arm!(&self.os, arm => arm.cpu())
-    }
-
-    /// Whether native cases may start in this home, under the lease's unit when given.
-    pub fn authorize_cases(&self, lease: Option<&Unit>) -> Result<(), String> {
-        each_arm!(&self.os, arm => arm.authorize_cases(lease))
     }
 }

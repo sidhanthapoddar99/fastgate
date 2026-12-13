@@ -120,6 +120,10 @@ fn own_cgroup() -> String {
         .to_owned()
 }
 
+/// The exit of a child that refused to start its work, because it could not see itself under its
+/// slice with swap off.
+const REFUSED_EXIT: i32 = 125;
+
 #[test]
 fn a_child_starts_its_command_only_under_its_slice_with_swap_off() {
     let dir = tempfile::tempdir().expect("temp");

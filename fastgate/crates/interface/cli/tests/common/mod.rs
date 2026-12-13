@@ -22,6 +22,19 @@ pub(crate) fn product_version() -> String {
         .to_owned()
 }
 
+/// Checks `doc` against the schema `fastgate schema <path>` prints.
+#[track_caller]
+pub(crate) fn conforms(s: &Sample, path: &[&str], doc: &Value) {
+    let (schema, out) = s.json(&[&["schema"], path].concat());
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let v = jsonschema::validator_for(&schema["schema"]).expect("a valid schema");
+    let errors: Vec<String> = v
+        .iter_errors(doc)
+        .map(|e| format!("{e} at {}", e.instance_path()))
+        .collect();
+    assert!(errors.is_empty(), "{path:?}: {errors:?}\n{doc:#}");
+}
+
 pub(crate) const LIGHT_JOBS: (&str, &str) = ("FG_TEST_COLD_MEMORY_MIB", "512");
 /// Takes the portable worker link: the report in a temporary file and each worker's events in an
 /// append-only file, as on every platform but Linux.

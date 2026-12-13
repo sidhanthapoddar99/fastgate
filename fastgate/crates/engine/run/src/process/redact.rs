@@ -195,6 +195,24 @@ mod tests {
     }
 
     #[test]
+    fn a_password_in_an_argument_is_hidden_bare_and_one_seen_only_in_the_output_in_its_url() {
+        let arguments = ["echo https://user:configuredPass71@configured.invalid;EMAIL=a@b.invalid"]
+            .map(str::to_owned);
+        let found = "from the tool: https://user:produced;raw'Pass@produced.invalid";
+        let masked = "from the tool: https://user:[redacted]@produced.invalid";
+        let r = Redactor::default().with_arguments(&arguments);
+        assert_eq!(
+            r.apply(&format!("configuredPass71\n{found}")),
+            format!("{MASK}\n{masked}")
+        );
+        assert_eq!(
+            Redactor::default().apply(found),
+            masked,
+            "a run with no configured secret masks it too"
+        );
+    }
+
+    #[test]
     fn a_password_only_in_the_filter_is_also_a_secret() {
         let url = "https://user:filterPassword@host/path";
         let r = Redactor::default().with_filter(&crate::contract::Filter::Holds(url.to_owned()));

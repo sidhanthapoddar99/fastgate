@@ -156,7 +156,6 @@ fn kind(peak: PeakKind) -> &'static str {
         PeakKind::ChargedPages => "charged pages",
         PeakKind::Commit => "commit",
         PeakKind::Footprint => "footprint",
-        PeakKind::Resident => "resident",
     }
 }
 

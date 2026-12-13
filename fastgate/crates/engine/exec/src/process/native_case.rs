@@ -171,10 +171,11 @@ fn run_alone(request: Request<'_>) -> io::Result<Finished> {
     Ok(finished(outcome, stdout, stderr))
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 fn finished(outcome: Outcome, stdout: Vec<u8>, stderr: Vec<u8>) -> Finished {
+    use std::os::unix::process::ExitStatusExt;
     Finished {
-        exit: unix::exit_code(outcome.raw_status),
+        exit: std::process::ExitStatus::from_raw(outcome.raw_status).code(),
         wall: outcome.wall,
         timed_out: outcome.timed_out,
         leaked: outcome.leaked,

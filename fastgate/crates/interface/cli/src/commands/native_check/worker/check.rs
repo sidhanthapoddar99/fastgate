@@ -65,15 +65,14 @@ pub(in crate::commands::native_check) fn check(
     }
     let threads = lease.threads() as usize;
     let register = |path: &std::path::Path| lease.register_scratch(path).map_err(|d| d.cause);
-    let session = if serial {
-        Session::in_lease_tree(register)
+    let parent = if serial {
+        None
     } else {
-        let parent = lease
+        lease
             .enclosing_slice()?
-            .and_then(|root| crate::commands::run::lease_unit(lease, &root, root.clone()));
-        Session::under(parent.as_ref(), register)
-    }
-    .map_err(|error| {
+            .and_then(|root| crate::commands::run::lease_unit(lease, &root, root.clone()))
+    };
+    let session = Session::under(parent.as_ref(), register).map_err(|error| {
         fault(format!(
             "the {} supervisor could not start: {error:?}",
             pick.kind.name()

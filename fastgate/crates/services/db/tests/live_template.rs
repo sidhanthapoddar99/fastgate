@@ -9,7 +9,7 @@ use crate::common::Home;
 use fastgate_db::ident::{self, Identity};
 use fastgate_db::server::{self, Spec};
 use fastgate_db::test_fixture::copies;
-use fastgate_db::wire::{Conn, Endpoint, Target};
+use fastgate_db::wire::{Conn, Target};
 use fastgate_db::{Database, copy, template};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -486,10 +486,8 @@ fn connect(base: &str) -> Conn {
     let (hostport, database) = rest.split_once('/').expect("database");
     let (host, port) = hostport.split_once(':').expect("port");
     Conn::connect(&Target {
-        endpoint: Endpoint::Tcp {
-            host: host.into(),
-            port: port.parse().expect("port"),
-        },
+        host: host.into(),
+        port: port.parse().expect("port"),
         user: user.into(),
         password: Some(password.into()),
         database: database.into(),

@@ -224,7 +224,6 @@ fn a_case_job_nests_in_its_targets_so_the_targets_kill_ends_the_case() {
     let case = home
         .case(0, Instant::now() + Duration::from_secs(10))
         .expect("a case home");
-    case.authorize_cases(Some(&lease)).expect("cases may start");
     let placed = Placed::default();
     let producer = start(&case, "sleep", None, &placed).expect("started");
     home.kill().expect("the target's Job ended");

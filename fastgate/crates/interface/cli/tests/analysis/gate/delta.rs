@@ -1,46 +1,15 @@
-//! A gate over a Git delta selects the committed changes and requires a merge base.
+//! A gate over a Git delta requires a ref Git knows and a merge base with it.
 
-use super::{Sample, code, fixture, gate, guard_off, statuses};
+use super::{Sample, code, fixture, gate, statuses};
 use crate::common::{LIGHT_JOBS, git, git_command};
 use serde_json::Value;
 use std::fs;
 
 const ENV: [(&str, &str); 1] = [LIGHT_JOBS];
 
-/// The fixture with one committed change that the test and typecheck units own.
-fn committed_change() -> Sample {
-    let sample = fixture();
-    let root = sample.dir.path();
-    fs::write(root.join("app/tsconfig.json"), r#"{"compilerOptions":{}}"#).unwrap();
-    git(root, &["commit", "-qam", "change a unit's file"]);
-    sample
-}
-
-/// The document passes the schema `fastgate schema gate` prints, with the mode `delta`.
-fn assert_gate_schema(sample: &Sample, doc: &Value) {
-    let (schema, out) = sample.json(&["schema", "gate"]);
-    assert_eq!(code(&out), 0, "{schema}");
-    let validator = jsonschema::validator_for(&schema["schema"]).unwrap();
-    let errors: Vec<String> = validator.iter_errors(doc).map(|e| e.to_string()).collect();
-    assert!(errors.is_empty(), "{errors:#?}\n{doc}");
-}
-
-#[test]
-fn a_gate_delta_selects_the_committed_change_and_passes_its_schema() {
-    if guard_off() {
-        return;
-    }
-    let sample = committed_change();
-    let delta = gate(&sample, &["--delta", "HEAD~1"], 0);
-    assert_eq!(delta["command"], "gate");
-    assert_eq!(delta["mode"], "delta");
-    assert!(delta["base"].is_string(), "{delta}");
-    assert_gate_schema(&sample, &delta);
-}
-
 #[test]
 fn an_unresolved_ref_exits_3_before_any_rung() {
-    let sample = committed_change();
+    let sample = fixture();
     let doc = gate(&sample, &["--delta", "no-such-ref"], 3);
     assert_eq!(statuses(&doc), ["not-run"; 4], "{doc}");
     assert_eq!(doc["diagnostics"][0]["code"], "FG3002", "{doc}");
@@ -76,7 +45,7 @@ fn shallow_clone(sample: &Sample) -> tempfile::TempDir {
 
 #[test]
 fn a_shallow_clone_without_the_merge_base_exits_3_with_the_command_that_deepens_it() {
-    let sample = committed_change();
+    let sample = fixture();
     let parent = shallow_clone(&sample);
     let clone = parent.path().join("clone");
     let words = ["gate", "--delta", "origin/side", "--json"];

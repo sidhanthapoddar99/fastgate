@@ -11,7 +11,7 @@ use nix::unistd::Pid;
 use std::io;
 use std::os::unix::process::ExitStatusExt;
 use std::path::Path;
-use std::process::{Command, ExitStatus};
+use std::process::Command;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -87,17 +87,7 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
     let read_until = Instant::now() + super::CLEANUP;
     let stdout = pipes::finish(stdout, read_until)?;
     let stderr = pipes::finish(stderr, read_until)?;
-    Ok(Finished {
-        exit: ExitStatus::from_raw(outcome.raw_status).code(),
-        wall: outcome.wall,
-        timed_out: outcome.timed_out,
-        leaked: outcome.leaked,
-        survivors: outcome.survivors,
-        stdout,
-        stderr,
-        cpu: outcome.cpu,
-        peak_bytes: outcome.peak_bytes,
-    })
+    Ok(super::finished(outcome, stdout, stderr))
 }
 
 fn stop_supervisor(child: &mut std::process::Child, pid: Pid) -> io::Result<()> {

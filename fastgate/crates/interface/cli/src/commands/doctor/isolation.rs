@@ -330,10 +330,6 @@ fn cap_evidence(evidence: CapEvidence) -> Row {
             "kernel-events",
             "the kernel counts the processes it killed at the cap",
         ),
-        CapEvidence::Inferred => (
-            "inferred",
-            "a target that ran while the run's cap was reached is noted, not which process met it",
-        ),
         CapEvidence::OwnKill => ("own-kill", "fastgate records each kill it made"),
         CapEvidence::Absent => (
             "absent",
@@ -361,7 +357,6 @@ fn peak_words(kind: PeakKind) -> &'static str {
         PeakKind::ChargedPages => "charged pages",
         PeakKind::Commit => "commit",
         PeakKind::Footprint => "phys_footprint",
-        PeakKind::Resident => "resident memory",
     }
 }
 

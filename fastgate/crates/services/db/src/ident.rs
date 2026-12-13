@@ -55,11 +55,6 @@ impl Identity {
     pub fn as_str(&self) -> &str {
         &self.0
     }
-
-    /// The container of one shard of this server.
-    pub fn container(&self, shard: u16) -> String {
-        format!("{CONTAINER_PREFIX}{}-{shard}", self.0)
-    }
 }
 
 impl std::fmt::Display for Identity {

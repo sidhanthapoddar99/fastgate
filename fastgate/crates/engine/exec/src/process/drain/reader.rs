@@ -51,10 +51,7 @@ pub(super) fn reader(
     )
 }
 
-pub(in crate::process) fn read_bytes(
-    stream: impl Read,
-    budget: &ByteBudget,
-) -> Result<Vec<u8>, String> {
+fn read_bytes(stream: impl Read, budget: &ByteBudget) -> Result<Vec<u8>, String> {
     read_watched(stream, budget, &|_| {})
 }
 

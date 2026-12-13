@@ -11,7 +11,7 @@ const POLL: Duration = Duration::from_millis(100);
 /// `polite_stop`.
 fn seen(peak: PeakKind, polite_stop: bool) -> Evidence {
     let (escape, retirement) = match peak {
-        PeakKind::Resident | PeakKind::Footprint => (Escape::SetsidPossible, Proof::Observed),
+        PeakKind::Footprint => (Escape::SetsidPossible, Proof::Observed),
         PeakKind::ChargedPages | PeakKind::Commit => (Escape::BrokerOnly, Proof::Kernel),
     };
     Evidence {
@@ -29,12 +29,10 @@ fn a_peak_kind_names_its_scope_and_history_key() {
     assert_eq!(PeakKind::ChargedPages.scope(), "cgroup slice");
     assert_eq!(PeakKind::Commit.scope(), "job commit");
     assert_eq!(PeakKind::Footprint.scope(), "footprint, sampled, at least");
-    assert_eq!(PeakKind::Resident.scope(), "resident, sampled, at least");
     // A Linux peak keeps the history key it always had; the others never share it.
     assert_eq!(PeakKind::ChargedPages.history_key(), None);
     assert_eq!(PeakKind::Commit.history_key(), Some("commit"));
     assert_eq!(PeakKind::Footprint.history_key(), Some("footprint"));
-    assert_eq!(PeakKind::Resident.history_key(), Some("resident"));
 }
 
 #[test]
@@ -74,7 +72,7 @@ fn a_memory_note_says_how_a_limit_acted_and_never_calls_a_policed_kill_a_cap() {
         Some("the run's commit cap was reached while this target ran")
     );
     let policed = memory_note(&with(
-        PeakKind::Resident,
+        PeakKind::Footprint,
         CapEvent::Policed {
             sampled: 5 * GIB,
             budget: 4 * GIB,
@@ -83,7 +81,7 @@ fn a_memory_note_says_how_a_limit_acted_and_never_calls_a_policed_kill_a_cap() {
     .expect("a kill");
     assert_eq!(
         policed,
-        "killed by fastgate: sampled resident 5.0 GiB > budget 4.0 GiB"
+        "killed by fastgate: sampled footprint 5.0 GiB > budget 4.0 GiB"
     );
     assert!(!policed.contains("cap"));
     assert_eq!(

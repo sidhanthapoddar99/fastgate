@@ -94,7 +94,7 @@ fn rejected(message: impl Into<String>) -> Box<Diagnostic> {
 }
 
 /// The caller locks admissions for the server until it has written the reservation on every shard.
-pub(crate) fn check(conn: &mut Conn, requested: Option<u32>) -> fastgate_diag::Result<()> {
+pub(crate) fn check(conn: &mut Conn, requested: u32) -> fastgate_diag::Result<()> {
     let rows = conn
         .query(&format!(
             "SELECT {AVAILABLE}, COALESCE(sum(connections), 0),
@@ -103,14 +103,15 @@ pub(crate) fn check(conn: &mut Conn, requested: Option<u32>) -> fastgate_diag::R
         .map_err(|e| crate::server::sql_error("read the server's connection reservations", &e))?;
     let [available, reserved, unreserved_runs] = counts(&rows)
         .map_err(|e| crate::server::sql_error("read the server's connection reservations", &e))?;
-    match requested {
-        Some(_) if unreserved_runs > 0 => Err(rejected("an active unsized run holds this server")),
-        Some(n) if n > available.saturating_sub(reserved) => Err(rejected(format!(
-            "the run needs {n} connections per shard; {reserved} of {available} are reserved already"
-        ))),
-        None if reserved > 0 => Err(rejected("an active sized run holds this server")),
-        _ => Ok(()),
+    if unreserved_runs > 0 {
+        return Err(rejected("an active unsized run holds this server"));
     }
+    if requested > available.saturating_sub(reserved) {
+        return Err(rejected(format!(
+            "the run needs {requested} connections per shard; {reserved} of {available} are reserved already"
+        )));
+    }
+    Ok(())
 }
 
 fn counts(rows: &[Vec<Option<String>>]) -> Result<[u32; 3], PgError> {

@@ -357,37 +357,6 @@ fn exit_status(code: i32) -> std::process::ExitStatus {
 }
 
 #[test]
-fn a_run_lives_while_its_slice_holds_a_process_that_closed_the_lease() {
-    let _one = serial();
-    let dir = tempfile::tempdir().expect("temp");
-    let q = queue(dir.path());
-    let mut holder = spawn(dir.path(), Mode::HoldClosed, "h", "p", Class::Suite, 6);
-    let pid = await_file(dir.path(), "child-h");
-    assert_eq!(holder.code(), Some(0));
-    assert_eq!(
-        q.store.tree(&id("h")).expect("tree"),
-        TreeState::Running,
-        "no process holds the lease, but the run's slice still holds one"
-    );
-    let d = q
-        .admit(request("a", "q", Class::Suite, 3), Wait::No, &mut |_| {})
-        .expect_err("the run still holds its share");
-    assert_eq!(d.code.id, code::WOULD_WAIT.id);
-    let killed = std::process::Command::new("kill")
-        .args(["-9", &pid])
-        .status();
-    assert!(killed.expect("kill runs").success());
-    let end = std::time::Instant::now() + Duration::from_secs(10);
-    while q.store.tree(&id("h")).expect("tree") == TreeState::Running {
-        assert!(
-            std::time::Instant::now() < end,
-            "the run outlived its slice"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-#[test]
 fn a_cancel_ends_the_command_through_its_scope_and_spares_the_starter() {
     let _one = serial();
     let dir = tempfile::tempdir().expect("temp");
@@ -447,6 +416,13 @@ fn connections_claimed_inside_a_run_are_held_until_the_run_ends() {
         await_file(root, "claim-ca"),
         "11",
         "2 per thread for 2 threads: 4 of 4"
+    );
+    let rows = q.snapshot().expect("the queue's rows").running;
+    let (own, inside): (Vec<_>, Vec<_>) = rows.iter().partition(|row| row.run == id("a"));
+    assert_eq!(
+        (own.len(), inside.len()),
+        (1, 1),
+        "the queue shows the claim beside its run: {rows:?}"
     );
     let mut b = q
         .admit(request("b", "p", Class::Suite, 2), Wait::No, &mut |_| {})

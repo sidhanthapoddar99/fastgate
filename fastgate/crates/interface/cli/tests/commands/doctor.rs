@@ -39,7 +39,7 @@ fn doctor_reports_a_configured_budget_and_an_explicit_zero() {
         assert_eq!(ram["configured_bytes"], expected);
         assert_eq!(ram["effective_bytes"], expected);
         assert_eq!(ram["budget_source"], "fastgate.toml");
-        crate::queue::conforms(&s, &["doctor"], &doc);
+        crate::common::conforms(&s, &["doctor"], &doc);
 
         let text = stdout(&s.run(&["doctor"]));
         let amount = fastgate_base::format::bytes(expected);

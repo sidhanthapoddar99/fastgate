@@ -1,6 +1,6 @@
 //! `fastgate queue` lists, explains and cancels runs. A full budget leaves the next run waiting.
 //! `exec` passes the lease's width down, measures the run, and a
-//! run inside another run takes no second share but may claim connections.
+//! run inside another run takes no second share.
 
 mod cgroups;
 mod claims;
@@ -193,18 +193,6 @@ pub(crate) fn launched(s: &Sample, run: &str) {
     }
 }
 
-/// Checks `doc` against the schema `fastgate schema <path>` prints.
-pub(crate) fn conforms(s: &Sample, path: &[&str], doc: &Value) {
-    let (schema, out) = s.json(&[&["schema"], path].concat());
-    assert_eq!(code(&out), 0, "{}", stderr(&out));
-    let v = jsonschema::validator_for(&schema["schema"]).expect("a valid schema");
-    let errors: Vec<String> = v
-        .iter_errors(doc)
-        .map(|e| format!("{e} at {}", e.instance_path()))
-        .collect();
-    assert!(errors.is_empty(), "{path:?}: {errors:?}\n{doc:#}");
-}
-
 pub(crate) fn queue(s: &Sample) -> Value {
     let (doc, out) = s.json(&["queue"]);
     assert_eq!(code(&out), 0, "{}", stderr(&out));
@@ -241,7 +229,9 @@ pub(crate) fn fill(s: &Sample) -> Bg {
     fill_with(s, &[])
 }
 
-fn fill_with(s: &Sample, env: &[(&str, &str)]) -> Bg {
+/// Reserves the machine's CPUs the caller may not use, so the queue budgets the caller's width.
+/// Gives that budget's width.
+pub(crate) fn reserve_caller_width(s: &Sample) -> String {
     // The machine's online count also includes CPUs outside the test runner's affinity.
     // Keep those CPUs in reserve in this private fixture so the queue actually budgets the
     // caller's width. Clipping the ask alone would leave the rest of the machine's budget open.
@@ -251,11 +241,15 @@ fn fill_with(s: &Sample, env: &[(&str, &str)]) -> Bg {
     let policy = GLOBAL.replace("cpu = \"0\"", &format!("cpu = \"{reserve}\""));
     std::fs::write(s.home.path().join("fastgate/fastgate.toml"), policy)
         .expect("fixture CPU reserve");
-    let threads = queue(s)["budget"]["threads"]
+    queue(s)["budget"]["threads"]
         .as_u64()
         .expect("threads")
         .max(1)
-        .to_string();
+        .to_string()
+}
+
+fn fill_with(s: &Sample, env: &[(&str, &str)]) -> Bg {
+    let threads = reserve_caller_width(s);
     let bg = Bg::held(
         s,
         &[

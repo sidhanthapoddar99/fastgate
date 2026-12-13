@@ -37,7 +37,6 @@ signal-hook.workspace = true
 libproc.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-abistr.workspace = true
 firehazard.workspace = true
 getrandom.workspace = true
 winsafe.workspace = true

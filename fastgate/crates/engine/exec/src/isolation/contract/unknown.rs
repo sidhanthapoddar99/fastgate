@@ -104,11 +104,6 @@ fn group_read_again(subject: Subject) {
         twice(lease.handle()),
         [Presence::Present, Presence::Present]
     );
-    assert_eq!(
-        backend.current().expect("this process's group").as_ref(),
-        Some(lease.handle()),
-        "the unit this process runs in is the run's group"
-    );
 }
 
 /// A fake whose census cannot be read is unknown; the same unit asked through a fake that can read

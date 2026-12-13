@@ -10,8 +10,8 @@ use rustix::process::{Pid as RustPid, PidfdFlags, pidfd_open};
 use std::io::{self, Read};
 use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::{CommandExt, ExitStatusExt};
-use std::process::{Command, ExitStatus};
+use std::os::unix::process::CommandExt;
+use std::process::Command;
 use std::time::{Duration, Instant};
 
 pub(super) fn verify_allocation(path: Option<&std::path::Path>) -> io::Result<()> {
@@ -30,10 +30,6 @@ pub(super) fn verify_allocation(path: Option<&std::path::Path>) -> io::Result<()
         }
     }
     Ok(())
-}
-
-pub(super) fn exit_code(raw: i32) -> Option<i32> {
-    ExitStatus::from_raw(raw).code()
 }
 
 pub(super) fn cancel(pid: u32) -> bool {

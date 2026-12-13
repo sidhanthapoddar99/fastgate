@@ -481,7 +481,6 @@ fn the_peak_scopes_are_the_ones_the_schema_names() {
         PeakKind::ChargedPages,
         PeakKind::Commit,
         PeakKind::Footprint,
-        PeakKind::Resident,
     ] {
         assert!(
             schema.contains(&format!("\"{}\"", kind.scope())),

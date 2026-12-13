@@ -1,7 +1,7 @@
 //! Loading whole project configs from disk: finding the file, the model it builds, and the
 //! file, line and key of every fault.
 
-use crate::config::common::every_key_position;
+use crate::config::common::{every_key_position, write};
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, RunKind, show};
 use fastgate_workspace::select::{GroupEdges, Name, RuleAction, RuleOrigin, SelectionKind, Tier};
@@ -40,11 +40,7 @@ fn fixture(name: &str) -> PathBuf {
 /// A project folder holding these files.
 fn project(files: &[(&str, &str)]) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("temp dir");
-    for (name, text) in files {
-        let path = dir.path().join(name);
-        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-        std::fs::write(path, text).expect("write");
-    }
+    write(dir.path(), files);
     dir
 }
 

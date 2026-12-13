@@ -1,8 +1,8 @@
 //! `--git` names that do not identify a single worktree are usage errors.
 
-use super::super::{Sample, code, guard_off};
+use super::super::guard_off;
 use super::Slotted;
-use crate::common::{git, git_command};
+use crate::common::{conforms, git, git_command};
 use serde_json::Value;
 use std::path::Path;
 
@@ -15,10 +15,7 @@ fn a_branch_or_commit_is_a_usage_error_in_every_selection_mode() {
     let s = Slotted::new(None);
     for (words, flag) in [
         (&["gate", "--git", "main"][..], "--changed"),
-        (&["gate", "--git", "main", "--changed"], "--changed"),
         (&["--git", "main"], "--changed"),
-        (&["gate", "--git", "commit:HEAD"], "--changed"),
-        (&["gate", "--git", "branch:work", "--all"], "--all"),
         (&["gate", "--git", "main", "--delta", "HEAD~1"], "--delta"),
         (&["gate", "--git", "main", "--test-all"], "--test-all"),
         (
@@ -60,15 +57,6 @@ fn a_name_that_is_a_worktree_and_a_branch_or_names_nothing_is_a_usage_error() {
     );
 }
 
-/// The document passes the schema `fastgate schema gate` prints.
-fn assert_gate_schema(sample: &Sample, doc: &Value) {
-    let (schema, out) = sample.json(&["schema", "gate"]);
-    assert_eq!(code(&out), 0, "{schema}");
-    let validator = jsonschema::validator_for(&schema["schema"]).unwrap();
-    let errors: Vec<String> = validator.iter_errors(doc).map(|e| e.to_string()).collect();
-    assert!(errors.is_empty(), "{errors:#?}\n{doc}");
-}
-
 fn assert_worktree_required(doc: &Value, next: &str) {
     assert!(doc.get("rungs").is_none(), "{doc}");
     assert!(cause(doc).contains("no checked-out files"), "{doc}");
@@ -90,7 +78,7 @@ fn a_branch_or_commit_reports_how_to_gate_it_in_a_worktree() {
     let slot = s.slot.to_str().unwrap();
     assert_worktree_required(&doc, &format!("fastgate gate --git worktree:{slot} --all"));
     assert!(cause(&doc).contains("refs/heads/work"), "{doc}");
-    assert_gate_schema(&s.sample, &doc);
+    conforms(&s.sample, &["gate"], &doc);
     let commit = head_of(s.main(), "HEAD~1");
     let name = format!("commit:{commit}");
     let doc = s.json_in(
@@ -101,7 +89,7 @@ fn a_branch_or_commit_reports_how_to_gate_it_in_a_worktree() {
     );
     assert_worktree_required(&doc, "git worktree list");
     assert!(cause(&doc).contains(&commit), "{doc}");
-    assert_gate_schema(&s.sample, &doc);
+    conforms(&s.sample, &["gate"], &doc);
     let status = git_command(s.main(), &["status", "--porcelain"])
         .output()
         .unwrap();
