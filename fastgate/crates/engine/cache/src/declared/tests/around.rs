@@ -2,6 +2,7 @@
 //! version manager's stand-in, the files a step reads, and those a step makes.
 
 use super::*;
+use std::ffi::OsString;
 
 /// A folder of small programs, each a file that only its content tells apart.
 struct Programs(tempfile::TempDir);
@@ -53,7 +54,7 @@ fn stamps(
         },
         ..fixture.request(&fixture.project.root, &[])
     };
-    verdict(&request, None).map(RunInputs::into_stamps)
+    verdict(&request, &Derived::default()).map(RunInputs::into_stamps)
 }
 
 fn same(left: &[InputStamp], right: &[InputStamp]) -> bool {
@@ -174,7 +175,9 @@ fn a_steps_inputs_are_inputs_and_the_files_it_makes_are_not() {
             },
             ..fixture.request(&fixture.project.root, &[])
         };
-        verdict(&request, None).unwrap().into_stamps()
+        verdict(&request, &Derived::default())
+            .unwrap()
+            .into_stamps()
     };
     let before = collect(&made);
     write("schema/made/out.txt", "two");

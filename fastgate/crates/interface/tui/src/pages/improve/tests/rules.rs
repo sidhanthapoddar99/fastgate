@@ -50,15 +50,34 @@ fn a_setting_that_blocks_reuse_or_turns_it_on_ends_the_suggestion() {
         ("target.fastgate.cache-inputs", "declared"),
         ("target.fastgate.cache-inputs[0]", "data/**"),
         ("target.fastgate.needs[0]", "postgres"),
-        ("target.fastgate.wrap[0]", "nice"),
         ("target.fastgate.case-wrap[0]", "nice"),
-        ("target.fastgate.path-independent", "false"),
         ("external.engine.targets[0]", "fastgate"),
     ] {
         let mut doc = reusing();
         config(&mut doc).rows.push(set(key, value));
         assert!(!reuses(&doc), "{key} = {value}");
     }
+    let mut doc = reusing();
+    let rows = &mut config(&mut doc).rows;
+    rows.push(set("target.fastgate.wrap[0]", "nice"));
+    rows.push(set("database.main.image", "postgres:18"));
+    assert!(!reuses(&doc), "the wrapper may reach the database");
+}
+
+#[test]
+fn a_wrapper_a_step_or_a_path_in_the_tests_ends_no_suggestion() {
+    let mut doc = reusing();
+    let rows = &mut config(&mut doc).rows;
+    rows.retain(|row| !row.key.starts_with("database."));
+    for (key, value) in [
+        ("target.fastgate.wrap[0]", "nice"),
+        ("target.fastgate.needs[0]", "assets"),
+        ("step.assets.inputs[0]", "web/**"),
+        ("target.fastgate.path-independent", "false"),
+    ] {
+        config(&mut doc).rows.push(set(key, value));
+    }
+    assert!(reuses(&doc));
 }
 
 #[test]

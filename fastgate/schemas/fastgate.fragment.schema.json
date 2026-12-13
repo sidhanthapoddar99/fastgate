@@ -274,7 +274,7 @@
         },
         "git-ignore": {
           "type": "boolean",
-          "description": "Skip Git-ignored entries in declared input globs. Literal inputs still count.",
+          "description": "Skip Git-ignored entries in declared input globs. Literal inputs still count. It has no\neffect on a target that declares no inputs.",
           "default": true
         },
         "include-ignored": {
@@ -302,7 +302,7 @@
               ]
             }
           },
-          "description": "Extra literal directory names to skip. A tracked path or an explicit input still counts.",
+          "description": "File and folder names to leave out of every key, such as a report that a test writes. A path\nthat Git tracks and an input that a target names in full still count.",
           "default": []
         },
         "strip-session-env": {
@@ -997,7 +997,7 @@
       "properties": {
         "cache-inputs": {
           "$ref": "#/$defs/CacheInputs",
-          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`declared` promises that its rules, `reads` and packages name everything it reads in the\ncheckout; `never` always runs the target.",
+          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` takes every file of the checkout but those an `ignore` rule or `[cache] exclude`\nnames; `declared` promises that its rules, `reads` and packages name everything it reads in\nthe checkout; `never` always runs the target.",
           "default": "auto"
         },
         "path-independent": {
@@ -1006,7 +1006,7 @@
         },
         "git-ignore": {
           "type": "boolean",
-          "description": "Override the project's Git-ignore policy for this target's declared inputs."
+          "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
         },
         "include-ignored": {
           "type": "array",
@@ -1323,7 +1323,7 @@
         {
           "type": "string",
           "const": "auto",
-          "description": "fastgate decides. In this version it reuses no pass of such a target."
+          "description": "Every file that Git tracks or would add, and the ignored state that the runner's tests can\nsee. Such a pass is reused only with `--cache` or a written `[cache] reuse = true`."
         },
         {
           "type": "string",

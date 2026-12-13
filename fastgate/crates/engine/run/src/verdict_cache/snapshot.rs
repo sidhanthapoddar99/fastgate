@@ -2,26 +2,33 @@
 
 use super::around::{self, Beside};
 use super::{Run, tools};
-use crate::language::{Languages, PassInputs};
+use crate::language::{Ignored, Languages, PassInputs};
 use fastgate_cache::{
     Unkeyable,
-    declared::{self, Around, Derived, Listing, RunInputs},
-    input::InputStamp,
+    declared::{self, Around, Derived, Listing, Over, RunInputs, Sees},
+    files::Files,
 };
-use fastgate_workspace::{
-    config::{Loaded, RunKind},
-    git::Repo,
-};
+use fastgate_workspace::config::{Loaded, RunKind, keys::target::CacheInputs};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
     ffi::OsString,
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
+/// How long one look at the inputs may take. The first one of a large checkout reads every file.
+const LIMIT: Duration = Duration::from_secs(10);
+
+pub(super) fn until() -> Instant {
+    Instant::now() + LIMIT
+}
+
 /// The inputs of a target at one moment, and the facts its language named that no file holds.
 pub(super) struct Snapshot {
+    /// The look at the checkout that the inputs come from.
+    pub(super) files: Arc<Files>,
     pub(super) inputs: RunInputs,
     pub(super) facts: Vec<(String, String)>,
 }
@@ -48,7 +55,7 @@ impl Snapshot {
     }
 
     pub(super) fn inputs_digest(&self) -> String {
-        let mut hash = Sha256::new_with_prefix(b"fastgate-snapshot-inputs-v1\0");
+        let mut hash = Sha256::new_with_prefix(b"fastgate-snapshot-inputs-v2\0");
         self.inputs.feed_verdict_state(&mut hash);
         self.with_facts(hash, false)
     }
@@ -92,7 +99,6 @@ pub(super) struct Reader<'a> {
     languages: &'a Languages<'a>,
     answers: &'a tools::Answers,
     configs: &'a [PathBuf],
-    repo: &'a Repo,
     above: &'a BTreeMap<String, Vec<String>>,
 }
 
@@ -103,21 +109,19 @@ impl<'a> Run<'a> {
             languages: self.languages,
             answers: &self.answers,
             configs: &self.configs,
-            repo: &self.repo,
             above: &self.above,
         }
     }
 }
 
 impl Reader<'_> {
-    /// The target's inputs now, listed and stamped through `listing`, which every snapshot of the
-    /// same moment shares across threads.
+    /// The target's inputs at the moment of `listing`, which every snapshot of that moment shares
+    /// across threads.
     pub(super) fn snapshot(
         &self,
         target: &str,
         environment: &[(OsString, OsString)],
         launched: &BTreeMap<String, String>,
-        prior: &[InputStamp],
         listing: &Listing<'_>,
     ) -> Result<Snapshot, Unkeyable> {
         fastgate_base::trace::record_input_snapshot();
@@ -125,8 +129,19 @@ impl Reader<'_> {
         let run = &loaded.config.runs[target];
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&loaded.config, above, run);
-        let beside = Beside::of(loaded, run, &steps)?;
-        let derived = self.derived(target, environment, launched)?;
+        let definition = loaded.project.target.get(target);
+        let declares =
+            definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Declared);
+        let beside = Beside::of(loaded, run, &steps, declares)?;
+        // A command has no language, so any ignored file may be its input.
+        let PassInputs {
+            folders,
+            files,
+            facts,
+            ignored,
+        } = self
+            .derived(target, environment, launched)?
+            .unwrap_or_default();
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let which = around::which(self.answers, cwd, (environment, launched));
         let request = declared::Request {
@@ -138,29 +153,28 @@ impl Reader<'_> {
             configs: self.configs,
             search: &declared::search(environment),
             project: &loaded.project,
-            repo: Some(self.repo),
             around: Around {
                 programs: beside.programs,
                 reads: &beside.reads,
                 made: &beside.made,
                 which: Some(&*which),
             },
+            over: match ignored {
+                _ if declares => Over::Declared,
+                Ignored::Everything => Over::Whole(Sees::Everything),
+                Ignored::OwnPackages => Over::Whole(Sees::Folders),
+            },
         };
-        let until = Instant::now() + Duration::from_secs(4);
-        // The stamps read only what Git tracks or would add, so `ignored` changes nothing here.
-        let PassInputs {
-            folders,
-            files,
-            facts,
-            ignored: _,
-        } = derived.unwrap_or_default();
         let derived = Derived {
             folders: &folders,
             files: &files,
         };
-        let inputs =
-            declared::collect_shared_verdict(&request, Some(&derived), listing, prior, until)?;
-        Ok(Snapshot { inputs, facts })
+        let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
+        Ok(Snapshot {
+            files: Arc::clone(listing.files()),
+            inputs,
+            facts,
+        })
     }
 
     /// What the target's language adds to its inputs, `None` for a command, which has none. A

@@ -102,7 +102,10 @@ fn a_repository_inside_the_checkout_gives_no_key_until_it_is_ignored() {
     let files = fixture.look();
     assert!(files.file(Path::new("nested/x")).is_some());
     fs::rename(&aside, &border).expect("renamed");
-    assert!(matches!(files.again(until()), Err(Changed::Unknown(_))));
+    let Err(Changed::Files(moved)) = files.again(until()) else {
+        panic!("the nested files were not seen");
+    };
+    assert!(moved.contains(&"nested".into()) && moved.contains(&"nested/x".into()));
     fixture.exclude = ["nested".into()].into();
     let files = fixture.look();
     assert_eq!(files.again(until()), Ok(()));
@@ -144,9 +147,9 @@ fn a_submodule_is_listed_like_the_rest() {
         .try_at(&clone)
         .expect("a submodule that is not checked out");
     fs::write(clone.join("deps/inner/stray"), "x").expect("written");
-    let why = fixture.try_at(&clone).err().expect("no key").0;
+    let files = fixture.try_at(&clone).expect("the rest has a key");
     assert_eq!(
-        why,
+        files.refused().collect::<Vec<_>>()[0].1,
         "`deps/inner` is a submodule with files but no checkout"
     );
 }

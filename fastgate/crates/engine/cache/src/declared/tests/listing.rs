@@ -3,14 +3,10 @@
 //! new listing, and it sees an added file and an edited one.
 
 use super::*;
-use crate::inventory::tests::{MAPPED, OPENS};
+use crate::inventory::tests::MAPPED;
 
-fn opens() -> usize {
-    OPENS.with(std::cell::Cell::get)
-}
-
-fn stamps(request: &Request<'_>, listing: &Listing) -> Vec<InputStamp> {
-    collect_shared_verdict(request, None, listing, &[], deadline())
+fn stamps(request: &Request<'_>, listing: &Listing<'_>) -> Vec<InputStamp> {
+    collect_shared_verdict(request, &Derived::default(), listing, deadline())
         .unwrap()
         .into_stamps()
 }
@@ -21,10 +17,8 @@ fn one_listing_serves_its_moment_and_a_new_one_sees_later_changes() {
     let root = fixture.project.root.clone();
     let tools = [shell()];
     let request = fixture.request(&root, &tools);
-    let moment = Listing::default();
-    let start = opens();
+    let moment = look(&request).unwrap();
     let first = stamps(&request, &moment);
-    assert_eq!(opens(), start + 1);
 
     fs::write(root.join("test.sh"), "exit 1\n").unwrap();
     fs::write(root.join("package-lock.json"), "{}").unwrap();
@@ -33,11 +27,9 @@ fn one_listing_serves_its_moment_and_a_new_one_sees_later_changes() {
         first,
         "the moment was read again"
     );
-    assert_eq!(opens(), start + 1, "the moment's checkout was listed again");
 
-    let later = collect_shared_verdict(&request, None, &Listing::default(), &[], deadline());
-    let later = later.unwrap();
-    assert_eq!(opens(), start + 2);
+    let later = moment.next(deadline()).unwrap();
+    let later = collect_shared_verdict(&request, &Derived::default(), &later, deadline()).unwrap();
     let added = Path::new("package-lock.json");
     assert!(later.stamps().iter().any(|stamp| stamp.key().0 == added));
     let edited = |stamps: &[InputStamp]| {
@@ -53,8 +45,8 @@ fn a_listing_that_maps_its_files_once_finds_what_a_fresh_mapping_finds() {
     let root = fixture.project.root.clone();
     let tools = [shell()];
     let request = fixture.request(&root, &tools);
-    let fresh = stamps(&request, &Listing::default());
-    let mapped = Listing::of(&fixture.project.compiled);
+    let fresh = stamps(&request, &look(&request).unwrap());
+    let mapped = look(&request).unwrap();
     assert_eq!(stamps(&request, &mapped), fresh);
     assert_eq!(stamps(&request, &mapped), fresh, "the kept mapping differs");
 }
@@ -66,10 +58,10 @@ fn a_file_git_does_not_list_is_mapped_alone_and_the_rest_only_once() {
     let tools = [shell()];
     let request = fixture.request(&root, &tools);
     let ignored = Path::new("app/node_modules-copy/source.txt");
-    let fresh = stamps(&request, &Listing::default());
+    let fresh = stamps(&request, &look(&request).unwrap());
     assert!(fresh.iter().any(|stamp| stamp.key().0 == ignored));
 
-    let listing = Listing::of(&fixture.project.compiled);
+    let listing = look(&request).unwrap();
     let mapped = || MAPPED.with(std::cell::Cell::get);
     assert_eq!(stamps(&request, &listing), fresh);
     let first = mapped();
@@ -84,12 +76,12 @@ fn second_look_reuses_mapping_for_equal_list_and_remaps_when_file_added() {
     let tools = [shell()];
     let request = fixture.request(&root, &tools);
 
-    let first = Listing::of(&fixture.project.compiled);
+    let first = look(&request).unwrap();
     let first_stamps = stamps(&request, &first);
     assert!(first.mapped_paths() > 0, "first look must map the checkout");
-    assert!(first.stamp_calls() > 0);
+    assert!(first.stamps.calls() > 0);
 
-    let second = first.next();
+    let second = first.next(deadline()).unwrap();
     let second_stamps = stamps(&request, &second);
     assert_eq!(second_stamps, first_stamps);
     assert_eq!(
@@ -98,12 +90,12 @@ fn second_look_reuses_mapping_for_equal_list_and_remaps_when_file_added() {
         "second look must reuse the first mapping when the file list is equal"
     );
     assert!(
-        second.stamp_calls() > 0,
-        "second look must still re-stat every file fresh"
+        second.stamps.calls() > 0,
+        "second look must still re-stat every file beside the list"
     );
 
     fs::write(root.join("added.txt"), "added\n").unwrap();
-    let third = second.next();
+    let third = second.next(deadline()).unwrap();
     let third_stamps = stamps(&request, &third);
     assert!(
         third.mapped_paths() > 0,
@@ -154,19 +146,25 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
             configs: std::slice::from_ref(&loaded.file),
             search: OsStr::new(if cfg!(windows) { "" } else { "/usr/bin:/bin" }),
             project: &loaded.project,
-            repo: None,
             around: Around::default(),
+            over: Over::Declared,
         }
     }
 
     let expected: Vec<Vec<InputStamp>> = target_names
         .iter()
-        .map(|name| stamps(&make_req(&loaded, &tools, name), &Listing::default()))
+        .map(|name| {
+            let request = make_req(&loaded, &tools, name);
+            stamps(&request, &look(&request).unwrap())
+        })
         .collect();
+    let first = look(&make_req(&loaded, &tools, "t0")).unwrap();
     let unique_inputs: BTreeSet<_> = expected
         .iter()
         .flatten()
         .map(|stamp| (stamp.key().0.to_path_buf(), stamp.key().1))
+        // The index answers for a listed file.
+        .filter(|(path, kind)| *kind == InputKind::Executable || first.files().file(path).is_none())
         .collect();
 
     let run_parallel_look = |listing: &Listing<'_>| {
@@ -190,18 +188,17 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
         })
     };
 
-    let first = Listing::of(&loaded.compiled);
     assert_eq!(run_parallel_look(&first), expected);
     assert_eq!(
-        first.stamp_calls(),
+        first.stamps.calls(),
         unique_inputs.len(),
         "each unique input must be stamped once across all concurrent snapshots"
     );
 
-    let second = first.next();
+    let second = first.next(deadline()).unwrap();
     assert_eq!(run_parallel_look(&second), expected);
     assert_eq!(
-        second.stamp_calls(),
+        second.stamps.calls(),
         unique_inputs.len(),
         "the second look must stamp each unique input fresh once"
     );
@@ -211,38 +208,26 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
 fn a_timed_out_target_does_not_fail_another_sharing_the_listing() {
     let fixture = Fixture::new("", "default", Some("test.sh"));
     let root = fastgate_base::path::canonical(&fixture.project.root).unwrap();
-    let inputs: Vec<(PathBuf, InputKind)> = ["test.sh", "unit.sh", "Cargo.lock"]
+    // Files that the index does not hold, as an absent optional config.
+    let inputs: Vec<(PathBuf, InputKind)> = ["one", "two", "three"]
         .into_iter()
         .map(|name| (root.join(name), InputKind::Content))
         .collect();
-    let listing = Listing::of(&fixture.project.compiled);
+    let listing = look(&fixture.request(&root, &[])).unwrap();
 
     let expired = Instant::now() - Duration::from_secs(1);
-    let err = snapshot(
-        inputs.clone().into_iter(),
-        (&root, &root),
-        &listing,
-        &[],
-        expired,
-    )
-    .unwrap_err();
+    let err = stamps::snapshot(inputs.clone().into_iter(), &root, &listing, expired).unwrap_err();
     assert!(err.0.contains("timed out"), "{err:?}");
     assert_eq!(
-        listing.stamp_calls(),
+        listing.stamps.calls(),
         0,
         "a timed-out snapshot must not initialize claimed cells"
     );
 
-    let ok = snapshot(
-        inputs.into_iter(),
-        (&root, &root),
-        &listing,
-        &[],
-        deadline(),
-    )
-    .expect("a healthy target sharing the listing must still succeed");
+    let ok = stamps::snapshot(inputs.into_iter(), &root, &listing, deadline())
+        .expect("a healthy target sharing the listing must still succeed");
     assert_eq!(ok.len(), 3);
-    assert_eq!(listing.stamp_calls(), 3);
+    assert_eq!(listing.stamps.calls(), 3);
 }
 
 /// The text comparison keeps exactly the entries whose path starts with the folder.

@@ -24,7 +24,7 @@ pub fn suggested_config(target: &str) -> String {
 /// Fewer full runs than this say little about how often a target could reuse.
 const ENOUGH: usize = 10;
 /// A target with one of these set either reuses already, or never can.
-const BLOCKS: [&str; 4] = ["cache-inputs", "needs", "wrap", "case-wrap"];
+const BLOCKS: [&str; 2] = ["cache-inputs", "case-wrap"];
 
 /// Nothing without the settings, which are only known of the project in view.
 pub(super) fn all(week: &Week<'_>) -> Vec<Suggestion> {
@@ -161,14 +161,19 @@ fn is_rust(config: &ConfigView, target: &str) -> bool {
 fn allowed(config: &ConfigView, target: &str) -> bool {
     let table = format!("target.{target}.");
     let own = config.rows.iter().filter(|r| changed(r));
+    let sets = |prefix: &str| own.clone().any(|r| r.key.starts_with(prefix));
     let blocked = own.clone().any(|r| {
         let Some(key) = r.key.strip_prefix(&table) else {
             return false;
         };
         // A list has one row for each of its items.
-        let name = key.split(['.', '[']).next().unwrap_or(key);
-        let off = name == "path-independent" && r.value == "false";
-        off || BLOCKS.contains(&name)
+        match key.split(['.', '[']).next().unwrap_or(key) {
+            // A key of declared inputs needs to know what each step reads.
+            "needs" => !sets(&format!("step.{}.inputs", r.value.trim_matches('"'))),
+            // Only through a wrapper does a Rust target reach a database, which no key holds.
+            "wrap" => sets("database."),
+            name => BLOCKS.contains(&name),
+        }
     });
     // A target that a tree outside the checkout feeds cannot reuse.
     let outside = own.clone().any(|r| {

@@ -17,8 +17,10 @@ mod fingerprint;
 pub use fingerprint::compiled::{ResolvedCompiled, WatchedEntry, resolve_compiled_links};
 use fingerprint::{Memo, Revision, capture_at};
 mod recheck;
+#[cfg(test)]
+pub(crate) use recheck::compare_inputs;
+pub use recheck::verify_inputs_at;
 pub(crate) use recheck::verify_shared;
-pub use recheck::{compare_inputs, verify_inputs_at};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -52,10 +54,11 @@ pub struct InputStamp {
     digest: [u8; 32],
     #[serde(default, skip_serializing_if = "Option::is_none")]
     memo: Option<Memo>,
-    /// The entry at the path when it was stamped, compared only between two looks of one run and
-    /// never stored. An absent path observes nothing, so a change beside it is not a change to it.
+    /// The entry at the path when it was stamped, with the file behind a listed link. Compared only
+    /// between two looks of one run and never stored. An absent path observes nothing, so a change
+    /// beside it is not a change to it.
     #[serde(skip)]
-    observation: Option<Revision>,
+    observed: Vec<Revision>,
 }
 
 impl InputStamp {
@@ -69,15 +72,13 @@ impl InputStamp {
     }
 
     pub(crate) fn same_observation(&self, other: &Self) -> bool {
-        self.observation == other.observation
+        self.observed == other.observed
     }
 
     /// Whether the observed file's change or modification time is at or after `boundary`
     /// (`(unix_secs, subsec_nanos)`).
     pub(crate) fn changed_since(&self, boundary: (i64, i64)) -> bool {
-        self.observation
-            .as_ref()
-            .is_some_and(|rev| rev.changed_since(boundary))
+        self.observed.iter().any(|rev| rev.changed_since(boundary))
     }
 
     /// Feeds everything compared between two looks of one run — path, kind, content digest, and
@@ -97,13 +98,40 @@ impl InputStamp {
         };
         hash.update([kind]);
         hash.update(self.digest);
-        match &self.observation {
-            None => hash.update([0]),
-            Some(rev) => {
-                hash.update([1]);
-                rev.feed_verdict_state(hash);
-            }
+        hash.update([u8::try_from(self.observed.len()).expect("one entry and one behind it")]);
+        for rev in &self.observed {
+            rev.feed_verdict_state(hash);
         }
+    }
+
+    /// The stamp of a file whose content the checkout's index already stands for.
+    pub(crate) fn listed(
+        (path, kind): (PathBuf, InputKind),
+        digest: [u8; 32],
+        revision: Vec<[u64; 8]>,
+    ) -> Self {
+        Self {
+            path,
+            kind,
+            digest,
+            memo: None,
+            observed: revision.into_iter().map(Revision::from_numbers).collect(),
+        }
+    }
+
+    /// The same stamp under another spelling of its path.
+    pub(crate) fn at(self, path: PathBuf) -> Self {
+        Self { path, ..self }
+    }
+
+    /// The same content at the same revision.
+    pub(crate) fn same_file(&self, other: &Self) -> bool {
+        (self.digest, &self.memo) == (other.digest, &other.memo)
+    }
+
+    /// Whether the stamp can save reading the same file again.
+    pub(crate) fn vouches(&self) -> bool {
+        self.memo.is_some()
     }
 
     /// Keep checkout paths relative so a pass can be checked in the consuming worktree.
@@ -124,7 +152,7 @@ impl InputStamp {
             kind: InputKind::CompiledBytes,
             digest: fingerprint::compiled::file_digest(bytes.as_ref()),
             memo,
-            observation: None,
+            observed: Vec::new(),
         };
         Ok((stamp, bytes))
     }
@@ -141,7 +169,7 @@ impl InputStamp {
             kind: InputKind::CompiledDir,
             digest: look.digest,
             memo: look.memo,
-            observation: None,
+            observed: Vec::new(),
         };
         Ok((stamp, look.entries))
     }
@@ -153,7 +181,7 @@ impl InputStamp {
             kind: InputKind::CompiledLink,
             digest: fingerprint::compiled::compiled_link_digest(target),
             memo: None,
-            observation: None,
+            observed: Vec::new(),
         }
     }
 }

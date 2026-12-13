@@ -58,12 +58,14 @@ pub(super) struct Beside {
 }
 
 impl Beside {
-    /// `run`'s, with the `steps` it needs. A declared key holds only what is declared, so a step
-    /// that does not say what it reads is an error: an edit could change what it makes unseen.
+    /// `run`'s, with the `steps` it needs. A key of a target that `declares` its inputs holds only
+    /// what is declared, so there a step that does not say what it reads is an error: an edit
+    /// could change what it makes unseen.
     pub(super) fn of(
         loaded: &Loaded,
         run: &Run,
         steps: &[(&str, &Step)],
+        declares: bool,
     ) -> Result<Self, Unkeyable> {
         let mut beside = Self::runner(&run.kind);
         beside.required.extend(run.wrap.first().cloned());
@@ -72,7 +74,7 @@ impl Beside {
             if step.env.contains_key("PATH") {
                 return refuse("sets its own `PATH`");
             }
-            if step.inputs.is_empty() {
+            if declares && step.inputs.is_empty() {
                 return refuse("names no `inputs`");
             }
             let paths = step.inputs.iter().chain(&step.outputs);

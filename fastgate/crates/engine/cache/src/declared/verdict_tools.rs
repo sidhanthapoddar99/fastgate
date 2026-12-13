@@ -1,6 +1,7 @@
 //! Resolve the declared command's executable and the interpreter of a script.
 
-use super::{Request, refusal, resolve};
+use super::programs::resolve;
+use super::{Request, refusal};
 use crate::Unkeyable;
 use crate::probe;
 use fastgate_base::forbidden;

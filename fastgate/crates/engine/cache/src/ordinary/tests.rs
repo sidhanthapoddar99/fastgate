@@ -1,5 +1,5 @@
 use super::*;
-use crate::declared::Listing;
+use crate::declared::Stamps;
 use crate::input::{InputKind, declared_input};
 use std::fs;
 
@@ -41,7 +41,7 @@ fn counts() -> PassCounts {
 /// The attempt a lookup binds, whatever it decided.
 fn attempt(store: &Results, root: &Path, target: &str, key: &VerdictKey) -> Attempt {
     let (attempt, _) = store
-        .lookup_verdict(root, target, key, &[], &Listing::default(), SampleRate(0))
+        .lookup_verdict(root, target, key, &Stamps::default(), SampleRate(0))
         .into_attempt()
         .unwrap();
     attempt
@@ -177,12 +177,12 @@ fn a_pass_a_power_cut_tore_is_no_pass() {
         };
         let attempt = attempt(store, root, "t", &key);
         store
-            .remember_verdict(root, &attempt, &key, pass, vec![stamp.clone()], Vec::new())
+            .remember_verdict(root, &attempt, &key, pass, vec![stamp.clone()])
             .unwrap();
     };
     let hit = || {
         let (_, found) = store
-            .lookup_verdict(root, "t", &key, &inputs, &Listing::default(), SampleRate(0))
+            .lookup_verdict(root, "t", &key, &Stamps::default(), SampleRate(0))
             .into_attempt()
             .unwrap();
         matches!(found, Lookup::Hit(_))

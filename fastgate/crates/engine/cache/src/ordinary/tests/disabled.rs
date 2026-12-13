@@ -1,8 +1,7 @@
 //! A sampled disagreement's marker refuses every later lookup, pass and sample of its target.
 
 use super::*;
-use crate::declared::Listing;
-use crate::input::compare_inputs;
+use crate::declared::Stamps;
 
 /// One verdict target over a single declared file, with a report that stays unchanged.
 struct Verdict {
@@ -64,33 +63,19 @@ impl Verdict {
     }
 
     /// The lookup's decision even when it binds no attempt, as for a disabled target.
-    fn decision(&self, key: &VerdictKey, inputs: &[InputStamp]) -> Lookup<VerdictPass> {
+    fn decision(&self, key: &VerdictKey) -> Lookup<VerdictPass> {
         self.fixture
             .store
-            .lookup_verdict(
-                &self.root,
-                "t",
-                key,
-                inputs,
-                &Listing::default(),
-                SampleRate(0),
-            )
+            .lookup_verdict(&self.root, "t", key, &Stamps::default(), SampleRate(0))
             .decision()
     }
 
     /// Sample the saved pass for `key`, which must exist and verify.
-    fn sample(&self, key: &VerdictKey, inputs: &[InputStamp], origin: &str) -> Attempt {
+    fn sample(&self, key: &VerdictKey, origin: &str) -> Attempt {
         let (attempt, sampled) = self
             .fixture
             .store
-            .lookup_verdict(
-                &self.root,
-                "t",
-                key,
-                inputs,
-                &Listing::default(),
-                SampleRate(10_000),
-            )
+            .lookup_verdict(&self.root, "t", key, &Stamps::default(), SampleRate(10_000))
             .into_attempt()
             .unwrap();
         assert!(matches!(sampled, Lookup::Sample(pass) if pass.origin == origin));
@@ -98,38 +83,25 @@ impl Verdict {
     }
 
     /// A disabled target refuses reuse and refuses to publish a pass from its last attempt.
-    fn assert_disabled(&self, key: &VerdictKey, inputs: &[InputStamp], last: &Attempt) {
-        assert!(matches!(self.decision(key, inputs), Lookup::Disabled));
+    fn assert_disabled(&self, key: &VerdictKey, last: &Attempt) {
+        assert!(matches!(self.decision(key), Lookup::Disabled));
         assert!(
             self.fixture
                 .store
-                .lookup_verdict(
-                    &self.root,
-                    "t",
-                    key,
-                    inputs,
-                    &Listing::default(),
-                    SampleRate(0)
-                )
+                .lookup_verdict(&self.root, "t", key, &Stamps::default(), SampleRate(0))
                 .into_attempt()
                 .is_err(),
             "a disabled target bound an attempt"
         );
         assert!(!self.fixture.store.confirm_verdict(last));
         assert_eq!(
-            self.remember(last, key, "after-disable", inputs),
+            self.remember(last, key, "after-disable"),
             Err(Unkeyable("the target's results cache is disabled".into())),
         );
         assert!(!self.fixture.store.entry(&key.selector).exists());
     }
 
-    fn remember(
-        &self,
-        attempt: &Attempt,
-        key: &VerdictKey,
-        origin: &str,
-        inputs: &[InputStamp],
-    ) -> Result<(), Unkeyable> {
+    fn remember(&self, attempt: &Attempt, key: &VerdictKey, origin: &str) -> Result<(), Unkeyable> {
         self.fixture.store.remember_verdict(
             &self.root,
             attempt,
@@ -139,39 +111,24 @@ impl Verdict {
                 counts: counts(),
                 cases: self.fixture.store.verdict_cases(["case"]),
             },
-            inputs.to_vec(),
             vec![self.report.clone()],
         )
     }
 
-    fn lookup(&self, key: &VerdictKey, inputs: &[InputStamp], rate: u16) -> Lookup<VerdictPass> {
+    fn lookup(&self, key: &VerdictKey, rate: u16) -> Lookup<VerdictPass> {
         self.fixture
             .store
-            .lookup_verdict(
-                &self.root,
-                "t",
-                key,
-                inputs,
-                &Listing::default(),
-                SampleRate(rate),
-            )
+            .lookup_verdict(&self.root, "t", key, &Stamps::default(), SampleRate(rate))
             .into_attempt()
             .unwrap()
             .1
     }
 
-    /// The steps of `lookup_verdict`, with `during` run while the saved inputs are compared.
-    fn lookup_while_checking(
-        &self,
-        key: &VerdictKey,
-        inputs: &[InputStamp],
-        during: impl FnOnce(),
-    ) -> Lookup {
+    /// The steps of `lookup_verdict`, with `during` run after the record was read and checked.
+    fn lookup_while_checking(&self, key: &VerdictKey, during: impl FnOnce()) -> Lookup {
         let saved = self.fixture.store.receipt(&key.selector);
-        let candidate = lookup::verified_receipt(saved, &self.root, &Listing::default(), |prior| {
-            during();
-            compare_inputs(&prior, inputs)
-        });
+        let candidate = lookup::verified_receipt(saved, &self.root, &Stamps::default());
+        during();
         self.fixture
             .store
             .bind_lookup("t", candidate, |row| Lookup::Hit(row.run_id))
@@ -186,18 +143,13 @@ fn sampled_disagreement_disables_the_target_across_recipes() {
     let key = v.key(&inputs);
     let other = v.target_key("t", &["another recipe".into()], &inputs);
     for key in [&key, &other] {
-        v.remember(
-            &attempt(&v.fixture.store, &v.root, "t", key),
-            key,
-            "first",
-            &inputs,
-        )
-        .unwrap();
+        v.remember(&attempt(&v.fixture.store, &v.root, "t", key), key, "first")
+            .unwrap();
     }
     let beside = v.target_key("beside", &[], &inputs);
     let bound = attempt(&v.fixture.store, &v.root, "beside", &beside);
-    v.remember(&bound, &beside, "first", &inputs).unwrap();
-    let sampled = v.sample(&key, &inputs, "first");
+    v.remember(&bound, &beside, "first").unwrap();
+    let sampled = v.sample(&key, "first");
     assert!(v.fixture.store.confirm_verdict(&sampled));
 
     v.fixture
@@ -206,8 +158,8 @@ fn sampled_disagreement_disables_the_target_across_recipes() {
         .unwrap();
 
     assert!(v.fixture.store.disabled("t").exists());
-    v.assert_disabled(&key, &inputs, &sampled);
-    v.assert_disabled(&other, &inputs, &sampled);
+    v.assert_disabled(&key, &sampled);
+    v.assert_disabled(&other, &sampled);
     assert!(v.fixture.store.confirm_verdict(&bound));
     assert!(v.fixture.store.entry(&beside.selector).exists());
 }
@@ -223,10 +175,9 @@ fn a_disable_refuses_an_in_flight_pass() {
         &attempt(&v.fixture.store, &v.root, "t", &other),
         &other,
         "sampled",
-        &inputs,
     )
     .unwrap();
-    let sampled = v.sample(&other, &inputs, "sampled");
+    let sampled = v.sample(&other, "sampled");
 
     v.fixture
         .store
@@ -235,11 +186,11 @@ fn a_disable_refuses_an_in_flight_pass() {
 
     assert!(!v.fixture.store.confirm_verdict(&in_flight));
     assert_eq!(
-        v.remember(&in_flight, &key, "in-flight", &inputs),
+        v.remember(&in_flight, &key, "in-flight"),
         Err(Unkeyable("the target's results cache is disabled".into())),
     );
     assert!(!v.fixture.store.entry(&key.selector).exists());
-    assert!(matches!(v.decision(&key, &inputs), Lookup::Disabled));
+    assert!(matches!(v.decision(&key), Lookup::Disabled));
 }
 
 #[test]
@@ -251,11 +202,10 @@ fn a_second_disagreeing_sample_keeps_the_first_reason() {
         &attempt(&v.fixture.store, &v.root, "t", &key),
         &key,
         "sampled",
-        &inputs,
     )
     .unwrap();
-    let first = v.sample(&key, &inputs, "sampled");
-    let second = v.sample(&key, &inputs, "sampled");
+    let first = v.sample(&key, "sampled");
+    let second = v.sample(&key, "sampled");
 
     v.fixture
         .store
@@ -272,7 +222,7 @@ fn a_second_disagreeing_sample_keeps_the_first_reason() {
         marker,
         serde_json::json!({ "name": "t", "reason": "first disagreement" })
     );
-    v.assert_disabled(&key, &inputs, &second);
+    v.assert_disabled(&key, &second);
 }
 
 #[test]
@@ -284,12 +234,11 @@ fn a_disable_while_inputs_are_checked_refuses_the_receipt() {
         &attempt(&v.fixture.store, &v.root, "t", &key),
         &key,
         "first",
-        &inputs,
     )
     .unwrap();
-    let sampled = v.sample(&key, &inputs, "first");
+    let sampled = v.sample(&key, "first");
 
-    let raced = v.lookup_while_checking(&key, &inputs, || {
+    let raced = v.lookup_while_checking(&key, || {
         v.fixture
             .store
             .disable_verdict(&sampled, "the sampled run disagreed")
@@ -297,7 +246,7 @@ fn a_disable_while_inputs_are_checked_refuses_the_receipt() {
     });
 
     assert!(matches!(raced, Lookup::Disabled));
-    v.assert_disabled(&key, &inputs, &sampled);
+    v.assert_disabled(&key, &sampled);
 }
 
 /// The names are the ones every stored record has, so an older build's pass still reads.
@@ -307,7 +256,7 @@ fn a_record_is_reused_only_with_the_fields_every_pass_has() {
     let inputs = v.inputs(&["input"], "unchanged");
     let key = v.key(&inputs);
     let bound = attempt(&v.fixture.store, &v.root, "t", &key);
-    v.remember(&bound, &key, "first", &inputs).unwrap();
+    v.remember(&bound, &key, "first").unwrap();
     let entry = v.fixture.store.entry(&key.selector);
     let written: serde_json::Value = read(&entry).unwrap();
     let digest = |stamp: &InputStamp| serde_json::json!(stamp.digest());
@@ -315,7 +264,6 @@ fn a_record_is_reused_only_with_the_fields_every_pass_has() {
         "selector": key.selector,
         "run_id": "first",
         "saved": written["saved"],
-        "inputs": [{"path": "input", "kind": "content", "digest": digest(&inputs[0])}],
         "artifacts": [{"path": "report.xml", "kind": "native-content", "digest": digest(&v.report)}],
         "counts": {"passed": 1, "skipped": 0},
         "verdict": {"target": "t", "cases": v.fixture.store.verdict_cases(["case"])},
@@ -324,7 +272,7 @@ fn a_record_is_reused_only_with_the_fields_every_pass_has() {
 
     let decide = |record: &serde_json::Value| {
         fs::write(&entry, sealed::seal(&serde_json::to_vec(record).unwrap())).unwrap();
-        v.lookup(&key, &inputs, 0)
+        v.lookup(&key, 0)
     };
     assert!(matches!(decide(&saved), Lookup::Hit(pass) if pass.origin == "first"));
     let mut reset = saved.clone();
@@ -358,16 +306,15 @@ fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
         &attempt(&v.fixture.store, &v.root, "t", &key),
         &key,
         "verified-pass",
-        &inputs,
     )
     .unwrap();
 
     std::thread::scope(|thread| {
         let (opened, wait) = sync_channel(0);
         let (resume, pruned) = sync_channel(0);
-        let (v, key, inputs) = (&v, &key, &inputs);
+        let (v, key) = (&v, &key);
         let lookup = thread.spawn(move || {
-            v.lookup_while_checking(key, inputs, move || {
+            v.lookup_while_checking(key, move || {
                 opened.send(()).unwrap();
                 pruned.recv().unwrap();
             })
@@ -382,32 +329,5 @@ fn lookup_during_prune_uses_the_whole_open_receipt_or_misses() {
         resume.send(()).unwrap();
         assert!(matches!(lookup.join().unwrap(), Lookup::Hit(id) if id == "verified-pass"));
     });
-    assert!(matches!(v.lookup(&key, &inputs, 0), Lookup::Miss(_)));
-}
-
-#[test]
-fn a_declared_miss_names_the_first_changed_input_and_both_fingerprints() {
-    let v = Verdict::new();
-    let old = v.inputs(&["first", "second"], "before");
-    let key = v.key(&old);
-    v.remember(
-        &attempt(&v.fixture.store, &v.root, "t", &key),
-        &key,
-        "first",
-        &old,
-    )
-    .unwrap();
-    let new = v.inputs(&["first", "second"], "after");
-
-    let Lookup::Miss(why) = v.lookup(&key, &new, 0) else {
-        panic!("changed declared files must miss");
-    };
-    assert_eq!(
-        why,
-        format!(
-            "input \"first\" (Content) changed (old fingerprint {}, new fingerprint {})",
-            hex::encode(old[0].digest()),
-            hex::encode(new[0].digest()),
-        ),
-    );
+    assert!(matches!(v.lookup(&key, 0), Lookup::Miss(_)));
 }

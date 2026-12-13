@@ -64,7 +64,7 @@ pub(crate) const SPEC: Spec = Spec {
             },
             Example {
                 run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false --cache --cache-shadow --agent --headless --log ~/.fastgate/logs/run.log",
-                does: "Run affected targets and record which declared-input targets could have reused a pass. Headless mode sends the output to the managed log.",
+                does: "Run affected targets and record which targets could have reused a pass. Headless mode sends the output to the managed log.",
             },
             Example {
                 run: if HOLDS_WRITE_CAP {

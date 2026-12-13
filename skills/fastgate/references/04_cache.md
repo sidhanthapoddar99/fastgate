@@ -2,15 +2,62 @@
 
 Selected lint, typecheck and test targets run fresh by default. A Rust test
 target with `cache-inputs = "declared"` reuses its verified pass when its inputs
-have not changed, unless `--no-cache` is given. mypy alone can keep a cache of
-its own, when `[python.typecheck.mypy] incremental` is on.
+have not changed, unless `--no-cache` is given. `[cache] reuse = true` turns reuse
+on for every test target, also for those that declare nothing. mypy alone can keep
+a cache of its own, when `[python.typecheck.mypy] incremental` is on.
 
 `cache-inputs = "never"` makes one target run every time. `[cache] reuse = false`
 does that for the whole project, as `--no-cache` does for one run, and `--cache`
 does not override it. `reuse = true` and `"whole"` act alike today: both reuse only
-the pass of a whole target. Written in a config file, either one also turns on the
-passes of every other runner, as `--cache` does for one run. The unwritten default
-reuses the passes of Rust targets alone.
+the pass of a whole target. Written in a config file, either one turns on the passes
+of every target, as `--cache` does for one run. The unwritten default reuses only the
+passes of Rust targets that declare their inputs.
+
+## Nothing declared (`cache-inputs = "auto"`, the default)
+
+The key holds the whole checkout, also what lies above the project's own folder:
+
+- every file that Git tracks or would add, by its content. An untracked file that
+  Git does not ignore counts, so a new one makes the target run;
+- of what Git ignores, the installed packages (`node_modules`, a virtual
+  environment, `vendor`) by the package manager's own record of them, build folders
+  such as `dist` and `build`, and single files that lie beside files Git tracks;
+- for a Rust or Go target, of what Git ignores only the build folders and the single
+  files inside its own packages, and for Go also each file that its packages are built
+  from. Other ignored folders are not watched, such as a `web/dist` that a Rust server
+  serves, and `fastgate why <target>` names them. Name one in `include-ignored` when a
+  test reads it;
+- the programs, versions, variables and settings that `03_commands.md` lists.
+
+So an edit to any file makes every such target run. An edit that is undone brings
+the old pass back, and so does the same content in another worktree.
+
+| To take out of every key | Write |
+|---|---|
+| files that no test reads, such as docs | an `ignore` rule. A target that names one in `reads` still counts it |
+| a file or folder name that tests or editors write, and that Git does not track | `[cache] exclude = ["report.xml"]` |
+| credential files | `[cache] exclude = [".env"]` |
+
+A `.env` file is never opened. One that Git tracks and that is unchanged counts by
+Git's ID of its content. Any other one counts by path, size and time, so another
+worktree does not match until `exclude` takes the name out.
+
+A run stores its pass only when nothing in the key changed meanwhile, also not an
+edit that was undone. `fastgate why` names the file. When the run itself writes it,
+add it to `.gitignore`, or name it in the `outputs` of the step that writes it. A
+run that writes other bytes into an ignored report each time stores nothing until
+`exclude` names the report; one that writes the same bytes does.
+
+A target that declares nothing always runs fresh, with the reason in `cache.why`,
+when:
+
+- the checkout holds another Git repository that is no submodule, and neither Git
+  ignores it nor `exclude` names it;
+- a file of the key cannot be read, or is a link to a folder outside the checkout;
+- a build folder, or a folder that `include-ignored` names, has more than 50,000
+  entries;
+- a Go module comes from a folder outside the checkout, or `GOFLAGS` has `-modfile`
+  or `-overlay`.
 
 ## Declared inputs (`cache-inputs = "declared"`)
 

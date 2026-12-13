@@ -122,11 +122,12 @@ impl Files {
 /// The paths that only one of two looks lists, or that have another revision in the second one.
 fn moved(was: &Table, now: &Table) -> Vec<PathBuf> {
     let gone = was.rows().filter(|(path, _)| now.position(path).is_none());
+    let refused = |path: &str| was.refused.get(path) == now.refused.get(path);
     let moved = now.rows().enumerate().filter(|&(at, (path, seen))| {
         let was = was.near(at, path).map(|at| was.seen[at]);
         let same = match (was, seen) {
             (Some(Some(was)), Some(seen)) => was.same(&seen),
-            (Some(None), None) => true,
+            (Some(None), None) => refused(path),
             _ => false,
         };
         !same

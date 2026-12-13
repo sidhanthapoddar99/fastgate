@@ -55,7 +55,7 @@ fn a_target_sees_the_same_variables_whether_or_not_it_may_reuse_a_pass() {
     f.write(
         "fastgate.toml",
         &format!(
-            "{CONFIG}\n[target.ambient]\nrunner = 'command'\ncommand = ['./ambient']\njunit = true\n"
+            "{CONFIG}\n[target.ambient]\nrunner = 'command'\ncommand = ['./ambient']\njunit = true\ncache-inputs = 'never'\n"
         ),
     );
     let print_environment = r#"printf '%s\n' "${HOME-unset}" "${USER-unset}" "${GOPATH-unset}" "${XDG_CONFIG_HOME-unset}" "${XDG_CACHE_HOME-unset}" "${XDG_DATA_HOME-unset}""#;

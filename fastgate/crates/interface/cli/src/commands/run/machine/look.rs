@@ -5,13 +5,12 @@
 //! could not settle is decided again by the worker that holds the grant, because another checkout
 //! may have stored its pass during the wait.
 
-use super::{Ctx, Failure, Home, Outcome, Queue, Request, Work, fault, keep_timings};
+use super::{Ctx, Failure, Home, Outcome, Queue, Work, fault, keep_timings};
 use crate::commands::run::{max_output, reuse, run_dir, timing_row, worst};
 use crate::frame::events::seen::{Ended, Seen};
 use crate::runview::Picked;
 use crate::runview::output::{self, Shown};
 use crate::runview::record::Pending;
-use fastgate_base::env::{LEASE_ENV_NAMES, MEMORY_ENV, SLOTS_ENV};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::ordinary::Results;
 use fastgate_diag::{Diagnostic, Severity};
@@ -26,14 +25,9 @@ use std::collections::BTreeMap;
 const CARRIED: usize = 20 << 10;
 
 impl Work<'_> {
-    /// What the run's stored passes answer now, for a run that would ask the queue for `request`.
-    /// Nothing for a run that keeps only some cases, reuses nothing or runs in another run's grant.
-    pub(in crate::commands::run) fn look(
-        &self,
-        home: &Home,
-        queue: &Queue,
-        request: &Request,
-    ) -> Answered {
+    /// What the run's stored passes answer now. Nothing for a run that keeps only some cases, reuses
+    /// nothing or runs in another run's grant.
+    pub(in crate::commands::run) fn look(&self, home: &Home, queue: &Queue) -> Answered {
         let whole = self.filter.is_none() && self.write_cap.is_none();
         let nested = queue.child_memory_budget().is_some();
         let may = whole && !nested && Results::holds_a_pass(home, self.project);
@@ -45,8 +39,7 @@ impl Work<'_> {
         let dir = logs
             .ok()
             .and_then(|(dir, _)| Folder::open_private(&dir).ok());
-        let grant = likely_grant(queue, request);
-        let (false, Some(dir), Some(grant)) = (reuse::shadow(args), dir, grant) else {
+        let (false, Some(dir)) = (reuse::shadow(args), dir) else {
             return Answered::default();
         };
         let _span = fastgate_base::trace::span("coordinator_reuse");
@@ -55,7 +48,8 @@ impl Work<'_> {
                 return Answered::default();
             };
             let names = self.picked.targets.iter();
-            let mut asked = self.asked(names, &grant, (planned, languages), &verdicts);
+            // There is no lease yet, and no key holds what one grants.
+            let mut asked = self.asked(names, &[], (planned, languages), &verdicts);
             for (_, env) in asked.iter_mut().filter(|_| OWN_TMPDIR) {
                 // The lease gives the run a folder of its own, which no key holds.
                 env.remove("TMPDIR");
@@ -110,22 +104,6 @@ impl Work<'_> {
         let row = || timing_row(run, (self.commit, self.started), report, self.picked);
         (outcome, keys.is_ok().then(row))
     }
-}
-
-/// The variables an idle machine's lease would give the run. A command's key still holds its grant,
-/// so before the wait only a pass made on an idle machine matches one. `None` when the queue cannot
-/// say what that grant is.
-fn likely_grant(queue: &Queue, request: &Request) -> Option<Vec<(String, String)>> {
-    let (threads, _) = queue.stable_capacity(request).ok()?;
-    let threads = threads.min(request.ask.threads_max);
-    let value = |name: &str| match name {
-        MEMORY_ENV => request.ask.memory.to_string(),
-        _ => threads.to_string(),
-    };
-    let names = LEASE_ENV_NAMES
-        .into_iter()
-        .filter(|name| *name != SLOTS_ENV);
-    Some(names.map(|name| (name.to_owned(), value(name))).collect())
 }
 
 /// Ends a run that its stored passes answer whole: it has no lease, starts nothing and reports each

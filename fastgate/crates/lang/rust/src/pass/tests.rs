@@ -168,11 +168,10 @@ fn a_package_keys_its_own_folder_and_its_local_dependencies_only() {
         "a a lib\na build-script-build custom-build\n\
          shared build-script-build custom-build\nshared shared lib"
     );
-    assert!(
-        found.facts.iter().any(|(name, value)| name == "absent settings"
-            && value.contains("rust-toolchain.toml")),
-        "{found:?}"
-    );
+    // The folders above a checkout are others in each worktree, so nothing names them.
+    let above = root.parent().unwrap().to_string_lossy().into_owned();
+    let names_above = |text: &String| text.replace(&*root.to_string_lossy(), "").contains(&above);
+    assert!(!found.facts.iter().any(|(_, value)| names_above(value)));
     assert!(asked[0].args.contains(&"--no-deps".to_owned()), "{asked:?}");
     assert!(asked[0].args.contains(&"--offline".to_owned()), "{asked:?}");
 }
@@ -244,6 +243,20 @@ fn an_existing_toolchain_file_is_read_whole() {
             .files
             .contains(&workspace.root().join("rust-toolchain.toml"))
     );
+}
+
+/// A worktree inside its own repo has the repo's file above it, which Rustup never reads.
+#[test]
+fn only_the_nearest_toolchain_file_is_read() {
+    let workspace = Workspace::new();
+    let (inner, outer) = ("a/rust-toolchain", "rust-toolchain.toml");
+    workspace.write(inner, "1.100.1");
+    workspace.write(outer, "[toolchain]\nchannel = '1.100.1'\n");
+    let mut found = Found::default();
+    let env = BTreeMap::from([("CARGO_HOME".into(), "/none".into())]);
+    settings(&workspace.root().join("a"), &env, &mut found).unwrap();
+    assert!(found.files.contains(&workspace.root().join(inner)));
+    assert!(!found.files.contains(&workspace.root().join(outer)));
 }
 
 #[test]

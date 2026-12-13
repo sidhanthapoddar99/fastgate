@@ -1,7 +1,7 @@
 //! Decide reuse and check the target's disable marker under the same cache lock.
 
 use super::{Attempt, Receipt, Results, checkout_id};
-use crate::declared::Listing;
+use crate::declared::Stamps;
 use crate::input::{InputStamp, verify_inputs_at, verify_shared};
 use crate::maintenance::{LockMode, with_ordinary};
 use crate::probe;
@@ -81,8 +81,7 @@ impl Results {
 pub(super) fn verified_receipt(
     receipt: Option<Receipt>,
     root: &Path,
-    listing: &Listing<'_>,
-    verify: impl FnOnce(Vec<InputStamp>) -> Result<(), String>,
+    stamps: &Stamps,
 ) -> Result<Receipt, String> {
     let mut receipt = receipt.ok_or("no previous pass for this command, tools and environment")?;
     if receipt.artifact_checkout.as_ref().is_some_and(|producer| {
@@ -94,16 +93,15 @@ pub(super) fn verified_receipt(
             "the recorded executables belong to a checkout that could not be matched".into(),
         );
     }
-    verify_artifacts(root, listing, std::mem::take(&mut receipt.artifacts))?;
-    verify(std::mem::take(&mut receipt.inputs))?;
+    verify_artifacts(root, stamps, std::mem::take(&mut receipt.artifacts))?;
     Ok(receipt)
 }
 
 /// Checks what the pass recorded beside its inventory. A compiled input is looked at once per
-/// `listing`, however many targets' passes name it.
+/// moment, whose stamps `stamps` holds, however many targets' passes name it.
 pub(super) fn verify_artifacts(
     root: &Path,
-    listing: &Listing<'_>,
+    stamps: &Stamps,
     artifacts: Vec<InputStamp>,
 ) -> Result<(), String> {
     if artifacts.is_empty() {
@@ -118,7 +116,7 @@ pub(super) fn verify_artifacts(
         .into_iter()
         .map(|stamp| {
             let (path, kind) = stamp.key();
-            let cell = listing.cell(&root, root.join(path), kind);
+            let cell = stamps.cell(&root, root.join(path), kind);
             (stamp, cell)
         })
         .collect();

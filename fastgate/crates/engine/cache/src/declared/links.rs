@@ -15,12 +15,11 @@ pub(super) fn linked_folders(
     root: &Path,
     mut folders: Vec<PathBuf>,
     listing: &Listing<'_>,
-    inventory: &[String],
 ) -> Result<Vec<PathBuf>, Unkeyable> {
     let mut next = 0;
     while let Some(folder) = folders.get(next).cloned() {
         next += 1;
-        for (path, entry) in listing.unusual(root, &folder, inventory)?.iter() {
+        for (path, entry) in listing.unusual(&folder)?.iter() {
             let Unusual::Link = entry else {
                 continue;
             };

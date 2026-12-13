@@ -80,7 +80,7 @@ Keys every test target can take:
 | `tier`, `budget`, `timeout` | see Budgets and tiers |
 | `needs` | steps that run before this target, once per run |
 | `env` | variables set for every child of the target |
-| `cache-inputs` | `"auto"`, the default: the target runs fresh. `"never"`: the target always runs, whatever a later version reuses by default. `"declared"`: a promise that the rules name every checkout input. A target of any runner needs it to reuse a pass. A Rust target's packages then count as named too (`03_commands.md`). See `04_cache.md` |
+| `cache-inputs` | `"auto"`, the default: the whole checkout decides, and the target reuses a pass only with `--cache` or a written `[cache] reuse = true`. `"never"`: the target always runs, whatever a later version reuses by default. `"declared"`: a promise that the rules name every checkout input, so an edit elsewhere keeps the pass. A Rust target's packages then count as named too (`03_commands.md`). See `04_cache.md` |
 | `path-independent` | Whether a pass made in one checkout serves the other worktrees of the repository. Default `true`. Set `false` when the checkout's own path can change the result; the target then reuses only passes of its own checkout |
 
 `fastgate check` refuses a key the target's runner does not read (FG6002).
@@ -239,7 +239,7 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 | `[ram]` and `[retention]` (global) | machine RAM build `budget` and cache retention (`max-pass-bytes`, `max-trace-bytes`) | `fastgate config explain ram.budget` |
 | `[log]` | where each run writes `run.log` and `report.json` | `fastgate config explain log.dir` |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed | `fastgate config explain selection.ignore-untracked` |
-| `[cache]` | `reuse` (project or global), directory exclusions for the declared-inputs walk (project-only), plus `strip-session-env`, `env-mode`, and `pass-env` (project or global) | `04_cache.md` |
+| `[cache]` | `reuse` (project or global), names to leave out of every key (project-only), plus `strip-session-env`, `env-mode`, and `pass-env` (project or global) | `04_cache.md` |
 | `[database.<name>]` | a test PostgreSQL server with a fresh copy per test case | `fastgate db --help` |
 | `[external]` | named filesystem trees targets read outside Git | `fastgate config explain external` |
 

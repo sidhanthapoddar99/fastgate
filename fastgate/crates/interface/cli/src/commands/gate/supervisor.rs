@@ -263,7 +263,7 @@ impl Coordinator<'_, '_> {
             home: self.home,
             project: self.project,
         };
-        let answered = tests.look(queue, &request);
+        let answered = tests.look(queue);
         let left = tests.left(&answered);
         if self.admission.test_only && left.targets.is_empty() && !picked.targets.is_empty() {
             // Every answer is stored, so the gate needs no grant and no worker. An edit since the

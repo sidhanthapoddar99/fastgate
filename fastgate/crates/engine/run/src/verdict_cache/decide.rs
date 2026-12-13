@@ -2,22 +2,20 @@
 //!
 //! Snapshots of one decision run side by side on scoped threads (at most
 //! `min(available_parallelism, 8, targets)`, with no thread spawned for one target) sharing one
-//! listing of the checkout so each tool query runs once and each input is stamped once across all
+//! look at the checkout so each tool query runs once and each input is stamped once across all
 //! targets. Store lookups, notes, decisions and pending state stay on the calling thread in the
 //! asked order.
 //!
 //! Each matching pass is confirmed by a second look through [`Listing::next`], created only after
-//! every first look has ended: it reads Git and every file stat fresh while reusing the first
-//! look's selection mapping when the model and file list are unchanged. Any target whose inputs
-//! moved between looks, or whose snapshot thread panicked, runs fresh.
+//! every first look has ended: it asks Git and the disk again. Any target whose inputs moved
+//! between looks, or whose snapshot thread panicked, runs fresh.
 
 use super::key::{action, effective_environment, settings};
-use super::snapshot::Snapshot;
+use super::snapshot::{Snapshot, until};
 use super::{Pending, Run, around, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
-use fastgate_cache::declared::Listing;
-use fastgate_cache::input::InputStamp;
+use fastgate_cache::declared::{Listing, Whole};
 use fastgate_cache::ordinary::{
     KeyedRun, Lookup, SampleRate, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
@@ -25,11 +23,14 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::Builder;
 
 /// Maximum scoped worker threads used for parallel target snapshots.
 const MAX_SNAPSHOT_THREADS: usize = 8;
+
+/// The most ignored folders that a note names. A person looks for one they know.
+const UNWATCHED: usize = 20;
 
 /// A reused pass and the cases its runner reported as skipped.
 pub type Reused = (ReusedPass, usize);
@@ -49,7 +50,6 @@ struct LookupJob {
     target: String,
     effective: Vec<(OsString, OsString)>,
     launched: BTreeMap<String, String>,
-    prior: Vec<InputStamp>,
 }
 
 /// What a first look at one target found: what its fresh run needs to store a pass, and the note
@@ -170,7 +170,16 @@ impl<'a> Run<'a> {
             }
             return decided;
         }
-        let (matched, lookups) = self.look_up_all(asked, &mut decided.snapshots);
+        let lookups = match self.moment() {
+            Ok(lookups) => lookups,
+            Err(why) => {
+                for (target, _) in asked {
+                    self.refuse(target, why.0.clone());
+                }
+                return decided;
+            }
+        };
+        let matched = self.look_up_all(asked, &lookups, &mut decided.snapshots);
         for target in asked.iter().map(|(target, _)| target) {
             if self
                 .pending
@@ -198,18 +207,11 @@ impl<'a> Run<'a> {
         if !self.config_matches() {
             return digests;
         }
+        let Ok(listing) = self.moment() else {
+            return digests;
+        };
         let jobs = self.prepare_jobs(asked);
-        let listing = Listing::of(&self.loaded.compiled);
-        let reader = self.reader();
-        let taken = run_parallel(&jobs, self.snapshot_width(), |job| {
-            reader.snapshot(
-                &job.target,
-                &job.effective,
-                &job.launched,
-                &job.prior,
-                &listing,
-            )
-        });
+        let taken = self.take(&jobs, &listing);
         for (job, outcome) in jobs.into_iter().zip(taken) {
             if let Ok(before) = outcome {
                 digests.insert(job.target, before.digest());
@@ -224,51 +226,65 @@ impl<'a> Run<'a> {
             .map(|(target, environment)| {
                 let own = &self.loaded.config.runs[target].env;
                 let effective = effective_environment(environment, own);
-                // A Merkle tree can locate previous stat hints. The live inventory still
-                // verifies membership and each hint's identity, including untracked inputs.
-                let prior = self.tree.as_ref().map_or_else(Vec::new, |tree| {
-                    self.store.tree_prior(&self.loaded.root, target, tree)
-                });
                 LookupJob {
                     target: target.clone(),
                     effective,
                     launched: environment.clone(),
-                    prior,
                 }
             })
             .collect()
     }
 
-    /// The first look at every asked target, side by side through one listing of this moment.
-    /// Store lookups and state updates stay on the calling thread in `asked` order. Returns the
-    /// matches waiting for their second look along with the first listing.
+    /// The checkout now. A later decision of one run asks what moved since the one before, and
+    /// shares its look when nothing did.
+    fn moment(&mut self) -> Result<Listing<'a>, Unkeyable> {
+        let place = Arc::clone(&self.place);
+        let listing = match self.files.take() {
+            None => Listing::look(place, until()),
+            Some(files) => Listing::after(place, &files, until()),
+        }?;
+        self.files = Some(Arc::clone(listing.files()));
+        Ok(listing)
+    }
+
+    /// The snapshot of each of `jobs`, side by side, at the moment of `listing`.
+    fn take(
+        &mut self,
+        jobs: &[LookupJob],
+        listing: &Listing<'_>,
+    ) -> Vec<Result<Snapshot, Unkeyable>> {
+        let reader = self.reader();
+        let taken = run_parallel(jobs, self.snapshot_width(), |job| {
+            let _snap = fastgate_base::trace::target_span("cache_before_snapshot", &job.target);
+            reader.snapshot(&job.target, &job.effective, &job.launched, listing)
+        });
+        let inputs = taken.iter().flatten().map(|snapshot| &snapshot.inputs);
+        let (known, root) = (&self.place.hints, &self.loaded.root);
+        if let Some(hints) = self.store.keep_hints(root, known, inputs) {
+            Arc::make_mut(&mut self.place).hints = hints;
+        }
+        taken
+    }
+
+    /// The first look at every asked target. Store lookups and state updates stay on the calling
+    /// thread in `asked` order. Returns the matches waiting for their second look.
     fn look_up_all(
         &mut self,
         asked: &[(String, BTreeMap<String, String>)],
+        lookups: &Listing<'a>,
         snapshots: &mut BTreeMap<String, String>,
-    ) -> (Vec<Matched>, Listing<'a>) {
+    ) -> Vec<Matched> {
         let jobs = self.prepare_jobs(asked);
-        let lookups = Listing::of(&self.loaded.compiled);
-        let reader = self.reader();
-        let taken = run_parallel(&jobs, self.snapshot_width(), |job| {
-            let _snap = fastgate_base::trace::target_span("cache_before_snapshot", &job.target);
-            reader.snapshot(
-                &job.target,
-                &job.effective,
-                &job.launched,
-                &job.prior,
-                &lookups,
-            )
-        });
+        let taken = self.take(&jobs, lookups);
         let mut matched = Vec::new();
         for (job, outcome) in jobs.into_iter().zip(taken) {
-            match self.finish_lookup(job, outcome, &lookups, snapshots) {
+            match self.finish_lookup(job, outcome, lookups, snapshots) {
                 Ok(Some(found)) => matched.push(found),
                 Ok(None) => {}
                 Err((target, why)) => self.refuse(&target, why),
             }
         }
-        (matched, lookups)
+        matched
     }
 
     /// The second look at every match, side by side through a fresh listing made after every first
@@ -279,7 +295,15 @@ impl<'a> Run<'a> {
             // fresh before confirming reuse.
             self.answers.reset();
         }
-        let confirmations = lookups.next();
+        let confirmations = match lookups.next(until()) {
+            Ok(confirmations) => confirmations,
+            Err(why) => {
+                for found in matched {
+                    self.refuse(&found.looked.target, why.0.clone());
+                }
+                return;
+            }
+        };
         let reader = self.reader();
         let outcomes = run_parallel(&matched, self.snapshot_width(), |found| {
             let looked = &found.looked;
@@ -289,7 +313,6 @@ impl<'a> Run<'a> {
                 &looked.target,
                 &pending.environment,
                 &pending.launched,
-                pending.before.inputs.stamps(),
                 &confirmations,
             )?;
             pending.before.verify_unchanged(&after)
@@ -310,7 +333,7 @@ impl<'a> Run<'a> {
             }
             let pending = &found.looked.pending;
             store
-                .confirm_verdict_at(root, &pending.key, &pending.attempt, &confirmations)
+                .confirm_verdict_at(root, &pending.key, &pending.attempt, confirmations.stamps())
                 .map_err(Unkeyable)
         });
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
@@ -359,7 +382,7 @@ impl<'a> Run<'a> {
             VerdictScope {
                 root: &self.loaded.root,
                 common_git_dir: &self.common_git_dir,
-                project_prefix: &self.repo.prefix,
+                project_prefix: &self.place.repo.prefix,
             },
             &target,
             KeyedRun {
@@ -368,6 +391,7 @@ impl<'a> Run<'a> {
                 environment: &environment,
                 configs: &self.configs,
                 inputs: before.inputs.stamps(),
+                whole: before.inputs.whole(),
                 facts: &before.facts,
             },
         );
@@ -379,14 +403,7 @@ impl<'a> Run<'a> {
         };
         let (attempt, decision) = match self
             .store
-            .lookup_verdict(
-                &self.loaded.root,
-                &target,
-                &key,
-                before.inputs.stamps(),
-                listing,
-                sample,
-            )
+            .lookup_verdict(&self.loaded.root, &target, &key, listing.stamps(), sample)
             .into_attempt()
         {
             Ok(found) => found,
@@ -400,6 +417,9 @@ impl<'a> Run<'a> {
         let mut note = fresh("there is no matching verified pass");
         let diff = self.store.verdict_changes(&self.loaded.root, &target, &key);
         note.changed = diff.parts;
+        let unwatched = before.inputs.whole().map_or(&[][..], Whole::unwatched);
+        let unwatched = unwatched.iter().take(UNWATCHED);
+        note.unwatched = unwatched.map(|path| path.display().to_string()).collect();
         note.changed_environment = diff.environment;
         if let Some(detail) = note.changed_environment.describe() {
             note.why.push_str(" (");
@@ -475,8 +495,7 @@ impl<'a> Run<'a> {
             mut note,
         } = looked;
         note.state = VerdictState::Reused;
-        note.why =
-            "the action, tools, environment and declared inputs match a verified pass".into();
+        note.why = "the action, tools, environment and inputs match a verified pass".into();
         self.decisions.insert(target, (Some(pending.key), note));
         let reused = ReusedPass {
             origin: pass.origin,

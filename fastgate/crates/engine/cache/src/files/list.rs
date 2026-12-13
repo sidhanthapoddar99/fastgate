@@ -4,7 +4,7 @@ use super::Stop;
 use super::git::{Tracked, Tree, submodule};
 use super::scan::Table;
 use super::seen::{Look, Seen};
-use super::stamp::{Stamp, refused, unreadable};
+use super::stamp::{Stamp, unreadable};
 use fastgate_workspace::git::Repo;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -14,6 +14,11 @@ pub(super) struct List {
     /// Relative to the project's checkout, with `/` between names, sorted.
     pub(super) paths: Vec<String>,
     pub(super) trees: Vec<Tree>,
+    /// Folders that are repositories of their own: each submodule, and each one that Git found
+    /// untracked.
+    pub(super) nested: BTreeSet<String>,
+    /// Why nothing can stand for what is at a path.
+    pub(super) refused: BTreeMap<String, String>,
     /// The credential files of each tree that have a blob ID, relative to the tree.
     private: Vec<Vec<(String, String)>>,
 }
@@ -22,6 +27,8 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
     let mut list = List {
         paths: Vec::new(),
         trees: Vec::new(),
+        nested: BTreeSet::new(),
+        refused: BTreeMap::new(),
         private: Vec::new(),
     };
     let mut next = vec![Tree {
@@ -40,9 +47,15 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
                 }
                 Tracked::Submodule(path) => {
                     let prefix = tree.prefix.clone() + &path;
-                    if let Some(repo) = submodule(&look.root, &prefix)? {
-                        let prefix = prefix + "/";
-                        next.push(Tree { prefix, repo });
+                    list.nested.insert(prefix.clone());
+                    match submodule(&look.root, &prefix) {
+                        Ok(None) => {}
+                        Ok(Some(repo)) => next.push(Tree {
+                            prefix: prefix + "/",
+                            repo,
+                        }),
+                        Err(Stop::Refused(why)) => list.refuse(prefix, why),
+                        Err(Stop::Late) => return Err(Stop::Late),
                     }
                 }
             }
@@ -53,9 +66,13 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
                 continue;
             }
             if let Some(nested) = path.strip_suffix('/') {
-                let why = "is a Git repository of its own, whose files this checkout does not \
-                           list. Add it to `.gitignore`, or to `[cache] exclude`";
-                return Err(refused(nested, why));
+                let why = format!(
+                    "`{nested}` is a Git repository of its own, whose files this checkout does \
+                     not list. Add it to `.gitignore`, or to `[cache] exclude`"
+                );
+                list.nested.insert(nested.into());
+                list.refuse(nested.into(), why);
+                continue;
             }
             list.paths.push(path);
         }
@@ -69,6 +86,12 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
 }
 
 impl List {
+    /// Keeps `path` in the list with the reason that nothing stands for it.
+    fn refuse(&mut self, path: String, why: String) {
+        self.paths.push(path.clone());
+        self.refused.insert(path, why);
+    }
+
     /// The tracked credential files that Git says are the blobs of its index. Their stamps are
     /// taken before Git is asked, so a later edit shows as another revision.
     pub(super) fn vouched(&self, look: &Look, was: &Table) -> Result<BTreeMap<String, Seen>, Stop> {

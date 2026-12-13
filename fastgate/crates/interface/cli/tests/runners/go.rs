@@ -10,6 +10,7 @@ mod cached;
 mod cases;
 mod folders;
 mod headers;
+mod reuse;
 mod seed;
 mod stale;
 

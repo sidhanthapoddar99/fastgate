@@ -454,7 +454,7 @@ pub(super) fn launch(
         );
         drop(sizing);
         if work.answered.is_none() {
-            let answered = work.look(home, queue, &request);
+            let answered = work.look(home, queue);
             let picked = &look::left(work.picked, &answered);
             if picked.targets.is_empty() {
                 return look::finished(ctx, home, work, &answered, given);

@@ -131,7 +131,8 @@ pub struct CacheSection {
     /// Which earlier passes a run reuses. `false` is `--no-cache` for every run.
     #[serde(default)]
     pub reuse: Sourced<Reuse>,
-    /// Skip Git-ignored entries in declared input globs. Literal inputs still count.
+    /// Skip Git-ignored entries in declared input globs. Literal inputs still count. It has no
+    /// effect on a target that declares no inputs.
     #[serde(default = "default_excludes")]
     pub git_ignore: Sourced<bool>,
     /// Checkout-relative folders or globs to read even if Git ignores them.
@@ -140,7 +141,8 @@ pub struct CacheSection {
     /// With git-ignore off, still skip the built-in list of Git-ignored directories in owner rules.
     #[serde(default = "default_excludes")]
     pub default_excludes: Sourced<bool>,
-    /// Extra literal directory names to skip. A tracked path or an explicit input still counts.
+    /// File and folder names to leave out of every key, such as a report that a test writes. A path
+    /// that Git tracks and an input that a target names in full still count.
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(extend("items" = {"type": "string", "pattern": r"^[^/\\*?\[\]{}\x00]+$", "not": {"enum": [".", ".."]}})))]
     pub exclude: Vec<Sourced<String>>,

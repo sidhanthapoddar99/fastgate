@@ -17,7 +17,7 @@ mod git;
 mod hints;
 mod links;
 
-pub(super) use git::{Entries, GitIgnored, GlobScope, enabled_for, start as glob_start};
+pub(super) use git::{Entries, GitIgnored, enabled_for};
 pub use hints::ignored_hints;
 pub(super) use links::verify_workspace_file;
 

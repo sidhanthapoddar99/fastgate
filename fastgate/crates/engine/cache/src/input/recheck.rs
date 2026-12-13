@@ -1,19 +1,20 @@
 use super::{InputStamp, fingerprint::missing_digest, forbidden, recheck_input_at};
 use crate::Unkeyable;
 use std::{
-    cmp::Ordering,
     path::Path,
     sync::OnceLock,
     time::{Instant, SystemTime},
 };
 
 /// Compare the recorded and current declared inventories at the first differing key.
-pub fn compare_inputs(saved: &[InputStamp], current: &[InputStamp]) -> Result<(), String> {
+#[cfg(test)]
+pub(crate) fn compare_inputs(saved: &[InputStamp], current: &[InputStamp]) -> Result<(), String> {
     let matching = saved
         .iter()
         .zip(current)
         .take_while(|(old, new)| old == new)
         .count();
+    use std::cmp::Ordering;
     match (saved.get(matching), current.get(matching)) {
         (None, None) => Ok(()),
         (Some(old), Some(new)) => Err(match old.key().cmp(&new.key()) {
@@ -35,6 +36,7 @@ fn changed(old: &InputStamp, new: &InputStamp) -> String {
     )
 }
 
+#[cfg(test)]
 fn removed(old: &InputStamp) -> String {
     format!(
         "{} left the inventory (old {}, new unlisted)",
@@ -43,6 +45,7 @@ fn removed(old: &InputStamp) -> String {
     )
 }
 
+#[cfg(test)]
 fn added(new: &InputStamp) -> String {
     format!(
         "{} entered the inventory (old unlisted, new {})",

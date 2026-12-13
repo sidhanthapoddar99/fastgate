@@ -18,6 +18,7 @@ pub use changes::Changed;
 pub use seen::Kind;
 
 use crate::Unkeyable;
+use crate::input::{InputKind, InputStamp};
 use crate::key::feed;
 use fastgate_workspace::git::Repo;
 use git::Tree;
@@ -68,6 +69,7 @@ pub struct Files {
     exclude: BTreeSet<String>,
     /// The checkout and its submodules.
     trees: Vec<Tree>,
+    nested: BTreeSet<String>,
     table: Table,
     whole: OnceLock<[u8; 32]>,
     /// The index this look began with.
@@ -111,11 +113,13 @@ impl Files {
             let _ = store::write(&index, &root, &scan);
         }
         let hashed = scan.read;
+        fastgate_base::trace::record_files_hashed(hashed as u64);
         Ok(Self {
             repo: repo.clone(),
             root,
             exclude: exclude.clone(),
             trees: list.trees,
+            nested: list.nested,
             table: scan.finish()?,
             whole: OnceLock::new(),
             kept,
@@ -123,7 +127,25 @@ impl Files {
         })
     }
 
-    /// The digest of the files that `keep` accepts.
+    /// The checkout's top, resolved.
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
+    /// Why nothing can stand for a listed path, such as a repository of its own that Git found, or
+    /// a link to a folder outside the checkout. Whoever needs such a path has no key.
+    pub fn refused(&self) -> impl Iterator<Item = (&Path, &str)> {
+        let refused = self.table.refused.iter();
+        refused.map(|(path, why)| (Path::new(path), why.as_str()))
+    }
+
+    /// The folders in this checkout that are repositories of their own.
+    pub(crate) fn nested(&self) -> &BTreeSet<String> {
+        &self.nested
+    }
+
+    /// The digest of the files that `keep` accepts. A refused path is not in it, so ask
+    /// [`Files::refused`] too.
     pub fn digest(&self, keep: &dyn Fn(&Path) -> bool) -> [u8; 32] {
         let mut hash = Sha256::new();
         for (path, seen) in self.table.rows() {
@@ -136,6 +158,23 @@ impl Files {
                 let state = [seen.kind as u8, u8::from(seen.executable)];
                 feed(&mut hash, path.as_bytes(), &seen.digest);
                 hash.update(state);
+            }
+        }
+        hash.finalize().into()
+    }
+
+    /// The digest of the revision of each file that `keep` accepts. Unlike the content's, it moves
+    /// when an edit is undone, and it never holds in another checkout.
+    pub fn revisions(&self, keep: &dyn Fn(&Path) -> bool) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        for (path, seen) in self.table.rows() {
+            if let Some(seen) = seen
+                && keep(Path::new(path))
+            {
+                feed(&mut hash, path.as_bytes(), &seen.digest);
+                for number in seen.revision().into_iter().flatten() {
+                    hash.update(number.to_le_bytes());
+                }
             }
         }
         hash.finalize().into()
@@ -163,6 +202,30 @@ impl Files {
             executable: seen.executable,
             digest: seen.digest,
         })
+    }
+
+    /// What stands for the content of the file at `path` as an input of the given `kind`, or `None`
+    /// when Git lists no file there.
+    pub(crate) fn stamp(
+        &self,
+        path: &Path,
+        kind: InputKind,
+    ) -> Result<Option<InputStamp>, Unkeyable> {
+        let Some(text) = fastgate_base::path::slashes(path) else {
+            return Ok(None);
+        };
+        if let Some(why) = self.table.refused.get(&text) {
+            return Err(Unkeyable(why.clone()));
+        }
+        let seen = self
+            .table
+            .at(&text)
+            .filter(|seen| seen.kind != Kind::Absent);
+        Ok(seen.map(|seen| {
+            let state = [seen.kind as u8, u8::from(seen.executable)];
+            let digest = stamp::sealed(&[&state, &seen.digest]);
+            InputStamp::listed((path.into(), kind), digest, seen.revision())
+        }))
     }
 
     /// Every listed path, sorted, with the deleted ones.

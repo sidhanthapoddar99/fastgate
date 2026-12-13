@@ -5,7 +5,7 @@ use super::list::{List, excluded};
 use super::pool::each;
 use super::seen::{Kind, Look, Seen};
 use super::stamp::quiet_before;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
@@ -15,8 +15,10 @@ use std::time::{Instant, SystemTime};
 pub(super) struct Table {
     /// Sorted.
     pub(super) paths: Arc<Vec<String>>,
-    /// `None` where the config takes a credential file out.
+    /// `None` where the config takes a credential file out, and where the look was refused.
     pub(super) seen: Arc<Vec<Option<Seen>>>,
+    /// Why nothing stands for a listed path, such as a link to a folder outside the checkout.
+    pub(super) refused: Arc<BTreeMap<String, String>>,
 }
 
 impl Table {
@@ -56,12 +58,24 @@ pub(super) struct Scan {
 }
 
 impl Scan {
-    /// The whole answer, or why there is none.
+    /// The whole answer, or why there is none. A path that nothing can stand for stops only those
+    /// who need it.
     pub(super) fn finish(self) -> Result<Table, Stop> {
-        let seen = self.rows.into_iter().collect::<Result<Vec<_>, _>>()?;
+        let mut refused = BTreeMap::new();
+        let mut seen = Vec::with_capacity(self.rows.len());
+        for (path, row) in self.paths.iter().zip(self.rows) {
+            seen.push(match row {
+                Err(Stop::Refused(why)) => {
+                    refused.insert(path.clone(), why);
+                    None
+                }
+                row => row?,
+            });
+        }
         Ok(Table {
             paths: self.paths,
             seen: Arc::new(seen),
+            refused: Arc::new(refused),
         })
     }
 }
@@ -88,11 +102,15 @@ pub(super) fn scan(look: Look, list: &mut List, was: &Table) -> Result<Scan, Sto
     super::tests::after_git_lists();
     let vouched = list.vouched(&look, was)?;
     let paths = Arc::new(std::mem::take(&mut list.paths));
+    let refused = std::mem::take(&mut list.refused);
     let (until, listed, known) = (look.until, Arc::clone(&paths), was.clone());
     let places = Arc::new((0..paths.len()).collect());
     let rows = each(places, until, move |&at: &usize| {
         let path = &listed[at];
         let hint = known.near(at, path).and_then(|at| known.seen[at]);
+        if let Some(why) = refused.get(path) {
+            return Err(Stop::Refused(why.clone()));
+        }
         let found = match vouched.get(path) {
             Some(seen) => *seen,
             None => look.at(path, hint.as_ref())?,

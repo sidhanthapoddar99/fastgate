@@ -1,29 +1,7 @@
 use crate::Unkeyable;
-use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Changes, Compiled};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-
-/// The checkout that holds `root` and every file under it git tracks or would add. An `opened`
-/// checkout is used when it is the one at `root`, so no `git` call is spent finding it again.
-pub(crate) fn project_inventory(
-    root: &Path,
-    opened: Option<&Repo>,
-) -> Result<(Repo, Vec<String>), Unkeyable> {
-    let repo = match opened.filter(|repo| repo.top.join(&repo.prefix) == root) {
-        Some(repo) => repo.clone(),
-        None => {
-            #[cfg(test)]
-            tests::OPENS.with(|opens| opens.set(opens.get() + 1));
-            Repo::open(root)
-                .map_err(|_| Unkeyable("git could not identify the unit's checkout".into()))?
-        }
-    };
-    let paths = repo
-        .file_candidates()
-        .map_err(|_| Unkeyable("git could not list the unit's project inputs".into()))?;
-    Ok((repo, paths))
-}
+use std::path::PathBuf;
 
 /// The declared reach of the units over the Git inventory and the paths their owners add.
 pub(crate) fn map_paths(
@@ -81,41 +59,28 @@ pub(crate) mod tests {
     use super::*;
 
     thread_local! {
-        /// How many times this thread opened a checkout to list a unit's inputs.
-        pub(crate) static OPENS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
         /// How many paths this thread mapped through the selection rules.
         pub(crate) static MAPPED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
     use fastgate_workspace::config::{Find, LoadOptions, load};
     use std::fs;
-    use std::process::Command;
 
     #[test]
     fn owners_readers_and_covered_units_share_the_selection_rules() {
         let dir = tempfile::tempdir().expect("fixture");
         let root = dir.path();
-        assert!(
-            Command::new("git")
-                .args(["init", "-q"])
-                .current_dir(root)
-                .status()
-                .expect("git")
-                .success()
-        );
         fs::write(root.join("fastgate.toml"), CONFIG).expect("config");
-        for path in [
-            "api.rs",
-            "base.rs",
-            "fixtures.md",
-            "docs.md",
-            "other.rs",
-            "unowned",
-        ] {
-            fs::write(root.join(path), path).expect("input");
-        }
         let loaded = load(&LoadOptions::files_only(Find::Upward(root.into()))).expect("loaded");
         let units = BTreeSet::from(["api", "base"]);
-        let git = project_inventory(root, None).unwrap().1;
+        let git = [
+            "api.rs",
+            "base.rs",
+            "docs.md",
+            "fixtures.md",
+            "other.rs",
+            "unowned",
+        ];
+        let git = git.map(str::to_owned).to_vec();
         let exact = map_paths(
             &loaded.compiled,
             &units,

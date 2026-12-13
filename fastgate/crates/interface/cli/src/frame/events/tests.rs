@@ -172,7 +172,7 @@ fn sample_trace_fields() -> (Value, Value) {
     let counts = json!({
         "git_processes": 14, "config_loads": 3, "cargo_metadata_calls": 1,
         "rustc_version_calls": 1, "list_calls": 0, "worker_processes": 1,
-        "case_temp_dirs": 0, "poll_wakeups": 37, "input_snapshots": 34,
+        "case_temp_dirs": 0, "poll_wakeups": 37, "input_snapshots": 34, "files_hashed": 12,
         "child_processes": 28, "re_execs": 1,
     });
     (stages, counts)

@@ -1,6 +1,6 @@
 //! The files that a build wrote, and other ignored files that count one by one.
 
-use super::Digests;
+use super::{Digests, Globs};
 use crate::files::Stop;
 use crate::files::pool::each;
 use crate::files::seen::{Look, Seen};
@@ -24,16 +24,28 @@ const READ_LOOSE: usize = 2_000;
 #[derive(Default)]
 pub(super) struct Output {
     pub(super) folders: Vec<String>,
+    /// Folders of which only the files that the config names count.
+    pub(super) partly: Vec<String>,
     pub(super) loose: Vec<String>,
 }
 
 impl Output {
     /// What stands for each file, and which of them are credential files.
-    pub(super) fn read(self, look: &Arc<Look>) -> Result<(Digests, Vec<PathBuf>), Stop> {
+    pub(super) fn read(
+        self,
+        look: &Arc<Look>,
+        globs: &Globs,
+    ) -> Result<(Digests, Vec<PathBuf>), Stop> {
         let small = self.loose.len() <= READ_LOOSE;
         let mut parts = vec![(self.loose, small)];
+        let whole = |path: &str| !globs.made(path);
+        let below = |path: &str| globs.may_name_below(path) || globs.named(path);
         for folder in &self.folders {
-            parts.push(files_in(look, folder)?);
+            parts.push(files_in(look, folder, &whole, &whole)?);
+        }
+        for folder in &self.partly {
+            let file = |path: &str| whole(path) && globs.named(path);
+            parts.push(files_in(look, folder, &below, &file)?);
         }
         let (mut files, mut unopened) = (Digests::new(), Vec::new());
         for (paths, small) in parts {
@@ -57,8 +69,14 @@ impl Output {
     }
 }
 
-/// Every file below a build folder, and whether they are few enough to read.
-fn files_in(look: &Look, folder: &str) -> Result<(Vec<String>, bool), Stop> {
+/// Every file below a build folder, in the folders that `enter` accepts and itself accepted by
+/// `take`, and whether they are few enough to read.
+fn files_in(
+    look: &Look,
+    folder: &str,
+    enter: &dyn Fn(&str) -> bool,
+    take: &dyn Fn(&str) -> bool,
+) -> Result<(Vec<String>, bool), Stop> {
     let (mut files, mut bytes, mut entries) = (Vec::new(), 0_u64, 0);
     let mut next = vec![folder.to_owned()];
     while let Some(folder) = next.pop() {
@@ -79,8 +97,10 @@ fn files_in(look: &Look, folder: &str) -> Result<(Vec<String>, bool), Stop> {
                 return Err(refused(&path, why));
             }
             if kind.is_dir() {
-                next.push(path);
-            } else if kind.is_file() || kind.is_symlink() {
+                if enter(&path) {
+                    next.push(path);
+                }
+            } else if (kind.is_file() || kind.is_symlink()) && take(&path) {
                 bytes += entry.metadata().map_or(0, |meta| meta.len());
                 files.push(path);
             }

@@ -1,0 +1,205 @@
+//! The key of a target that declares no inputs, and what a run may not change under it.
+
+use super::*;
+use crate::globs::tests::globs;
+
+/// A project in the `app` folder of its checkout, whose only target declares nothing.
+struct Checkout {
+    dir: tempfile::TempDir,
+    made: Vec<Pattern>,
+}
+
+impl Checkout {
+    fn new(config: &str) -> Self {
+        let checkout = Self {
+            dir: tempfile::tempdir().unwrap(),
+            made: Vec::new(),
+        };
+        let target = "[target.t]\nrunner = \"command\"\ncommand = [\"tool\"]\n";
+        checkout.write("app/fastgate.toml", &format!("{target}{config}"));
+        checkout.write("app/src.txt", "one");
+        checkout.write("beside.txt", "one");
+        checkout.write(".gitignore", "/target/\n/app/dist/\n");
+        git(checkout.dir.path(), &["init", "-q"]);
+        git(checkout.dir.path(), &["add", "app/src.txt"]);
+        checkout
+    }
+
+    fn write(&self, path: &str, text: &str) {
+        let path = self.dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn remove(&self, path: &str) {
+        fs::remove_file(self.dir.path().join(path)).unwrap();
+    }
+
+    /// The inputs now, for a language that derived `folders`.
+    fn inputs(&self, sees: Sees, folders: &[PathBuf]) -> Result<RunInputs, Unkeyable> {
+        let root = self.dir.path().join("app");
+        let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+        let mut request = request_for_project(&project, &project.root, &[]);
+        request.over = Over::Whole(sees);
+        request.around.made = &self.made;
+        let derived = Derived {
+            folders,
+            files: &[],
+        };
+        verdict(&request, &derived)
+    }
+
+    /// The parts of the key that the checkout gives.
+    fn parts(&self) -> [(&'static str, [u8; 32]); 3] {
+        let inputs = self.inputs(Sees::Everything, &[]).unwrap();
+        inputs.whole().unwrap().parts()
+    }
+
+    /// Why a run that makes `change` stores no pass, when it stores none.
+    fn during(&self, change: impl FnOnce(&Self)) -> Option<String> {
+        let root = self.dir.path().join("app");
+        let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+        let mut request = request_for_project(&project, &project.root, &[]);
+        request.over = Over::Whole(Sees::Everything);
+        request.around.made = &self.made;
+        let collect = |listing: &Listing<'_>| {
+            collect_shared_verdict(&request, &Derived::default(), listing, deadline()).unwrap()
+        };
+        let listing = look(&request).unwrap();
+        let before = collect(&listing);
+        change(self);
+        let after = collect(&listing.next(deadline()).unwrap());
+        let checked = before.verify_verdict_unchanged(&after);
+        checked.err().map(|why| why.0)
+    }
+}
+
+#[test]
+fn every_file_git_tracks_or_would_add_is_an_input_also_beside_the_project() {
+    let checkout = Checkout::new("");
+    let first = checkout.parts();
+    assert_eq!(checkout.parts(), first);
+    for path in ["app/src.txt", "beside.txt"] {
+        checkout.write(path, "two");
+        assert_ne!(checkout.parts(), first, "{path}");
+        checkout.write(path, "one");
+        assert_eq!(checkout.parts(), first, "{path}");
+    }
+    checkout.write("new.txt", "");
+    assert_ne!(checkout.parts(), first);
+    checkout.remove("new.txt");
+    checkout.write(
+        "target/debug/app",
+        "Git ignores it, and the folder is no build output",
+    );
+    assert_eq!(checkout.parts(), first);
+}
+
+#[test]
+fn an_ignore_rule_takes_a_file_out_until_the_target_reads_it() {
+    let rule = "[[rule]]\npaths = [\"docs/**\"]\nignore = true\n";
+    let checkout = Checkout::new(rule);
+    checkout.write("app/docs/a.md", "one");
+    let first = checkout.parts();
+    checkout.write("app/docs/a.md", "two");
+    assert_eq!(checkout.parts(), first);
+    // A rule names paths of the project's own folder.
+    checkout.write("docs/a.md", "one");
+    assert_ne!(checkout.parts(), first);
+
+    let reads = Checkout::new(&format!("reads = [\"docs/a.md\"]\n{rule}"));
+    reads.write("app/docs/a.md", "one");
+    reads.write("app/docs/b.md", "one");
+    let first = reads.parts();
+    reads.write("app/docs/b.md", "two");
+    assert_eq!(reads.parts(), first);
+    reads.write("app/docs/a.md", "two");
+    assert_ne!(reads.parts(), first);
+}
+
+#[test]
+fn an_excluded_name_takes_a_file_out_unless_git_tracks_it() {
+    let checkout = Checkout::new("[cache]\nexclude = [\"notes.txt\", \"dist\", \"src.txt\"]\n");
+    let first = checkout.parts();
+    checkout.write("app/notes.txt", "one");
+    checkout.write("app/dist/app.js", "one");
+    assert_eq!(checkout.parts(), first);
+    checkout.write("app/src.txt", "two");
+    assert_ne!(checkout.parts(), first);
+}
+
+#[test]
+fn a_change_during_the_run_names_its_file_also_when_it_was_undone() {
+    let checkout = Checkout::new("");
+    checkout.write("app/dist/app.js", "one");
+    assert_eq!(checkout.during(|_| {}), None);
+    let says = |change: &dyn Fn(&Checkout), part: &str| {
+        let why = checkout.during(change).unwrap_or_default();
+        assert!(why.contains(part), "{part}: {why}");
+    };
+    says(
+        &|now| now.write("app/src.txt", "two"),
+        "`app/src.txt` changed",
+    );
+    let undone = |now: &Checkout| {
+        now.write("beside.txt", "two");
+        now.write("beside.txt", "one");
+    };
+    says(&undone, "`beside.txt` changed");
+    says(&|now| now.write("new.txt", ""), "`new.txt` appeared");
+    says(&|now| now.remove("new.txt"), "`new.txt` changed");
+    says(
+        &|now| now.write("app/dist/app.js", "two"),
+        "`app/dist/app.js` changed",
+    );
+    // A build that writes the same output again is no change.
+    assert_eq!(
+        checkout.during(|now| now.write("app/dist/app.js", "two")),
+        None
+    );
+}
+
+#[test]
+fn a_listed_file_that_a_step_writes_again_counts_by_its_content() {
+    let mut checkout = Checkout::new("");
+    checkout.write("app/made.txt", "one");
+    let same = |now: &Checkout| now.write("app/made.txt", "one");
+    assert!(checkout.during(same).is_some());
+    checkout.made = globs(&["made.txt"]);
+    assert_eq!(checkout.during(same), None);
+    let why = checkout.during(|now| now.write("app/made.txt", "two"));
+    assert!(why.unwrap_or_default().contains("`app/made.txt`"));
+}
+
+#[test]
+fn a_runner_that_names_its_folders_sees_no_other_ignored_file() {
+    let checkout = Checkout::new("");
+    checkout.write(".git/info/exclude", "/dist/\n*.gen\n");
+    let parts = |sees| {
+        let app = fastgate_base::path::canonical(checkout.dir.path().join("app")).unwrap();
+        let inputs = checkout.inputs(sees, &[app]).unwrap();
+        inputs.whole().unwrap().parts()
+    };
+    let (every, own) = (parts(Sees::Everything), parts(Sees::Folders));
+    checkout.write("dist/app.js", "one");
+    assert_ne!(parts(Sees::Everything), every);
+    assert_eq!(parts(Sees::Folders), own);
+    checkout.write("app/dist/app.js", "one");
+    let built = parts(Sees::Folders);
+    assert_ne!(built, own);
+    checkout.write("beside.gen", "one");
+    assert_eq!(parts(Sees::Folders), built);
+    checkout.write("app/src.gen", "one");
+    assert_ne!(parts(Sees::Folders), built);
+}
+
+#[test]
+fn a_repository_inside_the_checkout_gives_no_key_until_it_is_excluded() {
+    let checkout = Checkout::new("");
+    checkout.write("inner/file", "one");
+    git(&checkout.dir.path().join("inner"), &["init", "-q"]);
+    let why = checkout.inputs(Sees::Everything, &[]).err().unwrap().0;
+    assert!(why.starts_with("`inner` is a Git repository"), "{why}");
+    checkout.write(".gitignore", "/inner/\n");
+    checkout.inputs(Sees::Everything, &[]).unwrap();
+}

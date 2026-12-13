@@ -2,7 +2,7 @@
 //! does not, and an unchanged tree keys alike in two runs and two checkouts of one commit.
 
 use super::{git, request_for_project, verdict};
-use crate::declared::Derived;
+use crate::declared::{Derived, Hints};
 use crate::ordinary::{KeyedRun, Results, VerdictScope};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
@@ -58,7 +58,7 @@ impl Checkout {
             files: &files,
         };
         let request = request_for_project(&self.project, &self.root, &[]);
-        let inputs = verdict(&request, Some(&derived)).unwrap();
+        let inputs = verdict(&request, &derived).unwrap();
         let git = self.common_git_dir();
         let scope = VerdictScope {
             root: &self.root,
@@ -74,6 +74,7 @@ impl Checkout {
             environment: &environment,
             configs: std::slice::from_ref(&self.project.file),
             inputs: inputs.stamps(),
+            whole: inputs.whole(),
             facts: &facts,
         };
         store.verdict_key(scope, "t", run).selector
@@ -230,7 +231,7 @@ fn a_folder_outside_the_checkout_is_refused() {
         files: &[],
     };
     let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
-    let refused = verdict(&request, Some(&derived));
+    let refused = verdict(&request, &derived);
     assert!(refused.is_err());
 }
 
@@ -285,7 +286,7 @@ fn refusal(fixture: &Fixture, folder: &str) -> String {
         files: &[],
     };
     let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
-    match verdict(&request, Some(&derived)) {
+    match verdict(&request, &derived) {
         Ok(_) => panic!("a folder whose files Git does not list was keyed"),
         Err(why) => why.0,
     }
@@ -353,4 +354,42 @@ fn a_second_link_that_leaves_the_checkout_is_refused() {
     std::os::unix::fs::symlink(outside.path(), fixture.main.root.join("extra/out")).unwrap();
     let why = refusal(&fixture, "a");
     assert_eq!(why, "symlink `extra/out` leads outside the checkout");
+}
+
+/// The stamps of the files beside the index, such as a compiler, save reading them again. They are
+/// written only when one is new, so an unchanged run writes nothing.
+#[test]
+fn hints_are_written_once_and_read_by_the_next_run() {
+    let fixture = Fixture::new();
+    let (store, root) = (fixture.store(), &fixture.main.root);
+    let tool = fixture.home.root().join("compiler");
+    fs::write(&tool, "one").unwrap();
+    let files = [tool.clone()];
+    let collect = || {
+        let request = request_for_project(&fixture.main.project, root, &[]);
+        let derived = Derived {
+            folders: &[],
+            files: &files,
+        };
+        verdict(&request, &derived).unwrap()
+    };
+    let none = store.hints(root);
+    assert!(none.is_empty());
+    let keep = |known: &Hints| store.keep_hints(root, known, std::iter::once(&collect()));
+    // A file that was written a moment ago gives no hint, because its time can hide the next edit.
+    assert!(keep(&none).is_none());
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    let kept = loop {
+        if let Some(kept) = keep(&none) {
+            break kept;
+        }
+        assert!(
+            std::time::Instant::now() < until,
+            "the compiler gave no hint"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    };
+    let known = store.hints(root);
+    assert_eq!(known.len(), kept.len());
+    assert!(keep(&known).is_none());
 }

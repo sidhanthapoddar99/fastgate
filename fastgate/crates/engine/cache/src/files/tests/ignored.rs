@@ -1,13 +1,14 @@
 use super::*;
-use crate::files::ignored::{Ignored, Loose, Wanted};
+use crate::files::ignored::{Ignored, Wanted, Where};
+use crate::globs::tests::globs;
 
 fn all() -> Wanted {
     Wanted {
         node: true,
         python: true,
         vendor: true,
-        built: true,
-        loose: Loose::All,
+        built: Where::All,
+        loose: Where::All,
         ..Wanted::default()
     }
 }
@@ -19,8 +20,11 @@ fn ignoring(rules: &str) -> Fixture {
 }
 
 fn ignored(fixture: &Fixture, wanted: &Wanted) -> Ignored {
-    let files = fixture.look();
-    files.ignored(wanted, until()).expect("read")
+    of(&fixture.look(), wanted).expect("read")
+}
+
+fn of(files: &Files, wanted: &Wanted) -> Result<Ignored, Unkeyable> {
+    files.ignored(&files.ignored_entries(until())?, wanted, until())
 }
 
 #[test]
@@ -176,15 +180,13 @@ fn a_folder_with_more_than_50000_entries_means_a_fresh_run() {
         File::create(path).expect("made");
     }
     let files = fixture.look();
-    let why = files.ignored(&all(), until()).err().expect("no key").0;
+    let why = of(&files, &all()).err().expect("no key").0;
     assert!(
         why.starts_with("`dist/") && why.contains("more than 50,000 entries"),
         "{why}"
     );
     let small = Wanted::default();
-    let found = files
-        .ignored(&small, until())
-        .expect("a Rust target does not look there");
+    let found = of(&files, &small).expect("a Rust target does not look there");
     assert_eq!(found.unwatched, names(&["dist"]));
 }
 
@@ -192,7 +194,8 @@ fn a_folder_with_more_than_50000_entries_means_a_fresh_run() {
 fn a_runner_sees_only_what_it_asked_for() {
     let fixture = ignoring("node_modules\ndist\n*.so\n*.log\ndata/\n");
     let rust = Wanted {
-        loose: Loose::Within(vec!["src".into()]),
+        built: Where::Within(vec!["src".into()]),
+        loose: Where::Within(vec!["src".into()]),
         ..Wanted::default()
     };
     let was = ignored(&fixture, &rust);
@@ -213,9 +216,12 @@ fn a_runner_sees_only_what_it_asked_for() {
     assert_eq!(now.unwatched, names(&["data", "dist", "node_modules"]));
     assert_eq!(ignored(&fixture, &all()).unwatched, names(&["data"]));
     fixture.write("src/c.so", "x");
-    assert_ne!(ignored(&fixture, &rust).files(), was.files());
+    let beside = ignored(&fixture, &rust).files();
+    assert_ne!(beside, was.files());
+    fixture.write("src/dist/a", "x");
+    assert_ne!(ignored(&fixture, &rust).files(), beside);
     let also = Wanted {
-        also: ["data".into()].into(),
+        also: globs(&["data"]),
         ..rust
     };
     let was = ignored(&fixture, &also);
@@ -248,15 +254,13 @@ fn a_run_that_changes_ignored_files_is_named_and_one_that_writes_the_same_is_not
     let fixture = ignoring("dist\nreport.xml\n");
     fixture.write("dist/a", "one");
     let files = fixture.look();
-    let was = files.ignored(&all(), until()).expect("read");
+    let was = of(&files, &all()).expect("read");
+    let moved = || was.moved(&of(&files, &all()).expect("read"));
     fixture.write("dist/a", "one");
-    assert_eq!(was.again(&files, until()), Ok(()));
+    assert_eq!(moved(), names(&[]));
     fixture.write("dist/a", "two");
     fixture.write("report.xml", "x");
-    assert_eq!(
-        was.again(&files, until()),
-        changed(&["dist/a", "report.xml"])
-    );
+    assert_eq!(moved(), names(&["dist/a", "report.xml"]));
     assert_eq!(files.again(until()), Ok(()), "Git lists neither");
 }
 

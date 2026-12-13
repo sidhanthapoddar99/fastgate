@@ -101,6 +101,7 @@ mod tests {
                 changed: Vec::new(),
                 changed_environment: Default::default(),
                 origin: Some("run-1".into()),
+                unwatched: Vec::new(),
             },
         };
         Answered {

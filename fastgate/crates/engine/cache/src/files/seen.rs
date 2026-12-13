@@ -72,6 +72,12 @@ impl Seen {
         stamps.map(|stamp| stamp.newest()).max()
     }
 
+    /// The stamps as numbers: the path's own, and those of the file behind a link.
+    pub(super) fn revision(&self) -> Vec<[u64; 8]> {
+        let stamps = [self.stamp, self.behind].into_iter().flatten();
+        stamps.map(|stamp| stamp.numbers()).collect()
+    }
+
     /// Neither the content nor the revision moved between two looks.
     pub(super) fn same(&self, other: &Self) -> bool {
         (self.kind, self.digest, self.stamp, self.behind)

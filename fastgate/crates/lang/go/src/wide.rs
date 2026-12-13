@@ -12,7 +12,7 @@ use serde::Deserialize;
 use source::Source;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const FIELDS: &str = "-json=ImportPath,Name,Dir,Standard,Module,Imports,CgoFiles,SwigFiles,\
 SwigCXXFiles,GoFiles,TestImports,XTestImports";
@@ -51,26 +51,32 @@ struct Package {
 
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "PascalCase", default)]
-struct Module {
+pub(crate) struct Module {
     main: bool,
     dir: PathBuf,
     version: String,
     replace: Option<Box<Module>>,
 }
 
+impl Module {
+    /// Whether the code is the person's own, so it can change: a module of the workspace, or one
+    /// that a local folder replaces.
+    pub(crate) fn own(&self) -> bool {
+        let local = |by: &Module| by.version.is_empty();
+        self.main || self.replace.as_deref().is_some_and(local)
+    }
+
+    pub(crate) fn folder(&self) -> &Path {
+        &self.dir
+    }
+}
+
 impl Package {
-    /// Whether the code is the person's own, so it can change and is read for what it does: a
-    /// module of the workspace, one that a local folder replaces, or a package of no module.
+    /// Whether the code is the person's own, or of no module, so it is read for what it does.
     fn own(&self) -> bool {
         match &self.module {
             None => !self.standard,
-            Some(module) => {
-                module.main
-                    || module
-                        .replace
-                        .as_ref()
-                        .is_some_and(|local| local.version.is_empty())
-            }
+            Some(module) => module.own(),
         }
     }
 

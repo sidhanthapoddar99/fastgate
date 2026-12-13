@@ -115,7 +115,10 @@ impl Fixture {
     }
 
     fn refusal(&self) -> String {
-        self.try_at(&self.root).err().expect("no look").0
+        let files = self.look();
+        let refused: Vec<_> = files.refused().map(|(_, why)| why).collect();
+        assert_eq!(refused.len(), 1, "{refused:?}");
+        refused[0].to_owned()
     }
 
     /// A look that trusts no index.

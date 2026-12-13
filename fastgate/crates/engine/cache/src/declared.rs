@@ -1,4 +1,5 @@
-//! A declared inventory comes from the changed-path selector and the tools it is run with.
+//! The inputs of a target: the files it declares or the whole checkout, and the tools it is run
+//! with.
 
 mod boundary;
 mod excludes;
@@ -6,24 +7,26 @@ mod explicit;
 mod links;
 mod listing;
 mod managers;
+mod programs;
+mod stamps;
 mod verdict_tools;
+mod whole;
 
 pub use excludes::{default_excludes, ignored_hints};
-pub use listing::Listing;
+pub(crate) use listing::HintKey;
+pub use listing::{Hints, Listing, Place};
 pub use managers::Which;
+pub use programs::search;
+pub use stamps::Stamps;
+pub use whole::Whole;
 
 use crate::Unkeyable;
-use crate::input::{InputKind, InputStamp, recheck_input};
-use crate::probe;
-use fastgate_base::{
-    executable::{candidates, is_executable},
-    forbidden,
-};
+use crate::input::{InputKind, InputStamp};
+use fastgate_base::forbidden;
 use fastgate_workspace::select::{Compiled, Pattern};
-use managers::Program;
 use std::{
-    collections::{BTreeMap, BTreeSet},
-    ffi::{OsStr, OsString},
+    collections::BTreeSet,
+    ffi::OsStr,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -39,10 +42,27 @@ pub struct Request<'a> {
     pub configs: &'a [PathBuf],
     pub search: &'a OsStr,
     pub project: &'a fastgate_workspace::config::project::ProjectFile,
-    /// The checkout, when the caller already opened it for this root. Each snapshot still lists
-    /// its files, so a file added during the command is seen.
-    pub repo: Option<&'a fastgate_workspace::git::Repo>,
     pub around: Around<'a>,
+    pub over: Over,
+}
+
+/// Which files of the checkout are the target's inputs.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Over {
+    /// Those it declares, and those its language derives.
+    #[default]
+    Declared,
+    /// Every file that Git tracks or would add, and the ignored state that the target can see.
+    Whole(Sees),
+}
+
+/// Which ignored files a target can read.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sees {
+    /// Any in the checkout: installed packages, build output, and files beside listed ones.
+    Everything,
+    /// Only build output, and files beside listed ones, in the folders that its language derived.
+    Folders,
 }
 
 /// What a target's runner and the steps it needs add to its declaration.
@@ -85,6 +105,7 @@ pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) ->
 
 pub struct RunInputs {
     stamps: Vec<InputStamp>,
+    whole: Option<Whole>,
 }
 
 impl RunInputs {
@@ -92,6 +113,18 @@ impl RunInputs {
         &self.stamps
     }
 
+    /// The whole checkout, for a target that declares no inputs.
+    pub fn whole(&self) -> Option<&Whole> {
+        self.whole.as_ref()
+    }
+
+    /// Whether the checkout that the key holds whole lists the regular file at `path`, an absolute
+    /// path without links.
+    pub fn lists(&self, path: &Path) -> bool {
+        self.whole().is_some_and(|whole| whole.holds(path))
+    }
+
+    #[cfg(test)]
     pub fn into_stamps(self) -> Vec<InputStamp> {
         self.stamps
     }
@@ -104,6 +137,15 @@ impl RunInputs {
     }
 
     pub fn verify_verdict_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
+        match (&self.whole, &after.whole) {
+            (Some(whole), Some(after)) => whole.verify_unchanged(after)?,
+            (None, None) => {}
+            _ => {
+                return Err(refusal(
+                    "the target's inputs were declared during the command",
+                ));
+            }
+        }
         if self.stamps != after.stamps {
             return Err(refusal("the declared inputs changed during the command"));
         }
@@ -128,12 +170,18 @@ impl RunInputs {
         for stamp in &self.stamps {
             stamp.feed_verdict_state(hash);
         }
+        if let Some(whole) = &self.whole {
+            whole.feed_state(hash);
+        }
     }
 
     /// Up to `limit` stamped paths whose observed change or modification time is at or after
     /// `boundary` (`(unix_secs, subsec_nanos)`).
     pub fn changed_since(&self, boundary: (i64, i64), limit: usize) -> Vec<PathBuf> {
-        let mut out = Vec::new();
+        let mut out = match &self.whole {
+            Some(whole) => whole.changed_since(boundary, limit),
+            None => Vec::new(),
+        };
         for stamp in &self.stamps {
             if out.len() >= limit {
                 break;
@@ -150,6 +198,7 @@ impl RunInputs {
 }
 
 /// What a language derives that a target's tests read beyond its declared inputs.
+#[derive(Clone, Copy, Default)]
 pub struct Derived<'a> {
     /// Absolute folders inside the checkout, such as the packages a Rust target builds. Every
     /// file in them that Git tracks or would add is an input.
@@ -159,34 +208,26 @@ pub struct Derived<'a> {
     pub files: &'a [PathBuf],
 }
 
-/// A portable verdict, with what the language derived when it derived anything, that lists the
-/// checkout and stamps each input through `listing`, which other verdicts of the same moment share.
+/// The inputs of a portable verdict, with what the language derived, as `listing` shows them.
+/// Other verdicts of the same moment share it.
 pub fn collect_shared_verdict(
     request: &Request<'_>,
-    derived: Option<&Derived<'_>>,
+    derived: &Derived<'_>,
     listing: &Listing<'_>,
-    prior: &[InputStamp],
     until: Instant,
 ) -> Result<RunInputs, Unkeyable> {
-    let (folders, files) = derived.map_or((&[][..], &[][..]), |derived| {
-        (derived.folders, derived.files)
-    });
     let root = fastgate_base::path::canonical(request.root)
         .map_err(|_| refusal("the declared project root could not be resolved"))?;
-    let folders = inside(&root, folders)?;
-    let (repo, inventory) = listing.inventory(&root, request.repo)?;
-    let folders = links::linked_folders(&root, folders, listing, &inventory)?;
-    boundary::verify_derived_folders(&root, &folders, listing, &inventory)?;
-    let mut paths = explicit::paths(request, (&root, until), &repo, &inventory, listing)?;
-    paths.extend(
-        inventory
-            .into_iter()
-            .filter(|path| {
-                let path = Path::new(path);
-                settings(path) || folders.iter().any(|folder| path.starts_with(folder))
-            })
-            .map(PathBuf::from),
-    );
+    if root != listing.root() {
+        return Err(refusal("the project moved to another checkout"));
+    }
+    let (paths, whole) = match request.over {
+        Over::Declared => (declared(request, derived, listing, until)?, None),
+        Over::Whole(sees) => {
+            let whole = Whole::of(request, (derived, sees), listing, until)?;
+            (BTreeSet::new(), Some(whole))
+        }
+    };
     let configs = || request.configs.iter().cloned();
     let content = paths
         .into_iter()
@@ -196,11 +237,30 @@ pub fn collect_shared_verdict(
     let exact = verdict_tools::paths(request, until)?
         .into_iter()
         .chain(configs())
-        .chain(files.iter().cloned())
+        .chain(derived.files.iter().cloned())
         .map(|path| (path, InputKind::NativeContent));
-    let inputs = content.chain(exact).chain(tools(request)?);
-    let stamps = snapshot(inputs, (request.root, &root), listing, prior, until)?;
-    Ok(RunInputs { stamps })
+    let inputs = content.chain(exact).chain(programs::tools(request)?);
+    let stamps = stamps::snapshot(inputs, request.root, listing, until)?;
+    Ok(RunInputs { stamps, whole })
+}
+
+/// The files that the target declares, and those its language derives, relative to the project.
+fn declared(
+    request: &Request<'_>,
+    derived: &Derived<'_>,
+    listing: &Listing<'_>,
+    until: Instant,
+) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+    let root = listing.root();
+    let folders = inside(root, derived.folders)?;
+    let folders = links::linked_folders(root, folders, listing)?;
+    boundary::verify_derived_folders(root, &folders, listing)?;
+    let mut paths = explicit::paths(request, until, listing)?;
+    let listed = listing.inventory().iter().map(Path::new);
+    let derived = listed
+        .filter(|path| settings(path) || folders.iter().any(|folder| path.starts_with(folder)));
+    paths.extend(derived.map(PathBuf::from));
+    Ok(paths)
 }
 
 /// Each folder as a path relative to the checkout's resolved root; the root itself is empty.
@@ -219,86 +279,6 @@ fn inside(root: &Path, folders: &[PathBuf]) -> Result<Vec<PathBuf>, Unkeyable> {
             Ok(relative.to_owned())
         })
         .collect()
-}
-
-/// Stamps each input through `listing`'s per-input cells. Under one lock, a snapshot claims the
-/// cells nobody registered yet and collects the already-registered ones. It stamps its owned cells
-/// first, then walks the shared ones in reverse from a spread-out start so concurrent snapshots
-/// help finish shared inputs instead of queuing behind a slow owner. Each target checks its own
-/// `until` before touching a cell, so one target running out of time never fails another.
-fn snapshot(
-    inputs: impl Iterator<Item = (PathBuf, InputKind)>,
-    (requested_root, root): (&Path, &Path),
-    listing: &Listing<'_>,
-    prior: &[InputStamp],
-    until: Instant,
-) -> Result<Vec<InputStamp>, Unkeyable> {
-    let keys: Vec<(PathBuf, InputKind)> = inputs
-        .map(|(path, kind)| {
-            let path = match path.strip_prefix(requested_root) {
-                Ok(relative) => root.join(relative),
-                Err(_) => path,
-            };
-            (path, kind)
-        })
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let prior: BTreeMap<_, _> = prior.iter().map(|input| (input.key(), input)).collect();
-    let claimed = listing.claim(root, keys);
-    let mut stamps = BTreeSet::new();
-    for (path, kind, cell) in claimed.owned {
-        stamps.insert(stamp_cell(
-            root, &path, kind, &cell, listing, &prior, until,
-        )?);
-    }
-    let shared_len = claimed.shared.len();
-    if shared_len > 0 {
-        let start = reverse_start(shared_len, claimed.turn);
-        for offset in 0..shared_len {
-            let index = (start + shared_len - offset) % shared_len;
-            let (path, kind, cell) = &claimed.shared[index];
-            stamps.insert(stamp_cell(root, path, *kind, cell, listing, &prior, until)?);
-        }
-    }
-    Ok(stamps.into_iter().collect())
-}
-
-fn stamp_cell(
-    root: &Path,
-    path: &Path,
-    kind: InputKind,
-    cell: &listing::StampCell,
-    listing: &Listing<'_>,
-    prior: &BTreeMap<(&Path, InputKind), &InputStamp>,
-    until: Instant,
-) -> Result<InputStamp, Unkeyable> {
-    probe::remaining(until).map_err(|_| refusal("the declared input check timed out"))?;
-    listing.fill_stamp(cell, || {
-        let key = path.strip_prefix(root).unwrap_or(path);
-        let hint = prior.get(&(key, kind)).copied();
-        recheck_input(root, path.to_path_buf(), kind, hint)
-            .map(|stamp| stamp.relative_to(root))
-            .map_err(|_| refusal("a declared input could not be fingerprinted"))
-    })
-}
-
-/// Starting index for a reverse walk over `len` shared cells. Turn 0 starts at the far end
-/// (`len - 1`) from the owner; later turns split the remaining spans so up to eight concurrent
-/// readers do not queue on the same cell.
-fn reverse_start(len: usize, turn: usize) -> usize {
-    const FRACS: [(usize, usize); 8] = [
-        (0, 1),
-        (1, 2),
-        (1, 4),
-        (3, 4),
-        (1, 8),
-        (5, 8),
-        (3, 8),
-        (7, 8),
-    ];
-    let (num, den) = FRACS[turn % FRACS.len()];
-    len - 1 - (len * num) / den
 }
 
 pub(crate) fn settings(path: &Path) -> bool {
@@ -325,76 +305,6 @@ pub(crate) fn settings(path: &Path) -> bool {
                     | "rust-toolchain"
             )
         )
-}
-
-fn tools(request: &Request<'_>) -> Result<BTreeSet<(PathBuf, InputKind)>, Unkeyable> {
-    let mut inputs = BTreeSet::new();
-    let mut names: BTreeSet<&str> = request.around.programs.iter().copied().collect();
-    names.extend(request.tools.iter().map(String::as_str));
-    for name in names {
-        let Some(path) = resolve(request, name, &mut inputs)? else {
-            if request.tools.iter().any(|required| required == name) {
-                return Err(refusal("a declared command executable was not found"));
-            }
-            continue;
-        };
-        executable(&mut inputs, path)?;
-    }
-    Ok(inputs)
-}
-
-/// The program `name` starts for the target: the first one its search path finds, or the one a
-/// version manager starts in its place. Each place looked at joins `inputs`.
-fn resolve(
-    request: &Request<'_>,
-    name: &str,
-    inputs: &mut BTreeSet<(PathBuf, InputKind)>,
-) -> Result<Option<PathBuf>, Unkeyable> {
-    let (cwd, search) = (request.cwd, request.search);
-    for path in candidates(cwd, search, name) {
-        if forbidden(&path) {
-            continue;
-        }
-        inputs.insert((path.clone(), InputKind::Metadata));
-        if !is_executable(&path) {
-            continue;
-        }
-        match managers::classify(&path, (cwd, search), request.around.which)? {
-            Program::Itself => return Ok(Some(path)),
-            Program::StandsFor(chosen) => return Ok(Some(chosen)),
-            Program::Idle => {}
-        }
-    }
-    Ok(None)
-}
-
-fn executable(inputs: &mut BTreeSet<(PathBuf, InputKind)>, path: PathBuf) -> Result<(), Unkeyable> {
-    let canonical = fastgate_base::path::canonical(&path)
-        .map_err(|_| refusal("a declared tool could not be resolved"))?;
-    if forbidden(&canonical) {
-        return Err(refusal("a declared tool resolves through a private path"));
-    }
-    inputs.insert((path, InputKind::Executable));
-    inputs.insert((canonical, InputKind::Executable));
-    Ok(())
-}
-
-/// A target inherits PATH unless its own command environment sets it.
-pub fn search(environment: &[(OsString, OsString)]) -> OsString {
-    environment
-        .iter()
-        .find(|(name, _)| name == "PATH")
-        .map_or_else(default_search, |(_, value)| value.clone())
-}
-
-#[cfg(unix)]
-fn default_search() -> OsString {
-    OsString::from("/usr/local/bin:/usr/bin:/bin")
-}
-
-#[cfg(windows)]
-fn default_search() -> OsString {
-    std::env::var_os("PATH").unwrap_or_default()
 }
 
 fn refusal(why: &str) -> Unkeyable {

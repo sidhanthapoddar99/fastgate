@@ -5,7 +5,7 @@ use super::{
     checkout_id, feed, lookup, publish, recipe, unavailable,
 };
 use crate::Unkeyable;
-use crate::declared::Listing;
+use crate::declared::{Stamps, Whole};
 use crate::input::{InputKind, InputStamp};
 use crate::maintenance::{LockMode, record_disable_locked, with_ordinary};
 use fastgate_base::hex;
@@ -22,7 +22,7 @@ use std::{
 
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
 // regardless of the product version on disk.
-const FORMAT: &str = "declared-verdict-v6";
+const FORMAT: &str = "declared-verdict-v7";
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct VerdictKey {
@@ -48,6 +48,8 @@ pub struct KeyedRun<'a> {
     pub environment: &'a [(OsString, OsString)],
     pub configs: &'a [std::path::PathBuf],
     pub inputs: &'a [InputStamp],
+    /// The whole checkout, for a target that declares no inputs.
+    pub whole: Option<&'a Whole>,
     /// Named values no file holds, in a stable order.
     pub facts: &'a [(String, String)],
 }
@@ -69,16 +71,14 @@ impl Results {
         root: &Path,
         target: &str,
         key: &VerdictKey,
-        inputs: &[InputStamp],
-        listing: &Listing<'_>,
+        stamps: &Stamps,
         sample: SampleRate,
     ) -> BoundLookup<VerdictPass> {
         let saved = self
             .receipt(&key.selector)
             .filter(|row| row.verdict.target == target);
-        let candidate = lookup::verified_receipt(saved, root, listing, |prior| {
-            crate::input::compare_inputs(&prior, inputs)
-        });
+        // The selector was made from the inputs, so a record under it is a pass over the same ones.
+        let candidate = lookup::verified_receipt(saved, root, stamps);
         self.bind_lookup(target, candidate, |row| {
             let evidence = VerdictPass {
                 origin: row.run_id,
@@ -93,30 +93,22 @@ impl Results {
         })
     }
 
-    /// Stores the pass `pass` proves for `key`, with the `artifacts` beside its declared inputs
-    /// that must still match before it is reused.
+    /// Stores the pass `pass` proves for `key`, with the `artifacts` beside its inputs that must
+    /// still match before it is reused.
     pub fn remember_verdict(
         &self,
         root: &Path,
         attempt: &Attempt,
         key: &VerdictKey,
         pass: VerdictPass,
-        inputs: Vec<InputStamp>,
         artifacts: Vec<InputStamp>,
     ) -> Result<(), Unkeyable> {
         attempt.check_store(self)?;
-        if inputs.is_empty() {
-            return Err(Unkeyable("the declared input set was empty".into()));
-        }
         let physical = fastgate_base::path::canonical(root).map_err(unavailable)?;
-        let relative = |inputs: Vec<InputStamp>| -> Vec<InputStamp> {
-            inputs
-                .into_iter()
-                .map(|input| input.relative_to(root).relative_to(&physical))
-                .collect()
-        };
-        let inputs = relative(inputs);
-        let artifacts = relative(artifacts);
+        let artifacts: Vec<_> = artifacts
+            .into_iter()
+            .map(|input| input.relative_to(root).relative_to(&physical))
+            .collect();
         let artifact_checkout = artifacts
             .iter()
             .any(|stamp| {
@@ -136,7 +128,6 @@ impl Results {
                     selector: key.selector.clone(),
                     run_id: pass.origin,
                     saved: SystemTime::now().max(UNIX_EPOCH),
-                    inputs,
                     artifacts,
                     counts: pass.counts,
                     artifact_checkout,
@@ -182,13 +173,13 @@ impl Results {
     }
 
     /// Confirms that the target is still enabled and that each compiled input the pass recorded
-    /// is the same on the second look, which `listing` holds.
+    /// is the same on the second look, whose stamps `stamps` holds.
     pub fn confirm_verdict_at(
         &self,
         root: &Path,
         key: &VerdictKey,
         attempt: &Attempt,
-        listing: &Listing<'_>,
+        stamps: &Stamps,
     ) -> Result<(), String> {
         let receipt = self
             .confirm_verdict(attempt)
@@ -197,35 +188,7 @@ impl Results {
             .ok_or("the cache generation changed during lookup")?;
         let mut artifacts = receipt.artifacts;
         artifacts.retain(|stamp| stamp.key().1.is_compiled());
-        lookup::verify_artifacts(root, listing, artifacts)
-    }
-
-    pub fn tree_prior(&self, root: &Path, target: &str, tree: &str) -> Vec<InputStamp> {
-        let hint = self.tree_hint(target, tree);
-        let Some(selector) = super::read::<String>(&self.memo_path(root, &hint)) else {
-            return Vec::new();
-        };
-        if selector.len() != 64 || !selector.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            return Vec::new();
-        }
-        self.receipt(&selector)
-            .map(|receipt| receipt.inputs)
-            .unwrap_or_default()
-    }
-
-    pub fn keep_tree_prior(&self, root: &Path, target: &str, tree: &str, key: &VerdictKey) {
-        let hint = self.tree_hint(target, tree);
-        if let Ok(bytes) = serde_json::to_vec(&key.selector) {
-            let _ = super::write_ordinary(&self.memo_path(root, &hint), &bytes);
-        }
-    }
-
-    fn tree_hint(&self, target: &str, tree: &str) -> String {
-        let mut hash = Sha256::new();
-        feed(&mut hash, b"format", FORMAT.as_bytes());
-        feed(&mut hash, b"target", target.as_bytes());
-        feed(&mut hash, b"Git tree", tree.as_bytes());
-        hex::encode(self.keys.for_result(&hash.finalize().into()))
+        lookup::verify_artifacts(root, stamps, artifacts)
     }
 
     /// The key of a run whose language also named facts no file holds, such as the compiler's
@@ -243,6 +206,7 @@ impl Results {
             environment,
             configs,
             inputs,
+            whole,
             facts,
         } = run;
         let root = scope.root;
@@ -295,6 +259,11 @@ impl Results {
                 .into_iter()
                 .map(|(name, digest)| (name.into(), hash(digest))),
         );
+        // A target that declares its inputs has none of these parts, so its pass never answers for
+        // one that sees the whole checkout.
+        for (name, digest) in whole.iter().flat_map(|whole| whole.parts()) {
+            parts.insert(name.into(), hash(Sha256::new_with_prefix(digest)));
+        }
         if !facts.is_empty() {
             let mut toolchain = Sha256::new();
             for (name, value) in facts {

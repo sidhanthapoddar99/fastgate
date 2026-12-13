@@ -52,6 +52,8 @@ pub struct Counts {
     pub case_temp_dirs: u64,
     pub poll_wakeups: u64,
     pub input_snapshots: u64,
+    /// Files whose content the index of the checkout could not vouch for.
+    pub files_hashed: u64,
     pub child_processes: u64,
     pub re_execs: u64,
 }
@@ -75,6 +77,7 @@ impl Counts {
         self.case_temp_dirs = self.case_temp_dirs.saturating_add(other.case_temp_dirs);
         self.poll_wakeups = self.poll_wakeups.saturating_add(other.poll_wakeups);
         self.input_snapshots = self.input_snapshots.saturating_add(other.input_snapshots);
+        self.files_hashed = self.files_hashed.saturating_add(other.files_hashed);
         self.child_processes = self.child_processes.saturating_add(other.child_processes);
         self.re_execs = self.re_execs.saturating_add(other.re_execs);
     }

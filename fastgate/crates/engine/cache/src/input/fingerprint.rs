@@ -59,6 +59,20 @@ impl Revision {
         }
     }
 
+    /// From what the checkout's index keeps of a path.
+    pub(super) fn from_numbers(numbers: [u64; 8]) -> Self {
+        let [dev, ino, size, mode, times @ ..] = numbers;
+        let [a, b, c, d] = times.map(u64::cast_signed);
+        Self {
+            dev,
+            ino,
+            size,
+            mode: mode.try_into().unwrap_or(u32::MAX),
+            mtime: (a, b),
+            ctime: (c, d),
+        }
+    }
+
     fn modified_after(&self, boundary: (i64, i64)) -> bool {
         self.ctime >= boundary || self.mtime >= boundary
     }
@@ -105,7 +119,7 @@ impl Snapshot {
             kind,
             digest: self.digest,
             memo: self.memo,
-            observation: self.revision,
+            observed: self.revision.into_iter().collect(),
         }
     }
 

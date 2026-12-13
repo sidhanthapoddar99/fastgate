@@ -8,9 +8,12 @@ use std::borrow::Cow;
 
 type Reason = Cow<'static, str>;
 
-/// Whether a project that writes nothing about reuse reuses the passes of every runner.
+/// Whether a project that writes nothing about reuse reuses the passes of every runner, also of a
+/// target that declares no inputs.
 const EVERY_RUNNER_BY_DEFAULT: bool = false;
 
+const UNASKED: &str = "the target does not set `cache-inputs = \"declared\"`, so it reuses passes \
+                       only with `--cache` or a written `[cache] reuse = true`";
 const ALWAYS_RUNS: &str = "the target sets `cache-inputs = \"never\"`, so it always runs";
 
 /// Whether a run of `loaded` reuses the passes of every runner without being asked: a config file
@@ -29,27 +32,25 @@ pub(super) fn refusal(loaded: &Loaded, target: &str, mode: Mode) -> Option<Reaso
     if matches!(run.kind, RunKind::Parts(_)) {
         return Some("each part keeps its own pass".into());
     }
-    undeclared(loaded, target)
+    undeclared(loaded, target, mode)
         .map(Reason::from)
         .or_else(|| outside(loaded, target, run).map(Reason::from))
         .or_else(|| chooses(loaded, run))
         .or_else(|| {
-            let asked = mode == Mode::Declared || matches!(run.kind, RunKind::Rust(_));
+            let asked = mode == Mode::Every || matches!(run.kind, RunKind::Rust(_));
             (!asked).then(|| "this runner reuses passes only with `--cache`".into())
         })
 }
 
 /// Why the target's `cache-inputs` lets it reuse no pass, or `None` when it may.
-fn undeclared(loaded: &Loaded, target: &str) -> Option<&'static str> {
+fn undeclared(loaded: &Loaded, target: &str, mode: Mode) -> Option<&'static str> {
     let definition = loaded.project.target.get(target);
     let inputs = definition.map_or_else(CacheInputs::default, |target| target.value.cache_inputs);
     match inputs {
         CacheInputs::Declared => None,
         CacheInputs::Never => Some(ALWAYS_RUNS),
-        // This arm may give `None` as soon as the key of a target that declares nothing holds
-        // every file Git tracks or would add. Before that a file nobody declared could change
-        // under an old pass.
-        CacheInputs::Auto => Some("the target does not set `cache-inputs = \"declared\"`"),
+        // Its key holds the whole checkout, which a run uses only when it was asked for.
+        CacheInputs::Auto => (mode != Mode::Every).then_some(UNASKED),
     }
 }
 
@@ -119,7 +120,7 @@ mod tests {
     }
 
     fn why(body: &str, rest: &str) -> Option<String> {
-        refusal(&loaded(body, rest), "t", Mode::Declared).map(Cow::into_owned)
+        refusal(&loaded(body, rest), "t", Mode::Every).map(Cow::into_owned)
     }
 
     #[test]
@@ -144,6 +145,16 @@ mod tests {
     }
 
     #[test]
+    fn a_target_that_declares_nothing_reuses_only_when_the_run_is_asked() {
+        for body in [COMMAND, "runner = \"rust\"\npackages = [\"a\"]\n"] {
+            let loaded = loaded(&format!("{body}cache-inputs = \"auto\"\n"), "");
+            assert_eq!(refusal(&loaded, "t", Mode::Every), None, "{body}");
+            let default = refusal(&loaded, "t", Mode::Rust);
+            assert!(default.is_some_and(|why| why.contains("--cache")), "{body}");
+        }
+    }
+
+    #[test]
     fn a_target_that_reaches_outside_its_key_or_chooses_its_tests_always_runs() {
         let database = "[database.main]\nimage = \"postgres:17\"\nschemas = [\"test_d\"]\ninputs = [\"m.sql\"]\nbuild-template = [\"true\"]\n";
         let external = "[external.m]\nroot = \"models\"\ntargets = [\"t\"]\n";
@@ -153,11 +164,6 @@ mod tests {
                 format!("{COMMAND}cache-inputs = \"never\"\n"),
                 "",
                 "\"never\"",
-            ),
-            (
-                format!("{COMMAND}cache-inputs = \"auto\"\n"),
-                "",
-                "\"declared\"",
             ),
             (COMMAND.to_owned(), database, "[database]"),
             (format!("{rust}wrap = [\"env\"]\n"), database, "[database]"),

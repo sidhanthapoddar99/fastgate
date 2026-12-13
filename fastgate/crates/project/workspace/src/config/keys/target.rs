@@ -15,7 +15,8 @@ use std::num::NonZeroU32;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum CacheInputs {
-    /// fastgate decides. In this version it reuses no pass of such a target.
+    /// Every file that Git tracks or would add, and the ignored state that the runner's tests can
+    /// see. Such a pass is reused only with `--cache` or a written `[cache] reuse = true`.
     #[default]
     Auto,
     /// The target reads nothing in the checkout but what its rules, `reads` and packages name.
@@ -42,15 +43,17 @@ pub enum CacheInputs {
 )))]
 pub struct TargetDef {
     /// Which files decide whether this target's earlier pass still holds, so a run can reuse it.
-    /// `declared` promises that its rules, `reads` and packages name everything it reads in the
-    /// checkout; `never` always runs the target.
+    /// `auto` takes every file of the checkout but those an `ignore` rule or `[cache] exclude`
+    /// names; `declared` promises that its rules, `reads` and packages name everything it reads in
+    /// the checkout; `never` always runs the target.
     #[serde(default)]
     pub cache_inputs: CacheInputs,
     /// Whether a pass made in one checkout serves the others of the repository. Set `false` when
     /// the checkout's own path can change the result. Default `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_independent: Option<Sourced<bool>>,
-    /// Override the project's Git-ignore policy for this target's declared inputs.
+    /// Override the project's Git-ignore policy for this target's declared inputs. It has no effect
+    /// on a target that declares none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub git_ignore: Option<Sourced<bool>>,
     /// Additional checkout-relative folders or globs to read even if Git ignores them.

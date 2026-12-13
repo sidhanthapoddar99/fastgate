@@ -1,8 +1,9 @@
-//! Declared input inventories and passing result records.
+//! The inputs of a target, as a key holds them, and passing result records.
 
 pub mod declared;
 mod evidence;
 pub mod files;
+mod globs;
 pub mod input;
 mod inventory;
 mod key;

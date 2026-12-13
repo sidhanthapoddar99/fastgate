@@ -4,13 +4,13 @@ use super::{
     Listing, Request,
     boundary::{children, verify_repo_prefix},
     covered_units,
-    excludes::{Exclusions, GlobScope, NamedDirs, enabled_for, glob_start, verify_workspace_file},
+    excludes::{Exclusions, NamedDirs, enabled_for, verify_workspace_file},
     refusal,
 };
 use crate::Unkeyable;
+use crate::globs::{GlobScope, start as glob_start};
 use crate::probe;
 use fastgate_base::forbidden;
-use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Compiled, Pattern, RuleAction, reach::reach};
 use std::{
     collections::BTreeSet,
@@ -25,16 +25,15 @@ const MAX_VISITS: usize = 100_000;
 /// maps the checkout's files through the selection model once for every walk of its moment.
 pub(super) fn paths<'a>(
     request: &Request<'a>,
-    (root, until): (&'a Path, Instant),
-    repo: &'a Repo,
-    git: &'a [String],
-    listing: &Listing<'_>,
+    until: Instant,
+    listing: &'a Listing<'_>,
 ) -> Result<BTreeSet<PathBuf>, Unkeyable> {
+    let (root, repo, git) = (listing.root(), &listing.place.repo, listing.inventory());
     let units = covered_units(request.compiled, &request.targets);
     let entries = units
         .iter()
         .any(|unit| enabled_for(request.project, unit))
-        .then(|| listing.ignored(repo))
+        .then(|| listing.ignored())
         .transpose()?;
     let (mut reads, mut owned) = (Paths::new(), Paths::new());
     for unit in &units {
@@ -56,7 +55,7 @@ pub(super) fn paths<'a>(
 }
 
 /// `patterns`, with each one that names a folder read as every file below it.
-fn with_folders(root: &Path, patterns: &[Pattern]) -> Vec<Pattern> {
+pub(super) fn with_folders(root: &Path, patterns: &[Pattern]) -> Vec<Pattern> {
     let whole = |pattern: &Pattern| {
         let mut pattern = pattern.clone();
         if root.join(&pattern.glob).is_dir() {

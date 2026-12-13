@@ -1,6 +1,6 @@
-//! Whether a run reuses verified passes: a Rust target does unless `--no-cache` or `[cache] reuse =
-//! false` says not to, and a target of any other runner does when `--cache` or a written `[cache]
-//! reuse` asks.
+//! Whether a run reuses verified passes: a Rust target that declares its inputs does unless
+//! `--no-cache` or `[cache] reuse = false` says not to, and every other target does when `--cache`
+//! or a written `[cache] reuse` asks.
 //! `--cache-shadow` reuses nothing and records what reuse would have done.
 
 use crate::selection::reuses_nothing;
@@ -14,12 +14,12 @@ pub(super) fn args() -> [Arg; 3] {
         Arg::new("cache")
             .long("cache")
             .action(ArgAction::SetTrue)
-            .help("Also reuse verified passes of whole declared-input targets of every runner, unless `[cache] reuse = false`"),
+            .help("Reuse verified passes of whole targets of every runner, unless `[cache] reuse = false`"),
         Arg::new("no-cache")
             .long("no-cache")
             .action(ArgAction::SetTrue)
             .conflicts_with("cache")
-            .help("Run every target fresh, reusing no verified pass [default: Rust targets reuse]"),
+            .help("Run every target fresh, reusing no verified pass [default: Rust targets that declare their inputs reuse]"),
         Arg::new("cache-shadow")
             .long("cache-shadow")
             .action(ArgAction::SetTrue)
@@ -43,7 +43,7 @@ pub(super) fn mode(m: &ArgMatches, loaded: &Loaded, targets: &[String]) -> Optio
         return None;
     }
     if m.get_flag("cache") || every_runner(loaded) {
-        return Some(Mode::Declared);
+        return Some(Mode::Every);
     }
     let rust = targets
         .iter()

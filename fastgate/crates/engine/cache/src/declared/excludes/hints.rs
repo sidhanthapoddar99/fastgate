@@ -1,11 +1,12 @@
 use super::{
     Exclusions,
-    git::{GitIgnored, GlobScope, enabled_for},
+    git::{GitIgnored, enabled_for},
     is_store,
 };
 use crate::{
     Unkeyable,
     declared::{covered_units, explicit, refusal},
+    globs::GlobScope,
 };
 use fastgate_workspace::config::{Loaded, keys::target::CacheInputs};
 use fastgate_workspace::git::Repo;

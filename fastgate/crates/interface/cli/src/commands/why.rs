@@ -180,6 +180,22 @@ fn describe(name: &str, target: &explain::Target) -> String {
             }
         }
     }
+    let unwatched = target
+        .cache
+        .as_ref()
+        .and_then(|cache| cache["unwatched"].as_array());
+    if let Some(unwatched) = unwatched {
+        let names: Vec<_> = unwatched
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .collect();
+        let _ = writeln!(
+            text,
+            "  ignored folders that no change is looked for in: {}. If a test reads one, name it \
+             in the target's `include-ignored`",
+            names.join(", ")
+        );
+    }
     for wait in &target.waits {
         if let Some(detail) = wait["last"]["detail"].as_str() {
             let _ = writeln!(text, "wait: {detail}");

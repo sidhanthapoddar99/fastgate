@@ -1,5 +1,5 @@
-//! The run's reused verdicts: Rust targets by default, and targets of every other runner when the
-//! run or the project asks. No cache fault can replace the runner's judgment.
+//! The run's reused verdicts: Rust targets that declare their inputs by default, and targets of every
+//! runner when the run or the project asks. No cache fault can replace the runner's judgment.
 
 mod answered;
 mod around;
@@ -23,7 +23,8 @@ use crate::language::Languages;
 use crate::session::{Report, TargetReport, run_redactor};
 use fastgate_cache::{
     Unkeyable,
-    declared::Listing,
+    declared::{Listing, Place},
+    files::Files,
     input::InputStamp,
     ordinary::{
         Attempt, ChangedEnvironment, Results, SampleRate, VerdictKey, VerdictNote, VerdictPass,
@@ -41,6 +42,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -53,8 +55,8 @@ pub type Reload<'a> = Box<dyn Fn() -> Option<LoadOptions> + 'a>;
 pub enum Mode {
     /// Rust targets that declare their inputs, which every run reuses unless told not to.
     Rust,
-    /// Targets of every runner that declare their inputs, as `--cache` or the project asks.
-    Declared,
+    /// Targets of every runner, also those that declare nothing, as `--cache` or the project asks.
+    Every,
 }
 
 /// What one run's verdict decisions need: its config, home, project, run ID and run folder, the
@@ -81,9 +83,11 @@ pub struct Run<'a> {
     dir: &'a fastgate_base::fs::claimed::Claimed,
     configs: Vec<PathBuf>,
     store: Results,
-    tree: Option<String>,
-    /// The checkout, opened once; every snapshot lists its inputs through it.
-    repo: Repo,
+    /// The checkout, opened once, and where its index and its hints are. Every snapshot looks
+    /// through it.
+    place: Arc<Place<'a>>,
+    /// The last look at the checkout's files. The next decision asks only what moved since.
+    files: Option<Arc<Files>>,
     common_git_dir: PathBuf,
     /// The steps that the `parts` target running a target needs, by that target's name.
     above: BTreeMap<String, Vec<String>>,
@@ -164,6 +168,14 @@ impl<'a> Run<'a> {
         let repo = Repo::open(&run.loaded.root).ok()?;
         let store = Results::open_verdict(run.home, run.project).ok()?;
         let keys = run.home.case_keys().ok()?;
+        let excluded = run.loaded.project.cache.exclude.iter();
+        let place = Place {
+            compiled: &run.loaded.compiled,
+            folder: store.folder().to_owned(),
+            exclude: excluded.map(|name| name.value.clone()).collect(),
+            hints: store.hints(&run.loaded.root),
+            repo,
+        };
         Some(Self {
             loaded: run.loaded,
             languages: run.languages,
@@ -174,9 +186,9 @@ impl<'a> Run<'a> {
             dir: run.dir,
             configs: run.loaded.consulted_files.keys().cloned().collect(),
             store,
-            tree: repo.head_tree().ok().flatten(),
-            common_git_dir: repo.common_dir().ok()?,
-            repo,
+            common_git_dir: place.repo.common_dir().ok()?,
+            place: Arc::new(place),
+            files: None,
             above: BTreeMap::new(),
             looked: BTreeSet::new(),
             leaves: Vec::new(),
@@ -272,7 +284,7 @@ impl<'a> Run<'a> {
         (self.reload)().is_some_and(|options| {
             config_unchanged(self.loaded, &options)
                 && Repo::open(&self.loaded.root).is_ok_and(|repo| {
-                    repo.prefix == self.repo.prefix
+                    repo.prefix == self.place.repo.prefix
                         && repo
                             .common_dir()
                             .is_ok_and(|dir| dir == self.common_git_dir)
@@ -290,7 +302,6 @@ impl<'a> Run<'a> {
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store.
         self.answers.reset();
-        // Every command has ended, so one listing serves every target's second snapshot.
         let mut jobs: Vec<(usize, Pending)> = Vec::new();
         let mut skipped: BTreeMap<usize, Cow<'static, str>> = BTreeMap::new();
         for (index, target) in ended_targets.iter().enumerate() {
@@ -305,18 +316,16 @@ impl<'a> Run<'a> {
                 jobs.push((index, pending));
             }
         }
-        let ended = Listing::of(&self.loaded.compiled);
+        let ended = self.ended(jobs.iter().map(|(_, pending)| &pending.before.files));
         let reader = self.reader();
         let afters = decide::run_parallel(&jobs, self.snapshot_width(), |(index, pending)| {
             let name = &ended_targets[*index].name;
             let _snap = fastgate_base::trace::target_span("cache_store_snapshot", name);
-            reader.snapshot(
-                name,
-                &pending.environment,
-                &pending.launched,
-                pending.before.inputs.stamps(),
-                &ended,
-            )
+            let mut moments = ended.iter();
+            let moment = moments.find(|(files, _)| Arc::ptr_eq(files, &pending.before.files));
+            let (_, listing) = moment.expect("each look has its moment after");
+            let listing = listing.as_ref().map_err(Clone::clone)?;
+            reader.snapshot(name, &pending.environment, &pending.launched, listing)
         });
         let mut ready: BTreeMap<usize, (Pending, Result<Snapshot, Unkeyable>)> = jobs
             .into_iter()
@@ -388,6 +397,22 @@ impl<'a> Run<'a> {
             shadow,
             stale_shared_build,
         }
+    }
+
+    /// What the checkout is now that every command has ended, once for each look in `before`. A
+    /// serial run may have looked again before each of its targets.
+    fn ended<'f>(
+        &self,
+        before: impl Iterator<Item = &'f Arc<Files>>,
+    ) -> Vec<(Arc<Files>, Result<Listing<'a>, Unkeyable>)> {
+        let mut ended: Vec<(Arc<Files>, _)> = Vec::new();
+        for files in before {
+            if !ended.iter().any(|(known, _)| Arc::ptr_eq(known, files)) {
+                let now = Listing::after(Arc::clone(&self.place), files, snapshot::until());
+                ended.push((Arc::clone(files), now));
+            }
+        }
+        ended
     }
 
     fn publish(
@@ -471,15 +496,8 @@ impl<'a> Run<'a> {
                 &pending.attempt,
                 &pending.key,
                 pass,
-                after.inputs.into_stamps(),
                 artifacts,
             );
-            if saved.is_ok()
-                && let Some(tree) = &self.tree
-            {
-                self.store
-                    .keep_tree_prior(&self.loaded.root, &target.name, tree, &pending.key);
-            }
             if saved.is_ok() {
                 return Ok("a verified pass was stored");
             }
@@ -615,6 +633,7 @@ fn fresh(why: impl Into<String>) -> VerdictNote {
         changed: Vec::new(),
         changed_environment: ChangedEnvironment::Unchanged,
         origin: None,
+        unwatched: Vec::new(),
     }
 }
 

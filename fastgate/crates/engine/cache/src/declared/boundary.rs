@@ -61,11 +61,10 @@ pub(super) fn verify_derived_folders(
     root: &Path,
     folders: &[std::path::PathBuf],
     listing: &Listing<'_>,
-    inventory: &[String],
 ) -> Result<(), Unkeyable> {
     for folder in folders {
         verify_repo_prefix(root, folder)?;
-        let unusual = listing.unusual(root, folder, inventory)?;
+        let unusual = listing.unusual(folder)?;
         if unusual
             .iter()
             .any(|(_, entry)| matches!(entry, Unusual::Folder))

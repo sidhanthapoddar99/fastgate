@@ -1,4 +1,4 @@
-//! Pass records with their declared input fingerprints.
+//! Pass records. The key of a pass holds its inputs, so a record does not list them.
 
 use crate::input::InputStamp;
 use crate::maintenance::{self, ORDINARY, target_marker};
@@ -16,6 +16,7 @@ use std::{
 };
 
 mod binaries;
+mod hints;
 mod lookup;
 mod recipe;
 mod sealed;
@@ -59,7 +60,7 @@ struct Receipt {
     selector: String,
     run_id: String,
     saved: SystemTime,
-    inputs: Vec<InputStamp>,
+    /// What the run made or read beside its key's inputs, which must still match.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     artifacts: Vec<InputStamp>,
     counts: PassCounts,
@@ -173,6 +174,11 @@ impl Results {
         })
     }
 
+    /// The folder of the passes, which also holds the index of each checkout.
+    pub fn folder(&self) -> &Path {
+        &self.folder
+    }
+
     fn receipt(&self, selector: &str) -> Option<Receipt> {
         read::<Receipt>(&self.entry(selector)).filter(|receipt| receipt.fresh_for(selector))
     }
@@ -220,7 +226,7 @@ fn publish(path: &Path, receipt: Receipt) -> Result<(), Unkeyable> {
     let data = serde_json::to_vec(&receipt).map_err(unavailable)?;
     if data.len() > MAX_ENTRY {
         return Err(Unkeyable(
-            "the observed inputs exceeded the entry limit".into(),
+            "the record of the pass exceeded the entry limit".into(),
         ));
     }
     atomic::write_unflushed(path, &sealed::seal(&data)).map_err(unavailable)

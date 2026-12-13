@@ -65,9 +65,8 @@ pub fn keyed_environment(
     languages: &Languages<'_>,
     root: &Path,
     run: &Run,
-    mut configured: BTreeMap<String, String>,
+    configured: BTreeMap<String, String>,
 ) -> Option<BTreeMap<String, String>> {
-    target::cap_width(run, &mut configured);
     whole_environment(config, languages, root, run, configured).ok()
 }
 

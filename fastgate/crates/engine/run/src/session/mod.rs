@@ -641,6 +641,7 @@ fn serial_snapshot_asked(
         .filter_map(|(index, name)| {
             let run = req.config.runs.get(name)?;
             if !matches!(run.kind, fastgate_workspace::config::RunKind::Rust(_)) {
+                // Only Rust targets share a build, and only a shared build reads the snapshot.
                 return None;
             }
             let t = target::In {

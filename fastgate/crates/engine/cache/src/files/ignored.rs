@@ -7,18 +7,17 @@
 mod built;
 mod installed;
 
-use super::git::Tree;
 use super::list::excluded;
+use super::scan::look;
 use super::seen::Look;
-use super::stamp::unreadable;
-use super::{Changed, Files, Stop, scan::look};
+use super::{Files, Stop};
 use crate::Unkeyable;
+use crate::globs::GlobScope;
 use crate::key::feed;
 use built::Output;
-use fastgate_base::fs::file::is_absent;
+use fastgate_workspace::select::Pattern;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -28,30 +27,35 @@ const NOISE: &[&str] = &[".log", ".pyc", ".pyo", ".tsbuildinfo", ".swp", ".swo",
 
 /// The ignored state that one runner's tests can see. A runner asks only for what its tests read,
 /// so a Rust target keeps its pass in a worktree with no `node_modules`.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Wanted {
     pub node: bool,
     pub python: bool,
     pub vendor: bool,
-    pub built: bool,
-    pub loose: Loose,
-    /// Ignored files and folders that the config names, relative to the checkout's top. They count
-    /// as build output does.
-    pub also: BTreeSet<PathBuf>,
+    /// The folders of build output that count.
+    pub built: Where,
+    /// The ignored files that count of those that lie beside listed ones.
+    pub loose: Where,
+    /// The project's folder, relative to the checkout's top. The globs below begin there.
+    pub project: PathBuf,
+    /// Ignored files and folders that the config names. They count as build output does, also
+    /// where an excluded name lies on the way.
+    pub also: Vec<Pattern>,
+    /// What the steps before the target write. Their inputs stand for it, so it does not count.
+    pub made: Vec<Pattern>,
 }
 
-/// Which ignored files count, of those that lie in a folder with listed files.
-#[derive(Clone, Debug, Default)]
-pub enum Loose {
+/// Where in the checkout an ignored path counts.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Where {
     #[default]
     None,
-    /// Only those in these folders, relative to the checkout's top.
+    /// Only in these folders, relative to the checkout's top.
     Within(Vec<PathBuf>),
     All,
 }
 
 pub struct Ignored {
-    wanted: Wanted,
     installed: Digests,
     files: Digests,
     /// Ignored folders that are not in the key, sorted.
@@ -62,11 +66,44 @@ pub struct Ignored {
 
 type Digests = BTreeMap<String, [u8; 32]>;
 
+/// What Git ignored in a checkout at one moment, so that several questions about that moment ask
+/// Git once.
+pub struct Entries(Vec<Entry>);
+
+struct Entry {
+    /// Relative to the checkout's top.
+    path: String,
+    folder: bool,
+}
+
 impl Files {
+    /// Asks Git what it ignores now.
+    pub fn ignored_entries(&self, until: Instant) -> Result<Entries, Unkeyable> {
+        let mut entries = Vec::new();
+        for tree in &self.trees {
+            for path in tree.ignored(until)? {
+                let path = tree.prefix.clone() + &path;
+                let (path, folder) = match path.strip_suffix('/') {
+                    Some(folder) => (folder.to_owned(), true),
+                    // A worktree often links its packages to those of another one.
+                    None => (path.clone(), self.root.join(&path).is_dir()),
+                };
+                entries.push(Entry { path, folder });
+            }
+        }
+        Ok(Entries(entries))
+    }
+
     /// The ignored state of this look's checkout, as `wanted` asks for it.
-    pub fn ignored(&self, wanted: &Wanted, until: Instant) -> Result<Ignored, Unkeyable> {
+    pub fn ignored(
+        &self,
+        entries: &Entries,
+        wanted: &Wanted,
+        until: Instant,
+    ) -> Result<Ignored, Unkeyable> {
         let look = look(&self.root, &self.exclude, until);
-        Ok(collect(&self.trees, wanted, look)?)
+        let globs = Globs::of(wanted)?;
+        Ok(collect(entries, wanted, globs, look)?)
     }
 }
 
@@ -81,14 +118,12 @@ impl Ignored {
         digest(&self.files)
     }
 
-    /// Looks again at the same checkout. Content decides here, so a test that writes the same
-    /// report on every run keeps its pass.
-    pub fn again(&self, files: &Files, until: Instant) -> Result<(), Changed> {
-        let look = look(&files.root, &files.exclude, until);
-        let now = collect(&files.trees, &self.wanted, look)?;
+    /// The paths that a later look at the same checkout found otherwise. Content decides here, so
+    /// a test that writes the same report on every run keeps its pass.
+    pub fn moved(&self, now: &Self) -> Vec<PathBuf> {
         let mut changed = moved(&self.installed, &now.installed);
         changed.extend(moved(&self.files, &now.files));
-        Changed::none_of(changed)
+        changed
     }
 }
 
@@ -108,64 +143,84 @@ fn moved(was: &Digests, now: &Digests) -> Vec<PathBuf> {
     moved.map(PathBuf::from).collect()
 }
 
-fn collect(trees: &[Tree], wanted: &Wanted, look: Look) -> Result<Ignored, Stop> {
+/// The globs of a [`Wanted`], for paths relative to the checkout's top.
+struct Globs {
+    project: PathBuf,
+    also: GlobScope,
+    made: GlobScope,
+}
+
+impl Globs {
+    fn of(wanted: &Wanted) -> Result<Self, Unkeyable> {
+        Ok(Self {
+            project: wanted.project.clone(),
+            also: GlobScope::new(&wanted.also)?,
+            made: GlobScope::new(&wanted.made)?,
+        })
+    }
+
+    fn inside<'p>(&self, path: &'p str) -> Option<&'p Path> {
+        Path::new(path).strip_prefix(&self.project).ok()
+    }
+
+    /// The config names the path, or a folder above it.
+    fn named(&self, path: &str) -> bool {
+        self.inside(path)
+            .is_some_and(|path| self.also.includes(path))
+    }
+
+    /// The config may name something below the folder.
+    fn may_name_below(&self, folder: &str) -> bool {
+        self.inside(folder)
+            .is_some_and(|folder| self.also.can_contain(folder))
+    }
+
+    fn made(&self, path: &str) -> bool {
+        self.inside(path)
+            .is_some_and(|path| self.made.includes(path))
+    }
+}
+
+fn collect(entries: &Entries, wanted: &Wanted, globs: Globs, look: Look) -> Result<Ignored, Stop> {
     let mut installed = Digests::new();
     let mut unwatched = Vec::new();
-    let mut output = named(&look, wanted)?;
-    let mut ignored = Vec::new();
-    for tree in trees {
-        let paths = tree.ignored(look.until)?.into_iter();
-        ignored.extend(paths.map(|path| tree.prefix.clone() + &path));
-    }
-    for path in ignored {
-        let (path, folder) = match path.strip_suffix('/') {
-            Some(folder) => (folder.to_owned(), true),
-            None => (path, false),
-        };
-        // A worktree often links its packages to those of another one.
-        let folder = folder || fs::metadata(look.root.join(&path)).is_ok_and(|meta| meta.is_dir());
-        if wanted.also.contains(Path::new(&path)) || excluded(&look.exclude, path.as_ref()) {
+    let mut output = Output::default();
+    for Entry { path, folder } in &entries.0 {
+        if globs.made(path) {
+            continue;
+        }
+        let named = globs.named(path);
+        if !named && excluded(&look.exclude, path.as_ref()) {
             continue;
         }
         if !folder {
-            if wanted.loose.takes(&path) && !noise(&path) {
-                output.loose.push(path);
+            if named || wanted.loose.takes(path) && !noise(path) {
+                output.loose.push(path.clone());
             }
-        } else if wanted.built && built_name(name(&path)) {
-            output.folders.push(path);
-        } else {
-            let found = packages(&look, wanted, &path, &mut output.folders)?;
-            if found.is_empty() {
-                unwatched.push(PathBuf::from(path));
-            }
-            installed.extend(found);
+            continue;
         }
+        if named || wanted.built.takes(path) && built_name(name(path)) {
+            output.folders.push(path.clone());
+            continue;
+        }
+        let partly = globs.may_name_below(path);
+        if partly {
+            output.partly.push(path.clone());
+        }
+        let found = packages(&look, wanted, path, &mut output.folders)?;
+        if found.is_empty() && !partly {
+            unwatched.push(PathBuf::from(path));
+        }
+        installed.extend(found);
     }
     unwatched.sort_unstable();
-    let (files, unopened) = output.read(&Arc::new(look))?;
+    let (files, unopened) = output.read(&Arc::new(look), &globs)?;
     Ok(Ignored {
-        wanted: wanted.clone(),
         installed,
         files,
         unwatched,
         unopened,
     })
-}
-
-/// The ignored files and folders that the config names, where they are there.
-fn named(look: &Look, wanted: &Wanted) -> Result<Output, Stop> {
-    let mut output = Output::default();
-    for path in &wanted.also {
-        let path = fastgate_base::path::slashes(path)
-            .ok_or_else(|| Stop::Refused(format!("`{}` is not UTF-8", path.display())))?;
-        match fs::metadata(look.root.join(&path)) {
-            Ok(meta) if meta.is_dir() => output.folders.push(path),
-            Ok(_) => output.loose.push(path),
-            Err(why) if is_absent(&why) => {}
-            Err(why) => return Err(unreadable(&path, &why)),
-        }
-    }
-    Ok(output)
 }
 
 /// The packages installed in the folder at `path`, or none when the runner does not ask for it or
@@ -184,7 +239,7 @@ fn packages(
     }
 }
 
-impl Loose {
+impl Where {
     fn takes(&self, path: &str) -> bool {
         match self {
             Self::None => false,

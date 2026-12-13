@@ -2,6 +2,7 @@
 
 use super::refusal;
 use crate::Unkeyable;
+use crate::globs::{GlobScope, compile};
 use fastgate_workspace::config::project::ProjectFile;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{Pattern, matcher::PatternSet};
@@ -151,74 +152,4 @@ pub(in crate::declared) fn enabled_for(project: &ProjectFile, unit: &str) -> boo
         .and_then(|target| target.value.git_ignore.as_ref())
         .unwrap_or(&project.cache.git_ignore)
         .value
-}
-
-/// A matcher plus prefixes a directory walk has to reach to discover its matches.
-#[derive(Clone)]
-pub(in crate::declared) struct GlobScope {
-    exact: PatternSet,
-    prefixes: PatternSet,
-    uncertain: Vec<PathBuf>,
-}
-
-impl GlobScope {
-    pub(in crate::declared) fn new(patterns: &[Pattern]) -> Result<Self, Unkeyable> {
-        let exact = compile(patterns)?;
-        let mut prefixes = Vec::new();
-        let mut uncertain = Vec::new();
-        for pattern in patterns {
-            if pattern.glob.rsplit('/').next() == Some("**") {
-                prefixes.push(pattern.clone());
-            }
-            for (end, _) in pattern.glob.match_indices('/') {
-                let prefix = Pattern {
-                    glob: pattern.glob[..end].into(),
-                    source: pattern.source.clone(),
-                };
-                if compile(std::slice::from_ref(&prefix)).is_err() {
-                    // A slash may occur inside a brace alternative or an escaped component.
-                    // Keep its literal starting directory when a prefix cannot stand alone.
-                    uncertain.push(PathBuf::from(start(&pattern.glob)));
-                    break;
-                }
-                prefixes.push(prefix);
-            }
-        }
-        Ok(Self {
-            exact,
-            prefixes: compile(&prefixes)?,
-            uncertain,
-        })
-    }
-
-    /// Whether a pattern names `path` or a folder above it.
-    pub(in crate::declared) fn includes(&self, path: &Path) -> bool {
-        path.ancestors().any(|ancestor| self.matches(ancestor))
-    }
-
-    pub(in crate::declared) fn matches(&self, path: &Path) -> bool {
-        path.to_str().is_some_and(|text| self.exact.is_match(text))
-    }
-
-    pub(in crate::declared) fn can_contain(&self, directory: &Path) -> bool {
-        directory
-            .to_str()
-            .is_some_and(|text| self.prefixes.is_match(text))
-            || self
-                .uncertain
-                .iter()
-                .any(|root| directory.starts_with(root) || root.starts_with(directory))
-    }
-}
-
-pub(in crate::declared) fn start(glob: &str) -> &str {
-    let end = glob.find(['*', '?', '[', '{', '\\']).unwrap_or(glob.len());
-    glob[..end]
-        .rsplit_once('/')
-        .map_or("", |(prefix, _)| prefix)
-}
-
-fn compile(patterns: &[Pattern]) -> Result<PatternSet, Unkeyable> {
-    PatternSet::new(patterns, "ignored input", &mut Vec::new())
-        .ok_or_else(|| refusal("an ignored input glob could not be compiled"))
 }

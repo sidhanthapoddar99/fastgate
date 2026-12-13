@@ -4,18 +4,19 @@
 
 pub mod cache;
 mod goflags;
+mod pass;
 mod runner;
 mod trust;
 mod wide;
 
 use cache::Source;
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::Language;
+use fastgate_run::language::{Ask, Language, PassInputs};
 use fastgate_run::machine::Share;
 use fastgate_workspace::config::{Run, RunKind};
 use runner::GoRunner;
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// A folder of the project in fastgate's home, made when first asked for.
 pub type Folder<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
@@ -63,5 +64,17 @@ impl Language for Go<'_> {
     fn inherited_env(&self) -> &'static [&'static str] {
         // The Go toolchain is found through it.
         &["GOROOT"]
+    }
+
+    /// The variables that `prepare_env` sets name folders of the project in fastgate's home, where
+    /// its passes are too, so no pass sees another value.
+    fn pass_inputs(
+        &self,
+        root: &Path,
+        run: &Run,
+        _env: &BTreeMap<String, String>,
+        ask: &Ask<'_>,
+    ) -> Option<Result<PassInputs, String>> {
+        self.runs(run).then(|| pass::inputs(root, run, ask))
     }
 }

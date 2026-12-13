@@ -204,6 +204,10 @@ pub fn record_input_snapshot() {
     count(|c| c.input_snapshots += 1);
 }
 
+pub fn record_files_hashed(files: u64) {
+    count(|c| c.files_hashed += files);
+}
+
 /// Milliseconds since the trace's clock started, at the first process of this command.
 pub fn elapsed_ms() -> f64 {
     RECORDER

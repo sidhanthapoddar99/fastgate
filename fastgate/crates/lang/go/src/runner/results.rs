@@ -158,6 +158,8 @@ impl Results {
             .and_then(|elapsed| Duration::try_from_secs_f64(elapsed).ok());
         let output = self.output.remove(&id);
         let mut row = CaseResult::new(id, reported, duration);
+        // Go runs no case again by itself.
+        row.retries = Some(0);
         if reported == Reported::Failed {
             self.failed.insert(event.package.clone());
             (row.output, row.output_bytes_dropped) = output.unwrap_or_default().finish();

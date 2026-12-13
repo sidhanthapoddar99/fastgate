@@ -3,6 +3,7 @@
 //! leaves it absent, so a command's two snapshots still agree. The input appearing is a change.
 
 use super::*;
+use std::ffi::OsString;
 
 /// The project's configs and an absent optional one beside them, and a search path that starts
 /// with `bin`, an empty folder outside the checkout.
@@ -46,7 +47,7 @@ impl Absent {
             },
             ..self.fixture.request(self.root(), &tools)
         };
-        let inputs = verdict(&request, None).unwrap();
+        let inputs = verdict(&request, &Derived::default()).unwrap();
         let candidate = self.bin.path().join("sh");
         for absent in [Path::new("fastgate.local.toml"), &candidate] {
             assert!(

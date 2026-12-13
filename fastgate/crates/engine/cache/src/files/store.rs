@@ -71,6 +71,7 @@ pub(super) fn read(path: &Path, root: &Path) -> Option<Kept> {
         table: Table {
             paths: Arc::new(paths),
             seen: Arc::new(seen),
+            refused: Arc::default(),
         },
     })
 }

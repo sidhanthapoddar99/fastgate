@@ -121,7 +121,9 @@ fn a_pass_built_alone_is_never_stored_under_its_group_key() {
 }
 
 pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Snapshot {
-    use fastgate_cache::declared::{Listing, Request, collect_shared_verdict};
+    use fastgate_cache::declared::{
+        Derived, Listing, Over, Place, Request, collect_shared_verdict,
+    };
     use fastgate_workspace::config::load::{Find, LoadOptions, load};
     use std::time::{Duration, Instant};
 
@@ -139,12 +141,22 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
         configs: &[],
         search: std::ffi::OsStr::new(""),
         project: &loaded.project,
-        repo: Some(&repo),
         around: Default::default(),
+        over: Over::Declared,
     };
     let until = Instant::now() + Duration::from_secs(4);
-    let inputs = collect_shared_verdict(&req, None, &Listing::default(), &[], until).unwrap();
+    let indexes = tempfile::tempdir().unwrap();
+    let place = Place {
+        compiled: &loaded.compiled,
+        repo,
+        folder: indexes.path().into(),
+        exclude: Default::default(),
+        hints: Default::default(),
+    };
+    let listing = Listing::look(std::sync::Arc::new(place), until).unwrap();
+    let inputs = collect_shared_verdict(&req, &Derived::default(), &listing, until).unwrap();
     super::Snapshot {
+        files: std::sync::Arc::clone(listing.files()),
         inputs,
         facts: vec![("rustc".into(), rustc.into())],
     }

@@ -116,7 +116,7 @@ fn a_legacy_suite_keeps_the_working_directory_of_its_command_owned() {
         cwd: &cwd,
         ..fixture.request(root, &[])
     };
-    let snapshot = || verdict(&request, None).unwrap();
+    let snapshot = || verdict(&request, &Derived::default()).unwrap();
     let before = snapshot();
     assert!(has(before.stamps(), script));
     write(root, script, "exit 1");

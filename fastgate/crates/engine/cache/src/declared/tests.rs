@@ -1,7 +1,7 @@
 use super::*;
 use crate::input::compare_inputs;
 use fastgate_workspace::config::{Find, LoadOptions, load};
-use std::{cell::RefCell, fs, process::Command, time::Duration};
+use std::{cell::RefCell, fs, process::Command, sync::Arc, time::Duration};
 
 // Its search path and the tool link it makes use Unix paths.
 #[cfg(unix)]
@@ -10,7 +10,7 @@ mod around;
 mod derived;
 mod exclusions;
 mod listing;
-mod opened;
+mod whole;
 
 /// Why a walk that meets an ignored dependency store gives no key.
 const UNPROVEN: &str = "an ignored dependency store has no installed-content proof";
@@ -77,7 +77,7 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn collect_at(&self, root: &Path) -> Vec<InputStamp> {
-        verdict(&self.request(root, &[shell()]), None)
+        verdict(&self.request(root, &[shell()]), &Derived::default())
             .unwrap()
             .into_stamps()
     }
@@ -87,7 +87,8 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn run_inputs(&self) -> Result<Vec<InputStamp>, Unkeyable> {
-        verdict(&self.request(&self.project.root, &[]), None).map(RunInputs::into_stamps)
+        verdict(&self.request(&self.project.root, &[]), &Derived::default())
+            .map(RunInputs::into_stamps)
     }
 
     fn edited_input_misses(&self, path: &str, new: &str) {
@@ -129,14 +130,32 @@ fn request_for_project<'a>(
         // A Unix search path reads as one bad folder name on Windows.
         search: OsStr::new(if cfg!(windows) { "" } else { "/usr/bin:/bin" }),
         project: &project.project,
-        repo: None,
         around: Around::default(),
+        over: Over::Declared,
     }
 }
 
 /// What a pass keys for `request`, with what a language derived, in a listing of its own.
-fn verdict(request: &Request<'_>, derived: Option<&Derived<'_>>) -> Result<RunInputs, Unkeyable> {
-    collect_shared_verdict(request, derived, &Listing::default(), &[], deadline())
+fn verdict(request: &Request<'_>, derived: &Derived<'_>) -> Result<RunInputs, Unkeyable> {
+    collect_shared_verdict(request, derived, &look(request)?, deadline())
+}
+
+thread_local! {
+    /// Where the looks of this test keep their indexes.
+    static INDEXES: tempfile::TempDir = tempfile::tempdir().unwrap();
+}
+
+/// The checkout of `request` now.
+fn look<'a>(request: &Request<'a>) -> Result<Listing<'a>, Unkeyable> {
+    let excluded = request.project.cache.exclude.iter();
+    let place = Place {
+        compiled: request.compiled,
+        repo: fastgate_workspace::git::Repo::open(request.root).unwrap(),
+        folder: INDEXES.with(|folder| folder.path().to_owned()),
+        exclude: excluded.map(|name| name.value.clone()).collect(),
+        hints: Hints::new(),
+    };
+    Listing::look(Arc::new(place), deadline())
 }
 
 fn deadline() -> Instant {

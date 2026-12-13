@@ -14,7 +14,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-/// The files rustup reads to pick a toolchain, in each folder from the target's folder up.
 /// The files that name a folder's toolchain, first the one that wins.
 pub(crate) const TOOLCHAIN_FILES: [&str; 2] = ["rust-toolchain", "rust-toolchain.toml"];
 
@@ -86,10 +85,6 @@ pub fn inputs(
         let programs: Vec<_> = found.programs.into_iter().collect();
         facts.push(("programs".to_owned(), programs.join("\n")));
     }
-    if !found.absent.is_empty() {
-        let absent: Vec<_> = found.absent.iter().map(|p| p.to_string_lossy()).collect();
-        facts.push(("absent settings".to_owned(), absent.join("\n")));
-    }
     Ok(PassInputs {
         folders: found.folders.into_iter().collect(),
         files: found.files.into_iter().collect(),
@@ -98,20 +93,20 @@ pub fn inputs(
     })
 }
 
-/// The files and folders found so far, the settings files looked for and absent, and where each
-/// program that the settings name was found.
+/// The files and folders found so far, and where each program that the settings name was found. A
+/// settings file that is absent leaves no trace: the folders above a checkout are others in each
+/// worktree, and one that appears is an input from then on.
 #[derive(Default)]
 struct Found {
     folders: BTreeSet<PathBuf>,
     files: BTreeSet<PathBuf>,
-    absent: BTreeSet<PathBuf>,
     programs: BTreeSet<String>,
 }
 
 impl Found {
-    /// Records `path` as a file or as absent; anything else there, or a required file that is
-    /// absent, is an error.
-    fn file(&mut self, path: &Path, required: bool) -> Result<(), String> {
+    /// Records `path` as a file and says whether one is there. Anything else there, or a required
+    /// file that is absent, is an error.
+    fn file(&mut self, path: &Path, required: bool) -> Result<bool, String> {
         if fastgate_base::forbidden(path) {
             return Err(format!(
                 "a Rust setting is a private path: {}",
@@ -121,14 +116,12 @@ impl Found {
         match fastgate_base::fs::inspect::absolute(path) {
             Ok(Some(meta)) if meta.is_file() => {
                 self.files.insert(path.to_owned());
+                Ok(true)
             }
-            Ok(None) if !required => {
-                self.absent.insert(path.to_owned());
-            }
-            Ok(None) => return Err(format!("{} is missing", path.display())),
-            _ => return Err(format!("{} is not a regular file", path.display())),
+            Ok(None) if !required => Ok(false),
+            Ok(None) => Err(format!("{} is missing", path.display())),
+            _ => Err(format!("{} is not a regular file", path.display())),
         }
-        Ok(())
     }
 
     /// Records the file that each word of a program's setting leads to from `folder`, because an
@@ -190,8 +183,7 @@ fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Re
         }
     }
     for config in crate::inputs::cargo_configs(cwd, env)? {
-        found.file(&config, false)?;
-        if !found.files.contains(&config) {
+        if !found.file(&config, false)? {
             continue;
         }
         let doc = crate::inputs::document(&config)?.unwrap_or(toml::Value::Integer(0));
@@ -207,8 +199,13 @@ fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Re
         found.program(base, search, programs(&doc))?;
     }
     for folder in cwd.ancestors() {
+        let mut names = false;
         for name in TOOLCHAIN_FILES {
-            found.file(&folder.join(name), false)?;
+            names |= found.file(&folder.join(name), false)?;
+        }
+        if names {
+            // Rustup looks no further up.
+            break;
         }
     }
     Ok(())

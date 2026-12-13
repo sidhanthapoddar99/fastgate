@@ -7,6 +7,7 @@
 
 use crate::contract::{CompiledDigest, CompiledInputs};
 use fastgate_base::fs::file::is_absent;
+use fastgate_cache::declared::RunInputs;
 use fastgate_cache::input::{
     InputKind, InputStamp, ResolvedCompiled, WatchedEntry, resolve_compiled_links,
 };
@@ -21,7 +22,7 @@ use std::path::{Component, Path, PathBuf};
 pub(super) fn extra_compiled_stamps(
     compiled: &CompiledInputs,
     root: &Path,
-    after: &fastgate_cache::declared::RunInputs,
+    after: &RunInputs,
     (own, launched): (&BTreeMap<String, String>, &BTreeMap<String, String>),
 ) -> Result<Vec<InputStamp>, String> {
     stamp_all(compiled, root, after, (own, launched))
@@ -31,7 +32,7 @@ pub(super) fn extra_compiled_stamps(
 fn stamp_all(
     compiled: &CompiledInputs,
     root: &Path,
-    after: &fastgate_cache::declared::RunInputs,
+    after: &RunInputs,
     (own, launched): (&BTreeMap<String, String>, &BTreeMap<String, String>),
 ) -> Result<Vec<InputStamp>, String> {
     if let Some(why) = &compiled.refusal {
@@ -48,6 +49,7 @@ fn stamp_all(
         output_dirs: with_canonical(compiled.output_dirs.iter().cloned()),
         external_dirs: registry_and_toolchain_dirs(&root, after.stamps(), launched),
         inventory: inventory_files(&root, after.stamps()),
+        inputs: after,
         root: &root,
         files: BTreeMap::new(),
         linked: HashSet::new(),
@@ -90,6 +92,7 @@ struct Stamps<'a> {
     output_dirs: Vec<PathBuf>,
     external_dirs: Vec<PathBuf>,
     inventory: HashSet<PathBuf>,
+    inputs: &'a RunInputs,
     /// The watched folders already stamped, as the build named them.
     folders: Vec<PathBuf>,
     extras: BTreeMap<(PathBuf, InputKind), InputStamp>,
@@ -148,10 +151,7 @@ impl<'a> Stamps<'a> {
         // The run has checked that each file the inventory holds did not change. Behind a link, the
         // build may have read another file.
         let direct = resolved.links.is_empty() && !self.linked.contains(path);
-        if direct
-            && matches!(digest, CompiledDigest::File(_))
-            && self.inventory.contains(&resolved.path)
-        {
+        if direct && matches!(digest, CompiledDigest::File(_)) && self.is_keyed(&resolved.path) {
             return Ok(());
         }
         match digest {
@@ -166,6 +166,11 @@ impl<'a> Stamps<'a> {
             CompiledDigest::File(bytes) => self.file(path, resolved.path, Some(*bytes)),
             CompiledDigest::Absent => self.file(path, resolved.path, None),
         }
+    }
+
+    /// A file whose content is in the key already.
+    fn is_keyed(&self, path: &Path) -> bool {
+        self.inventory.contains(path) || self.inputs.lists(path)
     }
 
     /// Downloaded crates and the toolchain, which the key covers.
@@ -185,7 +190,7 @@ impl<'a> Stamps<'a> {
         if now != recorded {
             return Err(changed(path));
         }
-        if recorded.is_none() || !self.inventory.contains(&resolved) {
+        if recorded.is_none() || !self.is_keyed(&resolved) {
             self.extras
                 .insert((resolved, InputKind::CompiledBytes), stamp);
         }

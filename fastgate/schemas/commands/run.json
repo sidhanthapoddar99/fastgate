@@ -338,6 +338,7 @@
         "case_temp_dirs",
         "poll_wakeups",
         "input_snapshots",
+        "files_hashed",
         "child_processes",
         "re_execs"
       ],
@@ -356,6 +357,11 @@
           "description": "Lower bound of sleep-based polling wakeups across instrumented queue, launcher, retirement, and pool loops."
         },
         "input_snapshots": { "type": "integer", "minimum": 0 },
+        "files_hashed": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Files of the checkout that reuse had to read, because the index of the last look could not vouch for them."
+        },
         "child_processes": { "type": "integer", "minimum": 0 },
         "re_execs": { "type": "integer", "minimum": 0 }
       }
@@ -499,6 +505,11 @@
           "type": ["array", "null"],
           "items": { "type": "string" },
           "description": "Environment variable names whose keyed hashes differed when `changed` includes \"environment\"; null when the previous record predates per-name hashes."
+        },
+        "unwatched": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The first folders that Git ignores and whose files are not in the key of a target that declares no inputs."
         }
       }
     },

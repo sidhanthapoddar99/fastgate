@@ -148,6 +148,7 @@ exit: Some(0)
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
     "input_snapshots": 0,
+    "files_hashed": 0,
     "child_processes": 23,
     "re_execs": 1
   }
@@ -378,6 +379,7 @@ exit: Some(1)
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
     "input_snapshots": 0,
+    "files_hashed": 0,
     "child_processes": 23,
     "re_execs": 1
   }
@@ -646,6 +648,7 @@ exit: Some(1)
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
     "input_snapshots": 0,
+    "files_hashed": 0,
     "child_processes": 52,
     "re_execs": 1
   }
@@ -909,6 +912,7 @@ exit: Some(0)
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
     "input_snapshots": 0,
+    "files_hashed": 0,
     "child_processes": 23,
     "re_execs": 1
   }
@@ -1077,6 +1081,7 @@ exit: Some(0)
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
     "input_snapshots": 0,
+    "files_hashed": 0,
     "child_processes": 13,
     "re_execs": 1
   }
