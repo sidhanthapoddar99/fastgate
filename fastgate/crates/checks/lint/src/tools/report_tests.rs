@@ -160,7 +160,30 @@ fn malformed_report_errors_keep_secrets_out_of_the_cause() {
 }
 
 #[test]
-fn a_mypy_build_summary_must_count_every_message() {
+fn a_mypy_error_with_a_hint_or_a_repeat_is_a_finding() {
+    let source = "LOG:  Found source:           BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\nLOG:  Parsing a.py (a)\nLOG:  Found 1 SCCs; largest has 1 nodes\n";
+    let summary = |errors: usize| {
+        format!("{source}LOG:  Build finished in 0.1 seconds with 1 modules, and {errors} errors\n")
+    };
+    let missing = r#"{"file": "a.py", "line": 1, "column": 0, "end_line": 1, "end_column": 1, "message": "Cannot find implementation or library stub for module named \"nothere\"", "hint": "See https://mypy.readthedocs.io/en/stable/running_mypy.html#missing-imports", "code": "import-not-found", "severity": "error"}"#;
+    let told = read(
+        Tool::Mypy,
+        Mode::Check,
+        &out(1, missing, &summary(2)),
+        place(),
+    )
+    .expect("mypy counts the hint as an error of its own");
+    assert_eq!(told.findings.len(), 1);
+    assert!(told.findings[0].message.contains("missing-imports"));
+    // Fewer errors than findings, or errors with nothing printed, is a report nobody can trust.
+    for (stdout, errors) in [(missing, 0), ("", 1)] {
+        let refused = out(1, stdout, &summary(errors));
+        assert!(read(Tool::Mypy, Mode::Check, &refused, place()).is_err());
+    }
+}
+
+#[test]
+fn a_mypy_build_summary_must_agree_with_what_it_printed() {
     let source = "LOG:  Found source:           BuildSource(path='a.py', module='a', has_text=False, base_dir='.', followed=False)\n";
     let clean = format!(
         "{source}LOG:  Found 1 SCCs; largest has 1 nodes\nLOG:  Build finished in 0.1 seconds with 1 modules, and 0 errors\n"
@@ -395,6 +418,10 @@ fn mypy_with_a_cache_must_still_name_every_module_of_its_graph() {
     // A changed module is parsed again, and so is the one that reads it.
     let changed = "LOG:  Metadata fresh for a: file a.py\nLOG:  Metadata abandoned for b: file b.py has different size\nLOG:  Parsing b.py (b)\nLOG:  Loaded graph with 2 nodes (0.006 sec)\nLOG:  Scheduling SCC singleton (b) as inherently stale\nLOG:  Processing 1 fresh SCCs\nLOG:  Scheduling SCC singleton (a) as stale due to deps (b)\nLOG:  Parsing a.py (a)\nLOG:  Cached module a has same interface\nLOG:  Build finished in 0.022 seconds with 2 modules, and 1 errors\n";
     assert!(check(1, error, changed).is_ok());
+    // mypy counts the line of a hint too, so its count can pass the findings here as well.
+    let hinted = changed.replace("and 1 errors", "and 2 errors");
+    assert_ne!(hinted, changed);
+    assert!(check(1, error, &hinted).is_ok());
 
     let touched = warm.replace(
         "Metadata fresh for b: file b.py",

@@ -35,16 +35,18 @@ pub(super) fn read(
         // named as it was parsed or found fresh, so the graph's own count is the one to hold.
         if inventory.cached > 0
             && let Record::Summary(modules, errors) = record
-            && errors <= findings
             && let Some(nodes) = graph
             && modules <= nodes
         {
-            record = Record::Summary(nodes, findings);
+            record = Record::Summary(nodes, errors.max(findings));
         }
         phase = phase.advance(record, exit == 2 && findings > 0)?;
         match record {
             Record::Summary(modules, errors) => {
-                if errors != findings || (exit != 2 && modules != modules_seen.len()) {
+                // mypy counts each line of a hint, and a message it then prints once, such as one in
+                // a `finally` block. So it never counts fewer than it prints, nor any for none.
+                let printed_all = errors >= findings && (errors == 0 || findings > 0);
+                if !printed_all || (exit != 2 && modules != modules_seen.len()) {
                     return Err(
                         "mypy’s build summary disagrees with its inventory or findings".into(),
                     );
