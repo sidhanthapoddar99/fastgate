@@ -7,7 +7,7 @@ use crate::frame::{
     spec::{Failure, Outcome},
 };
 use crate::runview::verdict;
-use fastgate_diag::Diagnostic;
+use fastgate_diag::{Diagnostic, findings::report::from_cache};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::{path::PathBuf, time::Duration};
@@ -129,11 +129,18 @@ impl Row {
         };
         if matches!(status, Status::Passed | Status::NoWork) {
             text.clear();
+            use std::fmt::Write as _;
+            for unit in details["units"].as_array().into_iter().flatten() {
+                if let (Some(name), Some(cached)) = (unit["name"].as_str(), unit["cached"].as_u64())
+                {
+                    let name = verdict::single_line(name);
+                    let _ = writeln!(text, "  {name}: {}", from_cache(cached));
+                }
+            }
             for target in details["targets"].as_array().into_iter().flatten() {
                 if let (Some(name), Some(origin)) =
                     (target["name"].as_str(), target["reused"]["origin"].as_str())
                 {
-                    use std::fmt::Write as _;
                     let _ = writeln!(
                         text,
                         "  {} reused from {}",

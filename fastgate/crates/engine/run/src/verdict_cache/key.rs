@@ -335,8 +335,8 @@ mod tests {
                 TargetSetting::RustClippyNoDeps => {
                     format!("[rust.lint]\nno-deps = false\n{rust_base}")
                 }
-                TargetSetting::RustClippyThreads => {
-                    format!("[rust.lint]\nthreads = 2\n{rust_base}")
+                TargetSetting::MypyIncremental => {
+                    format!("[python.typecheck.mypy]\nincremental = true\n{rust_base}")
                 }
             };
             let mutated_key = key_parts(&mutated);

@@ -367,6 +367,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "python.typecheck.mypy.incremental",
+          "value": "false",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "rule",
           "value": "[]",
           "source": "built-in default",

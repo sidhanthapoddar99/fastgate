@@ -27,6 +27,7 @@ pub(super) fn read(out: &Output, place: Place<'_>) -> Result<Report, String> {
         checked: Some(inventory.sources.len()),
         sources: inventory.sources,
         dependencies: inventory.roots,
+        ..Report::default()
     })
 }
 

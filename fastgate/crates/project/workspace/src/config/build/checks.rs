@@ -50,11 +50,7 @@ pub(super) fn resolve(
     } else {
         ClippyOptions::default()
     };
-    let threads = if tool == Tool::Clippy {
-        resolver.rust_clippy_threads(target.rung)
-    } else {
-        None
-    };
+    let threads = resolver.target_threads(name, target.runner, target.rung);
     let mut unit = Unit {
         name: name.to_owned(),
         tool,
@@ -66,6 +62,7 @@ pub(super) fn resolve(
         project_file: optional(&target.project_file),
         args: words(&target.args),
         clippy,
+        incremental: tool == Tool::Mypy && resolver.mypy_incremental(),
     };
     for invalid in unit.validate() {
         let diagnostic = format!("unit `{name}`: {}", invalid.reason);

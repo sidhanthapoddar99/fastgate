@@ -10,6 +10,8 @@
 - Lint, format and typecheck units
 - Budgets and tiers
 - Rust targets
+- TypeScript, Python and Go settings
+- What fastgate never sets
 - `fastgate check`
 - `fastgate init`
 - Other sections
@@ -29,8 +31,8 @@
 When several layers and wide tables set the same option (such as `threads` or `budget`), fastgate joins them per file:
 
 1. A target's own `[target.<name>]` key beats every wide table in every file; between two files that name the target, the higher file wins.
-2. Within one file, the narrowest wide table wins: category (`[test]`, also spelled `[testing]`), then language (`[rust]`, `[go]`), then language-and-category (`[rust.test]`, `[go.test]`).
-3. Across files, the highest file that sets the option anywhere wins, even through a wider table (for example `[test] threads` in `fastgate.local.toml` beats `[rust.test] threads` in `fastgate.toml`). Wide `threads` is a ceiling for Rust and Go test targets and never applies to `command` targets; `[rust] threads` caps Clippy units (`-j`) too unless `[rust.lint] threads` or `[rust.typecheck] threads` overrides it.
+2. Within one file, the narrowest wide table wins: category (`[test]`, also spelled `[testing]`, `[lint]`, `[format]`, `[typecheck]`), then language (`[rust]`, `[typescript]`, `[python]`, `[go]`), then language-and-category (`[rust.test]`, `[python.lint]`, `[go.test]`).
+3. Across files, the highest file that sets the option anywhere wins, even through a wider table (for example `[test] threads` in `fastgate.local.toml` beats `[rust.test] threads` in `fastgate.toml`). Wide `threads` is a ceiling for Rust and Go test targets and for the units whose tool has a thread setting. It never raises what the queue grants and never applies to `command` targets. `[rust] threads` caps Clippy units (`-j`) too unless `[rust.lint] threads` or `[rust.typecheck] threads` overrides it.
 4. Set `[general] min-version = "0.1.214"` in `fastgate.toml` to stop older fastgate binaries with `FG2035` before reading newer keys. Old table names (`[project]`, `[defaults]`, `[rust.test-profile]`, global `[builds]`, global `[cache]` retention) still load with one `FG2033` warning each; setting both old and new names in the same project file is `FG2034`. Run `fastgate config migrate` (`--dry-run`, `--check`, or `--global`) to rewrite old keys into the new tables in place while keeping comments. It replaces each file atomically and does not preserve extended attributes.
 
 `fastgate config show` prints every value set, with the file, line and column it came from. `fastgate config explain <target> <key>` prints the winning value, every losing layer or table, and whether the setting enters the pass key or build group. `fastgate config schema` prints the JSON Schema of `fastgate.toml`. `fastgate run --json` includes each target's effective `settings` record (and winning sources) and any `--set` overrides passed to the run.
@@ -144,6 +146,33 @@ A whole-command target without `junit`, and a `parts` target, run as one case an
   - Setting any key in these tables to `"project"` removes lower-layer and built-in overrides so Cargo uses the project's own setting (with no `--config` when nothing remains). Settings that can change test verdicts or compiled code (`debug-assertions`, `overflow-checks`, `panic`, `lto`, `rpath`, `strip`, `features`, `cfg`, `build-override`, `release`, `bench`, `lints`, `run-ignored`) are refused under every `[rust]` table with `FG2037`.
 - Cargo controls its output directory by default. Set a positive `[ram] budget` in the global config to let fastgate place eligible Rust builds on an existing tmpfs. An explicit `target-dir`, a custom Cargo output setting, or a run that borrows an enclosing lease keeps Cargo's original placement. Cargo keeps native and WASM output in their respective target profiles.
 
+## TypeScript, Python and Go settings
+
+These keys change only speed. Each default is what fastgate always did. They may stand in the global file, the project file, `fastgate.local.toml` or `--set`.
+
+| Key | Default | What it does when set |
+|---|---|---|
+| `[python.typecheck.mypy] incremental` | `false` | mypy keeps its cache between runs, in fastgate's home (`--incremental --cache-dir`), in place of `--no-incremental` and a null cache |
+| `threads` in `[lint]`, `[format]`, `[typecheck]`, `[typescript]`, `[python]`, `[typescript.lint]`, `[typescript.format]`, `[typescript.typecheck]`, `[python.lint]`, `[python.typecheck]` | none | a ceiling on the tool's threads: oxlint and oxfmt `--threads`, tsc `--checkers`, Ruff `RAYON_NUM_THREADS`, ty `TY_MAX_PARALLELISM`, Clippy `-j`. mypy and rustfmt have no thread setting |
+
+- mypy's cache lives in a folder of the unit's own under `cache/<project>/lint` in the fastgate home, so a check never writes into the tree. fastgate empties it after a run it could not judge, and when the unit or one of mypy's config files changes. The next run then checks every module again. It also keeps no cache from a run that ends in the same second as an edit, because mypy could miss the next edit.
+- mypy tells a changed file by its size and its time in whole seconds. Leave the cache off where a tool writes files with old times, such as `cp -p` or `rsync -t`.
+- The unit's line, the gate's line for a passed unit and the `cached` field in `--json` say how many modules came from the cache, the standard library's among them.
+- `gate --no-cache` turns the cache off for one run. `typecheck` has no such flag: give it `--set python.typecheck.mypy.incremental=false`.
+- Go can reuse an old build after a header outside a package's folder changes, when the package has cgo or assembly. After an edit to such a header, run with `--no-cache`, which compiles every package of such a target again.
+- `[typescript]` covers JavaScript too. `[typescript.test]` and `[python.test]` are reserved and take no key yet. None of these keys adds an argument or a variable to a `command` target.
+
+## What fastgate never sets
+
+No key changes which code is checked or what a failure means. These belong to the project's own files. A language table refuses one with `FG2037`, or with an unknown-key error.
+
+- **Rust:** `debug-assertions`, `overflow-checks`, `panic`, `lto`, `rpath`, `strip`, features, `--cfg`, the edition, the target triple, CPU and target features, `build-override`, the release, bench and custom profiles, lint levels, and what `#[ignore]` means.
+- **TypeScript and JavaScript:** every `strict` flag, `skipLibCheck`, `noCheck`, `lib`, `target`, `module`, module resolution, `types` and source maps; oxlint rules, categories and ignore patterns; oxfmt style.
+- **Python:** Ruff's `select`, `ignore`, line length, target version and per-file ignores; mypy's and ty's strictness, `ignore_missing_imports`, plugins and the Python version.
+- **Go:** `-race`, `-short`, `-tags`, `-vet`, `-cover`, `-shuffle`, `-timeout`, `CGO_ENABLED` and `GOFLAGS`. `trimpath` is the target's own key, because it changes what `runtime.Caller` returns, and `fastgate check` names the targets it is on for.
+
+In check mode no tool gets a flag that writes: Ruff has `--no-fix --no-fix-only`, oxfmt and rustfmt have `--check`, tsc has `--noEmit`, and oxlint and Clippy run without `--fix`. Only an explicit fix command edits files.
+
 ## `fastgate check`
 
 `fastgate check` reads the config through the same loader every command uses and checks every key, type, value, name and glob. Then it measures the rules against the files Git tracks.
@@ -180,6 +209,8 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 | `[share]` | the most of the machine this project's runs may hold at once, across its worktrees | `06_queue-and-status.md` |
 | `[rust]` and `[rust.test]` | `threads`, `all-targets`, `no-deps` (project-only), `budget`, `build-once`, `one-target`; `[rust.lint]` and `[rust.typecheck]` take `all-targets`, `no-deps` (project-only), `threads` | `fastgate config explain rust.test.one-target` |
 | `[rust.test.profile]` | `opt-level`, `debug` (default `0`), `incremental`, `codegen-units`, `split-debuginfo` (or `"project"`), plus `.dependencies` and `.package.<name>` | `fastgate config explain rust.test.profile.debug` |
+| `[lint]`, `[format]`, `[typecheck]` | `threads` for every tool of that category | `fastgate config explain lint.threads` |
+| `[typescript]`, `[python]` and their tables | `threads`, and mypy's cache | TypeScript, Python and Go settings, above |
 | `[go]` and `[go.test]` | `threads`, `budget` for Go test targets | `fastgate config explain go.test.budget` |
 | `[ram]` and `[retention]` (global) | machine RAM build `budget` and cache retention (`keep-days`, `max-pass-bytes`, `max-trace-bytes`) | `fastgate config explain ram.budget` |
 | `[log]` | where each run writes `run.log` and `report.json` | `fastgate config explain log.dir` |

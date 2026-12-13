@@ -22,6 +22,21 @@
         "fail-fast": true
       }
     },
+    "lint": {
+      "$ref": "#/$defs/CategoryThreadsSection",
+      "description": "Cross-language lint defaults (`threads`).",
+      "default": {}
+    },
+    "format": {
+      "$ref": "#/$defs/CategoryThreadsSection",
+      "description": "Cross-language format defaults (`threads`).",
+      "default": {}
+    },
+    "typecheck": {
+      "$ref": "#/$defs/CategoryThreadsSection",
+      "description": "Cross-language typecheck defaults (`threads`).",
+      "default": {}
+    },
     "selection": {
       "$ref": "#/$defs/SelectionSection",
       "description": "How changed paths are found.",
@@ -86,6 +101,29 @@
         "lint": {},
         "typecheck": {},
         "format": {}
+      }
+    },
+    "typescript": {
+      "$ref": "#/$defs/TypeScriptSection",
+      "description": "TypeScript and JavaScript language settings.",
+      "default": {
+        "lint": {},
+        "format": {},
+        "typecheck": {},
+        "test": {}
+      }
+    },
+    "python": {
+      "$ref": "#/$defs/PythonSection",
+      "description": "Python language settings.",
+      "default": {
+        "lint": {},
+        "typecheck": {
+          "mypy": {
+            "incremental": false
+          }
+        },
+        "test": {}
       }
     },
     "go": {
@@ -217,6 +255,19 @@
         }
       },
       "description": "`[test]` (also accepted as `[testing]`): cross-language test defaults."
+    },
+    "CategoryThreadsSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on the tool's thread parallelism, where the tool has a thread setting."
+        }
+      },
+      "description": "A category or tool table that takes only a `threads` ceiling (`[lint]`, `[format]`,\n`[typecheck]`, `[typescript.lint]`, `[typescript.format]`, `[typescript.typecheck]`,\n`[python.lint]`)."
     },
     "SelectionSection": {
       "type": "object",
@@ -703,6 +754,108 @@
       "type": "object",
       "additionalProperties": false,
       "description": "`[rust.format]`: reserved table for rustfmt settings (takes no keys yet)."
+    },
+    "TypeScriptSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on threads across TypeScript and JavaScript categories."
+        },
+        "lint": {
+          "$ref": "#/$defs/CategoryThreadsSection",
+          "description": "oxlint settings (`threads`).",
+          "default": {}
+        },
+        "format": {
+          "$ref": "#/$defs/CategoryThreadsSection",
+          "description": "oxfmt settings (`threads`).",
+          "default": {}
+        },
+        "typecheck": {
+          "$ref": "#/$defs/CategoryThreadsSection",
+          "description": "tsc settings (`threads`).",
+          "default": {}
+        },
+        "test": {
+          "$ref": "#/$defs/ReservedSection",
+          "description": "Reserved for native TypeScript test runners (takes no keys yet).",
+          "default": {}
+        }
+      },
+      "description": "`[typescript]`: TypeScript and JavaScript language settings."
+    },
+    "ReservedSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "A reserved table that accepts no keys yet (`[typescript.test]`, `[python.test]`)."
+    },
+    "PythonSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on threads across Python categories."
+        },
+        "lint": {
+          "$ref": "#/$defs/CategoryThreadsSection",
+          "description": "Ruff settings (`threads`).",
+          "default": {}
+        },
+        "typecheck": {
+          "$ref": "#/$defs/PythonTypecheckSection",
+          "description": "Python typecheck settings (`threads` for ty, `[python.typecheck.mypy]` for mypy).",
+          "default": {
+            "mypy": {
+              "incremental": false
+            }
+          }
+        },
+        "test": {
+          "$ref": "#/$defs/ReservedSection",
+          "description": "Reserved for native Python test runners (takes no keys yet).",
+          "default": {}
+        }
+      },
+      "description": "`[python]`: Python language settings."
+    },
+    "PythonTypecheckSection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "Ceiling on ty's parallelism (`TY_MAX_PARALLELISM`). mypy runs on one thread."
+        },
+        "mypy": {
+          "$ref": "#/$defs/PythonMypySection",
+          "description": "mypy incremental cache settings (`incremental`).",
+          "default": {
+            "incremental": false
+          }
+        }
+      },
+      "description": "`[python.typecheck]`: Python typecheck parallelism (`ty`) and mypy settings."
+    },
+    "PythonMypySection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "incremental": {
+          "type": "boolean",
+          "description": "Keep mypy's cache in fastgate's home between runs. Defaults to `false`.",
+          "default": false
+        }
+      },
+      "description": "`[python.typecheck.mypy]`: mypy caching settings."
     },
     "GoSection": {
       "type": "object",

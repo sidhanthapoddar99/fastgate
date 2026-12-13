@@ -1,6 +1,7 @@
 # Cache and run retention
 
-Selected lint, typecheck and test targets run fresh. The configuration still
+Selected lint, typecheck and test targets run fresh. mypy alone can keep a cache of
+its own, when `[python.typecheck.mypy] incremental` is on. The configuration still
 accepts `cache-inputs = "declared"` and directory exclusions for declared input
 inventories.
 

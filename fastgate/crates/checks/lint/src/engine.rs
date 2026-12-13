@@ -32,7 +32,7 @@ pub fn run_jobs(jobs: &[Job<'_>], ctx: Ctx<'_>, cores: usize) -> Vec<Option<Unit
         .zip(jobs)
         .map(|(r, job)| match r {
             Publication::Pending => Some(lost(job.unit)),
-            Publication::Finished(result) => result,
+            Publication::Finished(result) => result.map(|result| *result),
         })
         .collect()
 }
@@ -46,7 +46,7 @@ struct Work<'a> {
 #[derive(Clone)]
 enum Publication {
     Pending,
-    Finished(Option<UnitResult>),
+    Finished(Option<Box<UnitResult>>),
 }
 
 impl Work<'_> {
@@ -82,7 +82,7 @@ impl Work<'_> {
                 )),
             };
             self.results.lock().unwrap_or_else(|p| p.into_inner())[index] =
-                Publication::Finished(result);
+                Publication::Finished(result.map(Box::new));
         }
     }
 

@@ -10,7 +10,7 @@ pub(crate) mod whole;
 
 use crate::inputs::{self, Paths, snapshot::Snapshot};
 use crate::tool::Argv;
-use fastgate_diag::findings::result::UnitResult;
+use fastgate_diag::findings::result::{Status, UnitResult};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_exec::process::capture::Session;
 use fastgate_workspace::check::Unit;
@@ -144,13 +144,17 @@ fn checked(
     scope: Scope<'_>,
     result: &UnitResult,
 ) -> invoke::Result<Option<UnitResult>> {
-    let argv = checked_args(unit, ctx)?;
+    let mut argv = checked_args(unit, ctx)?;
     let paths = inputs::paths(unit, ctx.root, ctx.project_files)
         .map_err(|why| invoke::error(&code::NO_FILES, format!("{}: {why}", unit.name)))?;
     let watched = Watch::start(unit, ctx, &paths)?;
     let scope = watched.scope(unit.tool, scope);
     let mut result = result.clone();
     let launch = launch::Inputs::take(unit, ctx)?;
+    let cache = unit
+        .incremental
+        .then(|| crate::tools::take_cache(unit, ctx, &watched, &mut argv))
+        .transpose()?;
     let measured = {
         let check = launch::guard(&launch, unit, ctx, &watched);
         let guarded = Ctx {
@@ -186,10 +190,16 @@ fn checked(
         Ok(evidence) => evidence.map(fastgate_diag::findings::result::Evidence::finish),
         Err(d) => Some(result.clone().not_run(*d)),
     };
-    match unchanged(unit, ctx, &paths, watched) {
-        Ok(()) => Ok(checked),
-        Err(d) => Ok(Some(checked.unwrap_or(result).not_run(*d))),
+    let checked = match unchanged(unit, ctx, &paths, watched) {
+        Ok(()) => checked,
+        Err(d) => Some(checked.unwrap_or(result).not_run(*d)),
+    };
+    if let (Some(cache), Some(result)) = (cache, &checked)
+        && result.status() != Status::NotRun
+    {
+        cache.keep(result.input_witness());
     }
+    Ok(checked)
 }
 
 /// The unit's words in the context's mode, with its project file.

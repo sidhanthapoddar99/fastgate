@@ -6,7 +6,7 @@ Holds everything fastgate knows about Go, behind the run crate's `Language` hook
 
 | Item | What it gives |
 |---|---|
-| `Go` | the run's `Language` for Go targets: the `go test` runner, and the build cache a target's environment gets before its launcher is made. `Go::new` takes the project's shared cache folder in fastgate's home, made only when a target asks for it. The CLI registers it |
+| `Go` | the run's `Language` for Go targets: the `go test` runner, and the build cache a target's environment gets before its launcher is made. `Go::new` takes the project's shared cache folder in fastgate's home, made only when a target asks for it. A run that reuses nothing compiles every package of a target again when one has cgo or assembly files, because Go does not key the headers those read from other folders. The CLI registers it |
 | `SharedCache` | the type of that shared cache folder's maker |
 | `cache::Source` | where a target's Go build cache comes from (the target's `GOCACHE`, the inherited one, or the shared one), why, and the folder it names on disk |
 | `cache::trimpath::Trimpath` | whether `go test` runs with `-trimpath`, from the target's setting and `GOFLAGS`, and why |

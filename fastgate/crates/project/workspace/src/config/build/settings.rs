@@ -43,7 +43,7 @@ pub enum TargetSetting {
     RustProfilePackage,
     RustClippyAllTargets,
     RustClippyNoDeps,
-    RustClippyThreads,
+    MypyIncremental,
 }
 
 /// Whether a setting enters a target's pass key or its Rust build group key.
@@ -77,7 +77,7 @@ impl TargetSetting {
             Self::RustProfilePackage,
             Self::RustClippyAllTargets,
             Self::RustClippyNoDeps,
-            Self::RustClippyThreads,
+            Self::MypyIncremental,
         ]
     }
 
@@ -114,7 +114,7 @@ impl TargetSetting {
                 in_pass_key: def.runner == Runner::Clippy,
                 in_group_key: false,
             },
-            Self::Tier | Self::FailFast | Self::ShowInsights | Self::RustClippyThreads => {
+            Self::Tier | Self::FailFast | Self::ShowInsights | Self::MypyIncremental => {
                 KeyParticipation {
                     in_pass_key: false,
                     in_group_key: false,
@@ -288,7 +288,7 @@ fn collect_sources(resolver: &Resolver, name: &str, def: &TargetDef) -> BTreeMap
         resolver,
         &Spec {
             named_path: Some(&named_threads),
-            wide_paths: wide_threads_paths(runner),
+            wide_paths: wide_threads_paths(runner, def.rung),
             built_in: None,
             in_pass_key: TargetSetting::Threads.participation(def).in_pass_key,
             in_group_key: false,

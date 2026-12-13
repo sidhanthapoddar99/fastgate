@@ -13,9 +13,10 @@ use crate::config::keys::global::{
     GlobalRustSection, RamSection, Reserve, RetentionSection,
 };
 use crate::config::keys::project::{
-    CacheSection, ExternalDef, GeneralSection, GoSection, GoTestSection, GroupDef, PROJECT_KEYS,
-    RuleDef, RustClippySection, RustFormatSection, RustSection, RustTestSection, SelectionSection,
-    ShareSection, StepDef, TargetDef, TestSection,
+    CacheSection, CategoryThreadsSection, ExternalDef, GeneralSection, GoSection, GoTestSection,
+    GroupDef, PROJECT_KEYS, PythonMypySection, PythonSection, PythonTypecheckSection,
+    ReservedSection, RuleDef, RustClippySection, RustFormatSection, RustSection, RustTestSection,
+    SelectionSection, ShareSection, StepDef, TargetDef, TestSection, TypeScriptSection,
 };
 use crate::config::keys::test_profile::{PackageProfileSection, ProfileSection};
 use crate::config::tree::{Node, Value, join_index, join_key};
@@ -23,6 +24,7 @@ use fastgate_base::amount::Unit;
 use fastgate_diag::{Diagnostic, codes};
 use serde::de::DeserializeOwned;
 
+mod forbidden;
 mod paths;
 
 /// Every fault in one project-shaped layer: a project file, an include, the extra JSON, the
@@ -53,7 +55,6 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 amounts(node, name, &forms, &mut faults);
             }
             "rust" => rust_section(node, false, &sink, &mut faults),
-            "go" => go_section(node, &sink, &mut faults),
             "rule" => each_element::<RuleDef>(node, name, &sink),
             "group" => each_entry::<GroupDef>(node, name, &sink),
             "target" => {
@@ -65,7 +66,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
                 faults.extend(super::database::layer_faults(node, name));
             }
             "step" => each_entry::<StepDef>(node, name, &sink),
-            _ => {}
+            _ => tool_section(name, node, &sink, &mut faults),
         }
     }
     paths::check(tree, &mut faults);
@@ -135,8 +136,10 @@ pub fn global_layer(tree: &Node) -> Vec<Diagnostic> {
     if let Some(node) = tree.at(&["rust"]) {
         rust_section(node, true, &sink, &mut faults);
     }
-    if let Some(node) = tree.at(&["go"]) {
-        go_section(node, &sink, &mut faults);
+    for name in ["lint", "format", "typecheck", "typescript", "python", "go"] {
+        if let Some(node) = tree.at(&[name]) {
+            tool_section(name, node, &sink, &mut faults);
+        }
     }
     if let Some(node) = tree.at(&["cache"]) {
         check_fields::<GlobalCacheSection>(node, "cache", &sink);
@@ -224,7 +227,7 @@ fn test_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
 }
 
 fn rust_section(node: &Node, is_global: bool, sink: &Sink, faults: &mut Vec<Diagnostic>) {
-    let cleaned = strip_forbidden_rust(node, "rust", false, faults);
+    let cleaned = forbidden::strip(node, "rust", forbidden::rust_reason, faults);
     if is_global {
         check_fields_except::<GlobalRustSection>(
             &cleaned,
@@ -281,88 +284,51 @@ fn rust_profile_section(profile: &Node, sink: &Sink) {
     }
 }
 
-/// Removes every never-change Rust setting under `[rust]` and records `FG2037` for each, so
-/// callers never also emit `FG2010` for the same key. At the crate-name map level of
-/// `[rust.test.profile.package]`, keys are crate names and are not checked against the forbidden
-/// list; their inner tables are checked as normal.
-fn strip_forbidden_rust(
-    node: &Node,
-    path: &str,
-    keys_are_crate_names: bool,
-    faults: &mut Vec<Diagnostic>,
-) -> Node {
-    let Some(table) = node.table() else {
-        return node.clone();
-    };
-    let mut kept = crate::config::tree::Table::default();
-    for (name, entry) in &table.entries {
-        let child_path = join_key(path, name);
-        if !keys_are_crate_names && let Some(why) = forbidden_rust_reason(name) {
-            let diag = Diagnostic::error(
-                &codes::config::FORBIDDEN_SETTING,
-                format!("`{child_path}` is not a fastgate setting: {why}"),
-            );
-            faults.push(entry.key_source.place(diag, &child_path));
-            continue;
-        }
-        let child_is_crate_map = child_path == "rust.test.profile.package";
-        let child_node = strip_forbidden_rust(&entry.node, &child_path, child_is_crate_map, faults);
-        kept.entries.insert(
-            name.clone(),
-            crate::config::tree::Entry {
-                key_source: entry.key_source.clone(),
-                node: child_node,
-            },
-        );
-    }
-    Node {
-        value: Value::Table(kept),
-        ..node.clone_shallow()
+/// The `threads` tables of one category, such as `[lint]`, and the tables of one language, in the
+/// project's layers and the global file alike.
+fn tool_section(name: &str, node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+    match name {
+        "lint" | "format" | "typecheck" => check_fields::<CategoryThreadsSection>(node, name, sink),
+        "typescript" => typescript_section(node, sink, faults),
+        "python" => python_section(node, sink, faults),
+        "go" => go_section(node, sink, faults),
+        _ => {}
     }
 }
 
-fn forbidden_rust_reason(name: &str) -> Option<&'static str> {
-    match name {
-        "debug-assertions" => {
-            Some("turning it off removes every `debug_assert!`; set it in Cargo.toml")
-        }
-        "overflow-checks" => {
-            Some("turning it off would hide overflows a test should catch; set it in Cargo.toml")
-        }
-        "panic" => Some(
-            "`abort` breaks `#[should_panic]` and changes what runs on unwind; set it in Cargo.toml",
-        ),
-        "lto" | "rpath" | "strip" => {
-            Some("it changes how the final binary is put together; set it in Cargo.toml")
-        }
-        "features"
-        | "all-features"
-        | "no-default-features"
-        | "cfg"
-        | "check-cfg"
-        | "edition"
-        | "target"
-        | "target-triple"
-        | "target-cpu"
-        | "target-feature"
-        | "rustflags" => {
-            Some("it changes which code is compiled; set it in Cargo.toml or on a target")
-        }
-        "build-override" => Some(
-            "fastgate does not change how build scripts and proc macros compile; set it in Cargo.toml",
-        ),
-        "release" | "bench" => {
-            Some("release and bench profiles are what ships; set them in Cargo.toml")
-        }
-        "lints" | "clippy" | "allow" | "warn" | "deny" | "forbid" => Some(
-            "lint levels and rules belong to the project; set them in Cargo.toml or clippy.toml",
-        ),
-        "run-ignored" => Some("it changes which tests count; set it on a target in fastgate.toml"),
-        _ => None,
+fn typescript_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+    let node = &forbidden::strip(node, "typescript", forbidden::typescript_reason, faults);
+    let tables = &["lint", "format", "typecheck", "test"];
+    check_fields_except::<TypeScriptSection>(node, "typescript", tables, sink);
+    check_table::<CategoryThreadsSection>(node, "typescript.lint", sink);
+    check_table::<CategoryThreadsSection>(node, "typescript.format", sink);
+    check_table::<CategoryThreadsSection>(node, "typescript.typecheck", sink);
+    check_table::<ReservedSection>(node, "typescript.test", sink);
+}
+
+fn python_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+    let node = &forbidden::strip(node, "python", forbidden::python_reason, faults);
+    let tables = &["lint", "typecheck", "test"];
+    check_fields_except::<PythonSection>(node, "python", tables, sink);
+    check_table::<CategoryThreadsSection>(node, "python.lint", sink);
+    check_table::<ReservedSection>(node, "python.test", sink);
+    if let Some(typecheck) = node.at(&["typecheck"]) {
+        let key = "python.typecheck";
+        check_fields_except::<PythonTypecheckSection>(typecheck, key, &["mypy"], sink);
+        check_table::<PythonMypySection>(typecheck, "python.typecheck.mypy", sink);
+    }
+}
+
+/// Checks the table that the last word of `key` names in `node`, when it is there.
+fn check_table<T: DeserializeOwned>(node: &Node, key: &str, sink: &Sink) {
+    let name = key.rsplit('.').next().unwrap_or(key);
+    if let Some(table) = node.at(&[name]) {
+        check_fields::<T>(table, key, sink);
     }
 }
 
 fn go_section(node: &Node, sink: &Sink, faults: &mut Vec<Diagnostic>) {
+    let node = &forbidden::strip(node, "go", forbidden::go_reason, faults);
     check_fields_except::<GoSection>(node, "go", &["test"], sink);
     if let Some(test) = node.at(&["test"]) {
         check_fields::<GoTestSection>(test, "go.test", sink);

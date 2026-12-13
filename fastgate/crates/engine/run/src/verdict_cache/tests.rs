@@ -2,7 +2,7 @@
 //! still refuses every change a fresh load would see: an included file, a new local file, a new
 //! include match and a changed variable.
 
-use super::{config_unchanged, unpermitted_reason_for};
+use super::{config_unchanged, reads_external, unpermitted_reason_for};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, OPTIONS, load};
 use std::{cell::Cell, fs, path::Path};
 
@@ -135,4 +135,28 @@ fn rust_target_without_declared_inputs_says_how_to_enable_reuse() {
         why.contains("cache-inputs = \"declared\""),
         "expected declared-inputs guidance, got: {why}"
     );
+}
+
+#[test]
+fn an_external_tree_of_a_parts_target_stops_reuse_for_its_parts() {
+    let dir = tempfile::tempdir().unwrap();
+    for folder in [".git", "models"] {
+        fs::create_dir(dir.path().join(folder)).unwrap();
+    }
+    let rust = |name| {
+        format!(
+            "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\nselection = \"opt-in\"\n"
+        )
+    };
+    let text = format!(
+        "{}{}[target.all]\nrunner = \"parts\"\nparts = [\"a\"]\n\
+         [external.m]\nroot = \"models\"\ntargets = [\"all\"]\n",
+        rust("a"),
+        rust("b")
+    );
+    write(dir.path(), "fastgate.toml", &text);
+    let options = LoadOptions::files_only(Find::Upward(dir.path().to_owned()));
+    let config = load(&options).unwrap().config;
+    assert!(reads_external(&config, "a"));
+    assert!(!reads_external(&config, "b"));
 }

@@ -251,7 +251,7 @@ fn apply_joined_run(
 ) {
     match &mut run.kind {
         RunKind::Rust(test) => {
-            test.threads = resolver.target_threads(name, Runner::Rust);
+            test.threads = resolver.target_threads(name, Runner::Rust, project::Rung::Test);
             if test.build.profile.is_none() {
                 test.build.settings = BuildSettings {
                     profile: Box::new(test_profile.clone()),
@@ -261,7 +261,7 @@ fn apply_joined_run(
             }
         }
         RunKind::Go(go) => {
-            go.threads = resolver.target_threads(name, Runner::Go);
+            go.threads = resolver.target_threads(name, Runner::Go, project::Rung::Test);
         }
         _ => {}
     }

@@ -24,7 +24,7 @@ use fastgate_cache::{
 };
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
-    config::{LoadOptions, Loaded, RunKind},
+    config::{Config, LoadOptions, Loaded, RunKind},
     git::Repo,
 };
 use std::{
@@ -558,6 +558,12 @@ impl<'a> Run<'a> {
     }
 }
 
+/// Whether a tree outside the checkout names the target, or a `parts` target that runs it.
+fn reads_external(config: &Config, target: &str) -> bool {
+    let mut readers = config.external.iter().flat_map(|tree| &tree.targets);
+    readers.any(|by| config.execution_names(by).any(|name| name == target))
+}
+
 fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> &'static str {
     let Some(run) = loaded.config.runs.get(target) else {
         return "no whole-target proof was available for this runner or selection";
@@ -576,12 +582,7 @@ fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> &'static str {
         if !rust.case_wrap.is_empty() {
             return "the target sets `case-wrap`, whose external state is outside the pass key";
         }
-        if loaded
-            .config
-            .external
-            .iter()
-            .any(|external| external.targets.contains(target))
-        {
+        if reads_external(&loaded.config, target) {
             return "the target reads an external tree outside the pass key";
         }
     }
@@ -673,12 +674,7 @@ impl VerdictCache for Run<'_> {
                 declared
                     && !opted_out
                     && rust.case_wrap.is_empty()
-                    && !self
-                        .loaded
-                        .config
-                        .external
-                        .iter()
-                        .any(|external| external.targets.contains(target))
+                    && !reads_external(&self.loaded.config, target)
             }
             RunKind::Command { .. } => {
                 self.mode == Mode::Declared

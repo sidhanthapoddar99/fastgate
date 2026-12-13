@@ -4,7 +4,7 @@ use fastgate_base::fs::regular;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-const MAX_CONFIG: usize = 4 * 1024 * 1024;
+pub(super) const MAX_CONFIG: usize = 4 * 1024 * 1024;
 
 pub(crate) enum MypyFault {
     Report(String),

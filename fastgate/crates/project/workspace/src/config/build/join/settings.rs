@@ -1,6 +1,6 @@
 //! Typed setting readers built on [`Resolver`].
 
-use super::{Resolver, Spec};
+use super::{Resolver, Spec, wide_threads_paths};
 use crate::config::build::duration;
 use crate::config::de::{Sink, read};
 use crate::config::keys::project::{OneTarget, Rung, Runner, Tier};
@@ -102,8 +102,8 @@ impl Resolver {
         self.parse_budget(self.resolve(&spec).0, "test.budget", faults)
     }
 
-    pub fn target_threads(&self, target: &str, runner: Runner) -> Option<NonZeroU32> {
-        let wide = wide_threads_paths(runner);
+    pub fn target_threads(&self, target: &str, runner: Runner, rung: Rung) -> Option<NonZeroU32> {
+        let wide = wide_threads_paths(runner, rung);
         let named = ["target", target, "threads"];
         let spec = Spec {
             named_path: Some(&named),
@@ -271,17 +271,16 @@ impl Resolver {
             .unwrap_or(true)
     }
 
-    pub fn rust_clippy_threads(&self, rung: Rung) -> Option<NonZeroU32> {
+    pub fn mypy_incremental(&self) -> bool {
         let spec = Spec {
             named_path: None,
-            wide_paths: wide_clippy_threads_paths(rung),
-            built_in: None,
+            wide_paths: &[&["python", "typecheck", "mypy", "incremental"]],
+            built_in: Some(serde_json::json!(false)),
             in_pass_key: false,
             in_group_key: false,
         };
-        self.resolve(&spec)
-            .0
-            .and_then(|n| read::<NonZeroU32>(n, "threads", &Sink::default()))
+        let node = self.resolve(&spec).0;
+        node.is_some_and(|node| node.value == Value::Bool(true))
     }
 
     fn profile_field<T: ProfileScalar>(&self, field: &str) -> Option<ProfileValue<T>> {
@@ -376,22 +375,6 @@ impl Resolver {
     }
 }
 
-pub fn wide_threads_paths(runner: Runner) -> &'static [&'static [&'static str]] {
-    match runner {
-        Runner::Rust => &[
-            &["rust", "test", "threads"],
-            &["rust", "threads"],
-            &["test", "threads"],
-        ],
-        Runner::Go => &[
-            &["go", "test", "threads"],
-            &["go", "threads"],
-            &["test", "threads"],
-        ],
-        _ => &[],
-    }
-}
-
 pub fn wide_budget_paths(runner: Runner) -> &'static [&'static [&'static str]] {
     match runner {
         Runner::Rust => &[&["rust", "test", "budget"], &["test", "budget"]],
@@ -415,12 +398,5 @@ pub fn wide_clippy_no_deps_paths(rung: Rung) -> &'static [&'static [&'static str
     match rung {
         Rung::Typecheck => &[&["rust", "typecheck", "no-deps"], &["rust", "no-deps"]],
         _ => &[&["rust", "lint", "no-deps"], &["rust", "no-deps"]],
-    }
-}
-
-pub fn wide_clippy_threads_paths(rung: Rung) -> &'static [&'static [&'static str]] {
-    match rung {
-        Rung::Typecheck => &[&["rust", "typecheck", "threads"], &["rust", "threads"]],
-        _ => &[&["rust", "lint", "threads"], &["rust", "threads"]],
     }
 }

@@ -588,6 +588,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 fail_fast,
                 commit: commit.as_deref(),
                 verdicts: reuse::mode(m, &loaded.config, &picked.targets).map(|mode| (mode, m)),
+                fresh: m.get_flag("no-cache"),
             };
             let mut progress = Progress::new(ctx, &run_id, &rerun);
             targets(
@@ -865,6 +866,8 @@ struct Started<'a> {
     /// Which targets may reuse a pass, and the arguments that load the config again to confirm
     /// it did not change under the run; `None` when none may.
     verdicts: Option<(fastgate_run::verdict_cache::Mode, &'a ArgMatches)>,
+    /// Whether the run reuses nothing.
+    fresh: bool,
 }
 
 /// Runs the picked targets and keeps the run in the store. The slow-first order only saves time,
@@ -925,7 +928,7 @@ fn targets(
             .cache_dir(fastgate_store::CacheShare::Go, run.project)
             .map(|(path, _)| path)
     };
-    let go = fastgate_lang_go::Go::new(&go_cache);
+    let go = fastgate_lang_go::Go::new(&go_cache, run.fresh);
     // A build the coordinator funds with its pool's threads runs as wide as the pool funds it.
     let funding = run
         .job

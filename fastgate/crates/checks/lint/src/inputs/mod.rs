@@ -233,6 +233,7 @@ mod tests {
             project_file: None,
             args: vec![],
             clippy: Default::default(),
+            incremental: false,
         }
     }
 

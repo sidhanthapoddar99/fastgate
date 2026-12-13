@@ -3,7 +3,7 @@
 pub(crate) mod protocol;
 mod results;
 
-use crate::cache::trimpath::Trimpath;
+use crate::cache::{headers, trimpath::Trimpath};
 use crate::inventory::{self, Inventory};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
@@ -16,11 +16,17 @@ use fastgate_workspace::config::{GoTest, RunKind};
 
 use results::Results;
 
-pub(crate) struct GoRunner<'a>(&'a GoTest);
+pub(crate) struct GoRunner<'a> {
+    go: &'a GoTest,
+    /// Whether the run reuses nothing.
+    fresh: bool,
+}
 
 struct Options {
     width: String,
     trimpath: Trimpath,
+    /// Whether Go compiles every package again, whatever its build cache holds.
+    rebuild: bool,
 }
 
 impl Options {
@@ -30,9 +36,9 @@ impl Options {
 }
 
 impl<'a> GoRunner<'a> {
-    pub(crate) fn of(kind: &'a RunKind) -> Option<Self> {
-        if let RunKind::Go(settings) = kind {
-            return Some(Self(settings));
+    pub(crate) fn of(kind: &'a RunKind, fresh: bool) -> Option<Self> {
+        if let RunKind::Go(go) = kind {
+            return Some(Self { go, fresh });
         }
         None
     }
@@ -55,10 +61,17 @@ impl Runner for GoRunner<'_> {
         _phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed {
-        let options = Options {
-            width: fastgate_run::width::test_width(self.0.threads, ctx.width).to_string(),
-            trimpath: Trimpath::of(self.0.trimpath, &ctx.run.env),
+        let mut options = Options {
+            width: fastgate_run::width::test_width(self.go.threads, ctx.width).to_string(),
+            trimpath: Trimpath::of(self.go.trimpath, &ctx.run.env),
+            rebuild: false,
         };
+        if self.fresh {
+            match self.has_unkeyed(ctx, &options) {
+                Ok(found) => options.rebuild = found,
+                Err(d) => return execution(Listing::Unknown(*d), None, Vec::new()),
+            }
+        }
         let inventory = match self.list(ctx, &options) {
             Ok(listed) => listed,
             Err(listing) => return execution(*listing, None, Vec::new()),
@@ -93,14 +106,32 @@ impl GoRunner<'_> {
             format!("-p={}", options.width),
             format!("-parallel={}", options.width),
         ];
+        argv.extend(options.rebuild.then(|| "-a".into()));
         argv.extend(options.trimpath.argument().map(str::to_owned));
         argv.extend_from_slice(flags);
         argv.extend_from_slice(if packages.is_empty() {
-            &self.0.packages
+            &self.go.packages
         } else {
             packages
         });
         argv
+    }
+
+    /// Whether the target builds a package that Go does not key by all it is built from. A target
+    /// whose packages Go cannot list may build one too.
+    fn has_unkeyed(&self, ctx: &RunCtx<'_>, options: &Options) -> fastgate_diag::Result<bool> {
+        let _list = fastgate_base::trace::agg_target_span("test_list", ctx.target);
+        let mut found = false;
+        let ended = ctx.launcher.run(
+            &headers::unkeyed(&self.go.packages),
+            &options.environment(),
+            ctx.target_cap(),
+            &mut |line| {
+                found |= !line.trim().is_empty();
+                false
+            },
+        )?;
+        Ok(found || ended.exit != Some(0))
     }
 
     fn list(&self, ctx: &RunCtx<'_>, options: &Options) -> Result<Inventory, Box<Listing>> {

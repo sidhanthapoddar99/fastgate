@@ -47,6 +47,16 @@ impl Trimpath {
         }
     }
 
+    /// What stops Go from trimming the paths it builds in, when it does. A flag in GOFLAGS wins
+    /// over the key, so the key is no answer to it.
+    pub fn turn_off(self) -> Option<&'static str> {
+        (self.enabled == Some(true)).then_some(match self.source {
+            Source::Default | Source::Setting => "set `trimpath = false` on the target",
+            Source::TargetFlags => "remove -trimpath from the target's GOFLAGS",
+            Source::InheritedFlags => "remove -trimpath from the GOFLAGS that fastgate inherits",
+        })
+    }
+
     pub fn reason(self) -> String {
         let state = match self.enabled {
             Some(true) => "enabled",

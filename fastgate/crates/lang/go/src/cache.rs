@@ -1,6 +1,7 @@
 //! A Go cache supplied in the target or inherited environment stays under the project's control,
 //! and the trimpath choice both test phases share.
 
+pub(crate) mod headers;
 pub mod trimpath;
 
 use fastgate_diag::{Diagnostic, codes::run as code};

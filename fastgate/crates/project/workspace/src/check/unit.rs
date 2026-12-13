@@ -47,6 +47,8 @@ pub struct Unit {
     pub args: Vec<String>,
     /// Clippy scope flags (`--all-targets`, `--no-deps`); default for non-Clippy tools.
     pub clippy: ClippyOptions,
+    /// Whether mypy keeps its cache between runs, in fastgate's home.
+    pub incremental: bool,
 }
 
 /// A configuration error in a field shared by the loader and the engine.
@@ -59,11 +61,13 @@ pub struct Invalid {
 impl Unit {
     /// Whether these units invoke the same native check, apart from their reporting names.
     pub fn same_invocation(&self, other: &Self) -> bool {
-        self.same_target(other) && self.clippy == other.clippy
+        self.same_target(other)
+            && self.clippy == other.clippy
+            && self.incremental == other.incremental
     }
 
     /// Whether these units target the same tool, root, paths, version and arguments, ignoring
-    /// Clippy scope options (`all-targets`, `no-deps`).
+    /// Clippy scope options (`all-targets`, `no-deps`) and mypy's cache.
     pub fn same_target(&self, other: &Self) -> bool {
         let Self {
             name: _,
@@ -76,6 +80,7 @@ impl Unit {
             project_file,
             args,
             clippy: _,
+            incremental: _,
         } = self;
         *tool == other.tool
             && *root == other.root
@@ -188,6 +193,7 @@ mod tests {
             project_file: None,
             args: vec![],
             clippy: ClippyOptions::default(),
+            incremental: false,
         }
     }
 

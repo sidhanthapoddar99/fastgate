@@ -21,11 +21,16 @@ pub type SharedCache<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Syn
 /// The Go language, registered by the CLI with the shared build cache of the run's project.
 pub struct Go<'a> {
     shared_cache: SharedCache<'a>,
+    fresh: bool,
 }
 
 impl<'a> Go<'a> {
-    pub fn new(shared_cache: SharedCache<'a>) -> Self {
-        Self { shared_cache }
+    /// `fresh` is for a run that reuses nothing, so not a build that Go cannot tell is stale.
+    pub fn new(shared_cache: SharedCache<'a>, fresh: bool) -> Self {
+        Self {
+            shared_cache,
+            fresh,
+        }
     }
 }
 
@@ -35,7 +40,7 @@ impl Language for Go<'_> {
     }
 
     fn runner<'a>(&'a self, run: &'a Run, _schedule: Schedule<'a>) -> Option<Box<dyn Runner + 'a>> {
-        GoRunner::of(&run.kind).map(|runner| Box::new(runner) as Box<dyn Runner + 'a>)
+        GoRunner::of(&run.kind, self.fresh).map(|runner| Box::new(runner) as Box<dyn Runner + 'a>)
     }
 
     fn prepare_env(

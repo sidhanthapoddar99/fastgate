@@ -3,7 +3,8 @@
 
 use crate::config::de::Sourced;
 use crate::config::keys::project::{
-    EnvMode, GoSection, LogSection, RustTestSection, TestSection, Tier,
+    CategoryThreadsSection, EnvMode, GoSection, LogSection, PythonSection, RustTestSection,
+    TestSection, Tier, TypeScriptSection,
 };
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -22,9 +23,24 @@ pub struct GlobalFile {
     /// This machine's cross-language test defaults. Also accepted as `[testing]`.
     #[serde(default)]
     pub test: TestSection,
+    /// This machine's cross-language lint defaults (`threads`).
+    #[serde(default)]
+    pub lint: CategoryThreadsSection,
+    /// This machine's cross-language format defaults (`threads`).
+    #[serde(default)]
+    pub format: CategoryThreadsSection,
+    /// This machine's cross-language typecheck defaults (`threads`).
+    #[serde(default)]
+    pub typecheck: CategoryThreadsSection,
     /// Machine-wide Rust language and test defaults.
     #[serde(default)]
     pub rust: GlobalRustSection,
+    /// Machine-wide TypeScript and JavaScript language defaults.
+    #[serde(default)]
+    pub typescript: TypeScriptSection,
+    /// Machine-wide Python language defaults.
+    #[serde(default)]
+    pub python: PythonSection,
     /// Machine-wide Go language and test defaults.
     #[serde(default)]
     pub go: GoSection,
@@ -234,7 +250,12 @@ fn default_starve_after() -> Sourced<String> {
 pub const GLOBAL_KEYS: &[&str] = &[
     "general",
     "test",
+    "lint",
+    "format",
+    "typecheck",
     "rust",
+    "typescript",
+    "python",
     "go",
     "cache",
     "log",
@@ -246,7 +267,19 @@ pub const GLOBAL_KEYS: &[&str] = &[
 
 /// The sections a global config shares with project files. They are the lowest file layer
 /// under the project's own values.
-pub const SHARED_SECTIONS: &[&str] = &["general", "test", "rust", "go", "cache", "log"];
+pub const SHARED_SECTIONS: &[&str] = &[
+    "general",
+    "test",
+    "lint",
+    "format",
+    "typecheck",
+    "rust",
+    "typescript",
+    "python",
+    "go",
+    "cache",
+    "log",
+];
 
 /// The file's name inside fastgate's home.
 pub const GLOBAL_FILE: &str = "fastgate.toml";

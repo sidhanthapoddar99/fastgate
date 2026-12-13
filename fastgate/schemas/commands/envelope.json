@@ -290,6 +290,10 @@
         "findings": { "type": "array", "items": { "$ref": "#/$defs/native-finding" } },
         "files": { "$ref": "#/$defs/check-count" },
         "checked": { "$ref": "#/$defs/check-count" },
+        "cached": {
+          "$ref": "#/$defs/check-count",
+          "description": "How many modules mypy took from the cache it keeps between runs, the standard library's among them. Absent when none."
+        },
         "millis": { "$ref": "#/$defs/check-count" }
       }
     },

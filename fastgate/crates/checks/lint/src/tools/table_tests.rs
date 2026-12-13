@@ -28,23 +28,47 @@ fn the_modes_own_words_and_the_thread_limit_come_after_the_projects() {
         ])
     );
     assert_eq!(a.env, [("RAYON_NUM_THREADS".to_owned(), "3".to_owned())]);
-    let t = Argv::new(Tool::Tsc, Mode::Check, 2).expect("tsc checks");
-    assert_eq!(
-        t.words(&[], &[]),
-        s(&[
-            "--pretty",
-            "false",
-            "--noEmit",
-            "--incremental",
-            "false",
-            "--noCheck",
-            "false",
-            "--listFiles",
-            "--checkers",
-            "2"
-        ])
-    );
     assert!(Argv::new(Tool::Mypy, Mode::Fix, 1).is_none());
+}
+
+/// Each tool's whole check. A check must leave the checkout as it found it, so no line here holds a
+/// flag that writes.
+#[test]
+fn a_check_never_writes_and_mypys_cache_changes_only_its_own_words() {
+    #[cfg(unix)]
+    const MYPY: &str = "-O json -v --no-incremental --cache-dir=/dev/null --junit-xml=";
+    #[cfg(windows)]
+    const MYPY: &str = "-O json -v --no-incremental --cache-dir=NUL --junit-xml=";
+    let check = |tool| Argv::new(tool, Mode::Check, 2).expect("the tool checks");
+    let pair = |name: &str| vec![(name.to_owned(), "2".to_owned())];
+    for (tool, line, env) in [
+        (
+            Tool::Ruff,
+            "check --output-format json --verbose --no-fix --no-fix-only --no-cache --force-exclude",
+            pair("RAYON_NUM_THREADS"),
+        ),
+        (Tool::Mypy, MYPY, vec![]),
+        (
+            Tool::Ty,
+            "check --output-format sarif --no-progress --color never -vv --error-on-warning",
+            pair("TY_MAX_PARALLELISM"),
+        ),
+        (
+            Tool::Tsc,
+            "--pretty false --noEmit --incremental false --noCheck false --listFiles --checkers 2",
+            vec![],
+        ),
+        (Tool::Oxlint, "-f json --threads 2", vec![]),
+        (Tool::Oxfmt, "--check --threads 2", vec![]),
+    ] {
+        let argv = check(tool);
+        assert_eq!(argv.words(&[], &[]).join(" "), line);
+        assert_eq!(argv.env, env, "{tool:?}");
+    }
+    let mut argv = check(Tool::Mypy);
+    super::python::mypy_cache::turn_on(&mut argv, "home");
+    let line = "-O json -v --incremental --cache-dir=home --junit-xml=";
+    assert_eq!(argv.words(&[], &[]).join(" "), line);
 }
 
 #[test]

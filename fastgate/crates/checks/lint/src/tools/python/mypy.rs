@@ -26,6 +26,14 @@ pub(crate) fn run(
 ) -> invoke::Result<Evidence> {
     let supplied = operands::supplied_operands(unit, ctx, &paths.given)?;
     let report = invoke::check(unit, ctx, argv, &paths.given)?;
+    let mut result = result.clone();
+    result.cached = report.report.cached;
+    if result.cached > 0 && !unit.incremental {
+        return Err(invoke::unreadable(
+            unit,
+            "answered from a cache the config keeps off",
+        ));
+    }
     let cwd = unit.cwd(ctx.root);
     let place = Place {
         root: ctx.root,
@@ -69,7 +77,7 @@ pub(crate) fn run(
             ))
         })
         .collect();
-    let mut evidence = verified(unit, result, files, report, &deps)?;
+    let mut evidence = verified(unit, &result, files, report, &deps)?;
     evidence.witness(witness);
     Ok(evidence)
 }

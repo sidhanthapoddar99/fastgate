@@ -81,22 +81,27 @@ pub(crate) fn tool_homes() -> Vec<(&'static str, std::ffi::OsString)> {
     .collect()
 }
 
-/// A `PATH` whose `cargo` runs `body` first, with the real cargo as `$real` and Cargo's own
-/// arguments as `"$@"`, then hands over to the real cargo.
+/// [`shim`] for Cargo.
 pub(crate) fn cargo_shim(folder: &Path, body: &str) -> String {
+    shim(folder, "cargo", body)
+}
+
+/// A `PATH` whose `tool` runs `body` first, with the real tool as `$real` and the tool's own
+/// arguments as `"$@"`, then hands over to the real tool.
+pub(crate) fn shim(folder: &Path, tool: &str, body: &str) -> String {
     let real = std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-        .map(|d| d.join("cargo"))
+        .map(|d| d.join(tool))
         .find(|p| p.is_file())
-        .expect("a cargo on PATH");
+        .expect("the tool on PATH");
     let bin = folder.join("bin");
     std::fs::create_dir_all(&bin).expect("mkdir");
     let script = format!(
         "#!/bin/sh\nreal='{}'\n{body}\nexec \"$real\" \"$@\"\n",
         real.display()
     );
-    let cargo = bin.join("cargo");
-    std::fs::write(&cargo, script).expect("write");
-    std::fs::set_permissions(&cargo, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+    let shim = bin.join(tool);
+    std::fs::write(&shim, script).expect("write");
+    std::fs::set_permissions(&shim, std::os::unix::fs::PermissionsExt::from_mode(0o755))
         .expect("chmod");
     let path = std::env::var("PATH").unwrap_or_default();
     format!("{}:{path}", bin.display())

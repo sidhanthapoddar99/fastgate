@@ -121,16 +121,24 @@ fn findings_text(out: &mut impl Write, results: &[UnitResult]) -> std::fmt::Resu
     writeln!(out)
 }
 
+/// How many answers of a unit came from the cache mypy keeps between runs.
+pub fn from_cache(modules: u64) -> String {
+    format!("{modules} modules from its own cache")
+}
+
 fn unit_line(r: &UnitResult) -> String {
     let tool = match &r.version {
         Some(v) => format!("{} {v}", r.tool),
         None => r.tool.clone(),
     };
-    let files = if r.files() > 0 {
+    let mut files = if r.files() > 0 {
         format!(", {} files", r.files())
     } else {
         String::new()
     };
+    if r.cached > 0 {
+        files.push_str(&format!(", {}", from_cache(r.cached as u64)));
+    }
     match r.status() {
         Status::Passed => format!("✓ {}  {tool}{files}, {} ms", r.name, r.millis),
         Status::Failed => format!(

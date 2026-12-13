@@ -41,7 +41,7 @@ impl Driver<'_, '_> {
                 .cache_dir(fastgate_store::CacheShare::Go, self.work.project)
                 .map(|(path, _)| path)
         };
-        let go = fastgate_lang_go::Go::new(&go_cache);
+        let go = fastgate_lang_go::Go::new(&go_cache, false);
         let rust = fastgate_lang_rust::language::Rust::with_funding(None);
         let languages = crate::languages::run(&go, &rust);
         // A reused pass is keyed by the run's Cargo plan, which a worker reads from the whole

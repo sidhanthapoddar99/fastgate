@@ -29,6 +29,10 @@ pub struct UnitResult {
     findings: Vec<Finding>,
     files: usize,
     checked: usize,
+    /// How many modules mypy took from the cache it keeps between runs, the standard library's
+    /// among them.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub cached: usize,
     pub millis: u64,
     #[serde(skip)]
     covered_paths: BTreeSet<String>,
@@ -36,6 +40,10 @@ pub struct UnitResult {
     input_witness: BTreeSet<String>,
     #[serde(skip)]
     problems: Vec<Diagnostic>,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
 }
 
 impl UnitResult {
@@ -85,6 +93,7 @@ impl UnitResult {
             findings: Vec::new(),
             files: 0,
             checked: 0,
+            cached: 0,
             millis: 0,
             covered_paths: BTreeSet::new(),
             input_witness: BTreeSet::new(),

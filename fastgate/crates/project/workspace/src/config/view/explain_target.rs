@@ -2,8 +2,8 @@
 //! specific target, and every value that lost with its reason.
 
 use crate::config::build::join::{
-    Loser, Place, Resolver, Spec, wide_budget_paths, wide_clippy_all_targets_paths,
-    wide_clippy_no_deps_paths, wide_clippy_threads_paths, wide_threads_paths,
+    Loser, Place, Resolver, Spec, is_wide_threads_key, names, wide_budget_paths,
+    wide_clippy_all_targets_paths, wide_clippy_no_deps_paths, wide_threads_paths,
 };
 use crate::config::build::settings::TargetSetting;
 use crate::config::keys::project::{Rung, Runner, Tier};
@@ -73,10 +73,8 @@ fn resolve_for_target(
     shown: &str,
 ) -> fastgate_diag::Result<TargetExplanation> {
     match key {
-        "test.threads" | "rust.threads" | "rust.test.threads" | "go.threads"
-        | "go.test.threads" | "threads" | "target.threads" => {
-            Ok(explain_threads(resolver, target, def, key, shown))
-        }
+        "threads" | "target.threads" => Ok(explain_threads(resolver, target, def, key, shown)),
+        key if is_wide_threads_key(key) => Ok(explain_threads(resolver, target, def, key, shown)),
         "test.budget" | "rust.test.budget" | "go.test.budget" | "budget" | "target.budget" => {
             Ok(explain_budget(resolver, target, def, key, shown))
         }
@@ -215,14 +213,21 @@ fn resolve_for_target(
             shown,
             ClippyKey::NoDeps,
         )),
-        "rust.lint.threads" | "rust.typecheck.threads" => Ok(explain_rust_clippy(
-            resolver,
-            target,
-            def,
-            key,
-            shown,
-            ClippyKey::Threads,
-        )),
+        "python.typecheck.mypy.incremental" => {
+            if def.runner != Runner::Mypy {
+                return Ok(not_applicable_runner(shown, target, def.runner));
+            }
+            let part = TargetSetting::MypyIncremental.participation(def);
+            Ok(resolve_wide(
+                resolver,
+                shown,
+                target,
+                &["python", "typecheck", "mypy", "incremental"],
+                Some(json!(false)),
+                part.in_pass_key,
+                part.in_group_key,
+            ))
+        }
         other => {
             if let Some(exp) = explain_rust_profile_package(resolver, target, def, other, shown) {
                 return Ok(exp);
@@ -244,18 +249,44 @@ fn explain_threads(
     shown: &str,
 ) -> TargetExplanation {
     let runner = def.runner;
+    match runner {
+        Runner::Mypy | Runner::Rustfmt => {
+            return not_applicable(
+                shown,
+                target,
+                format!(
+                    "{shown} does not apply to target {target}: {} has no thread setting",
+                    runner_name(runner)
+                ),
+            );
+        }
+        Runner::Clippy => {
+            if let Some(other) = wrong_rung(target, def, key, shown) {
+                return other;
+            }
+        }
+        _ => {}
+    }
+    let wide = wide_threads_paths(runner, def.rung);
     let applies = match key {
-        "rust.threads" => matches!(runner, Runner::Rust | Runner::Clippy),
-        "rust.test.threads" => runner == Runner::Rust,
-        "go.threads" | "go.test.threads" => runner == Runner::Go,
-        "test.threads" => matches!(runner, Runner::Rust | Runner::Go),
-        _ => matches!(runner, Runner::Rust | Runner::Go | Runner::Command),
+        "threads" | "target.threads" => {
+            let own = matches!(runner, Runner::Rust | Runner::Go | Runner::Command);
+            if let (false, Some(path)) = (own, wide.first()) {
+                return not_applicable(
+                    shown,
+                    target,
+                    format!(
+                        "{shown} does not apply to target {target}, which takes no threads of its own; its ceiling is {}",
+                        path.join(".")
+                    ),
+                );
+            }
+            own
+        }
+        _ => names(wide, key),
     };
     if !applies {
         return not_applicable_runner(shown, target, runner);
-    }
-    if runner == Runner::Clippy {
-        return explain_rust_clippy(resolver, target, def, key, shown, ClippyKey::Threads);
     }
     let named = ["target", target, "threads"];
     let part = TargetSetting::Threads.participation(def);
@@ -265,7 +296,7 @@ fn explain_threads(
         target,
         Spec {
             named_path: Some(&named),
-            wide_paths: wide_threads_paths(runner),
+            wide_paths: wide,
             built_in: None,
             in_pass_key: part.in_pass_key,
             in_group_key: part.in_group_key,
@@ -520,11 +551,32 @@ fn explain_rust_profile_package(
     ))
 }
 
+/// The answer for a lint key asked of a typecheck target, or the other way round.
+fn wrong_rung(target: &str, def: &TargetDef, key: &str, shown: &str) -> Option<TargetExplanation> {
+    let category = key.strip_prefix("rust.").unwrap_or(key);
+    let expected = if category.starts_with("lint.") {
+        Rung::Lint
+    } else if category.starts_with("typecheck.") {
+        Rung::Typecheck
+    } else {
+        return None;
+    };
+    (def.rung != expected).then(|| {
+        not_applicable(
+            shown,
+            target,
+            format!(
+                "{shown} does not apply to target {target}, whose rung is {:?}",
+                def.rung
+            ),
+        )
+    })
+}
+
 #[derive(Clone, Copy)]
 enum ClippyKey {
     AllTargets,
     NoDeps,
-    Threads,
 }
 
 fn explain_rust_clippy(
@@ -538,24 +590,8 @@ fn explain_rust_clippy(
     if def.runner != Runner::Clippy {
         return not_applicable_runner(shown, target, def.runner);
     }
-    let expected_rung = if key.starts_with("rust.lint.") {
-        Some(Rung::Lint)
-    } else if key.starts_with("rust.typecheck.") {
-        Some(Rung::Typecheck)
-    } else {
-        None
-    };
-    if let Some(expected) = expected_rung
-        && def.rung != expected
-    {
-        return not_applicable(
-            shown,
-            target,
-            format!(
-                "{shown} does not apply to target {target}, whose rung is {:?}",
-                def.rung
-            ),
-        );
+    if let Some(other) = wrong_rung(target, def, key, shown) {
+        return other;
     }
     let (wide_paths, built_in, setting) = match kind {
         ClippyKey::AllTargets => (
@@ -567,11 +603,6 @@ fn explain_rust_clippy(
             wide_clippy_no_deps_paths(def.rung),
             Some(json!(true)),
             TargetSetting::RustClippyNoDeps,
-        ),
-        ClippyKey::Threads => (
-            wide_clippy_threads_paths(def.rung),
-            None,
-            TargetSetting::RustClippyThreads,
         ),
     };
     let part = setting.participation(def);

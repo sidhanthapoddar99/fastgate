@@ -23,6 +23,12 @@ pub(crate) fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
         Ok(mut loaded) => {
             warnings.append(&mut loaded.warnings);
             loaded.warnings = warnings;
+            // A run that reuses nothing takes no answer from mypy's cache either.
+            if matches!(m.try_get_one("no-cache"), Ok(Some(true))) {
+                for check in loaded.config.checks.values_mut() {
+                    check.unit.incremental = false;
+                }
+            }
             Ok(loaded)
         }
         Err(faults) => {

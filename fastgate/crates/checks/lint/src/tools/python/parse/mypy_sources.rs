@@ -5,6 +5,8 @@
 pub(super) struct Inventory {
     pub sources: Vec<String>,
     pub imports: Vec<String>,
+    /// How many modules mypy took from its own cache.
+    pub cached: usize,
 }
 
 mod phase;
@@ -22,11 +24,23 @@ pub(super) fn read(
     let mut inventory = Inventory::default();
     let mut modules_seen = BTreeMap::new();
     let mut phase = Phase::Reading;
+    let mut graph = None;
     for line in stderr.lines().filter(|line| !line.is_empty()) {
         let words = line
             .strip_prefix("LOG:  ")
             .ok_or("unexpected mypy stderr output")?;
-        let record = Record::read(words)?;
+        let mut record = Record::read(words)?;
+        // With a cache, the summary counts only the modules mypy loaded and the errors it found in
+        // this run, and it prints the cached ones beside them. Every module of the graph was then
+        // named as it was parsed or found fresh, so the graph's own count is the one to hold.
+        if inventory.cached > 0
+            && let Record::Summary(modules, errors) = record
+            && errors <= findings
+            && let Some(nodes) = graph
+            && modules <= nodes
+        {
+            record = Record::Summary(nodes, findings);
+        }
         phase = phase.advance(record, exit == 2 && findings > 0)?;
         match record {
             Record::Summary(modules, errors) => {
@@ -42,7 +56,8 @@ pub(super) fn read(
                 inventory.sources.push(path);
             }
             Record::Progress => read_progress(words, &mut inventory, &mut modules_seen, place.cwd)?,
-            Record::Graph(_) | Record::Stopped => {}
+            Record::Graph(nodes) => graph = Some(nodes),
+            Record::Stopped => {}
         }
     }
     if !inventory.sources.is_empty() && phase != Phase::Finished {
@@ -57,14 +72,54 @@ fn read_progress(
     modules_seen: &mut BTreeMap<String, PathBuf>,
     cwd: &Path,
 ) -> Result<(), &'static str> {
-    if let Some(record) = words.strip_prefix("Parsing ") {
-        let (path, module) = module_path(record).ok_or("invalid mypy parsing record")?;
+    let kept = fresh(words);
+    inventory.cached += usize::from(kept.is_some());
+    let parsed = words
+        .strip_prefix("Parsing ")
+        .map(|record| module_path(record).ok_or("invalid mypy parsing record"))
+        .transpose()?;
+    if let Some((path, module)) = kept.or(parsed) {
         observe_module(modules_seen, module.to_owned(), path, cwd)?;
         inventory.imports.push(path.to_owned());
     } else if !progress(words) {
         return Err("an unknown mypy progress record");
     }
     Ok(())
+}
+
+/// The module a cache record says is unchanged since mypy last checked it: `Metadata fresh for
+/// <module>: file <path>`, or the same module under a new time, whose record ends with the cache's
+/// own file and that time.
+fn fresh(words: &str) -> Option<(&str, &str)> {
+    let (name, path) = if let Some(record) = words.strip_prefix("Metadata fresh for ") {
+        record.split_once(": file ")?
+    } else {
+        let record = words.strip_prefix("Updating mtime for ")?;
+        let (name, rest) = record.split_once(": file ")?;
+        let (rest, time) = rest.rsplit_once(", mtime ")?;
+        time.parse::<u64>().ok()?;
+        (name, rest.rsplit_once(", meta ")?.0)
+    };
+    (valid_path(path) && module(name)).then_some((path, name))
+}
+
+/// A record of what mypy does with its own cache, which decides no finding.
+fn cache_progress(words: &str) -> bool {
+    let reason = |prefix: &str, between: &str| {
+        words
+            .strip_prefix(prefix)
+            .and_then(|rest| rest.split_once(between))
+            .is_some_and(|(name, rest)| module(name) && !rest.is_empty())
+    };
+    reason("Metadata abandoned for ", ": ")
+        || reason("Could not load cache for ", ": ")
+        || reason("Could not load meta_ex for ", ": ")
+        || reason("Writing ", " ")
+        || words.strip_prefix("Cached module ").is_some_and(|rest| {
+            rest.strip_suffix(" has same interface")
+                .or_else(|| rest.strip_suffix(" has changed interface"))
+                .is_some_and(module)
+        })
 }
 
 fn observe_module(
@@ -88,6 +143,9 @@ fn observe_module(
 }
 
 fn progress(words: &str) -> bool {
+    if cache_progress(words) {
+        return true;
+    }
     if let Some(summary) = words.strip_prefix("Found ") {
         return summary
             .split_once(" SCCs; largest has ")
@@ -159,7 +217,10 @@ fn scheduling(record: &str) -> bool {
     let names = modules.split_whitespace();
     size == Some(names.clone().count())
         && names.into_iter().all(module)
-        && (mode == "inherently stale" || mode.starts_with("stale due to "))
+        && (mode == "inherently stale"
+            || mode.starts_with("inherently stale (")
+            || mode.starts_with("inherently stale with stale deps (")
+            || mode.starts_with("stale due to "))
 }
 
 fn module(name: &str) -> bool {

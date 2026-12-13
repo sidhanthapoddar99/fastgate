@@ -18,6 +18,8 @@ pub struct Report {
     pub checked: Option<usize>,
     pub sources: Vec<String>,
     pub dependencies: Vec<String>,
+    /// How many modules mypy took from its own cache instead of checking them again.
+    pub cached: usize,
 }
 
 /// How warnings count: past `limit`, warnings fail the run. The tool's own arguments or command

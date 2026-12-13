@@ -2,6 +2,7 @@
 
 use fastgate_diag::{Diagnostic, codes};
 use fastgate_workspace::config::{Loaded, Source};
+use std::collections::BTreeMap;
 
 pub(super) fn inspect(
     loaded: &Loaded,
@@ -29,6 +30,30 @@ pub(super) fn inspect(
         environment_hints(loaded, hints);
     }
     clippy_reuse_hints(loaded, hints);
+    trimpath_hints(loaded, hints);
+}
+
+/// Names the Go targets that build with trimmed paths, because a test that finds its own files
+/// through `runtime.Caller` then reads an import path instead of a folder.
+fn trimpath_hints(loaded: &Loaded, hints: &mut Vec<String>) {
+    use fastgate_lang_go::cache::trimpath::Trimpath;
+    use fastgate_workspace::config::RunKind;
+
+    let mut trimmed: BTreeMap<_, Vec<_>> = BTreeMap::new();
+    for (name, run) in &loaded.config.runs {
+        if let RunKind::Go(go) = &run.kind
+            && let Some(stop) = Trimpath::of(go.trimpath, &run.env).turn_off()
+        {
+            trimmed.entry(stop).or_default().push(format!("`{name}`"));
+        }
+    }
+    for (stop, names) in trimmed {
+        hints.push(format!(
+            "Go builds {} with -trimpath, so `runtime.Caller` returns an import path and not a folder; \
+             {stop} where a test reads its files through it",
+            names.join(", ")
+        ));
+    }
 }
 
 fn clippy_reuse_hints(loaded: &Loaded, hints: &mut Vec<String>) {

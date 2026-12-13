@@ -356,6 +356,81 @@ fn mypy_cannot_alias_a_module_through_a_parent_component() {
     }
 }
 
+/// mypy 2.4.1 over a package whose `a.py` reads `b.py`, with the typeshed modules left out.
+#[test]
+fn mypy_with_a_cache_must_still_name_every_module_of_its_graph() {
+    let source = |name: &str| {
+        format!(
+            "LOG:  Found source: BuildSource(path='{name}.py', module='{name}', has_text=False, base_dir='/p', followed=False)\n"
+        )
+    };
+    let roots = source("a") + &source("b");
+    let error = r#"{"file": "a.py", "line": 2, "column": 9, "message": "Incompatible types", "hint": null, "code": "assignment", "severity": "error"}"#;
+    let fresh = "LOG:  Metadata fresh for a: file a.py\nLOG:  Metadata fresh for b: file b.py\n";
+    let check = |code: i32, stdout: &str, log: &str| {
+        let stderr = format!("{roots}{log}");
+        read(
+            Tool::Mypy,
+            Mode::Check,
+            &out(code, stdout, &stderr),
+            place(),
+        )
+    };
+
+    // A cold cache parses and writes every module.
+    let cold = "LOG:  Could not load cache for a: a.meta.ff\nLOG:  Metadata not found for a\nLOG:  Parsing a.py (a)\nLOG:  Could not load cache for b: b.meta.ff\nLOG:  Metadata not found for b\nLOG:  Parsing b.py (b)\nLOG:  Loaded graph with 2 nodes (0.038 sec)\nLOG:  Found 2 SCCs; largest has 1 nodes\nLOG:  Writing b b.py b.meta.ff b.data.ff\nLOG:  Cached module b has changed interface\nLOG:  Build finished in 0.297 seconds with 2 modules, and 0 errors\n";
+    assert_eq!(check(0, "", cold).expect("a cold cache").cached, 0);
+
+    // A warm one loads nothing, and prints the errors it kept without counting them.
+    let warm = format!(
+        "{fresh}LOG:  Loaded graph with 2 nodes (0.002 sec)\nLOG:  Found 2 SCCs; largest has 1 nodes\nLOG:  Build finished in 0.003 seconds with 0 modules, and 0 errors\n"
+    );
+    let clean = check(0, "", &warm).expect("a warm cache");
+    assert_eq!((clean.cached, clean.dependencies.len()), (2, 2));
+    assert_eq!(
+        check(1, error, &warm).expect("a kept error").findings.len(),
+        1
+    );
+
+    // A changed module is parsed again, and so is the one that reads it.
+    let changed = "LOG:  Metadata fresh for a: file a.py\nLOG:  Metadata abandoned for b: file b.py has different size\nLOG:  Parsing b.py (b)\nLOG:  Loaded graph with 2 nodes (0.006 sec)\nLOG:  Scheduling SCC singleton (b) as inherently stale\nLOG:  Processing 1 fresh SCCs\nLOG:  Scheduling SCC singleton (a) as stale due to deps (b)\nLOG:  Parsing a.py (a)\nLOG:  Cached module a has same interface\nLOG:  Build finished in 0.022 seconds with 2 modules, and 1 errors\n";
+    assert!(check(1, error, changed).is_ok());
+
+    let touched = warm.replace(
+        "Metadata fresh for b: file b.py",
+        "Updating mtime for b: file b.py, meta b.meta.ff, mtime 1797088048",
+    );
+    assert_eq!(check(0, "", &touched).expect("a new time").cached, 2);
+
+    for (why, broken) in [
+        (
+            "a module of the graph is named by nothing",
+            warm.replace("2 nodes (", "3 nodes ("),
+        ),
+        (
+            "more modules than the graph has",
+            warm.replace("with 0 modules", "with 3 modules"),
+        ),
+        (
+            "an error it never printed",
+            warm.replace("and 0 errors", "and 1 errors"),
+        ),
+        (
+            "a fresh record with no path",
+            warm.replace("for b: file b.py", "for b"),
+        ),
+        (
+            "a cache it could not write",
+            warm.replace(
+                "LOG:  Found 2",
+                "LOG:  Error writing cache data file b.data.ff\nLOG:  Found 2",
+            ),
+        ),
+    ] {
+        assert!(check(0, "", &broken).is_err(), "{why}");
+    }
+}
+
 fn agrees_for(tool: Tool, code: i32, found: &[Finding]) -> Result<(), String> {
     agrees(meaning(tool, Mode::Check, code), code, found)
 }

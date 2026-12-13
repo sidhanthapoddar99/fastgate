@@ -39,6 +39,7 @@ fn unit(tool: Tool) -> Unit {
         project_file: None,
         args: vec![],
         clippy: Default::default(),
+        incremental: false,
     }
 }
 

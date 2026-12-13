@@ -37,6 +37,9 @@ pub(crate) fn command(
     python::command(tool, mode).or_else(|| js::command(tool, mode))
 }
 
+/// Turns on the cache a tool keeps between runs, for a unit that asks for it.
+pub(crate) use python::mypy_cache::take as take_cache;
+
 /// A thread limit: the words after `tail` and the variables the process gets.
 pub(crate) type ThreadLimit = (Vec<String>, Vec<(String, String)>);
 

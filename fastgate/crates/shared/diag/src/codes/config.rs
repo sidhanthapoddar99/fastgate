@@ -298,7 +298,7 @@ pub const FORBIDDEN_SETTING: Code = Code {
     id: "FG2037",
     exit: ExitClass::Usage,
     title: "this setting is never overridden by fastgate",
-    explain: "fastgate refuses settings that can turn a failing check into a passing one or change which code is compiled, such as `debug-assertions`, `overflow-checks`, `panic`, `lto`, `build-override`, features or `cfg`. Set them in the project's own manifest or Cargo config.",
+    explain: "fastgate refuses settings that can turn a failing check into a passing one or change which code is compiled, such as `debug-assertions`, `overflow-checks`, `panic`, `lto`, features or `cfg` for Rust, `strict` or `skip-lib-check` for TypeScript, `select` or `ignore` for Python, and `race` or `tags` for Go. They belong to the project's own files or to a target's `env`. The message says where each one goes.",
     next: Some("fastgate config show"),
 };
 

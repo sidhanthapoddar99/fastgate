@@ -93,7 +93,7 @@ fn command() -> Command {
         .arg(
             toggle(
                 "no-cache",
-                "Run every test target fresh, reusing no verified pass [default: Rust targets reuse]",
+                "Run every target fresh, reusing no verified pass and no answer from mypy's cache [default: Rust targets reuse]",
             )
             .conflicts_with("cache"),
         )

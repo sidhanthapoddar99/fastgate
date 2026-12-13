@@ -4,6 +4,7 @@
 pub(crate) mod configs;
 pub(crate) mod launch;
 pub(crate) mod mypy;
+pub(crate) mod mypy_cache;
 pub(crate) mod parse;
 pub(crate) mod settings;
 pub(crate) mod ty;
@@ -26,9 +27,10 @@ const MYPY_NULL_CACHE: &str = "--cache-dir=NUL";
 pub(crate) const RESOLUTION_NAMES: &[&str] =
     &["pyproject.toml", "setup.cfg", "mypy.ini", ".mypy.ini"];
 
-/// The variables removed from every tool's environment, because Ruff would write its report to
-/// the file one names instead of to stdout.
-pub(crate) const REMOVED_ENV: &[&str] = &["RUFF_OUTPUT_FILE"];
+/// The variables removed from every tool's environment. Ruff would write its report to the file
+/// the first names instead of to stdout, and mypy would put its cache in the folder the second
+/// names, whatever its arguments say.
+pub(crate) const REMOVED_ENV: &[&str] = &["RUFF_OUTPUT_FILE", "MYPY_CACHE_DIR"];
 
 /// The words before and after the project's arguments.
 pub(crate) fn command(

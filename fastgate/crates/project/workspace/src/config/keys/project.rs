@@ -25,6 +25,15 @@ pub struct ProjectFile {
     /// Cross-language test defaults. Also accepted as `[testing]`.
     #[serde(default)]
     pub test: TestSection,
+    /// Cross-language lint defaults (`threads`).
+    #[serde(default)]
+    pub lint: CategoryThreadsSection,
+    /// Cross-language format defaults (`threads`).
+    #[serde(default)]
+    pub format: CategoryThreadsSection,
+    /// Cross-language typecheck defaults (`threads`).
+    #[serde(default)]
+    pub typecheck: CategoryThreadsSection,
     /// How changed paths are found.
     #[serde(default)]
     pub selection: SelectionSection,
@@ -48,6 +57,12 @@ pub struct ProjectFile {
     /// Rust language and Rust test settings.
     #[serde(default)]
     pub rust: RustSection,
+    /// TypeScript and JavaScript language settings.
+    #[serde(default)]
+    pub typescript: TypeScriptSection,
+    /// Python language settings.
+    #[serde(default)]
+    pub python: PythonSection,
     /// Go language and Go test settings.
     #[serde(default)]
     pub go: GoSection,
@@ -85,6 +100,9 @@ pub const PROJECT_KEYS: &[&str] = &[
     "config-dir",
     "general",
     "test",
+    "lint",
+    "format",
+    "typecheck",
     "selection",
     "cache",
     "log",
@@ -92,6 +110,8 @@ pub const PROJECT_KEYS: &[&str] = &[
     "external",
     "share",
     "rust",
+    "typescript",
+    "python",
     "go",
     "rule",
     "group",
@@ -378,6 +398,88 @@ impl Default for RustTestSection {
             profile: Default::default(),
         }
     }
+}
+
+/// A category or tool table that takes only a `threads` ceiling (`[lint]`, `[format]`,
+/// `[typecheck]`, `[typescript.lint]`, `[typescript.format]`, `[typescript.typecheck]`,
+/// `[python.lint]`).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct CategoryThreadsSection {
+    /// Ceiling on the tool's thread parallelism, where the tool has a thread setting.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+}
+
+/// A reserved table that accepts no keys yet (`[typescript.test]`, `[python.test]`).
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct ReservedSection {}
+
+/// `[typescript]`: TypeScript and JavaScript language settings.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct TypeScriptSection {
+    /// Ceiling on threads across TypeScript and JavaScript categories.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    /// oxlint settings (`threads`).
+    #[serde(default)]
+    pub lint: CategoryThreadsSection,
+    /// oxfmt settings (`threads`).
+    #[serde(default)]
+    pub format: CategoryThreadsSection,
+    /// tsc settings (`threads`).
+    #[serde(default)]
+    pub typecheck: CategoryThreadsSection,
+    /// Reserved for native TypeScript test runners (takes no keys yet).
+    #[serde(default)]
+    pub test: ReservedSection,
+}
+
+/// `[python]`: Python language settings.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PythonSection {
+    /// Ceiling on threads across Python categories.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    /// Ruff settings (`threads`).
+    #[serde(default)]
+    pub lint: CategoryThreadsSection,
+    /// Python typecheck settings (`threads` for ty, `[python.typecheck.mypy]` for mypy).
+    #[serde(default)]
+    pub typecheck: PythonTypecheckSection,
+    /// Reserved for native Python test runners (takes no keys yet).
+    #[serde(default)]
+    pub test: ReservedSection,
+}
+
+/// `[python.typecheck]`: Python typecheck parallelism (`ty`) and mypy settings.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PythonTypecheckSection {
+    /// Ceiling on ty's parallelism (`TY_MAX_PARALLELISM`). mypy runs on one thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threads: Option<Sourced<std::num::NonZeroU32>>,
+    /// mypy incremental cache settings (`incremental`).
+    #[serde(default)]
+    pub mypy: PythonMypySection,
+}
+
+/// `[python.typecheck.mypy]`: mypy caching settings.
+#[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(deny_unknown_fields, rename_all = "kebab-case")]
+pub struct PythonMypySection {
+    /// Keep mypy's cache in fastgate's home between runs. Defaults to `false`.
+    #[serde(default)]
+    pub incremental: Sourced<bool>,
 }
 
 /// `[go]`: Go language settings and `[go.test]` test settings.
