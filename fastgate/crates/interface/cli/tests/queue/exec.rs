@@ -444,7 +444,7 @@ fn explicit_exec_cutoff_child() {
     }
     use fastgate_queue::launch::StartWait;
     use fastgate_queue::{Queue, Store};
-    use fastgate_schedule::{Ask, Class, Limits, Priority, Request, Wait};
+    use fastgate_schedule::{Ask, Class, Limits, Request, Wait};
 
     let home = fastgate_store::Home::open(&fastgate_store::locate().unwrap()).unwrap();
     let store = Store::open(&home).unwrap();
@@ -469,7 +469,6 @@ fn explicit_exec_cutoff_child() {
         worktree: who.worktree.clone(),
         target: "waiting-inner".into(),
         class: Class::Edit,
-        priority: Priority::Normal,
         ask: Ask {
             threads_min: 1,
             threads_max: 1,

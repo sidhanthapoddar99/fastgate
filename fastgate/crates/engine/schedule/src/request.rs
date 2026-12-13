@@ -1,7 +1,7 @@
 //! A run's request as data: who asks, what it asks for and whether it waits, and the checks an
 //! ask must pass before it reaches the queue.
 
-use crate::model::{Ask, Cap, Class, Limits, Machine, Priority};
+use crate::model::{Ask, Cap, Class, Limits, Machine};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use std::path::PathBuf;
@@ -10,8 +10,6 @@ use std::time::{Duration, Instant};
 /// Whether a run that does not fit now waits for its turn.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wait {
-    /// Wait, checking again every `poll`.
-    Yes { poll: Duration },
     /// Wait for the job's turn until its absolute deadline.
     Until(Instant),
     /// Exit 3 with the run's place, for an agent that would rather do other work first.
@@ -22,21 +20,16 @@ impl Wait {
     /// How often a waiting run checks the queue again.
     pub const POLL: Duration = Duration::from_millis(100);
 
-    pub fn yes() -> Self {
-        Self::Yes { poll: Self::POLL }
-    }
-
     pub fn deadline(self) -> Option<Instant> {
         match self {
             Self::Until(at) => Some(at),
-            Self::No | Self::Yes { .. } => None,
+            Self::No => None,
         }
     }
 
     pub fn poll(self) -> Option<Duration> {
         match self {
             Self::No => None,
-            Self::Yes { poll } => Some(poll),
             Self::Until(at) => Some(at.saturating_duration_since(Instant::now()).min(Self::POLL)),
         }
     }
@@ -50,7 +43,6 @@ pub struct Request {
     pub worktree: PathBuf,
     pub target: String,
     pub class: Class,
-    pub priority: Priority,
     pub ask: Ask,
     pub cap: Cap,
     /// A duration learned from this workload's completed runs.
@@ -70,7 +62,6 @@ impl Request {
         Ok(crate::schedule::most(
             &budget,
             machine,
-            self.class,
             self.cap.strictest(self.checkout_cap),
         ))
     }

@@ -23,24 +23,19 @@ pub(crate) fn suggestions(snapshot: &Snapshot) -> Option<&[Insight]> {
 }
 
 /// One finished unit's memory sample, or `None` when its numbers cannot stand for its need. Only the
-/// receipt's numbers are copied, so nothing else it carries, such as a warning that names a path,
-/// reaches the insights. A temporary root measured only in part gives no temporary peaks. A receipt
-/// with no measured peak gives a sample with no peak, which the sample itself may refuse.
+/// receipt's numbers are copied, so nothing else it carries, such as a reason that names a path,
+/// reaches the insights. A receipt with no measured peak gives a sample with no peak, which the sample itself may refuse.
 pub(crate) fn memory_sample(
     target: impl Into<String>,
     kind: UnitKind,
     grant_bytes: u64,
     finished: &fastgate_queue::Finished,
 ) -> Option<MemorySample> {
-    let complete = finished
-        .temp
-        .as_ref()
-        .filter(|usage| !usage.has_unmeasured_root());
     let receipt = Receipt {
         peak_bytes: finished.measured.as_ref().map(|m| m.peak),
         left: finished.left,
         memory_censored: finished.memory_censored(),
-        temp: complete.map(|t| TempPeaks {
+        temp: finished.temp.as_ref().map(|t| TempPeaks {
             tmpdir_peak_bytes: t.tmpdir_peak_bytes,
             tmpdir_limit_bytes: t.tmpdir_limit_bytes,
             scratch_peak_bytes: t.scratch_peak_bytes,
@@ -61,7 +56,6 @@ mod tests {
         let receipt = Finished {
             ended: Ended::Exited(std::process::ExitStatus::default()),
             wall_ms: 1,
-            payload_timing: None,
             measured: Some(Measured {
                 at_ms: 1,
                 peak: 900,
@@ -69,16 +63,14 @@ mod tests {
                 wall_ms: 1,
             }),
             left: 0,
-            warnings: vec!["unreadable /other/worktree/private".into()],
             cap_at_peak: None,
             hard_memory_limit: false,
             memory_max_events: 0,
-            payload_status: None,
             kernel_memory_peak: None,
             temp: None,
             handoff_wait: None,
             write_cap: None,
-            unmeasured: None,
+            unmeasured: Some("unreadable /other/worktree/private".into()),
         };
         let sample = memory_sample("unit", UnitKind::Test, 1_000, &receipt).unwrap();
         let mut packet = serde_json::to_value(&sample).unwrap();

@@ -66,14 +66,6 @@ impl ProbeSet {
         ProbeReader::default().observe(policies)
     }
 
-    pub(crate) fn for_waiter<'a>(
-        reader: &ProbeReader,
-        own: Option<&'a DiskPolicy>,
-        peers: impl Iterator<Item = &'a DiskPolicy>,
-    ) -> Self {
-        Self::for_launch(reader, own, peers)
-    }
-
     pub(crate) fn for_launch<'a>(
         reader: &ProbeReader,
         own: impl IntoIterator<Item = &'a DiskPolicy>,
@@ -171,14 +163,7 @@ impl ProbeSet {
     }
 }
 
-/// The filesystem policy of one live run includes its active inherited claims.
-pub(crate) fn registered_policies<'a>(
-    leases: &'a [fastgate_schedule::schedule::Live],
-    registration: &'a fastgate_schedule::model::Registration,
-) -> impl Iterator<Item = &'a DiskPolicy> {
-    policies_for(leases, registration, |_| true)
-}
-
+/// The filesystem policies of one live run, with those of its active inherited claims.
 pub(crate) fn policies_for<'a>(
     leases: &'a [fastgate_schedule::schedule::Live],
     registration: &'a fastgate_schedule::model::Registration,
@@ -289,9 +274,7 @@ impl ProbeReader {
         let work = pending.clone();
         let path = path.to_owned();
         if let Err(error) = self.workers.submit(end, move || {
-            work.finish(
-                Space::read_now(&path, Amount::Count(0)).map_err(|error| error.to_string()),
-            );
+            work.finish(Space::read_now(&path).map_err(|error| error.to_string()));
         }) {
             pending.finish(Err(error.to_string()));
         }
@@ -344,7 +327,7 @@ impl Space {
     }
 
     #[cfg(unix)]
-    fn read_now(path: &Path, floor: Amount) -> io::Result<Option<Self>> {
+    fn read_now(path: &Path) -> io::Result<Option<Self>> {
         #[cfg(all(test, unix))]
         test_probe::before_read(path);
         let probe = existing(path)?;
@@ -352,13 +335,13 @@ impl Space {
             return Ok(None);
         }
         let stat = fs::statvfs(probe)?;
-        Self::from_blocks(path, std::fs::metadata(probe)?.dev(), &stat, floor).map(Some)
+        Self::from_blocks(path, std::fs::metadata(probe)?.dev(), &stat).map(Some)
     }
 
     /// Windows reports a volume's capacity, not its blocks; the reserve kept from users is not
     /// reported, so the user ceiling is the whole capacity.
     #[cfg(windows)]
-    fn read_now(path: &Path, floor: Amount) -> io::Result<Option<Self>> {
+    fn read_now(path: &Path) -> io::Result<Option<Self>> {
         let probe = existing(path)?;
         let canonical = probe.canonicalize()?;
         let id = fastgate_base::fs::file::id_following(&canonical)?;
@@ -384,17 +367,12 @@ impl Space {
             total,
             user_capacity_ceiling: total,
             available: disk.available_space(),
-            floor: floor.of(total),
+            floor: 0,
         }))
     }
 
     #[cfg(unix)]
-    fn from_blocks(
-        path: &Path,
-        device: u64,
-        stat: &fs::StatVfs,
-        floor: Amount,
-    ) -> io::Result<Self> {
+    fn from_blocks(path: &Path, device: u64, stat: &fs::StatVfs) -> io::Result<Self> {
         if stat.f_bavail > stat.f_bfree || stat.f_bfree > stat.f_blocks || stat.f_frsize == 0 {
             return Err(io::Error::other(
                 "filesystem returned inconsistent free-space counters",
@@ -413,7 +391,7 @@ impl Space {
             total,
             user_capacity_ceiling: total - reserved,
             available: bytes(stat.f_bavail)?,
-            floor: floor.of(total),
+            floor: 0,
         })
     }
 
@@ -586,8 +564,8 @@ mod tests {
             f_namemax: 255,
         };
         let path = Path::new("/reserved");
-        let space =
-            Space::from_blocks(path, 1, &stat, Amount::Percent(95)).expect("valid counters");
+        let mut space = Space::from_blocks(path, 1, &stat).expect("valid counters");
+        space.floor = 48640;
         assert!(matches!(
             space.blocked(),
             Some(Reason::DiskImpossible {
@@ -601,8 +579,8 @@ mod tests {
             f_bavail: 0,
             ..stat
         };
-        let space =
-            Space::from_blocks(path, 1, &clamped, Amount::Percent(10)).expect("zero caller blocks");
+        let mut space = Space::from_blocks(path, 1, &clamped).expect("zero caller blocks");
+        space.floor = 5120;
         assert!(matches!(space.blocked(), Some(Reason::DiskUnknown { .. })));
     }
 

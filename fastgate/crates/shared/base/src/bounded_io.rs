@@ -139,26 +139,6 @@ pub fn read_before<T: Send + 'static>(
     deadline: MonotonicDeadline,
     read: impl FnOnce() -> io::Result<T> + Send + 'static,
 ) -> io::Result<T> {
-    read_on(deadline, readers, &QUEUE_SPACE, read)
-}
-
-/// Optional recorder scans cannot occupy the readers used for admission.
-pub fn pressure_before<T: Send + 'static>(
-    deadline: MonotonicDeadline,
-    read: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> io::Result<T> {
-    static PRESSURE: OnceLock<io::Result<Workers>> = OnceLock::new();
-    static SPACE: Space = (Mutex::new(()), Condvar::new());
-    let pressure = || pool(&PRESSURE, "fastgate-pressure-read", Some(&SPACE));
-    read_on(deadline, pressure, &SPACE, read)
-}
-
-fn read_on<T: Send + 'static>(
-    deadline: MonotonicDeadline,
-    workers: impl FnOnce() -> io::Result<&'static Workers>,
-    space: &Space,
-    read: impl FnOnce() -> io::Result<T> + Send + 'static,
-) -> io::Result<T> {
     within_cutoff(Some(deadline), || {
         let deadline = call_cutoff().expect("read cutoff");
         if IN_READER.get() {
@@ -167,7 +147,7 @@ fn read_on<T: Send + 'static>(
             time_left(deadline)?;
             return result;
         }
-        run(workers()?, space, deadline, move || {
+        run(readers()?, &QUEUE_SPACE, deadline, move || {
             struct Reset;
             impl Drop for Reset {
                 fn drop(&mut self) {

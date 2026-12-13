@@ -1,11 +1,11 @@
 //! Capacity checks that depend on a whole budget before live grants are charged.
 
-use crate::model::{Budget, Cap, Class, Machine, Ticket};
+use crate::model::{Budget, Cap, Machine, Ticket};
 use fastgate_base::format::bytes;
 
 /// The most threads and memory a run under `cap` could ever be granted here, with
 /// nothing else running.
-pub fn most(budget: &Budget, machine: &Machine, _class: Class, cap: Cap) -> (u32, u64) {
+pub fn most(budget: &Budget, machine: &Machine, cap: Cap) -> (u32, u64) {
     let (mut threads, mut memory) = (budget.threads, budget.memory);
     let cap = cap.resolved(budget);
     threads = cap.threads.map_or(threads, |c| c.min(threads));
@@ -20,12 +20,7 @@ pub fn most(budget: &Budget, machine: &Machine, _class: Class, cap: Cap) -> (u32
 /// Why `t` could never start on this machine, whatever else runs, or `None` when it can.
 pub fn never_fits(budget: &Budget, machine: &Machine, t: &Ticket) -> Option<String> {
     let ask = &t.ask;
-    let (threads, memory) = most(
-        budget,
-        machine,
-        t.who.class,
-        t.cap.strictest(t.checkout_cap),
-    );
+    let (threads, memory) = most(budget, machine, t.cap.strictest(t.checkout_cap));
     if ask.threads_min > threads {
         return Some(format!(
             "it needs at least {} threads, and fastgate may hold at most {threads} for it",

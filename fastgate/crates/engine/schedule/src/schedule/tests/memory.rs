@@ -39,9 +39,6 @@ fn two_runs_never_spend_the_same_room_in_one_cgroup() {
             dir: PathBuf::from(CG),
             need: 6 * GIB,
             room,
-            limit: 8 * GIB,
-            reserved: 6 * GIB,
-            committed: 0,
         }
     );
 }
@@ -80,9 +77,6 @@ fn running_leases_commit_their_full_grant_under_an_ancestor() {
                 dir: PathBuf::from(CG),
                 need: ask * GIB,
                 room: room * GIB,
-                limit: 8 * GIB,
-                reserved: 6 * GIB,
-                committed: 6 * GIB,
             },
             "{case}"
         );
@@ -90,11 +84,12 @@ fn running_leases_commit_their_full_grant_under_an_ancestor() {
 }
 
 #[test]
-fn a_leases_live_charge_cannot_change_its_committed_grant() {
+fn a_lease_using_more_than_its_grant_leaves_that_much_less_room() {
     let mut lease = live(ticket("a", "p", Class::Edit, (1, 1), 2, 0), 1);
     lease.lease.ticket.bounds.push(PathBuf::from(CG));
     let waiter = under(ticket("b", "q", Class::Edit, (1, 1), 6, 1), 8, 1);
-    for used in [2, 3] {
+    // 8 GiB, less 1 GiB in use outside the lease.
+    for (used, left) in [(1, 5), (2, 5), (3, 4)] {
         lease.memory_now = Some(used * GIB);
         let plan = plan_at(
             std::slice::from_ref(&lease),
@@ -103,7 +98,7 @@ fn a_leases_live_charge_cannot_change_its_committed_grant() {
         );
         assert!(matches!(
             reason(&plan, "b"),
-            Reason::Cgroup { committed, reserved, .. } if committed == 2 * GIB && reserved == used * GIB
+            Reason::Cgroup { room, .. } if room == left * GIB
         ));
     }
 }

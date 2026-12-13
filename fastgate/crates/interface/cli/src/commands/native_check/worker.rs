@@ -13,7 +13,7 @@ use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::launch::{Interrupt, StartWait};
 use fastgate_queue::{Ended, Finished, Launch, Queue};
-use fastgate_schedule::{Class, Priority, Request, Wait};
+use fastgate_schedule::{Class, Request, Wait};
 use fastgate_workspace::check::{Tool, Unit};
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
@@ -89,7 +89,6 @@ pub(super) fn run(
                 worktree: repo.top.clone(),
                 target: pick.kind.name().to_owned(),
                 class: Class::Edit,
-                priority: Priority::Normal,
                 cap,
                 expected_ms: None,
                 memory_estimate: None,

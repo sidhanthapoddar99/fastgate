@@ -1,9 +1,7 @@
 use super::*;
 use fastgate_base::amount::Amount;
-use fastgate_queue::{Probe, Queue, Store};
-use fastgate_schedule::Machine;
-use fastgate_schedule::Request;
-use fastgate_schedule::{Limits, Wait};
+use fastgate_queue::{Probe, Store};
+use fastgate_schedule::{Limits, Machine};
 
 #[test]
 fn the_command_never_starts_when_json_log_duplication_fails() {
@@ -28,16 +26,7 @@ fn the_command_never_starts_when_json_log_duplication_fails() {
                 worktree: dir.path().into(),
                 target: "t".into(),
                 class: Class::Suite,
-                priority: Priority::Normal,
-                ask: Ask {
-                    threads_min: 1,
-                    threads_max: 1,
-                    memory: 1 << 20,
-                    temp: None,
-                    slots: Default::default(),
-                    locks: Default::default(),
-                    alone: false,
-                },
+                ask: Ask::resources(1, 1 << 20),
                 cap: Default::default(),
                 expected_ms: None,
                 memory_estimate: None,
@@ -53,10 +42,10 @@ fn the_command_never_starts_when_json_log_duplication_fails() {
     let d = launch(
         &mut lease,
         &argv,
-        Destination::Log(
-            &path,
+        Some((
             fastgate_store::logs::new_file(&path).expect("fixture log"),
-        ),
+            path,
+        )),
         StartWait::No,
         &Interrupt::catch().expect("foreground signal handler"),
         |_| Err(std::io::Error::other("duplicate descriptor failed")),

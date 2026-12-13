@@ -138,21 +138,6 @@ pub(crate) fn shmem(dir: &Path) -> Option<u64> {
     fastgate_base::kernel_files::keyed(&stat, "shmem")
 }
 
-/// Whether an open recorder cgroup runs, under a positive hard cap with no high line, and ends
-/// as one group with its verdict sibling on an OOM kill, while still linked in the tree.
-#[cfg(target_os = "linux")]
-pub(crate) fn recorder_contained(recorder: &Pin, verdict: &Pin) -> bool {
-    let field = |group: &Pin, file| fastgate_base::bounded_io::text_at(group, Path::new(file));
-    field(recorder, "cgroup.events")
-        .is_ok_and(|events| fastgate_base::kernel_files::keyed(&events, "populated") == Some(1))
-        && field(recorder, "memory.max")
-            .is_ok_and(|limit| limit.trim().parse::<u64>().is_ok_and(|limit| limit > 0))
-        && field(recorder, "memory.high").is_ok_and(|high| high.trim() == "max")
-        && field(recorder, "memory.oom.group").is_ok_and(|group| group.trim() == "1")
-        && field(verdict, "memory.oom.group").is_ok_and(|group| group.trim() == "1")
-        && crate::machine::units::systemd::cgroup::unlinked(recorder).is_ok_and(|gone| !gone)
-}
-
 /// The full-stall line of the cgroup at `dir`'s memory pressure; `None` when it has no such file.
 pub(crate) fn memory_pressure(dir: &Path) -> fastgate_diag::Result<Option<f64>> {
     super::pressure(&dir.join("memory.pressure"), "full")

@@ -1,5 +1,5 @@
 use crate::frame::spec::Failure;
-use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_diag::Diagnostic;
 use fastgate_queue::history::{MeasuredRun, WorkloadHistory};
 use fastgate_queue::{Finished, Queue};
 use fastgate_schedule::Request;
@@ -46,10 +46,6 @@ impl Sizing {
     }
 
     pub(super) fn record(&self, finished: &Finished) -> Option<Diagnostic> {
-        let sample = MeasuredRun::exited(finished)?;
-        self.0
-            .record_pass(sample)
-            .err()
-            .map(|error| Diagnostic::warning(&code::NOT_MEASURED, error.cause))
+        self.0.learn(MeasuredRun::exited(finished)?)
     }
 }

@@ -93,13 +93,6 @@ pub(super) struct Pending {
 
 impl Pending {
     pub(super) fn record(self) -> Option<Diagnostic> {
-        self.history
-            .record_pass(self.run)
-            .err()
-            .map(|why| warning(*why))
+        self.history.learn(self.run)
     }
-}
-
-fn warning(error: Diagnostic) -> Diagnostic {
-    Diagnostic::warning(&code::NOT_MEASURED, error.cause)
 }

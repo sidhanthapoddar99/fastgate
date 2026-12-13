@@ -259,11 +259,7 @@ impl Store {
     /// Whether the processes of the lease at `lease` are still there, apart from its lock. A lease
     /// with no launch record has lost it, because the record is written first and retired last.
     pub(crate) fn presence_of(&self, lease: &Path) -> Presence {
-        let run = lease
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .and_then(|s| RunId::new(s).ok());
-        let Some(run) = run else {
+        let Some(run) = super::run_of(lease) else {
             return Presence::Unknown(format!("{} names no run", lease.display()));
         };
         match self.launch_record(&run) {

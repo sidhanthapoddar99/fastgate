@@ -109,11 +109,7 @@ impl Store {
     }
 
     pub(super) fn retain_retirement(&self, active: &Path) -> Result<()> {
-        let Some(run) = active
-            .file_stem()
-            .and_then(|name| name.to_str())
-            .and_then(|name| RunId::new(name).ok())
-        else {
+        let Some(run) = super::run_of(active) else {
             return Err(io(
                 active,
                 "retained",

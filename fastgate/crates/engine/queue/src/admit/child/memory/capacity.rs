@@ -155,13 +155,13 @@ mod tests {
         cap(139 * MIB);
         let deadline =
             crate::launch::StartWait::deadline_after(std::time::Duration::from_secs(5)).unwrap();
-        let error = crate::launch::check_start(
-            Some(deadline),
-            true,
-            |_| check(),
-            || panic!("an oversized grant must never retry"),
-        )
+        let mut attempts = 0;
+        let error = crate::launch::check_start(Some(deadline), true, |_| {
+            attempts += 1;
+            check()
+        })
         .unwrap_err();
+        assert_eq!(attempts, 1, "an oversized grant must never retry");
         assert_eq!(error.code.id, code::NEVER_FITS.id);
         assert!(error.cause.contains("139.0 MiB"), "{error}");
     }

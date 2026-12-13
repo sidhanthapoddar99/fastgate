@@ -215,25 +215,14 @@
     },
     "tmpfs": {
       "type": ["object", "null"],
-      "description": "Sampled peaks and per-folder caps of a run's RAM-backed files, in bytes. Peaks for unmeasured roots are lower bounds. Cgroup shmem also includes unlinked pages and other shared memory.",
+      "description": "Sampled peaks and per-folder caps of a run's RAM-backed files, in bytes. Cgroup shmem also includes unlinked pages and other shared memory.",
       "required": ["tmpdir_peak_bytes", "scratch_peak_bytes", "shmem_peak_bytes", "tmpdir_limit_bytes", "scratch_limit_bytes"],
       "properties": {
         "tmpdir_peak_bytes": {"type": "integer", "minimum": 0},
         "scratch_peak_bytes": {"type": "integer", "minimum": 0},
         "shmem_peak_bytes": {"type": ["integer", "null"], "minimum": 0},
         "tmpdir_limit_bytes": {"type": "integer", "minimum": 1},
-        "scratch_limit_bytes": {"type": "integer", "minimum": 1},
-        "unmeasured": {
-          "type": "array",
-          "description": "Temporary-space categories whose historical samples are incomplete.",
-          "items": {
-            "type": "object",
-            "required": ["kind"],
-            "properties": {
-              "kind": {"enum": ["tmpdir", "runner_scratch"]}
-            }
-          }
-        }
+        "scratch_limit_bytes": {"type": "integer", "minimum": 1}
       }
     },
     "check-count": {

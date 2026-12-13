@@ -289,23 +289,10 @@ pub(super) fn take_eviction_stall() -> Option<EvictionStall> {
 }
 
 pub(super) fn finish_stage(bucket: tree::Bucket, pin: &CachePin) -> io::Result<()> {
-    match remove_marker(&bucket, "test-binaries.json") {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e),
-    }
     remove_marker(&bucket, MARK)?;
     let expected = tree::identity(&rx::fstat(&pin.0)?);
     tree::unlink(&bucket.dir, OsStr::new("pin"), expected, AtFlags::empty())?;
     bucket.remove()
-}
-
-pub(super) fn occupied(path: &Path) -> io::Result<u64> {
-    match tree::Bucket::open(path) {
-        Ok(bucket) => bucket.allocated(),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
-        Err(error) => Err(error),
-    }
 }
 
 pub(super) fn quarantined(path: &Path) -> io::Result<u64> {
@@ -315,7 +302,11 @@ pub(super) fn quarantined(path: &Path) -> io::Result<u64> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => None,
         Err(error) => return Err(error),
     };
-    occupied(path)
+    match tree::Bucket::open(path) {
+        Ok(bucket) => bucket.allocated(),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+        Err(error) => Err(error),
+    }
 }
 
 fn remove_marker(bucket: &tree::Bucket, name: &str) -> io::Result<()> {

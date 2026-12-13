@@ -50,6 +50,7 @@ impl Store {
         let boot = super::boot_id()?;
         let stored = self.read_stored();
         let mut ring = parse_ring(stored.as_deref(), boot);
+        ring.format = fastgate_schedule::model::FORMAT;
         ring.boot_id = boot.to_owned();
         let busy = measure(&mut ring, leases)?;
         self.write_ring(&ring, stored.as_deref())?;
@@ -77,12 +78,7 @@ impl Store {
     /// is written.
     fn write_ring(&self, ring: &Ring, stored: Option<&[u8]>) -> fastgate_diag::Result<()> {
         let path = self.root.join(FILE);
-        let ring = Stored {
-            format: fastgate_schedule::model::FORMAT,
-            readings: &ring.readings,
-            boot_id: &ring.boot_id,
-        };
-        let bytes = serde_json::to_vec(&ring)
+        let bytes = serde_json::to_vec(ring)
             .map_err(|e| io(&path, "written", &std::io::Error::other(e.to_string())))?;
         if stored == Some(bytes.as_slice()) {
             return Ok(());
@@ -102,14 +98,6 @@ fn parse_ring(stored: Option<&[u8]>, boot: &str) -> Ring {
         .and_then(|b| serde_json::from_slice::<Ring>(b).ok())
         .filter(|r| r.format == fastgate_schedule::model::FORMAT && r.boot_id == boot)
         .unwrap_or_default()
-}
-
-/// The ring as written: the same fields in the same order as [`Ring`], borrowed.
-#[derive(Serialize)]
-struct Stored<'a> {
-    format: u32,
-    readings: &'a [Reading],
-    boot_id: &'a str,
 }
 
 fn registration_key(l: &Live) -> String {

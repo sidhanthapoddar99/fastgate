@@ -25,7 +25,7 @@ pub(super) fn record(history: Option<WorkloadHistory>, finished: &Finished, exit
         && let Some(sample) =
             MeasuredRun::exited_at_kernel_peak(finished).or_else(|| MeasuredRun::exited(finished))
     {
-        let _ = history.record_pass(sample);
+        let _ = history.learn(sample);
     }
 }
 

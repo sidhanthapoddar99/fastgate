@@ -306,28 +306,24 @@ mod tests {
             let deadline =
                 crate::launch::StartWait::deadline_after(std::time::Duration::from_secs(5))
                     .unwrap();
-            let no_wait = crate::launch::check_start(
-                Some(deadline),
-                false,
-                |_| check(),
-                || panic!("no-wait must not retry"),
-            )
+            let mut attempts = 0;
+            let no_wait = crate::launch::check_start(Some(deadline), false, |_| {
+                attempts += 1;
+                check()
+            })
             .unwrap_err();
+            assert_eq!(attempts, 1, "no-wait must not retry");
             assert_eq!(no_wait.code.id, code::WOULD_WAIT.id);
-            crate::launch::check_start(
-                Some(deadline),
-                true,
-                |end| {
-                    assert_eq!(end, Some(deadline));
-                    check()
-                },
-                || {
+            crate::launch::check_start(Some(deadline), true, |end| {
+                assert_eq!(end, Some(deadline));
+                attempts += 1;
+                if attempts == 3 {
                     let a = store.admission().unwrap();
                     current(100 * MIB);
                     a.release().unwrap();
-                    Ok(())
-                },
-            )
+                }
+                check()
+            })
             .unwrap();
             cap(139 * MIB);
             let error = check().unwrap_err();

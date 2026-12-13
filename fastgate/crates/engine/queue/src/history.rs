@@ -94,7 +94,7 @@ impl MeasuredRun {
         }
         Some(Self(Sample {
             measured: measured.filter(|sample| sample.peak != 0)?,
-            temp_peaks: finished.temp.as_ref().and_then(TempUsage::complete_peaks),
+            temp_peaks: finished.temp.as_ref().map(TempUsage::peaks),
             rest: Map::new(),
         }))
     }
@@ -127,8 +127,13 @@ impl WorkloadHistory {
     pub fn record_pass(&self, measured: MeasuredRun) -> fastgate_diag::Result<()> {
         update_peaks(&self.path, |peaks| {
             push_sample(peaks, measured.0);
-            Ok(true)
         })
+    }
+
+    /// Records a run that passed. A history that cannot be written only warns.
+    pub fn learn(&self, measured: MeasuredRun) -> Option<Diagnostic> {
+        let error = self.record_pass(measured).err()?;
+        Some(Diagnostic::warning(&code::NOT_MEASURED, error.cause))
     }
 }
 
@@ -172,65 +177,6 @@ impl Estimate {
 }
 
 impl Store {
-    /// Adds one measured run of `target` in `project`, of `class`, under the file's lock.
-    pub fn record_run(
-        &self,
-        project: &str,
-        target: &str,
-        class: Class,
-        m: Measured,
-    ) -> fastgate_diag::Result<()> {
-        self.record_sample(project, target, class, m, None)
-    }
-
-    /// Record actual peaks only after the payload exits and the tree retires.
-    pub fn record_finished_run(
-        &self,
-        project: &str,
-        target: &str,
-        class: Class,
-        finished: &Finished,
-    ) -> fastgate_diag::Result<()> {
-        let Some(measured) = finished.measured.filter(|_| {
-            matches!(finished.ended, Ended::Exited(_))
-                && finished.left == 0
-                && !finished.memory_censored()
-        }) else {
-            return Ok(());
-        };
-        let temp_peaks = finished.temp.as_ref().and_then(TempUsage::complete_peaks);
-        self.record_sample(project, target, class, measured, temp_peaks)
-    }
-
-    fn record_sample(
-        &self,
-        project: &str,
-        target: &str,
-        class: Class,
-        m: Measured,
-        temp_peaks: Option<TempLimits>,
-    ) -> fastgate_diag::Result<()> {
-        let path = self.peaks_file(project, target, class);
-        if m.peak == 0 {
-            return Err(io(
-                &path,
-                "written",
-                &std::io::Error::other("zero is not a measured peak"),
-            ));
-        }
-        update_peaks(&path, |peaks| {
-            push_sample(
-                peaks,
-                Sample {
-                    measured: m,
-                    temp_peaks,
-                    rest: Map::new(),
-                },
-            );
-            Ok(true)
-        })
-    }
-
     pub fn workload_history(
         &self,
         project: &str,
@@ -279,16 +225,11 @@ fn push_sample(peaks: &mut Peaks, sample: Sample) {
     peaks.runs.drain(..excess);
 }
 
-fn update_peaks(
-    path: &Path,
-    change: impl FnOnce(&mut Peaks) -> fastgate_diag::Result<bool>,
-) -> fastgate_diag::Result<()> {
+fn update_peaks(path: &Path, change: impl FnOnce(&mut Peaks)) -> fastgate_diag::Result<()> {
     make_dir(path.parent().unwrap_or(path))?;
     let _lock = lock(&path.with_extension("lock"))?;
     let mut peaks = read(path)?.unwrap_or_default();
-    if !change(&mut peaks)? {
-        return Ok(());
-    }
+    change(&mut peaks);
     peaks.format = FORMAT;
     let tmp = temp_beside(path);
     let text = encode(path, &mut peaks)?;
@@ -402,6 +343,28 @@ fn safe(name: &str) -> String {
 mod tests {
     use super::*;
 
+    impl Store {
+        /// Saves one measured pass through fastgate's own writer. It skips the opener, which
+        /// reads the file first, so a damaged file reaches the writer.
+        pub(crate) fn record_run(
+            &self,
+            project: &str,
+            target: &str,
+            class: Class,
+            measured: Measured,
+        ) -> fastgate_diag::Result<()> {
+            WorkloadHistory {
+                path: self.peaks_file(project, target, class),
+                peaks: Peaks::default(),
+            }
+            .record_pass(MeasuredRun(Sample {
+                measured,
+                temp_peaks: None,
+                rest: Map::new(),
+            }))
+        }
+    }
+
     fn m(peak: u64, wall_ms: u64) -> Measured {
         Measured {
             at_ms: 0,
@@ -434,35 +397,25 @@ mod tests {
         let finished = Finished {
             ended: Ended::Exited(crate::machine::procs::status_from_raw(0)),
             wall_ms: 2,
-            payload_timing: None,
             measured: Some(m(64 << 20, 2)),
             left: 0,
-            warnings: Vec::new(),
             cap_at_peak: None,
             hard_memory_limit: false,
             memory_max_events: 0,
-            payload_status: None,
             kernel_memory_peak: None,
             write_cap: None,
             handoff_wait: None,
-            temp: TempUsage::from_line(concat!(
-                "0 1024 8192 1073741824 268435456 ",
-                r#"[{"kind":"tmpdir","root":"/tmp/root","first_unreadable_path":"/tmp/root/private","charged_bytes":4294967296,"charge_source":"memory_max"}]"#,
-            )),
+            temp: None,
             unmeasured: None,
         };
-        assert!(finished.temp.as_ref().unwrap().has_unmeasured_root());
-        let sample = MeasuredRun::exited(&finished).unwrap().0;
-        assert_eq!(sample.measured, finished.measured.unwrap());
-        assert!(sample.temp_peaks.is_none());
-        store
-            .record_finished_run("p", "part", Class::Suite, &finished)
-            .unwrap();
-        let history = store.workload_history("p", "part", Class::Suite).unwrap();
+        let history = || store.workload_history("p", "part", Class::Suite).unwrap();
+        let pass = MeasuredRun::exited(&finished).unwrap();
+        history().record_pass(pass).unwrap();
+        let history = history();
         assert_eq!(history.peaks.runs.len(), 1);
+        assert_eq!(history.peaks.runs[0].measured, finished.measured.unwrap());
         assert!(history.peaks.runs[0].temp_peaks.is_none());
-        let estimate = store.estimate("p", "part", Class::Suite).unwrap().unwrap();
-        assert_eq!(estimate.memory, 80 << 20);
+        assert_eq!(history.estimate().unwrap().memory, 80 << 20);
     }
 
     #[test]
@@ -484,11 +437,7 @@ mod tests {
         let store = Store::at(dir.path()).unwrap();
         let history = || store.workload_history("p", "part", Class::Suite).unwrap();
         // Older history files have per-run peaks without the retained field.
-        update_peaks(&history().path, |peaks| {
-            peaks.runs.push(sample(peak));
-            Ok(true)
-        })
-        .unwrap();
+        update_peaks(&history().path, |peaks| peaks.runs.push(sample(peak))).unwrap();
         for _ in 0..KEEP {
             history().record_pass(MeasuredRun(sample(warm))).unwrap();
         }

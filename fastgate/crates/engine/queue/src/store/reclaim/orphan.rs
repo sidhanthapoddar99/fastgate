@@ -12,7 +12,7 @@
 //! once and leave the claim in one of its states.
 
 use super::super::entries::{Liveness, list_where, liveness, remove};
-use super::super::{Admission, LaunchPhase, LaunchRecord, Store};
+use super::super::{Admission, LaunchPhase, LaunchRecord, Store, run_of};
 use fastgate_base::RunId;
 use fastgate_base::process::Identity;
 use fastgate_diag::{Diagnostic, codes::queue as code};
@@ -355,12 +355,6 @@ fn is_orphan(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|n| !n.as_encoded_bytes().starts_with(b"."))
         && path.extension().is_some_and(|e| e == "orphan")
-}
-
-fn run_of(path: &Path) -> Option<RunId> {
-    path.file_stem()
-        .and_then(|s| s.to_str())
-        .and_then(|s| RunId::new(s).ok())
 }
 
 fn refused(fault: Refused) -> Box<Diagnostic> {

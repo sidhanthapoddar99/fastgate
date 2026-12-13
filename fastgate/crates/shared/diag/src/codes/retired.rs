@@ -16,6 +16,28 @@ or wait for its writers to retire, then run the command again.",
     next: Some("fastgate doctor"),
 };
 
+const HOLD_RUNNING: Code = Code {
+    id: "FG8009",
+    exit: ExitClass::Usage,
+    title: "a running run cannot be held",
+    explain: "Retired. fastgate no longer reports this code, and its id is never given to another \
+problem. Before it retired it meant this:\n\nA hold keeps a waiting run from starting. This run already holds its lease and runs, \
+and fastgate never pauses work it has started. Use `fastgate queue cancel` with its ID to end it.",
+    next: Some("fastgate queue"),
+};
+
+const WEIGHT_REFUSED: Code = Code {
+    id: "FG8025",
+    exit: ExitClass::CouldNotRun,
+    title: "systemd did not take the run's CPU weight",
+    explain: "Retired. fastgate no longer reports this code, and its id is never given to another \
+problem. Before it retired it meant this:\n\nfastgate gives each run's slice a CPU weight before the run starts, so on a busy CPU \
+an edit run goes first and a suite yields to it and to work outside fastgate. systemd refused it \
+here, so the run went ahead sharing the CPU evenly with everything beside it. The run's own result \
+holds. `systemctl --user status` shows whether the user manager works.",
+    next: Some("fastgate queue"),
+};
+
 const COMPILER_LOAN_BOOKKEEPING: Code = Code {
     id: "FG8028",
     exit: ExitClass::CouldNotRun,
@@ -25,6 +47,16 @@ problem. Before it retired it meant this:\n\nA nested TypeScript check can borro
 spare CPU through the queue. When the optional loan cannot be authorized, the check uses its base \
 grant. When a return cannot be confirmed, the queue can keep the extra lanes charged until the \
 owning lease ends. This warning preserves the check's own result.",
+    next: Some("fastgate queue"),
+};
+
+const ADMISSION_EXPIRED: Code = Code {
+    id: "FG8031",
+    exit: ExitClass::CouldNotRun,
+    title: "the queue admission deadline expired",
+    explain: "Retired. fastgate no longer reports this code, and its id is never given to another \
+problem. Before it retired it meant this:\n\nFastgate reached its admission deadline before granting the request. No command \
+was launched. The cause includes the last known reason for waiting when one was recorded.",
     next: Some("fastgate queue"),
 };
 
@@ -39,4 +71,11 @@ The observed peak cannot size the next run.",
     next: Some("fastgate queue"),
 };
 
-pub(crate) const ALL: &[&Code] = &[&BUILDS_SWEEP, &COMPILER_LOAN_BOOKKEEPING, &MEMORY_THROTTLED];
+pub(crate) const ALL: &[&Code] = &[
+    &BUILDS_SWEEP,
+    &HOLD_RUNNING,
+    &WEIGHT_REFUSED,
+    &COMPILER_LOAN_BOOKKEEPING,
+    &ADMISSION_EXPIRED,
+    &MEMORY_THROTTLED,
+];

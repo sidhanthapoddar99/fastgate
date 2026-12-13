@@ -1,4 +1,4 @@
-use super::{HandoffWait, PayloadTiming, TempUsage};
+use super::{HandoffWait, TempUsage};
 use crate::history::Measured;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use std::process::ExitStatus;
@@ -19,19 +19,13 @@ pub enum Ended {
 #[derive(Debug)]
 pub struct Finished {
     pub ended: Ended,
-    /// The acknowledged payload's status even when memory evidence overrides its verdict.
-    pub payload_status: Option<ExitStatus>,
     pub wall_ms: u64,
-    /// From payload authorization to observed exit. Older launchers do not report this.
-    pub payload_timing: Option<PayloadTiming>,
     /// What the run's slice measured; `None` without a slice of its own.
     pub measured: Option<Measured>,
     /// Verified kernel high-water mark of the owned slice, including reclaimable cache.
     pub kernel_memory_peak: Option<u64>,
     /// Processes still in the slice after the grace, which were stopped.
     pub left: usize,
-    /// What the starter could not do and the run went on without.
-    pub warnings: Vec<String>,
     /// A verified owned cap that recorded a new max event and reached its limit on a failed run.
     pub cap_at_peak: Option<u64>,
     /// The retired run recorded a max or OOM event at its own verified hard memory cap.

@@ -7,14 +7,14 @@ mod tree;
 mod usage;
 
 use claim::Claim;
-pub use read::{FreshTemp, TempDirectories};
+pub use read::staging_logs;
 use usage::Root;
 pub use usage::TempUsage;
 
 use crate::machine::units::systemd::lease::presence::populated;
 use crate::machine::{self, procs};
 use crate::store::Presence;
-use fastgate_base::env::TMPFS_DIR_ENV;
+use fastgate_base::env::{TEMP_CONTROL_ENV, TMPFS_DIR_ENV};
 use fastgate_schedule::model::{FORMAT, Registration, TempLimits};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags};
@@ -30,7 +30,6 @@ const DATA: &str = "data";
 const SCRATCH: &str = "scratch";
 const LOGS: &str = "logs";
 const PREFIX: &str = "run-";
-pub(crate) const CONTROL_ENV: &str = "FG_TEMP_CONTROL";
 #[cfg(test)]
 const MIB: u64 = 1 << 20;
 
@@ -60,18 +59,6 @@ impl Owner {
     }
 }
 
-pub(crate) struct TempBudget(TempLimits);
-
-impl TempBudget {
-    pub(crate) fn new(limits: TempLimits, grant: u64, memory_max: Option<u64>) -> Self {
-        let ceiling = memory_max.unwrap_or(grant);
-        Self(TempLimits {
-            tmpdir: limits.tmpdir.min(ceiling),
-            scratch: limits.scratch.min(ceiling),
-        })
-    }
-}
-
 pub(crate) struct TempRun {
     path: PathBuf,
     root: OwnedFd,
@@ -79,6 +66,8 @@ pub(crate) struct TempRun {
     _lock: fastgate_base::fs::flock::FileLock,
     claim: Claim,
     usage: TempUsage,
+    /// Whether some sample was only a lower bound, so the run's peaks are not known.
+    incomplete: bool,
 }
 
 impl TempRun {
@@ -90,7 +79,7 @@ impl TempRun {
         root: &Path,
         registration: Registration,
         owner: Owner,
-        budget: TempBudget,
+        limits: TempLimits,
     ) -> io::Result<Self> {
         let handle = tree::open_dir(root)?;
         check_private(&handle)?;
@@ -109,36 +98,30 @@ impl TempRun {
         if std::env::var_os(TMPFS_DIR_ENV).is_some() {
             fs::mkdirat(&directory, LOGS, Mode::RWXU)?;
         }
-        let data = tree::subdir(&directory, OsStr::new(DATA))?;
-        let current = claim.bind_data(root, &data)?;
-        drop(lock);
-        let usage = TempUsage::new(budget.0.tmpdir, budget.0.scratch);
         Ok(Self {
             path: root.join(claim.name()),
             root: handle,
             directory,
-            _lock: current,
+            _lock: lock,
             claim,
-            usage,
+            usage: TempUsage::new(limits.tmpdir, limits.scratch),
+            incomplete: false,
         })
     }
 
     pub(crate) fn env(&self, command: &mut std::process::Command) {
         command
             .env("TMPDIR", self.path.join(DATA))
-            .env(CONTROL_ENV, &self.path);
+            .env(TEMP_CONTROL_ENV, &self.path);
     }
 
     pub(crate) fn sample(&mut self) -> io::Result<Option<String>> {
         let tmpdir = self.sample_tmpdir();
         let scratch = registered_usage(&self.directory, self.usage.scratch_limit_bytes)?;
         self.usage.shmem_peak_bytes = self.usage.shmem_peak_bytes.max(self.claim.owner.shmem());
-        let tmp_over = self
-            .usage
-            .record(Root::Tmpdir, tmpdir.bytes, tmpdir.incomplete);
-        let scratch_over =
-            self.usage
-                .record(Root::RunnerScratch, scratch.bytes, scratch.incomplete);
+        self.incomplete |= tmpdir.incomplete || scratch.incomplete;
+        let tmp_over = self.usage.record(Root::Tmpdir, tmpdir.bytes);
+        let scratch_over = self.usage.record(Root::RunnerScratch, scratch.bytes);
         Ok(tmp_over.or(scratch_over))
     }
 
@@ -152,9 +135,10 @@ impl TempRun {
         sample
     }
 
-    pub(crate) fn finish(self) -> io::Result<TempUsage> {
+    /// Removes the folders. The usage is absent when a sample could not measure all of it.
+    pub(crate) fn finish(self) -> io::Result<Option<TempUsage>> {
         self.claim.remove(&self.root)?;
-        Ok(self.usage)
+        Ok((!self.incomplete).then_some(self.usage))
     }
 }
 
@@ -251,18 +235,13 @@ fn open_small(directory: &OwnedFd, name: &OsStr) -> io::Result<Option<File>> {
 }
 
 /// The runner registers the actual scratch directory, which may differ across logins and fixtures.
-fn verified_temp(registration: &Registration) -> io::Result<(PathBuf, OwnedFd)> {
-    let (control, directory, _, claim) = read::open_claimed_control()?;
+pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::Result<()> {
+    let (_, directory, _, claim) = read::open_claimed_control()?;
     if &claim.registration != registration {
         return Err(io::Error::other(
             "the temporary directory belongs to a different lease",
         ));
     }
-    Ok((control, directory))
-}
-
-pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::Result<()> {
-    let (_, directory) = verified_temp(registration)?;
     let anchor = tree::open_dir(path)?;
     if !is_tmpfs(&anchor)? {
         return Err(io::Error::other("runner scratch is not RAM-backed tmpfs"));

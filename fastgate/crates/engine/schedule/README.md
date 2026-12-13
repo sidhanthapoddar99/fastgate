@@ -8,7 +8,7 @@ Holds the queue's scheduling rules as pure functions over data: the ticket and l
 |---|---|
 | `model` | The on-disk records of format 1: `Ticket`, `Lease`, `Grant`, `Kept`, `Registration`, `Who`, `Ask`, `Slot`, `LockMode`, `TempLimits`, `Cap`, `Class`, `Priority`, `FORMAT`, `KNOWN_NEEDS` and the need names (`ALONE`, `CHECKOUT_CAP`, `SHARE_PERCENT`, `CHILD_ALLOCATION`, `APPLICATION_GRANT`, `EXPLICIT_SHARE`), `connection_pool` and `POOL_PREFIX`. The limits and budget: `Limits` (`budget`), `Budget` (`kept`, `strictest`, `clamps`, `memory_ceiling`), `WaitingPolicy`. Sizing with no config: `Ask::resources`, `Ask::fund_leaves`, `Ask::connections`, `Cap::from_amounts`. The data a plan reads: `Machine`, `CgroupMemory` and `DiskPolicy` |
 | `schedule` | `plan` and `plan_with_child_rooms`, which take a `Now` with both clocks; `Plan`, `Verdict`, `Reason`, `Live`, `Waiter`, `Bound`; `most`, `never_fits`, `starved`, `machine_charge`, `holding_parent`, `pending_share_conflict`, `build_memory_room` and `PRESSURE_STOP` |
-| `request` | `Request`, `Wait` (`yes`, `deadline`, `poll`, `POLL`) and `check_ask`, the checks an ask passes before it reaches the queue |
+| `request` | `Request`, `Wait` (`deadline`, `poll`, `POLL`) and `check_ask`, the checks an ask passes before it reaches the queue |
 | `claim` | `uncovered` and `ClaimError`: the slots and locks a nested claim asks for that its enclosing run does not hold |
 | `reason` | `reason_text`: why a run waits, in the one line every command and view shows |
 

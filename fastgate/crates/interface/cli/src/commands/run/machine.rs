@@ -18,7 +18,7 @@ use fastgate_queue::launch::StartWait;
 use fastgate_queue::{Ended, Launch, Lease, Queue};
 use fastgate_run::contract::Filter;
 use fastgate_run::machine::{Machine, Need, Share};
-use fastgate_schedule::{Ask, Class, Priority, Request, Wait};
+use fastgate_schedule::{Ask, Class, Request, Wait};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Loaded, RunKind};
 use std::fs::File;
@@ -309,7 +309,7 @@ impl Share for ShareOf {
     }
 
     fn staging_logs(&self) -> std::io::Result<Option<PathBuf>> {
-        fastgate_queue::launch::TempDirectories::staging_logs()
+        fastgate_queue::launch::staging_logs()
     }
 }
 
@@ -753,7 +753,6 @@ pub(super) fn request(
         target,
         worktree: work.checkout.folder(work.loaded)?,
         class,
-        priority: Priority::Normal,
         ask: Ask::resources(u32::MAX, memory),
         cap,
         expected_ms: None,

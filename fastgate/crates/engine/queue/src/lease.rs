@@ -195,27 +195,22 @@ impl Lease {
             // A worker's producer must recheck its own output claims. A sibling's paths
             // remain charged for disk admission and cannot prevent unrelated producers.
             let includes_claim = |run: &RunId| claims.contains(&store.lease_path(run));
-            let admission = crate::launch::check_start(
-                deadline,
-                wait_for_memory,
-                |deadline| {
-                    let disk = store.observe_start_disks(&registration, &includes_claim)?;
-                    let admission = store.admission_for_start(deadline)?;
-                    let record = store.registered_launch(&registration)?;
-                    store.allow_captured_start(
-                        &registration,
-                        &watch,
-                        &disk,
-                        inherited,
-                        &includes_claim,
-                    )?;
-                    if direct && !wait_for_memory {
-                        verify_capture_scope(record, memory)?;
-                    }
-                    Ok(admission)
-                },
-                || Ok(()),
-            )?;
+            let admission = crate::launch::check_start(deadline, wait_for_memory, |deadline| {
+                let disk = store.observe_start_disks(&registration, &includes_claim)?;
+                let admission = store.admission_for_start(deadline)?;
+                let record = store.registered_launch(&registration)?;
+                store.allow_captured_start(
+                    &registration,
+                    &watch,
+                    &disk,
+                    inherited,
+                    &includes_claim,
+                )?;
+                if direct && !wait_for_memory {
+                    verify_capture_scope(record, memory)?;
+                }
+                Ok(admission)
+            })?;
             crate::launch::check_time(deadline, None)?;
             let result = authorize();
             admission

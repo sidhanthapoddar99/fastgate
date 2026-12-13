@@ -10,7 +10,7 @@ use fastgate_db::control::Control;
 use fastgate_db::{Capacity, Database, RunFile, Session, SessionOptions};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_queue::{Ended, Launch, Queue};
-use fastgate_schedule::{Ask, Class, Priority, Request};
+use fastgate_schedule::{Ask, Class, Request};
 use fastgate_store::{Area, Home};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
@@ -74,25 +74,20 @@ fn request(
     use crate::commands::queue::project;
     let (cap, checkout_cap) = project::caps(queue, loaded, &mut Vec::new())?;
     let width = capacity.map_or(1, |c| c.test_threads);
+    let memory = cap
+        .memory
+        .filter(|n| *n > 0)
+        .unwrap_or(u64::MAX)
+        .min(8 << 30);
     Ok(Request {
         run: RunId::generate(),
         project: project_id.to_owned(),
         worktree: project::Checkout::new(&loaded.root).folder(loaded)?,
         target: format!("db:{name}"),
         class: Class::Suite,
-        priority: Priority::Normal,
         ask: Ask {
             threads_min: width,
-            threads_max: width,
-            memory: cap
-                .memory
-                .filter(|n| *n > 0)
-                .unwrap_or(u64::MAX)
-                .min(8 << 30),
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
+            ..Ask::resources(width, memory)
         },
         cap,
         expected_ms: None,

@@ -19,7 +19,7 @@ use fastgate_queue::TreeState;
 use fastgate_schedule::{Class, Wait};
 use helper::{Mode, appears, await_file, kill9, queue, request, spawn, spawn_env};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
@@ -245,9 +245,11 @@ fn a_live_lease_that_cannot_be_read_holds_every_waiter_and_is_listed() {
     let file = std::fs::File::open(&path).expect("open");
     file.lock().expect("lock");
     let d = q
-        .admit(request("a", "q", Class::Suite, 1), Wait::yes(), &mut |_| {
-            panic!("unknown cannot be a wait")
-        })
+        .admit(
+            request("a", "q", Class::Suite, 1),
+            Wait::Until(Instant::now() + Duration::from_secs(600)),
+            &mut |_| panic!("unknown cannot be a wait"),
+        )
         .expect_err("the room it holds is unknown");
     assert_eq!(d.code.id, code::UNREADABLE_ENTRY.id);
     assert!(d.cause.contains("cannot be read"), "{}", d.cause);
@@ -304,7 +306,7 @@ fn an_unlocked_lease_whose_processes_cannot_be_told_keeps_its_room() {
         let d = q
             .admit(
                 request("next", "p", Class::Suite, 1),
-                Wait::yes(),
+                Wait::Until(Instant::now() + Duration::from_secs(600)),
                 &mut |_| panic!("unknown cannot be a wait"),
             )
             .expect_err(what);

@@ -37,8 +37,6 @@ use walk::{Walk, spent_under};
 pub struct Live {
     pub lease: Lease,
     pub memory_now: Option<u64>,
-    /// The CPU time its cgroup has used so far, in microseconds.
-    pub cpu_usec: Option<u64>,
     /// The CPU it kept busy over the sampling window, in threads; `None` when it has no cgroup or
     /// was not sampled twice, and then its grant stands in for it.
     pub cpu_threads: Option<f64>,
@@ -120,12 +118,6 @@ pub enum Reason {
         dir: PathBuf,
         need: u64,
         room: u64,
-        #[serde(skip)]
-        limit: u64,
-        #[serde(skip)]
-        reserved: u64,
-        #[serde(skip)]
-        committed: u64,
     },
     /// A filesystem this run writes to is below its free-space floor.
     DiskFloor {

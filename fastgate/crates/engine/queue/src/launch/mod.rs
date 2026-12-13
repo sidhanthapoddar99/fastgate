@@ -22,15 +22,13 @@ pub(crate) use crate::machine::temp;
 mod worker;
 mod write_cap;
 pub use ack::HandoffWait;
-pub use temp::{FreshTemp, TempDirectories, TempUsage};
-mod timing;
+pub use temp::{TempUsage, staging_logs};
 mod wait;
 mod watch;
 
 use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use launcher::launcher;
 pub use result::{Ended, Finished};
-pub use timing::PayloadTiming;
 pub(crate) use watch::start_block;
 use watch::{StartTimers, StartWindow};
 pub use watch::{StartWait, Watch};
@@ -106,11 +104,6 @@ impl Interrupt {
         }
     }
 
-    /// Ask the operation watching this flag to stop and prove its own retirement.
-    pub fn request(&self) {
-        self.asked.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-
     pub fn requested(&self) -> bool {
         self.asked.load(std::sync::atomic::Ordering::Relaxed)
     }
@@ -159,9 +152,6 @@ pub struct Started {
     /// The launcher's scope, pinned once it was proved to hold the launcher, so its kills and
     /// systemd-oomd marks can still be read once the launcher is lost and the scope collected.
     launcher_scope: Option<crate::machine::units::Pin>,
-    /// What the starter could not do and the run goes on without, such as a CPU weight systemd
-    /// refused.
-    pub warnings: Vec<String>,
 }
 
 #[derive(Default)]
@@ -304,13 +294,6 @@ impl Lease {
             return Ok(Launch::Cancelled);
         }
         let wait = wait.begin()?;
-        if wait.live_cutoff().is_some() && !self.has_owned_scope() {
-            return Err(Diagnostic::error(
-                &code::COMMAND_NOT_RUN,
-                "a live deadline requires an owned systemd scope",
-            )
-            .into());
-        }
         fastgate_base::bounded_io::within_cutoff(wait.cutoff(), || {
             self.launch_in_window(argv, wait, setup, create, binding)
         })
@@ -415,7 +398,6 @@ impl Lease {
             foreground,
             progress: None,
             launcher_scope: None,
-            warnings: Vec::new(),
         })))
     }
 

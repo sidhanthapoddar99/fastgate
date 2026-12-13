@@ -6,15 +6,7 @@ use crate::model::{Ask, LockMode, Slot};
 /// shared that is asked for exclusively is an error, named: the claim would wait on the enclosing
 /// run itself.
 pub fn uncovered(held: &[&Ask], inner: &Ask, threads: u32) -> Result<Ask, ClaimError> {
-    let mut claim = Ask {
-        threads_min: 0,
-        threads_max: 0,
-        memory: 0,
-        temp: None,
-        slots: Default::default(),
-        locks: Default::default(),
-        alone: false,
-    };
+    let mut claim = Ask::none();
     for (name, slot) in &inner.slots {
         let need = slot.taken(threads);
         let recorded = held.iter().filter_map(|a| a.slots.get(name));

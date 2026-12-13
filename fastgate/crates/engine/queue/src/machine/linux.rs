@@ -4,7 +4,7 @@ use fastgate_base::kernel_files::{self, CpuTicks};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::isolation::systemd::cgroup::usage::Usage;
 use fastgate_schedule::model::Machine;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 /// Where the kernel reports memory.
 pub const MEMINFO: &str = "/proc/meminfo";
@@ -114,11 +114,6 @@ pub fn pressure(file: &Path, line: &str) -> fastgate_diag::Result<Option<f64>> {
 
 pub(crate) use fastgate_exec::isolation::systemd::cgroup::ROOT as CGROUP_ROOT;
 
-/// The folder of a cgroup path such as `/user.slice/x.scope`.
-pub fn cgroup_dir(rel: &str) -> PathBuf {
-    fastgate_exec::isolation::systemd::cgroup::dir(rel)
-}
-
 /// Reads the usage of the cgroup at `dir`.
 pub fn usage(dir: &Path) -> Option<Usage> {
     fastgate_exec::isolation::systemd::cgroup::usage::read(dir)
@@ -195,10 +190,11 @@ mod tests {
 
     #[test]
     fn a_cgroup_path_maps_under_the_cgroup_root() {
+        use fastgate_exec::isolation::systemd::cgroup::dir as cgroup_dir;
         assert_eq!(
             cgroup_dir("/user.slice/a.scope"),
-            PathBuf::from("/sys/fs/cgroup/user.slice/a.scope")
+            Path::new("/sys/fs/cgroup/user.slice/a.scope")
         );
-        assert_eq!(cgroup_dir("/"), PathBuf::from("/sys/fs/cgroup"));
+        assert_eq!(cgroup_dir("/"), Path::new("/sys/fs/cgroup"));
     }
 }

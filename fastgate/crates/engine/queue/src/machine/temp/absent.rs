@@ -10,8 +10,6 @@ mod usage;
 pub use usage::TempUsage;
 
 use fastgate_schedule::model::{Registration, TempLimits};
-use std::ffi::OsStr;
-use std::fs::Metadata;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -35,16 +33,6 @@ pub(crate) enum Owner {
     Group(u32, u64),
 }
 
-/// The limits a run's temporary folders would have. None are applied here.
-pub(crate) struct TempBudget;
-
-impl TempBudget {
-    pub(crate) fn new(limits: TempLimits, grant: u64, memory_max: Option<u64>) -> Self {
-        let _ = (limits, grant, memory_max);
-        Self
-    }
-}
-
 /// A run's temporary folders. None can be made here.
 pub(crate) struct TempRun(Never);
 
@@ -57,9 +45,9 @@ impl TempRun {
         root: &Path,
         registration: Registration,
         owner: Owner,
-        budget: TempBudget,
+        limits: TempLimits,
     ) -> io::Result<Self> {
-        let _ = (root, registration, budget);
+        let _ = (root, registration, limits);
         let whose = match owner {
             Owner::Slice(dir) => format!("the slice {}", dir.display()),
             Owner::Group(group, birth) => format!("process group {group} born at {birth}"),
@@ -79,7 +67,7 @@ impl TempRun {
         match self.0 {}
     }
 
-    pub(crate) fn finish(self) -> io::Result<TempUsage> {
+    pub(crate) fn finish(self) -> io::Result<Option<TempUsage>> {
         match self.0 {}
     }
 }
@@ -95,38 +83,7 @@ pub(crate) fn register_scratch(registration: &Registration, path: &Path) -> io::
     Ok(())
 }
 
-/// The private temporary folders of the enclosing launch. None exist here.
-pub struct TempDirectories(Never);
-
-impl TempDirectories {
-    /// No RAM folder stages a run's logs here; they are written in place.
-    pub fn staging_logs() -> io::Result<Option<PathBuf>> {
-        Ok(None)
-    }
-
-    pub fn current() -> io::Result<Self> {
-        Err(absent())
-    }
-
-    pub fn entries(&self) -> [(&Path, &Metadata); 2] {
-        match self.0 {}
-    }
-}
-
-/// An empty temporary folder of the enclosing lease. None exists here.
-pub struct FreshTemp(Never);
-
-impl FreshTemp {
-    pub fn claim(lease_slice: &Path, effective: &OsStr) -> io::Result<Self> {
-        let _ = (lease_slice, effective);
-        Err(absent())
-    }
-
-    pub fn path(&self) -> &Path {
-        match self.0 {}
-    }
-
-    pub fn check_empty(&self) -> io::Result<()> {
-        match self.0 {}
-    }
+/// No RAM folder stages a run's logs here; they are written in place.
+pub fn staging_logs() -> io::Result<Option<PathBuf>> {
+    Ok(None)
 }

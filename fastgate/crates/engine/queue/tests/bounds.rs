@@ -7,7 +7,7 @@ use fastgate_base::amount::Amount;
 use fastgate_diag::codes::queue as code;
 use fastgate_queue::{Probe, Queue, Store};
 use fastgate_schedule::Machine;
-use fastgate_schedule::{Ask, Cap, Class, Limits, Priority, Request, Wait};
+use fastgate_schedule::{Ask, Cap, Class, Limits, Request, Wait};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -44,7 +44,6 @@ fn request(run: &str, threads: u32, memory: u64) -> Request {
         worktree: "/w".into(),
         target: "t".into(),
         class: Class::Suite,
-        priority: Priority::Normal,
         ask: Ask {
             threads_min: threads,
             threads_max: threads,
@@ -88,9 +87,7 @@ fn wait_then(change: impl FnOnce(&Path)) -> fastgate_diag::Diagnostic {
     let waiter = {
         let q = q.clone();
         std::thread::spawn(move || {
-            let wait = Wait::Yes {
-                poll: Duration::from_millis(20),
-            };
+            let wait = Wait::Until(Instant::now() + Duration::from_secs(600));
             q.admit(request("w", 6, 2 * GIB), wait, &mut |_| {})
                 .map(drop)
         })

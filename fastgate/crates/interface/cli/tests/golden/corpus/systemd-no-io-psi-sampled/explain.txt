@@ -213,7 +213,6 @@ Every error code, its exit code and its title:
   FG8006  2  the run asks for more than fastgate may ever use
   FG8007  2  no run in the queue has this ID
   FG8008  2  a run ID is not valid
-  FG8009  2  a running run cannot be held
   FG8010  1  the command under the lease failed
   FG8011  3  the command under the lease could not run to its end
   FG8012  3  the run's memory was not measured
@@ -229,11 +228,9 @@ Every error code, its exit code and its title:
   FG8022  3  the queue requires a proven local filesystem
   FG8023  3  the user's queue folder could not be located
   FG8024  3  the run was stopped for memory
-  FG8025  3  systemd did not take the run's CPU weight
   FG8026  2  the configured share was clamped
   FG8027  1  a failed job hit its own memory cap
   FG8029  2  a nested run belongs to a different project
-  FG8031  3  the queue admission deadline expired
   FG8032  3  fastgate killed the run at its memory budget
   FG8035  3  the run reached its memory limit
   FG9001  1  a lint, format or typecheck tool found problems

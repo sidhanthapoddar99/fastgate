@@ -6,7 +6,7 @@
 
 use super::*;
 use fastgate_base::amount::Amount;
-use fastgate_schedule::model::{Cap, Class, Priority};
+use fastgate_schedule::model::{Cap, Class};
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -130,7 +130,6 @@ fn request(words: &[&str]) -> Request {
         worktree: "/fixture".into(),
         target: (*run).into(),
         class,
-        priority: Priority::Normal,
         ask,
         cap: Cap::default(),
         expected_ms: None,

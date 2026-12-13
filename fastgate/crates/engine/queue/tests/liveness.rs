@@ -9,7 +9,7 @@ use fastgate_queue::store::{LaunchRecord, Stage};
 use fastgate_queue::{Probe, Queue, Store};
 use fastgate_schedule::Machine;
 use fastgate_schedule::Wait;
-use fastgate_schedule::{Ask, Cap, Class, Limits, Priority, Request};
+use fastgate_schedule::{Ask, Cap, Class, Limits, Request};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::time::Duration;
@@ -36,7 +36,6 @@ fn request(run: &str, threads: u32) -> Request {
         worktree: "/w".into(),
         target: "t".into(),
         class: Class::Suite,
-        priority: Priority::Normal,
         ask: Ask {
             threads_min: threads,
             threads_max: threads,

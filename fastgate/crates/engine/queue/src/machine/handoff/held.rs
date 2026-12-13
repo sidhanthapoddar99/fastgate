@@ -12,7 +12,6 @@
 //! No starter's interrupt reaches the launcher through a socket here. A starter that is
 //! interrupted marks the run cancelled, which the launcher reads before it authorizes the start.
 
-use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_exec::isolation::handle::{Census, Handle};
 use fastgate_exec::isolation::spec::{Level, UnitName, UnitSpec};
 use fastgate_exec::isolation::stop::StopStep;
@@ -210,20 +209,16 @@ impl Pending {
                 "the payload was already started or stopped",
             ));
         };
-        let released = MonotonicDeadline::after(Duration::ZERO)
-            .ok_or_else(|| io::Error::other("the monotonic clock could not be read"))?;
         *slot = Slot::Running(match &self.unit {
             Some(unit) => Run::InUnit(Box::new(os::start(unit, *cmd)?)),
             None => Run::Plain(cmd.spawn()?),
         });
-        Ok(ExecProof { released })
+        Ok(ExecProof)
     }
 }
 
 /// The proof that the payload was started in its unit.
-pub(crate) struct ExecProof {
-    pub(crate) released: MonotonicDeadline,
-}
+pub(crate) struct ExecProof;
 
 impl ExecProof {
     /// The payload's program was started by the backend itself, so a start that failed already

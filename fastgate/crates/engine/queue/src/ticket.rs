@@ -2,7 +2,7 @@
 //! and the budget the caller may accept, stamped with the time it asked.
 
 use fastgate_base::time::now_ms;
-use fastgate_schedule::model::{Budget, DiskPolicy, FORMAT, Ticket, WaitingPolicy, Who};
+use fastgate_schedule::model::{Budget, DiskPolicy, FORMAT, Priority, Ticket, WaitingPolicy, Who};
 use fastgate_schedule::request::Request;
 
 /// The ticket for `request`, asked by the process `pid` that started at `pid_start`.
@@ -21,7 +21,7 @@ pub(crate) fn from_request(
             worktree: request.worktree,
             target: request.target,
             class: request.class,
-            priority: request.priority,
+            priority: Priority::Normal,
             pid,
             pid_start,
             boot_id,
@@ -56,14 +56,13 @@ pub(crate) fn fixture(
     threads: u32,
     memory: u64,
 ) -> Request {
-    use fastgate_schedule::model::{Ask, Cap, Class, Priority};
+    use fastgate_schedule::model::{Ask, Cap, Class};
     Request {
         run,
         worktree: worktree.to_owned(),
         project: project.into(),
         target: target.into(),
         class: Class::Suite,
-        priority: Priority::Normal,
         ask: Ask {
             threads_min: threads,
             threads_max: threads,

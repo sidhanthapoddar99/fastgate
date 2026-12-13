@@ -46,11 +46,6 @@ impl Store {
         self.dir("cancel").join(format!("{run}.json"))
     }
 
-    /// Whether a cancel for `run` is placed.
-    pub fn is_cancelled(&self, run: &RunId) -> bool {
-        current_mark(&self.cancel_path(run)).unwrap_or(true)
-    }
-
     /// A failed mark lookup says nothing about whether the command may start.
     pub(crate) fn cancelled(&self, registration: &Registration) -> fastgate_diag::Result<bool> {
         // A numberless mark was protected by the same lock and cleared on registration.
@@ -87,10 +82,7 @@ impl Store {
     pub(crate) fn cancels(&self) -> fastgate_diag::Result<BTreeSet<RunId>> {
         let mut runs = BTreeSet::new();
         for path in list(&self.dir("cancel"))? {
-            if let Some(run) = path
-                .file_stem()
-                .and_then(|s| s.to_str())
-                .and_then(|s| RunId::new(s).ok())
+            if let Some(run) = super::run_of(&path)
                 && current_mark(&path)?
             {
                 runs.insert(run);

@@ -35,14 +35,7 @@ use std::{cell::OnceCell, ffi::OsString, panic::AssertUnwindSafe};
 
 /// Replay this invocation with the plan the queue admitted.
 pub(crate) fn worker_args(plan: &WorkerPlan) -> std::io::Result<Vec<OsString>> {
-    worker_args_with(plan, None)
-}
-
-pub(crate) fn worker_args_with(
-    plan: &WorkerPlan,
-    live: Option<&fastgate_link::events::Endpoint>,
-) -> std::io::Result<Vec<OsString>> {
-    worker_args_for(plan, live, crate::commands::gate::replay_args())
+    worker_args_for(plan, None, crate::commands::gate::replay_args())
 }
 
 pub(crate) fn strip_trace_args(

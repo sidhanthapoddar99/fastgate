@@ -2,7 +2,6 @@ use super::{Launch, Stage, StartWait, planned, read_ack};
 use crate::machine::procs;
 use crate::stalls;
 use crate::store::Liveness;
-use fastgate_base::deadline::MonotonicDeadline;
 use std::ffi::OsString;
 use std::path::Path;
 use std::time::{Duration, Instant};
@@ -42,15 +41,15 @@ fn a_stalled_startup_ack_retires_the_owned_launcher_and_keeps_the_charge() {
 
     let ((fault, elapsed), resume) = stalls::with(stalls::Point::StartupAckRead, || {
         let began = Instant::now();
-        let cutoff = MonotonicDeadline::after(Duration::from_millis(350)).unwrap();
         let fault = started
-            .wait_until(cutoff)
+            .wait()
             .expect_err("the stalled receipt cannot settle");
         (fault, began.elapsed())
     });
     assert_eq!(fault.exit_code(), 3);
     assert!(fault.cause.contains("read deadline elapsed"), "{fault:?}");
-    assert!(elapsed < Duration::from_millis(1200), "{elapsed:?}");
+    let most = fastgate_base::bounded_io::READ_TIMEOUT + Duration::from_millis(850);
+    assert!(elapsed < most, "{elapsed:?}");
     let record = store
         .launch_record(&registration.run)
         .unwrap()

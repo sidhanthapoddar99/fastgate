@@ -14,8 +14,6 @@ pub enum StartWait {
     For(Duration),
     /// The shared absolute cutoff of a launch with an existing budget.
     Until(MonotonicDeadline),
-    /// An owned live command must both start and exit before this absolute cutoff.
-    LiveUntil(MonotonicDeadline),
     Unlimited,
 }
 
@@ -24,7 +22,6 @@ pub enum StartWait {
 pub(super) enum StartWindow {
     No,
     Until(MonotonicDeadline),
-    LiveUntil(MonotonicDeadline),
     Unlimited,
 }
 
@@ -79,7 +76,6 @@ impl StartWait {
                 StartWindow::Until(MonotonicDeadline::after(cap).ok_or_else(clock_limit)?)
             }
             Self::Until(cutoff) => StartWindow::Until(cutoff),
-            Self::LiveUntil(cutoff) => StartWindow::LiveUntil(cutoff),
             Self::Unlimited => StartWindow::Unlimited,
         };
         window.deadline()?;
@@ -90,25 +86,15 @@ impl StartWait {
 impl StartWindow {
     pub(super) fn cutoff(self) -> Option<MonotonicDeadline> {
         match self {
-            Self::Until(cutoff) | Self::LiveUntil(cutoff) => Some(cutoff),
+            Self::Until(cutoff) => Some(cutoff),
             Self::No | Self::Unlimited => None,
         }
     }
 
-    pub(super) fn live_cutoff(self) -> Option<MonotonicDeadline> {
-        match self {
-            Self::LiveUntil(cutoff) => Some(cutoff),
-            _ => None,
-        }
-    }
-
     pub(super) fn deadline(self) -> GateResult<Option<Instant>> {
-        match self {
-            Self::Until(cutoff) | Self::LiveUntil(cutoff) => {
-                cutoff.instant().map(Some).ok_or_else(clock_limit)
-            }
-            Self::No | Self::Unlimited => Ok(None),
-        }
+        self.cutoff()
+            .map(|cutoff| cutoff.instant().ok_or_else(clock_limit))
+            .transpose()
     }
 }
 
@@ -125,10 +111,8 @@ pub(crate) fn check_start<T>(
     deadline: Option<Instant>,
     wait: bool,
     mut check: impl FnMut(Option<Instant>) -> GateResult<T>,
-    notify: impl FnOnce() -> GateResult<()>,
 ) -> GateResult<T> {
     let mut why = None;
-    let mut notify = Some(notify);
     loop {
         check_time(deadline, why.as_deref())?;
         let result = fastgate_base::bounded_io::within(deadline, || check(deadline));
@@ -143,9 +127,6 @@ pub(crate) fn check_start<T>(
         check_time(deadline, why.as_deref())?;
         if !matches!(&result, Err(d) if d.code.id == code::WOULD_WAIT.id) {
             return result;
-        }
-        if let Some(notify) = notify.take() {
-            notify()?;
         }
         let poll = deadline.map_or(fastgate_schedule::Wait::POLL, |end| {
             end.saturating_duration_since(Instant::now())
@@ -292,11 +273,13 @@ mod tests {
                 .deadline()
                 .expect("deadline"),
             true,
-            |_| ready(),
-            || {
-                assert!(ready().expect_err("blocked").cause.contains("12.95%"));
-                pressure.set(Some(0.0));
-                Ok(())
+            |_| {
+                let sample = ready();
+                if let Err(blocked) = &sample {
+                    assert!(blocked.cause.contains("12.95%"));
+                    pressure.set(Some(0.0));
+                }
+                sample
             },
         )
         .expect("pressure recovered");
@@ -313,7 +296,6 @@ mod tests {
                 .expect("deadline"),
             true,
             |_| panic!("an expired first sample must not run"),
-            || panic!("an expired first sample must not wait"),
         )
         .expect_err("expired");
         assert_eq!(fault.exit_code(), 3);

@@ -152,7 +152,7 @@ impl Queue {
     pub(super) fn attempt(&self, pending: &mut Pending, waiting_for: WaitFor<'_>) -> Result<Step> {
         self.attempt_once(pending, waiting_for)
             .map_err(|mut fault| {
-                if fault.code.id == waiting_for.deadline_code().id
+                if fault.code.id == code::COMMAND_NOT_RUN.id
                     && let Some(why) = &pending.last_wait
                     && waiting_for
                         .mode()
@@ -198,7 +198,7 @@ impl Queue {
     fn probe_waiter(&self, pending: &Pending) -> Result<(crate::disk::ProbeSet, bool)> {
         let outside = self.store.scan()?;
         let returned: Vec<_> = outside.returned_tickets().collect();
-        let disk = crate::disk::ProbeSet::for_waiter(
+        let disk = crate::disk::ProbeSet::for_launch(
             &pending.disk_reader,
             pending.ticket.disk.as_ref(),
             outside

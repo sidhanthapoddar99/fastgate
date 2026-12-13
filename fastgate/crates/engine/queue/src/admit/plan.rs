@@ -215,7 +215,7 @@ mod tests {
     use fastgate_schedule::Wait;
     use fastgate_schedule::model::Machine;
     use std::path::Path;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     const GIB: u64 = 1 << 30;
 
@@ -332,9 +332,13 @@ mod tests {
         queue.limits.disk_floor = Amount::Count(u64::MAX);
         let request = request("disk-blocked", 1, Path::new("/"));
         let blocked = queue
-            .admit(request, Wait::yes(), &mut |_| {
-                panic!("an impossible floor cannot become attainable");
-            })
+            .admit(
+                request,
+                Wait::Until(Instant::now() + Duration::from_secs(600)),
+                &mut |_| {
+                    panic!("an impossible floor cannot become attainable");
+                },
+            )
             .expect_err("impossible disk floor");
         assert_eq!(blocked.code.id, code::NEVER_FITS.id);
         assert!(blocked.cause.contains("disk floor") && blocked.cause.contains("capacity"));
@@ -350,9 +354,13 @@ mod tests {
             .expect("missing mount path");
         queue.disk_paths.push(output);
         let error = queue
-            .admit(request("unknown", 1, dir.path()), Wait::yes(), &mut |_| {
-                panic!("unknown disk returns once");
-            })
+            .admit(
+                request("unknown", 1, dir.path()),
+                Wait::Until(Instant::now() + Duration::from_secs(600)),
+                &mut |_| {
+                    panic!("unknown disk returns once");
+                },
+            )
             .expect_err("unavailable disk");
         assert_eq!(error.code.id, code::MACHINE_UNREADABLE.id);
         assert!(error.cause.contains("unavailable-output"), "{error:?}");
@@ -453,7 +461,6 @@ mod tests {
         use std::collections::BTreeSet;
         use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::{Arc, Condvar, Mutex, mpsc};
-        use std::time::Instant;
 
         let dir = tempfile::tempdir().expect("queue");
         let mut healthy = queue(dir.path(), 0);
@@ -512,7 +519,7 @@ mod tests {
                     || {
                         healthy.admit(
                             request("healthy", 1, dir.path()),
-                            Wait::yes(),
+                            Wait::Until(Instant::now() + Duration::from_secs(600)),
                             &mut |verdict| {
                                 if let Some(notify) = notify.take() {
                                     notify.send(verdict.clone()).expect("first poll");

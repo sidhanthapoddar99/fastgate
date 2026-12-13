@@ -17,21 +17,6 @@ pub(super) fn for_fixture(wait: Wait) -> fastgate_diag::Result<Wait> {
     })
 }
 
-/// An error with `code` once `wait`'s deadline has passed.
-fn check_deadline(
-    wait: Wait,
-    run: &RunId,
-    code: &'static fastgate_diag::Code,
-) -> fastgate_diag::Result<()> {
-    if wait.deadline().is_some_and(|at| Instant::now() >= at) {
-        return Err(Box::new(Diagnostic::error(
-            code,
-            format!("job {run}: the admission deadline expired"),
-        )));
-    }
-    Ok(())
-}
-
 /// A fixture bounds admission separately from the execution it is testing.
 pub(super) fn fixture_cutoff() -> fastgate_diag::Result<Option<Instant>> {
     if !Store::uses_private_fixture() {
@@ -57,7 +42,6 @@ pub(super) fn fixture_cutoff() -> fastgate_diag::Result<Option<Instant>> {
 pub(super) struct WaitFor<'a>(
     pub(super) Wait,
     pub(super) Option<&'a crate::launch::Interrupt>,
-    pub(super) &'static fastgate_diag::Code,
 );
 
 impl WaitFor<'_> {
@@ -69,11 +53,17 @@ impl WaitFor<'_> {
         if self.1.is_some_and(crate::launch::Interrupt::requested) {
             return Err(super::cancelled(run));
         }
-        check_deadline(self.mode(), run, self.deadline_code())
-    }
-
-    pub(super) fn deadline_code(self) -> &'static fastgate_diag::Code {
-        self.2
+        if self
+            .mode()
+            .deadline()
+            .is_some_and(|at| Instant::now() >= at)
+        {
+            return Err(Box::new(Diagnostic::error(
+                &code::COMMAND_NOT_RUN,
+                format!("job {run}: the admission deadline expired"),
+            )));
+        }
+        Ok(())
     }
 
     pub(super) fn admission(self, store: &Store, run: &RunId) -> fastgate_diag::Result<Admission> {
@@ -92,11 +82,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_verified_admission_deadline_has_a_distinct_code() {
+    fn a_passed_admission_deadline_stops_the_run() {
         let run = RunId::new("expired").unwrap();
-        let waiting = WaitFor(Wait::Until(Instant::now()), None, &code::ADMISSION_EXPIRED);
+        let waiting = WaitFor(Wait::Until(Instant::now()), None);
         let fault = waiting.check(&run).unwrap_err();
-        assert_eq!(fault.code.id, code::ADMISSION_EXPIRED.id);
+        assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
         assert_eq!(fault.exit_code(), 3);
         assert!(fault.cause.contains("the admission deadline expired"));
     }

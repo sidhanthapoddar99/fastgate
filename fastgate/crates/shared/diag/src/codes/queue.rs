@@ -20,7 +20,7 @@ pub const QUEUE_IO: Code = Code {
     exit: ExitClass::CouldNotRun,
     title: "the queue's files could not be read or written",
     explain: "The queue keeps its state in files under the account's `.fastgate-queue/`: one lease \
-per running run, one ticket per waiting run, and the holds; and the peaks runs measured under \
+per running run and one ticket per waiting run; and the peaks runs measured under \
 `queue/` in fastgate's home. One of them could not be created, locked, \
 read or moved. The message names the path and the operating system's reason, such as a full disk or \
 a missing permission. Nothing was started.",
@@ -88,15 +88,6 @@ pub const BAD_RUN_ID: Code = Code {
     title: "a run ID is not valid",
     explain: "A run ID names the run's files in the queue, so it is 1 to 64 ASCII letters, digits, \
 `-`, `_` and `.`, and starts with a letter or a digit.",
-    next: Some("fastgate queue"),
-};
-
-pub const ALREADY_RUNNING: Code = Code {
-    id: "FG8009",
-    exit: ExitClass::Usage,
-    title: "a running run cannot be held",
-    explain: "A hold keeps a waiting run from starting. This run already holds its lease and runs, \
-and fastgate never pauses work it has started. Use `fastgate queue cancel` with its ID to end it.",
     next: Some("fastgate queue"),
 };
 
@@ -264,17 +255,6 @@ zero. The message names the reason. \
     next: Some("fastgate queue"),
 };
 
-pub const WEIGHT_REFUSED: Code = Code {
-    id: "FG8025",
-    exit: ExitClass::CouldNotRun,
-    title: "systemd did not take the run's CPU weight",
-    explain: "fastgate gives each run's slice a CPU weight before the run starts, so on a busy CPU \
-an edit run goes first and a suite yields to it and to work outside fastgate. systemd refused it \
-here, so the run went ahead sharing the CPU evenly with everything beside it. The run's own result \
-holds. `systemctl --user status` shows whether the user manager works.",
-    next: Some("fastgate queue"),
-};
-
 pub const SHARE_CLAMPED: Code = Code {
     id: "FG8026",
     exit: ExitClass::Usage,
@@ -301,15 +281,6 @@ pub const NESTED_PROJECT_MISMATCH: Code = Code {
 config for both runs, or remove a conflicting explicit `general.id` so both can derive the ID \
 from the same Git repository.",
     next: Some("fastgate help config-files"),
-};
-
-pub const ADMISSION_EXPIRED: Code = Code {
-    id: "FG8031",
-    exit: ExitClass::CouldNotRun,
-    title: "the queue admission deadline expired",
-    explain: "Fastgate reached its admission deadline before granting the request. No command \
-was launched. The cause includes the last known reason for waiting when one was recorded.",
-    next: Some("fastgate queue"),
 };
 
 pub const MEMORY_BUDGET_KILLED: Code = Code {
@@ -344,7 +315,6 @@ pub const ALL: &[&Code] = &[
     &NEVER_FITS,
     &NO_SUCH_RUN,
     &BAD_RUN_ID,
-    &ALREADY_RUNNING,
     &COMMAND_FAILED,
     &COMMAND_NOT_RUN,
     &NOT_MEASURED,
@@ -360,11 +330,9 @@ pub const ALL: &[&Code] = &[
     &NETWORK_FS,
     &QUEUE_LOCATION,
     &FLOOR_BROKEN,
-    &WEIGHT_REFUSED,
     &SHARE_CLAMPED,
     &CAP_HIT_WITH_FAILURE,
     &NESTED_PROJECT_MISMATCH,
-    &ADMISSION_EXPIRED,
     &MEMORY_BUDGET_KILLED,
     &MEMORY_LIMIT_REACHED,
 ];

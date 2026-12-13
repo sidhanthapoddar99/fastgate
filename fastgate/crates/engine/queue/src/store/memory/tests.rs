@@ -76,7 +76,12 @@ fn retires_one_newest_lease_and_reads_again_after_its_tree_ends() {
     assert_eq!(store.memory_stop(&newer, &watch).expect("read"), Some(why));
     std::fs::write(events, "populated 0\n").expect("retired");
     let lock = store.admission().expect("admission");
-    assert_eq!(store.step_memory(&older, &watch).expect("re-sample"), None);
+    assert_eq!(
+        store
+            .step_retirement(Some((&older, &watch)))
+            .expect("re-sample"),
+        None
+    );
     lock.release().expect("release admission");
     assert!(matches!(
         store.memory_state().expect("state"),

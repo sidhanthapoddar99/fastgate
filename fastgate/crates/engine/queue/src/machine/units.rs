@@ -47,9 +47,7 @@ pub(crate) use fastgate_exec::isolation::ownership::CgroupPin as Pin;
 #[cfg(not(target_os = "linux"))]
 mod absent;
 #[cfg(not(target_os = "linux"))]
-pub(crate) use absent::{ABSENT, group, recorder, signal, systemd};
-#[cfg(target_os = "linux")]
-pub(crate) mod recorder;
+pub(crate) use absent::{ABSENT, group, signal, systemd};
 
 /// The backend a new run would use: on Linux a systemd slice when the queue uses scopes and a
 /// user manager can make them, else a process group; elsewhere what the host declares.

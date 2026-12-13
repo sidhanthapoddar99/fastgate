@@ -5,7 +5,7 @@
 
 use super::{LaunchPhase, LaunchRecord, Stage};
 use crate::scope::SliceOwnership;
-use crate::store::entries::{LockState, occupies};
+use crate::store::entries::occupies;
 use crate::store::{Liveness, Presence};
 use fastgate_base::process::{Birth, BootToken, Identity};
 use fastgate_exec::capabilities::OwnerDeath;
@@ -42,7 +42,7 @@ pub(in crate::store) fn dead_supervisor() -> Identity {
 }
 
 fn free(presence: Presence) -> Liveness {
-    occupies(LockState::Free, || presence)
+    occupies(false, || presence)
 }
 
 fn this_boot(stage: Stage, edit: impl FnOnce(&mut LaunchRecord)) -> LaunchRecord {

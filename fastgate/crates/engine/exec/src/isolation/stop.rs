@@ -34,16 +34,14 @@ pub enum StopReason {
     Leftovers,
     /// The run crossed a limit: memory, pressure, temporary space or writes.
     OverLimit,
-    /// The run reached its live deadline.
-    Cutoff,
 }
 
 impl StopReason {
-    /// The step a stop for this reason starts with: a run over a limit or past its deadline is
-    /// killed at once, anything else is first asked to end.
+    /// The step a stop for this reason starts with: a run over a limit is killed at once,
+    /// anything else is first asked to end.
     pub const fn first(self) -> StopStep {
         match self {
-            Self::OverLimit | Self::Cutoff => StopStep::Hard,
+            Self::OverLimit => StopStep::Hard,
             Self::Cancel | Self::Trouble | Self::Leftovers => StopStep::Polite,
         }
     }

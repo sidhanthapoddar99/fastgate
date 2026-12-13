@@ -82,10 +82,6 @@ impl Store {
         // is read under the same lock as the selection and after the last victim has retired.
         let _admission = self.admission()?;
         self.check_pinned()?;
-        self.step_memory(caller, watch)
-    }
-
-    fn step_memory(&self, caller: &Registration, watch: &Watch) -> Result<Option<String>> {
         self.step_retirement(Some((caller, watch)))
     }
 
@@ -199,7 +195,7 @@ impl Store {
     }
 
     /// Drive an orphaned retirement even if there are no other live launchers. The caller
-    /// already holds admission. Only step_memory can elect another run.
+    /// already holds admission. Only a polling caller can elect another run.
     pub(crate) fn recover_memory(&self, _: &super::Admission) -> Result<()> {
         self.check_pinned()?;
         self.step_retirement(None)?;
@@ -417,7 +413,11 @@ impl Store {
             return Ok(selection);
         }
         let floors = disk
-            .check(crate::disk::registered_policies(&scan.leases, registration))
+            .check(crate::disk::policies_for(
+                &scan.leases,
+                registration,
+                |_| true,
+            ))
             .and_then(|()| self.start_floors(watch, &scan));
         if let Err(d) = floors {
             if d.code.id != code::WOULD_WAIT.id {

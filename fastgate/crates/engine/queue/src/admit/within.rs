@@ -22,27 +22,9 @@ impl Queue {
         if !needs_outputs(&outer, requested.as_ref()) {
             return Ok(outer);
         }
-        let who = &outer.record().ticket.who;
         let request = Request {
-            run: RunId::generate(),
-            project: who.project.clone(),
             worktree: worktree.to_path_buf(),
-            target: "run:outputs".into(),
-            class: who.class,
-            priority: who.priority,
-            ask: Ask {
-                threads_min: 0,
-                threads_max: 0,
-                memory: 0,
-                temp: None,
-                slots: Default::default(),
-                locks: Default::default(),
-                alone: false,
-            },
-            cap: Cap::default(),
-            expected_ms: None,
-            memory_estimate: None,
-            checkout_cap: Cap::default(),
+            ..claim_request(&outer, "run:outputs".into(), Ask::none())
         };
         // The enclosing command already has a grant. A changed output policy must not hold it
         // forever before the worker's bounded producer startup begins.
@@ -81,12 +63,7 @@ impl Queue {
         let wanted = uncovered(&[], &req.ask, outer.threads())
             .map_err(|e| asks_more(&req, &outer, &e.to_string()))?;
         let request = claim_request(&outer, req.target, wanted);
-        let lease = self.take(
-            request,
-            Some(parent.clone()),
-            WaitFor(wait, None, &code::COMMAND_NOT_RUN),
-            waiting,
-        )?;
+        let lease = self.take(request, Some(parent.clone()), WaitFor(wait, None), waiting)?;
         let (_, file) = lease
             .into_parts()
             .ok_or_else(|| super::internal("a claim's lease came back without its file"))?;
@@ -102,7 +79,7 @@ impl Queue {
         wait: Wait,
     ) -> fastgate_diag::Result<Vec<Ask>> {
         fastgate_base::bounded_io::within(wait.deadline(), || {
-            let _a = WaitFor(wait, None, &code::COMMAND_NOT_RUN).admission(&self.store, run)?;
+            let _a = WaitFor(wait, None).admission(&self.store, run)?;
             let scan = self.store.scan()?;
             enclosing(&scan, parent)?;
             self.store.verify_inherited(&scan, parent)?;
@@ -170,7 +147,6 @@ fn claim_request(outer: &Lease, target: String, ask: Ask) -> Request {
         worktree: who.worktree.clone(),
         target,
         class: who.class,
-        priority: who.priority,
         ask,
         cap: Cap::default(),
         expected_ms: None,

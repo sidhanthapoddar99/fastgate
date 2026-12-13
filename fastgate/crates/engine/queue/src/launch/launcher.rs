@@ -14,7 +14,7 @@
 use super::ack::{AckFile, StartNote, StartNotes, started_line};
 use super::handoff::{ExecProof, Handoff, LeaseUnit, Payload, Pending};
 
-use super::temp::{self, Owner, TempBudget, TempRun};
+use super::temp::{self, Owner, TempRun};
 use super::{StartTimers, StartWindow, Watch, ack_name};
 use crate::machine::procs;
 use crate::machine::units::group::reaper::Reaper;
@@ -23,7 +23,7 @@ use crate::store::{Admission, AttachedTree, LaunchMove, LaunchRecord, Store, res
 use fastgate_base::RunId;
 use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_schedule::model::Registration;
+use fastgate_schedule::model::{Registration, TempLimits};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -118,7 +118,6 @@ pub(super) fn args(
         match startup.memory {
             StartWindow::No => "-".into(),
             StartWindow::Until(cap) => stamp(cap).into(),
-            StartWindow::LiveUntil(cap) => format!("live@{}", stamp(cap)).into(),
             StartWindow::Unlimited => "+".into(),
         },
         stamp(startup.opening).into(),
@@ -140,10 +139,6 @@ pub(super) struct Call {
 }
 
 impl Call {
-    pub(super) fn live_cutoff(&self) -> Option<MonotonicDeadline> {
-        self.startup.memory.live_cutoff()
-    }
-
     fn parse(args: &[OsString]) -> Option<Self> {
         let (options, args) = Options::parse(args)?;
         let [
@@ -186,9 +181,7 @@ impl Call {
             return None;
         }
         let memory = start_wait(wait.to_str()?)?;
-        if (memory.live_cutoff().is_some() || options.memory_high == MemoryHigh::Gate)
-            && !matches!(tree, Tree::Slice(_))
-        {
+        if options.memory_high == MemoryHigh::Gate && !matches!(tree, Tree::Slice(_)) {
             return None;
         }
         Some(Self {
@@ -251,10 +244,7 @@ fn start_wait(arg: &str) -> Option<StartWindow> {
     Some(match arg {
         "-" => StartWindow::No,
         "+" => StartWindow::Unlimited,
-        cap => match cap.strip_prefix("live@") {
-            Some(cap) => StartWindow::LiveUntil(read_stamp(cap)?),
-            None => StartWindow::Until(read_stamp(cap)?),
-        },
+        cap => StartWindow::Until(read_stamp(cap)?),
     })
 }
 
@@ -351,13 +341,6 @@ pub fn launcher(args: &[OsString]) -> i32 {
             return 3;
         }
     };
-    let released = proof.released;
-    let live = match (&call.tree, call.live_cutoff()) {
-        (Tree::Slice(dir), Some(cutoff)) => {
-            super::supervise::LiveWatch::start(child.id(), dir.clone(), cutoff).map(Some)
-        }
-        _ => Ok(None),
-    };
     match proof.confirm() {
         Ok(true) => {}
         Ok(false) => {
@@ -395,13 +378,7 @@ pub fn launcher(args: &[OsString]) -> i32 {
         .err()
         .or_else(|| written.err().map(|e| e.to_string()));
     super::supervise::run(
-        &call,
-        &store,
-        &mut child,
-        &mut ack,
-        &asked,
-        resources,
-        (released, live, trouble),
+        &call, &store, &mut child, &mut ack, &asked, resources, trouble,
     )
 }
 
@@ -503,7 +480,7 @@ impl Call {
         store: &Store,
         asked: &AtomicBool,
         record: LaunchRecord,
-        owner: Option<(Owner, TempBudget)>,
+        owner: Option<(Owner, TempLimits)>,
         temp_root: Option<&Path>,
         opening: Instant,
     ) -> Result<Option<Resources>, String> {
@@ -511,8 +488,8 @@ impl Call {
             (None, None) => None,
             // No RAM-backed temporary space exists here, so the run has none to own.
             (Some(_), None) if !temp::AVAILABLE => None,
-            (Some((owner, budget)), Some(root)) => Some(
-                TempRun::start(root, self.registration.clone(), owner, budget).map_err(|e| {
+            (Some((owner, limits)), Some(root)) => Some(
+                TempRun::start(root, self.registration.clone(), owner, limits).map_err(|e| {
                     format!("private RAM temporary space could not be claimed: {e}")
                 })?,
             ),
@@ -586,21 +563,16 @@ impl Call {
         scope_owner: &crate::scope::SliceOwnership,
     ) -> Result<Option<ExecProof>, String> {
         let wait = self.startup.memory != StartWindow::No;
-        let check = super::check_start(
-            deadline,
-            wait,
-            |deadline| {
-                let result = self.check_start(store, asked, deadline, scope_owner, notes);
-                if wait
-                    && let Err(d) = &result
-                    && d.code.id == code::WOULD_WAIT.id
-                {
-                    notes.blocked(&d.cause)?;
-                }
-                result
-            },
-            || Ok(()),
-        );
+        let check = super::check_start(deadline, wait, |deadline| {
+            let result = self.check_start(store, asked, deadline, scope_owner, notes);
+            if wait
+                && let Err(d) = &result
+                && d.code.id == code::WOULD_WAIT.id
+            {
+                notes.blocked(&d.cause)?;
+            }
+            result
+        });
         let Some(a) = check.map_err(|d| d.cause)? else {
             return Ok(None);
         };
@@ -762,7 +734,7 @@ impl Call {
         Ok(Some(Watch::for_lease(&parent)))
     }
 
-    fn prepare_owned(&self, store: &Store) -> Result<Option<(Owner, TempBudget)>, String> {
+    fn prepare_owned(&self, store: &Store) -> Result<Option<(Owner, TempLimits)>, String> {
         let owner = match &self.tree {
             Tree::Child => return Ok(None),
             Tree::Group => {
@@ -781,12 +753,18 @@ impl Call {
             Tree::Slice(dir) => Some(crate::scope::verify_memory_cap(dir, lease.grant.memory)?),
             _ => None,
         };
-        let limits = lease.ticket.ask.temp.unwrap_or_else(|| {
-            fastgate_schedule::model::TempLimits::for_memory(lease.grant.memory)
-        });
+        let limits = lease
+            .ticket
+            .ask
+            .temp
+            .unwrap_or_else(|| TempLimits::for_memory(lease.grant.memory));
+        let ceiling = memory_max.unwrap_or(lease.grant.memory);
         Ok(Some((
             owner,
-            TempBudget::new(limits, lease.grant.memory, memory_max),
+            TempLimits {
+                tmpdir: limits.tmpdir.min(ceiling),
+                scratch: limits.scratch.min(ceiling),
+            },
         )))
     }
 

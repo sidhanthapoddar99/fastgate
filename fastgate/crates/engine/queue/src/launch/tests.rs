@@ -1,5 +1,5 @@
 mod cancel_job;
-mod cutoff_wait;
+mod observed_wait;
 mod startup_ack;
 
 use super::*;
@@ -589,7 +589,6 @@ fn a_stalled_pin_leaves_queue_liveness_and_settlement_unproved() {
         foreground: None,
         progress: None,
         launcher_scope: None,
-        warnings: Vec::new(),
     };
     let settled = with_blocked_pin(|end| started.settle(Some(end), None, None, None, &|| false));
     let fault = settled.expect_err("no retirement proof after a pin timeout");

@@ -3,12 +3,10 @@
 //! lasts until every process it started has exited. The caller can name a repeatable workload
 //! whose own scope supplies resource estimates for later admissions.
 
-mod attempt;
 mod request;
 mod sizing;
 
 use super::capture;
-use attempt::{Attempt, Runner};
 use sizing::Sizing;
 
 use super::open;
@@ -19,17 +17,14 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::RunId;
 use fastgate_base::format::{bytes, duration};
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_queue::Ended;
-use fastgate_queue::Finished;
-use fastgate_queue::Launch;
 use fastgate_queue::history::Measured;
-use fastgate_queue::launch::Interrupt;
-use fastgate_queue::launch::StartWait;
-use fastgate_schedule::{Ask, Class, Priority};
+use fastgate_queue::launch::{Interrupt, StartWait};
+use fastgate_queue::{Ended, Finished, Launch, Lease, Queue};
+use fastgate_schedule::{Ask, Class, Priority, Request, Wait};
 use fastgate_store::{Area, logs::Activity};
 use serde::Serialize;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub(super) fn command() -> Command {
     Command::new("exec")
@@ -113,16 +108,15 @@ impl From<&Ask> for Requested {
 struct Asked {
     project: String,
     target: String,
-    priority: Priority,
     requested: Requested,
 }
 
 impl Report {
     fn new(
         asked: Asked,
-        lease: &fastgate_queue::Lease,
+        lease: &Lease,
         ended: &Ended,
-        finished: Option<&fastgate_queue::Finished>,
+        finished: Option<&Finished>,
         output: Option<PathBuf>,
     ) -> Self {
         let status = match ended {
@@ -134,7 +128,7 @@ impl Report {
             project: asked.project,
             target: asked.target,
             class: lease.record().ticket.who.class,
-            priority: asked.priority,
+            priority: lease.record().ticket.who.priority,
             threads: lease.threads(),
             memory: lease.memory(),
             requested: asked.requested,
@@ -193,33 +187,36 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let no_wait = m.get_flag("no-wait");
     let (wait, memory_wait) =
         queue.prepare_exec(no_wait, fastgate_workspace::config::DEFAULT_TIMEOUT)?;
-    let (target, priority) = (request.target.clone(), request.priority);
+    let target = request.target.clone();
     let interrupt = Interrupt::catch().map_err(|error| {
         Diagnostic::error(
             &code::COMMAND_NOT_RUN,
             format!("could not watch for a foreground interrupt: {error}"),
         )
     })?;
-    let runner = Runner {
-        ctx,
-        queue: &queue,
-        argv: &argv,
-        interrupt: &interrupt,
-        wait,
+    let mut lease = admit(ctx, &queue, request, wait, &interrupt)?;
+    let log = ctx.json.then(|| log_file(&logs, lease.run())).transpose()?;
+    let output = log.as_ref().map(|(_, path)| path.clone());
+    let mut finished = launch(
+        &mut lease,
+        &argv,
+        log,
         memory_wait,
-        logs: &logs,
-    };
-    let attempt = runner.start(request, sizing.is_some())?;
+        &interrupt,
+        fastgate_base::pipe::Writer::try_clone,
+    );
+    if sizing.is_some()
+        && let Ok(Some(finished)) = &mut finished
+    {
+        sizing::use_kernel_peak(finished);
+    }
+    if let Some(path) = &output {
+        retain_log(path);
+    }
     let interrupted = interrupt.requested();
-    if !interrupted && let (Some(sizing), Ok(Some(finished))) = (&sizing, &attempt.finished) {
+    if !interrupted && let (Some(sizing), Ok(Some(finished))) = (&sizing, &finished) {
         warnings.extend(sizing.record(finished));
     }
-    let Attempt {
-        lease,
-        finished,
-        output,
-        ..
-    } = attempt;
     let finished = match finished {
         Err(fault) if interrupted => {
             return Ok(interrupted_outcome(lease.run(), warnings, fault, output));
@@ -238,7 +235,6 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let asked = Asked {
         project: project.id,
         target,
-        priority,
         requested,
     };
     let report = Report::new(asked, &lease, &ended, finished.as_ref(), output);
@@ -268,17 +264,41 @@ fn interrupted_outcome(
     report.diagnostic(stopped)
 }
 
-enum Destination<'a> {
-    Log(&'a std::path::Path, std::fs::File),
-    Inherit,
+fn admit(
+    ctx: &Ctx,
+    queue: &Queue,
+    req: Request,
+    wait: Wait,
+    interrupt: &Interrupt,
+) -> Result<Lease, Failure> {
+    let (run, target) = (req.run.clone(), req.target.clone());
+    let admitted = queue.admit_observed(req, wait, interrupt, &mut |verdict| {
+        ctx.admission.observe(&run, &target, verdict)
+    });
+    admitted.map_err(|mut diagnostic| {
+        if diagnostic.code.id == code::NEVER_FITS.id {
+            diagnostic
+                .notes
+                .push("Reduce `--memory` or the requested minimum `--threads` to fit.".into());
+        }
+        diagnostic.into()
+    })
 }
 
-/// Starts the command under the lease, its output in the log at `output` when one is named, and
+/// Marks a finished log as fresh, so a sweep does not age it from the command's last write.
+fn retain_log(path: &Path) {
+    let _ = std::fs::File::options()
+        .write(true)
+        .open(path)
+        .and_then(|file| file.set_modified(std::time::SystemTime::now()));
+}
+
+/// Starts the command under the lease, its output in `log` when there is one, and
 /// waits for it; `None` when the run was cancelled before it started.
 fn launch(
-    lease: &mut fastgate_queue::Lease,
+    lease: &mut Lease,
     argv: &[OsString],
-    output: Destination<'_>,
+    log: Option<(std::fs::File, PathBuf)>,
     memory_wait: StartWait,
     interrupt: &Interrupt,
     duplicate: impl FnOnce(&fastgate_base::pipe::Writer) -> std::io::Result<fastgate_base::pipe::Writer>,
@@ -290,8 +310,8 @@ fn launch(
             format!("output for run {run} could not be recorded: {e}"),
         )
     };
-    let (captures, streams) = match output {
-        Destination::Log(path, file) => {
+    let (captures, streams) = match log {
+        Some((file, path)) => {
             let (capture, out, err) =
                 capture::Capture::start(file, argv, duplicate).map_err(|e| {
                     Failure::from(Diagnostic::error(
@@ -301,11 +321,11 @@ fn launch(
                 })?;
             (vec![capture], Some((out, err)))
         }
-        Destination::Inherit if std::env::var_os(capture::INHERITED).is_some() => {
+        None if std::env::var_os(capture::INHERITED).is_some() => {
             let (captures, out, err) = capture::Capture::forward(argv).map_err(failure)?;
             (captures, Some((out, err)))
         }
-        Destination::Inherit => (Vec::new(), None),
+        None => (Vec::new(), None),
     };
     let launched = lease.launch_observed(argv, memory_wait, interrupt, |cmd| {
         if let Some((out, err)) = streams {
@@ -342,11 +362,7 @@ fn launch(
 }
 
 /// The warnings a finished run earns: a run that could not be measured, and processes it left.
-fn warn(
-    lease: &fastgate_queue::Lease,
-    ended: &Ended,
-    finished: Option<&Finished>,
-) -> Vec<Diagnostic> {
+fn warn(lease: &Lease, ended: &Ended, finished: Option<&Finished>) -> Vec<Diagnostic> {
     let mut out = Vec::new();
     let unmeasured = finished.and_then(|f| f.unmeasured.as_deref());
     if !lease.is_inherited() && unmeasured == Some(fastgate_queue::launch::FALLBACK_WARNING) {
@@ -361,12 +377,6 @@ fn warn(
     {
         let why = format!("run {}: {why}, so the run was not measured", lease.run());
         out.push(Diagnostic::warning(&code::NOT_MEASURED, why));
-    }
-    for why in finished.map_or(&[][..], |f| &f.warnings[..]) {
-        out.push(Diagnostic::warning(
-            &code::WEIGHT_REFUSED,
-            format!("run {}: {why}", lease.run()),
-        ));
     }
     out.extend(finished.and_then(|f| f.limit_warning(0)));
     let left = finished.map_or(0, |f| f.left);

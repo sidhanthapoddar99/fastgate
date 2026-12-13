@@ -35,63 +35,28 @@ pub enum Liveness {
     Unknown(String),
 }
 
-/// The state of an entry's lock, as its reader sees it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LockState {
-    Held,
-    /// Still held, but its holder's process is shown to have exited: an OS that releases a lock
-    /// after its holder ends may lag. It still occupies until the lock reads free.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Linux reads a lock only as held or free")
-    )]
-    Releasing,
-    Free,
-}
-
-impl LockState {
-    /// The state a lock check read. A lock this platform reads only as held or free never lags.
-    pub(crate) fn of(held: bool) -> Self {
-        if held { Self::Held } else { Self::Free }
-    }
-
-    /// The state a lock check read on a platform whose OS releases a lock some time after its
-    /// holder ends: a held lock whose holder `exited` is releasing. The holder is read only for a
-    /// held lock, and a releasing lock still occupies, so a lag never frees room early; once the
-    /// OS releases the lock, the next scan reads it free.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "Linux releases a lock as its holder ends")
-    )]
-    pub(crate) fn lagging(held: bool, exited: impl FnOnce() -> bool) -> Self {
-        match (held, held && exited()) {
-            (true, true) => Self::Releasing,
-            (true, false) => Self::Held,
-            (false, _) => Self::Free,
-        }
-    }
-}
-
 /// Whether a lease occupies its room, from its lock and, only when the lock is free, what its run's
 /// processes show. Only `Dead` frees the room. The one table every reader of a lease's liveness
 /// goes through:
 ///
 /// | Lock | Presence | Liveness |
 /// |---|---|---|
-/// | held or releasing | not read | alive |
+/// | held | not read | alive |
 /// | free | present | alive |
 /// | free | retiring | retiring: it keeps its room, and its retirement is scheduled |
 /// | free | unknown | unknown: it keeps its room |
 /// | free | absent | dead: it is set aside |
-pub(crate) fn occupies(lock: LockState, presence: impl FnOnce() -> Presence) -> Liveness {
-    match lock {
-        LockState::Held | LockState::Releasing => Liveness::Alive,
-        LockState::Free => match presence() {
-            Presence::Present => Liveness::Alive,
-            Presence::Retiring => Liveness::Retiring,
-            Presence::Absent => Liveness::Dead,
-            Presence::Unknown(why) => Liveness::Unknown(why),
-        },
+///
+/// A lock whose holder just died still counts as held until the system releases it.
+pub(crate) fn occupies(held: bool, presence: impl FnOnce() -> Presence) -> Liveness {
+    if held {
+        return Liveness::Alive;
+    }
+    match presence() {
+        Presence::Present => Liveness::Alive,
+        Presence::Retiring => Liveness::Retiring,
+        Presence::Absent => Liveness::Dead,
+        Presence::Unknown(why) => Liveness::Unknown(why),
     }
 }
 
@@ -198,8 +163,8 @@ impl Store {
     /// Whether the lease at `path` is alive: its lock is held, or its run's slice holds a process.
     pub fn lease_liveness(&self, path: &Path) -> Liveness {
         match liveness(path) {
-            Liveness::Alive => occupies(LockState::Held, || self.presence_of(path)),
-            Liveness::Dead => occupies(LockState::Free, || self.presence_of(path)),
+            Liveness::Alive => occupies(true, || self.presence_of(path)),
+            Liveness::Dead => occupies(false, || self.presence_of(path)),
             other => other,
         }
     }
@@ -244,8 +209,7 @@ impl Store {
             let used = own.and_then(crate::machine::usage);
             scan.leases.push(Live {
                 age_ms: now.saturating_sub(lease.grant.at_ms),
-                memory_now: used.as_ref().map(|u| u.memory),
-                cpu_usec: used.and_then(|u| u.cpu_usec),
+                memory_now: used.map(|u| u.memory),
                 cpu_threads: None,
                 slice: own.map(Path::to_path_buf),
                 lease,
@@ -298,10 +262,8 @@ impl Store {
             let alive = match &lock {
                 // A ticket, or a lease still being written, has no run whose processes could
                 // hold it once its lock is free.
-                Ok(held) if leases && !is_new(&path) => {
-                    occupies(LockState::of(*held), || self.presence_of(&path))
-                }
-                Ok(held) => occupies(LockState::of(*held), || Presence::Absent),
+                Ok(held) if leases && !is_new(&path) => occupies(*held, || self.presence_of(&path)),
+                Ok(held) => occupies(*held, || Presence::Absent),
                 Err(d) => Liveness::Unknown(d.cause.clone()),
             };
             if alive == Liveness::Retiring {
@@ -564,7 +526,8 @@ pub(super) mod tests {
         let unique = RunId::generate().as_str().replace('-', "_");
         let suffix = format!("-fastgate_{unique}.slice");
         let unit = format!("{}{suffix}", "a".repeat(bytes - suffix.len()));
-        let dir = crate::machine::cgroup_dir(&format!("user-fixture.slice/{unit}"));
+        let dir =
+            fastgate_exec::isolation::systemd::cgroup::dir(&format!("user-fixture.slice/{unit}"));
         let slice = crate::scope::Slice::from_dir(&dir).unwrap();
         let admission = store.admission().unwrap();
         let held = store
@@ -644,7 +607,7 @@ pub(super) mod tests {
             .expect_err("cleanup cannot prove retirement");
         assert_eq!(fault.code.id, code::SIGNAL_FAILED.id);
         assert!(fault.cause.contains("its lease remains charged"));
-        assert!(store.is_cancelled(&run));
+        assert!(store.cancels().unwrap().contains(&run));
         assert!(claim.exists());
         assert_eq!(
             store.lease_liveness(&store.lease_path(&run)),

@@ -132,13 +132,12 @@ fn both_escalations_count_from_when_the_stop_was_asked() {
 }
 
 #[test]
-fn a_limit_or_a_deadline_kills_at_once_and_anything_else_asks_first() {
+fn a_limit_kills_at_once_and_anything_else_asks_first() {
     for (reason, first) in [
         (StopReason::Cancel, StopStep::Polite),
         (StopReason::Trouble, StopStep::Polite),
         (StopReason::Leftovers, StopStep::Polite),
         (StopReason::OverLimit, StopStep::Hard),
-        (StopReason::Cutoff, StopStep::Hard),
     ] {
         assert_eq!(reason.first(), first, "{reason:?}");
     }

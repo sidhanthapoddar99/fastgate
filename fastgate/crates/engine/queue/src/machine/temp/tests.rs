@@ -14,72 +14,12 @@ fn fixture() -> tempfile::TempDir {
         .expect("test root")
 }
 
-fn budget(grant: u64) -> TempBudget {
-    TempBudget::new(TempLimits::for_memory(grant), grant, None)
-}
-
 fn registration() -> Registration {
     Registration {
         run: fastgate_base::RunId::new("fixture").expect("ID"),
         seq: 1,
         ledger_root: None,
     }
-}
-
-#[test]
-fn exact_queue_tmpdir_can_be_claimed_once_and_rechecked_for_emptiness() {
-    let fixture = fixture();
-    let temp = TempRun::start(
-        fixture.path(),
-        registration(),
-        Owner::Slice(fixture.path().join("scope")),
-        budget(16 * MIB),
-    )
-    .expect("claim");
-    let tmpdir = temp.path.join(DATA);
-    let claim =
-        |path: &Path| read::fresh(&temp.path, &temp.directory, &temp.claim, path.as_os_str());
-    assert!(
-        claim(fixture.path()).is_err(),
-        "an override cannot be credited"
-    );
-    let foreign = tmpdir.join("foreign");
-    std::fs::write(&foreign, "").expect("pre-existing entry");
-    assert!(
-        claim(&tmpdir).is_err(),
-        "an occupied TMPDIR cannot be credited"
-    );
-    std::fs::remove_file(&foreign).expect("remove fixture entry");
-    let proof = claim(&tmpdir).expect("the exact empty TMPDIR");
-    assert_eq!(proof.path(), tmpdir);
-    proof.check_empty().expect("still empty");
-    assert!(
-        claim(&tmpdir).is_err(),
-        "a second recorder cannot share TMPDIR"
-    );
-    std::fs::write(&foreign, "").expect("late entry");
-    assert!(
-        proof.check_empty().is_err(),
-        "recheck refused the late entry"
-    );
-    temp.finish().expect("retire temp fixture");
-}
-
-#[test]
-fn a_replacement_tmpdir_cannot_use_the_original_queue_claim() {
-    let fixture = fixture();
-    let temp = TempRun::start(
-        fixture.path(),
-        registration(),
-        Owner::Slice(fixture.path().join("scope")),
-        budget(16 * MIB),
-    )
-    .expect("claim");
-    let tmpdir = temp.path.join(DATA);
-    std::fs::rename(&tmpdir, temp.path.join("original")).expect("retain old inode");
-    private_dir(&tmpdir).expect("replacement directory");
-    assert!(read::fresh(&temp.path, &temp.directory, &temp.claim, tmpdir.as_os_str()).is_err());
-    temp.finish().expect("retire temp fixture");
 }
 
 #[test]
@@ -93,7 +33,7 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
         root,
         registration(),
         Owner::Slice(live_tree),
-        budget(16 * MIB),
+        TempLimits::for_memory(16 * MIB),
     )
     .expect("live claim");
     let live_path = live.path.clone();
@@ -104,7 +44,7 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
         root,
         registration(),
         Owner::Slice(root.join("gone")),
-        budget(16 * MIB),
+        TempLimits::for_memory(16 * MIB),
     )
     .expect("dead claim");
     let dead_path = dead.path.clone();
@@ -141,7 +81,7 @@ fn tmpdir_and_registered_scratch_have_separate_caps() {
         root,
         registration(),
         Owner::Slice(root.join("fake")),
-        budget(8 * MIB),
+        TempLimits::for_memory(8 * MIB),
     )
     .expect("claim");
     let scratch = root.join("runner");
@@ -163,10 +103,13 @@ fn tmpdir_and_registered_scratch_have_separate_caps() {
         over.contains("runner scratch memory cap exceeded"),
         "{over}"
     );
-    let usage = temp.finish().expect("retire");
+    let usage = temp
+        .finish()
+        .expect("retire")
+        .expect("complete measurement");
     assert_eq!(usage.tmpdir_peak_bytes, 3 * MIB);
     assert_eq!(usage.scratch_peak_bytes, MIB);
-    let line = usage.line().expect("complete measurement");
+    let line = usage.line();
     let receipt = TempUsage::from_line(line.strip_prefix("tmpfs ").expect("event"));
     assert_eq!(receipt, Some(usage));
     assert!(
@@ -195,7 +138,13 @@ fn a_sweep_repairs_tempdir_interrupted_before_binding_or_after_directory_removal
     sweep(root).expect("finish an interrupted reservation");
     assert!(!path.exists() && !marker.exists());
 
-    let temp = TempRun::start(root, registration(), owner(), budget(8 * MIB)).expect("bound run");
+    let temp = TempRun::start(
+        root,
+        registration(),
+        owner(),
+        TempLimits::for_memory(8 * MIB),
+    )
+    .expect("bound run");
     let marker = root.join(claim::sidecar(temp.claim.name()));
     std::fs::remove_dir_all(&temp.path).expect("folder removed before sidecar");
     assert!(marker.exists());
@@ -212,7 +161,7 @@ fn a_valid_claim_does_not_authorize_removing_a_replacement_directory() {
         root,
         registration(),
         Owner::Slice(root.join("gone")),
-        budget(16 * MIB),
+        TempLimits::for_memory(16 * MIB),
     )
     .expect("bound claim");
     let claimed = temp.path.clone();
@@ -261,14 +210,10 @@ fn an_incomplete_scratch_sample_still_enforces_the_cap() {
         root,
         registration(),
         Owner::Slice(slice),
-        TempBudget::new(
-            TempLimits {
-                tmpdir: 3 * MIB,
-                scratch: MIB / 2,
-            },
-            8 * MIB,
-            Some(7 * MIB),
-        ),
+        TempLimits {
+            tmpdir: 3 * MIB,
+            scratch: MIB / 2,
+        },
     )
     .expect("claim");
     let scratch = root.join("runner");
@@ -295,15 +240,7 @@ fn an_incomplete_scratch_sample_still_enforces_the_cap() {
         "{over}"
     );
 
-    let usage = temp.finish().expect("retire");
-    assert!(usage.has_unmeasured_root());
-    assert_eq!(usage.line(), None);
-    let receipt = serde_json::to_value(usage).expect("receipt");
-    assert_eq!(receipt["shmem_peak_bytes"], 12345);
-    assert_eq!(receipt["scratch_peak_bytes"], MIB);
-    assert_eq!(receipt["scratch_limit_bytes"], MIB / 2);
-    assert_eq!(
-        receipt["unmeasured"],
-        serde_json::json!([{"kind": "runner_scratch"}])
-    );
+    assert_eq!(temp.usage.shmem_peak_bytes, Some(12345));
+    assert_eq!(temp.usage.scratch_peak_bytes, MIB);
+    assert_eq!(temp.finish().expect("retire"), None);
 }

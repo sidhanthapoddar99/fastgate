@@ -380,6 +380,13 @@ pub enum RunState {
     Running,
 }
 
+/// The run a file of the queue is named after.
+fn run_of(path: &Path) -> Option<RunId> {
+    path.file_stem()
+        .and_then(|s| s.to_str())
+        .and_then(|s| RunId::new(s).ok())
+}
+
 pub(crate) fn io(path: &Path, verb: &str, e: &std::io::Error) -> Box<Diagnostic> {
     Diagnostic::io(&code::QUEUE_IO, path, verb, e).boxed()
 }

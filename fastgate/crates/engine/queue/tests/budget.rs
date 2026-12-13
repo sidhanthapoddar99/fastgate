@@ -4,9 +4,9 @@ use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
 use fastgate_queue::{Probe, Queue, Store};
 use fastgate_schedule::Machine;
-use fastgate_schedule::{Ask, Cap, Class, Limits, Priority, Request, Wait};
+use fastgate_schedule::{Ask, Cap, Class, Limits, Request, Wait};
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const GIB: u64 = 1 << 30;
 
@@ -31,7 +31,6 @@ fn request(run: &str, class: Class, memory: u64) -> Request {
         worktree: "/w".into(),
         target: "t".into(),
         class,
-        priority: Priority::Normal,
         ask: Ask {
             threads_min: 1,
             threads_max: 1,
@@ -147,7 +146,7 @@ fn a_live_waiter_that_needs_an_unknown_rule_blocks_admission() {
     let d = q
         .admit(
             request("today", Class::Suite, GIB),
-            Wait::yes(),
+            Wait::Until(Instant::now() + Duration::from_secs(600)),
             &mut |_| panic!("unsupported ticket must return an error"),
         )
         .expect_err("planner cannot ignore the future ticket");

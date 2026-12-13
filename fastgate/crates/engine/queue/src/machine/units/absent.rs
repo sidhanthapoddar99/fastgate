@@ -436,13 +436,6 @@ pub(crate) mod signal {
     }
 }
 
-pub(crate) mod recorder {
-    /// No cgroup tree holds a recorder on this platform.
-    pub(crate) fn active_below(pin: &crate::machine::units::Pin, _: &str) -> bool {
-        match *pin {}
-    }
-}
-
 #[cfg(test)]
 mod tests {
     /// A launch held in a unit names no group, so its process is not within one; a group it

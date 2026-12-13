@@ -3,7 +3,7 @@ use crate::frame::spec::Failure;
 use clap::ArgMatches;
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_schedule::{Ask, Class, Priority, Request};
+use fastgate_schedule::{Ask, Class, Request};
 
 /// The request the flags and the project make.
 pub(super) fn request(project: &Project, m: &ArgMatches) -> Result<Request, Failure> {
@@ -30,15 +30,9 @@ pub(super) fn request(project: &Project, m: &ArgMatches) -> Result<Request, Fail
         } else {
             Class::Suite
         },
-        priority: Priority::Normal,
         ask: Ask {
             threads_min: min,
-            threads_max: max,
-            memory,
-            temp: None,
-            slots: Default::default(),
-            locks: Default::default(),
-            alone: false,
+            ..Ask::resources(max, memory)
         },
         cap: project.cap,
         expected_ms: None,

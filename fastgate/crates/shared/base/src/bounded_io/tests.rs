@@ -58,32 +58,12 @@ fn a_full_reader_queue_starts_no_late_read_and_keeps_writes_available() {
 }
 
 #[test]
-fn stalled_recorder_reads_leave_the_admission_pool_available() {
-    let (entered, ready) = mpsc::channel();
-    let mut stalled = Vec::new();
-    for _ in 0..WORKER_THREADS {
-        let entered = entered.clone();
-        let (release, hold) = mpsc::channel();
-        let caller = std::thread::spawn(move || {
-            let deadline = MonotonicDeadline::after(Duration::from_secs(10)).unwrap();
-            pressure_before(deadline, move || {
-                with_deadline(move || {
-                    entered.send(()).unwrap();
-                    hold.recv_timeout(Duration::from_secs(10))
-                        .map_err(io::Error::other)
-                })
-            })
-        });
-        stalled.push((release, caller));
-        ready
-            .recv_timeout(READ_TIMEOUT)
-            .expect("recorder worker entered");
-    }
-    assert_eq!(with_deadline(|| Ok(7)).unwrap(), 7);
-    for (release, caller) in stalled {
-        release.send(()).unwrap();
-        caller.join().unwrap().unwrap();
-    }
+fn a_read_inside_a_reader_stays_on_it() {
+    let inside = with_deadline(|| {
+        let outer = std::thread::current().id();
+        with_deadline(move || Ok(std::thread::current().id() == outer))
+    });
+    assert!(inside.expect("nested read"));
 }
 
 #[test]

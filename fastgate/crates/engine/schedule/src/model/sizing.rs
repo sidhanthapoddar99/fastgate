@@ -18,6 +18,14 @@ impl Ask {
         }
     }
 
+    /// An ask for no share of its own, for a claim beside an enclosing lease.
+    pub fn none() -> Self {
+        Self {
+            threads_min: 0,
+            ..Self::resources(0, 0)
+        }
+    }
+
     /// Funds up to `leaves` leaves side by side, one per thread of `threads`, each with the memory
     /// asked now, plus 256 MiB, and never more than `room`.
     pub fn fund_leaves(&mut self, leaves: usize, threads: u32, room: u64) {

@@ -180,17 +180,13 @@ impl Store {
     }
 
     fn pend_launch(&self, path: &Path) -> fastgate_diag::Result<()> {
-        let run = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .and_then(|s| RunId::new(s).ok())
-            .ok_or_else(|| {
-                io(
-                    path,
-                    "retired",
-                    &std::io::Error::other("a lease has no valid run ID"),
-                )
-            })?;
+        let run = super::run_of(path).ok_or_else(|| {
+            io(
+                path,
+                "retired",
+                &std::io::Error::other("a lease has no valid run ID"),
+            )
+        })?;
         let record = self
             .launch_record(&run)?
             .ok_or_else(|| super::unknown(&run, "the launch record disappeared before cleanup"))?;

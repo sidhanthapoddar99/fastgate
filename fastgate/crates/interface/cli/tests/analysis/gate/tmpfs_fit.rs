@@ -36,26 +36,23 @@ fn wrapper_twice(unreadable: bool) {
     };
     assert_eq!(cold, warm, "{grants:?}");
 
-    let cold_usage = tmpdir_usage(&cold_report, cold);
-    assert!(cold_usage["unmeasured"].is_null(), "{cold_report:#}");
+    tmpdir_usage(&cold_report, cold);
     if unreadable {
         assert!(
             warm_report["rungs"][2]["details"]["tmpfs"].is_null(),
             "{warm_report:#}"
         );
     } else {
-        let warm_usage = tmpdir_usage(&warm_report, warm);
-        assert!(warm_usage["unmeasured"].is_null(), "{warm_report:#}");
+        tmpdir_usage(&warm_report, warm);
     }
 }
 
-fn tmpdir_usage(report: &Value, grant: u64) -> &Value {
+fn tmpdir_usage(report: &Value, grant: u64) {
     let usage = &report["rungs"][2]["details"]["tmpfs"];
     assert_eq!(usage["tmpdir_peak_bytes"], 88 << 20, "{report:#}");
     let limit = TempLimits::for_memory(grant).tmpdir;
     assert!(limit > 88 << 20, "{report:#}");
     assert_eq!(usage["tmpdir_limit_bytes"], limit, "{report:#}");
-    usage
 }
 
 fn run(sample: &Sample, queue: &Path) -> Value {

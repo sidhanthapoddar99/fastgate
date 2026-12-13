@@ -1,24 +1,21 @@
 //! After spawn, the launcher monitors the floor and the entire run tree until it has ended.
 //! A supervision failure takes precedence over any later direct-child status.
 
-mod live;
 mod pressure;
 
 use super::ack::AckFile;
 use super::launcher::{Call, Resources, Tree};
-use super::{GRACE, POLL, PayloadTiming, budget_kill};
+use super::{GRACE, POLL, budget_kill};
 use crate::machine::handoff::Payload;
 use crate::machine::procs::{self, Signal};
 use crate::machine::witness::GroupWitness;
 use crate::scope::{FailedScope, Slice, SliceMemory};
 use crate::store::Store;
-use fastgate_base::deadline::MonotonicDeadline;
 use fastgate_exec::isolation::stop::{StopEvent, StopPlan, StopReason, StopSent, StopStep};
-pub(super) use live::LiveWatch;
 use pressure::SlicePressure;
 use std::process::ExitStatus;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 pub(super) fn run(
     call: &Call,
@@ -27,16 +24,8 @@ pub(super) fn run(
     ack: &mut AckFile,
     asked: &AtomicBool,
     mut resources: Resources,
-    (released, live, trouble): (
-        MonotonicDeadline,
-        Result<Option<LiveWatch>, String>,
-        Option<String>,
-    ),
+    trouble: Option<String>,
 ) -> i32 {
-    let (live, trouble) = match live {
-        Ok(live) => (live, trouble),
-        Err(error) => (None, trouble.or(Some(error))),
-    };
     let witness = resources.witness.take();
     let mut supervisor = Supervisor {
         call,
@@ -45,8 +34,6 @@ pub(super) fn run(
         ack,
         asked,
         resources,
-        released,
-        live,
         troubled: false,
         pressure: SlicePressure::Clear,
         witness,
@@ -70,8 +57,6 @@ struct Supervisor<'a> {
     ack: &'a mut AckFile,
     asked: &'a AtomicBool,
     resources: Resources,
-    released: MonotonicDeadline,
-    live: Option<LiveWatch>,
     troubled: bool,
     pressure: SlicePressure,
     witness: Option<GroupWitness>,
@@ -81,8 +66,7 @@ impl Supervisor<'_> {
     fn run(mut self) -> i32 {
         // The stop, once the end was asked for.
         let mut ending: Option<StopPlan> = None;
-        let mut exited: Option<(Instant, MonotonicDeadline)> = None;
-        let grace = self.grace();
+        let mut exited: Option<Instant> = None;
         let pidfd = match procs::pin(self.child.id()) {
             Ok(fd) => Some(fd),
             Err(why) => {
@@ -92,14 +76,14 @@ impl Supervisor<'_> {
             }
         };
         loop {
-            self.wait_for_exit(pidfd.as_ref(), &mut exited, &mut ending, grace);
+            self.wait_for_exit(pidfd.as_ref(), &mut exited);
             if ending.is_none() {
                 self.end_if_asked(&mut ending);
             }
-            if let Some((at, stamp)) = exited
-                && self.descendants_gone(at, &mut ending, grace)
+            if let Some(at) = exited
+                && self.descendants_gone(at, &mut ending)
             {
-                return self.finish(stamp, ending.is_none());
+                return self.finish(ending.is_none());
             }
             self.refresh_group_identity(&mut ending);
             if let Some(code) = self.escalate(&mut ending) {
@@ -108,40 +92,13 @@ impl Supervisor<'_> {
         }
     }
 
-    /// A live cutoff uses the capture's own descendant grace. Other launches use the queue's grace.
-    fn grace(&self) -> Duration {
-        if self.call.live_cutoff().is_some() {
-            fastgate_exec::process::capture::GRACE
-        } else {
-            GRACE
-        }
-    }
-
-    /// Before the leader exits, notice its exit and stamp it, and end the run at once when the
-    /// exit came after a live cutoff. After it exits, wait one poll, shortened under a live
-    /// cutoff so the grace ends on time.
-    fn wait_for_exit(
-        &mut self,
-        pidfd: Option<&procs::Pinned>,
-        exited: &mut Option<(Instant, MonotonicDeadline)>,
-        ending: &mut Option<StopPlan>,
-        grace: Duration,
-    ) {
-        let cutoff = self.call.live_cutoff();
-        if let Some((at, _)) = *exited {
-            let sleep = if ending.is_none() && cutoff.is_some() {
-                POLL.min(grace.saturating_sub(at.elapsed()))
-            } else {
-                POLL
-            };
+    /// Before the leader exits, notice its exit and stamp it. After it exits, wait one poll.
+    fn wait_for_exit(&mut self, pidfd: Option<&procs::Pinned>, exited: &mut Option<Instant>) {
+        if exited.is_some() {
             fastgate_base::trace::record_poll_wakeup();
-            std::thread::sleep(sleep);
+            std::thread::sleep(POLL);
         } else if self.child_exited(pidfd) {
-            let stamp = self.observe_exit();
-            *exited = Some((stamp.instant().unwrap_or_else(Instant::now), stamp));
-            if ending.is_none() && cutoff.is_some_and(|cutoff| stamp >= cutoff) {
-                self.end_now(ending, StopReason::Cutoff);
-            }
+            *exited = Some(Instant::now());
         }
     }
 
@@ -157,24 +114,13 @@ impl Supervisor<'_> {
     }
 
     /// After the leader exited: true once no other process is left. A descendant still there
-    /// after the grace is ended, with SIGKILL under a live cutoff and SIGTERM otherwise.
-    fn descendants_gone(
-        &mut self,
-        at: Instant,
-        ending: &mut Option<StopPlan>,
-        grace: Duration,
-    ) -> bool {
+    /// after the grace is ended.
+    fn descendants_gone(&mut self, at: Instant, ending: &mut Option<StopPlan>) -> bool {
         match self.others() {
             Ok(0) => return true,
-            Ok(n) if ending.is_none() && at.elapsed() >= grace => {
+            Ok(n) if ending.is_none() && at.elapsed() >= GRACE => {
                 self.note(&format!("left {n}"));
-                let live = self.call.live_cutoff().is_some();
-                let reason = if live {
-                    StopReason::Cutoff
-                } else {
-                    StopReason::Leftovers
-                };
-                self.end_now(ending, reason);
+                self.end_now(ending, StopReason::Leftovers);
             }
             Ok(_) => {}
             Err(why) => {
@@ -211,16 +157,6 @@ impl Supervisor<'_> {
             _ => {}
         }
         None
-    }
-
-    fn observe_exit(&mut self) -> MonotonicDeadline {
-        if let Some(live) = self.live.take() {
-            match live.observed_exit() {
-                Ok(exit) => return exit,
-                Err(why) => self.trouble(&why),
-            }
-        }
-        MonotonicDeadline::after(Duration::ZERO).expect("monotonic clock")
     }
 
     fn refresh_group_identity(&mut self, ending: &mut Option<StopPlan>) {
@@ -380,7 +316,7 @@ impl Supervisor<'_> {
         }
     }
 
-    fn finish(mut self, exited: MonotonicDeadline, natural_end: bool) -> i32 {
+    fn finish(mut self, natural_end: bool) -> i32 {
         let status = match self.child.wait() {
             Ok(status) => status,
             Err(e) => {
@@ -392,8 +328,8 @@ impl Supervisor<'_> {
             self.trouble(&why);
         }
         if let Some(temp) = self.resources.temp.take() {
-            match temp.finish().map(|usage| usage.line()) {
-                Ok(Some(line)) => self.note(&line),
+            match temp.finish() {
+                Ok(Some(usage)) => self.note(&usage.line()),
                 Ok(None) => {}
                 Err(e) => self.trouble(&format!(
                     "private RAM temporary space could not be cleaned: {e}"
@@ -431,8 +367,7 @@ impl Supervisor<'_> {
         // could not be written leaves them that grace, so its failure is no trouble.
         let ledger = crate::machine::witness::witness_file(&self.call.ack);
         let _ = crate::machine::handoff::note_empty(self.child, &ledger);
-        let timing = PayloadTiming::new(self.released, exited);
-        if self.ack.end(status, memory.as_ref(), Some(timing)).is_err() {
+        if self.ack.end(status, memory.as_ref()).is_err() {
             return 3;
         }
         drop(admission);

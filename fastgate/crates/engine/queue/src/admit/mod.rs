@@ -220,7 +220,7 @@ impl Queue {
     ) -> fastgate_diag::Result<Lease> {
         check_ask(&req.ask)?;
         let wait = wait::for_fixture(wait)?;
-        let waiting_for = WaitFor(wait, interrupt, &code::COMMAND_NOT_RUN);
+        let waiting_for = WaitFor(wait, interrupt);
         waiting_for.check(&req.run)?;
         if self.parent.is_none()
             && let Some(outer) = lease::inherited(self)?

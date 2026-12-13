@@ -1,7 +1,7 @@
 //! The launcher's reserved acknowledgement. The owner line binds every event to a particular
 //! invocation and its enclosing lease registration.
 
-use super::{PayloadTiming, ack_name};
+use super::ack_name;
 use crate::scope::SliceMemory;
 use crate::store::Store;
 use fastgate_base::bounded_io;
@@ -50,7 +50,6 @@ pub(super) struct Ack {
     pub trouble: Option<String>,
     pub left: usize,
     pub end: Option<ExitStatus>,
-    pub payload_timing: Option<PayloadTiming>,
     pub memory: Option<SliceMemory>,
 }
 
@@ -238,30 +237,13 @@ impl AckFile {
         &mut self,
         status: ExitStatus,
         memory: Option<&SliceMemory>,
-        payload_timing: Option<PayloadTiming>,
     ) -> std::io::Result<()> {
         let raw = crate::machine::procs::status_raw(status);
         match memory {
-            Some(memory) => {
-                let evidence = EndEvidence {
-                    memory: memory.clone(),
-                    payload_timing,
-                };
-                self.line(&format!("end {raw} {}", serde_json::to_string(&evidence)?))
-            }
+            Some(memory) => self.line(&format!("end {raw} {}", serde_json::to_string(memory)?)),
             None => self.line(&format!("end {raw}")),
         }
     }
-}
-
-/// New fields in the scoped end line remain optional. Older readers extract the memory
-/// counters from the same object, ignoring fields they do not use.
-#[derive(Serialize, Deserialize)]
-struct EndEvidence {
-    #[serde(flatten)]
-    memory: SliceMemory,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    payload_timing: Option<PayloadTiming>,
 }
 
 /// Notices can alternate if memory drops during attachment or authorization.
@@ -463,7 +445,6 @@ pub(super) fn read_ack(path: &Path, seq: u64) -> Result<Option<Ack>, String> {
         trouble: None,
         left: 0,
         end: None,
-        payload_timing: None,
         memory: None,
     };
     for line in lines {
@@ -517,15 +498,8 @@ fn read_event(ack: &mut Ack, line: &str) -> Option<()> {
                 .map_or((result, None), |(raw, memory)| (raw, Some(memory)));
             ack.end = Some(crate::machine::procs::status_from_raw(raw.parse().ok()?));
             if let Some(data) = memory {
-                let evidence: EndEvidence = serde_json::from_str(data).ok()?;
-                if evidence
-                    .payload_timing
-                    .is_some_and(|timing| !timing.ordered())
-                {
-                    return None;
-                }
-                ack.memory = Some(evidence.memory);
-                ack.payload_timing = evidence.payload_timing;
+                // A launcher of another build may add fields, which the reader ignores.
+                ack.memory = Some(serde_json::from_str(data).ok()?);
             }
         }
         _ => return None,
@@ -556,23 +530,13 @@ mod tests {
             r#""kills":0,"local_oom":0,"local_max":0,"max":0,"cpu_usec":22}"#
         );
         let memory = serde_json::from_str::<SliceMemory>(old).expect("old wire data");
-        let earlier = serde_json::from_str::<EndEvidence>(old).expect("read without timing");
-        assert_eq!(earlier.memory, memory);
-        assert!(earlier.payload_timing.is_none());
-        let point = |ms| MonotonicDeadline::from_stamp(Duration::from_millis(ms));
-        let timing = PayloadTiming::new(point(100), point(235));
-        let new = serde_json::to_string(&EndEvidence {
-            memory: memory.clone(),
-            payload_timing: Some(timing),
-        })
-        .expect("new wire data");
-        let legacy = serde_json::from_str::<SliceMemory>(&new).expect("old reader takes new data");
-        assert_eq!(legacy, memory);
-        let current = serde_json::from_str::<EndEvidence>(&new).expect("new reader takes new data");
-        let read = current.payload_timing.expect("scoped payload timing");
-        assert_eq!(read.elapsed(), Duration::from_millis(135));
-        assert!(!read.exited_before(point(235)));
-        assert!(read.exited_before(point(236)));
+        let timed = old.replace(
+            r#""cpu_usec":22}"#,
+            r#""cpu_usec":22,"payload_timing":{"released":1,"exited":2}}"#,
+        );
+        assert_ne!(timed, old);
+        let read = serde_json::from_str::<SliceMemory>(&timed).expect("a field it does not know");
+        assert_eq!(read, memory);
     }
 
     #[test]

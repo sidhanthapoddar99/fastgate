@@ -75,31 +75,13 @@ fn sample(ms: u64) -> Reading {
 }
 
 #[test]
-fn the_file_holds_the_same_bytes_the_whole_ring_would() {
-    let ring = Ring {
-        format: fastgate_schedule::model::FORMAT,
-        readings: vec![sample(1_000), sample(1_300)],
-        boot_id: "boot".into(),
-    };
-    let stored = Stored {
-        format: ring.format,
-        readings: &ring.readings,
-        boot_id: &ring.boot_id,
-    };
-    assert_eq!(
-        serde_json::to_vec(&stored).expect("stored"),
-        serde_json::to_vec(&ring).expect("ring")
-    );
-}
-
-#[test]
 fn a_ring_is_written_only_when_a_reading_is_added_or_dropped() {
     let temp = tempfile::tempdir().expect("temp");
     let store = Store::at(&temp.path().join("queue")).expect("store");
     let path = store.root.join(FILE);
     let before = writes();
     let mut ring = Ring {
-        format: 0,
+        format: fastgate_schedule::model::FORMAT,
         readings: vec![sample(1_000), sample(1_300)],
         boot_id: "boot".into(),
     };
@@ -200,6 +182,9 @@ mod machine_counters {
         let store = Store::at(&temp.path().join("queue")).expect("store");
         let admission = store.admission().expect("admission");
         store.sample_cpu(&admission, &mut []).expect("first look");
+        let boot = crate::store::boot_id().expect("boot");
+        let kept = parse_ring(store.read_stored().as_deref(), boot);
+        assert!(!kept.readings.is_empty(), "the next look can use them");
         let before = writes();
         let started = std::time::Instant::now();
         let looks = 20;

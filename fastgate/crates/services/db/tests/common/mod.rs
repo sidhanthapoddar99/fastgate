@@ -13,10 +13,10 @@ use fastgate_db::wire::{Conn, Target};
 use fastgate_db::{BorrowerAction, Borrowers, Database, Session, SessionOptions};
 use fastgate_queue::{Lease, Queue, Store};
 use fastgate_schedule::Machine;
-use fastgate_schedule::{Ask, Cap, Class, Limits, Priority, Request, Wait};
+use fastgate_schedule::{Ask, Cap, Class, Limits, Request, Wait};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The enclosing CTL job owns the test binary, not the private fixture queue.
 /// Enter the same explicit fixture mode as the CLI integration tests before admitting children.
@@ -104,7 +104,6 @@ pub(crate) fn request(root: &Path) -> Request {
         worktree: root.to_owned(),
         target: "database".into(),
         class: Class::Suite,
-        priority: Priority::Normal,
         cap: Cap::default(),
         expected_ms: None,
         memory_estimate: None,
@@ -136,7 +135,11 @@ pub(crate) fn queue(db_dir: &Path) -> Queue {
 
 pub(crate) fn admit(db_dir: &Path, root: &Path) -> Lease {
     queue(db_dir)
-        .admit(request(root), Wait::yes(), &mut |_| {})
+        .admit(
+            request(root),
+            Wait::Until(Instant::now() + Duration::from_secs(600)),
+            &mut |_| {},
+        )
         .expect("fixture lease")
 }
 

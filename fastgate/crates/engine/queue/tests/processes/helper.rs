@@ -6,7 +6,7 @@ use fastgate_base::RunId;
 use fastgate_base::amount::Amount;
 use fastgate_queue::{Probe, Queue, Store};
 use fastgate_schedule::Machine;
-use fastgate_schedule::{Ask, Cap, Class, Limits, Priority, Request, Wait};
+use fastgate_schedule::{Ask, Cap, Class, Limits, Request, Wait};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command};
@@ -70,7 +70,6 @@ pub(super) fn request(run: &str, project: &str, class: Class, threads: u32) -> R
         worktree: PathBuf::from("/w"),
         target: "t".into(),
         class,
-        priority: Priority::Normal,
         ask: Ask {
             threads_min: threads,
             threads_max: threads,
@@ -483,7 +482,11 @@ pub(super) fn run_helper() {
 }
 
 fn hold(q: &Queue, req: Request, mode: &str, root: &Path, run: &str, write: impl Fn(&str, &str)) {
-    let mut lease = match q.admit(req, Wait::yes(), &mut |_| {}) {
+    let mut lease = match q.admit(
+        req,
+        Wait::Until(Instant::now() + Duration::from_secs(600)),
+        &mut |_| {},
+    ) {
         Ok(lease) => lease,
         Err(d) => std::process::exit(i32::from(d.exit_code())),
     };
