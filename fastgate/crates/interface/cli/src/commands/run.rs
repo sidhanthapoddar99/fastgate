@@ -243,12 +243,8 @@ fn case_args() -> Vec<Arg> {
 
 pub(crate) type Prepared = (Guard, Loaded);
 
-fn prepare_session(m: &ArgMatches) -> Result<Prepared, Failure> {
-    Ok((Guard::from_env()?, session_environment::load(m)?))
-}
-
 pub(crate) fn prepare(m: &ArgMatches) -> Result<Prepared, Failure> {
-    prepare_session(m)
+    Ok((Guard::from_env()?, session_environment::load(m)?))
 }
 
 fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
@@ -430,6 +426,23 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             picked: picked.targets.clone(),
         });
     }
+    let reused = || reuse::mode(m, &loaded.config, &picked.targets).map(|mode| (mode, m));
+    let work = |run_id| machine::Work {
+        loaded,
+        project: &project,
+        picked: &picked,
+        filter: filter.as_ref(),
+        run_id,
+        started,
+        commit: commit.as_deref(),
+        rerun: &rerun,
+        fail_fast,
+        explain_cache: m.get_flag("why"),
+        worker_command: None,
+        write_cap,
+        checkout: opened,
+        reuse: reused(),
+    };
     let machine = if nothing.is_none() {
         let (mut queue, warnings, lease) = {
             let _setup = fastgate_base::trace::span("run_setup");
@@ -494,23 +507,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                         .as_ref()
                         .map_or_else(|| lease.run(), |coordinator| &coordinator.run)
                         .to_string();
-                    let work = machine::Work {
-                        loaded,
-                        project: &project,
-                        picked: &picked,
-                        filter: filter.as_ref(),
-                        run_id: &run_id,
-                        started,
-                        commit: commit.as_deref(),
-                        rerun: &rerun,
-                        fail_fast,
-                        explain_cache: m.get_flag("why"),
-                        worker_command: None,
-                        write_cap,
-                        checkout: opened,
-                        reuse: reuse::mode(m, &loaded.config, &picked.targets)
-                            .map(|mode| (mode, m)),
-                    };
+                    let work = work(&run_id);
                     if let Some(outcome) = machine::coordinate(ctx, home, &queue, &lease, &work)? {
                         return Ok(outcome);
                     }
@@ -539,23 +536,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     let _setup = fastgate_base::trace::span("run_setup");
                     checkout::hold(opened)?
                 };
-                let work = machine::Work {
-                    loaded,
-                    project: &project,
-                    picked: &picked,
-                    filter: filter.as_ref(),
-                    run_id: &run_id,
-                    started,
-                    commit: commit.as_deref(),
-                    rerun: &rerun,
-                    fail_fast,
-                    explain_cache: m.get_flag("why"),
-                    worker_command: None,
-                    write_cap,
-                    checkout: opened,
-                    reuse: reuse::mode(m, &loaded.config, &picked.targets).map(|mode| (mode, m)),
-                };
-                return machine::launch(ctx, home, &queue, warnings, work);
+                return machine::launch(ctx, home, &queue, warnings, &work(&run_id));
             }
         }
     } else {
@@ -591,7 +572,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 job: target_job,
                 fail_fast,
                 commit: commit.as_deref(),
-                verdicts: reuse::mode(m, &loaded.config, &picked.targets).map(|mode| (mode, m)),
+                verdicts: reused(),
                 fresh: m.get_flag("no-cache"),
             };
             let mut progress = Progress::new(ctx, &run_id, &rerun);

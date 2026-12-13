@@ -36,7 +36,7 @@ pub(super) fn render_selection(
                 .is_some_and(|state| {
                     matches!(
                         state,
-                        "blocked" | "not_started" | "fail_fast_before_exec" | "expired_before_exec"
+                        "not_started" | "fail_fast_before_exec" | "expired_before_exec"
                     )
                 })
             {
@@ -57,15 +57,12 @@ pub(super) fn render_selection(
     if !stale_shared.is_empty() {
         warnings.push(crate::commands::run::stale_shared_warning(&stale_shared));
     }
-    let stop = stop
-        .as_ref()
-        .map(|(id, reason)| label(id).map(|(target, _)| (target, *reason)))
-        .transpose()?;
+    let stop = stop.as_ref().map(|(id, reason)| (id.names().0, *reason));
     if !batch.results.is_empty() {
         return Err(fault("the receipts do not cover the exact selection"));
     }
     let timing = timings(driver, reports.take_timings());
-    let mut outcome = reports.finish(dir.path(), warnings, steps, stop, None)?;
+    let mut outcome = reports.finish(dir.path(), warnings, steps, stop)?;
     if batch.interrupted {
         let printed = outcome.supervised_output().expect("the combined report");
         printed.exit = 130;
@@ -92,14 +89,6 @@ fn timings(
         combined.cases.extend(row.cases);
     }
     Some(combined)
-}
-
-fn label(id: &JobId) -> Result<(&str, Option<&str>), Failure> {
-    match id {
-        JobId::Target(name) => Ok((name, None)),
-        JobId::Part { parent, name } => Ok((parent, Some(name))),
-        JobId::Prepare(_) | JobId::Step(_) => Err(fault("the report has a non-leaf result")),
-    }
 }
 
 fn add_leaf(
@@ -131,7 +120,7 @@ fn add_leaf(
                 warnings.extend(failure.0);
                 reports.missing(target, Absence::Unjudged, Duration::ZERO);
             } else {
-                let absence = missing(&result, fail_fast)?;
+                let (absence, why) = missing(&result, fail_fast)?;
                 // One that was stopped at work did work, so it is not reported as 0.
                 let wall = match absence {
                     Absence::Stopped | Absence::CancelledAfterExec => {
@@ -146,7 +135,7 @@ fn add_leaf(
                 {
                     warnings.push(Diagnostic::error(
                         &code::CANNOT_START,
-                        missing_note(target, &result, absence),
+                        format!("`{target}`: {why}"),
                     ));
                 }
             }
@@ -156,27 +145,16 @@ fn add_leaf(
     Ok(())
 }
 
-fn missing(result: &Settled, fail_fast: bool) -> Result<Absence<'_>, Failure> {
+/// How a leaf with no report was left, and why.
+fn missing(result: &Settled, fail_fast: bool) -> Result<(Absence, &str), Failure> {
     Ok(match result {
-        Settled::Blocked(need) => Absence::Blocked(match need {
-            JobId::Prepare(_) => "prepare",
-            JobId::Step(name) | JobId::Target(name) | JobId::Part { name, .. } => name,
-        }),
-        Settled::Expired(_) => Absence::Expired,
-        Settled::NotRun(_) if fail_fast => Absence::CancelledBeforeExec,
-        Settled::NotRun(_) => Absence::NotStarted,
-        Settled::Stopped(_) if fail_fast => Absence::CancelledAfterExec,
-        Settled::Stopped(_) => Absence::Stopped,
+        Settled::Expired(why) => (Absence::Expired, why),
+        Settled::NotRun(why) if fail_fast => (Absence::CancelledBeforeExec, why),
+        Settled::NotRun(why) => (Absence::NotStarted, why),
+        Settled::Stopped(why) if fail_fast => (Absence::CancelledAfterExec, why),
+        Settled::Stopped(why) => (Absence::Stopped, why),
         _ => return Err(fault("an unavailable leaf supplied an incompatible result")),
     })
-}
-
-fn missing_note(name: &str, result: &Settled, absence: Absence<'_>) -> String {
-    let why = match result {
-        Settled::NotRun(why) | Settled::Stopped(why) | Settled::Expired(why) => why.as_str(),
-        _ => absence.description(),
-    };
-    format!("`{name}`: {why}")
 }
 
 fn render(
@@ -256,16 +234,12 @@ fn render(
     }
     if merged.packets.iter().all(|packet| !packet.has_target()) && !filter_missed {
         document["targets"][0]["cases"] = Value::Null;
-        let mut absent = merged.rows.iter().filter(|row| row["state"].is_string());
+        let states = merged.rows.iter().map(|row| &row["state"]);
+        let mut absent = states.filter(|state| state.is_string());
         if let Some(first) = absent.next()
-            && absent.all(|row| {
-                row["state"] == first["state"] && row["blocked_by"] == first["blocked_by"]
-            })
+            && absent.all(|state| state == first)
         {
-            document["targets"][0]["state"] = first["state"].clone();
-            if first["blocked_by"].is_string() {
-                document["targets"][0]["blocked_by"] = first["blocked_by"].clone();
-            }
+            document["targets"][0]["state"] = first.clone();
         }
     }
     measured(&mut document["targets"][0], &merged, wall);
@@ -427,7 +401,7 @@ impl Merge {
             None => json!({"name": name, "status": "filtered", "cases": null}),
             Some(result) => {
                 let fail_fast = sibling && cause == Some(StopReason::CaseFailure);
-                let absence = missing(&result, fail_fast)?;
+                let (absence, why) = missing(&result, fail_fast)?;
                 let status = match absence {
                     Absence::Stopped | Absence::CancelledAfterExec => {
                         self.incomplete = true;
@@ -442,13 +416,10 @@ impl Merge {
                     self.exit = 3;
                     warnings.push(Diagnostic::error(
                         &code::CANNOT_START,
-                        missing_note(name, &result, absence),
+                        format!("`{name}`: {why}"),
                     ));
                 }
-                let mut row =
-                    json!({"name": name, "status": status, "reason": reason, "cases": null});
-                absence.apply(&mut row);
-                row
+                json!({"name": name, "status": status, "reason": reason, "cases": null, "state": absence.state()})
             }
         };
         let _ = writeln!(
@@ -457,11 +428,7 @@ impl Merge {
             row["status"].as_str().unwrap_or("unjudged")
         );
         if let Some(state) = row["state"].as_str() {
-            let _ = write!(self.lines, "             {state}");
-            if let Some(blocked) = row["blocked_by"].as_str() {
-                let _ = write!(self.lines, " by {blocked}");
-            }
-            self.lines.push('\n');
+            let _ = writeln!(self.lines, "             {state}");
         }
         self.rows.push(row);
         Ok(())

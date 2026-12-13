@@ -6,7 +6,7 @@ use crate::commands::native_check::{
 };
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_diag::findings::UnitResult;
-use fastgate_exec::process::{capture::Session, owned::WorkPhase};
+use fastgate_exec::process::capture::Session;
 use fastgate_lint::{Control, Job, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_workspace::check::Tool;
@@ -78,10 +78,7 @@ pub(in crate::commands::native_check) fn check(
             pick.kind.name()
         ))
     })?;
-    let check = lease.capture_check(serial);
-    let work_check = |phase, deadline, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
-        check(phase == WorkPhase::Preflight, deadline, allow)
-    };
+    let work_check = lease.capture_check(serial);
     let report_budget = report_budget();
     let ctx = check_context(
         loaded,

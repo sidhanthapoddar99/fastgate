@@ -1,4 +1,4 @@
-//! Dependency graph compilation through the ordinary project config loader.
+//! Run graph compilation through the ordinary project config loader.
 
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::config::{Find, JobId, LoadOptions, Loaded};
@@ -10,7 +10,7 @@ fn load(source: &str) -> Result<Loaded, Vec<Diagnostic>> {
 }
 
 #[test]
-fn the_graph_gives_parts_both_sets_of_prepare_dependencies() {
+fn the_graph_gives_parts_both_sets_of_prepare_steps_once() {
     let config = load(
         r#"
 [step.shared]
@@ -48,16 +48,9 @@ needs = ['shared']
             name: "first".into()
         }
     );
-    let shared = JobId::Step("shared".into());
-    assert_eq!(
-        first.needs,
-        [shared.clone(), JobId::Step("local".into())].into()
-    );
-    assert_eq!(second.needs, [shared.clone()].into());
-    assert_eq!(
-        config.graph.leaves("peer").unwrap()[0].needs,
-        [shared].into()
-    );
+    assert_eq!(first.prepares, ["shared", "local"]);
+    assert_eq!(second.prepares, ["shared"]);
+    assert_eq!(config.graph.leaves("peer").unwrap()[0].prepares, ["shared"]);
 }
 
 #[test]

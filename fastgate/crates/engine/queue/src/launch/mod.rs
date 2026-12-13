@@ -28,15 +28,14 @@ mod watch;
 
 use ack::{Ack, AckFile, Start, read_ack, reserve_ack};
 pub use launcher::launcher;
-pub use result::{Ended, Finished};
+pub use result::{Ended, Finished, retirement_code};
 pub(crate) use watch::start_block;
 use watch::{StartTimers, StartWindow};
 pub use watch::{StartWait, Watch};
 pub(crate) use watch::{check_start, check_time};
-pub use write_cap::EXCEEDED as WRITE_CAP_EXCEEDED;
 
 /// How a retirement for the memory budget begins: the policer killed work over it.
-pub const MEMORY_BUDGET_KILLED: &str = "memory budget exceeded";
+const MEMORY_BUDGET_KILLED: &str = "memory budget exceeded";
 
 /// The retirement for a policer's kill: the footprint it sampled and the budget it held.
 pub(crate) fn budget_kill((sampled, budget): (u64, u64)) -> String {
@@ -127,6 +126,20 @@ const POLL: Duration = Duration::from_millis(100);
 /// finishes writing in the background, before they are stopped.
 pub const GRACE: Duration = Duration::from_secs(3);
 
+/// What a command that runs to its end is to its run.
+#[derive(Clone, Copy)]
+pub enum Role {
+    Command,
+    /// A native gate's worker: its scope holds a high watermark below its verified hard memory
+    /// limit, so the lease needs a scope of its own.
+    Gate,
+    /// A verified coordinator, which an interrupt lets stop its workers and write a partial
+    /// receipt. The queue still stops the entire tree if that does not complete within its grace.
+    Coordinator,
+    /// A command that is stopped once it wrote more than this many bytes. It needs a new lease.
+    WriteCapped(u64),
+}
+
 /// What came of asking to start the command.
 #[derive(Debug)]
 pub enum Launch {
@@ -183,83 +196,46 @@ impl Lease {
         self.launch_configured(argv, wait, setup, create, LaunchBinding::default())
     }
 
-    /// Keep the user's foreground interrupt connected to startup, through the payload gate.
-    pub fn launch_observed(
+    /// Starts `argv` as `launch` does and waits for its end, with the user's foreground interrupt
+    /// connected from the payload gate to the retirement of the tree. `begun` sees the started
+    /// command and returns the observer of its slice. `None` when a cancel came before the start.
+    pub fn run_to_end<O: FnMut(&Path)>(
         &mut self,
         argv: &[OsString],
         wait: StartWait,
-        interrupt: &Interrupt,
+        (role, interrupt): (Role, &Interrupt),
         setup: impl FnOnce(&mut Command),
-    ) -> fastgate_diag::Result<Launch> {
-        self.launch_observed_with(argv, wait, interrupt, setup, MemoryHigh::Unlimited, None)
-    }
-
-    /// Start a native gate command with a high watermark below its verified hard memory limit.
-    pub fn launch_gate_observed(
-        &mut self,
-        argv: &[OsString],
-        wait: StartWait,
-        interrupt: &Interrupt,
-        setup: impl FnOnce(&mut Command),
-    ) -> fastgate_diag::Result<Launch> {
-        if !self.has_owned_scope() {
-            let refusal = fastgate_exec::isolation::Backend::host()
-                .map_or(fastgate_exec::capabilities::Kind::platform(), |host| {
-                    host.kind()
-                })
-                .gate_refusal();
-            return Err(Diagnostic::error(&code::COMMAND_NOT_RUN, refusal).into());
+        begun: impl FnOnce(&mut Started) -> O,
+    ) -> fastgate_diag::Result<Option<Finished>> {
+        let refused = |why: &str| Diagnostic::error(&code::COMMAND_NOT_RUN, why).boxed();
+        let mut binding = LaunchBinding {
+            interrupt: Some(interrupt),
+            ..LaunchBinding::default()
+        };
+        match role {
+            Role::Command | Role::Coordinator => {}
+            Role::Gate if self.has_owned_scope() => binding.memory_high = MemoryHigh::Gate,
+            Role::Gate => {
+                use fastgate_exec::{capabilities::Kind, isolation::Backend};
+                let kind = Backend::host().map_or(Kind::platform(), |host| host.kind());
+                return Err(refused(kind.gate_refusal()));
+            }
+            Role::WriteCapped(_) if self.is_inherited() => {
+                return Err(refused("a write cap requires a new run lease"));
+            }
+            Role::WriteCapped(bytes) => binding.write_cap = Some(bytes),
         }
-        self.launch_observed_with(argv, wait, interrupt, setup, MemoryHigh::Gate, None)
-    }
-
-    /// Start an observed command under a write cap if one was requested.
-    pub fn launch_observed_with_write_cap(
-        &mut self,
-        argv: &[OsString],
-        wait: StartWait,
-        interrupt: &Interrupt,
-        write_cap: Option<u64>,
-        setup: impl FnOnce(&mut Command),
-    ) -> fastgate_diag::Result<Launch> {
-        if write_cap.is_some() && self.is_inherited() {
-            return Err(Diagnostic::error(
-                &code::COMMAND_NOT_RUN,
-                "a write cap requires a new run lease",
-            )
-            .into());
+        let create = self.slice_creator(binding.memory_high)?;
+        match self.launch_configured(argv, wait, setup, create, binding)? {
+            Launch::Cancelled => Ok(None),
+            Launch::Started(mut started) => {
+                let observe = begun(&mut started);
+                let coordinated = matches!(role, Role::Coordinator);
+                started
+                    .wait_with(|| interrupt.requested(), observe, coordinated)
+                    .map(Some)
+            }
         }
-        self.launch_observed_with(
-            argv,
-            wait,
-            interrupt,
-            setup,
-            MemoryHigh::Unlimited,
-            write_cap,
-        )
-    }
-
-    fn launch_observed_with(
-        &mut self,
-        argv: &[OsString],
-        wait: StartWait,
-        interrupt: &Interrupt,
-        setup: impl FnOnce(&mut Command),
-        memory_high: MemoryHigh,
-        write_cap: Option<u64>,
-    ) -> fastgate_diag::Result<Launch> {
-        let create = self.slice_creator(memory_high)?;
-        self.launch_configured(
-            argv,
-            wait,
-            setup,
-            create,
-            LaunchBinding {
-                interrupt: Some(interrupt),
-                memory_high,
-                write_cap,
-            },
-        )
     }
 
     /// Asks systemd for the run's slice through a client that holds the lease's lock too. So once

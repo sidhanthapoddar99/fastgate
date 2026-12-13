@@ -119,11 +119,8 @@ mod tests {
     /// The pool of each leaf, by the group that names the name it runs under.
     fn grouped(groups: &[Vec<String>]) -> impl Fn(&JobId) -> Option<usize> + '_ {
         |id| {
-            let name = match id {
-                JobId::Target(name) | JobId::Part { name, .. } => name,
-                JobId::Step(_) | JobId::Prepare(_) => return None,
-            };
-            groups.iter().position(|members| members.contains(name))
+            let runs = |member: &String| member == id.run_name();
+            groups.iter().position(|members| members.iter().any(runs))
         }
     }
 

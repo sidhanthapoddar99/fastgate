@@ -5,6 +5,8 @@ mod folders;
 mod parallel;
 mod reports;
 mod share;
+#[cfg(test)]
+mod tests;
 
 use super::{Ctx, Failure, Home, Lease, Outcome, Work, fault, output_fault};
 use crate::frame::events::worker::{Channel, Client};
@@ -12,75 +14,55 @@ use crate::frame::{TargetJob, WorkerPlan, worker::Recipe};
 use fastgate_base::RunId;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_exec::process::{
-    capture::{Failed, ObservedExit, ObservedRun, Retired, Session},
-    owned::WorkPhase,
-};
+use fastgate_exec::process::capture::{Failed, ObservedExit, ObservedRun, Retired, Session};
 use fastgate_queue::launch::Interrupt;
-use fastgate_run::session::graph::Graph;
+use fastgate_run::session::graph::{Graph, steps};
 use fastgate_workspace::config::{JobId, RunKind};
 use std::sync::Mutex;
 use std::{fs::File, process::Command};
 
 pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {
-    let mut graph = Graph::select(
-        &work.loaded.config.graph,
+    let config = &work.loaded.config;
+    let graph = Graph::select(
+        &config.graph,
         &work.picked.targets,
         work.filter,
         work.fail_fast,
     )
     .map_err(|target| format!("the selected target `{target}` has no graph"))?;
-    let config = &work.loaded.config;
     if work
         .picked
         .targets
         .iter()
-        .chain(graph.nodes().filter_map(|id| match id {
-            JobId::Part { name, .. } | JobId::Target(name) => Some(name),
-            JobId::Step(_) | JobId::Prepare(_) => None,
-        }))
+        .map(String::as_str)
+        .chain(graph.nodes().map(JobId::run_name))
         .any(|name| {
-            config
-                .external
-                .iter()
-                .any(|external| external.targets.contains(name))
+            (config.external.iter())
+                .any(|external| external.targets.iter().any(|target| target == name))
         })
     {
         return Err("serial execution preserves the shared external resources".into());
     }
-    let steps: Vec<_> = graph
-        .nodes()
-        .filter_map(|id| match id {
-            JobId::Step(name) => Some(name.as_str()),
-            _ => None,
-        })
-        .collect();
-    if steps.is_empty() {
-        return Ok(graph);
-    }
+    let steps = steps(&config.graph, &work.picked.targets, work.filter);
     if steps
         .iter()
         .any(|name| !config.steps[*name].outputs.is_empty())
-        || verify_serial_recipe(work).is_ok()
+        || (!steps.is_empty() && verify_serial_recipe(work).is_ok())
     {
         return Err(format!(
             "serial execution preserves the shared preparation for {}",
             steps.join(", ")
         ));
     }
-    graph
-        .prepare_in_leaves()
-        .map_err(|_| "the selection could not prepare locally".to_owned())?;
     Ok(graph)
 }
 
 pub(super) fn max_width(work: &Work<'_>, graph: &Graph<RunId>) -> u32 {
     graph
         .nodes()
-        .filter_map(|id| {
-            let (target, part) = parallel::leaf(id).ok()?;
-            let run = &work.loaded.config.runs[part.unwrap_or(target)];
-            Some(fastgate_run::width::leaf_width(&run.kind).1)
+        .map(|id| {
+            let run = &work.loaded.config.runs[id.run_name()];
+            fastgate_run::width::leaf_width(&run.kind).1
         })
         .fold(0, u32::saturating_add)
 }

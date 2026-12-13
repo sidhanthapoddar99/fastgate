@@ -14,8 +14,8 @@ use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::guard::Guard;
 use fastgate_queue::{
-    Launch, Lease, Queue,
-    launch::{Interrupt, StartWait},
+    Lease, Queue,
+    launch::{Interrupt, Role, StartWait},
 };
 use fastgate_schedule::{Cap, Class, Wait};
 use fastgate_store::{Home, ProjectId};
@@ -283,14 +283,15 @@ fn launch_worker(
     let mut argv =
         crate::frame::worker_args(&crate::frame::WorkerPlan::Gate { binding }).map_err(io_fault)?;
     argv.splice(1..1, super::git_target::handoff_args());
-    let launched = lease
-        .launch_gate_observed(&argv, StartWait::For(timeout), interrupt, |command| {
+    let launched = lease.run_to_end(
+        &argv,
+        StartWait::For(timeout),
+        (Role::Gate, interrupt),
+        |command| {
             command.stdout(writer).stderr(std::process::Stdio::null());
-        })
-        .and_then(|launch| match launch {
-            Launch::Started(started) => started.wait_observed(interrupt, |_| {}).map(Some),
-            Launch::Cancelled => Ok(None),
-        });
+        },
+        |_| |_: &std::path::Path| {},
+    );
     report.await_stages();
     settle::settle(report, capture, launched, interrupt, lease.memory())
 }

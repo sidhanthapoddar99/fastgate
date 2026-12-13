@@ -18,8 +18,8 @@ use fastgate_base::RunId;
 use fastgate_base::format::{bytes, duration};
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::history::Measured;
-use fastgate_queue::launch::{Interrupt, StartWait};
-use fastgate_queue::{Ended, Finished, Launch, Lease, Queue};
+use fastgate_queue::launch::{Interrupt, Role, StartWait, retirement_code};
+use fastgate_queue::{Ended, Finished, Lease, Queue};
 use fastgate_schedule::{Ask, Class, Priority, Request, Wait};
 use fastgate_store::{Area, logs::Activity};
 use serde::Serialize;
@@ -327,25 +327,25 @@ fn launch(
         }
         None => (Vec::new(), None),
     };
-    let launched = lease.launch_observed(argv, memory_wait, interrupt, |cmd| {
-        if let Some((out, err)) = streams {
-            cmd.stdout(out).stderr(err).env(capture::INHERITED, "1");
-        }
-    });
-    let finished = launched.and_then(|launched| match launched {
-        Launch::Cancelled => Ok(None),
-        Launch::Started(started) => {
-            started
-                .wait_observed(interrupt, |_| {})
-                .map(Some)
-                .map_err(|fault| {
-                    if interrupt.requested() {
-                        (*fault).note("retirement was not proved").boxed()
-                    } else {
-                        fault
-                    }
-                })
-        }
+    let mut started = false;
+    let finished = lease.run_to_end(
+        argv,
+        memory_wait,
+        (Role::Command, interrupt),
+        |cmd| {
+            if let Some((out, err)) = streams {
+                cmd.stdout(out).stderr(err).env(capture::INHERITED, "1");
+            }
+        },
+        |_| {
+            started = true;
+            |_: &Path| {}
+        },
+    );
+    // A fault from before the start carries its own note about retirement.
+    let finished = finished.map_err(|fault| match started && interrupt.requested() {
+        true => (*fault).note("retirement was not proved").boxed(),
+        false => fault,
     });
     let mut capture_faults = capture::finish_all(captures)
         .into_iter()
@@ -453,7 +453,7 @@ fn outcome(
             format!("run {} could not start `{shown}`: {why}", r.run),
         )),
         (Ended::Retired(why), _) => Some(Diagnostic::error(
-            &code::FLOOR_BROKEN,
+            retirement_code(why),
             format!("run {} was stopped: {why}", r.run),
         )),
         // A command's own exit 3 says it could not run, as fastgate's does.

@@ -376,27 +376,26 @@ pub(super) fn run_helper() {
     match mode.as_str() {
         "InterruptAtGate" => {
             use fastgate_queue::Ended;
-            use fastgate_queue::launch::{Interrupt, StartWait};
+            use fastgate_queue::launch::{Interrupt, Role, StartWait};
 
             let mut lease = q
                 .enclosing()
                 .expect("look up parent")
                 .expect("inherited lease");
             let interrupt = Interrupt::catch().expect("catch foreground interrupt");
-            let started = started(lease.launch_observed(
-                &[
-                    "touch".into(),
-                    root.join("unexpected-payload").into_os_string(),
-                ],
-                StartWait::Unlimited,
-                &interrupt,
-                |cmd| {
-                    cmd.env("FGQ_PAUSE_PAYLOAD", &root);
-                },
-            ));
-            let finished = started
-                .wait_observed(&interrupt, |_| {})
-                .expect("wait for retirement");
+            let payload = root.join("unexpected-payload").into_os_string();
+            let finished = lease
+                .run_to_end(
+                    &["touch".into(), payload],
+                    StartWait::Unlimited,
+                    (Role::Command, &interrupt),
+                    |cmd| {
+                        cmd.env("FGQ_PAUSE_PAYLOAD", &root);
+                    },
+                    |_| |_: &Path| {},
+                )
+                .expect("wait for retirement")
+                .expect("the launcher started");
             assert!(interrupt.requested());
             assert_eq!(finished.ended, Ended::Cancelled(None));
             write("inherited-not-run", "");

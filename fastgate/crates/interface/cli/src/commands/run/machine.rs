@@ -15,8 +15,8 @@ mod retirement_tests;
 
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_queue::launch::StartWait;
-use fastgate_queue::{Ended, Launch, Lease, Queue};
+use fastgate_queue::launch::{Role, StartWait};
+use fastgate_queue::{Ended, Lease, Queue};
 use fastgate_run::contract::Filter;
 use fastgate_run::machine::{Machine, Share};
 use fastgate_schedule::{Ask, Class, Request, Wait};
@@ -253,8 +253,6 @@ struct ShareOf {
 
 impl Machine for Reserved {
     fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share>> {
-        use fastgate_exec::process::owned::WorkPhase;
-        let check = self.lease.work_check();
         let width = self.width;
         let env = self
             .lease
@@ -277,9 +275,7 @@ impl Machine for Reserved {
                 .slice
                 .clone()
                 .and_then(|(root, dir)| lease_unit(&self.lease, &root, dir)),
-            work_check: std::sync::Arc::new(move |phase, deadline, allow| {
-                check(phase == WorkPhase::Preflight, deadline, allow)
-            }),
+            work_check: std::sync::Arc::new(self.lease.work_check()),
         }))
     }
 }
@@ -395,22 +391,12 @@ pub(super) fn launch(
     ctx: &Ctx<'_>,
     home: &Home,
     queue: &Queue,
-    warnings: Vec<Diagnostic>,
-    work: Work<'_>,
+    mut warnings: Vec<Diagnostic>,
+    work: &Work<'_>,
 ) -> Result<Outcome, Failure> {
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
-    serial(ctx, home, queue, warnings, &work)
-}
-
-fn serial(
-    ctx: &Ctx<'_>,
-    home: &Home,
-    queue: &Queue,
-    mut warnings: Vec<Diagnostic>,
-    work: &Work<'_>,
-) -> Result<Outcome, Failure> {
     let graph = graph(work);
     let mut scoped = queue.clone();
     if graph.is_none() {
@@ -491,8 +477,7 @@ fn serial(
                 &code::CANCELLED,
                 "the run was interrupted before it started",
             ));
-            let failed = emit::failed(ctx.json, &ctx.path[0], &warnings, 130);
-            Ok(Outcome::supervised(failed))
+            Ok(interrupted_outcome(ctx, &warnings))
         };
         // The wait for a lane ended, so the run must not join the queue either.
         if interrupt.requested() {
@@ -546,12 +531,7 @@ fn serial(
         Supervised::Ended(finished, interrupted) => (finished, interrupted),
         Supervised::Interrupted(fault) => {
             warnings.push(*fault);
-            return Ok(Outcome::supervised(emit::failed(
-                ctx.json,
-                &ctx.path[0],
-                &warnings,
-                130,
-            )));
+            return Ok(interrupted_outcome(ctx, &warnings));
         }
     };
     if matches!(finished.0.ended, Ended::Retired(_)) {
@@ -599,10 +579,7 @@ pub(super) fn gate_launch(
     lease: &Lease,
     work: &Work<'_>,
 ) -> Result<Outcome, Failure> {
-    use fastgate_exec::process::{
-        capture::{ObservedExit, Session},
-        owned::WorkPhase,
-    };
+    use fastgate_exec::process::capture::{ObservedExit, Session};
     use std::process::Command;
 
     let parent = worker_unit(lease)?;
@@ -627,9 +604,6 @@ pub(super) fn gate_launch(
     let mut command = Command::new(&words[0]);
     command.args(&words[1..]);
     let check = lease.work_check();
-    let check = |phase, deadline, allow: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
-        check(phase == WorkPhase::Preflight, deadline, allow)
-    };
     let out = report.try_clone().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
     let interrupt = fastgate_queue::launch::Interrupt::catch().map_err(output_fault)?;
@@ -646,10 +620,7 @@ pub(super) fn gate_launch(
     };
     let (outcome, timing) = match settled_run(ctx, report, exit, Vec::new(), None) {
         Ok(proved) => proved,
-        Err(_) if exit == 130 => (
-            Outcome::supervised(emit::failed(ctx.json, "run", &[], 130)),
-            None,
-        ),
+        Err(_) if exit == 130 => (interrupted_outcome(ctx, &[]), None),
         Err(fault) => return Err(fault),
     };
     keep_timings(ctx, home, work, &outcome, timing.into_iter().collect());
@@ -827,34 +798,28 @@ fn supervised(
         .map_err(output_fault)?;
     let out = output.try_clone().map_err(output_fault)?;
     let timeout = fastgate_run::session::start_budget(&work.loaded.config, &work.picked.targets);
-    let finished = lease
-        .launch_observed_with_write_cap(
-            &args,
-            StartWait::For(timeout),
-            interrupt,
-            work.write_cap,
-            |cmd| {
-                cmd.stdout(out);
-                if ctx.json {
-                    cmd.stderr(std::process::Stdio::null());
-                }
-            },
-        )
-        .and_then(|launch| match launch {
-            Launch::Started(mut started) => {
-                if let Some(channel) = channel {
-                    channel.observe(&mut started);
-                }
-                let observe = |slice: &Path| sample_peaks(slice, work, peaks);
-                if graph(work).is_some() {
-                    started.wait_for_coordinator(interrupt, observe)
-                } else {
-                    started.wait_observed(interrupt, observe)
-                }
-                .map(Some)
+    let role = match work.write_cap {
+        Some(bytes) => Role::WriteCapped(bytes),
+        None if graph(work).is_some() => Role::Coordinator,
+        None => Role::Command,
+    };
+    let finished = lease.run_to_end(
+        &args,
+        StartWait::For(timeout),
+        (role, interrupt),
+        |cmd| {
+            cmd.stdout(out);
+            if ctx.json {
+                cmd.stderr(std::process::Stdio::null());
             }
-            Launch::Cancelled => Ok(None),
-        });
+        },
+        |started| {
+            if let Some(channel) = channel {
+                channel.observe(started);
+            }
+            |slice: &Path| sample_peaks(slice, work, peaks)
+        },
+    );
     let interrupted = interrupt.requested();
     match finished {
         Ok(None)
@@ -901,18 +866,6 @@ fn sample_peaks(slice: &Path, work: &Work<'_>, peaks: &mut [Option<u64>]) {
     }
 }
 
-/// The code a launcher's retirement is reported under, told by the words it begins with.
-fn retirement_code(why: &str) -> &'static fastgate_diag::Code {
-    use fastgate_queue::launch::{MEMORY_BUDGET_KILLED, WRITE_CAP_EXCEEDED};
-    if why.starts_with(WRITE_CAP_EXCEEDED) {
-        &code::COMMAND_NOT_RUN
-    } else if why.starts_with(MEMORY_BUDGET_KILLED) {
-        &code::MEMORY_BUDGET_KILLED
-    } else {
-        &code::FLOOR_BROKEN
-    }
-}
-
 fn finish<'a>(
     ctx: &Ctx<'_>,
     file: File,
@@ -922,7 +875,7 @@ fn finish<'a>(
 ) -> Result<(Outcome, Option<crate::runview::record::Pending>), Failure> {
     let exit = match &finished.ended {
         Ended::Retired(why) => {
-            let mut d = Diagnostic::error(retirement_code(why), why);
+            let mut d = Diagnostic::error(fastgate_queue::launch::retirement_code(why), why);
             if let Some(mode) = finished.write_cap {
                 d.notes.push(format!("write cap: {mode}"));
             }
@@ -958,9 +911,13 @@ fn finish<'a>(
     // An interrupted run reports the interrupt even when its partial report is refused.
     settled_run(ctx, file, 130, warnings.clone(), Some(finished)).or_else(|partial| {
         warnings.extend(partial.0);
-        let failed = emit::failed(ctx.json, &ctx.path[0], &warnings, 130);
-        Ok((Outcome::supervised(failed), None))
+        Ok((interrupted_outcome(ctx, &warnings), None))
     })
+}
+
+/// What an interrupted run prints when it has no report of its own.
+fn interrupted_outcome(ctx: &Ctx<'_>, warnings: &[Diagnostic]) -> Outcome {
+    Outcome::supervised(emit::failed(ctx.json, &ctx.path[0], warnings, 130))
 }
 
 fn settled_run(

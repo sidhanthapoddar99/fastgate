@@ -62,9 +62,7 @@ fn the_command_never_starts_when_json_log_duplication_fails() {
     assert!(!marker.exists());
 }
 
-#[test]
-fn the_summary_writes_its_waits_and_bytes_in_the_one_shape_every_view_uses() {
-    use std::os::unix::process::ExitStatusExt;
+fn summary(ended: &Ended, exit_code: Option<i32>) -> Outcome {
     let report = Report {
         run: RunId::new("summary").expect("id"),
         project: "p".into(),
@@ -81,7 +79,7 @@ fn the_summary_writes_its_waits_and_bytes_in_the_one_shape_every_view_uses() {
         waited_ms: 850,
         wall_ms: 4_200,
         ended: "exited",
-        exit_code: Some(0),
+        exit_code,
         signal: None,
         measured: None,
         expected_ms: None,
@@ -89,13 +87,20 @@ fn the_summary_writes_its_waits_and_bytes_in_the_one_shape_every_view_uses() {
         left: 0,
         output: None,
     };
-    let out = outcome(
-        report,
-        &Ended::Exited(std::process::ExitStatus::from_raw(0)),
-        &["/bin/true".into()],
-        Vec::new(),
-    )
-    .expect("an outcome");
+    outcome(report, ended, &["/bin/true".into()], Vec::new()).expect("an outcome")
+}
+
+#[test]
+fn a_kill_at_the_memory_budget_is_named_as_one() {
+    let killed = Ended::Retired("memory budget exceeded: 3 GiB over 1 GiB".into());
+    let found = summary(&killed, None).all_diagnostics(false);
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].code.id, code::MEMORY_BUDGET_KILLED.id);
+}
+
+#[test]
+fn the_summary_writes_its_waits_and_bytes_in_the_one_shape_every_view_uses() {
+    let out = summary(&Ended::Exited(Default::default()), Some(0));
     assert_eq!(
         out.parts().0,
         "run summary ran `true` with 2 threads and 384.0 MiB after waiting 850ms: exited 0 in 4.2s\n"

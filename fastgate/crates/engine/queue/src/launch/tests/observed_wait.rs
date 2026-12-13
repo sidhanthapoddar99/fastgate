@@ -1,6 +1,6 @@
 //! An observed wait retires the run's tree on an interrupt before it returns.
 
-use super::{Ended, Finished, Interrupt, Launch, Lease, StartWait, planned};
+use super::{Ended, Finished, Interrupt, Lease, Role, StartWait, planned};
 use crate::machine::procs;
 use crate::scope::Slice;
 use std::ffi::OsString;
@@ -22,7 +22,7 @@ fn subprocess() {
 fn an_observed_wait_retires_the_tree_on_an_interrupt() {
     let root = tempfile::tempdir().expect("private store and payload files");
     let (_, mut lease, slice) = planned(root.path());
-    let interrupt = quiet();
+    let interrupt = Interrupt::manual();
     let ready = root.path().join("ready");
     let began = Instant::now();
     let (finished, payload) = std::thread::scope(|scope| {
@@ -31,9 +31,7 @@ fn an_observed_wait_retires_the_tree_on_an_interrupt() {
             interrupt.asked.store(true, Ordering::Relaxed);
             pin
         });
-        let finished = start(&mut lease, &interrupt, sleeper(&ready), root.path())
-            .wait_observed(&interrupt, |_| {})
-            .expect("the interrupt retires the run");
+        let finished = run(&mut lease, &interrupt, &sleeper(&ready), root.path());
         (finished, payload.join().expect("payload pin"))
     });
     assert_retired(&finished, &payload, &slice, began);
@@ -43,11 +41,9 @@ fn an_observed_wait_retires_the_tree_on_an_interrupt() {
 fn an_observed_wait_reports_a_command_that_ends_on_its_own() {
     let root = tempfile::tempdir().expect("private store");
     let (_, mut lease, slice) = planned(root.path());
-    let interrupt = quiet();
+    let interrupt = Interrupt::manual();
     let argv = ["/bin/sh", "-c", "exit 7"].map(OsString::from).to_vec();
-    let finished = start(&mut lease, &interrupt, argv, root.path())
-        .wait_observed(&interrupt, |_| {})
-        .expect("the run ends on its own");
+    let finished = run(&mut lease, &interrupt, &argv, root.path());
     assert!(
         matches!(finished.ended, Ended::Exited(status) if status.code() == Some(7)),
         "{finished:?}"
@@ -56,27 +52,21 @@ fn an_observed_wait_reports_a_command_that_ends_on_its_own() {
     assert!(!slice.dir().exists(), "the run's slice retired");
 }
 
-fn quiet() -> Interrupt {
-    Interrupt {
-        asked: Default::default(),
-        signals: Vec::new(),
-    }
-}
-
-fn start(
-    lease: &mut Lease,
-    interrupt: &Interrupt,
-    argv: Vec<OsString>,
-    root: &Path,
-) -> Box<super::Started> {
+fn run(lease: &mut Lease, interrupt: &Interrupt, argv: &[OsString], root: &Path) -> Finished {
     let wait = StartWait::For(Duration::from_secs(10));
     lease.launcher = Some(helper());
-    match lease.launch_observed(&argv, wait, interrupt, |cmd| {
-        cmd.env(fastgate_base::env::PRIVATE_QUEUE_ENV, root);
-    }) {
-        Ok(Launch::Started(started)) => started,
-        other => panic!("the payload did not start: {other:?}"),
-    }
+    lease
+        .run_to_end(
+            argv,
+            wait,
+            (Role::Command, interrupt),
+            |cmd| {
+                cmd.env(fastgate_base::env::PRIVATE_QUEUE_ENV, root);
+            },
+            |_| |_: &Path| {},
+        )
+        .expect("the run settles")
+        .expect("the payload starts")
 }
 
 fn assert_retired(finished: &Finished, payload: &rustix::fd::OwnedFd, slice: &Slice, at: Instant) {

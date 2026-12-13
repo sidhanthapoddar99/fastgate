@@ -1,21 +1,34 @@
-//! Dependency edges from validated target and prepare declarations.
+//! The jobs of each validated target, with the prepare steps each one needs.
 
 use super::runs::{Run, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// Identity within a frozen invocation. Prepare steps are shared, and a part keeps its parent.
+/// Identity within a frozen invocation. A part keeps its parent.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum JobId {
-    Step(String),
-    Prepare(usize),
     Target(String),
     Part { parent: String, name: String },
+}
+
+impl JobId {
+    /// The selected target, and its part when the job is one.
+    pub fn names(&self) -> (&str, Option<&str>) {
+        match self {
+            Self::Target(name) => (name, None),
+            Self::Part { parent, name } => (parent, Some(name)),
+        }
+    }
+
+    /// The configured run this job executes: the part itself, or the whole target.
+    pub fn run_name(&self) -> &str {
+        let (target, part) = self.names();
+        part.unwrap_or(target)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Leaf {
     pub id: JobId,
-    pub needs: BTreeSet<JobId>,
     pub prepares: Vec<String>,
 }
 
@@ -25,17 +38,12 @@ pub struct RunGraph(BTreeMap<String, Vec<Leaf>>);
 impl Leaf {
     fn new<'a>(id: JobId, names: impl IntoIterator<Item = &'a String>) -> Self {
         let mut seen = BTreeSet::new();
-        let prepares: Vec<_> = names
+        let prepares = names
             .into_iter()
             .filter(|name| seen.insert(*name))
             .cloned()
             .collect();
-        let needs = prepares.iter().cloned().map(JobId::Step).collect();
-        Self {
-            id,
-            needs,
-            prepares,
-        }
+        Self { id, prepares }
     }
 }
 
@@ -45,8 +53,7 @@ impl RunGraph {
         self.0.get(target).map(Vec::as_slice)
     }
 
-    // Config validation has already rejected unknown steps and nested parts. Prepare steps
-    // have no dependencies of their own, so the remaining edges cannot form a cycle.
+    // Config validation has already rejected unknown steps and nested parts.
     pub(super) fn compile(runs: &BTreeMap<String, Run>) -> Self {
         let mut graph = BTreeMap::new();
         for (name, run) in runs {

@@ -8,7 +8,7 @@ use super::super::builds;
 use super::share::{ShareMove, TargetShare};
 use super::{
     Channel, Command, Driver, Failed, Failure, ObservedExit, ObservedRun, Recipe, Retired,
-    TargetJob, WorkPhase, WorkerPlan, capture_fault, code, fault, output_fault, reports,
+    TargetJob, WorkerPlan, capture_fault, code, fault, output_fault, reports,
 };
 use crate::frame::LogDirectory;
 use crate::frame::worker::BuildFolder;
@@ -32,7 +32,6 @@ enum Settled {
     Judged(Box<reports::Packet>),
     NotRun(String),
     Expired(String),
-    Blocked(JobId),
     Stopped(String),
     Unjudged(Failure),
 }
@@ -58,7 +57,7 @@ impl Settled {
                 _ => Completion::Unjudged,
             },
             Self::Unjudged(_) => Completion::Unjudged,
-            Self::NotRun(_) | Self::Expired(_) | Self::Blocked(_) => Completion::NotRun,
+            Self::NotRun(_) | Self::Expired(_) => Completion::NotRun,
             Self::Stopped(_) => Completion::Stopped,
         }
     }
@@ -160,9 +159,8 @@ impl Driver<'_, '_> {
     fn place_builds(&self, graph: &Graph<RunId>) -> builds::Placed {
         let left: Vec<String> = graph
             .nodes()
-            .filter(|id| matches!(graph.state(id), Some(State::Ready | State::Waiting)))
-            .filter_map(|id| leaf(id).ok())
-            .map(|(target, _)| target.to_owned())
+            .filter(|id| graph.state(id) == Some(State::Ready))
+            .map(|id| id.names().0.to_owned())
             .collect();
         let (home, plan) = (self.home.root(), self.ctx.run_worker.as_ref());
         builds::place(self.lease, plan, home, self.work.loaded, &left)
@@ -260,7 +258,7 @@ impl Driver<'_, '_> {
             |id| ready.contains_key(id),
             |id| {
                 let threads = ready[id];
-                let (target, part) = leaf(id)?;
+                let (target, part) = id.names();
                 let mut logs = logs;
                 if matches!(id, JobId::Target(_))
                     && !self.work.loaded.config.runs[target].needs.is_empty()
@@ -336,8 +334,7 @@ impl Driver<'_, '_> {
             .filter_map(TargetShare::held)
             .collect();
         let ready = order::longest_first(batch).into_iter().map(|id| {
-            let (target, part) = leaf(id)?;
-            let name = part.unwrap_or(target);
+            let name = id.run_name();
             Ok((id.clone(), name, &self.work.loaded.config.runs[name].kind))
         });
         let folder = |id: &JobId| match self.build_pool(id) {
@@ -359,7 +356,7 @@ impl Driver<'_, '_> {
 
     /// The pool a leaf's Rust builds join, if any.
     fn build_pool(&self, id: &JobId) -> Option<fastgate_lang_rust::builds::group::BuildPool> {
-        let (target, part) = leaf(id).ok()?;
+        let (target, part) = id.names();
         crate::frame::worker::build_pool(&self.work.loaded.config, &self.groups, target, part)
     }
 
@@ -435,7 +432,7 @@ impl Driver<'_, '_> {
         command.args(&words[1..]);
         let check = self.lease.work_check();
         let check = |phase, deadline, authorize: &mut dyn FnMut() -> fastgate_diag::Result<()>| {
-            check(phase == WorkPhase::Preflight, deadline, &mut || {
+            check(phase, deadline, &mut || {
                 let stop = self
                     .stop
                     .lock()
@@ -520,14 +517,6 @@ impl From<fastgate_run::width::TooWide> for Failure {
 fn share(from: TargetShare, step: ShareMove) -> Result<TargetShare, Failure> {
     from.advance(step)
         .map_err(|illegal| fault(illegal.to_string()))
-}
-
-pub(super) fn leaf(id: &JobId) -> Result<(&str, Option<&str>), Failure> {
-    match id {
-        JobId::Target(name) => Ok((name, None)),
-        JobId::Part { parent, name } => Ok((parent, Some(name))),
-        _ => Err(fault("the graph selected an unsettled preparation")),
-    }
 }
 
 impl Batch {
@@ -654,14 +643,13 @@ impl Batch {
         }
         match self.graph.state(id) {
             None => Ok(None),
-            Some(State::Blocked(need)) => Ok(Some(Settled::Blocked(need.clone()))),
             Some(State::NotRun(_)) => Ok(Some(Settled::NotRun(
                 "the graph stopped before submission".into(),
             ))),
-            Some(State::Waiting | State::Ready) if self.interrupted => Ok(Some(Settled::NotRun(
+            Some(State::Ready) if self.interrupted => Ok(Some(Settled::NotRun(
                 "interrupted before submission".into(),
             ))),
-            Some(State::Waiting | State::Ready) if let Some(why) = self.stranded() => {
+            Some(State::Ready) if let Some(why) = self.stranded() => {
                 Ok(Some(Settled::NotRun(format!(
                     "a started target's processes could not be shown retired, so its width was \
                      kept: {why}"

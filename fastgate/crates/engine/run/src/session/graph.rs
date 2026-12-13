@@ -1,15 +1,15 @@
-//! Dependency readiness for one frozen selection. Queue handles identify submitted work.
+//! What may start in one frozen selection. Queue handles identify submitted work.
 
 use super::{StopReason, parts::Selection};
 use crate::contract::Filter;
 use fastgate_diag::{Diagnostic, codes::queue::COMMAND_NOT_RUN};
 use fastgate_workspace::config::{JobId, RunGraph, build::graph::Leaf};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// The terminal evidence a queue adapter may give the graph.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Completion {
-    /// A verified pass, retired tree and verified publication of any required outputs.
+    /// A verified pass and a retired tree.
     Passed,
     Filtered,
     Failed(StopReason),
@@ -27,12 +27,10 @@ pub enum Observation {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum State<'a> {
-    Waiting,
+pub enum State {
     Ready,
     Submitted,
     Finished(Completion),
-    Blocked(&'a JobId),
     NotRun(StopReason),
 }
 
@@ -85,11 +83,6 @@ impl<H: Eq> Phase<H> {
     }
 }
 
-struct Node<H> {
-    needs: BTreeSet<JobId>,
-    phase: Phase<H>,
-}
-
 enum Admission {
     Open,
     Closed { trigger: JobId, reason: StopReason },
@@ -102,21 +95,16 @@ pub fn verify_serial_recipe(
     part: Option<&str>,
     filter: Option<&Filter>,
 ) -> fastgate_diag::Result<()> {
-    let mut recipes = targets
-        .iter()
-        .filter_map(|target| graph.leaves(target))
-        .flat_map(|leaves| selected_leaves(leaves, part, filter))
-        .filter(|leaf| !leaf.prepares.is_empty());
+    let mut recipes = recipes(graph, targets, part, filter);
     let Some(first) = recipes.next() else {
         return Ok(());
     };
     let Some(other) = recipes.find(|leaf| leaf.prepares != first.prepares) else {
         return Ok(());
     };
-    let name = |id: &JobId| match id {
-        JobId::Target(target) => target.clone(),
-        JobId::Part { parent, name } => format!("{parent}::{name}"),
-        _ => unreachable!("a configured leaf"),
+    let name = |id: &JobId| match id.names() {
+        (target, None) => target.to_owned(),
+        (parent, Some(name)) => format!("{parent}::{name}"),
     };
     Err(Diagnostic::error(
         &COMMAND_NOT_RUN,
@@ -128,6 +116,36 @@ pub fn verify_serial_recipe(
             other.prepares.join(", "),
         ),
     ).into())
+}
+
+/// Every prepare step the selection needs, once: job by job, and by name within one job.
+pub fn steps<'a>(
+    graph: &'a RunGraph,
+    targets: &'a [String],
+    filter: Option<&Filter>,
+) -> Vec<&'a str> {
+    let mut steps = Vec::new();
+    for leaf in recipes(graph, targets, None, filter) {
+        let mut names: Vec<_> = leaf.prepares.iter().map(String::as_str).collect();
+        names.retain(|name| !steps.contains(name));
+        names.sort_unstable();
+        steps.extend(names);
+    }
+    steps
+}
+
+/// The selected leaves that need a prepare step.
+fn recipes<'a>(
+    graph: &'a RunGraph,
+    targets: &'a [String],
+    part: Option<&str>,
+    filter: Option<&Filter>,
+) -> impl Iterator<Item = &'a Leaf> {
+    targets
+        .iter()
+        .filter_map(|target| graph.leaves(target))
+        .flat_map(move |leaves| selected_leaves(leaves, part, filter))
+        .filter(|leaf| !leaf.prepares.is_empty())
 }
 
 fn selected_leaves<'a>(
@@ -144,16 +162,16 @@ fn selected_leaves<'a>(
     })
 }
 
-/// Owns the selected dependency graph and fail-fast policy. The queue owns resource admission.
+/// Owns the selected jobs and fail-fast policy. The queue owns resource admission.
 pub struct Graph<H> {
-    jobs: BTreeMap<JobId, Node<H>>,
+    jobs: BTreeMap<JobId, Phase<H>>,
     order: Vec<JobId>,
     admission: Admission,
     fail_fast: bool,
 }
 
 impl<H: Eq> Graph<H> {
-    /// Select the executable leaves and share each named preparation job across the selection.
+    /// Select the executable leaves. Each one's own worker runs its prepare commands.
     /// An unknown executable target is returned by name.
     pub fn select(
         graph: &RunGraph,
@@ -166,25 +184,9 @@ impl<H: Eq> Graph<H> {
         for target in targets {
             let leaves = graph.leaves(target).ok_or_else(|| target.clone())?;
             for leaf in selected_leaves(leaves, None, filter) {
-                for step in &leaf.needs {
-                    jobs.entry(step.clone()).or_insert_with(|| {
-                        order.push(step.clone());
-                        Node {
-                            needs: BTreeSet::new(),
-                            phase: Phase::Pending,
-                        }
-                    });
-                }
-                if !jobs.contains_key(&leaf.id) {
+                if jobs.insert(leaf.id.clone(), Phase::Pending).is_none() {
                     order.push(leaf.id.clone());
                 }
-                jobs.insert(
-                    leaf.id.clone(),
-                    Node {
-                        needs: leaf.needs.clone(),
-                        phase: Phase::Pending,
-                    },
-                );
             }
         }
         Ok(Self {
@@ -199,60 +201,18 @@ impl<H: Eq> Graph<H> {
         self.order.iter()
     }
 
-    /// Leave each leaf's prepare commands to its own worker.
-    pub fn prepare_in_leaves(&mut self) -> Result<(), EventError> {
-        if self.jobs.keys().any(|id| matches!(id, JobId::Prepare(_)))
-            || self
-                .jobs
-                .values()
-                .any(|node| !matches!(node.phase, Phase::Pending))
-        {
-            return Err(EventError::UnexpectedEvent);
-        }
-        let leaf = |id: &JobId| !matches!(id, JobId::Step(_));
-        self.order.retain(leaf);
-        self.jobs.retain(|id, node| {
-            node.needs.retain(leaf);
-            leaf(id)
-        });
-        Ok(())
-    }
-
-    pub fn state(&self, id: &JobId) -> Option<State<'_>> {
-        let node = self.jobs.get(id)?;
-        Some(match node.phase {
-            Phase::Pending => self.pending(node),
-            Phase::Submitted(_) | Phase::CaseFailed(_) => State::Submitted,
-            Phase::Finished(result) => State::Finished(result),
+    pub fn state(&self, id: &JobId) -> Option<State> {
+        Some(match (self.jobs.get(id)?, &self.admission) {
+            (Phase::Pending, Admission::Closed { reason, .. }) => State::NotRun(*reason),
+            (Phase::Pending, Admission::Open) => State::Ready,
+            (Phase::Submitted(_) | Phase::CaseFailed(_), _) => State::Submitted,
+            (Phase::Finished(result), _) => State::Finished(*result),
         })
     }
 
-    fn pending<'a>(&'a self, node: &'a Node<H>) -> State<'a> {
-        let mut ready = true;
-        for need in &node.needs {
-            match self.jobs[need].phase {
-                Phase::Finished(Completion::Passed) => {}
-                Phase::Finished(_) | Phase::CaseFailed(_) => return State::Blocked(need),
-                _ => ready = false,
-            }
-        }
-        match self.admission {
-            Admission::Closed { reason, .. } => State::NotRun(reason),
-            Admission::Open if ready => State::Ready,
-            Admission::Open => State::Waiting,
-        }
-    }
-
-    /// Publish every ready node. Submission returns an exact handle before waiting for a grant.
-    /// On a submit error, the caller must close its queue invocation to settle outstanding jobs.
-    pub fn submit_ready<E>(
-        &mut self,
-        submit: impl FnMut(&JobId) -> Result<H, E>,
-    ) -> Result<(), (JobId, E)> {
-        self.submit_ready_where(|_| true, submit)
-    }
-
-    /// Also apply a dispatch gate before publishing any queue registration.
+    /// Publish every ready job that `eligible` lets through. Submission returns an exact handle
+    /// before waiting for a grant. On a submit error, the caller must close its queue invocation to
+    /// settle outstanding jobs.
     pub fn submit_ready_where<E>(
         &mut self,
         eligible: impl Fn(&JobId) -> bool,
@@ -268,7 +228,6 @@ impl<H: Eq> Graph<H> {
             self.jobs
                 .get_mut(&id)
                 .expect("a selected job")
-                .phase
                 .advance(Move::Submit(handle))
                 .expect("a ready job is pending");
         }
@@ -277,8 +236,8 @@ impl<H: Eq> Graph<H> {
 
     /// Stop after reconciling a failed submission with the queue's invocation fence.
     pub fn reject_submission(&mut self, id: &JobId) -> Result<(), EventError> {
-        let node = self.jobs.get_mut(id).ok_or(EventError::UnknownJob)?;
-        node.phase.advance(Move::SubmitFailed)?;
+        let phase = self.jobs.get_mut(id).ok_or(EventError::UnknownJob)?;
+        phase.advance(Move::SubmitFailed)?;
         self.stop(id, StopReason::CouldNotRun);
         Ok(())
     }
@@ -291,8 +250,8 @@ impl<H: Eq> Graph<H> {
         handle: H,
         event: Observation,
     ) -> Result<Option<StopReason>, EventError> {
-        let node = self.jobs.get_mut(id).ok_or(EventError::UnknownJob)?;
-        node.phase.advance(Move::Observe(handle, event))?;
+        let phase = self.jobs.get_mut(id).ok_or(EventError::UnknownJob)?;
+        phase.advance(Move::Observe(handle, event))?;
         let failure = match event {
             Observation::CaseFailed => Some(StopReason::CaseFailure),
             Observation::Finished(Completion::Failed(reason)) => Some(reason),

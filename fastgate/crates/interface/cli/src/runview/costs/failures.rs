@@ -80,8 +80,7 @@ fn finding(rung: &Rung<'_>) -> Option<Failed> {
 /// and a target that another one stopped, or that never started, has no fault of its own: its row
 /// carries the state it was left in.
 fn of_target(name: &str, target: &Value, report: &Value) -> Option<Failed> {
-    const NO_FAULT: [&str; 6] = [
-        "blocked",
+    const NO_FAULT: [&str; 5] = [
         "not_started",
         "expired_before_exec",
         "fail_fast_before_exec",

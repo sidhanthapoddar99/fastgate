@@ -78,11 +78,7 @@ impl<'a> Claim<'a> {
 /// The gate's coverage rule, the one copy every caller applies. Each changed gate source must be
 /// covered by a passing unit on the rung that `kind` checks, so a formatter never supplies lint
 /// coverage. A failed unit already fails the rung, so no coverage diagnostic is added then.
-pub(in crate::commands) fn rule(
-    kind: Kind,
-    sources: &[String],
-    claims: &[Claim<'_>],
-) -> Option<Diagnostic> {
+fn rule(kind: Kind, sources: &[String], claims: &[Claim<'_>]) -> Option<Diagnostic> {
     if claims.iter().any(|claim| claim.status == Status::Failed) {
         return None;
     }
@@ -124,11 +120,5 @@ pub(super) fn uncovered(
         .iter()
         .map(|unit| Claim::of(loaded.config.model.targets[unit.name()].rung, unit))
         .collect();
-    rule_for(pick, &claims)
-}
-
-/// The rule over a pick's changed gate sources, for any caller that holds the pick: the worker
-/// with its results, or a caller that credits stored passes with the covered sets kept with them.
-pub(in crate::commands) fn rule_for(pick: &Pick, claims: &[Claim<'_>]) -> Option<Diagnostic> {
-    rule(pick.kind, &pick.gate_sources, claims)
+    rule(pick.kind, &pick.gate_sources, &claims)
 }

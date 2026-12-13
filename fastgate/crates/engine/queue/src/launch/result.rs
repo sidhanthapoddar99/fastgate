@@ -1,6 +1,6 @@
-use super::{HandoffWait, TempUsage};
+use super::{HandoffWait, MEMORY_BUDGET_KILLED, TempUsage, write_cap};
 use crate::history::Measured;
-use fastgate_diag::{Diagnostic, codes::queue as code};
+use fastgate_diag::{Code, Diagnostic, codes::queue as code};
 use std::process::ExitStatus;
 
 /// How the command ended.
@@ -13,6 +13,18 @@ pub enum Ended {
     NotRun(String),
     /// A runtime resource limit stopped the run: why.
     Retired(String),
+}
+
+/// The code a retirement is reported under, told by the words it begins with: a kill at the memory
+/// budget has its own, apart from the write cap and the memory floor.
+pub fn retirement_code(why: &str) -> &'static Code {
+    if why.starts_with(write_cap::EXCEEDED) {
+        &code::COMMAND_NOT_RUN
+    } else if why.starts_with(MEMORY_BUDGET_KILLED) {
+        &code::MEMORY_BUDGET_KILLED
+    } else {
+        &code::FLOOR_BROKEN
+    }
 }
 
 /// A finished command.

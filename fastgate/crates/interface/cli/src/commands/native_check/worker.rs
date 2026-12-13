@@ -12,8 +12,8 @@ use crate::frame::emit::Printed;
 use crate::frame::spec::{Ctx, Exit, Failure, Outcome};
 use fastgate_base::RunId;
 use fastgate_diag::{Diagnostic, codes::queue as code};
-use fastgate_queue::launch::{Interrupt, StartWait};
-use fastgate_queue::{Ended, Finished, Launch, Queue};
+use fastgate_queue::launch::{Interrupt, Role, StartWait, retirement_code};
+use fastgate_queue::{Ended, Finished, Queue};
 use fastgate_schedule::{Class, Request, Wait};
 use fastgate_workspace::check::{Tool, Unit};
 use fastgate_workspace::config::Loaded;
@@ -200,14 +200,15 @@ fn start(
     };
     let args = crate::frame::worker_args(&plan).map_err(report_fault)?;
     let interrupt = Interrupt::catch().map_err(report_fault)?;
-    let finished = lease
-        .launch_observed(&args, StartWait::For(wait), &interrupt, |cmd| {
+    let finished = lease.run_to_end(
+        &args,
+        StartWait::For(wait),
+        (Role::Command, &interrupt),
+        |cmd| {
             cmd.stdout(out).stderr(err);
-        })
-        .and_then(|launch| match launch {
-            Launch::Started(started) => started.wait_observed(&interrupt, |_| {}).map(Some),
-            Launch::Cancelled => Ok(None),
-        });
+        },
+        |_| |_: &std::path::Path| {},
+    );
     let kind = pick.kind;
     if interrupt.requested() {
         let when = match &finished {
@@ -240,7 +241,7 @@ fn start(
             format!("{} was cancelled before it started", kind.name()),
         )
     })?;
-    let exit = worker_exit(kind, &finished).map_err(|mut failure| {
+    let exit = worker_exit(kind, &finished.ended, finished.left).map_err(|mut failure| {
         failure.0.extend_from_slice(&warnings);
         failure
     })?;
@@ -264,9 +265,9 @@ fn start(
     })
 }
 
-fn worker_exit(kind: Kind, finished: &Finished) -> Result<u8, Failure> {
-    match &finished.ended {
-        Ended::Exited(status) if finished.left == 0 => status
+fn worker_exit(kind: Kind, ended: &Ended, left: usize) -> Result<u8, Failure> {
+    match ended {
+        Ended::Exited(status) if left == 0 => status
             .code()
             .and_then(|n| u8::try_from(n).ok())
             .ok_or_else(|| fault(format!("the {} worker ended with {status}", kind.name()))),
@@ -280,7 +281,7 @@ fn worker_exit(kind: Kind, finished: &Finished) -> Result<u8, Failure> {
         )
         .into()),
         Ended::NotRun(why) => Err(fault(why)),
-        Ended::Retired(why) => Err(Diagnostic::error(&code::FLOOR_BROKEN, why).into()),
+        Ended::Retired(why) => Err(Diagnostic::error(retirement_code(why), why).into()),
     }
 }
 
@@ -380,6 +381,13 @@ fn report_fault(error: impl std::fmt::Display) -> Failure {
 #[cfg(test)]
 mod width_tests {
     use super::*;
+
+    #[test]
+    fn a_kill_at_the_memory_budget_is_named_as_one() {
+        let killed = Ended::Retired("memory budget exceeded: 3 GiB over 1 GiB".into());
+        let failure = worker_exit(Kind::Lint, &killed, 0).expect_err("no verdict");
+        assert_eq!(failure.0[0].code.id, code::MEMORY_BUDGET_KILLED.id);
+    }
 
     fn unit(tool: Tool, root: &str) -> Unit {
         Unit {

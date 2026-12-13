@@ -432,6 +432,40 @@ impl Drop for HeldStart {
     }
 }
 
+/// A refusal or a cancel before the start runs nothing, and each says which of them it was.
+#[test]
+fn a_launch_that_may_not_start_is_refused_or_cancelled_before_its_payload() {
+    let root = tempfile::tempdir().expect("private store");
+    let store = Store::at(&root.path().join("queue")).expect("store");
+    let mut lease = full_width(&store, root.path()).expect("a lease with no scope");
+    let interrupt = Interrupt::manual();
+    let marker = root.path().join("unexpected-payload");
+    let argv = ["touch".into(), marker.clone().into_os_string()];
+    let launch = |lease: &mut Lease, role| {
+        lease.run_to_end(
+            &argv,
+            StartWait::No,
+            (role, &interrupt),
+            |_| {},
+            |_| -> fn(&Path) { panic!("nothing may start") },
+        )
+    };
+    let gate = launch(&mut lease, Role::Gate);
+    let own = fastgate_exec::isolation::Backend::host().map(|host| host.kind());
+    let own = own.unwrap_or(fastgate_exec::capabilities::Kind::platform());
+    assert_eq!(gate.expect_err("no scope").cause, own.gate_refusal());
+    let held = lease.file.take();
+    let fault = launch(&mut lease, Role::WriteCapped(1)).expect_err("an enclosing run's lease");
+    assert_eq!(fault.cause, "a write cap requires a new run lease");
+    lease.file = held;
+    interrupt
+        .asked
+        .store(true, std::sync::atomic::Ordering::Relaxed);
+    let cancelled = launch(&mut lease, Role::Command);
+    assert!(matches!(cancelled, Ok(None)), "{cancelled:?}");
+    assert!(!marker.exists());
+}
+
 #[test]
 fn an_interrupted_accepted_job_holds_its_grant_until_the_exact_slice_retires() {
     check_held_create(true);

@@ -3,7 +3,7 @@
 use crate::machine::units::group::tree;
 use crate::scope::HeldUnit;
 
-pub const EXCEEDED: &str = "write cap exceeded";
+pub(super) const EXCEEDED: &str = "write cap exceeded";
 
 pub(super) struct Meter {
     limit: u64,

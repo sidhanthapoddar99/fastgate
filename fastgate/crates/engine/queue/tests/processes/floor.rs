@@ -105,7 +105,7 @@ fn a_capped_allocation_is_retired_with_an_observed_peak() {
 
 #[test]
 fn a_sampled_write_cap_stops_the_owned_live_tree() {
-    use fastgate_queue::launch::{Interrupt, StartWait};
+    use fastgate_queue::launch::{Interrupt, Role, StartWait};
     let _one = serial();
     // The sampled cap counts storage I/O. The system temp directory can be tmpfs.
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR"))
@@ -130,18 +130,20 @@ fn a_sampled_write_cap_stops_the_owned_live_tree() {
         dir.path().join("writes").into_os_string(),
     ];
     let interrupt = Interrupt::catch().expect("interrupt");
-    let started = helper::started(lease.launch_observed_with_write_cap(
-        &payload,
-        StartWait::No,
-        &interrupt,
-        Some(8 << 20),
-        |cmd| {
-            cmd.stdin(input);
-        },
-    ));
-    // Waiting answers the launcher's foreground authorization. The payload holds after writing
-    // so its normal completion cannot be confused with a live write-cap stop.
-    let finished = started.wait_observed(&interrupt, |_| {}).expect("settled");
+    // The payload holds after writing so its normal completion cannot be confused with a live
+    // write-cap stop.
+    let finished = lease
+        .run_to_end(
+            &payload,
+            StartWait::No,
+            (Role::WriteCapped(8 << 20), &interrupt),
+            |cmd| {
+                cmd.stdin(input);
+            },
+            |_| |_: &Path| {},
+        )
+        .expect("settled")
+        .expect("started");
     assert!(
         matches!(finished.ended, Ended::Retired(ref why) if why.starts_with("write cap exceeded")),
         "{finished:?}"

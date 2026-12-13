@@ -80,17 +80,6 @@
             }
           }
         },
-        "publication": {
-          "type": "object",
-          "required": ["status", "target", "part"],
-          "additionalProperties": false,
-          "properties": {
-            "status": { "const": "incomplete" },
-            "target": { "type": "string" },
-            "part": { "type": ["string", "null"] }
-          },
-          "description": "The ready job whose queue ticket could not be published."
-        },
         "targets": {
           "type": "array",
           "items": {
@@ -495,7 +484,7 @@
       }
     },
     "missing_state": {
-      "enum": ["blocked", "not_started", "expired_before_exec", "fail_fast_before_exec", "fail_fast_after_exec", "stopped", "unjudged"]
+      "enum": ["not_started", "expired_before_exec", "fail_fast_before_exec", "fail_fast_after_exec", "stopped", "unjudged"]
     },
     "verdict_cache": {
       "type": "object",
@@ -582,7 +571,6 @@
           "description": "passed, failed, not_run (a case or the target could not run or be judged; exits 3) or no_tests (the runner found no case; exits 1)."
         },
         "state": { "$ref": "#/$defs/missing_state" },
-        "blocked_by": { "type": "string" },
         "tool": {
           "type": [
             "string",
@@ -712,7 +700,6 @@
         "status": { "enum": ["passed", "failed", "not_run", "no_tests", "filtered", "stopped", "unjudged"] },
         "reason": { "enum": ["case_failure", "build_failure", "could_not_run"] },
         "state": { "$ref": "#/$defs/missing_state" },
-        "blocked_by": { "type": "string" },
         "cases": {
           "oneOf": [
             { "$ref": "#/$defs/counts" },

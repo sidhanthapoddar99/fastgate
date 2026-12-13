@@ -200,7 +200,6 @@ fn a_target_is_given_no_cause_but_its_own() {
             target("silent", "failed"),
             target("unsaid", "not_run"),
             target("gone", "not_run"),
-            left("blocked"),
             left("not_started"),
             left("fail_fast_before_exec"),
             left("fail_fast_after_exec"),

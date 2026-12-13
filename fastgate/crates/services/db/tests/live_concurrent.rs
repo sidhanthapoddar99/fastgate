@@ -993,23 +993,21 @@ fn session() {
     ];
     let file = s.opened.run_file.clone();
     let interrupt = fastgate_queue::launch::Interrupt::catch().expect("watch fixture interrupts");
-    let fastgate_queue::Launch::Started(started) = s
+    let finished = s
         .lease()
-        .launch_observed(
+        .run_to_end(
             &argv,
             fastgate_queue::launch::StartWait::No,
-            &interrupt,
+            (fastgate_queue::launch::Role::Command, &interrupt),
             |cmd| {
                 cmd.envs(env)
                     .env("FG_HELPER", "wrapper")
                     .env("FG_RUN_FILE", file);
             },
+            |_| |_: &std::path::Path| {},
         )
-        .expect("queue starts the case")
-    else {
-        panic!("not started");
-    };
-    let finished = started.wait_observed(&interrupt, |_| {}).expect("ran");
+        .expect("queue runs the case")
+        .expect("not cancelled");
     let _ = s.close();
     let fastgate_queue::Ended::Exited(status) = finished.ended else {
         panic!("did not run");

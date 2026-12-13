@@ -5,6 +5,7 @@ use fastgate_base::RunId;
 use fastgate_base::process::Identity;
 use fastgate_exec::isolation::Backend;
 use fastgate_exec::isolation::handle::{Handle, Membership};
+use fastgate_exec::process::owned::WorkPhase;
 use fastgate_schedule::model;
 use std::time::Duration;
 
@@ -163,7 +164,7 @@ impl Lease {
     pub fn work_check(
         &self,
     ) -> impl Fn(
-        bool,
+        WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()>
@@ -176,7 +177,7 @@ impl Lease {
         &self,
         direct: bool,
     ) -> impl Fn(
-        bool,
+        WorkPhase,
         Option<std::time::Instant>,
         &mut dyn FnMut() -> fastgate_diag::Result<()>,
     ) -> fastgate_diag::Result<()>
@@ -191,7 +192,8 @@ impl Lease {
             .iter()
             .map(|file| file.path().to_owned())
             .collect::<Vec<_>>();
-        move |wait_for_memory, deadline, authorize| {
+        move |phase, deadline, authorize| {
+            let wait_for_memory = phase == WorkPhase::Preflight;
             // A worker's producer must recheck its own output claims. A sibling's paths
             // remain charged for disk admission and cannot prevent unrelated producers.
             let includes_claim = |run: &RunId| claims.contains(&store.lease_path(run));

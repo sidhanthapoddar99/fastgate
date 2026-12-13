@@ -182,26 +182,7 @@ impl Started {
         self.wait_with(|| false, |_| {}, false)
     }
 
-    /// Waits through a caller's terminal interrupt, asking the launcher to retire its tree.
-    pub fn wait_observed(
-        self,
-        interrupt: &super::Interrupt,
-        observe: impl FnMut(&std::path::Path),
-    ) -> fastgate_diag::Result<Finished> {
-        self.wait_with(|| interrupt.requested(), observe, false)
-    }
-
-    /// Let a verified coordinator stop its workers and write a partial receipt.
-    /// The queue still stops the entire tree if that does not complete within its grace.
-    pub fn wait_for_coordinator(
-        self,
-        interrupt: &super::Interrupt,
-        observe: impl FnMut(&Path),
-    ) -> fastgate_diag::Result<Finished> {
-        self.wait_with(|| interrupt.requested(), observe, true)
-    }
-
-    fn wait_with(
+    pub(super) fn wait_with(
         mut self,
         interrupted: impl Fn() -> bool,
         observe: impl FnMut(&std::path::Path),

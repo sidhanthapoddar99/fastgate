@@ -1,6 +1,6 @@
 use super::*;
 use crate::CaseId;
-use fastgate_workspace::config::{Find, LoadOptions};
+use fastgate_workspace::config::{Config, Find, LoadOptions};
 
 const PROJECT: &str = r#"
 [step.prepare]
@@ -29,19 +29,18 @@ runner = 'command'
 command = ['true']
 "#;
 
-fn graph(filter: Option<&Filter>, fail_fast: bool) -> Graph<u32> {
+fn project() -> (Config, [String; 3]) {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("fastgate.toml"), PROJECT).unwrap();
-    let config =
-        fastgate_workspace::config::load(&LoadOptions::files_only(Find::Upward(dir.path().into())))
-            .expect("the fixture config is valid")
-            .config;
+    let options = LoadOptions::files_only(Find::Upward(dir.path().into()));
+    let loaded = fastgate_workspace::config::load(&options).expect("the fixture config is valid");
     let chosen = ["assemble", "consumer", "peer"].map(str::to_owned);
-    Graph::select(&config.graph, &chosen, filter, fail_fast).unwrap()
+    (loaded.config, chosen)
 }
 
-fn step(name: &str) -> JobId {
-    JobId::Step(name.into())
+fn graph(filter: Option<&Filter>, fail_fast: bool) -> Graph<u32> {
+    let (config, chosen) = project();
+    Graph::select(&config.graph, &chosen, filter, fail_fast).unwrap()
 }
 
 fn target(name: &str) -> JobId {
@@ -62,8 +61,12 @@ struct Queue {
 
 impl Queue {
     fn publish(&mut self, graph: &mut Graph<u32>) {
+        self.publish_where(graph, |_| true);
+    }
+
+    fn publish_where(&mut self, graph: &mut Graph<u32>, eligible: impl Fn(&JobId) -> bool) {
         graph
-            .submit_ready(|id| {
+            .submit_ready_where(eligible, |id| {
                 self.submitted.push(id.clone());
                 Ok::<_, ()>(self.submitted.len() as u32)
             })
@@ -87,114 +90,73 @@ impl Queue {
 }
 
 #[test]
-fn independent_jobs_publish_before_any_grant_and_a_shared_step_unlocks_each_consumer_once() {
+fn every_job_publishes_once_before_any_grant_and_only_where_it_is_eligible() {
     let mut graph = graph(None, true);
     let mut queue = Queue::default();
-    assert_eq!(graph.state(&part("first")), Some(State::Waiting));
-    assert_eq!(graph.state(&part("second")), Some(State::Waiting));
+    let peer = target("peer");
+    queue.publish_where(&mut graph, |id| *id == peer);
+    assert_eq!(graph.state(&peer), Some(State::Submitted));
+    assert_eq!(graph.state(&part("first")), Some(State::Ready));
     queue.publish(&mut graph);
-    assert_eq!(
-        queue.submitted,
-        [step("local"), step("prepare"), target("peer")]
-    );
     queue.publish(&mut graph);
-    assert_eq!(
-        queue.submitted.len(),
-        3,
-        "waiting for terminal queue evidence"
-    );
-
-    assert_eq!(
-        queue.retired(&mut graph, &step("prepare"), Completion::Passed),
-        None
-    );
-    assert_eq!(graph.state(&part("second")), Some(State::Ready));
-    assert_eq!(graph.state(&part("first")), Some(State::Waiting));
-    queue.publish(&mut graph);
-    assert_eq!(&queue.submitted[3..], &[part("second"), target("consumer")]);
-    assert_eq!(
-        queue.retired(&mut graph, &step("local"), Completion::Passed),
-        None
-    );
-    queue.publish(&mut graph);
-    assert_eq!(queue.submitted.last(), Some(&part("first")));
-    assert_eq!(queue.submitted.len(), 6);
+    let all = [peer, part("first"), part("second"), target("consumer")];
+    assert_eq!(queue.submitted, all);
 }
 
 #[test]
-fn an_exact_part_filter_never_submits_the_other_parts_private_step() {
-    let mut graph = graph(Some(&Filter::Case(CaseId("second::example".into()))), true);
+fn an_exact_part_filter_never_selects_the_other_parts_private_step() {
+    let filter = Filter::Case(CaseId("second::example".into()));
+    let mut graph = graph(Some(&filter), true);
     let mut queue = Queue::default();
     queue.publish(&mut graph);
-    assert_eq!(queue.submitted, [step("prepare"), target("peer")]);
+    let left = [part("second"), target("consumer"), target("peer")];
+    assert_eq!(queue.submitted, left);
     assert_eq!(graph.state(&part("first")), None);
-    assert_eq!(graph.state(&step("local")), None);
+    let (config, chosen) = project();
+    assert_eq!(steps(&config.graph, &chosen, Some(&filter)), ["prepare"]);
+    assert_eq!(steps(&config.graph, &chosen, None), ["local", "prepare"]);
 }
 
 #[test]
 fn an_early_verified_failure_fences_ready_work_and_keeps_exact_sibling_outcomes() {
     let mut graph = graph(None, true);
     let mut queue = Queue::default();
-    queue.publish(&mut graph);
-    let peer = target("peer");
-    let handle = queue.handle(&peer);
+    let (peer, first) = (target("peer"), part("first"));
+    queue.publish_where(&mut graph, |id| *id == peer || *id == first);
     assert_eq!(
-        graph.observe(&peer, handle, Observation::CaseFailed),
+        graph.observe(&peer, queue.handle(&peer), Observation::CaseFailed),
         Ok(Some(StopReason::CaseFailure))
     );
     assert_eq!(
-        queue.retired(&mut graph, &step("prepare"), Completion::Stopped),
-        None
-    );
-    assert_eq!(
-        queue.retired(&mut graph, &step("local"), Completion::NotRun),
-        None
-    );
-    assert_eq!(
-        graph.state(&part("second")),
-        Some(State::Blocked(&step("prepare")))
+        queue.retired(&mut graph, &first, Completion::Stopped),
+        None,
+        "only the first failure closes the graph"
     );
     queue.publish(&mut graph);
-    assert_eq!(queue.submitted.len(), 3);
+    assert_eq!(queue.submitted.len(), 2);
+    let failed = Completion::Failed(StopReason::CaseFailure);
+    assert_eq!(queue.retired(&mut graph, &peer, failed), None);
+    assert_eq!(graph.stopped(), Some((&peer, StopReason::CaseFailure)));
     assert_eq!(
-        queue.retired(
-            &mut graph,
-            &peer,
-            Completion::Failed(StopReason::CaseFailure)
-        ),
-        None
-    );
-    assert_eq!(
-        graph.state(&step("prepare")),
+        graph.state(&first),
         Some(State::Finished(Completion::Stopped))
     );
     assert_eq!(
-        graph.state(&step("local")),
-        Some(State::Finished(Completion::NotRun))
+        graph.state(&part("second")),
+        Some(State::NotRun(StopReason::CaseFailure))
     );
 }
 
 #[test]
-fn opting_out_keeps_independent_work_eligible_but_a_failed_need_stays_blocked() {
+fn opting_out_keeps_the_other_jobs_eligible_after_a_case_failure() {
     let mut graph = graph(None, false);
     let mut queue = Queue::default();
+    let peer = target("peer");
+    queue.publish_where(&mut graph, |id| *id == peer);
+    let failed = Completion::Failed(StopReason::CaseFailure);
+    assert_eq!(queue.retired(&mut graph, &peer, failed), None);
     queue.publish(&mut graph);
-    let failed = step("local");
-    assert_eq!(
-        queue.retired(
-            &mut graph,
-            &failed,
-            Completion::Failed(StopReason::CaseFailure)
-        ),
-        None
-    );
-    assert_eq!(
-        queue.retired(&mut graph, &step("prepare"), Completion::Passed),
-        None
-    );
-    queue.publish(&mut graph);
-    assert_eq!(&queue.submitted[3..], &[part("second"), target("consumer")]);
-    assert_eq!(graph.state(&part("first")), Some(State::Blocked(&failed)));
+    assert_eq!(queue.submitted.len(), 4);
 }
 
 #[test]
@@ -209,90 +171,82 @@ fn build_or_evidence_failures_fence_new_work_under_either_policy() {
         ] {
             let mut graph = graph(None, fail_fast);
             let mut queue = Queue::default();
-            queue.publish(&mut graph);
-            assert_eq!(
-                queue.retired(&mut graph, &target("peer"), outcome),
-                Some(reason)
-            );
-            queue.retired(&mut graph, &step("prepare"), Completion::Passed);
+            let peer = target("peer");
+            queue.publish_where(&mut graph, |id| *id == peer);
+            assert_eq!(queue.retired(&mut graph, &peer, outcome), Some(reason));
             assert_eq!(graph.state(&part("second")), Some(State::NotRun(reason)));
             queue.publish(&mut graph);
-            assert_eq!(queue.submitted.len(), 3);
+            assert_eq!(queue.submitted.len(), 1);
         }
     }
 }
 
 #[test]
-fn foreign_duplicate_and_contradictory_events_release_no_dependency() {
+fn foreign_duplicate_and_contradictory_events_change_no_job() {
     let mut graph = graph(None, false);
-    let prepare = step("prepare");
+    let consumer = target("consumer");
     let pass = Observation::Finished(Completion::Passed);
+    let refused = Err(EventError::UnexpectedEvent);
+    assert_eq!(graph.observe(&consumer, 1, pass), refused, "not submitted");
     assert_eq!(
-        graph.observe(&prepare, 1, pass),
-        Err(EventError::UnexpectedEvent)
-    );
-    assert_eq!(
-        graph.observe(&step("missing"), 1, pass),
+        graph.observe(&target("missing"), 1, pass),
         Err(EventError::UnknownJob)
     );
     let mut queue = Queue::default();
     queue.publish(&mut graph);
-    let wrong = queue.handle(&step("local"));
-    let correct = queue.handle(&prepare);
-    assert_eq!(
-        graph.observe(&prepare, wrong, pass),
-        Err(EventError::UnexpectedEvent)
-    );
-    assert_eq!(
-        graph.observe(&prepare, correct, Observation::CaseFailed),
-        Ok(None)
-    );
-    assert_eq!(
-        graph.observe(&prepare, correct, Observation::CaseFailed),
-        Err(EventError::UnexpectedEvent)
-    );
-    assert_eq!(
-        graph.observe(&prepare, correct, pass),
-        Err(EventError::UnexpectedEvent)
-    );
-    assert_eq!(
-        graph.observe(&prepare, correct, Observation::Finished(Completion::NotRun)),
-        Err(EventError::UnexpectedEvent)
-    );
-    let failure = Observation::Finished(Completion::Failed(StopReason::CaseFailure));
-    assert_eq!(graph.observe(&prepare, correct, failure), Ok(None));
-    assert_eq!(
-        graph.observe(&prepare, correct, failure),
-        Err(EventError::UnexpectedEvent)
-    );
-    assert_eq!(graph.state(&part("second")), Some(State::Blocked(&prepare)));
+    let wrong = queue.handle(&target("peer"));
+    let correct = queue.handle(&consumer);
+    assert_eq!(graph.observe(&consumer, wrong, pass), refused);
+    assert_eq!(graph.state(&consumer), Some(State::Submitted));
+    let case = Observation::CaseFailed;
+    assert_eq!(graph.observe(&consumer, correct, case), Ok(None));
+    for event in [
+        case,
+        pass,
+        Observation::Finished(Completion::Filtered),
+        Observation::Finished(Completion::NotRun),
+    ] {
+        assert_eq!(graph.observe(&consumer, correct, event), refused);
+        assert_eq!(graph.state(&consumer), Some(State::Submitted));
+    }
+    let failure = Completion::Failed(StopReason::CaseFailure);
+    let failed = Observation::Finished(failure);
+    assert_eq!(graph.observe(&consumer, correct, failed), Ok(None));
+    for event in [failed, pass] {
+        assert_eq!(graph.observe(&consumer, correct, event), refused);
+    }
+    assert_eq!(graph.state(&consumer), Some(State::Finished(failure)));
 }
 
 #[test]
 fn a_submit_error_preserves_outstanding_work_and_closes_the_graph() {
     let mut graph = graph(None, true);
     let mut attempts = Vec::new();
+    let (first, second) = (part("first"), part("second"));
     assert_eq!(
-        graph.submit_ready(|id| {
-            attempts.push(id.clone());
-            if attempts.len() == 1 {
-                Ok(1)
-            } else {
-                Err("store failed")
+        graph.submit_ready_where(
+            |_| true,
+            |id| {
+                attempts.push(id.clone());
+                if attempts.len() == 1 {
+                    Ok(1)
+                } else {
+                    Err("store failed")
+                }
             }
-        }),
-        Err((step("prepare"), "store failed"))
+        ),
+        Err((second.clone(), "store failed"))
     );
-    assert_eq!(graph.state(&step("prepare")), Some(State::Ready));
-    graph.reject_submission(&step("prepare")).unwrap();
+    assert_eq!(graph.state(&second), Some(State::Ready));
+    graph.reject_submission(&second).unwrap();
     assert_eq!(
-        graph.reject_submission(&step("prepare")),
+        graph.reject_submission(&second),
         Err(EventError::UnexpectedEvent)
     );
-    assert_eq!(attempts, [step("local"), step("prepare")]);
-    assert_eq!(graph.state(&step("local")), Some(State::Submitted));
+    assert_eq!(attempts, [first.clone(), second.clone()]);
+    assert_eq!(graph.state(&first), Some(State::Submitted));
     assert_eq!(
-        graph.state(&step("prepare")),
+        graph.state(&second),
         Some(State::Finished(Completion::Unjudged))
     );
     assert_eq!(
@@ -300,7 +254,7 @@ fn a_submit_error_preserves_outstanding_work_and_closes_the_graph() {
         Some(State::NotRun(StopReason::CouldNotRun))
     );
     assert_eq!(
-        graph.observe(&step("local"), 1, Observation::Finished(Completion::NotRun)),
+        graph.observe(&first, 1, Observation::Finished(Completion::NotRun)),
         Ok(None)
     );
 }
@@ -309,23 +263,17 @@ fn a_submit_error_preserves_outstanding_work_and_closes_the_graph() {
 fn a_fence_observed_during_publication_keeps_the_exact_failure_trigger() {
     let mut graph = graph(None, true);
     let mut queue = Queue::default();
-    queue.publish(&mut graph);
-    let producer = step("prepare");
-    queue.retired(&mut graph, &producer, Completion::Passed);
-    let (refused, ()) = graph
-        .submit_ready(|_| -> Result<u32, ()> { Err(()) })
-        .unwrap_err();
     let trigger = target("peer");
+    queue.publish_where(&mut graph, |id| *id == trigger);
+    let (refused, ()) = graph
+        .submit_ready_where(|_| true, |_| -> Result<u32, ()> { Err(()) })
+        .unwrap_err();
     assert_eq!(
         graph.observe(&trigger, queue.handle(&trigger), Observation::CaseFailed),
         Ok(Some(StopReason::CaseFailure))
     );
     graph.reject_submission(&refused).unwrap();
     assert_eq!(graph.stopped(), Some((&trigger, StopReason::CaseFailure)));
-    assert_eq!(
-        graph.state(&producer),
-        Some(State::Finished(Completion::Passed))
-    );
     assert_eq!(
         graph.state(&refused),
         Some(State::Finished(Completion::Unjudged))

@@ -9,7 +9,7 @@ use fastgate_base::env::{DB_CONTROL_SOCKET_ENV, DB_SETUP_FILE_ENV, DB_WORKER_URL
 use fastgate_db::control::Control;
 use fastgate_db::{Capacity, Database, RunFile, Session, SessionOptions};
 use fastgate_diag::{Diagnostic, codes::db as code};
-use fastgate_queue::{Ended, Launch, Queue};
+use fastgate_queue::{Ended, Queue};
 use fastgate_schedule::{Ask, Class, Request};
 use fastgate_store::{Area, Home};
 use std::ffi::OsString;
@@ -223,20 +223,18 @@ fn supervised_child(session: &mut Session) -> Result<std::process::ExitStatus, F
     let run_file = session.opened.run_file.clone();
     let interrupt =
         fastgate_queue::launch::Interrupt::catch().map_err(|e| launch_failed(e.to_string()))?;
-    let launch = session.lease().launch_observed(
-        &args,
-        fastgate_queue::launch::StartWait::No,
-        &interrupt,
-        |cmd| {
-            cmd.env(DB_SETUP_FILE_ENV, run_file);
-        },
-    )?;
-    let Launch::Started(started) = launch else {
-        return Err(launch_failed(
-            "the database run was cancelled before it started",
-        ));
-    };
-    let finished = started.wait_observed(&interrupt, |_| {})?;
+    let finished = session
+        .lease()
+        .run_to_end(
+            &args,
+            fastgate_queue::launch::StartWait::No,
+            (fastgate_queue::launch::Role::Command, &interrupt),
+            |cmd| {
+                cmd.env(DB_SETUP_FILE_ENV, run_file);
+            },
+            |_| |_: &Path| {},
+        )?
+        .ok_or_else(|| launch_failed("the database run was cancelled before it started"))?;
     match finished.ended {
         Ended::Exited(status) if finished.left == 0 => Ok(status),
         Ended::Exited(_) => Err(launch_failed(

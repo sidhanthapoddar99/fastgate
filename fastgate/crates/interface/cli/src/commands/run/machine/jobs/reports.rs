@@ -155,15 +155,14 @@ impl Packet {
         self
     }
 
-    fn with_absence(mut self, target: &str, absence: Absence<'_>, wall: Duration) -> Self {
-        let mut row = json!({
+    fn with_absence(mut self, target: &str, absence: Absence, wall: Duration) -> Self {
+        let row = json!({
             "name": target, "status": "not_run", "tool": null, "wall_ms": wall.as_secs_f64() * 1000.0,
             "peak_bytes": null, "peak_scope": "none", "write_bytes": null,
             "write_source": "unknown", "write_reason": "no verified execution",
             "build_placement": null, "build_placement_reason": null,
-            "log": null, "cases": null,
+            "log": null, "cases": null, "state": absence.state(),
         });
-        absence.apply(&mut row);
         self.worker.document["targets"] = json!([row]);
         self
     }
@@ -204,8 +203,7 @@ fn valid_pass(doc: &Value) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Absence<'a> {
-    Blocked(&'a str),
+pub(super) enum Absence {
     NotStarted,
     Expired,
     CancelledBeforeExec,
@@ -214,35 +212,15 @@ pub(super) enum Absence<'a> {
     Unjudged,
 }
 
-impl Absence<'_> {
+impl Absence {
     pub(super) fn state(self) -> &'static str {
         match self {
-            Self::Blocked(_) => "blocked",
             Self::NotStarted => "not_started",
             Self::Expired => "expired_before_exec",
             Self::CancelledBeforeExec => "fail_fast_before_exec",
             Self::CancelledAfterExec => "fail_fast_after_exec",
             Self::Stopped => "stopped",
             Self::Unjudged => "unjudged",
-        }
-    }
-
-    pub(super) fn description(self) -> &'static str {
-        match self {
-            Self::Blocked(_) => "blocked",
-            Self::NotStarted => "not started",
-            Self::Expired => "expired before exec",
-            Self::CancelledBeforeExec => "cancelled by fail-fast before exec",
-            Self::CancelledAfterExec => "cancelled by fail-fast after exec",
-            Self::Stopped => "stopped after exec",
-            Self::Unjudged => "unjudged",
-        }
-    }
-
-    pub(super) fn apply(self, row: &mut Value) {
-        row["state"] = json!(self.state());
-        if let Self::Blocked(name) = self {
-            row["blocked_by"] = json!(name);
         }
     }
 }
@@ -288,7 +266,7 @@ impl<'a> Reports<'a> {
     }
 
     /// `wall`: how long a target worked that was stopped at work, else zero.
-    pub(super) fn missing(&mut self, target: &str, absence: Absence<'_>, wall: Duration) {
+    pub(super) fn missing(&mut self, target: &str, absence: Absence, wall: Duration) {
         match absence {
             Absence::Unjudged => self.unsettled.push(target.into()),
             Absence::Stopped | Absence::CancelledAfterExec => self.stopped.push(target.into()),
@@ -324,7 +302,6 @@ impl<'a> Reports<'a> {
         warnings: Vec<Diagnostic>,
         steps: Vec<Value>,
         stop: Option<(&str, StopReason)>,
-        publication: Option<Value>,
     ) -> Result<Outcome, Failure> {
         self.normalize_filter_misses()?;
         drop_repeated(&mut self.packets)?;
@@ -346,9 +323,6 @@ impl<'a> Reports<'a> {
             .max(floor)
             .max(fastgate_diag::exit_code(&warnings));
         let mut doc = self.document(dir, steps)?;
-        if let Some(publication) = publication {
-            doc["publication"] = publication;
-        }
         doc["ok"] = json!(exit == 0);
         doc["exit_code"] = json!(exit);
         self.merge_stop(&mut doc, stop);
