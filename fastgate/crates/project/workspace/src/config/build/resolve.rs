@@ -12,6 +12,7 @@ use super::runs::{Run, RunKind, Step, check_needs, run_of, step_of};
 use super::settings::{BuildSettings, resolve_target};
 use crate::config::de::Sourced;
 use crate::config::keys::project::{self, ProjectFile, Runner, TargetDef};
+use crate::config::keys::share_builds::ShareBuilds;
 use crate::config::load::Layer;
 use crate::select::model::{Group, Name};
 use crate::select::{GroupEdges, Model, Rung, Target, Tier};
@@ -62,8 +63,8 @@ pub struct RustBuilds {
     pub build_once: bool,
     /// What a run that selects exactly one target of a group builds.
     pub one_target: project::OneTarget,
-    /// The project's checkouts take turns on Cargo build folders in fastgate's home.
-    pub share_builds: bool,
+    /// Which checkouts take turns on the project's Cargo build folders in fastgate's home.
+    pub share_builds: ShareBuilds,
 }
 
 impl Default for RustBuilds {
@@ -71,7 +72,7 @@ impl Default for RustBuilds {
         Self {
             build_once: true,
             one_target: project::OneTarget::Alone,
-            share_builds: false,
+            share_builds: ShareBuilds::Auto,
         }
     }
 }

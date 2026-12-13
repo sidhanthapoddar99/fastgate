@@ -55,6 +55,39 @@ fn commit_of(dir: &Path, name: &str) -> String {
     )
 }
 
+#[cfg(unix)]
+#[test]
+fn only_a_worktree_beside_another_git_directory_is_linked() {
+    let tmp = slots();
+    let (dir, more) = (tmp.path(), tempfile::tempdir().unwrap());
+    let at = |name: &str| more.path().join(name);
+    let text = |path: &Path| path.to_str().unwrap().to_owned();
+    git(dir, &["clone", "-q", ".", &text(&at("clone"))]);
+    git(dir, &["clone", "-q", "--bare", ".", &text(&at("bare"))]);
+    git(&at("bare"), &["worktree", "add", "-q", "../of-bare"]);
+    let apart = format!("--separate-git-dir={}", text(&at("git")));
+    git(dir, &["clone", "-q", &apart, ".", &text(&at("apart"))]);
+    let submodule = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+    git(
+        &at("clone"),
+        &[&submodule[..], &[&text(dir), "sub"]].concat(),
+    );
+    let sub = at("clone").join("sub");
+    git(&sub, &["worktree", "add", "-q", "../../of-sub"]);
+    for (root, linked) in [
+        (dir.to_owned(), false),
+        (dir.join("slots/slot-1"), true),
+        (at("clone"), false),
+        (at("of-bare"), true),
+        (at("apart"), false),
+        (sub, false),
+        (at("of-sub"), true),
+    ] {
+        let repo = Repo::open(&root).expect("a checkout");
+        assert_eq!(repo.linked().unwrap(), linked, "{}", root.display());
+    }
+}
+
 child_tests! {
     fn a_bare_worktree_name_resolves_to_its_canonical_absolute_path() {
         let tmp = slots();

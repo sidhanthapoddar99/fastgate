@@ -39,6 +39,7 @@
         "test": {
           "build-once": true,
           "one-target": "alone",
+          "share-builds": "auto",
           "profile": {}
         },
         "lint": {},
@@ -207,6 +208,7 @@
           "default": {
             "build-once": true,
             "one-target": "alone",
+            "share-builds": "auto",
             "profile": {}
           }
         },
@@ -250,8 +252,9 @@
           "default": "alone"
         },
         "share-builds": {
-          "type": "boolean",
-          "description": "Let this project's checkouts take turns on Cargo build folders in fastgate's home, so a\nnew checkout compiles no outside crate again. A run that cannot share safely builds in its\ncheckout's own folder, and its report says why. Linux only."
+          "$ref": "#/$defs/ShareBuilds",
+          "description": "Which of this project's checkouts take turns on Cargo build folders in fastgate's home, so\na new one compiles no outside crate again. A run that cannot share safely builds in its\ncheckout's own folder, and its report says why. Linux only.",
+          "default": "auto"
         },
         "profile": {
           "$ref": "#/$defs/ProfileSection",
@@ -275,6 +278,22 @@
         }
       ],
       "description": "What a run with exactly one Rust target of a build group builds."
+    },
+    "ShareBuilds": {
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "Linked Git worktrees share. The main checkout, a separate clone and a project without Git build in their own folder."
+        },
+        {
+          "const": true,
+          "description": "Every checkout shares. A run that cannot says so in a warning."
+        },
+        {
+          "const": false,
+          "description": "Every checkout builds in its own folder."
+        }
+      ]
     },
     "ProfileSection": {
       "type": "object",

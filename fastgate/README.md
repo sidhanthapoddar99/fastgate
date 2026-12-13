@@ -139,7 +139,8 @@ reports.
 
 `fastgate cache prune` removes the stored passes and cache history over their byte
 caps, and the build lanes no run holds. It keeps refusal records. A byte cap of zero
-under `[retention]` drops every entry of its kind.
+under `[retention]` drops every entry of its kind. A build lane that no run took for
+30 days goes by itself at the end of the next `fastgate run`.
 
 ### Retry-aware JUnit reports
 

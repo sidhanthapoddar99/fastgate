@@ -10,7 +10,8 @@ use std::{
 };
 
 const LOCK: &str = ".retention-lock";
-const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+/// How long fastgate keeps what no run touched, such as a log or a build lane.
+pub const MAX_AGE: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const MAX_RETAINED: u64 = 256 * 1024 * 1024;
 const MAX_TEXT: usize = 4 * 1024 * 1024;
 const TRUNCATED: &[u8] = b"\n[fastgate log truncated]\n";

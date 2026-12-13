@@ -3,25 +3,33 @@
 //! every target. A lane the run's starter took for it comes first, then RAM.
 
 use super::{Lease, Work};
+use crate::commands::queue::project::Checkout;
 use crate::frame::{WorkerPlan, worker::BuildFolder};
 use fastgate_diag::Diagnostic;
 use fastgate_diag::codes::run::{BUILDS_NOT_SHARED, CANNOT_START};
-use fastgate_lang_rust::builds::lane::{self, Checkout, Held, Lanes};
+use fastgate_lang_rust::builds::lane::{self, Held, Lanes};
 use fastgate_lang_rust::jobs::CASE_BYTES;
 use fastgate_queue::Queue;
 use fastgate_queue::builds::{Budget, Cache};
 use fastgate_schedule::schedule::Reason;
-use fastgate_store::{CacheShare, Home};
-use fastgate_workspace::config::{Config, Loaded, Run, RunKind};
+use fastgate_store::{Area, CacheShare, Home, logs};
+use fastgate_workspace::config::{Config, Loaded, Run, RunKind, ShareBuilds};
 use std::path::Path;
 use std::time::Instant;
 
 /// Less than this is no room for a build's files.
 const LEAST: u64 = 256 << 20;
 
-/// Whether `config` asks for build lanes and one of `targets` builds with Cargo.
-pub(super) fn shares(config: &Config, targets: &[String]) -> bool {
-    config.rust.share_builds && super::super::targets_use_cargo(config, targets)
+/// Whether the builds of `targets` in `checkout` go to a build lane when one can be had. Under
+/// `auto` that is so in a linked worktree alone: the main checkout's own folder is warm, and a
+/// person's editor and plain Cargo use it too.
+pub(super) fn shares(config: &Config, targets: &[String], checkout: &Checkout) -> bool {
+    super::super::targets_use_cargo(config, targets)
+        && match config.rust.share_builds {
+            ShareBuilds::Always => true,
+            ShareBuilds::Never => false,
+            ShareBuilds::Auto => checkout.linked(),
+        }
 }
 
 /// Why a run that reuses its passes has no lane, which is no fault to tell of.
@@ -29,7 +37,8 @@ const REUSED: &str = "every build lane was busy, and the run looked set to reuse
 
 /// Takes a build lane for the run of `work`, which has not joined `queue` yet and holds the lane to
 /// its end, or says why the run has none. It waits only when every lane is busy and the run would
-/// build in one, until `limit` at most. `waits` hears why, and its no ends the wait.
+/// build in one, until `limit` at most. `waits` hears why, and its no ends the wait. Nobody asked
+/// for a lane under `auto`, so that wait leaves the run half its time to start without one.
 pub(super) fn take_lane(
     (home, queue): (&Home, &Queue),
     work: &Work<'_>,
@@ -38,8 +47,15 @@ pub(super) fn take_lane(
 ) -> Result<Held, String> {
     let (root, config) = (&work.loaded.root, &work.loaded.config);
     let every: Vec<String> = config.runs.keys().cloned().collect();
+    let limit = match config.rust.share_builds {
+        ShareBuilds::Auto => {
+            let now = Instant::now();
+            now + limit.saturating_duration_since(now) / 2
+        }
+        _ => limit,
+    };
     let runs = cargo_runs(config, &work.picked.targets);
-    let checkout = Checkout::of(root, &runs, &cargo_runs(config, &every), work.run_id)?;
+    let checkout = lane::Checkout::of(root, &runs, &cargo_runs(config, &every), work.run_id)?;
     let shared = home.cache_dir(CacheShare::Lanes, work.project);
     let dir = shared.map_err(|why| why.cause)?.0;
     let lanes = Lanes::at(dir.clone());
@@ -68,13 +84,24 @@ pub(super) fn take_lane(
     lanes.take(&checkout, limit, &room, &mut go_on)
 }
 
-/// What a run that asked to share its builds says when it did not.
-pub(super) fn not_shared(why: &str) -> Option<Diagnostic> {
+/// Removes every project's lanes that no run took for as long as fastgate keeps a log, and what is
+/// left of removals that did not end. A lane that cannot be removed now stays for a later run.
+pub(super) fn expire_lanes(home: &Home) {
+    let projects = std::fs::read_dir(home.path(Area::Cache));
+    for project in projects.into_iter().flatten().flatten() {
+        Lanes::at(project.path().join(CacheShare::Lanes.name())).expire(logs::MAX_AGE);
+    }
+}
+
+/// What a run that asked to share its builds says when it did not. Under `auto` it did not ask, and
+/// its report's reason for the build folder is enough.
+pub(super) fn not_shared(config: &Config, why: &str) -> Option<Diagnostic> {
     let cause = format!(
         "this run took no build lane: {why}. Remove the cause, or turn off \
          `rust.test.share-builds`"
     );
-    (why != REUSED).then(|| Diagnostic::warning(&BUILDS_NOT_SHARED, cause))
+    let asked = config.rust.share_builds == ShareBuilds::Always;
+    (asked && why != REUSED).then(|| Diagnostic::warning(&BUILDS_NOT_SHARED, cause))
 }
 
 /// The runs of `targets` and their parts that build with Cargo.
@@ -96,11 +123,11 @@ pub(super) fn place(
     lease: &Lease,
     plan: Option<&WorkerPlan>,
     home: &Path,
-    loaded: &Loaded,
+    (loaded, checkout): (&Loaded, &Checkout),
     targets: &[String],
 ) -> Placed {
     let no_lane = match plan {
-        _ if !shares(&loaded.config, targets) => None,
+        _ if !shares(&loaded.config, targets, checkout) => None,
         Some(WorkerPlan::Run {
             lane: Some(lane), ..
         }) => match lane.clone().and_then(|lane| lane::still_there(&lane)) {

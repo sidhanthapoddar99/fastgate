@@ -7,5 +7,6 @@ pub mod global;
 pub mod options;
 pub mod project;
 pub(crate) mod set;
+pub mod share_builds;
 pub mod target;
 pub mod test_profile;

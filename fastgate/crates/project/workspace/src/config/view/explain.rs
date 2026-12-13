@@ -213,7 +213,7 @@ fn allowed(v: &Value) -> Vec<Allowed> {
                 .iter()
                 .filter_map(|c| {
                     Some(Allowed {
-                        value: c.get("const")?.as_str()?.into(),
+                        value: c.get("const").map(word)?,
                         description: c.get("description").and_then(Value::as_str).map(unwrap),
                     })
                 })
@@ -222,9 +222,24 @@ fn allowed(v: &Value) -> Vec<Allowed> {
         .unwrap_or_default()
 }
 
+/// A constant as a person writes it after `--set`.
+fn word(value: &Value) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_owned)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_that_takes_a_word_or_a_flag_lists_both() {
+        let e = explain("rust.test.share-builds").expect("known");
+        assert_eq!((&*e.kind, e.default), ("one of", Some("auto".into())));
+        let values: Vec<_> = e.allowed.iter().map(|a| &*a.value).collect();
+        assert_eq!(values, ["auto", "true", "false"]);
+    }
 
     #[test]
     fn an_option_names_its_default_variable_and_flag() {

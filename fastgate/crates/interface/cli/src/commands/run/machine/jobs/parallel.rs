@@ -163,7 +163,8 @@ impl Driver<'_, '_> {
             .map(|id| id.names().0.to_owned())
             .collect();
         let (home, plan) = (self.home.root(), self.ctx.run_worker.as_ref());
-        builds::place(self.lease, plan, home, self.work.loaded, &left)
+        let checkout = (self.work.loaded, self.work.checkout);
+        builds::place(self.lease, plan, home, checkout, &left)
     }
 
     fn drive(&self, batch: &mut Batch, logs: LogDirectory) -> Result<(), Failure> {

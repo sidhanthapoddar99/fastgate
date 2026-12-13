@@ -44,6 +44,27 @@ fn the_rust_test_profile_schema_and_loader_accept_the_same_values() {
     }
 }
 
+#[test]
+fn the_share_builds_schema_and_loader_accept_the_same_values() {
+    let schemas = [schema::project(), schema::fragment(), schema::global()];
+    for (value, allowed) in [
+        ("'auto'", true),
+        ("true", true),
+        ("false", true),
+        ("'true'", false),
+        ("'on'", false),
+        ("1", false),
+    ] {
+        let part = format!("[rust.test]\nshare-builds = {value}\n");
+        for schema in &schemas[1..] {
+            assert_eq!(valid(schema, &part), allowed, "{value}");
+        }
+        let whole = format!("{part}{TARGET}");
+        assert_eq!(valid(&schemas[0], &whole), allowed, "{value}");
+        assert_eq!(loads(&[("fastgate.toml", &whole)]), allowed, "{value}");
+    }
+}
+
 fn valid(schema: &serde_json::Value, toml_text: &str) -> bool {
     let doc: toml::Value = toml::from_str(toml_text).expect("TOML");
     let doc = serde_json::to_value(doc).expect("JSON");

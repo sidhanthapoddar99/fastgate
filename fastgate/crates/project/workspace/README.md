@@ -12,7 +12,7 @@ Reads a project's and the machine's config, finds its targets in its manifests, 
 | `config::view` | `show`, `explain` and `schema`: what `config show`, `config explain` and `config schema` print |
 | `config::secret`, `config::session_environment` | how a secret value is masked (which names mark one is `fastgate_base::secret`); which inherited terminal variables a run strips |
 | `select` | `select`, `explain`, `trace`, `full`, `for_rung` and `check_tree` over a `Compiled` model: changed paths in, a `Plan` with a `Reason` for every target out. It does no I/O |
-| `git` | `Repo` (`open`, `changed`, `changed_since`, `changed_inventory`, `tracked`, `files`, `ignores`, `common_dir`, `head`, `merge_base`), `Changed`, `Inventory`, `Inherited`, and `Worktree` and `Target`, what a `--git` name means. git runs as a child, so its answers match a person's |
+| `git` | `Repo` (`open`, `changed`, `changed_since`, `changed_inventory`, `tracked`, `files`, `ignores`, `common_dir`, `linked`, `head`, `merge_base`), `in_a_checkout`, `Changed`, `Inventory`, `Inherited`, and `Worktree` and `Target`, what a `--git` name means. git runs as a child, so its answers match a person's |
 | `init` | `targets`, `Target`, `TargetConfig`: targets found in Cargo, Node and Python manifests without running any tool |
 | `check` | `Unit`, `Tool`, `Mode`, `Discovery` and `paths`: one lint, format or typecheck unit, which arguments fastgate keeps for itself, and its declared path operands |
 

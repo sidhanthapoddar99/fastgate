@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 fn mode(path: &Path, mode: u32) {
     fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("mode");
@@ -171,6 +171,43 @@ fn a_prune_removes_every_lane_but_the_held_one_and_tells_what_stayed() {
     mode(&lanes, 0o700);
     lab.report(a, &prune);
     assert_eq!(fs::read_dir(&lanes).expect("lanes").count(), 0);
+}
+
+#[test]
+fn a_run_removes_the_lanes_that_no_run_took_for_a_month_but_the_held_one() {
+    let Some(lab) = Lab::new() else { return };
+    let (a, b) = (lab.first(), lab.checkout("b", 2));
+    lab.run(a).built_in(1, 0);
+    lab.patience(Duration::from_millis(1));
+    let holder = lab.hold(a);
+    lab.run(&b).built_in(2, 0);
+    // What a removal that was cut short left.
+    write(&lab.lanes(), ".removed-3-1/build/file", "");
+    let last_used = |lane: u32, days: u64| {
+        let lock = lab.lanes().join(lane.to_string()).join("lock");
+        let lock = fs::File::options().append(true).open(lock).expect("lock");
+        let then = SystemTime::now() - Duration::from_secs(days * 24 * 60 * 60);
+        lock.set_modified(then).expect("a time");
+    };
+    let names = || {
+        let names = fs::read_dir(lab.lanes()).expect("lanes").flatten();
+        let mut names: Vec<_> = names.map(|name| name.file_name()).collect();
+        names.sort();
+        names
+    };
+    // Any run does it, also one that builds nothing.
+    let quick = || assert_eq!(lab.report(&b, &["run", "quick"]).exit, 0);
+    last_used(1, 31);
+    last_used(2, 29);
+    quick();
+    assert_eq!(names(), ["1", "2"]);
+    last_used(2, 31);
+    quick();
+    assert_eq!(names(), ["1"]);
+    release(a, holder);
+    quick();
+    assert!(names().is_empty());
+    lab.run(&b).built_in(1, 0);
 }
 
 #[test]

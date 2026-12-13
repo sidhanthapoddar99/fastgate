@@ -464,6 +464,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "rust.test.share-builds",
+          "value": "auto",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "selection.ignore-untracked",
           "value": "[]",
           "source": "built-in default",

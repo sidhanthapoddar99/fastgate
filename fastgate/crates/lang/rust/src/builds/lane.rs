@@ -358,17 +358,12 @@ impl Lanes {
             pruned.failed.extend(removed.filter_map(Result::err));
         }
         for lane in self.list() {
-            let dir = self.dir(lane.lane);
-            let Some(_lock) = locked(&dir) else {
+            let Some(_lock) = locked(&self.dir(lane.lane)) else {
                 pruned.busy = true;
                 continue;
             };
             let removed = if apply {
-                // Nobody finds the lane under its new name, and its lock is held to the end.
-                let aside = self.0.join(format!("{REMOVED}{}-{}", lane.lane, now_ms()));
-                let moved = fs::rename(&dir, &aside);
-                let moved = moved.map_err(|why| format!("{}: {why}", dir.display()));
-                moved.and_then(|()| search::remove(&aside))
+                self.remove(lane.lane)
             } else {
                 Ok(())
             };
@@ -378,6 +373,36 @@ impl Lanes {
             }
         }
         pruned
+    }
+
+    /// Removes lane `number`, whose lock the caller holds to the end. Nobody finds the lane under
+    /// its new name.
+    fn remove(&self, number: u32) -> Result<(), String> {
+        let dir = self.dir(number);
+        let aside = self.0.join(format!("{REMOVED}{number}-{}", now_ms()));
+        let moved = fs::rename(&dir, &aside);
+        moved.map_err(|why| format!("{}: {why}", dir.display()))?;
+        search::remove(&aside)
+    }
+
+    /// Removes each lane that no run has and none took for `age`, and what is left of removed
+    /// lanes. What cannot be removed stays for the next time.
+    pub fn expire(&self, age: Duration) {
+        for path in self.left() {
+            let _ = search::remove(&path);
+        }
+        let idle = |number: &u32| {
+            let used = self.used_at(*number);
+            used.is_some_and(|used| now_ms().saturating_sub(used) > millis(age))
+        };
+        for number in self.numbers().into_iter().filter(idle) {
+            // A run may have taken the lane and ended since the look at its time.
+            if let Some(_lock) = locked(&self.dir(number))
+                && idle(&number)
+            {
+                let _ = self.remove(number);
+            }
+        }
     }
 }
 

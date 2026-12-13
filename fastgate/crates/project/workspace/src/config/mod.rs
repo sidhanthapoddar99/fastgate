@@ -33,6 +33,7 @@ pub use build::settings::{
 pub use keys::database;
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;
+pub use keys::share_builds::ShareBuilds;
 pub use keys::test_profile::{
     DebugInfo, DebugName, OptLevel, PackageProfile, ProfileSection, ProfileValue, SizeMode,
     SplitDebuginfo, TestProfile,

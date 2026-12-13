@@ -527,7 +527,12 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 let worker = ctx.run_worker.as_ref();
                 let lease = queue.retain_outputs(lease, &checkout)?;
                 let mut reserved = machine::Reserved::new(lease, guard, worker.is_some(), width)?;
-                reserved.place_builds((target_job, worker), home.root(), loaded, &picked.targets);
+                reserved.place_builds(
+                    (target_job, worker),
+                    home.root(),
+                    (loaded, opened),
+                    &picked.targets,
+                );
                 Some(reserved)
             }
             None if ctx.run_worker.is_some() => return Err(machine::unleased()),

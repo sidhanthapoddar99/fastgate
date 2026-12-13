@@ -168,7 +168,7 @@ impl Reserved {
         &mut self,
         (job, plan): (Option<&TargetJob>, Option<&WorkerPlan>),
         home: &Path,
-        loaded: &Loaded,
+        loaded: (&Loaded, &project::Checkout),
         targets: &[String],
     ) {
         self.builds = match job {
@@ -465,7 +465,7 @@ pub(super) fn launch(
         let limit = StartWait::deadline_after(timeout)?;
         // The run takes its lane first, because it must know where it builds before it asks for
         // memory, and because cores that it held in a wait for a lane would be missing in the lane.
-        let shares = builds::shares(&work.loaded.config, &work.picked.targets);
+        let shares = builds::shares(&work.loaded.config, &work.picked.targets, work.checkout);
         let mut waits = |reason| {
             ctx.admission.observe_lane(&run, target, reason);
             !interrupt.requested()
@@ -497,7 +497,7 @@ pub(super) fn launch(
             return cancelled(warnings);
         }
         if let Some(Err(why)) = &lane {
-            warnings.extend(builds::not_shared(why));
+            warnings.extend(builds::not_shared(&work.loaded.config, why));
         }
         (history, interrupt, lane, admitted.map_err(queue_fault)?)
     };
@@ -569,6 +569,7 @@ pub(super) fn launch(
         .collect();
     let outcome = with_handoff_waits(ctx, outcome, waits)?;
     keep_timings(ctx, home, work, &outcome, timings.into_iter().collect());
+    builds::expire_lanes(home);
     Ok(outcome)
 }
 

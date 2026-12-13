@@ -79,6 +79,12 @@ impl Checkout {
         Ok(self.repo.get_or_init(|| repo))
     }
 
+    /// Whether Git says that this is a linked worktree. A folder outside Git costs no Git call.
+    pub(crate) fn linked(&self) -> bool {
+        let repo = fastgate_workspace::git::in_a_checkout(&self.root).then(|| self.repo());
+        matches!(repo, Some(Ok(repo)) if repo.linked().unwrap_or(false))
+    }
+
     /// The checkout's top folder, or the project root itself when it is outside Git.
     pub(crate) fn folder(&self, loaded: &Loaded) -> Result<PathBuf, Failure> {
         Ok(match self.repo() {

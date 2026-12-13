@@ -77,10 +77,13 @@ Accepted trade-offs:
 artifacts. Use `--json` for the structured output. `fastgate cache prune`
 previews which entries are beyond retention. Add `--apply` to perform the sweep.
 
-Both also show the project's build lanes (`[rust.test] share-builds`). A prune
-removes every lane that no run holds, and what is left of a removal that was
-stopped. The next run fills a new lane. Lanes stay when you turn the setting
-off, until you prune them. A lane heals itself: the next run removes what Cargo
+Both also show the project's build lanes (`[rust.test] share-builds`), which
+linked Git worktrees fill by default. A lane that no run took for 30 days goes
+away by itself: at its end, every `fastgate run` removes such lanes of all
+projects. This is the time after which logs go, and no setting changes it. A
+prune removes every lane that no run holds, whatever its age. Both also remove
+what is left of a removal that was stopped. The next run fills a new lane. A
+lane heals itself: the next run removes what Cargo
 did not make there, what changed after Cargo made it, and the builds of
 checkouts that are gone.
 

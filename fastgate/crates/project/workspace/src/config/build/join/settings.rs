@@ -4,6 +4,7 @@ use super::{Resolver, Spec, wide_threads_paths};
 use crate::config::build::duration;
 use crate::config::de::{Sink, read};
 use crate::config::keys::project::{OneTarget, Rung, Runner, Tier};
+use crate::config::keys::share_builds::ShareBuilds;
 use crate::config::keys::test_profile::{
     DebugInfo, PackageProfile, ProfileScalar, ProfileValue, TestProfile,
 };
@@ -77,7 +78,7 @@ impl Resolver {
             .unwrap_or_default()
     }
 
-    pub fn rust_share_builds(&self) -> bool {
+    pub fn rust_share_builds(&self) -> ShareBuilds {
         self.setting(None, &[&["rust", "test", "share-builds"]])
             .unwrap_or_default()
     }

@@ -95,6 +95,34 @@ fn profile_faults_name_allowed_values_and_report_multiple_faults_in_one_table() 
     assert!(keys.contains(&"rust.test.profile.incremental"), "{keys:?}");
 }
 
+#[test]
+fn share_builds_takes_a_word_or_a_flag_and_is_auto_when_no_file_sets_it() {
+    use fastgate_workspace::config::ShareBuilds::{Always, Auto, Never};
+    let load = |line: &str| {
+        let config = format!("[rust.test]\n{line}\n{TARGET}");
+        Setup::new(&[("fastgate.toml", &config)], &[]).load(&[], &[])
+    };
+    for (line, want) in [
+        ("", Auto),
+        ("share-builds = 'auto'", Auto),
+        ("share-builds = true", Always),
+        ("share-builds = false", Never),
+    ] {
+        let loaded = load(line).expect("loads");
+        assert_eq!(loaded.config.rust.share_builds, want, "{line}");
+    }
+    for (line, code, found) in [
+        ("share-builds = 'always'", "FG2013", "the string `always`"),
+        ("share-builds = 1", "FG2011", "integer `1`"),
+    ] {
+        let faults = load(line).expect_err("refused");
+        assert_eq!(faults.len(), 1, "{faults:#?}");
+        let want =
+            format!("`rust.test.share-builds`: expected \"auto\", true or false, found {found}");
+        assert_eq!((faults[0].code.id, &*faults[0].cause), (code, &*want));
+    }
+}
+
 const MULTI_RUNNER_CFG: &str = "\
 [test]
 budget = \"9s\"

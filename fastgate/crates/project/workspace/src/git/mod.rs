@@ -346,6 +346,19 @@ impl Repo {
         })
     }
 
+    /// Whether this is a linked worktree: Git gives it a directory of its own beside the one that
+    /// all worktrees share. A main checkout, a clone and a submodule have one directory for both.
+    pub fn linked(&self) -> fastgate_diag::Result<bool> {
+        let common = self.common_dir()?;
+        let own = fastgate_base::path::canonical(&self.git_dir).map_err(|e| {
+            fail(
+                &codes::git::GIT_FAILED,
+                format!("could not verify the git directory: {e}"),
+            )
+        })?;
+        Ok(own != common)
+    }
+
     /// Every file under the project root that git tracks or would add, the untracked files its
     /// ignore rules do not exclude, relative to the root and sorted. This is the set a linter
     /// walking the folders finds, because linters skip ignored files too. A tracked file deleted
@@ -498,7 +511,7 @@ fn confirm_missing(root: &std::path::Path, relative: &str) -> std::io::Result<()
 }
 
 /// A `.git` file or folder at `root` or above it, read from the path alone.
-fn in_a_checkout(root: &Path) -> bool {
+pub fn in_a_checkout(root: &Path) -> bool {
     let root = fastgate_base::path::canonical(root).unwrap_or_else(|_| root.to_path_buf());
     root.ancestors().any(|d| d.join(".git").exists())
 }
