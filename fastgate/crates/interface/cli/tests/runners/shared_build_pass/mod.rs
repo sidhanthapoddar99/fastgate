@@ -331,7 +331,7 @@ fn warning_appears_once_in_plain_text_and_names_all_affected_targets() {
 fn target_after_step_stores_no_pass_and_next_run_fails() {
     let settings = format!("needs = ['prep']\n{DECLARED}");
     let config = format!(
-        "[step.prep]\ncommand = ['true']\n{}",
+        "[step.prep]\ncommand = ['true']\ninputs = ['Cargo.toml']\n{}",
         targets(&["leaf", "leaf2"], &settings)
     );
     let leaf = leaf_test_running_once(EDIT_MATHLIB);
@@ -340,9 +340,10 @@ fn target_after_step_stores_no_pass_and_next_run_fails() {
     let (doc, exit) = checkout.run(&["leaf", "leaf2"]);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(checkout.builds().len(), 1, "{doc}");
-    // A shared step makes the run a serial one, which looks up no pass and stores none.
+    // A shared step makes the run a serial one, which stores no pass the edit reached either.
     for name in ["leaf", "leaf2"] {
-        assert!(target(&doc, name)["cache"].is_null(), "{doc}");
+        let why = target(&doc, name)["cache"]["why"].as_str().unwrap();
+        assert!(!why.contains("was stored"), "{doc}");
     }
     let (second_doc, second_exit) = checkout.run(&["leaf", "leaf2"]);
     assert_eq!(

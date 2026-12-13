@@ -1,13 +1,13 @@
 use crate::config::common::{Setup, TARGET};
 
 #[test]
-fn path_independence_is_an_explicit_target_declaration() {
+fn a_pass_serves_every_checkout_unless_the_target_says_otherwise() {
     let text = format!("{TARGET}path-independent = true\n");
     let loaded = Setup::new(&[("fastgate.toml", &text)], &[])
         .load(&[], &[])
         .expect("the target may declare path independence");
-    assert!(loaded.target_path_independent("t"));
-    assert!(!loaded.target_path_independent("unknown"));
+    assert!(!loaded.bound_to_checkout("t"));
+    assert!(!loaded.bound_to_checkout("unknown"));
     let rows = fastgate_workspace::config::show::effective(&loaded);
     let declaration = rows
         .iter()
@@ -18,12 +18,12 @@ fn path_independence_is_an_explicit_target_declaration() {
 }
 
 #[test]
-fn declared_input_selection_does_not_imply_path_independence() {
+fn declared_inputs_do_not_bind_a_pass_to_its_checkout() {
     let text = format!("{TARGET}cache-inputs = 'declared'\n");
     let loaded = Setup::new(&[("fastgate.toml", &text)], &[])
         .load(&[], &[])
         .expect("the target may declare its inputs");
-    assert!(!loaded.target_path_independent("t"));
+    assert!(!loaded.bound_to_checkout("t"));
 }
 
 #[test]
@@ -36,5 +36,5 @@ fn a_checkout_can_withdraw_the_shared_declaration() {
     )
     .load(&[], &[])
     .expect("the checkout may withdraw the declaration");
-    assert!(!loaded.target_path_independent("t"));
+    assert!(loaded.bound_to_checkout("t"));
 }

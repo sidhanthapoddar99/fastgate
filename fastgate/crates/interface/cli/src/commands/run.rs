@@ -64,7 +64,7 @@ pub(crate) const SPEC: Spec = Spec {
             },
             Example {
                 run: "fastgate run --changed HEAD~1 --config fastgate.toml --tier heavy --budget 1m --set test.fail-fast=false --cache --cache-shadow --agent --headless --log ~/.fastgate/logs/run.log",
-                does: "Run affected targets and record which Rust and declared-input command targets could have reused a pass. Headless mode sends the output to the managed log.",
+                does: "Run affected targets and record which declared-input targets could have reused a pass. Headless mode sends the output to the managed log.",
             },
             Example {
                 run: if HOLDS_WRITE_CAP {
@@ -433,7 +433,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         picked.targets = answered.left(&selection);
     }
     let picked = &picked;
-    let reused = || reuse::mode(m, &loaded.config, &selection).map(|mode| (mode, m));
+    let reused = || reuse::mode(m, loaded, &selection).map(|mode| (mode, m));
     let work = |run_id| machine::Work {
         loaded,
         project: &project,

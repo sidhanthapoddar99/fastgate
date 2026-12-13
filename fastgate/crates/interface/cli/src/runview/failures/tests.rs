@@ -164,6 +164,7 @@ fn native_doctest_reruns_run_the_target_without_an_exact_case() {
         filterable: true,
         skipped: 0,
         reason: None,
+        reused: None,
     });
     let f = failure(&part, &part.cases[0], run);
     assert_eq!(f.rerun, expected);

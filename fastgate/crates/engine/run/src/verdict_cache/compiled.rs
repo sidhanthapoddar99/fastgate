@@ -17,14 +17,14 @@ use std::path::{Component, Path, PathBuf};
 /// The stamps to store beside the inventory's own, or why this pass cannot be stored.
 ///
 /// Files inside the checkout become relative paths on save; files outside stay absolute and bind
-/// the pass to this checkout.
+/// the pass to this checkout. `own` is the target's own `env` and `launched` all it ran with.
 pub(super) fn extra_compiled_stamps(
     compiled: &CompiledInputs,
     root: &Path,
     after: &fastgate_cache::declared::RunInputs,
-    launched: &BTreeMap<String, String>,
+    (own, launched): (&BTreeMap<String, String>, &BTreeMap<String, String>),
 ) -> Result<Vec<InputStamp>, String> {
-    stamp_all(compiled, root, after, launched)
+    stamp_all(compiled, root, after, (own, launched))
         .map_err(|why| format!("{why}, so the pass was not stored"))
 }
 
@@ -32,13 +32,13 @@ fn stamp_all(
     compiled: &CompiledInputs,
     root: &Path,
     after: &fastgate_cache::declared::RunInputs,
-    launched: &BTreeMap<String, String>,
+    (own, launched): (&BTreeMap<String, String>, &BTreeMap<String, String>),
 ) -> Result<Vec<InputStamp>, String> {
     if let Some(why) = &compiled.refusal {
         return Err(why.clone());
     }
     let mut names = compiled.env_vars.iter();
-    if let Some(name) = names.find(|name| super::key::env_is_unkeyed(name, true)) {
+    if let Some(name) = names.find(|name| super::key::env_is_unkeyed(name, own)) {
         return Err(format!(
             "the build reads `{name}`, which the pass key leaves out"
         ));

@@ -206,6 +206,8 @@ pub fn whole_end(id: &str, ended: &Ended) -> RunEnd {
     };
     let mut whole = CaseResult::new(CaseId(id.to_owned()), reported, Some(ended.wall));
     whole.whole = true;
+    // A command runs once, whatever it retries inside, and its exit status is its one result.
+    whole.retries = (reported == Reported::Passed).then_some(0);
     if reported != Reported::Passed {
         whole.message = Some(match ended.exit {
             Some(c) => format!("the command exited {c}"),

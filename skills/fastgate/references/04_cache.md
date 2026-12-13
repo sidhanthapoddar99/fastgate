@@ -7,8 +7,10 @@ its own, when `[python.typecheck.mypy] incremental` is on.
 
 `cache-inputs = "never"` makes one target run every time. `[cache] reuse = false`
 does that for the whole project, as `--no-cache` does for one run, and `--cache`
-does not override it. `reuse = true`, the default, and `"whole"` act alike today:
-both reuse only the pass of a whole target.
+does not override it. `reuse = true` and `"whole"` act alike today: both reuse only
+the pass of a whole target. Written in a config file, either one also turns on the
+passes of every other runner, as `--cache` does for one run. The unwritten default
+reuses the passes of Rust targets alone.
 
 ## Declared inputs (`cache-inputs = "declared"`)
 

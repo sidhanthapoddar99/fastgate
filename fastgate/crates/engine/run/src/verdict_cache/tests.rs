@@ -2,7 +2,8 @@
 //! still refuses every change a fresh load would see: an included file, a new local file, a new
 //! include match and a changed variable.
 
-use super::{config_unchanged, reads_external, unpermitted_reason_for};
+use super::permit::reads_external;
+use super::{Mode, config_unchanged, unpermitted_reason_for};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, OPTIONS, load};
 use std::{cell::Cell, fs, path::Path};
 
@@ -130,7 +131,7 @@ fn rust_target_without_declared_inputs_says_how_to_enable_reuse() {
     );
     let options = LoadOptions::files_only(Find::Upward(dir.path().to_owned()));
     let loaded = load(&options).unwrap();
-    let why = unpermitted_reason_for(&loaded, "r");
+    let why = unpermitted_reason_for(&loaded, "r", Mode::Rust);
     assert!(
         why.contains("cache-inputs = \"declared\""),
         "expected declared-inputs guidance, got: {why}"

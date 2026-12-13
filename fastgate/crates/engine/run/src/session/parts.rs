@@ -1,12 +1,14 @@
 //! Run ordered leaf targets under their parent's admission, with a log per leaf.
 
-use super::{Move, Phase, Request, TargetReport, faulted, spare_filter_miss, steps, target};
+use super::{
+    Move, Phase, Request, ReusedPass, Stage, TargetReport, faulted, launch, reuse, reused_by,
+    spare_filter_miss, steps, target,
+};
 use crate::CaseId;
 use crate::contract::Filter;
-use crate::driver::Event;
-use crate::machine::LoadWatch;
 use crate::process::Launcher;
 use crate::verdict::TargetStatus;
+use crate::verdict_cache;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -23,6 +25,8 @@ pub enum PartReport {
         filterable: bool,
         skipped: usize,
         reason: Option<StopReason>,
+        /// The verified pass it reused, so none of it ran.
+        reused: Option<ReusedPass>,
     },
     Filtered {
         name: String,
@@ -39,6 +43,13 @@ impl PartReport {
             Self::Result { name, .. } | Self::Filtered { name } | Self::NotRun { name, .. } => name,
         }
     }
+
+    pub fn reused(&self) -> Option<&ReusedPass> {
+        match self {
+            Self::Result { reused, .. } => reused.as_ref(),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -52,12 +63,26 @@ pub(super) fn run(
     req: &Request<'_>,
     parent: &target::In<'_>,
     names: &[String],
-    watch: &LoadWatch,
-    done: &mut steps::Done,
-    progress: &mut dyn FnMut(Event<'_>),
-    phase: &mut Phase,
+    stage: &mut Stage<'_>,
+    mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> TargetReport {
     let started = Instant::now();
+    let parts = names.iter().filter_map(|name| {
+        let run = req.config.runs.get(name)?;
+        Some(target::In {
+            name,
+            run,
+            ..*parent
+        })
+    });
+    let passes = reuse::look_up(req, parts, &parent.run.needs, cache.as_deref_mut());
+    // The parent's steps run before any part, and not at all when every part reuses its pass.
+    if !names.iter().all(|name| passes.contains_key(name))
+        && let Some((step, why)) =
+            steps::run_needed(req, parent.run, stage.done, parent.slice, parent.share)
+    {
+        return steps::blocked(req, parent.name, &step, why.as_deref());
+    }
     let log_name = format!("{}.log", parent.name);
     let log = req.dir.path().join(&log_name);
     let folder = match req.dir.claim_child(parent.name) {
@@ -86,7 +111,7 @@ pub(super) fn run(
         dir: &folder,
         ..*parent
     };
-    let collected = collect(req, &input, names, watch, done, progress, phase);
+    let collected = collect(req, &input, names, stage, (passes, cache));
     let mut report = report(parent, collected);
     for part in &report.parts {
         logger.note(&format!("part {}: {}", part.name(), part.status_name()));
@@ -152,10 +177,8 @@ fn collect(
     req: &Request<'_>,
     parent: &target::In<'_>,
     names: &[String],
-    watch: &LoadWatch,
-    done: &mut steps::Done,
-    progress: &mut dyn FnMut(Event<'_>),
-    phase: &mut Phase,
+    stage: &mut Stage<'_>,
+    (mut passes, mut cache): (reuse::Passes, Option<&mut verdict_cache::Run<'_>>),
 ) -> Vec<Part> {
     let mut admission = Admission::Ready;
     let mut parts = Vec::new();
@@ -188,7 +211,8 @@ fn collect(
                     }),
                     ..*parent
                 };
-                one(req, &part, parent.run, watch, done, progress, phase)
+                let pass = passes.remove(name);
+                one(req, &part, parent.run, stage, (pass, cache.as_deref_mut()))
             }
             None => target::Leaf::blocked(target::unknown(req, name)),
         };
@@ -199,8 +223,8 @@ fn collect(
         admission.advance(name, leaf.outcome, req.fail_fast);
         parts.push(Part::Observed(Box::new(leaf.report), reason));
     }
-    if let (Admission::Halted { part, .. }, Phase::Around(_)) = (admission, &*phase) {
-        phase.advance(Move::Part {
+    if let (Admission::Halted { part, .. }, Phase::Around(_)) = (admission, &*stage.phase) {
+        stage.phase.advance(Move::Part {
             target: parent.name.to_owned(),
             part: part.to_owned(),
             untouched: parts
@@ -219,19 +243,30 @@ fn one(
     req: &Request<'_>,
     part: &target::In<'_>,
     parent: &fastgate_workspace::config::Run,
-    watch: &LoadWatch,
-    done: &mut steps::Done,
-    progress: &mut dyn FnMut(Event<'_>),
-    phase: &mut Phase,
+    stage: &mut Stage<'_>,
+    (pass, mut cache): (
+        Option<verdict_cache::Reused>,
+        Option<&mut verdict_cache::Run<'_>>,
+    ),
 ) -> target::Leaf {
-    if let Some((step, why)) = steps::run_needed(req, part.run, done, part.slice, part.share) {
-        let report = steps::blocked(req, part.name, &step, why.as_deref());
-        return target::Leaf::blocked(report);
+    if let Some(report) = reused_by(part, pass, cache.as_deref_mut()) {
+        return target::Leaf {
+            report,
+            outcome: target::Outcome::Passed,
+        };
     }
-    if let Some((step, why)) = steps::verify_needed(req, parent) {
-        return target::Leaf::blocked(steps::blocked(req, part.name, &step, Some(&why)));
+    // The parent's steps ran already, unless this part could not keep the pass it matched.
+    for run in [parent, part.run] {
+        if let Some((step, why)) = steps::run_needed(req, run, stage.done, part.slice, part.share) {
+            let report = steps::blocked(req, part.name, &step, why.as_deref());
+            return target::Leaf::blocked(report);
+        }
     }
-    target::run(req, part, watch, progress, phase, None, part.compiler)
+    let leaf = launch(req, part, stage, cache.as_deref());
+    if let Some(cache) = cache {
+        cache.part_ended(&leaf.report);
+    }
+    leaf
 }
 
 fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
@@ -249,6 +284,7 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         )
     };
     let exit = merge_parts(&mut combined, records);
+    combined.reused = reused_whole(&combined.parts);
     combined.status = match exit {
         Some(0) => TargetStatus::Passed,
         Some(1) => TargetStatus::Failed,
@@ -263,6 +299,17 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         }
     };
     combined
+}
+
+/// The pass of a target whose every part reused its own: the first part's origin, and all the
+/// cases the parts passed.
+fn reused_whole(parts: &[PartReport]) -> Option<ReusedPass> {
+    let passes: Option<Vec<_>> = parts.iter().map(PartReport::reused).collect();
+    let passes = passes?;
+    Some(ReusedPass {
+        origin: passes.first()?.origin.clone(),
+        passed: passes.iter().map(|pass| pass.passed).sum(),
+    })
 }
 
 fn merge_parts(combined: &mut TargetReport, records: Vec<Part>) -> Option<u8> {
@@ -330,6 +377,7 @@ fn merge(
             filterable: leaf.filterable,
             skipped: leaf.skipped,
             reason,
+            reused: leaf.reused,
         }
     }
 }

@@ -242,6 +242,9 @@ fn render(
             document["targets"][0]["state"] = first.clone();
         }
     }
+    if let Some(reused) = reused_whole(&merged.rows) {
+        document["targets"][0]["reused"] = reused;
+    }
     measured(&mut document["targets"][0], &merged, wall);
     reports::merge_measurements(&mut document, &merged.packets)?;
     reports::bound_failures(&mut document, &merged.packets)?;
@@ -285,7 +288,9 @@ fn render(
                     .then(|| "Cargo selection scope".into())
             }),
     };
-    let timing = (!wall.is_zero()).then(|| {
+    // A time that leaves out a part which reused its pass says little about the next fresh run.
+    let reused = merged.rows.iter().any(|row| !row["reused"].is_null());
+    let timing = (!wall.is_zero() && !reused).then(|| {
         (
             record::Pending {
                 id: driver.work.run_id.to_owned(),
@@ -319,6 +324,16 @@ fn render(
         bytes: 0,
         timing,
     })
+}
+
+/// The pass of a split target whose every part reused its own: the first part's origin, and all the
+/// cases the parts passed.
+fn reused_whole(rows: &[Value]) -> Option<Value> {
+    let passed: Option<Vec<u64>> = (rows.iter())
+        .map(|row| row["reused"]["passed"].as_u64())
+        .collect();
+    let origin = &rows.first()?["reused"]["origin"];
+    Some(json!({"origin": origin, "passed": passed?.iter().sum::<u64>()}))
 }
 
 /// A split target's CPU time and effective width. Its parts run in separate cgroups at once, so

@@ -1029,7 +1029,7 @@
         },
         "path-independent": {
           "type": "boolean",
-          "description": "Declare that the verdict is independent of checkout and scratch path spelling\nand the metadata omitted by a portable key."
+          "description": "Whether a pass made in one checkout serves the others of the repository. Set `false` when\nthe checkout's own path can change the result. Default `true`."
         },
         "git-ignore": {
           "type": "boolean",

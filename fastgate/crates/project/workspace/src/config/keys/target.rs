@@ -46,8 +46,8 @@ pub struct TargetDef {
     /// checkout; `never` always runs the target.
     #[serde(default)]
     pub cache_inputs: CacheInputs,
-    /// Declare that the verdict is independent of checkout and scratch path spelling
-    /// and the metadata omitted by a portable key.
+    /// Whether a pass made in one checkout serves the others of the repository. Set `false` when
+    /// the checkout's own path can change the result. Default `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_independent: Option<Sourced<bool>>,
     /// Override the project's Git-ignore policy for this target's declared inputs.

@@ -1,0 +1,119 @@
+//! Programs a version manager chooses. The file on the search path is the same for every version,
+//! so it says nothing about what runs: the manager itself is asked which file it starts, and that
+//! file is the input.
+
+use super::refusal;
+use crate::Unkeyable;
+use fastgate_base::executable::{candidates, is_executable};
+use std::{
+    ffi::OsStr,
+    fs,
+    path::{Path, PathBuf},
+};
+
+/// Asks a version manager, from the target's folder and in its environment, which file it starts
+/// for a program. `None` when it starts none here.
+pub type Which<'a> = dyn Fn(&Path, &str) -> Result<Option<String>, String> + Sync + 'a;
+
+/// The managers that keep one `shims` folder in their own folder, which carries their name.
+const WITH_SHIMS: [&str; 7] = ["asdf", "goenv", "jenv", "mise", "nodenv", "pyenv", "rbenv"];
+
+/// What the file that the search path finds for a program is.
+pub(super) enum Program {
+    /// The program itself.
+    Itself,
+    /// A version manager's stand-in, and the file the manager starts for it here.
+    StandsFor(PathBuf),
+    /// A stand-in whose manager starts nothing here, so the search goes on behind it.
+    Idle,
+}
+
+/// What `path`, which the search in `cwd` along `search` found, is. Without a way to ask, a
+/// stand-in is an error, because its version cannot be known.
+pub(super) fn classify(
+    path: &Path,
+    (cwd, search): (&Path, &OsStr),
+    which: Option<&Which<'_>>,
+) -> Result<Program, Unkeyable> {
+    let Some(name) = path.file_stem().and_then(OsStr::to_str) else {
+        return Ok(Program::Itself);
+    };
+    let Some(manager) = manager(path, name, (cwd, search))? else {
+        return Ok(Program::Itself);
+    };
+    let unknown = |why: &str| {
+        refusal(&format!(
+            "the version of `{name}` that its version manager starts could not be read ({why})"
+        ))
+    };
+    let which = which.ok_or_else(|| unknown("nothing can ask it"))?;
+    let Some(answer) = which(&manager, name).map_err(|why| unknown(&why))? else {
+        return Ok(Program::Idle);
+    };
+    let chosen = PathBuf::from(answer.trim());
+    if !chosen.is_absolute() || fastgate_base::forbidden(&chosen) || !is_executable(&chosen) {
+        return Err(unknown("its answer names no program"));
+    }
+    Ok(Program::StandsFor(chosen))
+}
+
+/// The version manager behind `path`, or `None` when the file is the program itself. A wrapper
+/// that no known manager made is the program itself, and its own content is the input.
+fn manager(
+    path: &Path,
+    name: &str,
+    (cwd, search): (&Path, &OsStr),
+) -> Result<Option<PathBuf>, Unkeyable> {
+    let real = fastgate_base::path::canonical(path)
+        .map_err(|_| refusal("an executable could not be resolved"))?;
+    let stem = real.file_stem().and_then(OsStr::to_str).unwrap_or_default();
+    if stem == "mise" && name != "mise" {
+        return Ok(Some(real));
+    }
+    if stem == "volta-shim" {
+        return sibling(&real, "volta")
+            .or_else(|| sibling(path, "volta"))
+            .map(Some)
+            .ok_or_else(|| absent("volta"));
+    }
+    if name != "rustup"
+        && let Some(rustup) = sibling(&real, "rustup")
+        && (stem == "rustup" || same_size(&rustup, &real))
+    {
+        return Ok(Some(rustup));
+    }
+    let Some(owner) = shims_owner(path) else {
+        return Ok(None);
+    };
+    candidates(cwd, search, owner.1)
+        .filter(|path| !fastgate_base::forbidden(path))
+        .chain(["bin", "libexec"].map(|folder| owner.0.join(folder).join(owner.1)))
+        .find(|path| is_executable(path))
+        .map(Some)
+        .ok_or_else(|| absent(owner.1))
+}
+
+fn absent(manager: &str) -> Unkeyable {
+    refusal(&format!("the version manager `{manager}` was not found"))
+}
+
+/// The folder and the name of the manager whose `shims` folder holds `path`.
+fn shims_owner(path: &Path) -> Option<(&Path, &'static str)> {
+    let shims = path.parent().filter(|folder| folder.ends_with("shims"))?;
+    let home = shims.parent()?;
+    let named = home.file_name()?.to_str()?.trim_start_matches('.');
+    let name = WITH_SHIMS.into_iter().find(|name| *name == named)?;
+    Some((home, name))
+}
+
+fn sibling(path: &Path, name: &str) -> Option<PathBuf> {
+    let program = path.with_file_name(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+    is_executable(&program).then_some(program)
+}
+
+/// Whether two files in rustup's folder are one program: rustup installs each stand-in as a link
+/// to itself, or as a copy where the system makes no link.
+fn same_size(left: &Path, right: &Path) -> bool {
+    let size = |path: &Path| fs::metadata(path).map(|found| found.len()).ok();
+    size(left).is_some() && size(left) == size(right)
+}

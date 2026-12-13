@@ -5,10 +5,12 @@ mod excludes;
 mod explicit;
 mod links;
 mod listing;
+mod managers;
 mod verdict_tools;
 
 pub use excludes::{default_excludes, ignored_hints};
 pub use listing::Listing;
+pub use managers::Which;
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp, recheck_input};
@@ -17,7 +19,8 @@ use fastgate_base::{
     executable::{candidates, is_executable},
     forbidden,
 };
-use fastgate_workspace::select::Compiled;
+use fastgate_workspace::select::{Compiled, Pattern};
+use managers::Program;
 use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::{OsStr, OsString},
@@ -30,6 +33,8 @@ pub struct Request<'a> {
     pub cwd: &'a Path,
     pub compiled: &'a Compiled,
     pub targets: BTreeSet<&'a str>,
+    /// The programs the target starts itself. Each must be found, and each is read whole with the
+    /// interpreters its scripts name.
     pub tools: &'a [String],
     pub configs: &'a [PathBuf],
     pub search: &'a OsStr,
@@ -37,6 +42,22 @@ pub struct Request<'a> {
     /// The checkout, when the caller already opened it for this root. Each snapshot still lists
     /// its files, so a file added during the command is seen.
     pub repo: Option<&'a fastgate_workspace::git::Repo>,
+    pub around: Around<'a>,
+}
+
+/// What a target's runner and the steps it needs add to its declaration.
+#[derive(Clone, Copy, Default)]
+pub struct Around<'a> {
+    /// Programs the target may start, each an input wherever the search path finds it. The places
+    /// before it are inputs too, so one that appears there later is a change.
+    pub programs: &'a [&'a str],
+    /// Globs the runner or a step reads beyond the declaration.
+    pub reads: &'a [Pattern],
+    /// Globs the steps write before the target starts. A file of theirs that Git ignores is no
+    /// input, because what the steps read decides it.
+    pub made: &'a [Pattern],
+    /// Asks a version manager which file it starts.
+    pub which: Option<&'a Which<'a>>,
 }
 
 pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {
@@ -308,14 +329,10 @@ pub(crate) fn settings(path: &Path) -> bool {
 
 fn tools(request: &Request<'_>) -> Result<BTreeSet<(PathBuf, InputKind)>, Unkeyable> {
     let mut inputs = BTreeSet::new();
-    let mut names: BTreeSet<&str> = [
-        "bun", "node", "mise", "cargo", "rustc", "python3", "uv", "go", "sh",
-    ]
-    .into_iter()
-    .collect();
+    let mut names: BTreeSet<&str> = request.around.programs.iter().copied().collect();
     names.extend(request.tools.iter().map(String::as_str));
     for name in names {
-        let Some(path) = resolve(request.cwd, request.search, name, &mut inputs) else {
+        let Some(path) = resolve(request, name, &mut inputs)? else {
             if request.tools.iter().any(|required| required == name) {
                 return Err(refusal("a declared command executable was not found"));
             }
@@ -326,19 +343,29 @@ fn tools(request: &Request<'_>) -> Result<BTreeSet<(PathBuf, InputKind)>, Unkeya
     Ok(inputs)
 }
 
+/// The program `name` starts for the target: the first one its search path finds, or the one a
+/// version manager starts in its place. Each place looked at joins `inputs`.
 fn resolve(
-    cwd: &Path,
-    search: &OsStr,
+    request: &Request<'_>,
     name: &str,
     inputs: &mut BTreeSet<(PathBuf, InputKind)>,
-) -> Option<PathBuf> {
-    candidates(cwd, search, name).find(|path| {
-        if forbidden(path) {
-            return false;
+) -> Result<Option<PathBuf>, Unkeyable> {
+    let (cwd, search) = (request.cwd, request.search);
+    for path in candidates(cwd, search, name) {
+        if forbidden(&path) {
+            continue;
         }
         inputs.insert((path.clone(), InputKind::Metadata));
-        is_executable(path)
-    })
+        if !is_executable(&path) {
+            continue;
+        }
+        match managers::classify(&path, (cwd, search), request.around.which)? {
+            Program::Itself => return Ok(Some(path)),
+            Program::StandsFor(chosen) => return Ok(Some(chosen)),
+            Program::Idle => {}
+        }
+    }
+    Ok(None)
 }
 
 fn executable(inputs: &mut BTreeSet<(PathBuf, InputKind)>, path: PathBuf) -> Result<(), Unkeyable> {

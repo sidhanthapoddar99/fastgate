@@ -1,13 +1,13 @@
 //! Workload inputs shared by the cache lookup and the launcher.
 
-use super::{Request, Share};
+use super::{Request, Share, search_path};
 use crate::language::Languages;
 use crate::process::{Launcher, redact::Redactor};
 use fastgate_base::env::{fixed_locale, fold_name, is_locale_name};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::Config;
 use std::collections::{BTreeMap, BTreeSet};
-use std::{ffi::OsStr, path::Path};
+use std::path::Path;
 
 /// Whether fastgate's fixed `LC_ALL` must be dropped for a workload because its own `env` sets
 /// another locale variable (`LANG`, `LANGUAGE`, or `LC_*`) without setting `LC_ALL` and
@@ -31,6 +31,8 @@ fn hides_locale<'a>(
         && asked.any(|name| is_locale_name(&fold_name(name.clone())))
 }
 
+/// The variables fastgate sets for a workload over its own: the lease's, the configured ones, the
+/// run's folder and the tidied `PATH`. They are the same whether the run reuses passes or not.
 pub(super) fn run(
     req: &Request<'_>,
     configured: &BTreeMap<String, String>,
@@ -42,72 +44,70 @@ pub(super) fn run(
         fastgate_base::env::RUN_DIR_ENV.into(),
         req.scratch.staging().to_string_lossy().into_owned(),
     );
+    // A path that cannot be tidied stays as it is inherited, and then no key can hold it.
+    let _ = tidy_path(req.root, &mut env);
     env
 }
 
-/// Everything a target that keeps fastgate's own environment sees: fastgate's variables under the
-/// configured ones, without the fixed `LC_ALL` that the target's `own` locale replaces. `None` when
-/// a variable is not UTF-8, because such a value cannot be keyed.
+/// Sets the tidied `PATH` in `env`, from the one it holds or fastgate's own. A workload with no
+/// `PATH` at all still gets none.
+fn tidy_path(root: &Path, env: &mut BTreeMap<String, String>) -> Result<(), &'static str> {
+    let name = env
+        .keys()
+        .find(|name| fold_name((*name).clone()) == "PATH")
+        .cloned()
+        .unwrap_or_else(|| "PATH".to_owned());
+    if let Some(search) = search_path::of(env.get(&name)) {
+        env.insert(name, search_path::tidied(root, &search)?);
+    }
+    Ok(())
+}
+
+/// Everything a workload sees: fastgate's variables under the configured ones, without the fixed
+/// `LC_ALL` that the target's `own` locale replaces. An error says why it cannot be keyed, such as
+/// a variable that is not UTF-8.
 pub(super) fn kept(
+    root: &Path,
     configured: BTreeMap<String, String>,
     own: &BTreeMap<String, String>,
     pass_env: &[String],
-) -> Option<BTreeMap<String, String>> {
+) -> Result<BTreeMap<String, String>, String> {
     let drop_lc_all = drops_fixed_locale(own, pass_env);
     let mut env = BTreeMap::new();
     for (name, value) in std::env::vars_os() {
-        let name = fold_name(name.into_string().ok()?);
+        let name = name
+            .into_string()
+            .map(fold_name)
+            .map_err(|_| "the name of a variable is not valid UTF-8")?;
         if drop_lc_all && name == "LC_ALL" {
             continue;
         }
-        env.insert(name, value.into_string().ok()?);
+        let value = value
+            .into_string()
+            .map_err(|_| format!("the variable `{name}` is not valid UTF-8"))?;
+        env.insert(name, value);
     }
     env.extend(
         configured
             .into_iter()
             .map(|(name, value)| (fold_name(name), value)),
     );
-    Some(env)
-}
-
-/// The environment of a command target whose verdict may be reused: `configured` over the host's
-/// carried variables, the `pass-env` ones and those every registered language adds.
-pub(super) fn isolate(
-    config: &Config,
-    languages: &Languages<'_>,
-    cwd: &Path,
-    own: &BTreeMap<String, String>,
-    configured: BTreeMap<String, String>,
-) -> fastgate_diag::Result<BTreeMap<String, String>> {
-    let carried = fastgate_base::env::carried_names();
-    let carries = |name: &str| carried.iter().any(|&kept| fold_name(kept.into()) == name);
-    workload(config, languages, cwd, own, configured, carries)
+    tidy_path(root, &mut env)?;
+    Ok(env)
 }
 
 /// The environment a workload sees in strict mode (`[cache] env-mode = "strict"`), and a target is
-/// keyed by: the built-in tool list instead of the carried variables. Everything else is absent
-/// from the test and its pass key.
+/// keyed by: `configured` over fastgate's own variables that the built-in tool list, `pass-env` or
+/// a language names, with a tidied `PATH`. Everything else is absent from the test and its pass
+/// key. `own` is the workload's own `env`, which `configured` holds.
 pub(super) fn strict(
     config: &Config,
     languages: &Languages<'_>,
-    cwd: &Path,
+    root: &Path,
     own: &BTreeMap<String, String>,
     configured: BTreeMap<String, String>,
 ) -> fastgate_diag::Result<BTreeMap<String, String>> {
-    let tool = fastgate_base::env::is_strict_tool_name;
-    workload(config, languages, cwd, own, configured, tool)
-}
-
-/// `configured` over fastgate's own variables that `keeps`, `pass-env` or a language names, with a
-/// `PATH` stripped of private folders. `own` is the workload's own `env`, which `configured` holds.
-fn workload(
-    config: &Config,
-    languages: &Languages<'_>,
-    cwd: &Path,
-    own: &BTreeMap<String, String>,
-    configured: BTreeMap<String, String>,
-    keeps: impl Fn(&str) -> bool,
-) -> fastgate_diag::Result<BTreeMap<String, String>> {
+    let keeps = fastgate_base::env::is_strict_tool_name;
     let pass_env = &config.pass_env;
     let drop_lc_all =
         drops_fixed_locale(own, pass_env) || hides_locale(&configured, pass_env, pass_env.iter());
@@ -135,13 +135,12 @@ fn workload(
             .into_iter()
             .map(|(name, value)| (fold_name(name), value)),
     );
-    let search = env
-        .get("PATH")
-        .map(std::ffi::OsString::from)
-        .or_else(|| std::env::var_os("PATH"))
+    let search = search_path::of(env.get("PATH"))
         .or_else(fastgate_base::env::default_path)
         .ok_or_else(|| Diagnostic::error(&code::CANNOT_START, "PATH is not set"))?;
-    env.insert("PATH".into(), public_path(cwd, &search)?);
+    let search = search_path::tidied(root, &search)
+        .map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
+    env.insert("PATH".into(), search);
     Ok(env)
 }
 
@@ -163,20 +162,4 @@ pub(super) fn equipped(
         .with_redactor(redactor)
         .with_work_check(share.work_check())
         .with_unit_evidence(share.unit())
-}
-
-fn public_path(cwd: &Path, search: &OsStr) -> fastgate_diag::Result<String> {
-    let entries: Vec<_> = std::env::split_paths(search)
-        .filter(|path| !fastgate_base::forbidden(&cwd.join(path)))
-        .collect();
-    let bad = |why| Diagnostic::error(&code::CANNOT_START, why).boxed();
-    if entries.is_empty() {
-        return Err(bad(
-            "PATH has no usable entries after removing private paths",
-        ));
-    }
-    std::env::join_paths(entries)
-        .map_err(|_| bad("the workload PATH cannot be represented"))?
-        .into_string()
-        .map_err(|_| bad("the workload PATH is not valid UTF-8"))
 }

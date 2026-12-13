@@ -7,7 +7,7 @@ use super::failures::{self, Failure};
 use crate::frame::spec::Outcome;
 use fastgate_base::time::millis;
 use fastgate_run::CaseStatus;
-use fastgate_run::session::{PartReport, Report, TargetReport};
+use fastgate_run::session::{PartReport, Report, ReusedPass, TargetReport};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::path::Path;
@@ -58,7 +58,17 @@ impl Counts {
                 ..Self::default()
             };
         }
-        Self::of_rows(&t.cases, t.skipped)
+        let mut counts = Self::of_rows(&t.cases, t.skipped);
+        counts.reused(t.parts.iter().filter_map(PartReport::reused));
+        counts
+    }
+
+    /// Adds the cases of the passes that parts reused, which no row lists.
+    fn reused<'a>(&mut self, passes: impl IntoIterator<Item = &'a ReusedPass>) {
+        for pass in passes {
+            self.selected += pass.passed;
+            self.passed += pass.passed;
+        }
     }
 
     fn of_rows<'a>(
@@ -265,7 +275,7 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
         doc["parts"] = json!(
             t.parts
                 .iter()
-                .map(|p| part_json(report, t, p))
+                .map(|p| part_json(report, t, p, shown))
                 .collect::<Vec<_>>()
         );
     }
@@ -296,7 +306,7 @@ fn round_to(x: f64, per: f64) -> f64 {
     (x * per).round() / per
 }
 
-fn part_json(report: &Report, t: &TargetReport, part: &PartReport) -> Value {
+fn part_json(report: &Report, t: &TargetReport, part: &PartReport, shown: &Shown<'_>) -> Value {
     if let PartReport::NotRun { name, reason } = part {
         return json!({"name": name, "status": part.status_name(), "cases": null, "reason": reason});
     }
@@ -317,19 +327,27 @@ fn part_json(report: &Report, t: &TargetReport, part: &PartReport) -> Value {
         .iter()
         .filter(|row| row.result.id.0.starts_with(&prefix));
     let mut cases = Counts::of_rows(rows, *skipped);
+    cases.reused(part.reused());
     let unrun = omitted(report, t)
         .filter(|id| id.0.starts_with(&prefix))
         .count();
     cases.selected += unrun;
     cases.not_run += unrun;
-    json!({
+    let mut doc = json!({
         "name": name,
         "status": part.status_name(),
         "tool": tool,
         "log": log,
         "wall_ms": ms(*wall),
         "cases": cases,
-    })
+    });
+    if let Some(reused) = part.reused() {
+        doc["reused"] = json!(reused);
+    }
+    if let Some(note) = shown.verdict_notes.get(name) {
+        doc["cache"] = json!(note);
+    }
+    doc
 }
 
 fn ms(d: std::time::Duration) -> f64 {

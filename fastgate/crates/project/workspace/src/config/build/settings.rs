@@ -127,12 +127,10 @@ impl TargetSetting {
     }
 }
 
-/// Whether a target with `def` can store and reuse a whole-target verdict pass.
+/// Whether a target with `def` can store and reuse a verdict pass of its own. A check has none, and
+/// each part of a `parts` target keeps its own.
 pub fn stores_verdict_pass(def: &TargetDef) -> bool {
-    matches!(def.runner, Runner::Rust)
-        || (def.runner == Runner::Command
-            && def.per_file.is_none()
-            && def.junit.as_ref().is_some_and(|j| j.value))
+    matches!(def.runner, Runner::Command | Runner::Rust | Runner::Go) || def.runner.is_suite()
 }
 
 /// Every effective setting in force for one target, split into build and run halves.

@@ -12,7 +12,8 @@
 //! moved between looks, or whose snapshot thread panicked, runs fresh.
 
 use super::key::{action, effective_environment, settings};
-use super::{Pending, Run, Snapshot, fresh};
+use super::snapshot::Snapshot;
+use super::{Pending, Run, around, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Listing;
@@ -20,7 +21,6 @@ use fastgate_cache::input::InputStamp;
 use fastgate_cache::ordinary::{
     KeyedRun, Lookup, SampleRate, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
-use fastgate_workspace::config::RunKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -222,8 +222,8 @@ impl<'a> Run<'a> {
         asked
             .iter()
             .map(|(target, environment)| {
-                let rust = matches!(self.loaded.config.runs[target].kind, RunKind::Rust(_));
-                let effective = effective_environment(environment, rust);
+                let own = &self.loaded.config.runs[target].env;
+                let effective = effective_environment(environment, own);
                 // A Merkle tree can locate previous stat hints. The live inventory still
                 // verifies membership and each hint's identity, including untracked inputs.
                 let prior = self.tree.as_ref().map_or_else(Vec::new, |tree| {
@@ -330,10 +330,6 @@ impl<'a> Run<'a> {
         }
     }
 
-    fn refuse(&mut self, target: &str, why: impl Into<String>) {
-        self.decisions.insert(target.into(), (None, fresh(why)));
-    }
-
     /// Keys one target's first snapshot and queries the store on the calling thread. A miss, or a
     /// match drawn for a sample outside shadow mode, is decided here.
     fn finish_lookup(
@@ -354,8 +350,10 @@ impl<'a> Run<'a> {
             Err(why) => return Err((target, why.0)),
         };
         let run = &self.loaded.config.runs[&target];
-        let Some(action) = action(self.loaded, run) else {
-            return Err((target, "the runner has no whole-target proof".into()));
+        let above = self.above.get(&target).map_or(&[][..], Vec::as_slice);
+        let steps = around::steps(&self.loaded.config, above, run);
+        let Some(action) = action(self.loaded, &target, &steps) else {
+            return Err((target, "each part keeps its own pass".into()));
         };
         let key = self.store.verdict_key(
             VerdictScope {

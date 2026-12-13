@@ -61,7 +61,8 @@ pub struct Suite {
 }
 
 /// The tool that runs a suite, with the settings no other tool has.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub enum SuiteTool {
     Pytest {
         /// Whether the test files run in groups, side by side.

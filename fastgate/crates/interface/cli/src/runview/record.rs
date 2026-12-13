@@ -212,7 +212,7 @@ impl Pending {
             targets: report
                 .targets
                 .iter()
-                .filter(|target| target.reused.is_none())
+                .filter(|target| target.reused.is_none() && !target.reused_a_part())
                 .map(|target| target_row(target, report.stopped.as_ref()))
                 .collect(),
             cases: case_rows(report),
@@ -225,7 +225,7 @@ impl Pending {
             && doc["targets"].as_array().is_some_and(|targets| {
                 targets
                     .iter()
-                    .filter(|target| !target["reused"]["origin"].is_string())
+                    .filter(|target| !reused(target))
                     .map(|reported| (reported["name"].as_str(), reported["status"].as_str()))
                     .eq(self
                         .targets
@@ -298,6 +298,13 @@ pub(crate) fn case_rows(report: &Report) -> Vec<CaseRow> {
             timed.flat_map(|c| attempts(&t.name, c))
         })
         .collect()
+}
+
+/// Whether the row of a target in a run's document reused a pass, or a part of it did. Its time
+/// then says nothing about a fresh run.
+fn reused(target: &serde_json::Value) -> bool {
+    let origin = |row: &serde_json::Value| row["reused"]["origin"].is_string();
+    origin(target) || (target["parts"].as_array()).is_some_and(|parts| parts.iter().any(origin))
 }
 
 fn target_row(t: &TargetReport, stopped: Option<&Stopped>) -> TargetRow {

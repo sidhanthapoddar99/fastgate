@@ -44,9 +44,40 @@ pub(super) fn paths<'a>(
         reads.extend(unit_reads);
         owned.extend(unit_owned);
     }
+    for target in &request.targets {
+        let exclusions = Exclusions::new(request, root, repo, git, until, entries.clone(), target)?;
+        let patterns = with_folders(root, request.around.reads);
+        reads.extend(Walk::new(root, until, exclusions).paths(patterns.iter(), &[], false)?);
+    }
     let mut found = listing.mapped(request.compiled, &units, owned, git)?;
     found.extend(reads);
+    without_made(&mut found, request.around.made, git)?;
     Ok(found)
+}
+
+/// `patterns`, with each one that names a folder read as every file below it.
+fn with_folders(root: &Path, patterns: &[Pattern]) -> Vec<Pattern> {
+    let whole = |pattern: &Pattern| {
+        let mut pattern = pattern.clone();
+        if root.join(&pattern.glob).is_dir() {
+            pattern.glob = format!("{}/**", pattern.glob.trim_end_matches('/'));
+        }
+        pattern
+    };
+    patterns.iter().map(whole).collect()
+}
+
+/// Takes out of `found` the files that `made` names, itself or by a folder above, and that `git`,
+/// the checkout's files, does not: a step writes them, so its own inputs stand for them.
+fn without_made(found: &mut Paths, made: &[Pattern], git: &[String]) -> Result<(), Unkeyable> {
+    if made.is_empty() {
+        return Ok(());
+    }
+    let made = GlobScope::new(made)?;
+    let git: BTreeSet<&str> = git.iter().map(String::as_str).collect();
+    let listed = |path: &Path| path.to_str().is_none_or(|path| git.contains(path));
+    found.retain(|path| listed(path) || !made.includes(path));
+    Ok(())
 }
 
 /// The paths outside every dependency store that the stores the unit's walk meets lead to.

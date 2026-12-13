@@ -9,7 +9,7 @@ fn queued_verdicts_keep_the_metered_tmpdir() {
         "reporter",
         &REPORTER.replace(
             "printf '%s\\n' \"$VARIANT\"",
-            "test -d \"$TMPDIR\"\ntest -z \"${FG_TEMP_CONTROL+x}\"\nprintf '%s\\n' \"$TMPDIR\" > \"$git_dir/tmpdir\"\ntouch \"$TMPDIR/work\"\nprintf '%s\\n' \"$VARIANT\"",
+            "test -d \"$TMPDIR\"\nprintf '%s\\n' \"$TMPDIR\" > \"$git_dir/tmpdir\"\ntouch \"$TMPDIR/work\"\nprintf '%s\\n' \"$VARIANT\"",
         ),
     );
     let invoke = || {
@@ -50,7 +50,7 @@ fn queued_verdicts_keep_the_metered_tmpdir() {
 }
 
 #[test]
-fn a_mixed_run_isolates_only_the_verdict_eligible_target() {
+fn a_target_sees_the_same_variables_whether_or_not_it_may_reuse_a_pass() {
     let f = Fixture::new();
     f.write(
         "fastgate.toml",
@@ -103,7 +103,7 @@ fn a_mixed_run_isolates_only_the_verdict_eligible_target() {
         f.write(".git/ambient-env", "awaiting the next launch");
         let doc = invoke(true);
         assert_eq!(read("ambient-env"), ambient);
-        assert_eq!(read("eligible-env"), "unset\n".repeat(6));
+        assert_eq!(read("eligible-env"), ambient);
         assert!(target(&doc, "ambient")["reused"].is_null(), "{doc}");
         doc
     };
@@ -164,10 +164,11 @@ fn an_executable_only_in_a_private_search_directory_cannot_pass() {
 
 #[test]
 fn why_and_run_receipts_keep_the_executable_refusal() {
+    // This form of `env` takes an option before the program it starts.
     let f = Fixture::new();
     f.write(
         "reporter",
-        &REPORTER.replace("#!/bin/sh", "#!/usr/bin/env sh"),
+        &REPORTER.replace("#!/bin/sh", "#!/usr/bin/env -S -u UNSET sh"),
     );
     let run = f.run("one");
     let run_id = run["run_id"].as_str().unwrap();
@@ -185,44 +186,54 @@ fn why_and_run_receipts_keep_the_executable_refusal() {
 }
 
 #[test]
-fn inherited_terminal_values_are_hidden_and_share_a_verdict() {
+fn a_terminals_own_values_share_a_verdict_and_an_unknown_one_is_named() {
     let f = Fixture::new();
     f.write(
         "reporter",
         &REPORTER.replace(
             "printf '%s\\n' \"$VARIANT\"",
-            "printf '%s\\n' \"${FG_FIXTURE_SESSION-unset}\" > \"$git_dir/session\"\nprintf '%s\\n' \"$VARIANT\"",
+            "printf '%s %s\\n' \"${HC_TERMINAL_ID-unset}\" \"${FG_FIXTURE_SESSION-unset}\" > \"$git_dir/session\"\nprintf '%s\\n' \"$VARIANT\"",
         ),
     );
-    let invoke = |session, cache| {
+    let invoke = |terminal, unknown, cache| {
         let mut command = f.command("one");
         command.args(["run", "--json", "t"]);
         if cache {
             command.arg("--cache");
         }
-        passed(
-            command
-                .envs([
-                    ("HC_TERMINAL_ID", session),
-                    ("OLDPWD", session),
-                    ("SHLVL", session),
-                    ("FG_FIXTURE_SESSION", session),
-                ])
-                .output()
-                .unwrap(),
-        )
+        command.env("FG_FIXTURE_SESSION", unknown);
+        for name in ["HC_TERMINAL_ID", "OLDPWD", "SHLVL"] {
+            command.env(name, terminal);
+        }
+        passed(command.output().unwrap())
     };
     let session = || fs::read_to_string(f.root().join(".git/session")).unwrap();
-    invoke("first", false);
-    assert_eq!(session(), "first\n");
-    let origin = invoke("first", true)["run_id"].clone();
-    assert_eq!(session(), "unset\n");
+    invoke("first", "first", false);
+    assert_eq!(session(), "unset first\n");
+    let origin = invoke("first", "first", true)["run_id"].clone();
+    assert_eq!(session(), "unset first\n");
 
     let before = f.count();
-    let run = invoke("second", true);
+    let run = invoke("second", "first", true);
     assert_eq!(f.count(), before, "{run}");
-    assert_reused(&run, &["t"]);
     assert_eq!(run["targets"][0]["cache"]["origin"], origin, "{run}");
+
+    let run = invoke("second", "second", true);
+    assert_eq!(f.count(), before + 1, "{run}");
+    assert_eq!(
+        run["targets"][0]["cache"]["changed_environment"],
+        serde_json::json!(["FG_FIXTURE_SESSION"]),
+        "{run}"
+    );
+}
+
+#[test]
+fn a_search_path_that_only_repeats_itself_shares_a_verdict() {
+    let mut f = Fixture::new();
+    f.prime();
+    let repeated = format!("{FIXTURE_PATH}:/usr/bin:/fixture/absent:{FIXTURE_PATH}");
+    f.search = repeated.into();
+    f.assert_reused();
 }
 
 #[test]

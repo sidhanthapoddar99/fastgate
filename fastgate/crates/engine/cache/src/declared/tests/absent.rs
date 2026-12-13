@@ -40,6 +40,10 @@ impl Absent {
         let request = Request {
             configs: &self.configs,
             search: &self.search,
+            around: Around {
+                programs: &["sh"],
+                ..Around::default()
+            },
             ..self.fixture.request(self.root(), &tools)
         };
         let inputs = verdict(&request, None).unwrap();

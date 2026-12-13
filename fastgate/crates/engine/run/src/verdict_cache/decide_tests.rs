@@ -48,6 +48,9 @@ fn stub_cargo_env(dir: &Path) -> BTreeMap<String, String> {
     fs::create_dir_all(&bin).unwrap();
     let cargo = bin.join(format!("cargo{}", std::env::consts::EXE_SUFFIX));
     fs::copy(std::env::current_exe().unwrap(), &cargo).unwrap();
+    // The machine's own compiler may be a version manager's stand-in, which would be asked too.
+    let rustc = bin.join(format!("rustc{}", std::env::consts::EXE_SUFFIX));
+    fs::hard_link(&cargo, rustc).unwrap();
     let base = std::env::var_os("PATH").unwrap_or_default();
     let mut entries = vec![bin];
     entries.extend(std::env::split_paths(&base));

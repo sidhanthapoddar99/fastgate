@@ -1,24 +1,29 @@
-//! The run's reused verdicts: Rust targets by default, and command targets whose inputs are
-//! declared when the run asks. No cache fault can replace the runner's judgment.
+//! The run's reused verdicts: Rust targets by default, and targets of every other runner when the
+//! run or the project asks. No cache fault can replace the runner's judgment.
 
 mod answered;
+mod around;
 mod compiled;
 mod decide;
 mod key;
+mod permit;
 mod proof;
+mod self_selecting;
 mod shadow;
+mod snapshot;
 mod tools;
 
 pub use answered::{Answer, Answered};
 pub use decide::{Decided, Reused};
+pub use permit::every_runner;
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use tools::SharedMetadata;
 
-use crate::language::{Languages, PassInputs};
-use crate::session::{Report, ReusedPass, TargetReport, run_redactor};
+use crate::language::Languages;
+use crate::session::{Report, TargetReport, run_redactor};
 use fastgate_cache::{
     Unkeyable,
-    declared::{self, Derived, Listing, RunInputs},
+    declared::Listing,
     input::InputStamp,
     ordinary::{
         Attempt, ChangedEnvironment, Results, SampleRate, VerdictKey, VerdictNote, VerdictPass,
@@ -27,10 +32,10 @@ use fastgate_cache::{
 };
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
-    config::{Config, LoadOptions, Loaded, RunKind, RustTest, keys::target::CacheInputs},
+    config::{LoadOptions, Loaded},
     git::Repo,
 };
-use sha2::{Digest, Sha256};
+use snapshot::Snapshot;
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
@@ -48,7 +53,7 @@ pub type Reload<'a> = Box<dyn Fn() -> Option<LoadOptions> + 'a>;
 pub enum Mode {
     /// Rust targets that declare their inputs, which every run reuses unless told not to.
     Rust,
-    /// Rust targets and command targets whose inputs are declared, as `--cache` asks.
+    /// Targets of every runner that declare their inputs, as `--cache` or the project asks.
     Declared,
 }
 
@@ -70,8 +75,6 @@ pub struct Run<'a> {
     loaded: &'a Loaded,
     languages: &'a Languages<'a>,
     mode: Mode,
-    /// The project reads a test database or an external tree, which command keys do not cover.
-    external_state: bool,
     answers: tools::Answers,
     reload: Reload<'a>,
     run_id: &'a str,
@@ -82,6 +85,12 @@ pub struct Run<'a> {
     /// The checkout, opened once; every snapshot lists its inputs through it.
     repo: Repo,
     common_git_dir: PathBuf,
+    /// The steps that the `parts` target running a target needs, by that target's name.
+    above: BTreeMap<String, Vec<String>>,
+    /// The targets a serial run looked up, each once.
+    looked: BTreeSet<String>,
+    /// The parts that ran fresh. A run's report holds only what they add up to.
+    leaves: Vec<TargetReport>,
     pending: BTreeMap<String, Pending>,
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
     /// `Some` in shadow mode, which reuses nothing.
@@ -101,17 +110,6 @@ pub struct Run<'a> {
     stale_shared_build: Vec<(String, StaleSharedBuild)>,
     #[cfg(test)]
     snapshot_threads: Option<usize>,
-}
-
-/// The read-only, thread-safe view of a run that taking a snapshot reads. `Run` itself holds a
-/// `Reload` box and a shadow ledger that need not be `Sync`.
-#[derive(Clone, Copy)]
-struct Reader<'a> {
-    loaded: &'a Loaded,
-    languages: &'a Languages<'a>,
-    answers: &'a tools::Answers,
-    configs: &'a [PathBuf],
-    repo: &'a Repo,
 }
 
 /// What moved while the run was going for a target that used another target's build.
@@ -161,70 +159,6 @@ struct Pending {
     sampled: Option<VerdictPass>,
 }
 
-/// The inputs of a target at one moment, and the facts its language named that no file holds.
-struct Snapshot {
-    inputs: RunInputs,
-    facts: Vec<(String, String)>,
-}
-
-impl Snapshot {
-    fn verify_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
-        self.inputs.verify_verdict_unchanged(&after.inputs)?;
-        if self.toolchain_digest() != after.toolchain_digest() {
-            return Err(Unkeyable("the toolchain changed during the command".into()));
-        }
-        if self.facts != after.facts {
-            return Err(Unkeyable(
-                "the packages or their test targets changed during the command".into(),
-            ));
-        }
-        Ok(())
-    }
-
-    /// Two SHA-256 hex digests joined by `:`, covering (1) every stamp with its filesystem
-    /// observation and the non-compiler facts, and (2) the compiler and Cargo version facts, so a
-    /// change to only the compiler is never reported as a file change.
-    pub(super) fn digest(&self) -> String {
-        format!("{}:{}", self.inputs_digest(), self.toolchain_digest())
-    }
-
-    pub(super) fn inputs_digest(&self) -> String {
-        let mut hash = Sha256::new_with_prefix(b"fastgate-snapshot-inputs-v1\0");
-        self.inputs.feed_verdict_state(&mut hash);
-        self.with_facts(hash, false)
-    }
-
-    pub(super) fn toolchain_digest(&self) -> String {
-        let hash = Sha256::new_with_prefix(b"fastgate-snapshot-toolchain-v1\0");
-        self.with_facts(hash, true)
-    }
-
-    /// The digest of `hash` with the compiler and Cargo facts, or with every other one, added.
-    fn with_facts(&self, mut hash: Sha256, toolchain: bool) -> String {
-        for (key, value) in &self.facts {
-            if is_toolchain_fact(key) != toolchain {
-                continue;
-            }
-            for part in [key, value] {
-                hash.update((part.len() as u64).to_le_bytes());
-                hash.update(part.as_bytes());
-            }
-        }
-        fastgate_base::hex::encode(hash.finalize())
-    }
-
-    pub(super) fn compiler(&self) -> Option<&str> {
-        self.facts
-            .iter()
-            .find(|(key, _)| key == "rustc")
-            .map(|(_, value)| value.as_str())
-    }
-}
-
-fn is_toolchain_fact(key: &str) -> bool {
-    matches!(key, "rustc" | "cargo")
-}
-
 impl<'a> Run<'a> {
     pub fn new(run: Scope<'a>, reload: Reload<'a>) -> Option<Self> {
         let repo = Repo::open(&run.loaded.root).ok()?;
@@ -234,8 +168,6 @@ impl<'a> Run<'a> {
             loaded: run.loaded,
             languages: run.languages,
             mode: run.mode,
-            external_state: !run.loaded.config.external.is_empty()
-                || !run.loaded.project.database.is_empty(),
             answers: tools::Answers::new(keys),
             reload,
             run_id: run.run_id,
@@ -245,6 +177,9 @@ impl<'a> Run<'a> {
             tree: repo.head_tree().ok().flatten(),
             common_git_dir: repo.common_dir().ok()?,
             repo,
+            above: BTreeMap::new(),
+            looked: BTreeSet::new(),
+            leaves: Vec::new(),
             pending: BTreeMap::new(),
             decisions: BTreeMap::new(),
             shadow: run.shadow.then(shadow::Ledger::default),
@@ -256,16 +191,6 @@ impl<'a> Run<'a> {
             #[cfg(test)]
             snapshot_threads: None,
         })
-    }
-
-    fn reader(&self) -> Reader<'_> {
-        Reader {
-            loaded: self.loaded,
-            languages: self.languages,
-            answers: &self.answers,
-            configs: &self.configs,
-            repo: &self.repo,
-        }
     }
 
     fn snapshot_width(&self) -> usize {
@@ -360,13 +285,15 @@ impl<'a> Run<'a> {
     /// because an allocation the cap refused can end in a passing exit.
     pub fn finish(mut self, report: &Report, cap: Result<(), String>) -> Finished {
         let retired = fastgate_diag::exit_code(&report.diagnostics) == 0;
+        let leaves = std::mem::take(&mut self.leaves);
+        let ended_targets: Vec<&TargetReport> = report.targets.iter().chain(&leaves).collect();
         // The tools answered before the commands ran. Asking again after them is what lets a
         // compiler that changed during the run refuse the store.
         self.answers.reset();
         // Every command has ended, so one listing serves every target's second snapshot.
         let mut jobs: Vec<(usize, Pending)> = Vec::new();
         let mut skipped: BTreeMap<usize, Cow<'static, str>> = BTreeMap::new();
-        for (index, target) in report.targets.iter().enumerate() {
+        for (index, target) in ended_targets.iter().enumerate() {
             let Some(pending) = self.pending.remove(&target.name) else {
                 continue;
             };
@@ -381,7 +308,7 @@ impl<'a> Run<'a> {
         let ended = Listing::of(&self.loaded.compiled);
         let reader = self.reader();
         let afters = decide::run_parallel(&jobs, self.snapshot_width(), |(index, pending)| {
-            let name = &report.targets[*index].name;
+            let name = &ended_targets[*index].name;
             let _snap = fastgate_base::trace::target_span("cache_store_snapshot", name);
             reader.snapshot(
                 name,
@@ -396,7 +323,7 @@ impl<'a> Run<'a> {
             .zip(afters)
             .map(|((index, pending), after)| (index, (pending, after)))
             .collect();
-        for (index, target) in report.targets.iter().enumerate() {
+        for (index, target) in ended_targets.iter().enumerate() {
             let publication = if let Some(reason) = skipped.remove(&index) {
                 Some(Ok(reason))
             } else {
@@ -414,11 +341,16 @@ impl<'a> Run<'a> {
             {
                 continue;
             }
-            let loaded = self.loaded;
+            let (loaded, mode) = (self.loaded, self.mode);
             let (_, note) = self
                 .decisions
                 .entry(target.name.clone())
-                .or_insert_with(|| (None, fresh(unpermitted_reason_for(loaded, &target.name))));
+                .or_insert_with(|| {
+                    (
+                        None,
+                        fresh(unpermitted_reason_for(loaded, &target.name, mode)),
+                    )
+                });
             if let Some(result) = publication {
                 note.why.push_str(". ");
                 match result {
@@ -501,7 +433,10 @@ impl<'a> Run<'a> {
                 compiled,
                 &self.loaded.root,
                 &after.inputs,
-                &pending.launched,
+                (
+                    &self.loaded.config.runs[&target.name].env,
+                    &pending.launched,
+                ),
             )
             .map_err(Unkeyable)?,
             None => Vec::new(),
@@ -575,156 +510,51 @@ impl<'a> Run<'a> {
     }
 }
 
-/// Whether a tree outside the checkout names the target, or a `parts` target that runs it.
-fn reads_external(config: &Config, target: &str) -> bool {
-    let mut readers = config.external.iter().flat_map(|tree| &tree.targets);
-    readers.any(|by| config.execution_names(by).any(|name| name == target))
-}
-
-/// Why the target may reuse no pass. A Rust target names the declaration that stops it.
-fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> &'static str {
-    if cache_inputs(loaded, target) == CacheInputs::Never {
-        return ALWAYS_RUNS;
-    }
-    let rust = match loaded.config.runs.get(target).map(|run| &run.kind) {
-        Some(RunKind::Rust(rust)) => refusal(loaded, target, rust),
-        _ => None,
-    };
-    rust.unwrap_or("no whole-target proof was available for this runner or selection")
-}
-
-const ALWAYS_RUNS: &str = "the target sets `cache-inputs = \"never\"`, so it always runs";
-
-fn cache_inputs(loaded: &Loaded, target: &str) -> CacheInputs {
-    let definition = loaded.project.target.get(target);
-    definition.map_or_else(CacheInputs::default, |target| target.value.cache_inputs)
-}
-
-/// Why the target's `cache-inputs` lets it reuse no pass, or `None` when it may. Every runner asks
-/// here and nowhere else.
-fn undeclared(loaded: &Loaded, target: &str) -> Option<&'static str> {
-    match cache_inputs(loaded, target) {
-        CacheInputs::Declared => None,
-        CacheInputs::Never => Some(ALWAYS_RUNS),
-        // The switch to reuse by default is this one arm: it may give `None` as soon as the key of
-        // a target that declares nothing holds every file Git tracks or would add. Before that a
-        // file nobody declared could change under an old pass.
-        CacheInputs::Auto => Some("the target does not set `cache-inputs = \"declared\"`"),
-    }
-}
-
-/// What the project declares that stops the reuse of a Rust target's pass. The key holds the
-/// packages the target builds, but its tests and build scripts can read any file, such as one named
-/// from `CARGO_MANIFEST_DIR/..`. Only the project can say nothing outside its packages, `reads` and
-/// `owns` is read, so the target must declare its inputs. It opts out with
-/// `path-independent = false`. A case wrapper or an external tree reaches state the key does not
-/// hold.
-fn refusal(loaded: &Loaded, target: &str, rust: &RustTest) -> Option<&'static str> {
-    if let Some(why) = undeclared(loaded, target) {
-        return Some(why);
-    }
-    let path_independent = (loaded.project.target.get(target))
-        .and_then(|definition| definition.value.path_independent.as_ref());
-    if path_independent.is_some_and(|setting| !setting.value) {
-        return Some("the target sets `path-independent = false`");
-    }
-    if !rust.case_wrap.is_empty() {
-        return Some("the target sets `case-wrap`, whose external state is outside the pass key");
-    }
-    reads_external(&loaded.config, target)
-        .then_some("the target reads an external tree outside the pass key")
-}
-
-impl Reader<'_> {
-    /// The target's inputs now, listed and stamped through `listing`, which every snapshot of the
-    /// same moment shares across threads.
-    fn snapshot(
-        &self,
-        target: &str,
-        environment: &[(OsString, OsString)],
-        launched: &BTreeMap<String, String>,
-        prior: &[InputStamp],
-        listing: &Listing<'_>,
-    ) -> Result<Snapshot, Unkeyable> {
-        fastgate_base::trace::record_input_snapshot();
-        let loaded = self.loaded;
-        let run = &loaded.config.runs[target];
-        let cargo = ["cargo".to_owned()];
-        let (tools, derived) = match &run.kind {
-            RunKind::Command { argv, .. } => (&argv[..1], None),
-            RunKind::Rust(_) => {
-                let derived = self
-                    .languages
-                    .pass_inputs(&loaded.root, run, launched, &|query| {
-                        self.answers.ask(query, environment, launched)
-                    })
-                    .ok_or_else(|| Unkeyable("the language gives no pass proof".into()))?
-                    .map_err(Unkeyable)?;
-                (&cargo[..], Some(derived))
-            }
-            _ => return Err(Unkeyable("the runner has no whole-target proof".into())),
-        };
-        let request = declared::Request {
-            root: &loaded.root,
-            cwd: run.cwd.as_deref().unwrap_or(&loaded.root),
-            compiled: &loaded.compiled,
-            targets: [target].into(),
-            tools,
-            configs: self.configs,
-            search: &declared::search(environment),
-            project: &loaded.project,
-            repo: Some(self.repo),
-        };
-        let until = Instant::now() + Duration::from_secs(4);
-        let Some(PassInputs {
-            folders,
-            files,
-            facts,
-            // The stamps below read only what Git tracks or would add.
-            ignored: _,
-        }) = derived
-        else {
-            let inputs = declared::collect_shared_verdict(&request, None, listing, prior, until)?;
-            return Ok(Snapshot {
-                inputs,
-                facts: Vec::new(),
-            });
-        };
-        let derived = Derived {
-            folders: &folders,
-            files: &files,
-        };
-        let inputs =
-            declared::collect_shared_verdict(&request, Some(&derived), listing, prior, until)?;
-        Ok(Snapshot { inputs, facts })
-    }
+/// Why a target the run never looked up reuses nothing.
+fn unpermitted_reason_for(loaded: &Loaded, target: &str, mode: Mode) -> Cow<'static, str> {
+    permit::refusal(loaded, target, mode)
+        .unwrap_or_else(|| "a run of chosen cases or packages reuses no whole pass".into())
 }
 
 impl Run<'_> {
-    /// Whether the target's declaration permits verdict reuse for this invocation.
+    /// Whether the config permits reusing a pass of `target` in this run.
     pub(crate) fn permits(&self, target: &str) -> bool {
-        let Some(run) = self.loaded.config.runs.get(target) else {
-            return false;
-        };
-        match &run.kind {
-            RunKind::Rust(rust) => refusal(self.loaded, target, rust).is_none(),
-            RunKind::Command { .. } => {
-                self.mode == Mode::Declared
-                    && !self.external_state
-                    && undeclared(self.loaded, target).is_none()
-                    && self.loaded.target_path_independent(target)
-            }
-            _ => false,
-        }
+        permit::refusal(self.loaded, target, self.mode).is_none()
     }
 
-    pub(crate) fn lookup(
+    /// Decides each of `asked`, whose commands a `parts` target runs after the steps `above`. A
+    /// target asked about twice in one run is keyed by neither, because the two can follow
+    /// different steps and the run stores one pass by name.
+    pub(crate) fn look_up(
         &mut self,
-        target: &str,
-        environment: &BTreeMap<String, String>,
-    ) -> Option<(ReusedPass, usize)> {
-        let asked = [(target.to_owned(), environment.clone())];
-        self.decide_all(&asked).reused.remove(target)
+        asked: Vec<(String, BTreeMap<String, String>)>,
+        above: &[String],
+    ) -> BTreeMap<String, Reused> {
+        let mut once = Vec::new();
+        for (target, environment) in asked {
+            if self.looked.insert(target.clone()) {
+                self.above.insert(target.clone(), above.to_vec());
+                once.push((target, environment));
+            } else {
+                self.pending.remove(&target);
+            }
+        }
+        if once.is_empty() {
+            return BTreeMap::new();
+        }
+        self.decide_all(&once).reused
+    }
+
+    /// Keeps why `target` is not looked up.
+    pub(crate) fn refuse(&mut self, target: &str, why: impl Into<String>) {
+        self.decisions.insert(target.into(), (None, fresh(why)));
+    }
+
+    /// Keeps what a part that ran fresh proved, until the run stores its passes.
+    pub(crate) fn part_ended(&mut self, part: &TargetReport) {
+        if self.pending.contains_key(&part.name) {
+            self.leaves.push(part.evidence());
+        }
     }
 
     /// The compiler version report already read when snapshotting `target` before it runs, if any.

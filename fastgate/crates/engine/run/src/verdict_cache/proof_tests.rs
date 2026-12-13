@@ -139,6 +139,7 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
         search: std::ffi::OsStr::new(""),
         project: &loaded.project,
         repo: Some(&repo),
+        around: Default::default(),
     };
     let until = Instant::now() + Duration::from_secs(4);
     let inputs = collect_shared_verdict(&req, None, &Listing::default(), &[], until).unwrap();

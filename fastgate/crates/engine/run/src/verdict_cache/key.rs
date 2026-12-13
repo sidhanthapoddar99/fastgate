@@ -1,37 +1,16 @@
 //! What a target's key holds of its runner, effective settings and environment.
 
+mod action;
+
+pub(super) use action::action;
+
 use fastgate_base::env::{
     CASE_LEASE_ENV, JUNIT_ENV, LEASE_ENV, LEASE_ENV_NAMES, RUN_DIR_ENV, TEMP_CONTROL_ENV,
 };
 use fastgate_workspace::config::keys::target::RunIgnored;
-use fastgate_workspace::config::{
-    Loaded, Run, RunKind, RustBuild, RustGroup, RustShare, RustTargets, RustTest,
-};
+use fastgate_workspace::config::{Run, RustBuild, RustGroup, RustShare, RustTargets, RustTest};
 use serde::Serialize;
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
-
-/// What the target runs, as its key holds it: the runner's kind, folder, and a command's words or
-/// the structural Rust target identity (never a `Debug` print, and excluding effective settings
-/// which enter the key's `settings` part). `None` for a runner with no whole-target proof.
-pub(super) fn action(loaded: &Loaded, run: &Run) -> Option<Vec<OsString>> {
-    let (kind, words) = match &run.kind {
-        RunKind::Command {
-            argv, junit: true, ..
-        } => ("test:command-junit", argv.clone()),
-        RunKind::Rust(rust) => ("test:rust", vec![rust_action_json(rust)]),
-        _ => return None,
-    };
-    let mut action = vec![
-        kind.into(),
-        run.cwd
-            .as_deref()
-            .unwrap_or(&loaded.root)
-            .as_os_str()
-            .to_owned(),
-    ];
-    action.extend(words.into_iter().map(OsString::from));
-    Some(action)
-}
 
 /// Canonical bytes of `run`'s effective settings for the verdict key's `settings` part.
 pub(super) fn settings(run: &Run) -> Vec<u8> {
@@ -128,48 +107,49 @@ fn rust_action_json(rust: &RustTest) -> String {
         target_dir: target_dir.as_deref(),
         targets,
     };
-    serde_json::to_string(&payload).expect("RustAction serializes to JSON")
+    action::typed(&payload)
 }
 
-/// The environment a key holds. A Rust target's is all of fastgate's, so `rust` also leaves out
-/// the machine's grant, which only says how wide the target may run, so a pass made on an idle
-/// machine matches on a busy one, and the shell's record of the last folder and command.
+/// The environment a key holds: everything the target sees, except the names that differ between
+/// two runs of the same files. Those are the run's own folders and lease, the machine's grant,
+/// which only says how wide the target may run, so a pass made on an idle machine matches on a
+/// busy one, and the shell's record of the last folder and command. A name of the grant that the
+/// target's `own` settings give is the target's, so the key holds it.
 pub(super) fn effective_environment(
     environment: &BTreeMap<String, String>,
-    rust: bool,
+    own: &BTreeMap<String, String>,
 ) -> Vec<(OsString, OsString)> {
-    // The runner supplies fresh output paths and a lease token even for identical invocations.
-    let metered_tmpdir = std::env::var_os(TEMP_CONTROL_ENV).is_some();
-    effective_environment_with(environment, rust, metered_tmpdir)
+    effective_environment_with(environment, own, metered_tmpdir())
 }
 
 /// Whether `name` is excluded from [`effective_environment`] so a build script watching it with
 /// `rerun-if-env-changed` cannot safely reuse a cached pass.
-pub(super) fn env_is_unkeyed(name: &str, rust: bool) -> bool {
-    let metered_tmpdir = std::env::var_os(TEMP_CONTROL_ENV).is_some();
-    !env_kept_in_key(name, rust, metered_tmpdir)
+pub(super) fn env_is_unkeyed(name: &str, own: &BTreeMap<String, String>) -> bool {
+    !env_kept_in_key(name, own, metered_tmpdir())
 }
 
-fn env_kept_in_key(name: &str, rust: bool, metered_tmpdir: bool) -> bool {
+/// Whether the run's lease supplies a fresh temporary folder even for identical runs.
+fn metered_tmpdir() -> bool {
+    std::env::var_os(TEMP_CONTROL_ENV).is_some()
+}
+
+fn env_kept_in_key(name: &str, own: &BTreeMap<String, String>, metered_tmpdir: bool) -> bool {
     match name {
         "TMPDIR" | TEMP_CONTROL_ENV => !metered_tmpdir,
         RUN_DIR_ENV | JUNIT_ENV | LEASE_ENV => false,
-        name => {
-            !(rust
-                && (LEASE_ENV_NAMES.contains(&name)
-                    || matches!(name, CASE_LEASE_ENV | "OLDPWD" | "_")))
-        }
+        CASE_LEASE_ENV | "OLDPWD" | "_" => own.contains_key(name),
+        name => !LEASE_ENV_NAMES.contains(&name) || own.contains_key(name),
     }
 }
 
 fn effective_environment_with(
     environment: &BTreeMap<String, String>,
-    rust: bool,
+    own: &BTreeMap<String, String>,
     metered_tmpdir: bool,
 ) -> Vec<(OsString, OsString)> {
     environment
         .iter()
-        .filter(|(name, _)| env_kept_in_key(name.as_str(), rust, metered_tmpdir))
+        .filter(|(name, _)| env_kept_in_key(name.as_str(), own, metered_tmpdir))
         .map(|(name, value)| (name.into(), value.into()))
         .collect()
 }
@@ -177,8 +157,9 @@ fn effective_environment_with(
 #[cfg(test)]
 mod tests {
     use super::{action, settings};
+    use crate::verdict_cache::around;
     use fastgate_workspace::config::{Find, LoadOptions, TargetSetting, load};
-    use std::fs;
+    use std::{collections::BTreeSet, fs};
 
     const BASE: &str = "[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\n";
 
@@ -198,7 +179,8 @@ mod tests {
         let loaded = load_fixture(cfg);
         let root = loaded.root.to_string_lossy().into_owned();
         let run = &loaded.config.runs["t"];
-        let act = action(&loaded, run)
+        let steps = around::steps(&loaded.config, &[], run);
+        let act = action(&loaded, "t", &steps)
             .unwrap()
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
@@ -389,13 +371,64 @@ mod tests {
             );
         }
 
-        // Command without junit: action() is None (no verdict pass stored).
-        let plain_loaded = load_fixture("[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n");
-        assert!(action(&plain_loaded, &plain_loaded.config.runs["t"]).is_none());
-        let plain_def = &plain_loaded.project.target["t"].value;
+        // A `parts` target has no pass of its own, so nothing of it enters a key.
+        let parts = load_fixture(
+            "[target.t]\nrunner = \"parts\"\nparts = [\"u\"]\n[target.u]\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"opt-in\"\n",
+        );
+        assert!(action(&parts, "t", &[]).is_none());
+        let parts_def = &parts.project.target["t"].value;
         for &setting in TargetSetting::all() {
-            assert!(!setting.participation(plain_def).in_pass_key);
+            assert!(!setting.participation(parts_def).in_pass_key);
         }
+    }
+
+    #[test]
+    fn the_grant_leaves_the_key_unless_the_target_sets_it() {
+        let env = |threads: &str| {
+            let names = ["CARGO_BUILD_JOBS", "FASTGATE_LEASE_THREADS", "OTHER"];
+            names
+                .map(|name| (name.to_owned(), threads.to_owned()))
+                .into()
+        };
+        let none = std::collections::BTreeMap::new();
+        let key = |env, own| super::effective_environment_with(&env, own, false);
+        assert_eq!(key(env("2"), &none), [("OTHER".into(), "2".into())]);
+        let own = std::collections::BTreeMap::from([("CARGO_BUILD_JOBS".into(), "2".into())]);
+        assert_ne!(key(env("2"), &own), key(env("3"), &own));
+        assert_eq!(key(env("2"), &own).len(), 2);
+        assert!(super::env_is_unkeyed("CARGO_BUILD_JOBS", &none));
+        assert!(!super::env_is_unkeyed("CARGO_BUILD_JOBS", &own));
+    }
+
+    #[test]
+    fn each_runner_and_everything_around_a_target_has_its_own_action() {
+        let command = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+        let step = |body: &str| {
+            format!(
+                "{command}needs = [\"s\"]\n[step.s]\ncommand = [\"make\"]\ninputs = [\"a\"]\n{body}"
+            )
+        };
+        let configs = [
+            command.to_owned(),
+            format!("{command}junit = true\n"),
+            format!("{command}wrap = [\"env\"]\n"),
+            format!("{command}path-independent = false\n"),
+            step(""),
+            step("outputs = [\"b\"]\n"),
+            step("env = { A = \"1\" }\n"),
+            step("wrap = [\"env\"]\n"),
+            step("").replace("[\"make\"]", "[\"make\", \"all\"]"),
+            step("").replace("inputs = [\"a\"]", "inputs = [\"b\"]"),
+            "[target.t]\nrunner = \"command\"\nper-file = { command = [\"true\", \"{file}\"], files = [\"a/*\"] }\n".into(),
+            "[target.t]\nrunner = \"command\"\nper-file = { command = [\"true\", \"{file}\"], files = [\"b/*\"] }\n".into(),
+            "[target.t]\nrunner = \"go\"\npackages = [\"./...\"]\n".into(),
+            "[target.t]\nrunner = \"go\"\npackages = [\"./a\"]\n".into(),
+        ];
+        let actions: BTreeSet<_> = configs.iter().map(|config| key_parts(config).0).collect();
+        assert_eq!(actions.len(), configs.len(), "{actions:#?}");
+        // A default that is written out changes nothing.
+        let written = format!("{command}path-independent = true\n");
+        assert_eq!(key_parts(command).0, key_parts(&written).0);
     }
 
     #[test]
@@ -404,7 +437,7 @@ mod tests {
             ALL, LAUNCHER_STRIPPED_NAMES, LEASE_ENV_NAMES, TEMP_CONTROL_ENV, TOOL_WIDTH_ENV_NAMES,
         };
         use fastgate_workspace::config::session_environment::can_pass;
-        use std::collections::{BTreeMap, BTreeSet};
+        use std::collections::BTreeMap;
 
         let mut candidates = BTreeSet::new();
         candidates.extend(ALL);
@@ -424,20 +457,18 @@ mod tests {
             .map(|&name| (name.to_owned(), "v".to_owned()))
             .collect();
 
-        for rust in [false, true] {
-            for metered_tmpdir in [false, true] {
-                let kept: BTreeSet<String> =
-                    super::effective_environment_with(&env, rust, metered_tmpdir)
-                        .into_iter()
-                        .map(|(k, _)| k.into_string().unwrap())
-                        .collect();
-                for name in env.keys() {
-                    if !kept.contains(name) {
-                        assert!(
-                            !can_pass(name),
-                            "`{name}` is dropped from the pass key (rust={rust}, metered_tmpdir={metered_tmpdir}) but `can_pass` allowed it"
-                        );
-                    }
+        for metered_tmpdir in [false, true] {
+            let kept: BTreeSet<String> =
+                super::effective_environment_with(&env, &BTreeMap::new(), metered_tmpdir)
+                    .into_iter()
+                    .map(|(k, _)| k.into_string().unwrap())
+                    .collect();
+            for name in env.keys() {
+                if !kept.contains(name) {
+                    assert!(
+                        !can_pass(name),
+                        "`{name}` is dropped from the pass key (metered_tmpdir={metered_tmpdir}) but `can_pass` allowed it"
+                    );
                 }
             }
         }

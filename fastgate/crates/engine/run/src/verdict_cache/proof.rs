@@ -10,36 +10,34 @@ use fastgate_workspace::config::RunKind;
 use std::num::NonZeroUsize;
 
 impl Run<'_> {
-    /// The pass a target's report proves, and the report file that proves it when its runner
-    /// writes one. A Rust target's cases come from fastgate's own runner, so its judged cases are
-    /// the proof.
+    /// The pass a target's report proves, and the report file that proves it when its command
+    /// writes one. Every other runner's judged cases are the proof.
     pub(super) fn proved_pass(
         &self,
         target: &TargetReport,
     ) -> Option<(VerdictPass, Option<InputStamp>)> {
         let run = self.loaded.config.runs.get(&target.name)?;
-        if matches!(run.kind, RunKind::Rust(_)) {
-            let (counts, names) = judged_pass(target)?;
-            let cases = self.store.verdict_cases(names.iter().map(String::as_str));
-            let origin = self.run_id.into();
-            return Some((
-                VerdictPass {
-                    origin,
-                    counts,
-                    cases,
-                },
-                None,
-            ));
+        if matches!(run.kind, RunKind::Command { junit: true, .. }) {
+            let (pass, stamp) = self.reported_pass(target)?;
+            return Some((pass, Some(stamp)));
         }
-        let (pass, stamp) = self.reported_pass(target)?;
-        Some((pass, Some(stamp)))
+        let (counts, names) = judged_pass(target)?;
+        let pass = VerdictPass {
+            origin: self.run_id.into(),
+            counts,
+            cases: self.store.verdict_cases(names.iter().map(String::as_str)),
+        };
+        Some((pass, None))
     }
 
     fn reported_pass(&self, target: &TargetReport) -> Option<(VerdictPass, InputStamp)> {
         let counts = pass_counts(target)?;
-        let folder =
-            fastgate_base::fs::claimed::Claimed::open_private(&self.dir.path().join(&target.name))
-                .ok()?;
+        // The target's folder lies beside its log, which for a part is below its parent's folder.
+        let folder = target.log.parent()?.join(&target.name);
+        if !folder.starts_with(self.dir.path()) {
+            return None;
+        }
+        let folder = fastgate_base::fs::claimed::Claimed::open_private(&folder).ok()?;
         let path = folder.path().join("report.json");
         let stamp =
             declared_input(&self.loaded.root, path.clone(), InputKind::NativeContent).ok()?;

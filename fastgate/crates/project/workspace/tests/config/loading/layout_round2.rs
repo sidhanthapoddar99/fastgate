@@ -170,9 +170,9 @@ fn explain_target_command_and_go_rules() {
     let pb = explain_target(&l, "plain", "budget").expect("plain budget");
     assert!(pb.applies);
     assert_eq!(pb.value, Some(serde_json::json!("100ms")));
-    assert!(!pb.in_pass_key, "command without junit stores no pass");
+    assert!(pb.in_pass_key, "a command without junit stores a pass");
     assert!(
-        !explain_target(&l, "plain", "timeout")
+        explain_target(&l, "plain", "timeout")
             .expect("plain timeout")
             .in_pass_key
     );
@@ -190,7 +190,7 @@ fn explain_target_command_and_go_rules() {
     let pt = explain_target(&l, "plain2", "threads").expect("plain2 threads");
     assert!(pt.applies);
     assert_eq!(pt.value, Some(serde_json::json!(2)));
-    assert!(!pt.in_pass_key);
+    assert!(pt.in_pass_key);
     assert!(
         !explain_target(&l, "plain2", "test.threads")
             .expect("plain2 test.threads")
@@ -221,7 +221,7 @@ fn explain_target_names_the_settings_a_stored_pass_is_keyed_on() {
     ] {
         let g = explain_target(&l, "go-api", key).expect(key);
         assert!(g.applies, "{key}");
-        assert!(!g.in_pass_key, "go target stores no pass for {key}");
+        assert!(g.in_pass_key, "a Go target stores a pass for {key}");
     }
 }
 

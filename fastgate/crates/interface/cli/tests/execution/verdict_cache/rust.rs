@@ -161,13 +161,11 @@ fn the_first_run_in_a_checkout_stores_its_pass() {
 }
 
 #[test]
-fn a_rust_target_that_opts_out_always_runs_fresh() {
+fn a_rust_target_bound_to_its_checkout_reuses_its_pass_there() {
     let fixture = project(&format!("{TARGET}path-independent = false\n"));
     run(&fixture, &[]);
-    let report = run(&fixture, &[]);
-    assert_eq!(count(&fixture), 2, "{report}");
-    assert!(report["targets"][0]["reused"].is_null(), "{report}");
-    assert!(report["targets"][0]["cache"].is_null(), "{report}");
+    reused(&fixture);
+    assert_eq!(count(&fixture), 1);
 }
 
 #[test]

@@ -22,10 +22,7 @@ fn a_name_is_folded_to_upper_case_only_where_case_is_ignored() {
 }
 
 #[test]
-fn the_carried_names_are_the_locale_and_java_and_windows_adds_its_system_root() {
-    let names = carried_names();
-    assert_eq!(names[..4], ["JAVA_HOME", "LANG", "LC_ALL", "LC_CTYPE"]);
-    assert_eq!(names.contains(&"SYSTEMROOT"), cfg!(windows));
+fn only_unix_has_a_default_search_path() {
     assert_eq!(default_path().is_some(), cfg!(unix));
 }
 

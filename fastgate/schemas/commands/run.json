@@ -634,16 +634,7 @@
         "stale_build_guard": { "$ref": "envelope.json#/$defs/stale-build-guard" },
         "cache": { "$ref": "#/$defs/verdict_cache" },
         "shadow": { "$ref": "#/$defs/shadow" },
-        "reused": {
-          "type": "object",
-          "description": "The verified pass credited for this whole target.",
-          "required": ["origin", "passed"],
-          "additionalProperties": false,
-          "properties": {
-            "origin": { "type": "string" },
-            "passed": { "type": "integer", "minimum": 1 }
-          }
-        },
+        "reused": { "$ref": "#/$defs/reused_pass" },
         "cached_by_go": {
           "type": "object",
           "description": "The packages whose result Go gave from a saved result of an earlier run, because nothing their tests read has changed, and their cases. Each case keeps the time of the run that Go saved. Absent when every case ran.",
@@ -701,6 +692,16 @@
         }
       }
     },
+    "reused_pass": {
+      "type": "object",
+      "description": "The verified pass credited for this whole target or part, so none of it ran. For a target split into parts, the first part's pass and all their cases.",
+      "required": ["origin", "passed"],
+      "additionalProperties": false,
+      "properties": {
+        "origin": { "type": "string" },
+        "passed": { "type": "integer", "minimum": 1 }
+      }
+    },
     "part": {
       "type": "object",
       "required": ["name", "status", "cases"],
@@ -719,7 +720,9 @@
         "tool": { "type": ["string", "null"] },
         "log": { "type": "string" },
         "tmpfs": { "$ref": "envelope.json#/$defs/tmpfs" },
-        "wall_ms": { "type": "number", "minimum": 0 }
+        "wall_ms": { "type": "number", "minimum": 0 },
+        "reused": { "$ref": "#/$defs/reused_pass" },
+        "cache": { "$ref": "#/$defs/verdict_cache" }
       }
     },
     "verdict": {

@@ -171,13 +171,14 @@ impl Loaded {
         })
     }
 
-    /// Whether this target explicitly permits path-independent tree reuse.
-    pub fn target_path_independent(&self, target: &str) -> bool {
+    /// Whether the target says that its checkout's own path can affect its result, so a pass
+    /// serves only the checkout that made it.
+    pub fn bound_to_checkout(&self, target: &str) -> bool {
         self.project
             .target
             .get(target)
             .and_then(|target| target.value.path_independent.as_ref())
-            .is_some_and(|setting| setting.value)
+            .is_some_and(|setting| !setting.value)
     }
 
     /// Whether loading again with the same options would read the same thing: every consulted file

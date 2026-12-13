@@ -125,7 +125,7 @@ impl Tests<'_> {
         let opened = Checkout::new(&self.loaded.root);
         let commit = super::head_of(&opened);
         let selection = &self.picked.targets;
-        let mode = super::reuse::mode(self.args, &self.loaded.config, selection);
+        let mode = super::reuse::mode(self.args, self.loaded, selection);
         then(&machine::Work {
             selection,
             answered,

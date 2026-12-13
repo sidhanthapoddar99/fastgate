@@ -191,7 +191,8 @@ impl GlobScope {
         })
     }
 
-    pub(super) fn includes(&self, path: &Path) -> bool {
+    /// Whether a pattern names `path` or a folder above it.
+    pub(in crate::declared) fn includes(&self, path: &Path) -> bool {
         path.ancestors().any(|ancestor| self.matches(ancestor))
     }
 

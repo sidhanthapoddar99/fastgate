@@ -1,11 +1,12 @@
 //! Whether a run reuses verified passes: a Rust target does unless `--no-cache` or `[cache] reuse =
-//! false` says not to, and a command target whose inputs are declared does when `--cache` asks.
+//! false` says not to, and a target of any other runner does when `--cache` or a written `[cache]
+//! reuse` asks.
 //! `--cache-shadow` reuses nothing and records what reuse would have done.
 
 use crate::selection::reuses_nothing;
 use clap::{Arg, ArgAction, ArgMatches};
-use fastgate_run::verdict_cache::Mode;
-use fastgate_workspace::config::{Config, RunKind};
+use fastgate_run::verdict_cache::{Mode, every_runner};
+use fastgate_workspace::config::{Loaded, RunKind};
 
 /// The run's reuse flags.
 pub(super) fn args() -> [Arg; 3] {
@@ -13,7 +14,7 @@ pub(super) fn args() -> [Arg; 3] {
         Arg::new("cache")
             .long("cache")
             .action(ArgAction::SetTrue)
-            .help("Also reuse verified passes for whole declared-input command targets, unless `[cache] reuse = false`"),
+            .help("Also reuse verified passes of whole declared-input targets of every runner, unless `[cache] reuse = false`"),
         Arg::new("no-cache")
             .long("no-cache")
             .action(ArgAction::SetTrue)
@@ -36,11 +37,12 @@ pub(super) fn shadow(m: &ArgMatches) -> bool {
 /// Which targets of `targets` may reuse a pass, or `None` when none may, so a run with nothing to
 /// reuse opens no results store. A shadow run always opens it, so every target gets its shadow
 /// record, even one that could never reuse, and even where `[cache] reuse = false` turns reuse off.
-pub(super) fn mode(m: &ArgMatches, config: &Config, targets: &[String]) -> Option<Mode> {
+pub(super) fn mode(m: &ArgMatches, loaded: &Loaded, targets: &[String]) -> Option<Mode> {
+    let config = &loaded.config;
     if reuses_nothing(m, config) && !shadow(m) {
         return None;
     }
-    if m.get_flag("cache") {
+    if m.get_flag("cache") || every_runner(loaded) {
         return Some(Mode::Declared);
     }
     let rust = targets

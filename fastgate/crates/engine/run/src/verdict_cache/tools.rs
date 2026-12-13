@@ -26,6 +26,10 @@ const LIMIT: Duration = Duration::from_secs(20);
 /// The most a tool may print. A larger answer is refused, never cut.
 const MAX_BYTES: u64 = 32 << 20;
 
+/// How the reason ends when a tool ran to its end and gave no answer, such as a version manager that
+/// starts nothing here. Every other reason says the question itself failed.
+pub(super) const NO_ANSWER: &str = "did not succeed";
+
 type Asked = (ToolQuery, Vec<(OsString, OsString)>);
 type AnswerCell = Arc<OnceLock<Result<String, String>>>;
 
@@ -185,7 +189,7 @@ fn run(query: &ToolQuery, env: &BTreeMap<String, String>) -> Result<String, Stri
         .map_err(|_| failed("output could not be read"))?
         .map_err(|_| failed("output could not be read"))?;
     if !status.success() {
-        return Err(failed("did not succeed"));
+        return Err(failed(NO_ANSWER));
     }
     if bytes.len() as u64 > MAX_BYTES {
         return Err(failed("printed more than the key reads"));

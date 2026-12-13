@@ -12,7 +12,7 @@ pub(super) fn paths(request: &Request<'_>, until: Instant) -> Result<BTreeSet<Pa
         let mut name = name.clone();
         for depth in 0..=4 {
             probe::remaining(until).map_err(|_| refusal("the executable check timed out"))?;
-            let path = resolve(request.cwd, request.search, &name, &mut BTreeSet::new())
+            let path = resolve(request, &name, &mut BTreeSet::new())?
                 .ok_or_else(|| refusal("a required executable was not found"))?;
             let real = fastgate_base::path::canonical(&path)
                 .map_err(|_| refusal("an executable could not be resolved"))?;
@@ -53,23 +53,58 @@ fn interpreter(path: &std::path::Path) -> Result<Option<String>, Unkeyable> {
         .iter()
         .position(|&byte| byte == b'\n')
         .ok_or_else(unkeyable)?;
-    let mut words = std::str::from_utf8(&instruction[..end])
-        .map_err(|_| unkeyable())?
-        .split_ascii_whitespace();
-    let interpreter = words.next().ok_or_else(unkeyable)?;
-    if !std::path::Path::new(interpreter).is_absolute()
-        || forbidden(std::path::Path::new(interpreter))
-    {
-        return Err(unkeyable());
+    let line = std::str::from_utf8(&instruction[..end]).map_err(|_| unkeyable())?;
+    named_interpreter(line).map(Some).ok_or_else(unkeyable)
+}
+
+/// The program that a script's first line, without its `#!`, starts: an absolute path, or the name
+/// that `env` looks up on the target's search path. `env` can also set variables and take options
+/// that start another program, so every other form of it names none.
+#[cfg(any(unix, test))]
+fn named_interpreter(line: &str) -> Option<String> {
+    let mut words = line.split_ascii_whitespace();
+    let program = std::path::Path::new(words.next()?);
+    if !program.is_absolute() || forbidden(program) {
+        return None;
     }
-    // An env command can interpret arbitrary options and choose a second executable.
-    if std::path::Path::new(interpreter).ends_with("env") {
-        return Err(unkeyable());
+    if !program.ends_with("env") {
+        return program.to_str().map(str::to_owned);
     }
-    Ok(Some(interpreter.to_owned()))
+    let name = match words.next()? {
+        "-S" => words.next()?,
+        // Without `-S` some systems hand `env` the rest of the line as one word.
+        name if words.next().is_none() => name,
+        _ => return None,
+    };
+    (!name.starts_with('-') && !name.contains('=') && !forbidden(std::path::Path::new(name)))
+        .then(|| name.to_owned())
 }
 
 #[cfg(windows)]
 fn interpreter(_: &std::path::Path) -> Result<Option<String>, Unkeyable> {
     Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named_interpreter;
+
+    #[test]
+    fn an_env_line_names_the_program_it_looks_up() {
+        for (line, want) in [
+            ("/bin/sh -e", Some("/bin/sh")),
+            ("/usr/bin/env node", Some("node")),
+            (" /usr/bin/env -S deno run --quiet", Some("deno")),
+            ("/usr/bin/env node --flag", None),
+            ("/usr/bin/env -S -i node", None),
+            ("/usr/bin/env -S A=1 node", None),
+            ("/usr/bin/env -u A", None),
+            ("/usr/bin/env", None),
+            ("/home/a/.cswap/shims/sh", None),
+            ("sh", None),
+            ("", None),
+        ] {
+            assert_eq!(named_interpreter(line).as_deref(), want, "{line:?}");
+        }
+    }
 }

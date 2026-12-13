@@ -666,7 +666,7 @@ fn set_overrides_reach_config_show_explain_and_plan() {
         );
         assert_eq!(exp_out.status.code(), Some(0), "{exp_doc}");
         assert_eq!(exp_doc["value"], "100ms");
-        assert_eq!(exp_doc["in_pass_key"], false);
+        assert_eq!(exp_doc["in_pass_key"], true);
     }
 
     let (plan_doc, plan_out) =

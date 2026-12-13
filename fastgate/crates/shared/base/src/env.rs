@@ -204,16 +204,6 @@ pub const ALL: [&str; 34] = [
     DB_SCHEMAS_ENV,
 ];
 
-// The host's own variables a workload keeps.
-
-/// The host variables an isolated workload environment keeps from fastgate's own, beside those a
-/// language adds. Windows also keeps `SYSTEMROOT`, without which its system libraries fail to load.
-pub fn carried_names() -> &'static [&'static str] {
-    const UNIX: &[&str] = &["JAVA_HOME", "LANG", "LC_ALL", "LC_CTYPE"];
-    const WINDOWS: &[&str] = &["JAVA_HOME", "LANG", "LC_ALL", "LC_CTYPE", "SYSTEMROOT"];
-    if cfg!(windows) { WINDOWS } else { UNIX }
-}
-
 /// A variable name in the one spelling the platform compares: Windows reads names without regard
 /// to case, so they are kept in upper case there; elsewhere a name is kept as written.
 pub fn fold_name(name: String) -> String {

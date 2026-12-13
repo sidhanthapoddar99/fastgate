@@ -5,6 +5,7 @@ mod coordinator;
 mod environment;
 mod git_calls;
 mod memory_cap;
+mod runners;
 mod rust;
 mod shadow;
 mod shadow_builds;

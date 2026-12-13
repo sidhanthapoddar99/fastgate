@@ -6,6 +6,7 @@ use std::{cell::RefCell, fs, process::Command, time::Duration};
 // Its search path and the tool link it makes use Unix paths.
 #[cfg(unix)]
 mod absent;
+mod around;
 mod derived;
 mod exclusions;
 mod listing;
@@ -129,6 +130,7 @@ fn request_for_project<'a>(
         search: OsStr::new(if cfg!(windows) { "" } else { "/usr/bin:/bin" }),
         project: &project.project,
         repo: None,
+        around: Around::default(),
     }
 }
 

@@ -12,12 +12,15 @@ mod fail_fast;
 pub mod graph;
 mod parts;
 mod per_file;
+mod reuse;
+mod search_path;
 mod steps;
 mod target;
 mod watchers;
 
 pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion};
 pub use parts::{PartReport, StopReason};
+pub use reuse::{keyed_environment, may_reuse, reused_report};
 
 use crate::contract::{BuilderCompiler, CasePriority, Filter};
 use crate::driver::Event;
@@ -155,6 +158,29 @@ impl TargetReport {
             log,
             parts: Vec::new(),
         }
+    }
+
+    /// What storing a pass of this target reads, without what the run only shows.
+    pub(crate) fn evidence(&self) -> Self {
+        Self {
+            cases: self.cases.clone(),
+            skipped: self.skipped,
+            diagnostics: self.diagnostics.clone(),
+            build_mode: self.build_mode,
+            shared_build: self.shared_build.clone(),
+            compiled_inputs: self.compiled_inputs.clone(),
+            ..Self::unmeasured(
+                &self.name,
+                self.status,
+                self.log.clone(),
+                "kept as evidence",
+            )
+        }
+    }
+
+    /// Whether a part of the target reused its pass, so the target's time says little.
+    pub fn reused_a_part(&self) -> bool {
+        self.parts.iter().any(|part| part.reused().is_some())
     }
 
     /// The target's exit: the worst of its diagnostics, and never below what its status says, so
@@ -494,15 +520,18 @@ fn each_target(
             part: None,
             compiler,
         };
-        targets.push(match steps::run_needed(req, run, done, slice, share) {
-            Some((step, why)) => steps::blocked(req, name, &step, why.as_deref()),
-            None => match &run.kind {
-                fastgate_workspace::config::RunKind::Parts(names) => {
-                    let names = req.part.map_or(names.as_slice(), std::slice::from_ref);
-                    parts::run(req, &t, names, watch, done, progress, &mut phase)
-                }
-                _ => run_target(req, &t, watch, progress, &mut phase, cache.as_deref_mut()),
-            },
+        let mut stage = Stage {
+            watch,
+            done,
+            progress,
+            phase: &mut phase,
+        };
+        targets.push(match &run.kind {
+            fastgate_workspace::config::RunKind::Parts(names) => {
+                let names = req.part.map_or(names.as_slice(), std::slice::from_ref);
+                parts::run(req, &t, names, &mut stage, cache.as_deref_mut())
+            }
+            _ => run_target(req, &t, &mut stage, cache.as_deref_mut()),
         });
         if let Some(ended) = targets.last() {
             progress(Event::End(name, ended.status));
@@ -526,68 +555,78 @@ fn each_target(
     (targets, stopped)
 }
 
+/// Runs one whole target, after the steps it needs, unless its verified pass still matches.
 fn run_target(
     req: &Request<'_>,
     t: &target::In<'_>,
-    watch: &LoadWatch,
-    progress: &mut dyn FnMut(Event<'_>),
-    phase: &mut Phase,
-    cache: Option<&mut verdict_cache::Run<'_>>,
+    stage: &mut Stage<'_>,
+    mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> TargetReport {
-    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-    let faulted = |d| faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), d);
-    if req.config.strict_env {
+    let pass = reuse::look_up(req, [*t], &[], cache.as_deref_mut()).remove(t.name);
+    if let Some(reused) = reused_by(t, pass, cache.as_deref_mut()) {
+        return reused;
+    }
+    if let Some((step, why)) = steps::run_needed(req, t.run, stage.done, t.slice, t.share) {
+        return steps::blocked(req, t.name, &step, why.as_deref());
+    }
+    launch(req, t, stage, cache.as_deref()).report
+}
+
+/// The report of `t` when it reuses `pass` and its log can name the run that made it.
+fn reused_by(
+    t: &target::In<'_>,
+    pass: Option<verdict_cache::Reused>,
+    cache: Option<&mut verdict_cache::Run<'_>>,
+) -> Option<TargetReport> {
+    let (reused, skipped) = pass?;
+    let report = reuse::reused_report(t.dir, t.name, reused, skipped);
+    if report.is_none()
+        && let Some(cache) = cache
+    {
+        cache.forget(t.name);
+    }
+    report
+}
+
+/// Starts `t` fresh in the environment its key holds.
+fn launch(
+    req: &Request<'_>,
+    t: &target::In<'_>,
+    stage: &mut Stage<'_>,
+    cache: Option<&verdict_cache::Run<'_>>,
+) -> target::Leaf {
+    let strict = if req.config.strict_env {
         let configured = t.environment(req);
-        let env = match environment::strict(req.config, req.languages, cwd, &t.run.env, configured)
-        {
-            Ok(env) => env,
-            Err(d) => return faulted(*d),
-        };
-        let mut builder_compiler = t.compiler;
-        if let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, cache)) {
-            if let Some(reused) = reuse(req, t, cache, &env) {
-                return reused;
-            }
-            if let Some(answer) = cache.compiler_answer(t.name) {
-                builder_compiler = BuilderCompiler::Known(answer);
+        match environment::strict(req.config, req.languages, req.root, &t.run.env, configured) {
+            Ok(env) => Some(env),
+            Err(fault) => {
+                let log = t.dir.path().join(format!("{}.log", t.name));
+                return target::Leaf::blocked(faulted(t.name, log, *fault));
             }
         }
-        return target::run(req, t, watch, progress, phase, Some(env), builder_compiler).report;
-    }
-    let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, cache)) else {
-        return target::run(req, t, watch, progress, phase, None, t.compiler).report;
+    } else {
+        None
     };
-    // A Rust target keeps fastgate's environment, so reuse never changes what its tests see; its
-    // key holds every variable instead. A command target runs in an isolated one.
-    if matches!(t.run.kind, fastgate_workspace::config::RunKind::Rust(_)) {
-        let Some(env) = environment::kept(t.environment(req), &t.run.env, &req.config.pass_env)
-        else {
-            return target::run(req, t, watch, progress, phase, None, t.compiler).report;
-        };
-        return reuse(req, t, cache, &env).unwrap_or_else(|| {
-            let compiler = cache
-                .compiler_answer(t.name)
-                .map_or(t.compiler, BuilderCompiler::Known);
-            target::run(req, t, watch, progress, phase, None, compiler).report
-        });
-    }
-    let configured = t.environment(req);
-    let env = match environment::isolate(req.config, req.languages, cwd, &t.run.env, configured) {
-        Ok(env) => env,
-        Err(d) => return faulted(*d),
-    };
-    reuse(req, t, cache, &env).unwrap_or_else(|| {
-        target::run(
-            req,
-            t,
-            watch,
-            progress,
-            phase,
-            Some(env),
-            BuilderCompiler::Skip,
-        )
-        .report
-    })
+    let compiler = cache
+        .and_then(|cache| cache.compiler_answer(t.name))
+        .map_or(t.compiler, BuilderCompiler::Known);
+    target::run(
+        req,
+        t,
+        stage.watch,
+        stage.progress,
+        stage.phase,
+        strict,
+        compiler,
+    )
+}
+
+/// What every target of a run shares while it runs.
+struct Stage<'a> {
+    watch: &'a LoadWatch,
+    done: &'a mut steps::Done,
+    progress: &'a mut dyn FnMut(Event<'_>),
+    phase: &'a mut Phase,
 }
 
 fn serial_snapshot_asked(
@@ -615,7 +654,7 @@ fn serial_snapshot_asked(
                 part: None,
                 compiler: BuilderCompiler::Skip,
             };
-            if !verdict_eligible(req, &t, cache) {
+            if !reuse::eligible(req, &t, cache) {
                 return None;
             }
             let configured = t.environment(req);
@@ -623,85 +662,6 @@ fn serial_snapshot_asked(
             Some((name.clone(), env))
         })
         .collect()
-}
-
-fn verdict_eligible(req: &Request<'_>, t: &target::In<'_>, cache: &verdict_cache::Run<'_>) -> bool {
-    req.filter.is_none()
-        && req.part.is_none()
-        && !req.scoped.contains_key(t.name)
-        && may_reuse(t.name, t.run, cache)
-}
-
-/// Whether the whole target `name`, run as `run`, may reuse a verified pass: it needs no step,
-/// nothing wraps it or its cases, its runner proves a whole-target pass and `cache` permits it.
-/// A run that keeps only some cases or a part of the target, or a narrowed Rust scope, reuses
-/// nothing, whatever this says.
-pub fn may_reuse(
-    name: &str,
-    run: &fastgate_workspace::config::Run,
-    cache: &verdict_cache::Run<'_>,
-) -> bool {
-    run.needs.is_empty()
-        && run.wrap.is_empty()
-        && match &run.kind {
-            fastgate_workspace::config::RunKind::Command { junit, .. } => *junit,
-            fastgate_workspace::config::RunKind::Rust(rust) => rust.case_wrap.is_empty(),
-            _ => false,
-        }
-        && cache.permits(name)
-}
-
-fn reuse(
-    req: &Request<'_>,
-    t: &target::In<'_>,
-    cache: &mut verdict_cache::Run<'_>,
-    env: &BTreeMap<String, String>,
-) -> Option<TargetReport> {
-    let (reused, skipped) = cache.lookup(t.name, env)?;
-    reused_report(req.dir, t.name, reused, skipped)
-}
-
-/// The environment the whole target `run` runs with, as its reuse is keyed, with `configured` the
-/// lease's variables under the target's own: the very one `run_target` gives it. `None` when it
-/// cannot be keyed, so the target reuses nothing.
-pub fn keyed_environment(
-    config: &Config,
-    languages: &crate::language::Languages<'_>,
-    root: &Path,
-    run: &fastgate_workspace::config::Run,
-    mut configured: BTreeMap<String, String>,
-) -> Option<BTreeMap<String, String>> {
-    target::cap_width(run, &mut configured);
-    let cwd = run.cwd.as_deref().unwrap_or(root);
-    if config.strict_env {
-        return environment::strict(config, languages, cwd, &run.env, configured).ok();
-    }
-    if matches!(run.kind, fastgate_workspace::config::RunKind::Rust(_)) {
-        return environment::kept(configured, &run.env, &config.pass_env);
-    }
-    environment::isolate(config, languages, cwd, &run.env, configured).ok()
-}
-
-/// The report of `name`, which reuses a verified pass, after its log in `dir` names the run the
-/// pass came from. `None` when the log cannot be written, so the target runs fresh instead.
-pub fn reused_report(
-    dir: &Folder,
-    name: &str,
-    reused: ReusedPass,
-    skipped: usize,
-) -> Option<TargetReport> {
-    let log = format!("{name}.log");
-    dir.replace(
-        &log,
-        format!("Reused pass from run {}\n", reused.origin).as_bytes(),
-    )
-    .ok()?;
-    let path = dir.path().join(log);
-    Some(TargetReport {
-        reused: Some(reused),
-        skipped,
-        ..TargetReport::unmeasured(name, TargetStatus::Passed, path, "reused verdict")
-    })
 }
 
 /// With a filter over several targets, the case may live in only some of them: a target the

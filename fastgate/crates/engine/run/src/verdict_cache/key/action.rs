@@ -1,0 +1,242 @@
+//! What a target runs, as its key holds it: each runner's own words, and the steps and the wrapper
+//! around them.
+
+use super::rust_action_json;
+use fastgate_workspace::config::{GoTest, Loaded, PerFile, RunKind, Step, Suite, SuiteTool};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{collections::BTreeMap, ffi::OsString, path::Path};
+
+/// What the target runs, as its key holds it: the runner's kind, its folder, what stands around it,
+/// and its own words or typed settings. It is never a `Debug` print, and the effective settings
+/// enter the key's `settings` part instead. `None` for a `parts` target, which runs nothing itself.
+pub(in crate::verdict_cache) fn action(
+    loaded: &Loaded,
+    target: &str,
+    steps: &[(&str, &Step)],
+) -> Option<Vec<OsString>> {
+    let run = &loaded.config.runs[target];
+    let (kind, words) = match &run.kind {
+        RunKind::Command { argv, junit, .. } => {
+            let kind = if *junit {
+                "test:command-junit"
+            } else {
+                "test:command"
+            };
+            (kind, argv.clone())
+        }
+        RunKind::PerFile(per_file) => ("test:per-file", vec![typed(&PerFileAction::of(per_file))]),
+        RunKind::Rust(rust) => ("test:rust", vec![rust_action_json(rust)]),
+        RunKind::Go(go) => ("test:go", vec![typed(&GoAction::of(go))]),
+        RunKind::Suite(suite) => ("test:suite", vec![typed(&SuiteAction::of(suite))]),
+        RunKind::Parts(_) => return None,
+    };
+    let around = AroundAction::of(loaded, target, steps);
+    let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
+    let mut action: Vec<OsString> = match around {
+        None => vec![kind.into(), cwd.into()],
+        Some(around) => vec![
+            format!("{kind}+around").into(),
+            cwd.into(),
+            typed(&around).into(),
+        ],
+    };
+    action.extend(words.into_iter().map(OsString::from));
+    Some(action)
+}
+
+/// `action`'s typed words as one word.
+pub(super) fn typed(action: &impl Serialize) -> String {
+    serde_json::to_string(action).expect("an action serializes to JSON")
+}
+
+/// What stands around a target's own words, when anything does.
+#[derive(Serialize)]
+struct AroundAction<'a> {
+    wrap: &'a [String],
+    steps: Vec<StepAction<'a>>,
+    /// The checkout that alone reuses the pass, as a digest, because a key writes the checkout's
+    /// own path as one word that is the same in every worktree.
+    checkout: Option<String>,
+}
+
+#[derive(Serialize)]
+struct StepAction<'a> {
+    name: &'a str,
+    argv: &'a [String],
+    wrap: &'a [String],
+    env: &'a BTreeMap<String, String>,
+    inputs: Vec<&'a str>,
+    outputs: Vec<&'a str>,
+}
+
+impl<'a> AroundAction<'a> {
+    fn of(loaded: &'a Loaded, target: &str, steps: &[(&'a str, &'a Step)]) -> Option<Self> {
+        let wrap = &loaded.config.runs[target].wrap;
+        let own = loaded.bound_to_checkout(target);
+        let checkout = || {
+            let root = loaded.root.as_os_str().as_encoded_bytes();
+            fastgate_base::hex::encode(Sha256::digest(root))
+        };
+        (!wrap.is_empty() || !steps.is_empty() || own).then(|| Self {
+            wrap,
+            steps: steps
+                .iter()
+                .map(|(name, step)| StepAction::of(name, step))
+                .collect(),
+            checkout: own.then(checkout),
+        })
+    }
+}
+
+impl<'a> StepAction<'a> {
+    fn of(name: &'a str, step: &'a Step) -> Self {
+        let Step {
+            argv,
+            inputs,
+            outputs,
+            wrap,
+            env,
+            // A step that ran past its limit failed, so no pass follows it.
+            timeout: _,
+        } = step;
+        Self {
+            name,
+            argv,
+            wrap,
+            env,
+            inputs: inputs.iter().map(|path| path.glob.as_str()).collect(),
+            outputs: outputs.iter().map(|path| path.glob.as_str()).collect(),
+        }
+    }
+}
+
+// Each action takes its settings apart by name, so one added later does not compile until it
+// enters the key here or is left out with its reason.
+
+#[derive(Serialize)]
+struct PerFileAction<'a> {
+    files: &'a [String],
+    argv: &'a [String],
+    junit: bool,
+}
+
+impl<'a> PerFileAction<'a> {
+    fn of(per_file: &'a PerFile) -> Self {
+        let PerFile {
+            files,
+            argv,
+            junit,
+            // In the key's `settings` part.
+            threads: _,
+        } = per_file;
+        Self {
+            files,
+            argv,
+            junit: *junit,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct GoAction<'a> {
+    packages: &'a [String],
+    trimpath: Option<bool>,
+}
+
+impl<'a> GoAction<'a> {
+    fn of(go: &'a GoTest) -> Self {
+        let GoTest {
+            packages,
+            trimpath,
+            // In the key's `settings` part.
+            threads: _,
+        } = go;
+        Self {
+            packages,
+            trimpath: *trimpath,
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct SuiteAction<'a> {
+    tool: &'a SuiteTool,
+    paths: &'a [String],
+    args: &'a [String],
+    executable: Option<&'a Path>,
+    launcher: &'a [String],
+}
+
+impl<'a> SuiteAction<'a> {
+    fn of(suite: &'a Suite) -> Self {
+        let Suite {
+            tool,
+            paths,
+            args,
+            executable,
+            launcher,
+            // In the key's `settings` part.
+            threads: _,
+        } = suite;
+        Self {
+            tool,
+            paths,
+            args,
+            executable: executable.as_deref(),
+            launcher,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeSet;
+
+    #[test]
+    fn a_suite_is_keyed_by_its_tool_and_by_each_of_its_words() {
+        let plain = |tool| Suite {
+            tool,
+            paths: Vec::new(),
+            args: Vec::new(),
+            executable: None,
+            launcher: Vec::new(),
+            threads: None,
+        };
+        let word = || vec!["x".to_owned()];
+        let suites = [
+            plain(SuiteTool::Vitest),
+            plain(SuiteTool::Jest),
+            plain(SuiteTool::Bun { isolate: false }),
+            plain(SuiteTool::Bun { isolate: true }),
+            Suite {
+                paths: word(),
+                ..plain(SuiteTool::Jest)
+            },
+            Suite {
+                args: word(),
+                ..plain(SuiteTool::Jest)
+            },
+            Suite {
+                launcher: word(),
+                ..plain(SuiteTool::Jest)
+            },
+            Suite {
+                executable: Some("x".into()),
+                ..plain(SuiteTool::Jest)
+            },
+        ];
+        let keys: BTreeSet<_> = suites
+            .iter()
+            .map(|suite| typed(&SuiteAction::of(suite)))
+            .collect();
+        assert_eq!(keys.len(), suites.len(), "{keys:#?}");
+        // The grant may be as wide as it likes: the key's settings hold the target's own.
+        let wide = Suite {
+            threads: std::num::NonZeroU32::new(8),
+            ..plain(SuiteTool::Jest)
+        };
+        assert!(keys.contains(&typed(&SuiteAction::of(&wide))));
+    }
+}
