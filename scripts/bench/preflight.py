@@ -38,6 +38,17 @@ def split_profile(text):
     return home, profile
 
 
+def flat(profile, prefix=""):
+    """A profile's settings as `key = value` lines, a nested table such as one crate's included."""
+    out = []
+    for key, value in profile.items():
+        if isinstance(value, dict):
+            out += flat(value, f"{prefix}{key}.")
+        else:
+            out.append(f"{prefix}{key} = {json.dumps(value)}")
+    return sorted(out)
+
+
 def profile_lines(shown):
     """Normalized `key = value` lines for `[rust.test.profile]` or legacy `[rust.test-profile]`."""
     out = []
@@ -96,7 +107,7 @@ def check(arms, homes, keep, version, commit):
             shown = output("mise", "exec", "--", "env", f"FASTGATE_HOME={cache_home / 'fastgate'}", "fastgate",
                            "config", "show", cwd=checkout)
             used = profile_lines(shown)
-            if used != sorted(f"{key} = {json.dumps(value)}" for key, value in profile.items()):
+            if used != flat(profile):
                 found.append(f"fastgate applies {used or 'no profile'}, not the arm's own")
             seen[tool] = {"fastgate": f"{path} {hashlib.sha256(open(path, 'rb').read()).hexdigest()}",
                           "project config": (checkout / CONFIG).read_text(), "home config": home, "profile": profile}
