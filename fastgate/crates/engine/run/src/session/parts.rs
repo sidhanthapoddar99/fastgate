@@ -240,29 +240,13 @@ fn report(parent: &target::In<'_>, records: Vec<Part>) -> TargetReport {
         .iter()
         .any(|record| matches!(record, Part::Observed(leaf, _) if !leaf.filter_missed));
     let mut combined = TargetReport {
-        reused: None,
-        name: target.to_owned(),
-        status: TargetStatus::NoTests,
-        cases: Vec::new(),
-        skipped: 0,
-        diagnostics: Vec::new(),
         filter_missed,
-        tool: None,
-        filterable: false,
-        build_mode: None,
-        shared_build: None,
-        binaries: Vec::new(),
-        stale_guard: None,
-        compiled_inputs: None,
-        wall: Duration::ZERO,
-        peak_bytes: None,
-        build_placement: crate::placement::Placement::Disk("no workload started".into()),
-        writes: Err("no workload started"),
-        peak_scope: "none",
-        busy: None,
-        phases: Default::default(),
-        log: PathBuf::new(),
-        parts: Vec::new(),
+        ..TargetReport::unmeasured(
+            target,
+            TargetStatus::NoTests,
+            PathBuf::new(),
+            super::NOTHING_STARTED,
+        )
     };
     let exit = merge_parts(&mut combined, records);
     combined.status = match exit {

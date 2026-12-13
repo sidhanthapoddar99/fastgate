@@ -10,7 +10,7 @@ use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_run::contract::{
-    CompiledInputs, Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, ToolObservation,
+    CompiledInputs, Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd,
 };
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_workspace::config::{RustBuild, RustTest, project::RunIgnored};
@@ -341,25 +341,15 @@ fn evidence(
     let crashed = fault
         .as_ref()
         .is_some_and(|fault| fault.code.id != code::TARGET_FAILED.id);
-    Executed {
-        inventory: Listing::Cases(selected),
-        end: Some(RunEnd {
-            exit,
-            killed,
-            crashed,
-            no_cases,
-            report: Report::Read(rows),
-        }),
-        faults: fault.into_iter().collect(),
-        tool: ToolObservation::NotApplicable,
-
-        warnings: Vec::new(),
-        build_mode: None,
-        shared_build: None,
-        binaries: Vec::new(),
-        stale_guard: None,
-        compiled_inputs: None,
-    }
+    let end = RunEnd {
+        exit,
+        killed,
+        crashed,
+        no_cases,
+        report: Report::Read(rows),
+    };
+    let faults = fault.into_iter().collect();
+    Executed::new(Listing::Cases(selected), Some(end), faults)
 }
 
 pub(super) fn append(ctx: &RunCtx<'_>, native: &mut Executed, mut docs: Executed) {

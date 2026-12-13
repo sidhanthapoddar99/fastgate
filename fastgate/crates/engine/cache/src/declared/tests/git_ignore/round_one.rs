@@ -111,7 +111,7 @@ fn round_one_ignored_working_directory_cannot_reuse_a_changed_script() {
 }
 
 #[test]
-fn a_legacy_suite_keeps_the_working_directory_owned_on_behalf_of_a_covered_command() {
+fn a_legacy_suite_keeps_the_working_directory_of_its_command_owned() {
     let config = CONSUMER
         .replace("owns = ['app/*.js']", "owns = ['app/**']")
         .replace(
@@ -123,12 +123,12 @@ fn a_legacy_suite_keeps_the_working_directory_owned_on_behalf_of_a_covered_comma
     let root = &fixture.project.root;
     let script = "app/build/suite/test.sh";
     write(root, script, "exit 0");
-    let working_dirs = [root.join("app/build/suite")];
+    let cwd = root.join("app/build/suite");
     let request = Request {
-        protected_dirs: &working_dirs,
+        cwd: &cwd,
         ..fixture.request(root, &[])
     };
-    let snapshot = || collect_verdict(&request, &[], deadline()).unwrap();
+    let snapshot = || verdict(&request, None).unwrap();
     let before = snapshot();
     assert!(has(before.stamps(), script));
     write(root, script, "exit 1");

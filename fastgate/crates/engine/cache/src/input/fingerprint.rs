@@ -173,7 +173,7 @@ pub(super) fn capture_at(
     };
     Ok(Snapshot {
         digest,
-        revision: (!meta.is_dir() || kind == InputKind::DirectoryListing).then_some(revision),
+        revision: (!meta.is_dir()).then_some(revision),
         memo,
     })
 }
@@ -206,10 +206,7 @@ fn memo_for(
     let hashed = meta.is_file()
         && matches!(
             kind,
-            InputKind::Content
-                | InputKind::Executable
-                | InputKind::NativeContent
-                | InputKind::FileBytes
+            InputKind::Content | InputKind::Executable | InputKind::NativeContent
         );
     if !hashed || !revision.quiet_at(now) {
         return None;
@@ -234,8 +231,6 @@ fn hash_present(
     let mut hash = metadata_hash(path, real, relative, meta);
     let project = relative.is_some();
     match (kind, meta.is_file(), meta.is_dir()) {
-        (InputKind::DirectoryListing, _, true) => listing(&mut hash, real)?,
-        (InputKind::FileBytes, true, _) => content(&mut hash, real, revision)?,
         (InputKind::Executable | InputKind::Content, true, _) if project => {
             content(&mut hash, real, revision)?;
         }
@@ -248,9 +243,7 @@ fn hash_present(
         // another worktree matches; a test that branches on those without reading the file is
         // covered only by sampled reruns.
         (InputKind::Metadata, true, _) if project => hash.update(revision.size.to_le_bytes()),
-        (InputKind::WorkingDirectory, _, true)
-        | (InputKind::Content | InputKind::NativeContent, _, true) => {}
-        (InputKind::Metadata, _, true) => {}
+        (InputKind::Content | InputKind::NativeContent | InputKind::Metadata, _, true) => {}
         (_, true, _) => revision.add_identity(&mut hash),
         _ => return Err(io::ErrorKind::Unsupported.into()),
     }
@@ -260,10 +253,6 @@ fn hash_present(
         return Err(io::Error::other("input changed"));
     }
     Ok(hash.finalize().into())
-}
-
-pub(super) fn directory_digest(path: &Path, meta: &Metadata) -> [u8; 32] {
-    metadata_hash(path, path, None, meta).finalize().into()
 }
 
 fn metadata_hash(path: &Path, real: &Path, relative: Option<&Path>, meta: &Metadata) -> Sha256 {
@@ -362,23 +351,6 @@ impl Blob {
         digest.update(self.0.finalize());
         digest.update(self.1.finalize());
     }
-}
-
-fn listing(hash: &mut Sha256, path: &Path) -> io::Result<()> {
-    for entry in fs::read_dir(path)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.as_encoded_bytes();
-        let kind = entry.file_type()?;
-        hash.update(name.len().to_le_bytes());
-        hash.update(name);
-        hash.update([
-            kind.is_file() as u8,
-            kind.is_dir() as u8,
-            kind.is_symlink() as u8,
-        ]);
-    }
-    Ok(())
 }
 
 #[cfg(test)]

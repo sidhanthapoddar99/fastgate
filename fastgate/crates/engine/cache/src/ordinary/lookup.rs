@@ -111,7 +111,7 @@ pub(super) fn verify_artifacts(
     }
     let root = fastgate_base::path::canonical(root)
         .map_err(|error| format!("the input root could not be resolved ({error})"))?;
-    let (compiled, mut own): (Vec<_>, Vec<_>) = artifacts
+    let (compiled, own): (Vec<_>, Vec<_>) = artifacts
         .into_iter()
         .partition(|stamp| stamp.key().1.is_compiled());
     let compiled: Vec<_> = compiled
@@ -125,7 +125,7 @@ pub(super) fn verify_artifacts(
     let until = Instant::now() + Duration::from_secs(2);
     probe::within(until, move || {
         if !own.is_empty() {
-            verify_inputs_at(&root, &mut own, until, SystemTime::now())?;
+            verify_inputs_at(&root, &own, until, SystemTime::now())?;
         }
         compiled
             .iter()

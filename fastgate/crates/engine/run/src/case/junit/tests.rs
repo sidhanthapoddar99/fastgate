@@ -178,8 +178,8 @@ fn an_element_whose_text_lies_inside_another_is_still_kept() {
 }
 
 /// A producer's fresh folder for a report.
-fn claimed(dir: &tempfile::TempDir) -> crate::folder::Folder {
-    crate::folder::Folder::claim(&dir.path().join("run")).expect("claim")
+fn claimed(dir: &tempfile::TempDir) -> fastgate_base::fs::claimed::Claimed {
+    fastgate_base::fs::claimed::Claimed::claim(&dir.path().join("run")).expect("claim")
 }
 
 #[test]

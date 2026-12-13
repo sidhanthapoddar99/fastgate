@@ -64,7 +64,7 @@ fn selected() -> Option<Driver> {
 struct Alone;
 
 impl Machine for Alone {
-    fn reserve(&self, _need: &Need) -> fastgate_diag::Result<Box<dyn Share>> {
+    fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share>> {
         Ok(Box::new(Alone))
     }
 }
@@ -72,9 +72,6 @@ impl Machine for Alone {
 impl Share for Alone {
     fn width(&self) -> u32 {
         1
-    }
-    fn queue(&self) -> &str {
-        "none"
     }
     fn staging_logs(&self) -> std::io::Result<Option<PathBuf>> {
         Ok(None)
@@ -137,10 +134,9 @@ fn run_in(
         fail_fast: false,
         close_on_failure: None,
         queue_job: false,
-        threads: 1,
         shares_passes: false,
     };
-    run(&req, &mut |_| {}).expect("the run reports")
+    run(&req, &mut |_| {}, None).expect("the run reports")
 }
 
 fn one_target(script: &str) -> String {

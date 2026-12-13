@@ -7,8 +7,7 @@ use crate::cache::{headers, trimpath::Trimpath};
 use crate::inventory::{self, Inventory};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
-    Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
-    RunEnd, Runner, ToolObservation,
+    Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx, RunEnd, Runner,
 };
 use fastgate_run::process::Ended;
 use fastgate_run::session::Phase;
@@ -48,8 +47,6 @@ impl Runner for GoRunner<'_> {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             grain: Grain::TopLevel,
-            per_case_timeout: false,
-            database: DatabaseMode::None,
             filter: true,
         }
     }
@@ -69,15 +66,15 @@ impl Runner for GoRunner<'_> {
         if self.fresh {
             match self.has_unkeyed(ctx, &options) {
                 Ok(found) => options.rebuild = found,
-                Err(d) => return execution(Listing::Unknown(*d), None, Vec::new()),
+                Err(d) => return Executed::stopped(*d),
             }
         }
         let inventory = match self.list(ctx, &options) {
             Ok(listed) => listed,
-            Err(listing) => return execution(*listing, None, Vec::new()),
+            Err(listing) => return Executed::new(*listing, None, Vec::new()),
         };
         let Some((packages, pattern)) = inventory.args(filter) else {
-            return execution(Listing::Cases(inventory.cases), None, Vec::new());
+            return Executed::new(Listing::Cases(inventory.cases), None, Vec::new());
         };
         let expected: Vec<_> = if filter.is_some() {
             packages.iter().map(String::as_str).collect()
@@ -92,7 +89,7 @@ impl Runner for GoRunner<'_> {
             Ok((end, faults)) => (Some(end), faults),
             Err(fault) => (None, vec![*fault]),
         };
-        execution(Listing::Cases(inventory.cases), end, faults)
+        Executed::new(Listing::Cases(inventory.cases), end, faults)
     }
 }
 
@@ -248,20 +245,4 @@ fn report(
         },
         faults,
     )
-}
-
-fn execution(inventory: Listing, end: Option<RunEnd>, faults: Vec<Diagnostic>) -> Executed {
-    Executed {
-        inventory,
-        end,
-        faults,
-        tool: ToolObservation::NotApplicable,
-
-        warnings: Vec::new(),
-        build_mode: None,
-        shared_build: None,
-        binaries: Vec::new(),
-        stale_guard: None,
-        compiled_inputs: None,
-    }
 }

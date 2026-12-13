@@ -5,8 +5,8 @@ use super::{Batch, Settled};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket};
 use crate::runview::record;
 use fastgate_analytics::timings::{CaseRow, Completion, TargetRow};
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_run::folder::Folder;
 use fastgate_run::session::StopReason;
 use fastgate_workspace::config::JobId;
 use reports::Absence;
@@ -670,7 +670,7 @@ mod tests {
             shares: BTreeMap::new(),
             pools: Default::default(),
             folders: super::super::super::folders::Folders::new(
-                fastgate_run::folder::Folder::claim(&root.path().join("run")).unwrap(),
+                Folder::claim(&root.path().join("run")).unwrap(),
             ),
             interrupted: false,
             sampled: Default::default(),

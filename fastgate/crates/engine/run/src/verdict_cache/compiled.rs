@@ -77,10 +77,7 @@ fn inventory_files(root: &Path, stamps: &[InputStamp]) -> HashSet<PathBuf> {
         .filter(|(_, kind)| {
             matches!(
                 kind,
-                InputKind::Content
-                    | InputKind::NativeContent
-                    | InputKind::FileBytes
-                    | InputKind::Executable
+                InputKind::Content | InputKind::NativeContent | InputKind::Executable
             )
         })
         .map(|(path, _)| root.join(path))

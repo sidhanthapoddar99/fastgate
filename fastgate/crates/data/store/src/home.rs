@@ -21,13 +21,8 @@ pub struct Home {
 }
 
 impl Home {
-    /// Opens the home at `located`, creating it on first use.
-    pub fn open(located: &Located) -> fastgate_diag::Result<Self> {
-        Self::open_as(located, Version::OURS)
-    }
-
     /// The home at `located` for a command that only reads, or `None` when no home is there yet.
-    /// Nothing is created or raised: a home that exists must name a format this build can read.
+    /// Nothing is created: a home that exists must name a format this build can read.
     pub fn existing(located: &Located) -> fastgate_diag::Result<Option<Self>> {
         #[cfg(any(test, feature = "test-home"))]
         crate::account::refused(&located.path)?;
@@ -46,12 +41,12 @@ impl Home {
         }))
     }
 
-    /// [`Home::open`] as a build that writes `ours`, so a test can play an older or a newer build.
+    /// Opens the home at `located`, creating it on first use.
     ///
     /// The first `VERSION` is published only if none is there, and the one that is there afterwards
     /// is read and checked before anything else is created, so two builds opening a new home at once
-    /// agree on one format. A newer build then raises the format written to its own.
-    pub fn open_as(located: &Located, ours: Version) -> fastgate_diag::Result<Self> {
+    /// agree on one format.
+    pub fn open(located: &Located) -> fastgate_diag::Result<Self> {
         #[cfg(any(test, feature = "test-home"))]
         crate::account::refused(&located.path)?;
         let mut written = atomic::create_dir(&located.path)?;
@@ -61,17 +56,12 @@ impl Home {
             Some(v) => v,
             None => {
                 first_use::allowed(&root)?;
-                let (v, w) = publish_first(&root, ours)?;
+                let (v, w) = publish_first(&root, Version::OURS)?;
                 written = written.and(w);
                 v
             }
         };
-        version::check(&root, found, ours)?;
-        if found.written < ours.written
-            && let (_, Some(w)) = version::raise(&root, ours)?
-        {
-            written = written.and(w);
-        }
+        version::check(&root, found, Version::OURS)?;
         for area in Area::ALL.iter().filter(|a| a.created_with_home()) {
             written = written.and(entry_dir(&area.path(&root))?);
         }
@@ -337,37 +327,14 @@ mod tests {
         Version { written, oldest }
     }
 
-    fn version_text(dir: &Path) -> String {
-        std::fs::read_to_string(dir.join("home").join(VERSION_FILE)).expect("read")
-    }
-
     #[test]
-    fn a_newer_build_raises_the_format_written_and_an_older_one_never_lowers_it() {
+    fn an_older_build_never_lowers_the_format_of_a_newer_home_it_can_use() {
         let dir = tempfile::tempdir().expect("temp");
-        Home::open_as(&located(dir.path()), v(1, 1)).expect("older first");
-        assert_eq!(version_text(dir.path()), "1 1\n");
-        Home::open_as(&located(dir.path()), v(2, 1)).expect("newer second");
-        assert_eq!(
-            version_text(dir.path()),
-            "2 1\n",
-            "raised to the newer build's format"
-        );
-        Home::open_as(&located(dir.path()), v(1, 1)).expect("older third, still usable");
-        assert_eq!(version_text(dir.path()), "2 1\n", "never lowered");
-    }
-
-    #[test]
-    fn raises_at_once_keep_the_highest() {
-        let dir = tempfile::tempdir().expect("temp");
-        Home::open_as(&located(dir.path()), v(1, 1)).expect("first");
-        let at = located(dir.path());
-        std::thread::scope(|s| {
-            for n in 0..24u32 {
-                let at = &at;
-                s.spawn(move || Home::open_as(at, v(2 + n % 3, 1)).expect("open"));
-            }
-        });
-        assert_eq!(version_text(dir.path()), "4 1\n");
+        let version = dir.path().join("home").join(VERSION_FILE);
+        Home::open(&located(dir.path())).expect("first");
+        std::fs::write(&version, "2 1\n").expect("a newer build's version");
+        Home::open(&located(dir.path())).expect("still usable");
+        assert_eq!(std::fs::read_to_string(&version).expect("read"), "2 1\n");
     }
 
     /// Two builds both read "missing", then publish in turn: the second must check the first's

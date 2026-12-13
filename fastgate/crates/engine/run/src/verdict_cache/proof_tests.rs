@@ -4,7 +4,6 @@
 use super::proof::judged_pass;
 use crate::session::{ReusedPass, TargetReport};
 use crate::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus};
-use std::time::Duration;
 
 fn case(name: &str) -> crate::verdict::Judged {
     let mut result = CaseResult::new(CaseId(name.into()), Reported::Passed, None);
@@ -19,29 +18,9 @@ fn case(name: &str) -> crate::verdict::Judged {
 
 fn passed(cases: Vec<crate::verdict::Judged>) -> TargetReport {
     TargetReport {
-        name: "rust".into(),
-        status: TargetStatus::Passed,
         cases,
-        reused: None,
         skipped: 1,
-        diagnostics: Vec::new(),
-        filter_missed: false,
-        tool: None,
-        filterable: true,
-        wall: Duration::ZERO,
-        peak_bytes: None,
-        build_placement: crate::placement::Placement::Disk("fixture".into()),
-        writes: Err("fixture"),
-        peak_scope: "none",
-        busy: None,
-        log: "rust.log".into(),
-        parts: Vec::new(),
-        build_mode: None,
-        shared_build: None,
-        binaries: Vec::new(),
-        stale_guard: None,
-        compiled_inputs: None,
-        phases: Default::default(),
+        ..TargetReport::unmeasured("rust", TargetStatus::Passed, "rust.log".into(), "fixture")
     }
 }
 
@@ -141,7 +120,7 @@ fn a_pass_built_alone_is_never_stored_under_its_group_key() {
 }
 
 pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Snapshot {
-    use fastgate_cache::declared::{Request, collect_verdict};
+    use fastgate_cache::declared::{Listing, Request, collect_shared_verdict};
     use fastgate_workspace::config::load::{Find, LoadOptions, load};
     use std::time::{Duration, Instant};
 
@@ -153,7 +132,6 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
     let req = Request {
         root: &loaded.root,
         cwd: &loaded.root,
-        protected_dirs: &[],
         compiled: &loaded.compiled,
         targets: ["a"].into(),
         tools: &[],
@@ -162,7 +140,8 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
         project: &loaded.project,
         repo: Some(&repo),
     };
-    let inputs = collect_verdict(&req, &[], Instant::now() + Duration::from_secs(4)).unwrap();
+    let until = Instant::now() + Duration::from_secs(4);
+    let inputs = collect_shared_verdict(&req, None, &Listing::default(), &[], until).unwrap();
     super::Snapshot {
         inputs,
         facts: vec![("rustc".into(), rustc.into())],
@@ -222,7 +201,11 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
 
     let snap1 = snapshot_fixture("rustc 1.100.1", dir.path());
     let digest1 = snap1.digest();
-    assert_eq!(digest1.len(), 129);
+    assert_eq!(
+        digest1.split_once(':').unwrap().1,
+        "b61048c568510a483044da7cda87ab0a222d6e0c99d7429130428f6f2ac1ac09",
+        "the toolchain part covers the prefix and the length and bytes of each fact"
+    );
 
     std::thread::sleep(Duration::from_millis(25));
     std::fs::write(dir.path().join("in.txt"), "hello\n").unwrap();

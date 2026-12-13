@@ -7,11 +7,11 @@ Owns fastgate's home folder (`$FASTGATE_HOME`, else `$HOME/.fastgate`): where it
 | Module or type | What it gives |
 |---|---|
 | `locate`, `locate_from`, `Located`, `Source`, `DEFAULT_DIR`, `DEFAULT_TEXT` | where the home is and what chose it, with nothing on disk read or created. This is the one copy of that rule |
-| `Home`, `entry_dir`, `PROJECT_ID_FILE` | an open home: located, in a format this build knows, with its folders made. `open`, `existing` and `open_as` open it; `path`, `project_dir` and `cache_dir` give every path a writer uses, so each path is spelt once |
+| `Home`, `entry_dir`, `PROJECT_ID_FILE` | an open home: located, in a format this build knows, with its folders made. `open` and `existing` open it; `path`, `project_dir` and `cache_dir` give every path a writer uses, so each path is spelt once |
 | `Area`, `Kind`, `CacheShare`, `VERSION_FILE` | the home's layout: each entry, what it holds and the one crate that writes it; and each owner's subfolder of a project's cache folder |
 | `ProjectId`, `MAX_PROJECT_ID_LEN` | a project's folder name in the home: the config's `project.id`, else one derived from the git common folder, so every worktree of a repository shares it |
 | `CaseKeys` | the random key kept in the home, and the keyed digests that history stores in place of a case's name |
-| `version` | `Version`, `read`, `parse`, `raise`, `check`, `STATE_FORMAT`, `OLDEST_USABLE`: the `VERSION` file, read with care because the home is shared |
+| `version` | `Version`, `read`, `parse`, `check`, `STATE_FORMAT`, `OLDEST_USABLE`: the `VERSION` file, read with care because the home is shared |
 | `first_use` | `scan`, `Scan`, `allowed`, `unknown_state`: whether a home with no `VERSION` is new, or holds state in an unknown format |
 | `logs` | `destination`, `Activity`, `new_file`, `TextLog`: the managed log area, its retention lock, and a text log bounded in size that still drains its producer |
 | `checkout_lock` | `exclusive`, `share`, `Hold`, `Unlockable`: the lock in a Git folder that a gate holds alone and standalone runs share. On Linux a run inside the lock's holder does not wait for it |

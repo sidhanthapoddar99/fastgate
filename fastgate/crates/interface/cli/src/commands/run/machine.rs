@@ -17,7 +17,7 @@ use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_queue::launch::StartWait;
 use fastgate_queue::{Ended, Launch, Lease, Queue};
 use fastgate_run::contract::Filter;
-use fastgate_run::machine::{Machine, Need, Share};
+use fastgate_run::machine::{Machine, Share};
 use fastgate_schedule::{Ask, Class, Request, Wait};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Loaded, RunKind};
@@ -251,10 +251,10 @@ struct ShareOf {
 }
 
 impl Machine for Reserved {
-    fn reserve(&self, need: &Need) -> fastgate_diag::Result<Box<dyn Share>> {
+    fn reserve(&self) -> fastgate_diag::Result<Box<dyn Share>> {
         use fastgate_exec::process::owned::WorkPhase;
         let check = self.lease.work_check();
-        let width = self.width.min(need.threads);
+        let width = self.width;
         let env = self
             .lease
             .env()
@@ -290,10 +290,6 @@ impl Share for ShareOf {
 
     fn gate_memory(&self) -> Option<u64> {
         self.gate_memory
-    }
-
-    fn queue(&self) -> &str {
-        "machine"
     }
 
     fn lease_env(&self) -> &[(String, String)] {

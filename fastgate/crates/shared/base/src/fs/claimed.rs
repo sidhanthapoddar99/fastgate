@@ -19,7 +19,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// A folder this process made.
+/// A folder this process made, which starts empty. For each producer of files, use a distinct folder
+/// and expect its output at names the caller did not write. Read only regular files with the
+/// folder's owner and one name.
 #[derive(Debug, Clone)]
 pub struct Claimed {
     path: PathBuf,

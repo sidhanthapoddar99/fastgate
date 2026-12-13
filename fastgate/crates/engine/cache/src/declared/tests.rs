@@ -73,7 +73,7 @@ command = ["/bin/sh", "test.sh"]
     }
 
     fn collect_at(&self, root: &Path) -> Vec<InputStamp> {
-        collect_verdict(&self.request(root, &[shell()]), &[], deadline())
+        verdict(&self.request(root, &[shell()]), None)
             .unwrap()
             .into_stamps()
     }
@@ -122,7 +122,6 @@ fn request_for_project<'a>(
     Request {
         root,
         cwd: project.config.runs["t"].cwd.as_deref().unwrap_or(root),
-        protected_dirs: &[],
         compiled: &project.compiled,
         targets: BTreeSet::from(["t"]),
         tools,
@@ -134,7 +133,12 @@ fn request_for_project<'a>(
     }
 }
 
-/// The declared walk that `collect_verdict` runs before it refuses unproven dependency stores,
+/// What a pass keys for `request`, with what a language derived, in a listing of its own.
+fn verdict(request: &Request<'_>, derived: Option<&Derived<'_>>) -> Result<RunInputs, Unkeyable> {
+    collect_shared_verdict(request, derived, &Listing::default(), &[], deadline())
+}
+
+/// The declared walk that `verdict` runs before it refuses unproven dependency stores,
 /// so these tests can see the stores and links the walk records.
 fn snapshot_project(project: &fastgate_workspace::config::Loaded) -> Result<RunInputs, Unkeyable> {
     let request = request_for_project(project, &project.root, &[]);

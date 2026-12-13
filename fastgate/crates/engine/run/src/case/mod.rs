@@ -118,33 +118,6 @@ impl CaseResult {
         text
     }
 
-    /// Adds report fields that were not present as complete fields in the stream.
-    pub fn details_beyond(&self, logged: &Self) -> Option<String> {
-        let mut text = format!(
-            "---- {} ({:?}, from the final report) ----",
-            self.id, self.reported
-        );
-        let mut added = false;
-        for (label, current, prior) in [
-            (
-                "message",
-                self.message.as_deref(),
-                logged.message.as_deref(),
-            ),
-            (
-                "output",
-                Some(self.output.as_str()),
-                Some(logged.output.as_str()),
-            ),
-        ] {
-            if let Some(part) = current.filter(|part| !part.is_empty() && Some(*part) != prior) {
-                text.push_str(&format!("\nReport {label}:\n{part}"));
-                added = true;
-            }
-        }
-        added.then_some(text)
-    }
-
     pub fn new(id: CaseId, reported: Reported, duration: Option<Duration>) -> Self {
         Self {
             id,
@@ -231,19 +204,5 @@ mod tests {
         pass.earlier.clear();
         pass.retries = Some(1);
         assert!(!proves_zero_retry_pass(&[pass]));
-    }
-
-    #[test]
-    fn report_message_matching_a_heading_or_stream_output_is_still_shown() {
-        let mut streamed =
-            CaseResult::new(CaseId("runner same-text".into()), Reported::Failed, None);
-        streamed.output = "other text includes same-text".to_owned();
-        let mut report = streamed.clone();
-        report.message = Some("same-text".to_owned());
-        let added = report
-            .details_beyond(&streamed)
-            .expect("the missing message");
-        assert!(added.contains("Report message:\nsame-text"));
-        assert!(!added.contains("Report output:"));
     }
 }

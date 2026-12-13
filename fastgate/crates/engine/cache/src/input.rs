@@ -18,9 +18,7 @@ pub use fingerprint::compiled::{ResolvedCompiled, WatchedEntry, resolve_compiled
 use fingerprint::{Memo, Revision, capture_at};
 mod recheck;
 pub(crate) use recheck::verify_shared;
-pub use recheck::{
-    compare_inputs, inputs_match, refresh_inputs, refresh_inputs_at, verify_inputs_at,
-};
+pub use recheck::{compare_inputs, verify_inputs_at};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -29,7 +27,6 @@ pub enum InputKind {
     /// A declared native input whose bytes matter even when installed outside the checkout.
     NativeContent,
     Executable,
-    FileBytes,
     /// A compiled or build-script file (or absent path) stamped directly from the build record.
     CompiledBytes,
     /// A watched folder stamped as a whole tree (names, kinds, symlinks, and file bytes).
@@ -37,8 +34,6 @@ pub enum InputKind {
     /// One symlink hop on the way to a compiled file or watched folder, keyed by its target text.
     CompiledLink,
     Metadata,
-    DirectoryListing,
-    WorkingDirectory,
 }
 
 impl InputKind {
@@ -73,10 +68,6 @@ impl InputStamp {
         &self.digest
     }
 
-    pub fn same_revision(&self, other: &Self) -> bool {
-        self.memo == other.memo
-    }
-
     pub(crate) fn same_observation(&self, other: &Self) -> bool {
         self.observation == other.observation
     }
@@ -99,10 +90,7 @@ impl InputStamp {
             InputKind::Content => 0,
             InputKind::NativeContent => 1,
             InputKind::Executable => 2,
-            InputKind::FileBytes => 3,
             InputKind::Metadata => 4,
-            InputKind::DirectoryListing => 5,
-            InputKind::WorkingDirectory => 6,
             InputKind::CompiledBytes => 7,
             InputKind::CompiledDir => 8,
             InputKind::CompiledLink => 9,
@@ -243,21 +231,6 @@ pub fn declared_dangling_link(
         path,
         kind: InputKind::Metadata,
         digest: hash.finalize().into(),
-        memo: None,
-        observation: None,
-    })
-}
-
-/// Fingerprint a directory whose name and metadata came from a verified directory handle.
-pub fn directory_input(path: PathBuf, metadata: &Metadata) -> io::Result<InputStamp> {
-    if !path.is_absolute() || forbidden(&path) || !metadata.is_dir() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let digest = fingerprint::directory_digest(&path, metadata);
-    Ok(InputStamp {
-        path,
-        kind: InputKind::Metadata,
-        digest,
         memo: None,
         observation: None,
     })

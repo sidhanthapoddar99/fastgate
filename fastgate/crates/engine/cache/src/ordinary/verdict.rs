@@ -1,8 +1,8 @@
 //! A portable verdict uses one immutable selector per input state.
 
 use super::{
-    Attempt, BoundLookup, Lookup, PassCounts, PassEvidence, Receipt, Results, SampleRate,
-    VerdictEvidence, feed, lookup, recipe,
+    Attempt, BoundLookup, Lookup, PassCounts, Receipt, Results, SampleRate, VerdictEvidence,
+    checkout_id, feed, lookup, publish, recipe, unavailable,
 };
 use crate::Unkeyable;
 use crate::declared::Listing;
@@ -12,7 +12,13 @@ use fastgate_base::hex;
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, ffi::OsString, fs, io, path::Path};
+use std::{
+    collections::BTreeMap,
+    ffi::OsString,
+    fs, io,
+    path::Path,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
 // regardless of the product version on disk.
@@ -34,6 +40,7 @@ pub struct VerdictPass {
 
 /// What one run of a target is keyed by, besides its scope and name.
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Default))]
 pub struct KeyedRun<'a> {
     pub action: &'a [OsString],
     /// Canonical encoding of the target's effective settings, hashed as its own `settings` part.
@@ -66,17 +73,17 @@ impl Results {
         listing: &Listing<'_>,
         sample: SampleRate,
     ) -> BoundLookup<VerdictPass> {
-        let saved = self.receipt(&key.selector).filter(|row| {
-            row.counts.is_some() && row.verdict.as_ref().is_some_and(|v| v.target == target)
-        });
+        let saved = self
+            .receipt(&key.selector)
+            .filter(|row| row.verdict.target == target);
         let candidate = lookup::verified_receipt(saved, root, listing, |prior| {
             crate::input::compare_inputs(&prior, inputs)
         });
         self.bind_lookup(target, candidate, |row| {
             let evidence = VerdictPass {
                 origin: row.run_id,
-                counts: row.counts.expect("a verdict has counts"),
-                cases: row.verdict.expect("a verdict has proof").cases,
+                counts: row.counts,
+                cases: row.verdict.cases,
             };
             if sample.for_declared().choose() {
                 Lookup::Sample(evidence)
@@ -86,26 +93,9 @@ impl Results {
         })
     }
 
+    /// Stores the pass `pass` proves for `key`, with the `artifacts` beside its declared inputs
+    /// that must still match before it is reused.
     pub fn remember_verdict(
-        &self,
-        root: &Path,
-        attempt: &Attempt,
-        key: &VerdictKey,
-        pass: VerdictPass,
-        inputs: Vec<InputStamp>,
-        report: Option<InputStamp>,
-    ) -> Result<(), Unkeyable> {
-        self.remember_verdict_with_artifacts(
-            root,
-            attempt,
-            key,
-            pass,
-            inputs,
-            report.into_iter().collect(),
-        )
-    }
-
-    pub fn remember_verdict_with_artifacts(
         &self,
         root: &Path,
         attempt: &Attempt,
@@ -114,21 +104,50 @@ impl Results {
         inputs: Vec<InputStamp>,
         artifacts: Vec<InputStamp>,
     ) -> Result<(), Unkeyable> {
-        self.write_pass(
-            root,
-            attempt,
-            &key.selector,
-            &pass.origin,
-            inputs,
-            PassEvidence {
-                artifacts,
-                counts: Some(pass.counts),
-                verdict: Some(VerdictEvidence {
-                    target: attempt.target.clone(),
-                    cases: pass.cases,
-                }),
-            },
-        )
+        attempt.check_store(self)?;
+        if inputs.is_empty() {
+            return Err(Unkeyable("the declared input set was empty".into()));
+        }
+        let physical = fastgate_base::path::canonical(root).map_err(unavailable)?;
+        let relative = |inputs: Vec<InputStamp>| -> Vec<InputStamp> {
+            inputs
+                .into_iter()
+                .map(|input| input.relative_to(root).relative_to(&physical))
+                .collect()
+        };
+        let inputs = relative(inputs);
+        let artifacts = relative(artifacts);
+        let artifact_checkout = artifacts
+            .iter()
+            .any(|stamp| {
+                let (path, kind) = stamp.key();
+                kind.is_compiled() && path.is_absolute()
+            })
+            .then(|| checkout_id(&physical));
+        with_ordinary(&self.entry(&key.selector), LockMode::Shared, |path| {
+            let marker =
+                path.with_file_name(attempt.marker.file_name().expect("target marker name"));
+            if lookup::disabled(&marker) {
+                return Err(Unkeyable("the target's results cache is disabled".into()));
+            }
+            publish(
+                path,
+                Receipt {
+                    selector: key.selector.clone(),
+                    run_id: pass.origin,
+                    saved: SystemTime::now().max(UNIX_EPOCH),
+                    inputs,
+                    artifacts,
+                    counts: pass.counts,
+                    artifact_checkout,
+                    verdict: VerdictEvidence {
+                        target: attempt.target.clone(),
+                        cases: pass.cases,
+                    },
+                },
+            )
+        })
+        .map_err(unavailable)?
     }
 
     pub fn verdict_cases<'a>(&self, cases: impl IntoIterator<Item = &'a str>) -> String {
@@ -151,7 +170,7 @@ impl Results {
             )
         })
         .and_then(|result| result)
-        .map_err(super::unavailable)
+        .map_err(unavailable)
     }
 
     pub fn confirm_verdict(&self, attempt: &Attempt) -> bool {
@@ -189,7 +208,9 @@ impl Results {
         if selector.len() != 64 || !selector.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             return Vec::new();
         }
-        self.prior_inputs(root, &selector)
+        self.receipt(&selector)
+            .map(|receipt| receipt.inputs)
+            .unwrap_or_default()
     }
 
     pub fn keep_tree_prior(&self, root: &Path, target: &str, tree: &str, key: &VerdictKey) {
@@ -207,33 +228,10 @@ impl Results {
         hex::encode(self.keys.for_result(&hash.finalize().into()))
     }
 
-    pub fn verdict_key(
-        &self,
-        scope: VerdictScope<'_>,
-        target: &str,
-        action: &[OsString],
-        environment: &[(OsString, OsString)],
-        configs: &[std::path::PathBuf],
-        inputs: &[InputStamp],
-    ) -> VerdictKey {
-        self.verdict_key_with(
-            scope,
-            target,
-            KeyedRun {
-                action,
-                settings: &[],
-                environment,
-                configs,
-                inputs,
-                facts: &[],
-            },
-        )
-    }
-
     /// The key of a run whose language also named facts no file holds, such as the compiler's
     /// own version report. Facts join the key as their own part, with checkout paths in them
     /// written relative to the checkout, so the same toolchain keys alike in every worktree.
-    pub fn verdict_key_with(
+    pub fn verdict_key(
         &self,
         scope: VerdictScope<'_>,
         target: &str,
@@ -339,9 +337,7 @@ fn purge(folder: &Path, target: &str) -> io::Result<()> {
         };
         if hash.len() == 64
             && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-            && super::read::<Receipt>(&entry.path())
-                .and_then(|row| row.verdict)
-                .is_some_and(|proof| proof.target == target)
+            && super::read::<Receipt>(&entry.path()).is_some_and(|row| row.verdict.target == target)
         {
             fs::remove_file(entry.path())?;
         }

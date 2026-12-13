@@ -5,10 +5,10 @@
 
 use super::{Mode, Run, Scope};
 use crate::contract::{Runner, Schedule};
-use crate::folder::Folder;
 use crate::language::{Language, Languages, PassInputs, ToolQuery};
-use crate::session::{Report, ReusedPass, TargetReport};
+use crate::session::{Report, TargetReport};
 use crate::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus};
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_cache::ordinary::{SampleRate, VerdictState};
 use fastgate_store::{Home, Located, ProjectId, Source};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, Run as TargetConfig, RunKind, load};
@@ -68,41 +68,25 @@ fn stub_cargo_env(dir: &Path) -> BTreeMap<String, String> {
     env
 }
 
-fn passing_report(names: &[&str]) -> Report {
+fn passing_report(names: &[String]) -> Report {
     let targets = names
         .iter()
         .map(|name| {
             let mut result = CaseResult::new(CaseId(format!("{name}::ok")), Reported::Passed, None);
             result.retries = Some(0);
             TargetReport {
-                name: (*name).to_owned(),
-                status: TargetStatus::Passed,
                 cases: vec![crate::verdict::Judged {
                     case_key: None,
                     result,
                     status: CaseStatus::Passed,
                     why: None,
                 }],
-                reused: None,
-                skipped: 0,
-                diagnostics: Vec::new(),
-                filter_missed: false,
-                tool: None,
-                filterable: false,
-                wall: Duration::from_millis(1),
-                peak_bytes: None,
-                build_placement: crate::placement::Placement::Disk("fixture".into()),
-                writes: Err("fixture"),
-                peak_scope: "none",
-                busy: None,
-                log: format!("{name}.log").into(),
-                parts: Vec::new(),
-                stale_guard: None,
-                compiled_inputs: None,
-                build_mode: None,
-                shared_build: None,
-                binaries: Vec::new(),
-                phases: Default::default(),
+                ..TargetReport::unmeasured(
+                    name,
+                    TargetStatus::Passed,
+                    format!("{name}.log").into(),
+                    "fixture",
+                )
             }
         })
         .collect();
@@ -136,87 +120,116 @@ fn note_tuple(
     )
 }
 
-fn project_id(root: &Path) -> ProjectId {
-    ProjectId::from_git_common_dir(&root.join(".git"))
+/// A checkout of Rust targets, each over the package folder of its own name, with a home for their
+/// passes and a stub `cargo` on the search path they run with.
+struct Checkout {
+    dir: tempfile::TempDir,
+    names: Vec<String>,
+    loaded: Loaded,
+    home: Home,
+    project: ProjectId,
+    env: BTreeMap<String, String>,
 }
 
-fn claim_dir(path: &Path) -> Folder {
-    Folder::claim(path).unwrap()
-}
-
-fn make_run<'a>(
-    loaded: &'a Loaded,
-    home: &'a Home,
-    project: &'a ProjectId,
-    dir: &'a Folder,
-    languages: &'a Languages<'a>,
-) -> Run<'a> {
-    let options = loaded.options.clone();
-    let mut run = Run::new(
-        Scope {
+impl Checkout {
+    /// Each target of `names` also reads the file that `reads` gives its name.
+    fn new(names: Vec<String>, reads: impl Fn(&str) -> &'static str) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        fs::create_dir(&root).unwrap();
+        let mut config = String::new();
+        for name in &names {
+            let read = reads(name);
+            config.push_str(&format!(
+                "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\n\
+                 cache-inputs = \"declared\"\nreads = [\"{read}\"]\n\n"
+            ));
+            fs::write(root.join(read), "before\n").unwrap();
+            fs::create_dir(root.join(name)).unwrap();
+            fs::write(root.join(name).join("lib.rs"), format!("// {name}\n")).unwrap();
+        }
+        fs::write(root.join("fastgate.toml"), config).unwrap();
+        fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
+        git(&root, &["init", "-q"]);
+        git(&root, &["add", "--", "."]);
+        let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+        Self {
+            names,
+            home: open_home(&dir.path().join("home")),
+            project: ProjectId::from_git_common_dir(&loaded.root.join(".git")),
+            env: stub_cargo_env(dir.path()),
             loaded,
-            home,
-            project,
-            run_id: "test-run",
             dir,
-            languages,
-            mode: Mode::Rust,
-            shadow: false,
-        },
-        Box::new(move || Some(options.clone())),
-    )
-    .expect("verdict cache run");
-    run.sample = SampleRate::NEVER;
-    run
-}
+        }
+    }
 
-fn prime_targets(
-    loaded: &Loaded,
-    home: &Home,
-    project: &ProjectId,
-    prime_dir: &Path,
-    languages: &Languages<'_>,
-    names: &[&str],
-    env: &BTreeMap<String, String>,
-) {
-    let dir = claim_dir(prime_dir);
-    let mut run = make_run(loaded, home, project, &dir, languages);
-    let asked: Vec<_> = names
-        .iter()
-        .map(|name| ((*name).to_owned(), env.clone()))
-        .collect();
-    let decided = run.decide_all(&asked);
-    assert!(
-        decided.reused.is_empty(),
-        "priming run should not reuse anything"
-    );
-    let finished = run.finish(&passing_report(names), Ok(()));
-    for name in names {
-        let note = &finished.notes[*name];
+    fn write(&self, path: &str, text: &str) {
+        fs::write(self.loaded.root.join(path), text).unwrap();
+    }
+
+    fn claim(&self, name: &str) -> Folder {
+        Folder::claim(&self.dir.path().join(name)).unwrap()
+    }
+
+    fn asked(&self, names: &[String]) -> Vec<(String, BTreeMap<String, String>)> {
+        names
+            .iter()
+            .map(|name| (name.clone(), self.env.clone()))
+            .collect()
+    }
+
+    fn run<'a>(&'a self, home: &'a Home, dir: &'a Folder, languages: &'a Languages<'a>) -> Run<'a> {
+        let options = self.loaded.options.clone();
+        let mut run = Run::new(
+            Scope {
+                loaded: &self.loaded,
+                home,
+                project: &self.project,
+                run_id: "test-run",
+                dir,
+                languages,
+                mode: Mode::Rust,
+                shadow: false,
+            },
+            Box::new(move || Some(options.clone())),
+        )
+        .expect("verdict cache run");
+        run.sample = SampleRate::NEVER;
+        run
+    }
+
+    /// Stores a pass of each of `names`.
+    fn prime(&self, names: &[String]) {
+        let lang = StubRust::default();
+        let languages = Languages::new().with(&lang);
+        let dir = self.claim("prime");
+        let mut run = self.run(&self.home, &dir, &languages);
+        let decided = run.decide_all(&self.asked(names));
         assert!(
-            note.why.contains("a verified pass was stored"),
-            "target `{name}` failed to store pass: {}",
-            note.why
+            decided.reused.is_empty(),
+            "priming run should not reuse anything"
         );
+        let finished = run.finish(&passing_report(names), Ok(()));
+        for name in names {
+            let note = &finished.notes[name];
+            assert!(
+                note.why.contains("a verified pass was stored"),
+                "target `{name}` failed to store pass: {}",
+                note.why
+            );
+        }
     }
 }
 
 /// Test language returning each target's package folder (`root/<pkg>`) as its derived folder,
-/// optionally panicking on a chosen `(pkg, call_index)` to test worker panic safety.
+/// optionally asking a tool for the compiler version, or panicking on a chosen
+/// `(pkg, call_index)` to test worker panic safety.
+#[derive(Default)]
 struct StubRust {
-    panic_pkg: Option<String>,
+    asks_a_tool: bool,
+    panic_pkg: Option<&'static str>,
     panic_on_call: usize,
     calls: AtomicUsize,
-}
-
-impl StubRust {
-    fn clean() -> Self {
-        Self {
-            panic_pkg: None,
-            panic_on_call: 0,
-            calls: AtomicUsize::new(0),
-        }
-    }
 }
 
 impl Language for StubRust {
@@ -237,92 +250,55 @@ impl Language for StubRust {
         root: &Path,
         run: &TargetConfig,
         _env: &BTreeMap<String, String>,
-        _ask: &mut dyn FnMut(&ToolQuery) -> Result<String, String>,
+        ask: &mut dyn FnMut(&ToolQuery) -> Result<String, String>,
     ) -> Option<Result<PassInputs, String>> {
         let RunKind::Rust(rust) = &run.kind else {
             return None;
         };
         let pkg = rust.build.packages.first()?;
-        if self.panic_pkg.as_deref() == Some(pkg.as_str()) {
+        if self.panic_pkg == Some(pkg.as_str()) {
             let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
             if call == self.panic_on_call {
                 panic!("simulated snapshot worker panic");
             }
         }
-        Some(Ok(PassInputs {
+        let version = if self.asks_a_tool {
+            ask(&ToolQuery {
+                program: "git".into(),
+                args: vec!["--version".into()],
+                cwd: root.to_path_buf(),
+            })
+        } else {
+            Ok("rustc 1.100.1".into())
+        };
+        Some(version.map(|version| PassInputs {
             folders: vec![root.join(pkg)],
             files: Vec::new(),
-            facts: vec![("rustc".into(), "rustc 1.100.1".into())],
+            facts: vec![("rustc".into(), version)],
         }))
     }
 }
 
+/// `count` target names that start with `prefix`.
+fn names(prefix: &str, count: usize) -> Vec<String> {
+    (0..count).map(|i| format!("{prefix}{i}")).collect()
+}
+
 #[test]
 fn file_edited_between_looks_refuses_only_its_readers() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("repo");
-    fs::create_dir(&root).unwrap();
-    let config = r#"
-[target.a]
-runner = "rust"
-packages = ["a"]
-cache-inputs = "declared"
-reads = ["ab.txt"]
+    let names = ["a", "b", "c", "d"].map(str::to_owned).to_vec();
+    let checkout = Checkout::new(names, |name| match name {
+        "a" | "b" => "ab.txt",
+        _ => "cd.txt",
+    });
+    checkout.prime(&checkout.names);
 
-[target.b]
-runner = "rust"
-packages = ["b"]
-cache-inputs = "declared"
-reads = ["ab.txt"]
-
-[target.c]
-runner = "rust"
-packages = ["c"]
-cache-inputs = "declared"
-reads = ["cd.txt"]
-
-[target.d]
-runner = "rust"
-packages = ["d"]
-cache-inputs = "declared"
-reads = ["cd.txt"]
-"#;
-    fs::write(root.join("fastgate.toml"), config).unwrap();
-    fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
-    for pkg in ["a", "b", "c", "d"] {
-        fs::create_dir(root.join(pkg)).unwrap();
-        fs::write(root.join(pkg).join("lib.rs"), format!("// {pkg}\n")).unwrap();
-    }
-    fs::write(root.join("ab.txt"), "before\n").unwrap();
-    fs::write(root.join("cd.txt"), "stable\n").unwrap();
-    git(&root, &["init", "-q"]);
-    git(&root, &["add", "--", "."]);
-
-    let loaded = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
-    let home = open_home(&dir.path().join("home"));
-    let project = project_id(&loaded.root);
-    let lang = StubRust::clean();
+    let lang = StubRust::default();
     let languages = Languages::new().with(&lang);
-    let env = stub_cargo_env(dir.path());
-    let names = ["a", "b", "c", "d"];
-    prime_targets(
-        &loaded,
-        &home,
-        &project,
-        &dir.path().join("prime"),
-        &languages,
-        &names,
-        &env,
-    );
-
-    let run_dir = claim_dir(&dir.path().join("check"));
-    let mut run = make_run(&loaded, &home, &project, &run_dir, &languages);
-    let asked: Vec<_> = names
-        .iter()
-        .map(|name| ((*name).to_owned(), env.clone()))
-        .collect();
-    let decided = run.decide_all_with(&asked, || {
-        fs::write(root.join("ab.txt"), "edited between looks\n").unwrap();
+    let run_dir = checkout.claim("check");
+    let mut run = checkout.run(&checkout.home, &run_dir, &languages);
+    let decided = run.decide_all_with(&checkout.asked(&checkout.names), || {
+        checkout.write("ab.txt", "edited between looks\n");
     });
 
     let reused: BTreeSet<&str> = decided.reused.keys().map(String::as_str).collect();
@@ -336,147 +312,59 @@ reads = ["cd.txt"]
 
 #[test]
 fn parallel_decision_matches_single_thread_results_and_notes() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("repo");
-    fs::create_dir(&root).unwrap();
-    let mut config = String::new();
-    let names: Vec<String> = (0..12).map(|i| format!("t{i:02}")).collect();
-    for name in &names {
-        config.push_str(&format!(
-            "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\n\
-             cache-inputs = \"declared\"\nreads = [\"shared.txt\"]\n\n"
-        ));
-        fs::create_dir(root.join(name)).unwrap();
-        fs::write(root.join(name).join("lib.rs"), format!("// {name}\n")).unwrap();
-    }
-    fs::write(root.join("fastgate.toml"), config).unwrap();
-    fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
-    fs::write(root.join("shared.txt"), "shared\n").unwrap();
-    git(&root, &["init", "-q"]);
-    git(&root, &["add", "--", "."]);
-
-    let loaded = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
-    let home_seed = dir.path().join("home-seed");
-    let home = open_home(&home_seed);
-    let project = project_id(&loaded.root);
-    let lang = StubRust::clean();
-    let languages = Languages::new().with(&lang);
-    let env = stub_cargo_env(dir.path());
-
+    let checkout = Checkout::new(names("t", 12), |_| "shared.txt");
     // Prime targets 0..8; leave 8..12 unprimed (misses).
-    let primed: Vec<&str> = names[..8].iter().map(String::as_str).collect();
-    prime_targets(
-        &loaded,
-        &home,
-        &project,
-        &dir.path().join("prime"),
-        &languages,
-        &primed,
-        &env,
-    );
+    checkout.prime(&checkout.names[..8]);
     // Edit 6 and 7 so they produce miss notes with change diffs, while 0..6 hit.
-    fs::write(root.join("t06/lib.rs"), "// changed 6\n").unwrap();
-    fs::write(root.join("t07/lib.rs"), "// changed 7\n").unwrap();
+    checkout.write("t6/lib.rs", "// changed 6\n");
+    checkout.write("t7/lib.rs", "// changed 7\n");
 
-    let home_serial_dir = dir.path().join("home-serial");
-    let home_parallel_dir = dir.path().join("home-parallel");
-    copy_dir(&home_seed, &home_serial_dir);
-    copy_dir(&home_seed, &home_parallel_dir);
-    let home_serial = open_home(&home_serial_dir);
-    let home_parallel = open_home(&home_parallel_dir);
-
-    let asked: Vec<_> = names
-        .iter()
-        .map(|name| (name.clone(), env.clone()))
-        .collect();
-
-    let run_dir_s = claim_dir(&dir.path().join("run-serial"));
-    let mut serial = make_run(&loaded, &home_serial, &project, &run_dir_s, &languages);
-    serial.snapshot_threads = Some(1);
-    let decided_s = serial.decide_all(&asked);
-    let notes_s: BTreeMap<_, _> = serial
-        .decisions
-        .into_iter()
-        .map(|(k, (_, note))| (k, note_tuple(&note)))
-        .collect();
-
-    let run_dir_p = claim_dir(&dir.path().join("run-parallel"));
-    let mut parallel = make_run(&loaded, &home_parallel, &project, &run_dir_p, &languages);
-    parallel.snapshot_threads = Some(8);
-    let decided_p = parallel.decide_all(&asked);
-    let notes_p: BTreeMap<_, _> = parallel
-        .decisions
-        .into_iter()
-        .map(|(k, (_, note))| (k, note_tuple(&note)))
-        .collect();
-
-    let reused_of = |map: &BTreeMap<String, (ReusedPass, usize)>| -> BTreeMap<_, _> {
-        map.iter()
-            .map(|(k, (pass, skipped))| (k.clone(), (pass.origin.clone(), pass.passed, *skipped)))
-            .collect()
+    // Each width decides over its own copy of the primed home.
+    let decide = |width: usize| {
+        let home = checkout.dir.path().join(format!("home-{width}"));
+        copy_dir(&checkout.dir.path().join("home"), &home);
+        let home = open_home(&home);
+        let lang = StubRust::default();
+        let languages = Languages::new().with(&lang);
+        let run_dir = checkout.claim(&format!("run-{width}"));
+        let mut run = checkout.run(&home, &run_dir, &languages);
+        run.snapshot_threads = Some(width);
+        let decided = run.decide_all(&checkout.asked(&checkout.names));
+        let notes: BTreeMap<_, _> = run
+            .decisions
+            .into_iter()
+            .map(|(k, (_, note))| (k, note_tuple(&note)))
+            .collect();
+        let reused: BTreeMap<_, _> = decided
+            .reused
+            .into_iter()
+            .map(|(k, (pass, skipped))| (k, (pass.origin, pass.passed, skipped)))
+            .collect();
+        (reused, decided.sampled, decided.snapshots, notes)
     };
-    assert_eq!(decided_p.reused.len(), 6);
-    assert_eq!(reused_of(&decided_p.reused), reused_of(&decided_s.reused));
-    assert_eq!(decided_p.sampled, decided_s.sampled);
-    assert_eq!(decided_p.snapshots, decided_s.snapshots);
-    assert_eq!(notes_p, notes_s);
+    let parallel = decide(8);
+    assert_eq!(parallel.0.len(), 6);
+    assert_eq!(parallel, decide(1));
 }
 
 #[test]
 fn a_panicking_snapshot_worker_never_becomes_a_reused_pass() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("repo");
-    fs::create_dir(&root).unwrap();
-    let mut config = String::new();
-    let names: Vec<String> = (0..6).map(|i| format!("r{i}")).collect();
-    for name in &names {
-        config.push_str(&format!(
-            "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\ncache-inputs = \"declared\"\n\n"
-        ));
-        fs::create_dir(root.join(name)).unwrap();
-        fs::write(root.join(name).join("lib.rs"), format!("// {name}\n")).unwrap();
-    }
-    fs::write(root.join("fastgate.toml"), config).unwrap();
-    fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
-    git(&root, &["init", "-q"]);
-    git(&root, &["add", "--", "."]);
-
-    let loaded = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
-    let home = open_home(&dir.path().join("home"));
-    let project = project_id(&loaded.root);
-    let env = stub_cargo_env(dir.path());
-
+    let checkout = Checkout::new(names("r", 6), |_| "shared.txt");
     // Prime all 6 targets cleanly without panicking.
-    let clean_lang = StubRust::clean();
-    let clean_langs = Languages::new().with(&clean_lang);
-    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    prime_targets(
-        &loaded,
-        &home,
-        &project,
-        &dir.path().join("prime"),
-        &clean_langs,
-        &name_refs,
-        &env,
-    );
-
-    let asked: Vec<_> = names
-        .iter()
-        .map(|name| (name.clone(), env.clone()))
-        .collect();
+    checkout.prime(&checkout.names);
 
     // Panic during the second look (confirm_all) for r2: it matched look 1, so a panic on look 2
     // must refuse reuse rather than letting r2 slip through.
     let panic_on_confirm = StubRust {
-        panic_pkg: Some("r2".into()),
+        panic_pkg: Some("r2"),
         panic_on_call: 2,
-        calls: AtomicUsize::new(0),
+        ..StubRust::default()
     };
-    let langs = Languages::new().with(&panic_on_confirm);
-    let run_dir = claim_dir(&dir.path().join("panic-confirm"));
-    let mut run = make_run(&loaded, &home, &project, &run_dir, &langs);
+    let languages = Languages::new().with(&panic_on_confirm);
+    let run_dir = checkout.claim("panic-confirm");
+    let mut run = checkout.run(&checkout.home, &run_dir, &languages);
     run.snapshot_threads = Some(4);
-    let decided = run.decide_all(&asked);
+    let decided = run.decide_all(&checkout.asked(&checkout.names));
 
     assert!(
         !decided.reused.contains_key("r2"),
@@ -488,79 +376,17 @@ fn a_panicking_snapshot_worker_never_becomes_a_reused_pass() {
 
 #[test]
 fn many_targets_sharing_one_tool_query_run_the_tool_once() {
-    struct SharedQueryLanguage;
-
-    impl Language for SharedQueryLanguage {
-        fn runs(&self, run: &TargetConfig) -> bool {
-            matches!(run.kind, RunKind::Rust(_))
-        }
-
-        fn runner<'a>(
-            &'a self,
-            _run: &'a TargetConfig,
-            _schedule: Schedule<'a>,
-        ) -> Option<Box<dyn Runner + 'a>> {
-            None
-        }
-
-        fn pass_inputs(
-            &self,
-            root: &Path,
-            run: &TargetConfig,
-            _env: &BTreeMap<String, String>,
-            ask: &mut dyn FnMut(&ToolQuery) -> Result<String, String>,
-        ) -> Option<Result<PassInputs, String>> {
-            let RunKind::Rust(rust) = &run.kind else {
-                return None;
-            };
-            let pkg = rust.build.packages.first()?;
-            let answer = ask(&ToolQuery {
-                program: "git".into(),
-                args: vec!["--version".into()],
-                cwd: root.to_path_buf(),
-            });
-            Some(answer.map(|version| PassInputs {
-                folders: vec![root.join(pkg)],
-                files: Vec::new(),
-                facts: vec![("rustc".into(), version)],
-            }))
-        }
-    }
-
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().join("repo");
-    fs::create_dir(&root).unwrap();
-
-    let mut config = String::new();
-    let names: Vec<String> = (0..8).map(|i| format!("r{i}")).collect();
-    for name in &names {
-        config.push_str(&format!(
-            "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\ncache-inputs = \"declared\"\n\n"
-        ));
-        fs::create_dir(root.join(name)).unwrap();
-        fs::write(root.join(name).join("lib.rs"), format!("// {name}\n")).unwrap();
-    }
-    fs::write(root.join("fastgate.toml"), config).unwrap();
-    fs::write(root.join("Cargo.toml"), "[workspace]\n").unwrap();
-    git(&root, &["init", "-q"]);
-    git(&root, &["add", "--", "."]);
-
-    let loaded = load(&LoadOptions::files_only(Find::Upward(root.clone()))).unwrap();
-    let home = open_home(&dir.path().join("home"));
-    let project = project_id(&loaded.root);
-    let lang = SharedQueryLanguage;
-    let langs = Languages::new().with(&lang);
-    let env = stub_cargo_env(dir.path());
-    let asked: Vec<_> = names
-        .iter()
-        .map(|name| (name.clone(), env.clone()))
-        .collect();
-
-    let run_dir = claim_dir(&dir.path().join("query-run"));
-    let mut run = make_run(&loaded, &home, &project, &run_dir, &langs);
+    let checkout = Checkout::new(names("r", 8), |_| "shared.txt");
+    let lang = StubRust {
+        asks_a_tool: true,
+        ..StubRust::default()
+    };
+    let languages = Languages::new().with(&lang);
+    let run_dir = checkout.claim("query-run");
+    let mut run = checkout.run(&checkout.home, &run_dir, &languages);
     run.answers.set_run_delay(Duration::from_millis(50));
     run.snapshot_threads = Some(8);
-    let decided = run.decide_all(&asked);
+    let decided = run.decide_all(&checkout.asked(&checkout.names));
     assert_eq!(decided.snapshots.len(), 8);
     assert_eq!(
         run.answers.calls(),

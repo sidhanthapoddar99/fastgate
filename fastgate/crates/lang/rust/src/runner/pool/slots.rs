@@ -22,9 +22,9 @@
 //! for another target's build it may run its own early cases on its own lent slots, like any
 //! borrower, until it reclaims them.
 
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::fs::flock::{self, FileLock, open_lock_file};
 use fastgate_run::contract::RunCtx;
-use fastgate_run::folder::Folder;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

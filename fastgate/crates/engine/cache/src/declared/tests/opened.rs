@@ -9,9 +9,7 @@ fn opens() -> usize {
 }
 
 fn stamps(request: &Request<'_>) -> Vec<InputStamp> {
-    collect_verdict(request, &[], deadline())
-        .unwrap()
-        .into_stamps()
+    verdict(request, None).unwrap().into_stamps()
 }
 
 #[test]

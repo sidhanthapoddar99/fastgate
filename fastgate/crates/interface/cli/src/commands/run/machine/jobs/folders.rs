@@ -10,8 +10,8 @@
 //! keeps its width as pooled.
 
 use super::share::TargetShare;
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_lang_rust::builds::funded::Ledger;
-use fastgate_run::folder::Folder;
 use fastgate_workspace::config::JobId;
 use std::collections::BTreeMap;
 

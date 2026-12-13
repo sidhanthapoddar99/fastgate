@@ -1,7 +1,8 @@
 //! The target explanation a run retains, with the selection and only the evidence it settled.
 
 use super::Picked;
-use fastgate_run::{folder::Folder, process::redact::Redactor};
+use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_run::process::redact::Redactor;
 use fastgate_store::{Area, ProjectId};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};

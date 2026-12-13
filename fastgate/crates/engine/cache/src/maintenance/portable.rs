@@ -10,10 +10,6 @@ pub fn status(_: &Home, _: Option<&ProjectId>) -> io::Result<Vec<Status>> {
     Err(unavailable())
 }
 
-pub fn results_bytes(_: &Home, _: &ProjectId) -> io::Result<u64> {
-    Err(unavailable())
-}
-
 pub fn prune(
     _: &Home,
     _: Option<&ProjectId>,

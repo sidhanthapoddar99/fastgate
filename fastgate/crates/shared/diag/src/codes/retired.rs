@@ -16,6 +16,17 @@ or wait for its writers to retire, then run the command again.",
     next: Some("fastgate doctor"),
 };
 
+const NO_QUEUE: Code = Code {
+    id: "FG6028",
+    exit: ExitClass::CouldNotRun,
+    title: "the run took no share of the machine",
+    explain: "Retired. fastgate no longer reports this code, and its id is never given to another \
+problem. Before it retired it meant this:\n\nNo machine queue is wired in yet, so the run reserved \
+nothing and sized its width from the machine's own thread count. Other runs on the machine may slow \
+it. This is a warning; it never changes the exit code.",
+    next: Some("fastgate home status"),
+};
+
 const HOLD_RUNNING: Code = Code {
     id: "FG8009",
     exit: ExitClass::Usage,
@@ -73,6 +84,7 @@ The observed peak cannot size the next run.",
 
 pub(crate) const ALL: &[&Code] = &[
     &BUILDS_SWEEP,
+    &NO_QUEUE,
     &HOLD_RUNNING,
     &WEIGHT_REFUSED,
     &COMPILER_LOAN_BOOKKEEPING,

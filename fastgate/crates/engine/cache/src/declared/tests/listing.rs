@@ -148,7 +148,6 @@ fn concurrent_snapshots_stamp_each_shared_file_once_per_look() {
         Request {
             root: &loaded.root,
             cwd: &loaded.root,
-            protected_dirs: &[],
             compiled: &loaded.compiled,
             targets: BTreeSet::from([name]),
             tools,

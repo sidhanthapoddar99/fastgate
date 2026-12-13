@@ -1,8 +1,8 @@
 //! The target's common log and the retirement check shared by its file launches.
 
 use super::{GRACE, Launcher, Retire, owned, redact::Redactor, scope};
-use crate::folder::Folder;
 use crate::machine::Share;
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::capabilities::{Proof, Reach};
 use fastgate_store::logs::TextLog;
@@ -104,71 +104,15 @@ impl Launcher {
         Ok(())
     }
 
-    /// Runs one native case in its own folder. With `stop`, the case is stopped once that answers
-    /// true, and gives an error, never a result.
-    #[allow(clippy::too_many_arguments)]
+    /// Runs one native case in its own folder.
     pub fn native_case(
         &self,
-        cwd: &Path,
-        folder: &Folder,
-        argv: &[String],
-        extra_env: &[(String, String)],
-        cap: std::time::Duration,
-        bytes: usize,
-        stop: Option<&dyn Fn() -> bool>,
-    ) -> fastgate_diag::Result<fastgate_exec::process::native_case::Finished> {
-        let case = NativeCase {
-            cwd,
-            folder,
-            argv,
-            extra_env,
-            cap,
-            bytes,
-        };
-        self.run_native_case(case, stop, false)
-    }
-
-    /// Runs one case of a native case pool, which [`finish_case_group`] ends, on a supervisor
-    /// that runs one case after another where the host has one. The case keeps its own process
-    /// group, limits and capture.
-    pub fn native_pool_case(
-        &self,
-        cwd: &Path,
-        folder: &Folder,
-        argv: &[String],
-        extra_env: &[(String, String)],
-        cap: std::time::Duration,
-        bytes: usize,
-    ) -> fastgate_diag::Result<fastgate_exec::process::native_case::Finished> {
-        let case = NativeCase {
-            cwd,
-            folder,
-            argv,
-            extra_env,
-            cap,
-            bytes,
-        };
-        self.run_native_case(case, None, true)
-    }
-
-    fn run_native_case(
-        &self,
         case: NativeCase<'_>,
-        stop: Option<&dyn Fn() -> bool>,
-        pooled: bool,
     ) -> fastgate_diag::Result<fastgate_exec::process::native_case::Finished> {
         use fastgate_base::env::{CASE_LEASE_ENV, LEASE_ENV, SLICE_ENV};
-        let NativeCase {
-            cwd,
-            folder,
-            argv,
-            extra_env,
-            cap,
-            bytes,
-        } = case;
         use fastgate_exec::process::native_case;
-        let args: Vec<_> = self.wrap.iter().chain(argv).cloned().collect();
-        let mut env = self.child_env(extra_env);
+        let args: Vec<_> = self.wrap.iter().chain(case.argv).cloned().collect();
+        let mut env = self.child_env(case.extra_env);
         if self.isolated_environment && self.queue_controls_tmpdir() {
             let tmpdir = std::env::var("TMPDIR")
                 .map_err(|_| Diagnostic::error(&code::CANNOT_START, super::texts::NO_TMPDIR))?;
@@ -187,14 +131,14 @@ impl Launcher {
         let finished = native_case::run_beside_siblings(native_case::Request {
             argv: &args,
             environment: &env,
-            cwd,
-            evidence: folder.path(),
-            cap,
+            cwd: case.cwd,
+            evidence: case.folder.path(),
+            cap: case.cap,
             grace: self.grace,
-            max_output: bytes,
+            max_output: case.bytes,
             home: &self.home,
-            stop,
-            pooled,
+            stop: case.stop,
+            pooled: case.pooled,
             isolated: self.isolated_environment,
             removed: &self.removed_env,
         });
@@ -261,13 +205,20 @@ impl Launcher {
 }
 
 /// One native case's launch: where it runs, what it runs, and its time and output limits.
-struct NativeCase<'a> {
-    cwd: &'a Path,
-    folder: &'a Folder,
-    argv: &'a [String],
-    extra_env: &'a [(String, String)],
-    cap: std::time::Duration,
-    bytes: usize,
+pub struct NativeCase<'a> {
+    pub cwd: &'a Path,
+    pub folder: &'a Folder,
+    pub argv: &'a [String],
+    pub extra_env: &'a [(String, String)],
+    pub cap: std::time::Duration,
+    /// How much of its output is kept.
+    pub bytes: usize,
+    /// The case is stopped once this answers true, and gives an error, never a result.
+    pub stop: Option<&'a dyn Fn() -> bool>,
+    /// The case belongs to a pool, which [`finish_case_group`] must end. It runs on a supervisor
+    /// that runs one case after another where the host has one, and keeps its own process group,
+    /// limits and capture.
+    pub pooled: bool,
 }
 
 /// Whether a case backend's stop reaches each case's whole tree and its retirement can be shown,

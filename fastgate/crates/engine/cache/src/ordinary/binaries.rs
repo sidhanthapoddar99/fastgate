@@ -106,6 +106,7 @@ impl Results {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ordinary::tests::Fixture;
 
     fn identity(path: &Path) -> Identity {
         let meta = std::fs::symlink_metadata(path).unwrap();
@@ -142,15 +143,7 @@ mod tests {
 
     #[test]
     fn each_executable_path_keeps_its_own_last_pass_while_its_file_exists() {
-        let root = tempfile::tempdir().unwrap();
-        let home_dir = tempfile::tempdir().unwrap();
-        let located = fastgate_store::Located {
-            path: home_dir.path().into(),
-            source: fastgate_store::Source::Default,
-        };
-        let home = fastgate_store::Home::open(&located).unwrap();
-        let project = fastgate_store::ProjectId::explicit("binaries-tests").unwrap();
-        let store = Results::open_verdict(&home, &project).unwrap();
+        let Fixture { root, store, .. } = &Fixture::new();
         let stamp = |sha256: &str| BinaryStamp {
             sha256: sha256.into(),
             identity: serde_json::Value::Null,

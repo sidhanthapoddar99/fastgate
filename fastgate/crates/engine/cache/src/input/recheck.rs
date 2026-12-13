@@ -68,20 +68,19 @@ fn state(stamp: &InputStamp) -> String {
     description
 }
 
-/// Refresh only stat memos and report the first input whose fingerprint cannot be matched.
+/// Report the first input whose fingerprint cannot be matched.
 /// The supplied clock controls when metadata is old enough to reuse a fingerprint.
 pub fn verify_inputs_at(
     root: &Path,
-    inputs: &mut [InputStamp],
+    inputs: &[InputStamp],
     until: Instant,
     now: SystemTime,
-) -> Result<bool, String> {
+) -> Result<(), String> {
     let root = fastgate_base::path::canonical(root)
         .map_err(|error| format!("the input root could not be resolved ({error})"))?;
     if inputs.is_empty() {
         return Err("the pass recorded no inputs to verify".into());
     }
-    let mut updated = false;
     for input in inputs {
         let current = crate::probe::remaining(until)
             .and_then(|_| {
@@ -91,10 +90,8 @@ pub fn verify_inputs_at(
         if current.digest != input.digest {
             return Err(changed(input, &current));
         }
-        updated |= !input.same_revision(&current);
-        input.memo = current.memo;
     }
-    Ok(updated)
+    Ok(())
 }
 
 /// Checks `input` against the look at its path that `cell` keeps, or makes that look. Passes of
@@ -124,21 +121,4 @@ fn unknown(input: &InputStamp, why: &dyn std::fmt::Display) -> String {
         label(input),
         state(input)
     )
-}
-
-pub fn inputs_match(root: &Path, inputs: &[InputStamp], until: Instant) -> bool {
-    refresh_inputs(root, &mut inputs.to_vec(), until).is_some()
-}
-
-pub fn refresh_inputs(root: &Path, inputs: &mut [InputStamp], until: Instant) -> Option<bool> {
-    refresh_inputs_at(root, inputs, until, SystemTime::now())
-}
-
-pub fn refresh_inputs_at(
-    root: &Path,
-    inputs: &mut [InputStamp],
-    until: Instant,
-    now: SystemTime,
-) -> Option<bool> {
-    verify_inputs_at(root, inputs, until, now).ok()
 }

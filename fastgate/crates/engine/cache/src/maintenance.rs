@@ -11,11 +11,11 @@ mod linux;
 mod portable;
 
 #[cfg(target_os = "linux")]
-pub use linux::{prune, results_bytes, status};
+pub use linux::{prune, status};
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{record_disable_locked, with_ordinary, write_ordinary};
 #[cfg(not(target_os = "linux"))]
-pub use portable::{prune, results_bytes, status};
+pub use portable::{prune, status};
 #[cfg(not(target_os = "linux"))]
 pub(crate) use portable::{record_disable_locked, with_ordinary, write_ordinary};
 

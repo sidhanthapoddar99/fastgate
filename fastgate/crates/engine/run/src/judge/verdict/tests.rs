@@ -218,21 +218,6 @@ fn a_whole_command_stopped_at_its_cap_on_a_healthy_machine_is_exit_1() {
 }
 
 #[test]
-fn a_kill_with_every_case_passed_is_never_green() {
-    let sel = [id("a")];
-    let e = RunEnd {
-        exit: None,
-        killed: true,
-        report: Report::Read(vec![r("a", Reported::Passed, 5)]),
-        crashed: false,
-        no_cases: false,
-    };
-    let v = judge(&inputs(&sel, &e, false));
-    assert_ne!(v.status, TargetStatus::Passed);
-    assert_eq!(fastgate_diag::exit_code(&v.diagnostics), 3);
-}
-
-#[test]
 fn cases_that_ended_before_the_runner_stopped_keep_their_results() {
     let cut = |streamed: &[CaseResult]| {
         let fault = Diagnostic::error(&code::NO_REPORT, "the report does not parse");

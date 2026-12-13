@@ -2,11 +2,9 @@
 
 use super::LockMode;
 use super::{Mode, ORDINARY, Policy, Pruned, digest, fs, fs::Folder};
-use fastgate_base::fs::{flock::FileLock, regular};
 use fastgate_store::CacheShare;
 use rustix::fd::AsFd;
 use rustix::fs::{AtFlags, Stat};
-use std::path::Path;
 use std::{ffi::CString, io};
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -35,15 +33,19 @@ impl Entry {
 }
 
 pub(super) fn sizes(project: Option<&Folder>) -> io::Result<(u64, u64)> {
-    let Some(results) = results(project)? else {
-        return Ok((0, 0));
-    };
-    Ok(totals(&inventory(results.child(ORDINARY)?.as_ref())?))
+    match ordinary(project)? {
+        Some(dir) => Ok(totals(&inventory(&dir)?)),
+        None => Ok((0, 0)),
+    }
 }
 
-fn results(project: Option<&Folder>) -> io::Result<Option<Folder>> {
-    match project {
-        Some(project) => project.child(CacheShare::Results.name()),
+/// The project's folder of pass records, notes and disable markers.
+pub(super) fn ordinary(project: Option<&Folder>) -> io::Result<Option<Folder>> {
+    let Some(project) = project else {
+        return Ok(None);
+    };
+    match project.child(CacheShare::Results.name())? {
+        Some(results) => results.child(ORDINARY),
         None => Ok(None),
     }
 }
@@ -67,11 +69,10 @@ pub(super) fn prune(
     mode: Mode,
     pruned: &mut Pruned,
 ) -> io::Result<()> {
-    let Some(results) = results(project)? else {
+    let Some(dir) = ordinary(project)? else {
         return Ok(());
     };
-    let ordinary = results.child(ORDINARY)?;
-    let mut entries = inventory(ordinary.as_ref())?;
+    let mut entries = inventory(&dir)?;
     entries.sort_unstable_by(|a, b| {
         (fs::modified(&a.stat), &a.lane, &a.name).cmp(&(fs::modified(&b.stat), &b.lane, &b.name))
     });
@@ -84,7 +85,7 @@ pub(super) fn prune(
         };
         if *used > limit || limit == 0 {
             let bytes = fs::bytes(&entry.stat);
-            match remove(entry, ordinary.as_ref(), mode.applies())? {
+            match remove(entry, &dir, mode.applies())? {
                 true => {
                     *used -= bytes;
                     *count += 1;
@@ -97,35 +98,15 @@ pub(super) fn prune(
     Ok(())
 }
 
-fn remove(entry: Entry, ordinary: Option<&Folder>, apply: bool) -> io::Result<bool> {
-    let Some(dir) = ordinary else {
-        return Ok(false);
-    };
+fn remove(entry: Entry, dir: &Folder, apply: bool) -> io::Result<bool> {
     let Some(_lock) = dir.lock_guard(LockMode::TryExclusive)? else {
         return Ok(false);
-    };
-    remove_ordinary(dir, entry, apply)
-}
-
-fn remove_ordinary(dir: &Folder, entry: Entry, apply: bool) -> io::Result<bool> {
-    let name = entry.name.to_str().map_err(io::Error::other)?;
-    let _legacy = if name.starts_with("trace-history-") {
-        match legacy_trace_lock(&dir.path().join(name)) {
-            Ok(lock) => lock,
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(false),
-            Err(error) => return Err(error),
-        }
-    } else {
-        None
     };
     entry.remove(dir, apply)
 }
 
-fn inventory(ordinary: Option<&Folder>) -> io::Result<Vec<Entry>> {
+fn inventory(dir: &Folder) -> io::Result<Vec<Entry>> {
     let mut entries = Vec::new();
-    let Some(dir) = ordinary else {
-        return Ok(entries);
-    };
     for name in fs::entries(dir)? {
         let name = name?;
         if let Some(lane) = name.to_str().ok().and_then(ordinary_kind)
@@ -146,27 +127,9 @@ fn ordinary_kind(name: &str) -> Option<Lane> {
     };
     if tagged("pass-", ".json") {
         Some(Lane::Ordinary)
-    } else if tagged("trace-history-", ".json")
-        || tagged("trace-gap-", "")
-        || tagged("stat-", ".json")
-    {
+    } else if tagged("stat-", ".json") {
         Some(Lane::Trace)
     } else {
         None
     }
-}
-
-/// Older versions still take a sidecar flock for this history entry.
-pub(crate) fn legacy_trace_lock(path: &Path) -> io::Result<Option<FileLock>> {
-    regular::open(&path.with_extension("lock"))
-        .map_err(|error| {
-            io::Error::other(format!("trace history lock could not be read: {error:?}"))
-        })?
-        .map(|file| {
-            FileLock::try_exclusive(file).map_err(|error| match error {
-                std::fs::TryLockError::WouldBlock => io::ErrorKind::WouldBlock.into(),
-                std::fs::TryLockError::Error(error) => error,
-            })
-        })
-        .transpose()
 }

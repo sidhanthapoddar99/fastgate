@@ -6,8 +6,8 @@ mod plan;
 
 use crate::inputs::{CargoSources, document};
 use crate::metadata::{Query, profile as resolved_meta, runner as runner_meta};
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_run::contract::RunCtx;
-use fastgate_run::folder::Folder;
 use fastgate_workspace::config::{RustBuild, TestProfile};
 use plan::{
     CrateGraph, ExistingFields, ProfileField, has_explicit_override_for_selector,

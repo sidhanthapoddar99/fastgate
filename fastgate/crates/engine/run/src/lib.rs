@@ -9,7 +9,7 @@
 pub mod case;
 pub mod command;
 pub mod contract;
-pub mod folder;
+mod folder;
 pub mod judge;
 pub mod language;
 pub mod machine;

@@ -78,32 +78,12 @@ mod tests {
 
     fn measured() -> TargetReport {
         TargetReport {
-            reused: None,
-            build_mode: None,
-            shared_build: None,
-            binaries: Vec::new(),
-            stale_guard: None,
-            compiled_inputs: None,
-            name: "api".into(),
-            status: TargetStatus::Passed,
-            cases: Vec::new(),
-            skipped: 0,
-            diagnostics: Vec::new(),
-            filter_missed: false,
-            tool: None,
-            filterable: true,
             wall: std::time::Duration::from_millis(1_250),
-            peak_bytes: None,
-            build_placement: fastgate_run::placement::Placement::Disk("test fixture".into()),
             writes: Ok(Usage {
                 bytes: 0,
                 source: "getrusage",
             }),
-            peak_scope: "none",
-            busy: None,
-            phases: Default::default(),
-            log: "/l".into(),
-            parts: Vec::new(),
+            ..TargetReport::unmeasured("api", TargetStatus::Passed, "/l".into(), "test fixture")
         }
     }
 

@@ -4,8 +4,9 @@ use super::{Batch, Request, target};
 use crate::command::per_file::{Completed, Launch};
 use crate::contract::{CasePriority, Listing};
 use crate::driver::{CaseEvent, Event};
-use crate::folder::Folder;
 use crate::process::{FileLog, busy, redact::Redactor, target_home};
+use crate::session::environment;
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::producer::{Home, Slice};
 use fastgate_workspace::config::PerFile;
@@ -235,35 +236,16 @@ impl<'a, 'r> Group<'a, 'r> {
             .transpose()
             .map_err(bad)?;
         let cwd = self.t.run.cwd.as_deref().unwrap_or(self.req.root);
-        let drop_lc_all = crate::session::environment::drops_fixed_locale(
-            &self.t.run.env,
-            &self.req.config.pass_env,
-        );
-        let env = if self.req.config.strict_env {
-            crate::session::environment::strict(
-                cwd,
-                self.t.environment(self.req),
-                &self.req.config.pass_env,
-                self.req.languages.inherited_env(),
-                drop_lc_all,
-            )?
-        } else {
-            self.t.environment(self.req)
-        };
-        let launcher = self
-            .log
-            .launch(cwd, &self.t.run.wrap, &env, &folder, slice)
-            .with_unexported_env(self.req.languages.unexported_env())
-            .with_removed_env(crate::session::environment::dropped_locale_vars(
-                &self.t.run.env,
-                &self.req.config.pass_env,
-            ))
-            .with_isolated_environment(self.req.config.strict_env)
-            .with_redactor(self.redactor.clone())
-            .with_work_check(self.t.share.work_check());
-        let launcher = launcher
-            .with_unit_evidence(self.t.share.unit())
-            .with_lease_slice(self.req.queue_job.then(|| self.t.share.unit()).flatten());
+        let (config, own) = (self.req.config, &self.t.run.env);
+        let mut env = self.t.environment(self.req);
+        if config.strict_env {
+            env = environment::strict(config, self.req.languages, cwd, own, env)?;
+        }
+        let launcher = self.log.launch(cwd, &self.t.run.wrap, &env, &folder, slice);
+        let (share, redactor) = (self.t.share, self.redactor.clone());
+        let isolated = config.strict_env;
+        let launcher = environment::equipped(launcher, self.req, share, redactor, own, isolated)
+            .with_lease_slice(self.req.queue_job.then(|| share.unit()).flatten());
         let launcher = match &self.home {
             Some(home) => launcher.in_home(home.case(index, self.deadline).map_err(bad)?),
             None => launcher,

@@ -22,24 +22,10 @@ pub enum Grain {
     Whole,
 }
 
-/// How a runner gives each case its own database.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum DatabaseMode {
-    /// The runner cannot give a case a database.
-    None,
-    /// Each case runs through a wrapper, such as `wrap-db`.
-    Wrapper,
-}
-
 /// What a runner can do, stated once so the run never assumes it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Capabilities {
     pub grain: Grain,
-    /// The runner stops one case at a time limit itself. Without it, fastgate kills the whole
-    /// process tree as the backstop.
-    pub per_case_timeout: bool,
-    pub database: DatabaseMode,
     /// The runner can run a chosen subset of its cases.
     pub filter: bool,
 }
@@ -69,13 +55,13 @@ pub struct RunCtx<'a> {
     pub target: &'a str,
     pub run: &'a Run,
     /// This target's folder for this run, made by this run alone: its report and any tool config.
-    pub folder: &'a crate::folder::Folder,
+    pub folder: &'a fastgate_base::fs::claimed::Claimed,
     /// The folder every target of this run shares: the run's own folder, or a part's or a graph
     /// job's own when it runs apart. Work that one target does with the run's other targets, such
     /// as sharing their test slots, meets here.
-    pub shared: &'a crate::folder::Folder,
+    pub shared: &'a fastgate_base::fs::claimed::Claimed,
     /// The coordinator's verified folder, shared even by parts and graph jobs.
-    pub invocation_folder: &'a crate::folder::Folder,
+    pub invocation_folder: &'a fastgate_base::fs::claimed::Claimed,
     pub scratch: &'a fastgate_exec::scratch::Scratch,
     /// How many test processes may run at once, from the run's share of the machine.
     pub width: u32,
@@ -388,10 +374,19 @@ pub struct BuiltBinary {
 impl Executed {
     /// A runner that stopped with `fault` before its run step started.
     pub fn stopped(fault: fastgate_diag::Diagnostic) -> Self {
+        Self::new(Listing::Unknown(fault), None, Vec::new())
+    }
+
+    /// What a runner that names no tool and no build left.
+    pub fn new(
+        inventory: Listing,
+        end: Option<RunEnd>,
+        faults: Vec<fastgate_diag::Diagnostic>,
+    ) -> Self {
         Self {
-            inventory: Listing::Unknown(fault),
-            end: None,
-            faults: Vec::new(),
+            inventory,
+            end,
+            faults,
             tool: ToolObservation::NotApplicable,
             warnings: Vec::new(),
             build_mode: None,

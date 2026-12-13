@@ -1,8 +1,8 @@
 //! The key of a Rust target: each input its tests can see changes it, an input of another package
 //! does not, and an unchanged tree keys alike in two runs and two checkouts of one commit.
 
-use super::{deadline, git, request_for_project};
-use crate::declared::{Derived, collect_derived_verdict};
+use super::{git, request_for_project, verdict};
+use crate::declared::Derived;
 use crate::ordinary::{KeyedRun, Results, VerdictScope};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, load};
@@ -58,7 +58,7 @@ impl Checkout {
             files: &files,
         };
         let request = request_for_project(&self.project, &self.root, &[]);
-        let inputs = collect_derived_verdict(&request, &derived, &[], deadline()).unwrap();
+        let inputs = verdict(&request, Some(&derived)).unwrap();
         let git = self.common_git_dir();
         let scope = VerdictScope {
             root: &self.root,
@@ -76,7 +76,7 @@ impl Checkout {
             inputs: inputs.stamps(),
             facts: &facts,
         };
-        store.verdict_key_with(scope, "t", run).selector
+        store.verdict_key(scope, "t", run).selector
     }
 
     fn common_git_dir(&self) -> PathBuf {
@@ -234,7 +234,7 @@ fn a_folder_outside_the_checkout_is_refused() {
         files: &[],
     };
     let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
-    let refused = collect_derived_verdict(&request, &derived, &[], deadline());
+    let refused = verdict(&request, Some(&derived));
     assert!(refused.is_err());
 }
 
@@ -289,7 +289,7 @@ fn refusal(fixture: &Fixture, folder: &str) -> String {
         files: &[],
     };
     let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
-    match collect_derived_verdict(&request, &derived, &[], deadline()) {
+    match verdict(&request, Some(&derived)) {
         Ok(_) => panic!("a folder whose files Git does not list was keyed"),
         Err(why) => why.0,
     }

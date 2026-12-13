@@ -107,11 +107,8 @@ impl<'a> Exclusions<'a> {
             git_ignored,
             links::StorePurpose::Key,
         );
-        // A covered run can rely on inputs owned by the suite's walk.
-        exclusions.protected = std::iter::once(request.cwd)
-            .chain(request.protected_dirs.iter().map(PathBuf::as_path))
-            .map(|dir| exclusions.protect(request.root, dir))
-            .collect::<Result<_, _>>()?;
+        // The command's own folder is an input whatever its name is.
+        exclusions.protected = [exclusions.protect(request.root, request.cwd)?].into();
         Ok(exclusions)
     }
 

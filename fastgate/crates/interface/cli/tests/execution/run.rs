@@ -444,6 +444,7 @@ fn nothing_changed_exits_3_and_an_unknown_target_exits_2() {
     let (doc, out) = s.json(&["run", "--changed", "main"]);
     assert_eq!(code(&out), 3);
     assert_eq!(doc["diagnostics"][0]["code"], "FG6026");
+    assert_eq!(doc["queue"], "none", "a run of no target asks no queue");
     let (doc, out) = s.json(&["run", "tt"]);
     assert_eq!(code(&out), 2);
     assert_eq!(doc["diagnostics"][0]["code"], "FG6029");

@@ -19,8 +19,8 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::owned;
 use fastgate_run::case::{CaseId, CaseResult, Reported};
 use fastgate_run::contract::{
-    BuiltBinary, Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink,
-    RunCtx, RunEnd, Runner, Schedule, ToolObservation,
+    BuiltBinary, Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
+    RunEnd, Runner, Schedule, ToolObservation,
 };
 use fastgate_run::placement::Placement;
 use fastgate_run::session::{Move, NativeStop, Phase};
@@ -110,8 +110,6 @@ impl Runner for RustRunner<'_> {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             grain: Grain::Case,
-            per_case_timeout: true,
-            database: DatabaseMode::Wrapper,
             filter: true,
         }
     }
@@ -344,17 +342,9 @@ fn tool() -> ToolObservation {
 
 fn unbuilt(why: Diagnostic, features: &'static str) -> Executed {
     Executed {
-        inventory: Listing::Unbuilt(why),
-        end: None,
-        faults: Vec::new(),
         tool: tool(),
-
-        warnings: Vec::new(),
         build_mode: Some(features),
-        shared_build: None,
-        binaries: Vec::new(),
-        stale_guard: None,
-        compiled_inputs: None,
+        ..Executed::new(Listing::Unbuilt(why), None, Vec::new())
     }
 }
 
@@ -363,24 +353,16 @@ fn result(ids: Vec<CaseId>, rows: Vec<CaseResult>, faults: Vec<Diagnostic>) -> E
         .iter()
         .any(|r| matches!(r.reported, Reported::Failed | Reported::TimedOut));
     let no_cases = rows.iter().all(|r| r.reported == Reported::Skipped);
+    let end = RunEnd {
+        exit: Some(if failed { 101 } else { 0 }),
+        killed: false,
+        report: Report::Read(rows),
+        crashed: false,
+        no_cases,
+    };
     Executed {
-        inventory: Listing::Cases(ids),
-        end: Some(RunEnd {
-            exit: Some(if failed { 101 } else { 0 }),
-            killed: false,
-            report: Report::Read(rows),
-            crashed: false,
-            no_cases,
-        }),
-        faults,
         tool: tool(),
-
-        warnings: Vec::new(),
-        build_mode: None,
-        shared_build: None,
-        binaries: Vec::new(),
-        stale_guard: None,
-        compiled_inputs: None,
+        ..Executed::new(Listing::Cases(ids), Some(end), faults)
     }
 }
 

@@ -28,7 +28,6 @@ use std::{
 pub struct Request<'a> {
     pub root: &'a Path,
     pub cwd: &'a Path,
-    pub protected_dirs: &'a [PathBuf],
     pub compiled: &'a Compiled,
     pub targets: BTreeSet<&'a str>,
     pub tools: &'a [String],
@@ -162,25 +161,6 @@ pub struct Derived<'a> {
     /// Absolute files read whole wherever they live, such as Cargo's manifest, lockfile and
     /// configs. Each must exist; a language names an absent one in its facts instead.
     pub files: &'a [PathBuf],
-}
-
-/// Portable verdicts bind the bytes of their actual command and their consulted configs.
-pub fn collect_verdict(
-    request: &Request<'_>,
-    prior: &[InputStamp],
-    until: Instant,
-) -> Result<RunInputs, Unkeyable> {
-    collect_shared_verdict(request, None, &Listing::default(), prior, until)
-}
-
-/// A portable verdict over the declared inputs and what the target's language derived.
-pub fn collect_derived_verdict(
-    request: &Request<'_>,
-    derived: &Derived<'_>,
-    prior: &[InputStamp],
-    until: Instant,
-) -> Result<RunInputs, Unkeyable> {
-    collect_shared_verdict(request, Some(derived), &Listing::default(), prior, until)
 }
 
 /// A portable verdict, with what the language derived when it derived anything, that lists the

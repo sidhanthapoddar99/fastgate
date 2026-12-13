@@ -21,9 +21,10 @@ pub use parts::{PartReport, StopReason};
 
 use crate::contract::{BuilderCompiler, CasePriority, Filter};
 use crate::driver::Event;
-use crate::folder::Folder;
-use crate::machine::{LoadWatch, Machine, Need, Seen, Share};
+use crate::machine::{LoadWatch, Machine, Seen, Share};
 use crate::verdict::{Judged, TargetStatus};
+use crate::verdict_cache;
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::guard::{self, Guard};
 use fastgate_exec::process::owned;
@@ -70,8 +71,6 @@ pub struct Request<'a> {
     pub close_on_failure: Option<&'a dyn Fn() -> fastgate_diag::Result<()>>,
     /// Build children must respect the grant of this individual queue job.
     pub queue_job: bool,
-    /// The most test processes the run asks for.
-    pub threads: u32,
     /// Whether another worker of this run may store a pass from a build this one makes, so a
     /// builder that stores none itself still names its compiler.
     pub shares_passes: bool,
@@ -123,30 +122,41 @@ pub struct ReusedPass {
     pub passed: usize,
 }
 
-pub trait VerdictCache {
-    /// Whether the target's declaration permits verdict reuse for this invocation.
-    fn permits(&self, target: &str) -> bool;
-
-    fn lookup(
-        &mut self,
-        target: &str,
-        environment: &BTreeMap<String, String>,
-    ) -> Option<(ReusedPass, usize)>;
-
-    /// The compiler version report already read when snapshotting `target` before it runs, if any.
-    fn compiler_answer(&self, _target: &str) -> Option<&str> {
-        None
+impl TargetReport {
+    /// The report of a target whose own processes measured nothing, for the reason `why`.
+    pub fn unmeasured(
+        name: impl Into<String>,
+        status: TargetStatus,
+        log: PathBuf,
+        why: &'static str,
+    ) -> Self {
+        Self {
+            name: name.into(),
+            status,
+            cases: Vec::new(),
+            reused: None,
+            skipped: 0,
+            diagnostics: Vec::new(),
+            filter_missed: false,
+            tool: None,
+            filterable: false,
+            build_mode: None,
+            shared_build: None,
+            binaries: Vec::new(),
+            stale_guard: None,
+            compiled_inputs: None,
+            wall: Duration::ZERO,
+            peak_bytes: None,
+            build_placement: crate::placement::Placement::Disk(why.into()),
+            writes: Err(why),
+            peak_scope: "none",
+            busy: None,
+            phases: Default::default(),
+            log,
+            parts: Vec::new(),
+        }
     }
 
-    /// Snapshots every eligible target before a multi-target serial run starts its first target.
-    fn prepare_starting_snapshots(&mut self, _asked: &[(String, BTreeMap<String, String>)]) {}
-
-    /// A target of a multi-target serial run ran its commands, which may have changed a tool that
-    /// the next target's key names.
-    fn commands_ran(&mut self) {}
-}
-
-impl TargetReport {
     /// The target's exit: the worst of its diagnostics, and never below what its status says, so
     /// a status that could not pass never reads as a pass.
     pub fn exit(&self) -> u8 {
@@ -194,10 +204,10 @@ pub struct Report {
     pub filter: Option<String>,
     pub steps: Vec<StepReport>,
     pub width: u32,
-    /// The queue that granted the share, or `none`.
+    /// The queue that granted the share, or `none` when no target was run.
     pub queue: String,
     pub seen: Seen,
-    /// Faults of the run itself, such as running with no queue.
+    /// Faults of the run itself, such as a unit that could not be stopped.
     pub diagnostics: Vec<Diagnostic>,
     pub stopped: Option<Stopped>,
 }
@@ -221,18 +231,12 @@ impl Report {
     }
 }
 
-/// Runs every requested target.
+/// Runs every requested target. With a `cache`, a target whose verified pass still matches is
+/// reused instead.
 pub fn run(
     req: &Request<'_>,
     progress: &mut dyn FnMut(Event<'_>),
-) -> fastgate_diag::Result<Report> {
-    run_with_verdict_cache(req, progress, None)
-}
-
-pub fn run_with_verdict_cache(
-    req: &Request<'_>,
-    progress: &mut dyn FnMut(Event<'_>),
-    cache: Option<&mut dyn VerdictCache>,
+    cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> fastgate_diag::Result<Report> {
     verify_assignment(req)?;
     graph::verify_serial_recipe(
@@ -254,11 +258,8 @@ pub fn run_with_verdict_cache(
     // Targets and their prepare steps are serialized in this supervisor.
     let _adopting =
         owned::adopt_orphans().map_err(|why| Diagnostic::error(&code::CANNOT_START, why))?;
-    let share = req.machine.reserve(&Need {
-        threads: req.threads,
-        connections: 0,
-    })?;
-    let mut diagnostics: Vec<Diagnostic> = no_queue(share.as_ref()).into_iter().collect();
+    let share = req.machine.reserve()?;
+    let mut diagnostics = Vec::new();
     let watch = watchers::start(owned::install, LoadWatch::start)?;
     let slice = match guarded(req, share.as_ref(), &mut diagnostics) {
         Ok(slice) => slice,
@@ -294,7 +295,7 @@ pub fn run_with_verdict_cache(
     if owned::launches_blocked() {
         req.scratch.retain_for_recovery();
     }
-    let (queue, width) = (share.queue().to_owned(), share.width());
+    let width = share.width();
     drop(share);
     Ok(Report {
         no_work: None,
@@ -302,7 +303,7 @@ pub fn run_with_verdict_cache(
         filter: req.filter.map(|f| kept_filter(req.config, f)),
         steps: done.reports,
         width,
-        queue,
+        queue: "machine".into(),
         seen,
         diagnostics,
         stopped,
@@ -399,19 +400,6 @@ pub fn kept_filter(config: &Config, f: &Filter) -> String {
     )
 }
 
-/// The warning of a run with no machine queue, whose width comes from this machine alone.
-fn no_queue(share: &dyn Share) -> Option<Diagnostic> {
-    (share.queue() == "none").then(|| {
-        Diagnostic::warning(
-            &code::NO_QUEUE,
-            format!(
-                "no machine queue: nothing reserved; width {} from this machine's threads",
-                share.width()
-            ),
-        )
-    })
-}
-
 /// The run's slice with swap off, or with the guard off this process's own group, after making
 /// fastgate the reaper of its children's trees. Either way the run's processes are recorded for a signal to stop.
 /// Elsewhere the lease's unit holds the run, and none is made.
@@ -469,7 +457,7 @@ fn each_target(
     watch: &LoadWatch,
     done: &mut steps::Done,
     progress: &mut dyn FnMut(Event<'_>),
-    mut cache: Option<&mut dyn VerdictCache>,
+    mut cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> (Vec<TargetReport>, Option<Stopped>) {
     let mut shares_passes = req.shares_passes;
     if req.targets.len() > 1
@@ -544,23 +532,19 @@ fn run_target(
     watch: &LoadWatch,
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
-    cache: Option<&mut (dyn VerdictCache + '_)>,
+    cache: Option<&mut verdict_cache::Run<'_>>,
 ) -> TargetReport {
-    let drop_lc_all = environment::drops_fixed_locale(&t.run.env, &req.config.pass_env);
+    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
+    let faulted = |d| faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), d);
     if req.config.strict_env {
-        let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-        let env = match environment::strict(
-            cwd,
-            t.environment(req),
-            &req.config.pass_env,
-            req.languages.inherited_env(),
-            drop_lc_all,
-        ) {
+        let configured = t.environment(req);
+        let env = match environment::strict(req.config, req.languages, cwd, &t.run.env, configured)
+        {
             Ok(env) => env,
-            Err(d) => return faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), *d),
+            Err(d) => return faulted(*d),
         };
         let mut builder_compiler = t.compiler;
-        if let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, &**cache)) {
+        if let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, cache)) {
             if let Some(reused) = reuse(req, t, cache, &env) {
                 return reused;
             }
@@ -570,13 +554,13 @@ fn run_target(
         }
         return target::run(req, t, watch, progress, phase, Some(env), builder_compiler).report;
     }
-    let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, &**cache)) else {
+    let Some(cache) = cache.filter(|cache| verdict_eligible(req, t, cache)) else {
         return target::run(req, t, watch, progress, phase, None, t.compiler).report;
     };
     // A Rust target keeps fastgate's environment, so reuse never changes what its tests see; its
     // key holds every variable instead. A command target runs in an isolated one.
     if matches!(t.run.kind, fastgate_workspace::config::RunKind::Rust(_)) {
-        let Some(env) = kept_environment(t.environment(req), &t.run.env, &req.config.pass_env)
+        let Some(env) = environment::kept(t.environment(req), &t.run.env, &req.config.pass_env)
         else {
             return target::run(req, t, watch, progress, phase, None, t.compiler).report;
         };
@@ -587,16 +571,10 @@ fn run_target(
             target::run(req, t, watch, progress, phase, None, compiler).report
         });
     }
-    let cwd = t.run.cwd.as_deref().unwrap_or(req.root);
-    let env = match environment::isolate(
-        cwd,
-        t.environment(req),
-        &req.config.pass_env,
-        req.languages.inherited_env(),
-        drop_lc_all,
-    ) {
+    let configured = t.environment(req);
+    let env = match environment::isolate(req.config, req.languages, cwd, &t.run.env, configured) {
         Ok(env) => env,
-        Err(d) => return faulted(t.name, t.dir.path().join(format!("{}.log", t.name)), *d),
+        Err(d) => return faulted(*d),
     };
     reuse(req, t, cache, &env).unwrap_or_else(|| {
         target::run(
@@ -616,7 +594,7 @@ fn serial_snapshot_asked(
     req: &Request<'_>,
     share: &dyn Share,
     slice: Option<&RunUnit>,
-    cache: &dyn VerdictCache,
+    cache: &verdict_cache::Run<'_>,
 ) -> Vec<(String, BTreeMap<String, String>)> {
     req.targets
         .iter()
@@ -640,25 +618,14 @@ fn serial_snapshot_asked(
             if !verdict_eligible(req, &t, cache) {
                 return None;
             }
-            let env = if req.config.strict_env {
-                let cwd = run.cwd.as_deref().unwrap_or(req.root);
-                strict_environment(
-                    cwd,
-                    t.environment(req),
-                    &run.env,
-                    &req.config.pass_env,
-                    req.languages.inherited_env(),
-                )
-                .ok()?
-            } else {
-                kept_environment(t.environment(req), &run.env, &req.config.pass_env)?
-            };
+            let configured = t.environment(req);
+            let env = keyed_environment(req.config, req.languages, req.root, run, configured)?;
             Some((name.clone(), env))
         })
         .collect()
 }
 
-fn verdict_eligible(req: &Request<'_>, t: &target::In<'_>, cache: &dyn VerdictCache) -> bool {
+fn verdict_eligible(req: &Request<'_>, t: &target::In<'_>, cache: &verdict_cache::Run<'_>) -> bool {
     req.filter.is_none()
         && req.part.is_none()
         && !req.scoped.contains_key(t.name)
@@ -672,7 +639,7 @@ fn verdict_eligible(req: &Request<'_>, t: &target::In<'_>, cache: &dyn VerdictCa
 pub fn may_reuse(
     name: &str,
     run: &fastgate_workspace::config::Run,
-    cache: &dyn VerdictCache,
+    cache: &verdict_cache::Run<'_>,
 ) -> bool {
     run.needs.is_empty()
         && run.wrap.is_empty()
@@ -687,46 +654,28 @@ pub fn may_reuse(
 fn reuse(
     req: &Request<'_>,
     t: &target::In<'_>,
-    cache: &mut dyn VerdictCache,
+    cache: &mut verdict_cache::Run<'_>,
     env: &BTreeMap<String, String>,
 ) -> Option<TargetReport> {
     let (reused, skipped) = cache.lookup(t.name, env)?;
     reused_report(req.dir, t.name, reused, skipped)
 }
 
-/// The environment a Rust target that keeps fastgate's own runs with, as its reuse is keyed:
-/// fastgate's variables under `configured`, the lease's and the target's own. Drops fastgate's
-/// fixed `LC_ALL` when `target_env` sets another locale variable without setting `LC_ALL` and
-/// `pass_env` does not list `LC_ALL`.
-/// `None` when a variable is not UTF-8, because such a value cannot be keyed.
-pub fn kept_environment(
+/// The environment the whole Rust target `run` runs with, as its reuse is keyed, with `configured`
+/// the lease's variables and the target's own. `None` when it cannot be keyed, so the target reuses
+/// nothing.
+pub fn keyed_environment(
+    config: &Config,
+    languages: &crate::language::Languages<'_>,
+    root: &Path,
+    run: &fastgate_workspace::config::Run,
     configured: BTreeMap<String, String>,
-    target_env: &BTreeMap<String, String>,
-    pass_env: &[String],
 ) -> Option<BTreeMap<String, String>> {
-    environment::inherited(
-        configured,
-        environment::drops_fixed_locale(target_env, pass_env),
-    )
-}
-
-/// The environment a target runs with and is keyed by when strict mode (`[cache] env-mode =
-/// "strict"`) is enabled: the built-in tool list, language-carried variables, `pass_env`, and
-/// `configured`.
-pub fn strict_environment<'a>(
-    cwd: &Path,
-    configured: BTreeMap<String, String>,
-    target_env: &BTreeMap<String, String>,
-    pass_env: &[String],
-    languages: impl Iterator<Item = &'a str>,
-) -> fastgate_diag::Result<BTreeMap<String, String>> {
-    environment::strict(
-        cwd,
-        configured,
-        pass_env,
-        languages,
-        environment::drops_fixed_locale(target_env, pass_env),
-    )
+    if !config.strict_env {
+        return environment::kept(configured, &run.env, &config.pass_env);
+    }
+    let cwd = run.cwd.as_deref().unwrap_or(root);
+    environment::strict(config, languages, cwd, &run.env, configured).ok()
 }
 
 /// The report of `name`, which reuses a verified pass, after its log in `dir` names the run the
@@ -743,30 +692,11 @@ pub fn reused_report(
         format!("Reused pass from run {}\n", reused.origin).as_bytes(),
     )
     .ok()?;
+    let path = dir.path().join(log);
     Some(TargetReport {
-        name: name.into(),
-        status: TargetStatus::Passed,
-        cases: Vec::new(),
         reused: Some(reused),
         skipped,
-        diagnostics: Vec::new(),
-        filter_missed: false,
-        tool: None,
-        filterable: false,
-        build_mode: None,
-        shared_build: None,
-        binaries: Vec::new(),
-        stale_guard: None,
-        compiled_inputs: None,
-        wall: Duration::ZERO,
-        peak_bytes: None,
-        build_placement: crate::placement::Placement::Disk("reused verdict".into()),
-        writes: Err("reused verdict"),
-        peak_scope: "none",
-        busy: None,
-        phases: Default::default(),
-        log: dir.path().join(log),
-        parts: Vec::new(),
+        ..TargetReport::unmeasured(name, TargetStatus::Passed, path, "reused verdict")
     })
 }
 
@@ -795,33 +725,18 @@ fn spare_filter_miss(t: &mut TargetReport) {
     }
 }
 
+/// Why a target none of whose processes started has no measurements.
+const NOTHING_STARTED: &str = "no workload started";
+
 /// The report of a target whose fault stopped it before anything of it ran, judged like any other.
 fn faulted(name: &str, log: PathBuf, d: Diagnostic) -> TargetReport {
     let v = crate::verdict::decide(&crate::judge::evidence::Evidence::stopped(name, d));
     TargetReport {
-        name: name.to_owned(),
-        status: v.status,
         cases: v.cases,
-        reused: None,
         skipped: v.skipped,
         diagnostics: v.diagnostics,
         filter_missed: v.filter_missed,
-        tool: None,
-        filterable: false,
-        build_mode: None,
-        shared_build: None,
-        binaries: Vec::new(),
-        stale_guard: None,
-        compiled_inputs: None,
-        wall: Duration::ZERO,
-        peak_bytes: None,
-        build_placement: crate::placement::Placement::Disk("no workload started".into()),
-        writes: Err("no workload started"),
-        peak_scope: "none",
-        busy: None,
-        phases: Default::default(),
-        log,
-        parts: Vec::new(),
+        ..TargetReport::unmeasured(name, v.status, log, NOTHING_STARTED)
     }
 }
 

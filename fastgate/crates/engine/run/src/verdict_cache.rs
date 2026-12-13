@@ -13,7 +13,7 @@ pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use tools::SharedMetadata;
 
 use crate::language::{Languages, PassInputs};
-use crate::session::{Report, ReusedPass, TargetReport, VerdictCache, run_redactor};
+use crate::session::{Report, ReusedPass, TargetReport, run_redactor};
 use fastgate_cache::{
     Unkeyable,
     declared::{self, Derived, Listing, RunInputs},
@@ -25,9 +25,10 @@ use fastgate_cache::{
 };
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
-    config::{Config, LoadOptions, Loaded, RunKind},
+    config::{Config, LoadOptions, Loaded, RunKind, RustTest},
     git::Repo,
 };
+use sha2::{Digest, Sha256};
 use std::{
     borrow::Cow,
     collections::BTreeMap,
@@ -56,7 +57,7 @@ pub struct Scope<'a> {
     pub home: &'a Home,
     pub project: &'a ProjectId,
     pub run_id: &'a str,
-    pub dir: &'a crate::folder::Folder,
+    pub dir: &'a fastgate_base::fs::claimed::Claimed,
     pub languages: &'a Languages<'a>,
     pub mode: Mode,
     /// Run every target fresh, and record which ones a verified pass would have let the run skip.
@@ -72,7 +73,7 @@ pub struct Run<'a> {
     answers: tools::Answers,
     reload: Reload<'a>,
     run_id: &'a str,
-    dir: &'a crate::folder::Folder,
+    dir: &'a fastgate_base::fs::claimed::Claimed,
     configs: Vec<PathBuf>,
     store: Results,
     tree: Option<String>,
@@ -184,28 +185,26 @@ impl Snapshot {
     }
 
     pub(super) fn inputs_digest(&self) -> String {
-        use sha2::{Digest, Sha256};
-        let mut hash = Sha256::new();
-        hash.update(b"fastgate-snapshot-inputs-v1\0");
+        let mut hash = Sha256::new_with_prefix(b"fastgate-snapshot-inputs-v1\0");
         self.inputs.feed_verdict_state(&mut hash);
-        for (key, value) in self.facts.iter().filter(|(k, _)| !is_toolchain_fact(k)) {
-            hash.update((key.len() as u64).to_le_bytes());
-            hash.update(key.as_bytes());
-            hash.update((value.len() as u64).to_le_bytes());
-            hash.update(value.as_bytes());
-        }
-        fastgate_base::hex::encode(hash.finalize())
+        self.with_facts(hash, false)
     }
 
     pub(super) fn toolchain_digest(&self) -> String {
-        use sha2::{Digest, Sha256};
-        let mut hash = Sha256::new();
-        hash.update(b"fastgate-snapshot-toolchain-v1\0");
-        for (key, value) in self.facts.iter().filter(|(k, _)| is_toolchain_fact(k)) {
-            hash.update((key.len() as u64).to_le_bytes());
-            hash.update(key.as_bytes());
-            hash.update((value.len() as u64).to_le_bytes());
-            hash.update(value.as_bytes());
+        let hash = Sha256::new_with_prefix(b"fastgate-snapshot-toolchain-v1\0");
+        self.with_facts(hash, true)
+    }
+
+    /// The digest of `hash` with the compiler and Cargo facts, or with every other one, added.
+    fn with_facts(&self, mut hash: Sha256, toolchain: bool) -> String {
+        for (key, value) in &self.facts {
+            if is_toolchain_fact(key) != toolchain {
+                continue;
+            }
+            for part in [key, value] {
+                hash.update((part.len() as u64).to_le_bytes());
+                hash.update(part.as_bytes());
+            }
         }
         fastgate_base::hex::encode(hash.finalize())
     }
@@ -527,7 +526,7 @@ impl<'a> Run<'a> {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extra_stamps);
-            let saved = self.store.remember_verdict_with_artifacts(
+            let saved = self.store.remember_verdict(
                 &self.loaded.root,
                 &pending.attempt,
                 &pending.key,
@@ -577,29 +576,43 @@ fn reads_external(config: &Config, target: &str) -> bool {
     readers.any(|by| config.execution_names(by).any(|name| name == target))
 }
 
+/// Why the target may reuse no pass. A Rust target names the declaration that stops it.
 fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> &'static str {
-    let Some(run) = loaded.config.runs.get(target) else {
-        return "no whole-target proof was available for this runner or selection";
+    let rust = match loaded.config.runs.get(target).map(|run| &run.kind) {
+        Some(RunKind::Rust(rust)) => refusal(loaded, target, rust),
+        _ => None,
     };
-    let definition = loaded.project.target.get(target);
-    if let RunKind::Rust(rust) = &run.kind {
-        if definition.is_none_or(|d| d.value.cache_inputs.is_none()) {
-            return "the target does not set `cache-inputs = \"declared\"`";
-        }
-        if definition
-            .and_then(|d| d.value.path_independent.as_ref())
-            .is_some_and(|setting| !setting.value)
-        {
-            return "the target sets `path-independent = false`";
-        }
-        if !rust.case_wrap.is_empty() {
-            return "the target sets `case-wrap`, whose external state is outside the pass key";
-        }
-        if reads_external(&loaded.config, target) {
-            return "the target reads an external tree outside the pass key";
-        }
+    rust.unwrap_or("no whole-target proof was available for this runner or selection")
+}
+
+/// What the project declares that stops the reuse of a Rust target's pass. The key holds the
+/// packages the target builds, but its tests and build scripts can read any file, such as one named
+/// from `CARGO_MANIFEST_DIR/..`. Only the project can say nothing outside its packages, `reads` and
+/// `owns` is read, so the target must declare its inputs. It opts out with
+/// `path-independent = false`. A case wrapper or an external tree reaches state the key does not
+/// hold.
+fn refusal(loaded: &Loaded, target: &str, rust: &RustTest) -> Option<&'static str> {
+    let Some(declared) = loaded
+        .project
+        .target
+        .get(target)
+        .filter(|definition| definition.value.cache_inputs.is_some())
+    else {
+        return Some("the target does not set `cache-inputs = \"declared\"`");
+    };
+    if declared
+        .value
+        .path_independent
+        .as_ref()
+        .is_some_and(|setting| !setting.value)
+    {
+        return Some("the target sets `path-independent = false`");
     }
-    "no whole-target proof was available for this runner or selection"
+    if !rust.case_wrap.is_empty() {
+        return Some("the target sets `case-wrap`, whose external state is outside the pass key");
+    }
+    reads_external(&loaded.config, target)
+        .then_some("the target reads an external tree outside the pass key")
 }
 
 impl Reader<'_> {
@@ -634,7 +647,6 @@ impl Reader<'_> {
         let request = declared::Request {
             root: &loaded.root,
             cwd: run.cwd.as_deref().unwrap_or(&loaded.root),
-            protected_dirs: &[],
             compiled: &loaded.compiled,
             targets: [target].into(),
             tools,
@@ -666,40 +678,26 @@ impl Reader<'_> {
     }
 }
 
-impl VerdictCache for Run<'_> {
-    fn permits(&self, target: &str) -> bool {
+impl Run<'_> {
+    /// Whether the target's declaration permits verdict reuse for this invocation.
+    pub(crate) fn permits(&self, target: &str) -> bool {
         let Some(run) = self.loaded.config.runs.get(target) else {
             return false;
         };
-        let definition = self.loaded.project.target.get(target);
         match &run.kind {
-            RunKind::Rust(rust) => {
-                // The key holds the packages a Rust target builds, but its tests and build
-                // scripts can read any file, such as one named from `CARGO_MANIFEST_DIR/..`.
-                // Only the project can say nothing outside its packages, `reads` and `owns` is
-                // read, so the target must declare its inputs. It opts out with
-                // `path-independent = false`. A case wrapper or an external tree reaches state
-                // the key does not hold.
-                let declared = definition.is_some_and(|d| d.value.cache_inputs.is_some());
-                let opted_out = definition
-                    .and_then(|d| d.value.path_independent.as_ref())
-                    .is_some_and(|setting| !setting.value);
-                declared
-                    && !opted_out
-                    && rust.case_wrap.is_empty()
-                    && !reads_external(&self.loaded.config, target)
-            }
+            RunKind::Rust(rust) => refusal(self.loaded, target, rust).is_none(),
             RunKind::Command { .. } => {
                 self.mode == Mode::Declared
                     && !self.external_state
-                    && definition.is_some_and(|d| d.value.cache_inputs.is_some())
+                    && (self.loaded.project.target.get(target))
+                        .is_some_and(|definition| definition.value.cache_inputs.is_some())
                     && self.loaded.target_path_independent(target)
             }
             _ => false,
         }
     }
 
-    fn lookup(
+    pub(crate) fn lookup(
         &mut self,
         target: &str,
         environment: &BTreeMap<String, String>,
@@ -708,20 +706,27 @@ impl VerdictCache for Run<'_> {
         self.decide_all(&asked).reused.remove(target)
     }
 
-    fn compiler_answer(&self, target: &str) -> Option<&str> {
+    /// The compiler version report already read when snapshotting `target` before it runs, if any.
+    pub(crate) fn compiler_answer(&self, target: &str) -> Option<&str> {
         self.pending
             .get(target)
             .and_then(|pending| pending.before.compiler())
     }
 
-    fn prepare_starting_snapshots(&mut self, asked: &[(String, BTreeMap<String, String>)]) {
+    /// Snapshots every eligible target before a multi-target serial run starts its first target.
+    pub(crate) fn prepare_starting_snapshots(
+        &mut self,
+        asked: &[(String, BTreeMap<String, String>)],
+    ) {
         if self.run_started.is_none() {
             self.run_started = unix_now();
         }
         self.starting_snapshots = self.snapshots(asked);
     }
 
-    fn commands_ran(&mut self) {
+    /// A target of a multi-target serial run ran its commands, which may have changed a tool that
+    /// the next target's key names.
+    pub(crate) fn commands_ran(&mut self) {
         self.answers.reset();
     }
 }

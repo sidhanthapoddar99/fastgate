@@ -179,3 +179,23 @@ fn a_fully_reused_run_starts_no_worker_and_an_edited_target_still_runs_fresh() {
     assert!(a_worker_ran(&edited), "{edited}");
     reused_unless_sampled(&edited, &["alpha", "beta"], &ran);
 }
+
+/// A worker keys a target by the very environment the coordinator looks it up with, in either
+/// environment mode, also when the target's own locale replaces fastgate's fixed `LC_ALL`.
+#[test]
+fn a_workers_pass_has_the_key_the_coordinator_asks_for_in_either_environment_mode() {
+    for mode in ["inherit", "strict"] {
+        let project = workspace_with(|name| {
+            let cache = if name == "gamma" {
+                format!("[cache]\nenv-mode = '{mode}'\n")
+            } else {
+                String::new()
+            };
+            format!("env = {{ LANG = 'C' }}\n{cache}")
+        });
+        run_all(&project, &[]);
+        assert_eq!(executions(&project).len(), 3, "{mode}");
+        let report = fully_reused(&project, &[]);
+        assert!(!a_worker_ran(&report), "{mode}: {report}");
+    }
+}

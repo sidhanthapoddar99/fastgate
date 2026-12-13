@@ -154,16 +154,6 @@ selected case reported. The cases that ended keep their results; the rest are no
     next: Some("fastgate home status"),
 };
 
-pub const NO_QUEUE: Code = Code {
-    id: "FG6028",
-    exit: ExitClass::CouldNotRun,
-    title: "the run took no share of the machine",
-    explain: "No machine queue is wired in yet, so the run reserved nothing and sized its width from the \
-machine's own thread count. Other runs on the machine may slow it. This is a warning; it never changes \
-the exit code.",
-    next: Some("fastgate home status"),
-};
-
 pub const UNKNOWN_TARGET: Code = Code {
     id: "FG6029",
     exit: ExitClass::Usage,
@@ -256,7 +246,6 @@ pub const ALL: &[&Code] = &[
     &STEP_FAILED,
     &NOTHING_TO_CHECK,
     &INTERRUPTED,
-    &NO_QUEUE,
     &UNKNOWN_TARGET,
     &FILTER_MATCHES_NOTHING,
     &REPORT_DISAGREES,

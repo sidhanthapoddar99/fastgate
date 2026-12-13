@@ -13,10 +13,10 @@ use crate::runview::progress::Progress;
 use crate::runview::{self, Picked, record};
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::env::{GUARD_ENV, PYTEST_PRELOAD_ENV};
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::guard::Guard;
 use fastgate_run::contract::Filter;
-use fastgate_run::folder::Folder;
 use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
 mod disks;
@@ -953,7 +953,6 @@ fn targets(
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,
         build_cache: run.machine.build_cache(),
-        threads: u32::MAX,
         shares_passes: run.job.is_some_and(|job| job.started_at.is_some()),
         queue_job: run.job.is_some(),
         guard,
@@ -1001,11 +1000,11 @@ fn targets(
             verdicts.with_shared_metadata(metadata);
         }
     }
-    let observer = verdicts
-        .as_mut()
-        .map(|store| store as &mut dyn session::VerdictCache);
-    let report =
-        session::run_with_verdict_cache(&req, &mut |e| progress.borrow_mut().event(e), observer)?;
+    let report = session::run(
+        &req,
+        &mut |e| progress.borrow_mut().event(e),
+        verdicts.as_mut(),
+    )?;
     // Every target here has ended, so a cap hit counted after this read cannot have reached one.
     let finished = verdicts.map_or_else(Default::default, |verdicts| {
         let clear = run

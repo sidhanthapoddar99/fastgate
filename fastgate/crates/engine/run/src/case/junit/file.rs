@@ -2,7 +2,7 @@
 
 use super::parse;
 use crate::case::{CaseId, CaseResult};
-use crate::folder::Folder;
+use fastgate_base::fs::claimed::Claimed as Folder;
 use std::collections::HashMap;
 
 /// The cases in the report a producer wrote as `name` in its fresh `folder`: `None` when it

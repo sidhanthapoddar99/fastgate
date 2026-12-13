@@ -80,7 +80,7 @@ fn the_watch_reads_the_load() {
     if kept_here() {
         assert!(seen.load_max.is_some(), "{seen:?}");
     } else {
-        assert_eq!(seen.load_probed(), Probed::Known(None));
+        assert_eq!(seen.load_max, None);
         assert_eq!(seen.over_full_probed(), Probed::Known(None));
     }
 }
@@ -103,12 +103,8 @@ fn a_reading_the_host_keeps_is_known_or_unread_and_one_it_lacks_does_not_apply()
     assert_eq!(calm.over_full_on(true), Probed::Known(Some(false)));
     assert_eq!(full.over_full_on(true), Probed::Known(Some(true)));
     assert!(matches!(missed.over_full_on(true), Probed::Unread(_)));
-    assert_eq!(calm.load_on(true), Probed::Known(Some(0.5)));
-    assert!(matches!(missed.load_on(true), Probed::Unread(_)));
-    assert!(matches!(Seen::default().load_on(true), Probed::Unread(_)));
     for seen in [calm, missed, full] {
         assert_eq!(seen.over_full_on(false), Probed::Known(None));
-        assert_eq!(seen.load_on(false), Probed::Known(None));
     }
 }
 

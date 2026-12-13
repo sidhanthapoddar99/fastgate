@@ -8,8 +8,7 @@ pub mod per_file;
 use crate::case::output::Output;
 use crate::case::{CaseId, CaseResult, Reported};
 use crate::contract::{
-    Capabilities, DatabaseMode, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
-    RunEnd, Runner, ToolObservation,
+    Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx, RunEnd, Runner,
 };
 use crate::folder::Producer;
 use crate::junit;
@@ -51,8 +50,6 @@ impl Runner for CommandRunner<'_> {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             grain: Grain::Whole,
-            per_case_timeout: false,
-            database: DatabaseMode::None,
             filter: false,
         }
     }
@@ -89,23 +86,12 @@ impl Runner for CommandRunner<'_> {
                 Err(d) => return Executed::stopped(*d),
             }
         };
-        Executed {
-            inventory: Listing::Cases(if self.junit {
-                Vec::new()
-            } else {
-                vec![Self::whole(ctx.target)]
-            }),
-            end: Some(ended),
-            faults: Vec::new(),
-            tool: ToolObservation::NotApplicable,
-
-            warnings: Vec::new(),
-            build_mode: None,
-            shared_build: None,
-            binaries: Vec::new(),
-            stale_guard: None,
-            compiled_inputs: None,
-        }
+        let cases = if self.junit {
+            Vec::new()
+        } else {
+            vec![Self::whole(ctx.target)]
+        };
+        Executed::new(Listing::Cases(cases), Some(ended), Vec::new())
     }
 }
 
@@ -152,7 +138,7 @@ impl CommandRunner<'_> {
 
 fn read_report(
     producer: &Producer,
-    folder: &crate::folder::Folder,
+    folder: &fastgate_base::fs::claimed::Claimed,
     launcher: &Launcher,
     shown: &str,
 ) -> Report {

@@ -178,7 +178,6 @@ Every error code, its exit code and its title:
   FG6025  3  a step failed, so the targets that need it did not run
   FG6026  3  no path changed, so nothing was checked
   FG6027  3  the run stopped before every case ended
-  FG6028  3  the run took no share of the machine
   FG6029  2  a named target is not in the config
   FG6030  2  a name filter matches no test case
   FG6031  3  the memory guard is required but cannot start here

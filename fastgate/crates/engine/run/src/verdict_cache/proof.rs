@@ -38,7 +38,8 @@ impl Run<'_> {
     fn reported_pass(&self, target: &TargetReport) -> Option<(VerdictPass, InputStamp)> {
         let counts = pass_counts(target)?;
         let folder =
-            crate::folder::Folder::open_private(&self.dir.path().join(&target.name)).ok()?;
+            fastgate_base::fs::claimed::Claimed::open_private(&self.dir.path().join(&target.name))
+                .ok()?;
         let path = folder.path().join("report.json");
         let stamp =
             declared_input(&self.loaded.root, path.clone(), InputKind::NativeContent).ok()?;

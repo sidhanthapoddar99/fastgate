@@ -6,12 +6,12 @@ use super::{
     cargo::{Binary, path_text},
     incomplete, pretty, remaining,
 };
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_run::case::{CaseId, CaseResult, Reported, output::Output};
 use fastgate_run::contract::{Filter, RunCtx};
-use fastgate_run::folder::Folder;
-use fastgate_run::process::Captured;
+use fastgate_run::process::{Captured, NativeCase};
 use fastgate_workspace::config::project::RunIgnored;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -202,15 +202,16 @@ fn list(
     }
     let launcher = ctx.launcher;
     let folder = launcher.native_case_folder(ctx.folder, "rust")?;
-    let output = launcher.native_case(
-        &binary.cwd,
-        &folder,
-        &args,
-        &binary.env,
-        remaining(ctx, deadline)?,
-        MAX_OUTPUT,
-        Some(stop),
-    )?;
+    let output = launcher.native_case(NativeCase {
+        cwd: &binary.cwd,
+        folder: &folder,
+        argv: &args,
+        extra_env: &binary.env,
+        cap: remaining(ctx, deadline)?,
+        bytes: MAX_OUTPUT,
+        stop: Some(stop),
+        pooled: false,
+    })?;
     let names = if output.exit != Some(0) || output.timed_out || output.leaked || output.survivors {
         Err(format!("{} did not finish listing its tests", binary.id))
     } else {
@@ -324,14 +325,16 @@ impl Case {
         args.extend(["--".into(), self.name.clone()]);
         let mut environment = self.binary.env.clone();
         environment.push(("RUST_TEST_NOCAPTURE".into(), "0".into()));
-        let output = launcher.native_pool_case(
-            &self.binary.cwd,
-            &folder,
-            &args,
-            &environment,
+        let output = launcher.native_case(NativeCase {
+            cwd: &self.binary.cwd,
+            folder: &folder,
+            argv: &args,
+            extra_env: &environment,
             cap,
-            CASE_CAPTURE,
-        )?;
+            bytes: CASE_CAPTURE,
+            stop: None,
+            pooled: true,
+        })?;
         let forced = output.leaked || output.survivors;
         let captures = Captured {
             end: fastgate_run::process::Ended {

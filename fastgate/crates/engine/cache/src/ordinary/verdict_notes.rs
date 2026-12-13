@@ -179,49 +179,39 @@ impl Results {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ordinary::VerdictScope;
-    use fastgate_store::{Home, ProjectId};
+    use crate::ordinary::{KeyedRun, VerdictScope, tests::Fixture};
     use std::ffi::OsString;
 
-    fn store() -> (tempfile::TempDir, Home, ProjectId, Results) {
-        let dir = tempfile::tempdir().expect("temp");
-        let located = fastgate_store::Located {
-            path: dir.path().join("home"),
-            source: fastgate_store::Source::Default,
-        };
-        let home = Home::open(&located).expect("home");
-        let project = ProjectId::explicit("env-diff-fixture").expect("project");
-        let store = Results::open_verdict(&home, &project).expect("store");
-        (dir, home, project, store)
-    }
-
-    fn env_pairs(pairs: &[(&str, &str)]) -> Vec<(OsString, OsString)> {
-        pairs
+    /// The key of one target in an environment of `pairs`.
+    fn key(store: &Results, root: &Path, pairs: &[(&str, &str)]) -> VerdictKey {
+        let environment: Vec<_> = pairs
             .iter()
             .map(|(k, v)| (OsString::from(k), OsString::from(v)))
-            .collect()
-    }
-
-    #[test]
-    fn verdict_changes_names_differing_environment_variables_without_storing_values() {
-        let (dir, _, _, store) = store();
-        let root = dir.path();
+            .collect();
         let scope = VerdictScope {
             root,
             common_git_dir: root,
             project_prefix: "",
         };
-        let first = store.verdict_key(
-            scope,
-            "t",
-            &[OsString::from("test")],
-            &env_pairs(&[
+        let run = KeyedRun {
+            environment: &environment,
+            ..Default::default()
+        };
+        store.verdict_key(scope, "t", run)
+    }
+
+    #[test]
+    fn verdict_changes_names_differing_environment_variables_without_storing_values() {
+        let Fixture { root, store, .. } = &Fixture::new();
+        let root = root.path();
+        let first = key(
+            store,
+            root,
+            &[
                 ("KEEP", "same"),
                 ("SECRET_TOKEN", "top-secret-one"),
                 ("REMOVED", "gone"),
-            ]),
-            &[],
-            &[],
+            ],
         );
         store
             .keep_verdict_note(
@@ -241,17 +231,14 @@ mod tests {
         let raw = std::fs::read_to_string(store.note_path(root, "t")).expect("note bytes");
         assert!(!raw.contains("top-secret-one"), "secret leaked: {raw}");
 
-        let second = store.verdict_key(
-            scope,
-            "t",
-            &[OsString::from("test")],
-            &env_pairs(&[
+        let second = key(
+            store,
+            root,
+            &[
                 ("KEEP", "same"),
                 ("SECRET_TOKEN", "top-secret-two"),
                 ("ADDED", "new"),
-            ]),
-            &[],
-            &[],
+            ],
         );
         let diff = store.verdict_changes(root, "t", &second);
         assert_eq!(diff.parts, vec!["environment"]);
@@ -267,21 +254,9 @@ mod tests {
 
     #[test]
     fn old_note_without_per_name_hashes_reports_unknown_environment_names() {
-        let (dir, _, _, store) = store();
-        let root = dir.path();
-        let scope = VerdictScope {
-            root,
-            common_git_dir: root,
-            project_prefix: "",
-        };
-        let first = store.verdict_key(
-            scope,
-            "t",
-            &[OsString::from("test")],
-            &env_pairs(&[("VAR", "one")]),
-            &[],
-            &[],
-        );
+        let Fixture { root, store, .. } = &Fixture::new();
+        let root = root.path();
+        let first = key(store, root, &[("VAR", "one")]);
         // Write a legacy retained note with no `environment` field.
         let legacy = serde_json::json!({
             "note": { "state": "fresh", "why": "legacy" },
@@ -293,14 +268,7 @@ mod tests {
         )
         .unwrap();
 
-        let second = store.verdict_key(
-            scope,
-            "t",
-            &[OsString::from("test")],
-            &env_pairs(&[("VAR", "two")]),
-            &[],
-            &[],
-        );
+        let second = key(store, root, &[("VAR", "two")]);
         let diff = store.verdict_changes(root, "t", &second);
         assert_eq!(diff.parts, vec!["environment"]);
         assert_eq!(diff.environment, ChangedEnvironment::Unknown);

@@ -5,16 +5,19 @@ use std::fs;
 
 mod disabled;
 
-struct Fixture {
-    root: tempfile::TempDir,
-    _home: tempfile::TempDir,
-    home: Home,
-    project: ProjectId,
+/// An empty project folder and the results store of that project in a home of its own. Only the
+/// prune test, which runs on Linux, reads `home` and `project`.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(super) struct Fixture {
+    pub root: tempfile::TempDir,
+    _temp: tempfile::TempDir,
+    pub home: Home,
+    pub project: ProjectId,
+    pub store: Results,
 }
 
 impl Fixture {
-    fn new() -> Self {
-        let root = tempfile::tempdir().unwrap();
+    pub(super) fn new() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let located = fastgate_store::Located {
             path: temp.path().into(),
@@ -23,8 +26,9 @@ impl Fixture {
         let home = Home::open(&located).unwrap();
         let project = ProjectId::explicit("ordinary-tests").unwrap();
         Self {
-            root,
-            _home: temp,
+            root: tempfile::tempdir().unwrap(),
+            _temp: temp,
+            store: Results::open_verdict(&home, &project).unwrap(),
             home,
             project,
         }
@@ -48,74 +52,9 @@ fn attempt(store: &Results, root: &Path, target: &str, key: &VerdictKey) -> Atte
 }
 
 #[test]
-fn sampled_verdict_agreement_is_bound_to_its_target() {
-    let fixture = Fixture::new();
-    let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
-    let root = fixture.root.path();
-    let git = root.join(".git");
-    let scope = VerdictScope {
-        root,
-        common_git_dir: &git,
-        project_prefix: "",
-    };
-    let input = root.join("one");
-    fs::write(&input, "evidence").unwrap();
-    let stamp = declared_input(root, input, InputKind::NativeContent).unwrap();
-    let mut selectors = Vec::new();
-    for (target, action) in [("t", "one"), ("t", "two"), ("other", "one")] {
-        let key = store.verdict_key(
-            scope,
-            target,
-            &[action.into()],
-            &[],
-            &[],
-            &[stamp.clone().relative_to(root)],
-        );
-        store
-            .remember_verdict(
-                root,
-                &attempt(&store, root, target, &key),
-                &key,
-                VerdictPass {
-                    origin: "first".into(),
-                    counts: counts(),
-                    cases: store.verdict_cases(["case"]),
-                },
-                vec![stamp.clone()],
-                Some(stamp.clone()),
-            )
-            .unwrap();
-        selectors.push(key);
-    }
-    let (attempt, Lookup::Sample(pass)) = store
-        .lookup_verdict(
-            root,
-            "t",
-            &selectors[0],
-            &[stamp.relative_to(root)],
-            &Listing::default(),
-            SampleRate(10_000),
-        )
-        .into_attempt()
-        .unwrap()
-    else {
-        panic!("a verified pass must be sampled")
-    };
-    assert_eq!(pass.origin, "first");
-    assert!(store.confirm_verdict(&attempt));
-    store
-        .disable_verdict(&attempt, "the sampled run disagreed")
-        .unwrap();
-    assert!(!store.confirm_verdict(&attempt));
-    assert!(!store.entry(&selectors[0].selector).exists());
-    assert!(!store.entry(&selectors[1].selector).exists());
-    assert!(store.entry(&selectors[2].selector).exists());
-}
-
-#[test]
 fn verdict_keys_bind_the_shared_git_directory_and_the_projects_place_in_it() {
     let fixture = Fixture::new();
-    let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
+    let store = &fixture.store;
     let key = |root, common_git_dir, project_prefix| {
         store
             .verdict_key(
@@ -125,10 +64,7 @@ fn verdict_keys_bind_the_shared_git_directory_and_the_projects_place_in_it() {
                     project_prefix,
                 },
                 "t",
-                &[],
-                &[],
-                &[],
-                &[],
+                KeyedRun::default(),
             )
             .selector
     };
@@ -146,20 +82,23 @@ fn verdict_keys_bind_the_shared_git_directory_and_the_projects_place_in_it() {
 fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
     use std::ffi::{OsStr, OsString};
     let fixture = Fixture::new();
-    let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
+    let store = &fixture.store;
     let root = fixture.root.path();
     let git = root.join(".git");
     let similar = OsString::from(format!("{}-outside/bin", root.display()));
-    let key = |project_prefix, path: &OsStr| {
+    let operand = |root: &Path, project_prefix: &str, path: &OsStr| {
         let scope = VerdictScope {
             root,
             common_git_dir: &git,
             project_prefix,
         };
-        store
-            .verdict_key(scope, "t", &[path.to_owned()], &[], &[], &[])
-            .selector
+        let run = KeyedRun {
+            action: &[path.to_owned()],
+            ..Default::default()
+        };
+        store.verdict_key(scope, "t", run).selector
     };
+    let key = |project_prefix, path: &OsStr| operand(root, project_prefix, path);
     assert_ne!(key("web/", &similar), key("api/", &similar));
     assert_ne!(
         key("web/", &similar),
@@ -171,16 +110,7 @@ fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
     // literal spelling and keys apart.
     let checkouts = tempfile::tempdir().unwrap();
     let (a, b) = (checkouts.path().join("a"), checkouts.path().join("b"));
-    let under = |root: &Path, path: &Path| {
-        let scope = VerdictScope {
-            root,
-            common_git_dir: &git,
-            project_prefix: "web/",
-        };
-        store
-            .verdict_key(scope, "t", &[path.as_os_str().to_owned()], &[], &[], &[])
-            .selector
-    };
+    let under = |root: &Path, path: &Path| operand(root, "web/", path.as_os_str());
     let outside = |root: &Path| PathBuf::from(format!("{}-outside/bin", root.display()));
     assert_eq!(under(&a, &a.join("bin")), under(&b, &b.join("bin")));
     assert_ne!(under(&a, &outside(&a)), under(&b, &outside(&b)));
@@ -199,9 +129,9 @@ fn sibling_project_namespaces_and_external_path_operands_are_distinct() {
 }
 
 #[test]
-fn settings_enters_its_own_part_and_coexists_with_v4_receipts() {
+fn settings_enter_their_own_part() {
     let fixture = Fixture::new();
-    let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
+    let store = &fixture.store;
     let root = fixture.root.path();
     let git = root.join(".git");
     let scope = VerdictScope {
@@ -209,114 +139,25 @@ fn settings_enters_its_own_part_and_coexists_with_v4_receipts() {
         common_git_dir: &git,
         project_prefix: "",
     };
-    let input = root.join("src.rs");
-    fs::write(&input, "fn main() {}").unwrap();
-    let stamp = declared_input(root, input, InputKind::NativeContent).unwrap();
-    let rel = stamp.clone().relative_to(root);
-
-    let key_a = store.verdict_key_with(
-        scope,
-        "t",
-        KeyedRun {
+    let key = |settings: &[u8]| {
+        let run = KeyedRun {
             action: &["test:rust".into()],
-            settings: b"fastgate-settings\x001\0{\"build\":{},\"run\":{\"timeout_ms\":3600000},\"schema\":1}",
-            environment: &[],
-            configs: &[],
-            inputs: std::slice::from_ref(&rel),
-            facts: &[],
-        },
-    );
-    let key_b = store.verdict_key_with(
-        scope,
-        "t",
-        KeyedRun {
-            action: &["test:rust".into()],
-            settings: b"fastgate-settings\x001\0{\"build\":{\"profile\":{\"debug\":0}},\"run\":{\"timeout_ms\":3600000},\"schema\":1}",
-            environment: &[],
-            configs: &[],
-            inputs: std::slice::from_ref(&rel),
-            facts: &[],
-        },
-    );
+            settings,
+            ..Default::default()
+        };
+        store.verdict_key(scope, "t", run)
+    };
+    let key_a = key(b"{\"build\":{}}");
+    let key_b = key(b"{\"build\":{\"profile\":{\"debug\":0}}}");
     assert_ne!(key_a.selector, key_b.selector);
     assert_eq!(key_a.parts["action"], key_b.parts["action"]);
     assert_ne!(key_a.parts["settings"], key_b.parts["settings"]);
-
-    // Store a v5 pass under key_a and a synthetic v4 receipt in the same ordinary-v2 store;
-    // both stay readable without colliding.
-    store
-        .remember_verdict(
-            root,
-            &attempt(&store, root, "t", &key_a),
-            &key_a,
-            VerdictPass {
-                origin: "v5-run".into(),
-                counts: counts(),
-                cases: store.verdict_cases(["c1"]),
-            },
-            vec![stamp.clone()],
-            None,
-        )
-        .unwrap();
-    let mut v4_key = key_a.clone();
-    v4_key.selector = "a".repeat(64);
-    store
-        .remember_verdict(
-            root,
-            &attempt(&store, root, "t", &v4_key),
-            &v4_key,
-            VerdictPass {
-                origin: "v4-run".into(),
-                counts: counts(),
-                cases: store.verdict_cases(["c1"]),
-            },
-            vec![stamp],
-            None,
-        )
-        .unwrap();
-
-    let (_, hit_v5) = store
-        .lookup_verdict(
-            root,
-            "t",
-            &key_a,
-            std::slice::from_ref(&rel),
-            &Listing::default(),
-            SampleRate(0),
-        )
-        .into_attempt()
-        .unwrap();
-    assert!(matches!(hit_v5, Lookup::Hit(p) if p.origin == "v5-run"));
-    let (_, hit_v4) = store
-        .lookup_verdict(
-            root,
-            "t",
-            &v4_key,
-            std::slice::from_ref(&rel),
-            &Listing::default(),
-            SampleRate(0),
-        )
-        .into_attempt()
-        .unwrap();
-    assert!(matches!(hit_v4, Lookup::Hit(p) if p.origin == "v4-run"));
-    let (_, miss_b) = store
-        .lookup_verdict(
-            root,
-            "t",
-            &key_b,
-            std::slice::from_ref(&rel),
-            &Listing::default(),
-            SampleRate(0),
-        )
-        .into_attempt()
-        .unwrap();
-    assert!(matches!(miss_b, Lookup::Miss(_)));
 }
 
 #[test]
 fn a_pass_a_power_cut_tore_is_no_pass() {
     let fixture = Fixture::new();
-    let store = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
+    let store = &fixture.store;
     let root = fixture.root.path();
     let input = root.join("one");
     fs::write(&input, "evidence").unwrap();
@@ -327,16 +168,20 @@ fn a_pass_a_power_cut_tore_is_no_pass() {
         common_git_dir: &root.join(".git"),
         project_prefix: "",
     };
-    let key = store.verdict_key(scope, "t", &["one".into()], &[], &[], &inputs);
+    let run = KeyedRun {
+        inputs: &inputs,
+        ..Default::default()
+    };
+    let key = store.verdict_key(scope, "t", run);
     let remember = || {
         let pass = VerdictPass {
             origin: "first".into(),
             counts: counts(),
             cases: store.verdict_cases(["case"]),
         };
-        let attempt = attempt(&store, root, "t", &key);
+        let attempt = attempt(store, root, "t", &key);
         store
-            .remember_verdict(root, &attempt, &key, pass, vec![stamp.clone()], None)
+            .remember_verdict(root, &attempt, &key, pass, vec![stamp.clone()], Vec::new())
             .unwrap();
     };
     let hit = || {

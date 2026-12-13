@@ -102,7 +102,7 @@ impl LogFile {
         }
         let _written = fastgate_store::entry_dir(parent).map_err(|d| d.cause)?;
         let file = if let Some(folder) = &place.claim {
-            fastgate_run::folder::Folder::claim(folder)?;
+            fastgate_base::fs::claimed::Claimed::claim(folder)?;
             fastgate_store::logs::new_file(&place.log).map_err(|e| fault(&place.log, e))?
         } else {
             if fastgate_base::fs::regular::absent_or_regular(&place.log)
@@ -166,7 +166,7 @@ impl LogFile {
             destination(root, parent, true).map_err(|error| error.to_string())?;
         }
         let _written = fastgate_store::entry_dir(parent).map_err(|d| d.cause)?;
-        fastgate_run::folder::Folder::claim(folder)?;
+        fastgate_base::fs::claimed::Claimed::claim(folder)?;
         fastgate_base::fs::atomic::write_unflushed(&folder.join(LOCATION), &bytes)
             .map_err(|d| d.cause)
     }

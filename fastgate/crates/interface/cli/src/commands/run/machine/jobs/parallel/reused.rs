@@ -12,8 +12,8 @@ use crate::commands::run::{leaf_evidence, max_output, timing_row, worst};
 use crate::frame::events::seen::{Ended, Seen};
 use crate::runview::output::{self, Shown};
 use fastgate_base::RunId;
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, Severity};
-use fastgate_run::folder::Folder;
 use fastgate_run::language::Languages;
 use fastgate_run::session::graph::{Observation, State};
 use fastgate_run::session::{self, Report, TargetReport};
@@ -148,19 +148,8 @@ impl Driver<'_, '_> {
                 }
                 let mut environment: BTreeMap<_, _> = lease.iter().cloned().collect();
                 environment.extend(run.env.clone());
-                let env = if config.strict_env {
-                    let cwd = run.cwd.as_deref().unwrap_or(&self.work.loaded.root);
-                    session::strict_environment(
-                        cwd,
-                        environment,
-                        &run.env,
-                        &config.pass_env,
-                        languages.inherited_env(),
-                    )
-                    .ok()?
-                } else {
-                    session::kept_environment(environment, &run.env, &config.pass_env)?
-                };
+                let root = &self.work.loaded.root;
+                let env = session::keyed_environment(config, languages, root, run, environment)?;
                 Some((name.clone(), env))
             })
             .collect()

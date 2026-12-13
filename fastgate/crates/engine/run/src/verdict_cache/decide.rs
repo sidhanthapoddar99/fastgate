@@ -18,7 +18,7 @@ use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::Listing;
 use fastgate_cache::input::InputStamp;
 use fastgate_cache::ordinary::{
-    Attempt, KeyedRun, Lookup, VerdictKey, VerdictNote, VerdictPass, VerdictScope, VerdictState,
+    KeyedRun, Lookup, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
 use fastgate_workspace::config::RunKind;
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,15 +52,11 @@ struct LookupJob {
     prior: Vec<InputStamp>,
 }
 
-/// What a first look at one target found: its inputs, its key, the store's attempt and the note
+/// What a first look at one target found: what its fresh run needs to store a pass, and the note
 /// that says what was decided.
 struct Looked {
     target: String,
-    environment: Vec<(OsString, OsString)>,
-    launched: BTreeMap<String, String>,
-    before: Snapshot,
-    key: VerdictKey,
-    attempt: Attempt,
+    pending: Pending,
     note: VerdictNote,
 }
 
@@ -279,14 +275,15 @@ impl<'a> Run<'a> {
         let outcomes = run_parallel(&matched, self.snapshot_width(), |found| {
             let looked = &found.looked;
             let _snap = fastgate_base::trace::target_span("cache_confirm_snapshot", &looked.target);
+            let pending = &looked.pending;
             let after = reader.snapshot(
                 &looked.target,
-                &looked.environment,
-                &looked.launched,
-                looked.before.inputs.stamps(),
+                &pending.environment,
+                &pending.launched,
+                pending.before.inputs.stamps(),
                 &confirmations,
             )?;
-            looked.before.verify_unchanged(&after)
+            pending.before.verify_unchanged(&after)
         });
         let mut confirmed = Vec::new();
         for (found, outcome) in matched.into_iter().zip(outcomes) {
@@ -302,9 +299,9 @@ impl<'a> Run<'a> {
             if !config {
                 return Err(Unkeyable("the config changed during lookup".into()));
             }
-            let looked = &found.looked;
+            let pending = &found.looked.pending;
             store
-                .confirm_verdict_at(root, &looked.key, &looked.attempt, &confirmations)
+                .confirm_verdict_at(root, &pending.key, &pending.attempt, &confirmations)
                 .map_err(Unkeyable)
         });
         for (found, outcome) in confirmed.into_iter().zip(outcomes) {
@@ -351,7 +348,7 @@ impl<'a> Run<'a> {
         let Some(action) = action(self.loaded, run) else {
             return Err((target, "the runner has no whole-target proof".into()));
         };
-        let key = self.store.verdict_key_with(
+        let key = self.store.verdict_key(
             VerdictScope {
                 root: &self.loaded.root,
                 common_git_dir: &self.common_git_dir,
@@ -399,11 +396,14 @@ impl<'a> Run<'a> {
         }
         let looked = Looked {
             target,
-            environment,
-            launched,
-            before,
-            key,
-            attempt,
+            pending: Pending {
+                attempt,
+                key,
+                before,
+                environment,
+                launched,
+                sampled: None,
+            },
             note,
         };
         Ok(self.sort(looked, decision))
@@ -435,23 +435,12 @@ impl<'a> Run<'a> {
     fn wait(&mut self, looked: Looked, sampled: Option<VerdictPass>) {
         let Looked {
             target,
-            environment,
-            launched,
-            before,
-            key,
-            attempt,
+            mut pending,
             note,
         } = looked;
+        pending.sampled = sampled;
         self.decisions
-            .insert(target.clone(), (Some(key.clone()), note));
-        let pending = Pending {
-            attempt,
-            key,
-            before,
-            environment,
-            launched,
-            sampled,
-        };
+            .insert(target.clone(), (Some(pending.key.clone()), note));
         self.pending.insert(target, pending);
     }
 
@@ -470,14 +459,13 @@ impl<'a> Run<'a> {
         }
         let Looked {
             target,
-            key,
+            pending,
             mut note,
-            ..
         } = looked;
         note.state = VerdictState::Reused;
         note.why =
             "the action, tools, environment and declared inputs match a verified pass".into();
-        self.decisions.insert(target, (Some(key), note));
+        self.decisions.insert(target, (Some(pending.key), note));
         let reused = ReusedPass {
             origin: pass.origin,
             passed: pass.counts.passed.get(),

@@ -100,21 +100,14 @@ fn one(
     if let Err(d) = req.config.verify_step_paths(req.root, step) {
         return failed(log, d.to_string());
     }
-    let drop_lc_all = super::environment::drops_fixed_locale(&step.env, &req.config.pass_env);
-    let mut env = if req.config.strict_env {
-        match super::environment::strict(
-            req.root,
-            super::environment::run(req, &step.env, share),
-            &req.config.pass_env,
-            req.languages.inherited_env(),
-            drop_lc_all,
-        ) {
-            Ok(env) => env,
+    let mut env = super::environment::run(req, &step.env, share);
+    if req.config.strict_env {
+        let (config, languages) = (req.config, req.languages);
+        match super::environment::strict(config, languages, req.root, &step.env, env) {
+            Ok(strict) => env = strict,
             Err(d) => return failed(log, d.cause.clone()),
         }
-    } else {
-        super::environment::run(req, &step.env, share)
-    };
+    }
     if std::env::var_os("FG_TEMP_CONTROL").is_none() {
         env.insert(
             "TMPDIR".into(),
@@ -123,18 +116,13 @@ fn one(
     }
     let launcher = match Launcher::new(req.root, &step.wrap, &env, req.dir, &log_name, slice, share)
     {
-        Ok(l) => l
-            .with_unexported_env(req.languages.unexported_env())
-            .with_removed_env(super::environment::dropped_locale_vars(
-                &step.env,
-                &req.config.pass_env,
-            ))
-            .with_isolated_environment(req.config.strict_env)
-            .with_redactor(super::run_redactor(req.config, req.filter))
-            .with_work_check(share.work_check()),
+        Ok(launcher) => launcher,
         Err(d) => return failed(log, d.cause.clone()),
     };
-    let launcher = launcher.with_unit_evidence(share.unit());
+    let redactor = super::run_redactor(req.config, req.filter);
+    let isolated = req.config.strict_env;
+    let launcher =
+        super::environment::equipped(launcher, req, share, redactor, &step.env, isolated);
     let ended = launcher.run(&step.argv, &[], Some(step.timeout), &mut |_| true);
     let finished = launcher.finish();
     let id = format!("step.{name}");

@@ -7,7 +7,6 @@ use crate::CaseId;
 use crate::command::CommandRunner;
 use crate::contract::{Filter, Listing, RunCtx, Schedule};
 use crate::driver::{self, Driven, Event};
-use crate::folder::Folder;
 use crate::judge::evidence::Evidence;
 use crate::judge::mask;
 use crate::language::Languages;
@@ -16,6 +15,7 @@ use crate::process::Launcher;
 use crate::verdict;
 use crate::verdict::TargetStatus;
 use fastgate_base::env::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_workspace::config::Run;
@@ -389,19 +389,12 @@ fn launcher(
     if let Some(language) = req.languages.of(t.run) {
         language.prepare_env(t.run, t.share, req.queue_job, &mut env)?;
     }
-    let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice, t.share)?
-        .with_unexported_env(req.languages.unexported_env())
-        .with_removed_env(super::environment::dropped_locale_vars(
-            &t.run.env,
-            &req.config.pass_env,
-        ))
-        .with_isolated_environment(isolated)
-        .with_redactor(super::run_redactor(req.config, req.filter))
-        .with_work_check(t.share.work_check());
-    let launcher = launcher
-        .in_unit(t.slice, t.index, t.part.map(|part| part.index))
-        .with_lease_slice(t.share.unit())
-        .with_unit_evidence(t.share.unit());
+    let launcher = Launcher::new(cwd, &t.run.wrap, &env, t.dir, log_name, slice, t.share)?;
+    let redactor = super::run_redactor(req.config, req.filter);
+    let launcher =
+        super::environment::equipped(launcher, req, t.share, redactor, &t.run.env, isolated)
+            .in_unit(t.slice, t.index, t.part.map(|part| part.index))
+            .with_lease_slice(t.share.unit());
     Ok((folder, launcher))
 }
 

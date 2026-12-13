@@ -72,14 +72,6 @@ pub fn status(home: &Home, project: Option<&ProjectId>) -> io::Result<Vec<Status
         .collect()
 }
 
-/// Bytes in this project's results store, excluding independently budgeted trace history.
-pub fn results_bytes(home: &Home, project: &ProjectId) -> io::Result<u64> {
-    let dirs = projects(home, Some(project))?
-        .remove(project.as_str())
-        .unwrap_or_default();
-    Ok(passes::sizes(dirs.cache.as_ref())?.0)
-}
-
 fn tree_size(dir: &Folder) -> io::Result<u64> {
     let mut bytes = 0u64;
     for name in fs::entries(dir)? {

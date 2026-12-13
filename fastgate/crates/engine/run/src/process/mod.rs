@@ -7,7 +7,7 @@ pub mod busy;
 mod charges;
 mod file_launch;
 pub(crate) use file_launch::FileLog;
-pub use file_launch::finish_case_group;
+pub use file_launch::{NativeCase, finish_case_group};
 mod launch;
 use launch::ChildArgs;
 pub mod redact;
@@ -24,7 +24,7 @@ use fastgate_exec::process::{Retire, owned};
 use fastgate_exec::process::{capture::ByteBudget, drain, writes::Usage};
 use fastgate_exec::producer::{Home, Producer, Sharing};
 
-use crate::folder::Folder;
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_store::logs::TextLog;
 use redact::Redactor;

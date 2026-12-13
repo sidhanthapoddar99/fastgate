@@ -42,7 +42,7 @@ fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
         ]),
         ..Default::default()
     };
-    let mut dir_stamps = extra_compiled_stamps(&compiled_dir, root, &snap.inputs, &launched)
+    let dir_stamps = extra_compiled_stamps(&compiled_dir, root, &snap.inputs, &launched)
         .expect("watched folder stamps");
     assert!(
         !dir_stamps.is_empty(),
@@ -52,7 +52,7 @@ fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
     assert!(
         verify_inputs_at(
             root,
-            &mut dir_stamps,
+            &dir_stamps,
             Instant::now() + Duration::from_secs(5),
             SystemTime::now()
         )
@@ -71,13 +71,13 @@ fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
         files: BTreeMap::from([(root.join("pkg/../future_dir"), CompiledDigest::Absent)]),
         ..Default::default()
     };
-    let mut absent_stamps = extra_compiled_stamps(&compiled_absent, root, &snap.inputs, &launched)
+    let absent_stamps = extra_compiled_stamps(&compiled_absent, root, &snap.inputs, &launched)
         .expect("absent stamps");
     std::fs::create_dir(root.join("future_dir")).unwrap();
     assert!(
         verify_inputs_at(
             root,
-            &mut absent_stamps,
+            &absent_stamps,
             Instant::now() + Duration::from_secs(5),
             SystemTime::now()
         )
@@ -93,14 +93,14 @@ fn extra_compiled_stamps_catch_each_change_to_what_the_build_read() {
         files: BTreeMap::from([(watched_file.clone(), CompiledDigest::File(sha_w))]),
         ..Default::default()
     };
-    let mut file_stamps = extra_compiled_stamps(&compiled_file, root, &snap.inputs, &launched)
+    let file_stamps = extra_compiled_stamps(&compiled_file, root, &snap.inputs, &launched)
         .expect("watched file stamps");
     std::fs::remove_file(&watched_file).unwrap();
     std::fs::create_dir(&watched_file).unwrap();
     assert!(
         verify_inputs_at(
             root,
-            &mut file_stamps,
+            &file_stamps,
             Instant::now() + Duration::from_secs(5),
             SystemTime::now()
         )

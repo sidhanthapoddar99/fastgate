@@ -25,8 +25,8 @@
 //! - `build.lock`: locked by whichever member's funded build runs.
 //! - `building-g`: locked, beside `build.lock`, by the funded build of group `g`.
 
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::fs::flock::{FileLock, held, open_lock_file};
-use fastgate_run::folder::Folder;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
