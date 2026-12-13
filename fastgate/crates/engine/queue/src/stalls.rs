@@ -1,3 +1,4 @@
+use fastgate_base::sync::lock;
 use std::cell::RefCell;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Mutex, MutexGuard};
@@ -48,8 +49,7 @@ pub(crate) fn hold(stall: Option<Stall>) {
 /// The production reader pool is shared by these tests. Stall only one of its workers at a time.
 pub(crate) fn serial() -> MutexGuard<'static, ()> {
     static TEST: Mutex<()> = Mutex::new(());
-    TEST.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    lock(&TEST)
 }
 
 pub(crate) struct Resume(Sender<()>, MutexGuard<'static, ()>);

@@ -996,7 +996,7 @@ pub(super) fn capture(
 ) -> fastgate_diag::Result<Captured> {
     let result = super::lock_wait::watched(ctx, |watch| {
         ctx.launcher
-            .run_bounded_watched(args, env, remaining(ctx, deadline)?, bytes, watch)
+            .run_bounded(args, env, remaining(ctx, deadline)?, bytes, None, watch)
     })?;
     if ctx.launcher.freeze()? != Retire::Clean {
         return Err(incomplete(ctx, "a Cargo command left a process running"));
@@ -1055,12 +1055,13 @@ fn capture_streamed_with_hook(
         return captured;
     };
     let result = super::lock_wait::watched(ctx, |watch| {
-        ctx.launcher.run_bounded_streamed(
+        ctx.launcher.run_bounded(
             args,
             &env,
             remaining(ctx, deadline)?,
             bytes,
-            (std::sync::Arc::clone(&stream.watch), watch),
+            Some(std::sync::Arc::clone(&stream.watch)),
+            watch,
         )
     });
     let result = match result {

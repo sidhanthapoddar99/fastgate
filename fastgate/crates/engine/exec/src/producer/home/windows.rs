@@ -14,7 +14,8 @@ use crate::isolation::spec::{Level, UnitName, UnitSpec};
 use crate::isolation::stop::StopStep;
 use crate::isolation::{Backend, Unit};
 use crate::process::{Retire, owned};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use fastgate_base::sync::lock;
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 /// How long making a target's Job may take.
@@ -28,7 +29,7 @@ const EMPTY_POLL: Duration = Duration::from_millis(10);
 static LIVE: Mutex<Vec<Weak<Unit>>> = Mutex::new(Vec::new());
 
 fn live() -> MutexGuard<'static, Vec<Weak<Unit>>> {
-    LIVE.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&LIVE)
 }
 
 /// Keeps `unit` where a stop finds it.

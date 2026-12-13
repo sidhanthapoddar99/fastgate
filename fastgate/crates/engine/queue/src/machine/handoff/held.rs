@@ -12,6 +12,7 @@
 //! No starter's interrupt reaches the launcher through a socket here. A starter that is
 //! interrupted marks the run cancelled, which the launcher reads before it authorizes the start.
 
+use fastgate_base::sync::lock;
 use fastgate_exec::isolation::handle::{Census, Handle};
 use fastgate_exec::isolation::spec::{Level, UnitName, UnitSpec};
 use fastgate_exec::isolation::stop::StopStep;
@@ -20,7 +21,7 @@ use std::ffi::OsString;
 use std::io;
 use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub(crate) const PAYLOAD: &str = "--fastgate-payload";
@@ -254,11 +255,6 @@ impl Run {
             Run::Plain(child) => child.try_wait(),
         }
     }
-}
-
-fn lock(slot: &Mutex<Slot>) -> MutexGuard<'_, Slot> {
-    slot.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// The run's payload: started in the run's unit once authorized.

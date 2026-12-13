@@ -106,6 +106,13 @@ impl Identity {
         }
     }
 
+    /// The revision of the plain file at `path`. `None` for anything else, a link included, and for
+    /// a file that cannot be read.
+    pub fn of_plain_file(path: &Path) -> Option<Self> {
+        let meta = std::fs::symlink_metadata(path).ok()?;
+        meta.is_file().then(|| Self::from_path(path, &meta).ok())?
+    }
+
     pub const fn device(&self) -> u64 {
         self.device
     }

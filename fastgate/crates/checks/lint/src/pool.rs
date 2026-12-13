@@ -1,6 +1,7 @@
 //! Work spread over threads: each item once, at most a given number at a time, the results in the
 //! items' order.
 
+use fastgate_base::sync::lock;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -18,7 +19,7 @@ pub fn each<T: Sync, R: Send>(
             let at = next.fetch_add(1, Ordering::Relaxed);
             let Some(item) = items.get(at) else { break };
             let r = work(item);
-            slots.lock().unwrap_or_else(|p| p.into_inner())[at] = Some(r);
+            lock(&slots)[at] = Some(r);
         }
     };
     if !items.is_empty() && workers(threads.clamp(1, items.len()), &lane) == 0 {

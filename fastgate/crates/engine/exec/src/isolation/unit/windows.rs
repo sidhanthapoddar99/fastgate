@@ -14,6 +14,7 @@ use crate::isolation::poll;
 use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::stop::{StopSent, StopStep};
 use fastgate_base::process::Identity;
+use fastgate_base::sync::lock;
 use std::io;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -36,7 +37,7 @@ impl RunWatch {
     /// Reads the run Job's violation flags once, and gives the watch.
     fn sample(&self) -> Result<ViolationWatch, String> {
         let reached = self.job.reached().map_err(|e| e.to_string())?;
-        let mut watch = self.watch.lock().unwrap_or_else(|p| p.into_inner());
+        let mut watch = lock(&self.watch);
         watch.note(Instant::now(), reached);
         Ok(watch.clone())
     }

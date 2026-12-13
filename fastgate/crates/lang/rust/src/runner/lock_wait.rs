@@ -3,6 +3,7 @@
 //! end, closes it. The close is read when that line arrives, so a wait includes the moment from
 //! taking the lock to Cargo's next line.
 
+use fastgate_base::sync::lock;
 use fastgate_exec::process::drain::Watch;
 use fastgate_run::contract::RunCtx;
 use std::sync::{Arc, Mutex};
@@ -58,9 +59,7 @@ impl LockWatch {
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
     }
 }
 

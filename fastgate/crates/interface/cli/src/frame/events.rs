@@ -23,6 +23,7 @@ use crate::runview::{
     failures::{self, Failure},
     verdict::{self, Action},
 };
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::cli as code};
 use serde_json::{Value, json};
 use std::{
@@ -288,9 +289,7 @@ impl Live {
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 
     pub(crate) fn failure(&self, run_id: Option<&str>, part: Option<&str>, failure: Failure) {
@@ -330,10 +329,7 @@ impl Live {
     }
 
     pub(crate) fn wait(&self, ticket: &str, target: &str, place: usize, reason: &str) {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = lock(&self.state);
         if state.waits == MAX_WAITS {
             return;
         }

@@ -257,6 +257,7 @@ fn a_kill_that_fails_before_the_child_exits_zero_is_never_a_natural_end() {
             io::Write::write_all(&mut release, b"release\n").expect("release the child");
             false
         },
+        None,
     )
     .expect("monitors start");
     assert_eq!(d.exit, Some(0));
@@ -328,6 +329,7 @@ fn a_stream_that_ends_in_a_broken_pipe_is_whole_and_not_a_fault() {
                 Instant::now(),
                 ByteBudget::new(1024),
                 &mut || true,
+                None,
             )
         } else {
             wait(
@@ -367,15 +369,12 @@ fn a_watched_capture_sees_stderr_as_it_arrives_and_keeps_both_streams_whole() {
     let watch: Watch = Arc::new(move |piece: &[u8]| {
         into.lock().unwrap().push((piece.to_vec(), Instant::now()));
     });
-    let mut d = capture_watched(
-        child,
-        &limits,
-        Instant::now(),
-        ByteBudget::new(1024),
-        &mut || true,
-        watch,
-    )
-    .expect("monitors start");
+    let output = Bounded {
+        err: Some(watch),
+        ..ByteBudget::new(1024).into()
+    };
+    let mut d = capture(child, &limits, Instant::now(), output, &mut || true, None)
+        .expect("monitors start");
     assert_eq!(d.termination, Termination::Natural);
     let [out, err] = d.take_captured();
     assert_eq!(out, b"out\n", "stdout is captured, never watched");

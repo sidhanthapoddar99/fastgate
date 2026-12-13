@@ -2,6 +2,7 @@
 
 use super::ByteBudget;
 use super::{Msg, Pipes, Spawner, Watch};
+use fastgate_base::sync::lock;
 use std::io::{self, BufRead, BufReader, Read};
 use std::sync::{Arc, Mutex, mpsc::Sender};
 use std::time::Instant;
@@ -45,7 +46,7 @@ pub(super) fn reader(
                 }
             }
             let at = Instant::now();
-            crate::process::lock(&pipes).close(at);
+            lock(&pipes).close(at);
             let _ = tx.send(Msg::Closed);
         }),
     )

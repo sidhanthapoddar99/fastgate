@@ -13,6 +13,7 @@
 mod reader;
 use super::capture::ByteBudget;
 use crate::producer::{Ending, Exited, Leader, Producer, Stream};
+use fastgate_base::sync::lock;
 use reader::{Reading, reader};
 use std::io;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -58,7 +59,7 @@ pub enum Termination {
 }
 
 /// What an observer saw of a producer's workload while its output drains.
-pub(super) enum Observation {
+pub enum Observation {
     /// Only a start that places its producer after it runs has a workload not yet seen.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Starting,
@@ -138,86 +139,34 @@ pub fn wait(
     wait_with(child, limits, started, out, err, kill, &mut spawn)
 }
 
-/// Waits for a child with a shared byte allowance for both output streams.
+/// Sees each piece of a bounded stream the moment it is read, so a caller can time what a tool
+/// printed, or act on its records, while it still runs.
+pub type Watch = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
+/// The shared byte allowance of a bounded wait, and who sees each stream as it arrives.
+pub struct Bounded {
+    pub budget: ByteBudget,
+    pub out: Option<Watch>,
+    pub err: Option<Watch>,
+}
+
+impl From<ByteBudget> for Bounded {
+    fn from(budget: ByteBudget) -> Self {
+        Self {
+            budget,
+            out: None,
+            err: None,
+        }
+    }
+}
+
+/// Waits for a child with a shared byte allowance for both output streams. The captured bytes are
+/// whole and in order, whoever watches them. `observe` is asked what the workload does meanwhile.
 pub fn capture(
     child: Producer,
     limits: &Limits,
     started: Instant,
-    bytes: ByteBudget,
-    kill: &mut dyn FnMut() -> bool,
-) -> Result<Drained, MonitorFailed> {
-    capture_observed(child, limits, started, bytes, kill, None)
-}
-
-/// Sees each piece of a bounded stderr the moment it is read, so a caller can time what a tool
-/// printed while it ran. The captured bytes stay whole and in order either way.
-pub type Watch = Arc<dyn Fn(&[u8]) + Send + Sync>;
-
-/// [`capture`], with `err` shown each piece of stderr as it arrives.
-pub fn capture_watched(
-    child: Producer,
-    limits: &Limits,
-    started: Instant,
-    bytes: ByteBudget,
-    kill: &mut dyn FnMut() -> bool,
-    err: Watch,
-) -> Result<Drained, MonitorFailed> {
-    monitor(
-        child,
-        limits,
-        started,
-        &mut |_| {},
-        &mut |_| {},
-        kill,
-        &mut spawn,
-        Some(Bounded {
-            budget: bytes,
-            out: None,
-            err: Some(err),
-        }),
-        None,
-    )
-}
-
-/// [`capture_watched`], with `out` also shown each piece of stdout as it arrives, so a caller can
-/// act on a tool's records while it still runs.
-pub fn capture_streamed(
-    child: Producer,
-    limits: &Limits,
-    started: Instant,
-    bytes: ByteBudget,
-    kill: &mut dyn FnMut() -> bool,
-    (out, err): (Watch, Watch),
-) -> Result<Drained, MonitorFailed> {
-    monitor(
-        child,
-        limits,
-        started,
-        &mut |_| {},
-        &mut |_| {},
-        kill,
-        &mut spawn,
-        Some(Bounded {
-            budget: bytes,
-            out: Some(out),
-            err: Some(err),
-        }),
-        None,
-    )
-}
-
-/// The shared byte allowance of a bounded wait, and who sees each stream as it arrives.
-struct Bounded {
-    budget: ByteBudget,
-    out: Option<Watch>,
-    err: Option<Watch>,
-}
-
-pub(super) fn capture_observed(
-    child: Producer,
-    limits: &Limits,
-    started: Instant,
-    bytes: ByteBudget,
+    output: impl Into<Bounded>,
     kill: &mut dyn FnMut() -> bool,
     observe: Option<&mut dyn FnMut() -> Observation>,
 ) -> Result<Drained, MonitorFailed> {
@@ -229,11 +178,7 @@ pub(super) fn capture_observed(
         &mut |_| {},
         kill,
         &mut spawn,
-        Some(Bounded {
-            budget: bytes,
-            out: None,
-            err: None,
-        }),
+        Some(output.into()),
         observe,
     )
 }
@@ -305,10 +250,7 @@ fn monitor(
     // An exit that came after the wait stopped watching still hands back its child, so the
     // launcher reaps it with the rest.
     if loop_.d.child.is_none() {
-        let mut slot = loop_
-            .slot
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut slot = lock(&loop_.slot);
         loop_.d.child = slot.take().map(|e| Exited(e.leader));
     }
     Ok(loop_.d)
@@ -408,11 +350,11 @@ fn watch_exit(
     spawn(
         "waitpid",
         Box::new(move || {
-            let child = super::lock(&working).take().expect("registered child");
+            let child = lock(&working).take().expect("registered child");
             watch(child, slot, tx);
         }),
     )
-    .map_err(|err| (err, super::lock(&owned).take().expect("unmonitored child")))
+    .map_err(|err| (err, lock(&owned).take().expect("unmonitored child")))
 }
 
 fn watch(leader: Leader, slot: Slot, tx: Sender<Msg>) {
@@ -422,16 +364,10 @@ fn watch(leader: Leader, slot: Slot, tx: Sender<Msg>) {
         at: Instant::now(),
         leader,
     };
-    match slot.lock() {
-        Ok(mut s) => *s = Some(exit),
-        Err(poisoned) => *poisoned.into_inner() = Some(exit),
-    }
+    *lock(&slot) = Some(exit);
     if tx.send(Msg::Exited).is_err() {
         // Nobody waits any more: the child is reaped here, so it never lingers.
-        let taken = match slot.lock() {
-            Ok(mut s) => s.take(),
-            Err(poisoned) => poisoned.into_inner().take(),
-        };
+        let taken = lock(&slot).take();
         if let Some(e) = taken
             && let Err(why) = crate::producer::reap(Exited(e.leader))
         {
@@ -472,7 +408,7 @@ impl Loop {
                 if self.exited.is_none() && self.take_exit(grace, Some(at)) {
                     continue;
                 }
-                if self.exited.is_some() && super::lock(&self.pipes).closed_by(at) {
+                if self.exited.is_some() && lock(&self.pipes).closed_by(at) {
                     self.deadline = None;
                     continue; // The pipes are closed; only buffered output remains.
                 }
@@ -544,10 +480,7 @@ impl Loop {
     /// that deadline. From the exit on, only the grace is left, counted from the exit itself,
     /// unless a kill already set its own wait.
     fn take_exit(&mut self, grace: Duration, by: Option<Instant>) -> bool {
-        let mut slot = match self.slot.lock() {
-            Ok(s) => s,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+        let mut slot = lock(&self.slot);
         if slot.as_ref().is_none_or(|e| by.is_some_and(|by| e.at > by)) {
             return false;
         }

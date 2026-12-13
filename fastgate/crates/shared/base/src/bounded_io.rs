@@ -2,6 +2,7 @@
 //! deadline before each nonblocking read. A small pool keeps stalled kernel calls out of the
 //! caller's deadline and bounds how many such operations can remain outstanding.
 
+use crate::sync::lock;
 use std::cell::Cell;
 use std::fs::File;
 use std::io::{self, Read};
@@ -26,11 +27,9 @@ fn pool<'a>(
     storage
         .get_or_init(|| {
             start_workers(name, move || {
-                if let Some((lock, available)) = space {
+                if let Some((space, available)) = space {
                     // Coordinate the notification with the predicate check in submit.
-                    let _space = lock
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    let _space = lock(space);
                     available.notify_all();
                 }
             })

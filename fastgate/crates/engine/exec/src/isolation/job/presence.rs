@@ -12,6 +12,7 @@
 use super::query::{JobQuery, Opened};
 use crate::isolation::handle::Presence;
 use fastgate_base::process::{Alive, Identity};
+use fastgate_base::sync::lock;
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -33,7 +34,7 @@ pub struct Deaths(Mutex<HashMap<String, (Identity, Instant)>>);
 
 impl Deaths {
     fn seen(&self) -> MutexGuard<'_, HashMap<String, (Identity, Instant)>> {
-        self.0.lock().unwrap_or_else(|poison| poison.into_inner())
+        lock(&self.0)
     }
 
     /// When the death of `launcher` behind `name` was first seen, noting `now` if it is new. A

@@ -4,7 +4,6 @@ use super::{Target, members, name_targets, unreadable};
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, codes::config as code};
 use serde::{Deserialize, de::DeserializeOwned};
-use std::io::Read;
 use std::path::Path;
 
 const CARGO: &str = "Cargo.toml";
@@ -264,27 +263,15 @@ fn parse<T>(
 }
 
 fn read(path: &Path) -> Result<Option<String>, Vec<Diagnostic>> {
-    const LIMIT: u64 = 8 << 20;
-    let refused = |why| vec![unreadable(path, why)];
-    let file = match regular::open(path) {
-        Ok(Some(file)) => file,
-        Ok(None) => return Ok(None),
-        Err(Refused::Failed(e)) => return Err(vec![unreadable(path, e)]),
-        #[cfg(unix)]
-        Err(Refused::NotRegular("a symbolic link")) => {
-            let link = std::io::Error::from_raw_os_error(libc::ELOOP);
-            return Err(vec![unreadable(path, link)]);
-        }
-        Err(Refused::NotRegular(_) | Refused::TooLong) => {
-            return Err(refused("manifest is not a regular file"));
-        }
-    };
-    let mut text = String::new();
-    file.take(LIMIT + 1)
-        .read_to_string(&mut text)
-        .map_err(|e| vec![unreadable(path, e)])?;
-    if text.len() as u64 > LIMIT {
-        return Err(refused("manifest exceeds the size limit"));
+    const LIMIT: usize = 8 << 20;
+    let refused = |why| Err(vec![unreadable(path, why)]);
+    match regular::read(path, LIMIT) {
+        Ok(None) => Ok(None),
+        Ok(Some(bytes)) => std::io::read_to_string(&*bytes)
+            .map(Some)
+            .map_err(|e| vec![unreadable(path, e)]),
+        Err(Refused::Failed(e)) => Err(vec![unreadable(path, e)]),
+        Err(Refused::NotRegular(_)) => refused("manifest is not a regular file"),
+        Err(Refused::TooLong) => refused("manifest exceeds the size limit"),
     }
-    Ok(Some(text))
 }

@@ -117,7 +117,7 @@ fn verify_entry(
         && entry
             .manifests
             .iter()
-            .all(|(path, expected)| stamp_regular_file(path).as_ref() == Some(expected))
+            .all(|(path, expected)| Identity::of_plain_file(path).as_ref() == Some(expected))
 }
 
 fn key_digest(keys: &CaseKeys, query: &ToolQuery, effective: &[(OsString, OsString)]) -> String {
@@ -197,16 +197,8 @@ fn metadata_manifests(query: &ToolQuery, answer: &str) -> Option<Vec<(PathBuf, I
     }
     paths
         .into_iter()
-        .map(|path| stamp_regular_file(&path).map(|id| (path, id)))
+        .map(|path| Identity::of_plain_file(&path).map(|id| (path, id)))
         .collect()
-}
-
-fn stamp_regular_file(path: &Path) -> Option<Identity> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    if !meta.is_file() {
-        return None;
-    }
-    Identity::from_path(path, &meta).ok()
 }
 
 #[cfg(test)]

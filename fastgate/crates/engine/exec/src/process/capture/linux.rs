@@ -11,8 +11,9 @@ use crate::isolation::systemd::cgroup::manager;
 use crate::isolation::systemd::retire as slice_retire;
 use crate::isolation::systemd::scope;
 use crate::isolation::systemd::scope_kills::ScopeKills;
-use crate::process::{Retire, drain, guard, lock, owned};
+use crate::process::{Retire, drain, guard, owned};
 use crate::scratch::Scratch;
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes};
 use std::collections::BTreeMap;
 use std::io;
@@ -276,7 +277,7 @@ impl Session {
         let observed = poll
             .as_mut()
             .map(|poll| poll as &mut dyn FnMut() -> drain::Observation);
-        let captured = drain::capture_observed(
+        let captured = drain::capture(
             crate::producer::Producer::from_child(child),
             &limits,
             started,

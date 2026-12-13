@@ -14,7 +14,7 @@ pub mod report;
 #[cfg(test)]
 mod tests;
 
-use fastgate_base::process::{Birth, Identity};
+use fastgate_base::process::Identity;
 use std::io;
 
 /// The variable a test build reads to take the portable link on Linux.
@@ -88,7 +88,7 @@ fn test_selects_portable() -> bool {
 /// This process as a worker's plan names its coordinator: its ID and its birth as one number.
 pub fn this_process() -> io::Result<(u32, u64)> {
     let me = Identity::this()?;
-    Ok((me.pid, birth_number(&me.birth)))
+    Ok((me.pid, me.birth.number()))
 }
 
 /// The birth of process `pid` as one number, or `None` when there is no such process or it cannot
@@ -97,7 +97,7 @@ pub fn birth_of(pid: u32) -> Option<u64> {
     Identity::of(pid)
         .ok()
         .flatten()
-        .map(|who| birth_number(&who.birth))
+        .map(|who| who.birth.number())
 }
 
 /// Whether process `pid` born at `birth` still runs.
@@ -110,21 +110,6 @@ pub fn same_process(pid: u32, birth: u64) -> bool {
 pub fn is_parent((pid, birth): (u32, u64)) -> bool {
     matches!(
         Identity::parent(),
-        Ok(Some(parent)) if parent.pid == pid && birth_number(&parent.birth) == birth
+        Ok(Some(parent)) if parent.pid == pid && parent.birth.number() == birth
     )
-}
-
-/// A birth as one number that orders births of one boot: Linux start ticks, macOS microseconds
-/// since the epoch, Windows creation time. Records that name a process by `(pid, birth)` keep it.
-fn birth_number(birth: &Birth) -> u64 {
-    match birth {
-        Birth::LinuxTicks { ticks, .. } => *ticks,
-        Birth::Darwin {
-            start_sec,
-            start_usec,
-        } => start_sec
-            .saturating_mul(1_000_000)
-            .saturating_add(*start_usec),
-        Birth::Windows { creation } => *creation,
-    }
 }

@@ -2,6 +2,7 @@
 //! copy's variables and identifiers. Cleanup may use the original hook after the worker exits.
 
 use crate::control::message::{receive, send};
+use fastgate_base::process::boot_id;
 use fastgate_diag::{Diagnostic, codes::db as code};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -70,7 +71,7 @@ impl Worker {
                 pid,
                 birth: crate::procs::start_time(pid)?
                     .ok_or_else(|| io::Error::other("the expected worker process has exited"))?,
-                boot: boot_id()?,
+                boot: boot_id()?.to_owned(),
                 socket: socket_id(path)?,
             };
             identity.connect(Deadline::new(PROBE_TIME, None))?;
@@ -137,11 +138,6 @@ impl Identity {
         }
         Ok(stream)
     }
-}
-
-/// The boot ID as the kernel wrote it. It is only compared with an earlier read, so it is kept raw.
-fn boot_id() -> io::Result<String> {
-    std::fs::read_to_string(fastgate_base::proc::BOOT_ID)
 }
 
 fn socket_id(path: &Path) -> io::Result<(u64, u64)> {

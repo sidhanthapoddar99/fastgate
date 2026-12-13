@@ -3,6 +3,7 @@
 //! once Cargo exits the target proves that whole tree retired. So before that proof no new early
 //! case or listing starts, and the proof waits until the running ones have ended.
 
+use fastgate_base::sync::lock;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
@@ -61,7 +62,7 @@ impl Quiet {
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.state)
     }
 }
 

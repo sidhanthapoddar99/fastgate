@@ -11,9 +11,10 @@ use super::members;
 use crate::capabilities::Proof;
 use crate::isolation::handle::Swept;
 use crate::isolation::sweep::{PASS_EVERY, sweep_end};
+use fastgate_base::process::linux::{exited_within, signal_pinned};
 use rustix::fd::OwnedFd;
 use rustix::fs::{AtFlags, CWD, Mode, OFlags};
-use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+use rustix::process::Signal;
 use std::path::Path;
 use std::time::Instant;
 
@@ -138,32 +139,18 @@ fn still_named(dir: &Path, pin: &OwnedFd) -> Result<bool, String> {
 
 /// Sends SIGKILL to `pid` through its pidfd, once it is read inside `dir` after the pidfd is open.
 fn kill_member(pid: u32, dir: &Path) -> Result<(), String> {
-    let Some(raw) = i32::try_from(pid).ok().and_then(Pid::from_raw) else {
-        return Err(format!("{pid} is no process ID"));
-    };
-    let pinned = match pidfd_open(raw, PidfdFlags::empty()) {
-        Ok(fd) => fd,
-        Err(rustix::io::Errno::SRCH) => return Ok(()),
-        Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
-    };
-    let placed = match cgroup::of_process(pid) {
-        Ok(placed) => placed,
-        // A process that exited after its pidfd opened leaves nothing to kill.
-        Err(_)
-            if fastgate_base::process::linux::exited_within(&pinned, std::time::Duration::ZERO)
-                == Ok(true) =>
-        {
-            return Ok(());
-        }
-        Err(why) => return Err(why),
-    };
-    if !placed.starts_with(dir) {
-        return Ok(());
-    }
-    match pidfd_send_signal(&pinned, Signal::KILL) {
-        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-        Err(e) => Err(format!("process {pid} could not be killed: {e}")),
-    }
+    signal_pinned(
+        pid,
+        Signal::KILL,
+        "could not be killed",
+        |pinned| match cgroup::of_process(pid) {
+            Ok(placed) => Ok(placed.starts_with(dir)),
+            // A process that exited after its pidfd opened leaves nothing to kill.
+            Err(_) if exited_within(pinned, std::time::Duration::ZERO) == Ok(true) => Ok(false),
+            Err(why) => Err(why),
+        },
+    )
+    .map(drop)
 }
 
 #[cfg(test)]

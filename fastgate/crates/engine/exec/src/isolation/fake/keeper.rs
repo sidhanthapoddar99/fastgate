@@ -6,6 +6,7 @@
 //! lost when its parent dies first.
 
 use super::scan::TAG;
+use fastgate_base::sync::lock;
 use std::io;
 use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -82,10 +83,7 @@ impl Keeper {
 
 /// Closes the owner's end, as the owner's death would.
 pub(super) fn cut(owner: &OwnerEnd) {
-    owner
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take();
+    lock(owner).take();
 }
 
 impl Drop for Keeper {

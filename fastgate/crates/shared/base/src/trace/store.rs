@@ -1,9 +1,10 @@
-//! Lock-minimal per-process recorder for monotonic spans and atomic counters.
+//! Per-process recorder for monotonic spans and counts of repeated work.
 
 use super::types::{Counts, ProcessRole, StageSpan, TracePacket, us_to_ms};
+use crate::sync::lock;
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
 
 struct AggEntry {
     start_us: u64,
@@ -23,17 +24,7 @@ pub(crate) struct Recorder {
     origin_us: u64,
     role: AtomicU8,
     spans: Mutex<SpanStore>,
-    git_processes: AtomicU64,
-    config_loads: AtomicU64,
-    cargo_metadata_calls: AtomicU64,
-    rustc_version_calls: AtomicU64,
-    list_calls: AtomicU64,
-    worker_processes: AtomicU64,
-    case_temp_dirs: AtomicU64,
-    poll_wakeups: AtomicU64,
-    input_snapshots: AtomicU64,
-    child_processes: AtomicU64,
-    re_execs: AtomicU64,
+    counts: Mutex<Counts>,
     launcher_exit_us: AtomicU64,
     omitted: AtomicBool,
 }
@@ -47,17 +38,7 @@ impl Recorder {
                 default_target: target,
                 ..SpanStore::default()
             }),
-            git_processes: AtomicU64::new(0),
-            config_loads: AtomicU64::new(0),
-            cargo_metadata_calls: AtomicU64::new(0),
-            rustc_version_calls: AtomicU64::new(0),
-            list_calls: AtomicU64::new(0),
-            worker_processes: AtomicU64::new(0),
-            case_temp_dirs: AtomicU64::new(0),
-            poll_wakeups: AtomicU64::new(0),
-            input_snapshots: AtomicU64::new(0),
-            child_processes: AtomicU64::new(0),
-            re_execs: AtomicU64::new(0),
+            counts: Mutex::default(),
             launcher_exit_us: AtomicU64::new(0),
             omitted: AtomicBool::new(false),
         }
@@ -76,7 +57,7 @@ impl Recorder {
     }
 
     pub(crate) fn default_target(&self) -> Option<String> {
-        let store = self.spans.lock().unwrap_or_else(PoisonError::into_inner);
+        let store = lock(&self.spans);
         store.default_target.clone()
     }
 
@@ -92,7 +73,7 @@ impl Recorder {
         start_us: u64,
         end_us: u64,
     ) {
-        let mut store = self.spans.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut store = lock(&self.spans);
         let resolved_target = target.or_else(|| store.default_target.clone());
         let start = self.relative_us(start_us);
         let end = self.relative_us(end_us).max(start);
@@ -115,7 +96,7 @@ impl Recorder {
         end_us: u64,
     ) {
         let role = self.role();
-        let mut store = self.spans.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut store = lock(&self.spans);
         let resolved_target = target.or_else(|| store.default_target.clone());
         let start = self.relative_us(start_us);
         let end = self.relative_us(end_us).max(start);
@@ -138,16 +119,17 @@ impl Recorder {
     }
 
     pub(crate) fn merge(&self, packet: TracePacket) {
-        self.add_counts(&packet.counts);
+        self.count(|counts| counts.merge(&packet.counts));
         if packet.omitted {
             self.omitted.store(true, Ordering::Relaxed);
         }
-        let mut store = self.spans.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut store = lock(&self.spans);
         store.discrete.extend(packet.stages);
     }
 
     pub(crate) fn snapshot(&self) -> TracePacket {
-        let store = self.spans.lock().unwrap_or_else(PoisonError::into_inner);
+        let counts = self.counts();
+        let store = lock(&self.spans);
         let mut stages = Vec::with_capacity(store.discrete.len() + store.aggregated.len());
         stages.extend(store.discrete.iter().cloned());
         for ((role, target, name), entry) in &store.aggregated {
@@ -163,7 +145,7 @@ impl Recorder {
         }
         let mut packet = TracePacket {
             stages,
-            counts: self.counts(),
+            counts,
             exited_us: None,
             omitted: self.omitted.load(Ordering::Relaxed),
         };
@@ -181,76 +163,12 @@ impl Recorder {
     }
 
     pub(crate) fn counts(&self) -> Counts {
-        Counts {
-            git_processes: self.git_processes.load(Ordering::Relaxed),
-            config_loads: self.config_loads.load(Ordering::Relaxed),
-            cargo_metadata_calls: self.cargo_metadata_calls.load(Ordering::Relaxed),
-            rustc_version_calls: self.rustc_version_calls.load(Ordering::Relaxed),
-            list_calls: self.list_calls.load(Ordering::Relaxed),
-            worker_processes: self.worker_processes.load(Ordering::Relaxed),
-            case_temp_dirs: self.case_temp_dirs.load(Ordering::Relaxed),
-            poll_wakeups: self.poll_wakeups.load(Ordering::Relaxed),
-            input_snapshots: self.input_snapshots.load(Ordering::Relaxed),
-            child_processes: self.child_processes.load(Ordering::Relaxed),
-            re_execs: self.re_execs.load(Ordering::Relaxed),
-        }
+        lock(&self.counts).clone()
     }
 
-    fn add_counts(&self, c: &Counts) {
-        self.git_processes
-            .fetch_add(c.git_processes, Ordering::Relaxed);
-        self.config_loads
-            .fetch_add(c.config_loads, Ordering::Relaxed);
-        self.cargo_metadata_calls
-            .fetch_add(c.cargo_metadata_calls, Ordering::Relaxed);
-        self.rustc_version_calls
-            .fetch_add(c.rustc_version_calls, Ordering::Relaxed);
-        self.list_calls.fetch_add(c.list_calls, Ordering::Relaxed);
-        self.worker_processes
-            .fetch_add(c.worker_processes, Ordering::Relaxed);
-        self.case_temp_dirs
-            .fetch_add(c.case_temp_dirs, Ordering::Relaxed);
-        self.poll_wakeups
-            .fetch_add(c.poll_wakeups, Ordering::Relaxed);
-        self.input_snapshots
-            .fetch_add(c.input_snapshots, Ordering::Relaxed);
-        self.child_processes
-            .fetch_add(c.child_processes, Ordering::Relaxed);
-        self.re_execs.fetch_add(c.re_execs, Ordering::Relaxed);
-    }
-
-    pub(crate) fn inc_git_process(&self) {
-        self.git_processes.fetch_add(1, Ordering::Relaxed);
-    }
-    pub(crate) fn inc_config_load(&self) {
-        self.config_loads.fetch_add(1, Ordering::Relaxed);
-    }
-    pub(crate) fn inc_cargo_metadata(&self) {
-        self.cargo_metadata_calls.fetch_add(1, Ordering::Relaxed);
-    }
-    pub(crate) fn inc_rustc_version(&self) {
-        self.rustc_version_calls.fetch_add(1, Ordering::Relaxed);
-    }
-    pub(crate) fn inc_list_call(&self) {
-        self.list_calls.fetch_add(1, Ordering::Relaxed);
-    }
-    pub(crate) fn inc_worker_process(&self) {
-        self.worker_processes.fetch_add(1, Ordering::Relaxed);
-    }
-    pub(crate) fn inc_case_temp_dir(&self) {
-        self.case_temp_dirs.fetch_add(1, Ordering::Relaxed);
-    }
-    pub(crate) fn inc_poll_wakeup(&self) {
-        self.poll_wakeups.fetch_add(1, Ordering::Relaxed);
-    }
-    pub(crate) fn inc_input_snapshot(&self) {
-        self.input_snapshots.fetch_add(1, Ordering::Relaxed);
-    }
-    pub(crate) fn inc_child_process(&self) {
-        self.child_processes.fetch_add(1, Ordering::Relaxed);
-    }
-    pub(crate) fn inc_re_exec(&self) {
-        self.re_execs.fetch_add(1, Ordering::Relaxed);
+    /// Adds to the counts. No caller holds the spans meanwhile, so the two locks never meet.
+    pub(crate) fn count(&self, add: impl FnOnce(&mut Counts)) {
+        add(&mut lock(&self.counts));
     }
 }
 

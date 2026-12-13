@@ -3,13 +3,14 @@
 //! for its caller, so every spawn in the process registers here, and the reaper waits only for a
 //! child this register does not hold. The setting is process-wide, so there is one register.
 
+use crate::sync::lock;
 use rustix::fd::{AsFd, OwnedFd};
 use rustix::io::Errno;
 use rustix::process::{Pid, PidfdFlags, WaitId, WaitIdOptions, pidfd_open, waitid};
 use std::collections::HashMap;
 use std::io;
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::{LazyLock, Mutex, PoisonError};
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// Wait for an exited child without blocking.
@@ -28,7 +29,7 @@ pub fn spawn(command: &mut Command) -> io::Result<Child> {
 
 /// Start a child with `start` and register it before the reaper can see it.
 pub fn spawn_with(start: impl FnOnce() -> io::Result<Child>) -> io::Result<Child> {
-    let mut direct = DIRECT.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut direct = lock(&DIRECT);
     if direct.len() >= 64 {
         prune(&mut direct);
     }

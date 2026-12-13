@@ -15,12 +15,13 @@ use crate::config::keys::global::GLOBAL_FILE;
 use crate::config::load::migrate::{RENAMES, normalize_standalone, parts};
 use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, find};
 use crate::config::tree::{json_doc, toml_doc};
+use fastgate_base::fs::atomic::{self, Written};
 use fastgate_base::fs::file as fs_file;
-use fastgate_diag::{Diagnostic, codes};
+use fastgate_diag::{Diagnostic, Location, codes};
 use serde::Serialize;
 use std::collections::BTreeSet;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// Printed when migrating the global config file.
@@ -57,6 +58,9 @@ pub struct MigrateReport {
     pub extra_json_old_keys: Vec<ExtraOldKey>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub global_note: Option<&'static str>,
+    /// One for each file that was written, but may not survive a power cut.
+    #[serde(skip)]
+    pub warnings: Vec<Diagnostic>,
 }
 
 impl MigrateReport {
@@ -75,11 +79,12 @@ pub fn migrate_project(
     let (root, project_file) = find(which).map_err(|d| vec![*d])?;
     let targets = collect_project_files(&root, &project_file, user_home)?;
     let extra_json_old_keys = inspect_extra_json(&root, &project_file.with_file_name(EXTRA_FILE))?;
-    let files = run_migration(&targets, &root, false, opts, |_| {})?;
+    let (files, warnings) = run_migration(&targets, &root, false, opts, |_| {})?;
     Ok(MigrateReport {
         files,
         extra_json_old_keys,
         global_note: None,
+        warnings,
     })
 }
 
@@ -91,16 +96,17 @@ pub fn migrate_global(dir: &Path, opts: MigrateOptions) -> Result<MigrateReport,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
         Err(e) => return Err(read_err(&file, &e)),
     };
-    let files = if exists {
+    let (files, warnings) = if exists {
         let target = resolve_editable_path(&file)?;
         run_migration(&[target], dir, true, opts, |_| {})?
     } else {
-        Vec::new()
+        Default::default()
     };
     Ok(MigrateReport {
         files,
         extra_json_old_keys: Vec::new(),
         global_note: Some(GLOBAL_COEXISTENCE_NOTE),
+        warnings,
     })
 }
 
@@ -153,6 +159,9 @@ fn dedupe_by_file_id(paths: Vec<PathBuf>) -> Result<Vec<PathBuf>, Vec<Diagnostic
     Ok(out)
 }
 
+/// What changed, and a warning for each file whose write may not survive a power cut.
+type Changes = (Vec<FileChange>, Vec<Diagnostic>);
+
 struct Planned {
     path: PathBuf,
     old_text: String,
@@ -166,7 +175,7 @@ fn run_migration(
     is_global: bool,
     opts: MigrateOptions,
     before_write: impl FnOnce(&[PathBuf]),
-) -> Result<Vec<FileChange>, Vec<Diagnostic>> {
+) -> Result<Changes, Vec<Diagnostic>> {
     let mut planned = Vec::new();
     let mut faults = Vec::new();
     for path in paths {
@@ -180,18 +189,19 @@ fn run_migration(
         return Err(faults);
     }
     if opts.dry_run || opts.check {
-        return Ok(planned
+        let changes = planned
             .into_iter()
             .map(|p| FileChange {
                 path: p.path,
                 diff: p.diff,
                 written: false,
             })
-            .collect());
+            .collect();
+        return Ok((changes, Vec::new()));
     }
     let write_paths: Vec<PathBuf> = planned.iter().map(|p| p.path.clone()).collect();
     before_write(&write_paths);
-    write_planned(planned)
+    write_planned_with(planned, atomic_write)
 }
 
 fn plan_one(path: &Path, root: &Path, is_global: bool) -> Result<Option<Planned>, Vec<Diagnostic>> {
@@ -213,31 +223,33 @@ fn plan_one(path: &Path, root: &Path, is_global: bool) -> Result<Option<Planned>
     }))
 }
 
-fn write_planned(planned: Vec<Planned>) -> Result<Vec<FileChange>, Vec<Diagnostic>> {
-    write_planned_with(planned, atomic_write)
-}
-
 fn write_planned_with(
     planned: Vec<Planned>,
-    mut write_file: impl FnMut(&Path, &[u8]) -> Result<(), Vec<Diagnostic>>,
-) -> Result<Vec<FileChange>, Vec<Diagnostic>> {
+    mut write_file: impl FnMut(&Path, &[u8]) -> Result<Written, Vec<Diagnostic>>,
+) -> Result<Changes, Vec<Diagnostic>> {
     for item in &planned {
         check_before_write(&item.path, &item.old_text)?;
     }
     let mut changes: Vec<FileChange> = Vec::with_capacity(planned.len());
+    let mut warnings = Vec::new();
     for item in planned {
-        if let Err(mut faults) = write_file(&item.path, item.new_text.as_bytes()) {
-            if !changes.is_empty() {
-                let written = changes
-                    .iter()
-                    .map(|c| c.path.display().to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ");
-                if let Some(first) = faults.first_mut() {
-                    *first = first.clone().note(format!("already written: {written}"));
+        match write_file(&item.path, item.new_text.as_bytes()) {
+            Ok(Written::Durable) => {}
+            Ok(Written::DurabilityUnknown(e)) => warnings.push(not_durable(&item.path, &e)),
+            Err(mut faults) => {
+                if !changes.is_empty() {
+                    let written = changes
+                        .iter()
+                        .map(|c| c.path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    if let Some(first) = faults.first_mut() {
+                        *first = first.clone().note(format!("already written: {written}"));
+                    }
                 }
+                faults.append(&mut warnings);
+                return Err(faults);
             }
-            return Err(faults);
         }
         changes.push(FileChange {
             path: item.path,
@@ -245,7 +257,15 @@ fn write_planned_with(
             written: true,
         });
     }
-    Ok(changes)
+    Ok((changes, warnings))
+}
+
+fn not_durable(path: &Path, why: &std::io::Error) -> Diagnostic {
+    let cause = format!(
+        "{} was migrated, but its folder could not be flushed, so a power cut may undo it: {why}",
+        path.display()
+    );
+    Diagnostic::warning(&codes::home::HOME_IO, cause).at(Location::file(path))
 }
 
 fn check_before_write(path: &Path, expected_text: &str) -> Result<(), Vec<Diagnostic>> {
@@ -354,21 +374,10 @@ fn unreadable(why: String) -> Vec<Diagnostic> {
     vec![Diagnostic::error(&codes::config::UNREADABLE, why)]
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), Vec<Diagnostic>> {
-    let parent = path.parent().unwrap_or_else(|| Path::new("."));
-    let perms = fs::metadata(path).ok().map(|m| m.permissions());
-    let mut tmp = tempfile::NamedTempFile::new_in(parent).map_err(|e| write_err(path, &e))?;
-    tmp.write_all(bytes).map_err(|e| write_err(path, &e))?;
-    tmp.as_file().sync_all().map_err(|e| write_err(path, &e))?;
-    if let Some(perms) = perms {
-        let _ = fs::set_permissions(tmp.path(), perms);
-    }
-    tmp.persist(path).map_err(|e| write_err(path, &e.error))?;
-    Ok(())
-}
-
-fn write_err(path: &Path, err: &std::io::Error) -> Vec<Diagnostic> {
-    unreadable(format!("could not write {}: {err}", path.display()))
+/// Replaces `path` whole, with any failure told as `FG2002`.
+fn atomic_write(path: &Path, bytes: &[u8]) -> Result<Written, Vec<Diagnostic>> {
+    atomic::write(path, bytes)
+        .map_err(|e| unreadable(format!("could not write {}: {}", path.display(), e.cause)))
 }
 
 fn shown_path(root: &Path, path: &Path) -> PathBuf {

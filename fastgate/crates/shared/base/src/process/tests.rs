@@ -221,3 +221,16 @@ fn the_boot_token_is_the_session_managers_counter_and_holds_still() {
     assert_eq!(boot_id().expect("read again"), first);
     println!("measured: boot-id: {first}");
 }
+
+#[test]
+fn a_boot_id_has_a_uuids_shape() {
+    assert!(is_uuid("0f3c2a1e-9b8d-4c7e-a6f5-0123456789ab"));
+    for bad in [
+        "0f3c2a1e-9b8d-4c7e-a6f5-0123456789a",
+        "0f3c2a1e99b8d-4c7e-a6f5-0123456789ab",
+        "0f3c2a1e-9b8d-4c7e-a6f5-0123456789ag",
+        "------------------------------------",
+    ] {
+        assert!(!is_uuid(bad), "{bad}");
+    }
+}

@@ -1,6 +1,7 @@
 //! Compose and start one workload under the launcher’s guard.
 
-use super::{Launcher, lock};
+use super::Launcher;
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::producer::{ComposeFault, Composed, Gate, Producer, Spec};
 use std::{sync::atomic::Ordering, time::Instant};

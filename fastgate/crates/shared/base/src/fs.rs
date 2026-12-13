@@ -2,7 +2,7 @@
 //! bounded reads; atomic replacement; advisory locks released when their owner is done; a lock on
 //! a record others read; a pinned folder whose entries are named relative to it; the identity of a
 //! file or folder, read without following a link; a folder whose entries are looked at only
-//! beneath it; a folder this process made for itself; a link made the same way on every platform;
+//! beneath it; the clearing of a private folder tree; a folder this process made for itself; a link made the same way on every platform;
 //! and the rules the Windows layer follows.
 
 pub mod atomic;
@@ -15,6 +15,8 @@ pub mod inspect;
 pub mod link;
 pub mod record_lock;
 pub mod regular;
+#[cfg(target_os = "linux")]
+pub mod tree;
 pub mod windows_rules;
 
 pub use beneath::Beneath;

@@ -114,7 +114,7 @@ fn init_refuses_a_manifest_it_cannot_read_safely() {
         ),
         (
             &|at| std::os::unix::fs::symlink("real.json", at).unwrap(),
-            "Too many levels of symbolic links",
+            "manifest is not a regular file",
         ),
         (
             &|at| fs::write(at, &big).unwrap(),

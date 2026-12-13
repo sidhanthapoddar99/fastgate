@@ -1,6 +1,7 @@
 //! Run units concurrently in disjoint CPU lanes and return results in input order.
 
 use crate::run::{Ctx, Scope, scoped};
+use fastgate_base::sync::lock;
 use fastgate_diag::findings::result::UnitResult;
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_workspace::check::Unit;
@@ -81,13 +82,12 @@ impl Work<'_> {
                     ),
                 )),
             };
-            self.results.lock().unwrap_or_else(|p| p.into_inner())[index] =
-                Publication::Finished(result.map(Box::new));
+            lock(&self.results)[index] = Publication::Finished(result.map(Box::new));
         }
     }
 
     fn take(&self) -> Option<usize> {
-        let mut next = self.next.lock().unwrap_or_else(|p| p.into_inner());
+        let mut next = lock(&self.next);
         (*next < self.jobs.len()).then(|| {
             *next += 1;
             *next - 1

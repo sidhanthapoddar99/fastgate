@@ -24,6 +24,7 @@
 
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::fs::flock::{self, FileLock, open_lock_file};
+use fastgate_base::sync::lock;
 use fastgate_run::contract::RunCtx;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
@@ -479,12 +480,6 @@ fn unique_name() -> String {
         std::process::id(),
         NEXT.fetch_add(1, Ordering::Relaxed)
     )
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]

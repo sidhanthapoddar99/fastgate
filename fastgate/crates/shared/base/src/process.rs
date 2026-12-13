@@ -45,6 +45,21 @@ pub enum Birth {
 }
 
 impl Birth {
+    /// The birth as one number, which orders births of one boot and changes when the ID passes to
+    /// another process. Records that name a process by its ID and this number keep it.
+    pub fn number(&self) -> u64 {
+        match self {
+            Birth::LinuxTicks { ticks, .. } => *ticks,
+            Birth::Darwin {
+                start_sec,
+                start_usec,
+            } => start_sec
+                .saturating_mul(1_000_000)
+                .saturating_add(*start_usec),
+            Birth::Windows { creation } => *creation,
+        }
+    }
+
     /// Whether this birth is strictly earlier than `other`. `None` when the two cannot be ordered:
     /// they come from different platforms or, on Linux, from different boots.
     pub fn before(&self, other: &Birth) -> Option<bool> {

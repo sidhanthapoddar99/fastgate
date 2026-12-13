@@ -16,6 +16,7 @@ use super::cargo::{Artifact, Binary, BuildMessages};
 use super::harness::{self, Choice, Inventory};
 use crate::metadata::runner::{Metadata, Package};
 use fastgate_base::fs::inspect::Identity;
+use fastgate_base::sync::lock;
 use fastgate_exec::process::drain::Watch;
 use fastgate_run::case::CaseId;
 use fastgate_run::contract::RunCtx;
@@ -35,9 +36,7 @@ pub(super) fn channel() -> (Watch, mpsc::Receiver<Vec<u8>>) {
     let (send, receive) = mpsc::channel::<Vec<u8>>();
     let send = Mutex::new(send);
     let watch: Watch = Arc::new(move |piece: &[u8]| {
-        let send = send
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let send = lock(&send);
         let _ = send.send(piece.to_vec());
     });
     (watch, receive)
@@ -199,7 +198,7 @@ impl Early<'_, '_> {
         done: &AtomicBool,
         add: &dyn Fn(Vec<Arc<harness::Case>>),
     ) -> Option<Started> {
-        let identity = identity(Path::new(&binary.executable))?;
+        let identity = Identity::of_plain_file(Path::new(&binary.executable))?;
         let slot = loop {
             if done.load(Ordering::Acquire) || Instant::now() >= self.deadline {
                 return None;
@@ -305,7 +304,8 @@ fn changed(
     };
     if **built != *one.binary {
         Some("its path or variables changed")
-    } else if identity(Path::new(&built.executable)).as_ref() != Some(&one.identity) {
+    } else if Identity::of_plain_file(Path::new(&built.executable)).as_ref() != Some(&one.identity)
+    {
         Some("its file changed")
     } else {
         (*listed != one.ids).then_some("its list of cases changed")
@@ -323,13 +323,6 @@ fn lines(partial: &mut Vec<u8>, piece: &[u8]) -> Vec<Vec<u8>> {
         }
     }
     whole
-}
-
-fn identity(path: &Path) -> Option<Identity> {
-    let meta = std::fs::symlink_metadata(path).ok()?;
-    meta.is_file()
-        .then(|| Identity::from_path(path, &meta).ok())
-        .flatten()
 }
 
 #[cfg(test)]
@@ -351,7 +344,7 @@ mod tests {
     fn started(binary: &Arc<Binary>, names: &[&str]) -> Started {
         Started {
             binary: Arc::clone(binary),
-            identity: identity(Path::new(&binary.executable)).unwrap(),
+            identity: Identity::of_plain_file(Path::new(&binary.executable)).unwrap(),
             ids: names
                 .iter()
                 .map(|name| CaseId(format!("{} {name}", binary.id)))

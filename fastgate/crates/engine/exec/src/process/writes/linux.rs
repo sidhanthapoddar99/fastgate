@@ -1,5 +1,6 @@
 //! Linux kernel write charges for an owned cgroup or the processes its supervisor reaps.
 
+use fastgate_base::sync::lock;
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::io::Read;
@@ -34,7 +35,7 @@ impl Window {
         let _start = ADOPTION
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut waited = crate::process::lock(&WAITED);
+        let mut waited = lock(&WAITED);
         let overlaps = waited.overlaps;
         if waited.active != 0 {
             waited.overlaps += 1;
@@ -51,14 +52,14 @@ impl Window {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let alone = {
-            let waited = crate::process::lock(&WAITED);
+            let waited = lock(&WAITED);
             waited.active == 1 && waited.overlaps == self.overlaps
         };
         alone.then(work)
     }
 
     pub fn bytes(&self) -> Result<u64, &'static str> {
-        let waited = crate::process::lock(&WAITED);
+        let waited = lock(&WAITED);
         if waited.active != 1 || waited.overlaps != self.overlaps {
             return Err("another launcher overlapped the waited-child counter");
         }
@@ -72,7 +73,7 @@ impl Window {
 
 impl Drop for Window {
     fn drop(&mut self) {
-        crate::process::lock(&WAITED).active -= 1;
+        lock(&WAITED).active -= 1;
     }
 }
 
@@ -96,7 +97,7 @@ pub fn by_ended_children() -> Option<u64> {
 }
 
 pub(crate) fn reaping<T, E>(wait: impl FnOnce() -> Result<Option<T>, E>) -> Result<Option<T>, E> {
-    let mut waited = crate::process::lock(&WAITED);
+    let mut waited = lock(&WAITED);
     let before = usage();
     let result = wait();
     if matches!(result, Ok(Some(_))) {

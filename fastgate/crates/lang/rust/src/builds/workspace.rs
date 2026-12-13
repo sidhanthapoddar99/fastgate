@@ -1,6 +1,7 @@
 // Find the workspace root for Cargo's build placement.
 
-use std::path::{Component, Path, PathBuf};
+use fastgate_diag::findings::finding::lexical;
+use std::path::{Path, PathBuf};
 use toml::Value;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -14,7 +15,7 @@ pub(super) enum Discovery {
 /// else the nearest folder above with a `Cargo.toml` that declares `[workspace]` and does not
 /// exclude it, else the manifest's own folder.
 pub(super) fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, Discovery> {
-    let manifest = normal(&root.join(manifest));
+    let manifest = lexical(&root.join(manifest));
     let own = manifest
         .parent()
         .ok_or_else(|| Discovery::Invalid(format!("{} has no folder", manifest.display())))?
@@ -28,7 +29,7 @@ pub(super) fn root_of(root: &Path, manifest: &str) -> Result<PathBuf, Discovery>
         .and_then(|p| p.get("workspace"))
         .and_then(Value::as_str)
     {
-        let workspace = normal(&own.join(named));
+        let workspace = lexical(&own.join(named));
         read(&workspace.join("Cargo.toml"))?;
         return Ok(workspace);
     }
@@ -113,22 +114,7 @@ fn excludes(table: &Value, dir: &Path, package: &Path) -> bool {
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .any(|e| package.starts_with(normal(&dir.join(e))))
-}
-
-/// `path` with `.` and `..` resolved by text, as Cargo resolves manifest paths.
-fn normal(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for c in path.components() {
-        match c {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other),
-        }
-    }
-    out
+        .any(|e| package.starts_with(lexical(&dir.join(e))))
 }
 
 #[cfg(test)]

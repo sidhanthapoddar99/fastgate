@@ -1,8 +1,9 @@
 //! The check at the end of a run that nothing below its unit was killed for memory, and the
 //! mount setting it relies on: a slice's `memory.events` counts the kills of every cgroup below it.
 
-use super::{LEFT, Left, SCOPES, kills_now, lock, oomd_marked, pin, unreadable};
+use super::{LEFT, Left, SCOPES, kills_now, oomd_marked, pin, unreadable};
 use crate::isolation::systemd::cgroup;
+use fastgate_base::sync::lock;
 use rustix::fd::OwnedFd;
 use rustix::fs::{Dir, FileType, Mode, OFlags, openat};
 use rustix::io::Errno;

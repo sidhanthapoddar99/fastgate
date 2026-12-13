@@ -62,7 +62,7 @@ pub fn this_process() -> fastgate_diag::Result<(u32, u64)> {
 pub fn this_process() -> fastgate_diag::Result<(u32, u64)> {
     let me = fastgate_base::process::Identity::this()
         .map_err(|e| super::unreadable(std::path::Path::new("this process"), &e.to_string()))?;
-    Ok((me.pid, stamp(&me.birth)))
+    Ok((me.pid, me.birth.number()))
 }
 
 /// Why this process could not name itself, in the words [`this_process`] gives.
@@ -87,24 +87,7 @@ pub fn start_of(pid: u32) -> Option<u64> {
 #[cfg(not(target_os = "linux"))]
 pub fn start_of(pid: u32) -> Option<u64> {
     let who = fastgate_base::process::Identity::of(pid).ok()??;
-    Some(stamp(&who.birth))
-}
-
-/// A birth as one number that changes when the ID passes to another process: the start in
-/// microseconds on macOS, the creation time in 100 ns units on Windows.
-#[cfg(not(target_os = "linux"))]
-fn stamp(birth: &fastgate_base::process::Birth) -> u64 {
-    use fastgate_base::process::Birth;
-    match birth {
-        Birth::LinuxTicks { ticks, .. } => *ticks,
-        Birth::Darwin {
-            start_sec,
-            start_usec,
-        } => start_sec
-            .saturating_mul(1_000_000)
-            .saturating_add(*start_usec),
-        Birth::Windows { creation } => *creation,
-    }
+    Some(who.birth.number())
 }
 
 /// The exit status as one number, the way an acknowledgement records it: the raw wait status on
@@ -252,7 +235,7 @@ pub(crate) fn running(pid: u32, start: u64) -> Result<bool, String> {
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn running(pid: u32, start: u64) -> Result<bool, String> {
     match fastgate_base::process::Identity::of(pid) {
-        Ok(Some(now)) => Ok(start == 0 || stamp(&now.birth) == start),
+        Ok(Some(now)) => Ok(start == 0 || now.birth.number() == start),
         Ok(None) => Ok(false),
         Err(e) => Err(format!("process {pid} cannot be read: {e}")),
     }
@@ -365,20 +348,9 @@ pub(crate) fn signal_identity(pid: u32, start: u64, sig: Signal) -> Result<bool,
 
 #[cfg(target_os = "linux")]
 pub(crate) fn signal_identity(pid: u32, start: u64, sig: Signal) -> Result<bool, String> {
-    let p = rustix::process::Pid::from_raw(pid as i32).ok_or(format!("{pid} is no process ID"))?;
-    let pinned = match rustix::process::pidfd_open(p, rustix::process::PidfdFlags::empty()) {
-        Ok(fd) => fd,
-        Err(rustix::io::Errno::SRCH) => return Ok(false),
-        Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
-    };
-    if !crate::machine::units::group::members::leader_running(pid, start)? || start == 0 {
-        return Ok(false);
-    }
-    match rustix::process::pidfd_send_signal(&pinned, sig) {
-        Ok(()) => Ok(true),
-        Err(rustix::io::Errno::SRCH) => Ok(false),
-        Err(e) => Err(format!("process {pid} could not be signalled: {e}")),
-    }
+    process::signal_pinned(pid, sig, "could not be signalled", |_| {
+        Ok(crate::machine::units::group::members::leader_running(pid, start)? && start != 0)
+    })
 }
 
 #[cfg(all(test, unix))]

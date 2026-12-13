@@ -10,6 +10,7 @@ use super::{Ctx, Failure, Home, Lease, Outcome, Work, fault, output_fault};
 use crate::frame::events::worker::{Channel, Client};
 use crate::frame::{TargetJob, WorkerPlan, worker::Recipe};
 use fastgate_base::RunId;
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_exec::process::{
     capture::{Failed, ObservedExit, ObservedRun, Retired, Session},
@@ -172,20 +173,13 @@ impl Driver<'_, '_> {
 
     fn stop_for(&self, run: &RunId) -> bool {
         self.interrupt.requested()
-            || self
-                .stop
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
+            || lock(&self.stop)
                 .as_ref()
                 .is_some_and(|trigger| trigger != run)
     }
 
     fn trigger(&self, run: &RunId) -> bool {
-        self.stop
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .get_or_insert_with(|| run.clone())
-            == run
+        lock(&self.stop).get_or_insert_with(|| run.clone()) == run
     }
 
     fn packet(&self, job: &TargetJob, report: File, exit: u8) -> Result<reports::Packet, Failure> {
@@ -198,12 +192,7 @@ impl Driver<'_, '_> {
     fn publish(&self, run: &RunId, seen: crate::frame::events::seen::Seen) {
         if let Some(live) = self.ctx.live {
             live.observe(Some(run.as_str()), seen);
-        } else if let Some(client) = self
-            .forward
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_mut()
-        {
+        } else if let Some(client) = lock(&self.forward).as_mut() {
             client.send(seen);
         }
     }

@@ -2,8 +2,9 @@
 //! thread; this writes the job report that says so, unless the worker already wrote its own.
 
 use super::emit::{self, Printed};
+use fastgate_base::sync::lock;
 use fastgate_exec::process::owned;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 
 /// Whether the worker's own report was written. Held while either side writes, so only one does.
 static WRITTEN: Mutex<bool> = Mutex::new(false);
@@ -22,7 +23,7 @@ fn stopped(report: owned::StopReport) -> Printed {
 /// Writes the worker's settled report, unless a signal's stop is under way: then the stop's thread
 /// writes the report and ends the process, so this never returns.
 pub(super) fn write(printed: &Printed) -> u8 {
-    let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut written = lock(&WRITTEN);
     if owned::stopping() && !*written {
         drop(written);
         owned::hold_if_stopping();
@@ -34,7 +35,7 @@ pub(super) fn write(printed: &Printed) -> u8 {
 
 /// Writes `printed` if no report was written yet. True when it was, so the stop ends the process.
 fn write_once(printed: &Printed) -> bool {
-    let mut written = WRITTEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut written = lock(&WRITTEN);
     if *written {
         return false;
     }

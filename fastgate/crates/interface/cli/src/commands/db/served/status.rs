@@ -27,18 +27,24 @@ pub(super) fn gc(stop_all: bool) -> Result<Outcome, Failure> {
     let located = fastgate_store::locate()?;
     let home = Home::open(&located)?;
     let queue = Store::existing(&home.path(Area::Queue))?;
-    let stop = if stop_all {
-        Stop::Unheld
+    let (stop, mut faults) = if stop_all {
+        (Stop::Unheld, Vec::new())
     } else {
-        let minutes = fastgate_workspace::config::database::read_global_db(&located.path)
-            .map_err(Failure)?
-            .idle_stop_minutes;
-        Stop::IdleFor(Duration::from_secs(u64::from(minutes) * 60))
+        let loaded = fastgate_workspace::config::load_global(&located.path).map_err(Failure)?;
+        let minutes = u64::from(loaded.global.db.idle_stop_minutes);
+        let stop = Stop::IdleFor(Duration::from_secs(minutes * 60));
+        (stop, loaded.warnings)
     };
     let borrowers = queue
         .as_ref()
         .map(|store| fastgate_db::Borrowers::new(store, super::maintain_borrower));
-    let mut r = gc::collect(&home.path(Area::Db), borrowers, stop)?;
+    let mut r = match gc::collect(&home.path(Area::Db), borrowers, stop) {
+        Ok(report) => report,
+        Err(fault) => {
+            faults.insert(0, *fault);
+            return Err(Failure(faults));
+        }
+    };
     let text = format!(
         "dropped {} copies of {} ended runs; stopped {} servers; removed {} containers, strays included; pruned the case records of {} old runs; dropped {} unused templates, {} dead builds and {} roles of gone copies{}",
         r.dropped_copies.len(),
@@ -52,11 +58,11 @@ pub(super) fn gc(stop_all: bool) -> Result<Outcome, Failure> {
         r.kept.iter().fold(String::new(), |s, k| s + "\nkept: " + k),
     );
     // What could not be collected makes the run could-not-run, with the rest of the report kept.
-    let errors = std::mem::take(&mut r.errors);
+    faults.append(&mut r.errors);
     Ok(Outcome::new()
         .text(text)
         .field("gc", &r)
-        .diagnostics(errors)
+        .diagnostics(faults)
         .next("fastgate db status"))
 }
 

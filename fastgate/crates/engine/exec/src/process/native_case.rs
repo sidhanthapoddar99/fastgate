@@ -128,7 +128,7 @@ fn run_alone(request: Request<'_>) -> io::Result<Finished> {
         .expect("the supervisor has a control pipe");
     let pid = child.id();
     let mut watch = request.stop.map(watch);
-    let mut observed = drain::capture_observed(
+    let mut observed = drain::capture(
         crate::producer::Producer::from_child(child),
         &limits,
         started,

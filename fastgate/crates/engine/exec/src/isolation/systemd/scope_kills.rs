@@ -15,12 +15,13 @@ pub(crate) use tree::{counts_below, memory_kills_below};
 
 use crate::isolation::systemd::{cgroup, sweep};
 use fastgate_base::kernel_files;
+use fastgate_base::sync::lock;
 use rustix::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fgetxattr, openat};
 use rustix::io::Errno;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 const EVENTS: &str = "memory.events";
@@ -434,10 +435,6 @@ fn marked(fd: &OwnedFd, dir: &Path, name: &str) -> Result<bool, String> {
         Err(Errno::NODATA) => Ok(false),
         Err(e) => Err(invalid(&e.to_string())),
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

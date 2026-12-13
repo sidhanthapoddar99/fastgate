@@ -6,22 +6,23 @@ use super::{Birth, BootToken, Identity};
 use crate::bounded_io;
 use crate::proc;
 use rustix::fd::OwnedFd;
-use rustix::process::{Pid, PidfdFlags};
+use rustix::io::Errno;
+use rustix::process::{Pid, PidfdFlags, Signal};
 use std::io;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 /// The kernel boot ID, which is constant for the process lifetime. A read that fails or times out
-/// is not cached, so a later read with a longer deadline can still succeed. The check is the
-/// loose one the queue's records were always written with.
+/// is not cached, so a later read with a longer deadline can still succeed. A value without a
+/// UUID's shape is an error, because a wrong ID would match records from another boot.
 pub fn boot_id() -> io::Result<&'static str> {
     static ID: OnceLock<String> = OnceLock::new();
     cached_boot_id(&ID, || {
         let id = bounded_io::text(Path::new(proc::BOOT_ID))?
             .trim()
             .to_owned();
-        if proc::is_loose_boot_id(&id) {
+        if super::is_uuid(&id) {
             Ok(id)
         } else {
             Err(io::Error::other("invalid kernel boot ID"))
@@ -69,6 +70,33 @@ pub fn pin(pid: u32) -> Result<OwnedFd, String> {
         .map_err(|e| format!("process {pid} cannot be pinned: {e}"))
 }
 
+/// Sends `sig` to process `pid`, and says whether it was sent. `is_it` is asked after the pidfd is
+/// open, so what it reads belongs to the process the pidfd holds; a signal goes out only on its yes.
+/// A process that is gone gets none, and that is no error. `failed` words a signal that could not be
+/// sent, such as "could not be killed".
+pub fn signal_pinned(
+    pid: u32,
+    sig: Signal,
+    failed: &str,
+    is_it: impl FnOnce(&OwnedFd) -> Result<bool, String>,
+) -> Result<bool, String> {
+    let named = i32::try_from(pid).ok().and_then(Pid::from_raw);
+    let named = named.ok_or_else(|| format!("{pid} is no process ID"))?;
+    let pinned = match rustix::process::pidfd_open(named, PidfdFlags::empty()) {
+        Ok(pidfd) => pidfd,
+        Err(Errno::SRCH) => return Ok(false),
+        Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
+    };
+    if !is_it(&pinned)? {
+        return Ok(false);
+    }
+    match rustix::process::pidfd_send_signal(&pinned, sig) {
+        Ok(()) => Ok(true),
+        Err(Errno::SRCH) => Ok(false),
+        Err(e) => Err(format!("process {pid} {failed}: {e}")),
+    }
+}
+
 /// Waits up to `wait` for the pinned process to exit, without reaping it, and says whether it has.
 pub fn exited_within(pidfd: &OwnedFd, wait: Duration) -> Result<bool, String> {
     use rustix::event::{PollFd, PollFlags, Timespec};
@@ -79,7 +107,7 @@ pub fn exited_within(pidfd: &OwnedFd, wait: Duration) -> Result<bool, String> {
     };
     match rustix::event::poll(&mut fds, Some(&timeout)) {
         Ok(n) => Ok(n > 0),
-        Err(rustix::io::Errno::INTR) => Ok(false),
+        Err(Errno::INTR) => Ok(false),
         Err(e) => Err(format!("a pinned process could not be waited for: {e}")),
     }
 }
@@ -118,7 +146,7 @@ impl Waiter {
         };
         let pinned = match rustix::process::pidfd_open(p, PidfdFlags::empty()) {
             Ok(fd) => fd,
-            Err(rustix::io::Errno::SRCH) => return Ok(Self(None)),
+            Err(Errno::SRCH) => return Ok(Self(None)),
             Err(e) => return Err(e.into()),
         };
         // The pidfd now holds the ID, so the birth read next belongs to the pinned process.
@@ -167,8 +195,34 @@ mod tests {
     #[test]
     fn this_boot_is_read_once_and_has_the_boot_id_shape() {
         let id = boot_id().expect("this boot");
-        assert!(proc::is_loose_boot_id(id));
+        assert!(crate::process::is_uuid(id));
         assert!(std::ptr::eq(id, boot_id().expect("again")));
+    }
+
+    #[test]
+    fn a_signal_goes_only_to_a_process_its_check_named() {
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .expect("sleep");
+        let pid = child.id();
+        let sent = |answer: Result<bool, String>| {
+            signal_pinned(pid, Signal::KILL, "could not be killed", |_| answer)
+        };
+        assert_eq!(sent(Ok(false)), Ok(false));
+        assert_eq!(sent(Err("unread".into())), Err("unread".into()));
+        assert!(
+            child.try_wait().expect("status").is_none(),
+            "no signal was sent"
+        );
+        assert_eq!(sent(Ok(true)), Ok(true));
+        child.wait().expect("reaped");
+        assert_eq!(
+            sent(Ok(true)),
+            Ok(false),
+            "a process that is gone gets none"
+        );
+        assert!(signal_pinned(u32::MAX, Signal::KILL, "", |_| Ok(true)).is_err());
     }
 
     #[test]

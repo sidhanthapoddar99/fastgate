@@ -2,9 +2,9 @@
 
 use super::{Ask, Links, Mail, Msg, Slot, Work, to_second};
 use crate::{Actions, Source};
+use fastgate_base::sync::lock;
 use fastgate_status::Status;
 use ratatui::crossterm::event::{Event, KeyEventKind, read};
-use std::sync::PoisonError;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
@@ -49,7 +49,7 @@ pub(super) struct Outbox {
 impl Outbox {
     /// `false` when nobody listens any more.
     pub(super) fn put(&self, doc: Status, first: bool) -> bool {
-        let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = lock(&self.slot);
         let known = slot.replace((Box::new(doc), first)).is_some();
         known || self.mail.send(Mail::Document).is_ok()
     }

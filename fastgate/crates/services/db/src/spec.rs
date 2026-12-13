@@ -1,6 +1,7 @@
 //! One database as a run uses it: the server, the template's recipe, and what each copy hands a test.
 //! The config crate resolves a `[database.<name>]` table into this, so the broker never reads TOML.
 
+use fastgate_base::sync::lock;
 use globset::GlobMatcher;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -60,9 +61,7 @@ const COMPILED_MAX: usize = 64;
 /// own text, so a hook whose `cases` change is compiled again, never matched with old globs.
 fn compiled(cases: &[String]) -> Arc<[GlobMatcher]> {
     static MEMO: Mutex<BTreeMap<Vec<String>, Arc<[GlobMatcher]>>> = Mutex::new(BTreeMap::new());
-    let mut memo = MEMO
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut memo = lock(&MEMO);
     if let Some(found) = memo.get(cases) {
         return Arc::clone(found);
     }

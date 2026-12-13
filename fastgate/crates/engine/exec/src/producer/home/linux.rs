@@ -12,6 +12,7 @@ use crate::isolation::systemd::scope::{self, Slice};
 use crate::isolation::{HoldEvidence, Unit, UnitCheck};
 use crate::process::owned::{self, WorkPhase};
 use crate::process::{Retire, writes::Window};
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -333,8 +334,4 @@ impl LinuxHome {
 /// A tree whose leaders were not all reaped is not shown retired.
 fn confirm_reaped(retired: Retire, all_reaped: bool) -> Retire {
     if all_reaped { retired } else { Retire::Unknown }
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }

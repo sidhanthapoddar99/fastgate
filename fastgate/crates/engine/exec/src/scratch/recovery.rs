@@ -2,18 +2,18 @@
 
 use crate::isolation::group::tree;
 use crate::isolation::systemd::scope;
-use fastgate_base::proc;
+use fastgate_base::process::{is_uuid, linux::boot_id};
 use std::fs::{self, DirEntry};
 use std::io;
 use std::path::Path;
 
 const PREFIX: &str = "boot ";
 
-pub(super) struct BootId(String);
+pub(super) struct BootId(&'static str);
 
 impl BootId {
     pub(super) fn current() -> io::Result<Self> {
-        proc::boot_id().map(Self)
+        boot_id().map(Self)
     }
 
     pub(super) fn stamp(&self, payload: &[u8]) -> Vec<u8> {
@@ -28,7 +28,7 @@ impl BootId {
             .ok_or_else(|| io::Error::other("the record has no boot ID"))?;
         let (id, payload) = stamped
             .split_once('\n')
-            .filter(|(id, _)| proc::is_boot_id(id))
+            .filter(|(id, _)| is_uuid(id))
             .ok_or_else(|| io::Error::other("invalid boot ID in scratch record"))?;
         Ok(if id == self.0 {
             Record::Current(payload.trim())

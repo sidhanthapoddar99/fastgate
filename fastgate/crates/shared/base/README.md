@@ -12,9 +12,11 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `fs::flock` | `FileLock`: an advisory lock released when its owner is done, even while another descriptor is open |
 | `fs::file` | `FileId`, `id_from_file`, `id_at`, `id_following`, `id_with_metadata`, `is_link`, `modified`, `changed`, `attributes`, `id_from_metadata` (Unix), `open_windows` (Windows): the identity of an opened file or folder, with no bytes read |
 | `fs::inspect` | `metadata`, `absolute`, `split_absolute`, `regular`, `identity`, `Identity`, `directories`, `DirectoryIdentity`: inspect a path without following a link in any component, and record a file's or folder's revision |
+| `fs::tree` (Linux) | `clear`, `open_to_clear`, `unlink`, `descriptor_reference`, `DIRECTORY`, `WITHIN`: empty a private folder tree from an open folder, with no link followed and no mount crossed; it goes on after an entry it cannot remove and gives the first error |
+| `sync` | `lock`: take a mutex, also after a thread panicked while it held it |
 | `launch` | `spawn`, `output`, `status`, `replace` (Unix), `replace_current` (Linux): start a child; on Linux every spawn registers with `reaper`. `locked` runs a spawn under the process-wide spawn lock on macOS, where a pipe is made before it is marked close-on-exec and a parallel spawn could inherit it; Linux and Windows take no lock |
 | `reaper` (Linux) | the process-wide register of direct children: `spawn`, `spawn_with`, `output`, `reap_unregistered`, `retired`, `WAIT_EXIT`, `OBSERVE_EXIT`. The background reaper that uses it lives in `fastgate-exec` |
-| `proc` (Linux) | `Stat` (`parse`, `parse_bytes`, `field`, `number`, `state`, `parent`, `group`, `session`, `threads`, `start_time`), `stat_path`, `vanished`, `BOOT_ID`, `is_boot_id`, `is_loose_boot_id`, `boot_id`: `/proc/<pid>/stat` fields past a command name that may hold spaces and parentheses, and the kernel boot ID with its strict and its looser shape check |
+| `proc` (Linux) | `Stat` (`parse`, `parse_bytes`, `field`, `number`, `state`, `parent`, `group`, `session`, `threads`, `start_time`), `stat_path`, `vanished`, `BOOT_ID`: `/proc/<pid>/stat` fields past a command name that may hold spaces and parentheses |
 | `RunId` | one run's ID: a safe file name, `new` validates it (`FG8008`), `generate` makes a unique one; serialized as a string |
 | `hex` | `encode`, `push`: lowercase hex, two digits per byte |
 | `format` | `bytes` and `duration`, the one byte formatter and the one duration formatter every view uses: a byte count in the largest binary unit that keeps it at or above 1, with one decimal (`512 B`, `384.0 MiB`, `1.5 GiB`); a duration as `850ms`, `4.2s`, `38s`, `1m02s` or `2h05m` |
@@ -26,7 +28,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `executable` | `candidates`, `is_executable`: the `PATH` lookup order and the executable check |
 | `amount` | `Amount`, `Unit`, `parse` and the `THREADS_PATTERN` and `MEMORY_PATTERN` schema patterns: thread counts, memory sizes and percentages written as text |
 | `duration` | `parse` and `PATTERN`: durations such as `1m30s` |
-| `process` | `Identity` (`this`, `of`, `parent`, `alive`), `Birth`, `Alive`, `same_boot` and `ExitWaiter`: a process named by its ID and its start, so a reused ID never passes for it. `parent` gives the parent recorded at its first call, and `None` once that parent has died, even after another process adopts this one |
+| `process` | `Identity` (`this`, `of`, `parent`, `alive`), `Birth`, `Alive`, `same_boot` and `ExitWaiter`: a process named by its ID and its start, so a reused ID never passes for it. `parent` gives the parent recorded at its first call, and `None` once that parent has died, even after another process adopts this one. `is_uuid` and `boot_id`: the kernel boot ID and its shape check. `linux::signal_pinned` signals a process only after the caller's check says yes, asked while a pidfd holds the process |
 | `bounded_io`, `io_pool`, `deadline` | bounded reads and writes of small local files on worker pools that a stalled kernel call cannot block (`read_before`, `write_before`, `within`, `READ_TIMEOUT`), the pools themselves (`WORKER_THREADS`, `WORKER_BACKLOG`) and `MonotonicDeadline` |
 
 The `test-pool` feature adds `bounded_io::testing::queue_read`, which puts a job straight on the queue readers' channel so a test can fill its backlog, and `bounded_io::testing::inline`, which runs a test's bounded reads on its own thread so a short deadline never waits behind readers other tests keep busy. Only the queue's and exec's test builds turn it on.
@@ -38,7 +40,7 @@ The `test-pool` feature adds `bounded_io::testing::queue_read`, which puts a job
 - `serde`, because `Amount` and `RunId` keep their serialize and deserialize forms, and file identities serialize into receipts.
 - `tempfile`, for the temporary file an atomic write renames into place.
 - `libc` (Unix), for the no-follow and non-blocking open flags.
-- `rustix` (Linux), for the pidfd and `waitid` calls of the child register and the no-such-process error number.
+- `rustix` (Linux), for the pidfd and `waitid` calls, and the folder calls of `fs::tree`.
 - `winapi-util` (Windows), for a handle's volume serial number and file index.
 
 ## Used by

@@ -92,32 +92,6 @@ impl<'a> Stat<'a> {
     }
 }
 
-/// Whether `id` has the boot ID's shape: a lowercase or uppercase UUID, 36 characters with dashes
-/// at 8, 13, 18 and 23.
-pub fn is_boot_id(id: &str) -> bool {
-    crate::process::is_uuid(id)
-}
-
-/// The queue's looser boot ID check: 36 bytes, each a hex digit or a dash, with the dashes
-/// anywhere. Everything [`is_boot_id`] accepts passes, and so do values with dashes out of place.
-/// The queue's own boot ID reader uses it, so that reader accepts exactly what it accepted before
-/// the stricter shape existed.
-pub fn is_loose_boot_id(id: &str) -> bool {
-    id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
-}
-
-/// The kernel's boot ID, read now, without its newline. A value without the boot ID's shape is an
-/// error, because a wrong ID would match records from another boot.
-pub fn boot_id() -> io::Result<String> {
-    let text = std::fs::read_to_string(BOOT_ID)?;
-    let id = text.trim();
-    if is_boot_id(id) {
-        Ok(id.to_owned())
-    } else {
-        Err(io::Error::other("the kernel boot ID is malformed"))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,21 +142,5 @@ mod tests {
         assert!(stat.start_time().is_some());
         let gone = std::fs::read(stat_path(i32::MAX)).expect_err("no such process");
         assert!(vanished(&gone));
-    }
-
-    #[test]
-    fn the_boot_id_has_its_shape() {
-        assert!(is_boot_id("0f3c2a1e-9b8d-4c7e-a6f5-0123456789ab"));
-        assert!(!is_boot_id("0f3c2a1e-9b8d-4c7e-a6f5-0123456789a"));
-        assert!(!is_boot_id("0f3c2a1e99b8d-4c7e-a6f5-0123456789ab"));
-        assert!(!is_boot_id("0f3c2a1e-9b8d-4c7e-a6f5-0123456789ag"));
-        assert!(is_loose_boot_id("0f3c2a1e-9b8d-4c7e-a6f5-0123456789ab"));
-        assert!(is_loose_boot_id("0f3c2a1e99b8d-4c7e-a6f5-0123456789ab"));
-        assert!(is_loose_boot_id("------------------------------------"));
-        assert!(!is_loose_boot_id("0f3c2a1e-9b8d-4c7e-a6f5-0123456789a"));
-        assert!(!is_loose_boot_id("0f3c2a1e-9b8d-4c7e-a6f5-0123456789ag"));
-        let id = boot_id().expect("this machine's boot ID");
-        assert!(is_boot_id(&id));
-        assert_eq!(boot_id().expect("again"), id);
     }
 }

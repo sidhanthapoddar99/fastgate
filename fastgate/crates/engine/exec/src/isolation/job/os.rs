@@ -4,6 +4,7 @@
 use super::limits::{self, ReadBack};
 use super::query::{JobQuery, Opened};
 use fastgate_base::process::{Alive, Birth, Identity};
+use fastgate_base::sync::lock;
 use firehazard::job::object::{
     BasicAccountingInformation, BasicProcessIdList, CpuRateControlInformation,
     ExtendedLimitInformation, LimitViolationInformation, limit,
@@ -79,9 +80,7 @@ impl Job {
     }
 
     pub(crate) fn handle(&self) -> MutexGuard<'_, job::OwnedHandle> {
-        self.handle
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
+        lock(&self.handle)
     }
 
     /// The limits the Job reports now.

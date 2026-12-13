@@ -60,7 +60,7 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
     // The case is placed before its workload runs, so a kill always meets the workload.
     let mut kill = || home.kill().is_ok();
     let mut watch = request.stop.map(super::watch);
-    let drained = drain::capture_observed(
+    let drained = drain::capture(
         producer,
         &limits,
         started,

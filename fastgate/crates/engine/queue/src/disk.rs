@@ -455,9 +455,7 @@ pub(crate) mod test_probe {
         paths: Vec<PathBuf>,
         hook: impl Fn(&Path) + Send + Sync + 'static,
     ) -> Installed {
-        let turn = FIXTURE
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let turn = fastgate_base::sync::lock(&FIXTURE);
         let old = HOOK.lock().expect("hook").replace((paths, Arc::new(hook)));
         assert!(old.is_none(), "one disk probe fixture");
         Installed { _turn: turn }

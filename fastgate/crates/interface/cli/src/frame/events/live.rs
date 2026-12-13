@@ -11,6 +11,7 @@ mod view;
 pub(super) use view::{selected, waited};
 
 use super::{Printed, State};
+use fastgate_base::sync::lock;
 use fastgate_tui::run::{self, Line, Painter};
 use fastgate_tui::{Scheme, Theme};
 use serde_json::Value;
@@ -100,9 +101,7 @@ impl Screen {
         state: &Mutex<State>,
         now: Instant,
     ) -> Option<(Scheme, Vec<fastgate_tui::run::Said>, run::Board)> {
-        let state = state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let state = lock(state);
         let p = &state.progress;
         let snap = p.snapshot(now)?;
         let phases = p.phases.get(self.phases..).unwrap_or_default().to_vec();

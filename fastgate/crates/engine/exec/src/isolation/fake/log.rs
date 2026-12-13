@@ -1,6 +1,7 @@
 //! The calls a fake backend answered in this process, in order, so a test can check that a unit
 //! is recorded before its work is let run and stopped before its room is given back.
 
+use fastgate_base::sync::lock;
 use std::sync::Mutex;
 
 /// One call a fake backend answered, with the unit it was about.
@@ -26,17 +27,12 @@ pub enum Call {
 static CALLS: Mutex<Vec<Call>> = Mutex::new(Vec::new());
 
 pub(crate) fn push(call: Call) {
-    CALLS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(call);
+    lock(&CALLS).push(call);
 }
 
 /// Every call answered so far in this process about unit `id`.
 pub fn calls(id: u64) -> Vec<Call> {
-    CALLS
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+    lock(&CALLS)
         .iter()
         .copied()
         .filter(|call| call.unit() == id)

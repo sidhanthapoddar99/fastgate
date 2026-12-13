@@ -13,6 +13,7 @@ mod report;
 #[cfg(not(target_os = "linux"))]
 mod unsliced;
 
+use fastgate_base::sync::lock;
 #[cfg(target_os = "linux")]
 use linux as os;
 #[cfg(target_os = "linux")]
@@ -172,14 +173,11 @@ pub fn hold_if_stopping() {
 static SCRATCH: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 pub fn own_scratch(path: &std::path::Path) {
-    let mut owned = SCRATCH
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    *owned = Some(path.to_owned());
+    *lock(&SCRATCH) = Some(path.to_owned());
 }
 
 fn clean_scratch(keep_records: bool) -> Result<(), String> {
-    let path = super::lock(&SCRATCH).clone();
+    let path = lock(&SCRATCH).clone();
     path.map_or(Ok(()), |path| os::clean_scratch(&path, keep_records))
 }
 
@@ -244,10 +242,7 @@ pub fn reap_status(mut child: Child) -> Result<std::process::ExitStatus, String>
 }
 
 pub(super) fn with_children<T>(f: impl FnOnce(&mut BTreeSet<i32>) -> T) -> T {
-    match CHILDREN.lock() {
-        Ok(mut c) => f(&mut c),
-        Err(poisoned) => f(&mut poisoned.into_inner()),
-    }
+    f(&mut lock(&CHILDREN))
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -319,7 +314,7 @@ mod handoff_tests {
                 )
             });
             ready.recv().unwrap();
-            let held = super::super::lock(&LAUNCH);
+            let held = lock(&LAUNCH);
             resume.send(()).unwrap();
             pressure.store(true, Ordering::Relaxed);
             drop(held);

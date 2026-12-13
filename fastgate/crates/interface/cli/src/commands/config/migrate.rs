@@ -82,7 +82,7 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
         };
         migrate_project(&find, std::env::home_dir().as_deref(), opts).map_err(Failure)?
     };
-    let (exit, diagnostics) = if opts.check && report.has_changes() {
+    let (exit, mut diagnostics) = if opts.check && report.has_changes() {
         (
             Exit::Failed,
             vec![Diagnostic::error(
@@ -96,6 +96,7 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
     } else {
         (Exit::Passed, Vec::new())
     };
+    diagnostics.extend(report.warnings.iter().cloned());
     let text = render_text(&report, opts);
     let mut out = Outcome::new()
         .text(text)

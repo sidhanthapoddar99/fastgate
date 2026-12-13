@@ -3,6 +3,7 @@
 
 use super::*;
 use fastgate_base::fs::flock::FileLock;
+use fastgate_base::process::is_uuid;
 use rustix::fs::AtFlags;
 use std::fs::TryLockError;
 const SIDECAR: &str = ".claim-";
@@ -31,7 +32,7 @@ impl Claim {
         owner: Owner,
     ) -> io::Result<(Self, FileLock)> {
         let uuid = fastgate_base::random::uuid()?;
-        if !valid_uuid(&uuid) {
+        if !is_uuid(&uuid) {
             return Err(io::Error::other("invalid temporary claim nonce"));
         }
         let claim = Self {
@@ -127,13 +128,9 @@ impl Claim {
                 Err(e) => return Err(e.into()),
             },
         }
-        tree::unlink(root, &sidecar(name), AtFlags::empty())?;
+        tree::unlink(root, sidecar(name), AtFlags::empty())?;
         Ok(())
     }
-}
-
-fn valid_uuid(s: &str) -> bool {
-    s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
 pub(super) fn sidecar(name: &OsStr) -> std::ffi::OsString {
@@ -152,9 +149,9 @@ pub(super) fn read(root: &OwnedFd, marker: &OsStr) -> io::Result<Option<(File, C
         return Ok(None);
     };
     let matches = claim.format == FORMAT
-        && claim.name.strip_prefix(PREFIX).is_some_and(valid_uuid)
+        && claim.name.strip_prefix(PREFIX).is_some_and(is_uuid)
         && sidecar(claim.name()) == marker
-        && valid_uuid(&claim.boot);
+        && is_uuid(&claim.boot);
     Ok(matches.then_some((file, claim)))
 }
 

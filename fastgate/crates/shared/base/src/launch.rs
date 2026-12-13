@@ -37,9 +37,7 @@ pub fn locked<T>(start: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     #[cfg(target_os = "macos")]
     {
         static SPAWN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        let _held = SPAWN
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = crate::sync::lock(&SPAWN);
         start()
     }
     #[cfg(not(target_os = "macos"))]

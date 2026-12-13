@@ -325,10 +325,7 @@ fn lend_until_unneeded(member: &pool::slots::Member, note: &dyn Fn(&str)) {
 /// compares it later knows the file was never pinned.
 fn pinned(binary: &cargo::Binary) -> BuiltBinary {
     let path = std::path::PathBuf::from(&binary.executable);
-    let identity = std::fs::symlink_metadata(&path)
-        .ok()
-        .filter(std::fs::Metadata::is_file)
-        .and_then(|meta| Identity::from_path(&path, &meta).ok());
+    let identity = Identity::of_plain_file(&path);
     BuiltBinary {
         id: binary.id.clone(),
         path,

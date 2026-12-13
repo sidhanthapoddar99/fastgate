@@ -16,6 +16,7 @@ use crate::isolation::handle::{Census, Handle};
 use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::stop::{StopSent, StopStep};
 use fastgate_base::process::Identity;
+use fastgate_base::sync::lock;
 use std::io;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
@@ -63,12 +64,6 @@ impl Drop for Followed {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 /// A darwin unit's own state.

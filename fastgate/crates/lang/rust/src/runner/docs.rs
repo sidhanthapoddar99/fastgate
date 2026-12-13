@@ -250,7 +250,7 @@ fn run_doc_once(
     ctx.launcher.testing(|| {
         super::lock_wait::watched(ctx, |watch| {
             ctx.launcher
-                .run_bounded_watched(argv, environment, cap, MAX_OUTPUT, watch)
+                .run_bounded(argv, environment, cap, MAX_OUTPUT, None, watch)
         })
     })
 }

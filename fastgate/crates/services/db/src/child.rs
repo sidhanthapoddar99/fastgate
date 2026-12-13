@@ -8,12 +8,13 @@
 //! - after the child is reaped, a signal acts as it would with no handler: it ends this process.
 //!   So a slow cleanup can still be interrupted.
 
+use fastgate_base::sync::lock;
 use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
 use signal_hook::iterator::SignalsInfo;
 use signal_hook::iterator::exfiltrator::WithRawSiginfo;
 use std::io;
 use std::process::{Command, ExitStatus};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex};
 
 const HELD: [i32; 4] = [SIGTERM, SIGINT, SIGHUP, SIGQUIT];
 
@@ -99,10 +100,6 @@ impl Drop for Guard {
     fn drop(&mut self) {
         lock(&self.state).phase = Phase::Done;
     }
-}
-
-fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
-    state.lock().unwrap_or_else(|p| p.into_inner())
 }
 
 fn on_signal(state: &Mutex<State>, origin: &libc::siginfo_t) {

@@ -769,6 +769,26 @@ fn config_migrate_rewrites_in_place_keeps_comments_and_then_has_nothing_to_do() 
     assert_eq!(second["changed"], false);
 }
 
+#[test]
+fn config_migrate_warns_when_a_power_cut_may_undo_a_write_that_landed() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = Project::new(&[("fastgate.toml", OLD_KEYS)]);
+    let mode = |bits| {
+        let mode = std::fs::Permissions::from_mode(bits);
+        std::fs::set_permissions(project.dir.path(), mode).expect("chmod");
+    };
+    // A folder that cannot be opened takes new files, and cannot be flushed.
+    mode(0o300);
+    let (doc, code, text) = migrate(&project, &[]);
+    mode(0o700);
+    assert_eq!((code, text.contains("[general]")), (Some(0), true), "{doc}");
+    assert_eq!(doc["files"][0]["written"], true, "{doc}");
+    let warned = &doc["diagnostics"][0];
+    assert_eq!(warned["severity"], "warning", "{doc}");
+    let cause = warned["cause"].as_str().expect("cause");
+    assert!(cause.contains("a power cut may undo it"), "{cause}");
+}
+
 #[cfg(feature = "schema")]
 #[test]
 fn config_explain_shows_builtin_debug_zero_and_project_opt_back_in() {

@@ -1,6 +1,7 @@
 //! Serialize event records and keep public writes off the execution and admission paths.
 
 use super::{Line, Mode, emit};
+use fastgate_base::sync::lock;
 use serde_json::{Value, json};
 use std::{
     io::{self, Write},
@@ -71,10 +72,7 @@ impl Ticker {
     }
 
     fn tick(&self, now: Instant) -> Vec<Line> {
-        let mut state = self
-            .state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut state = lock(&self.state);
         super::observe::tick(&mut state, self.mode, self.started, now)
     }
 }

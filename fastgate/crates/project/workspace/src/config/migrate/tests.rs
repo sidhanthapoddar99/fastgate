@@ -264,7 +264,7 @@ fn a_value_where_a_table_belongs_is_an_error_and_not_a_crash() {
 }
 
 #[test]
-fn partial_write_failure_names_files_already_written() {
+fn partial_write_failure_names_files_already_written_and_one_a_power_cut_may_undo() {
     let dir = tempfile::tempdir().unwrap();
     let first = dir.path().join("first.toml");
     let second = dir.path().join("second.toml");
@@ -279,7 +279,10 @@ fn partial_write_failure_names_files_already_written() {
     let faults = write_planned_with(planned, |path, bytes| {
         count += 1;
         if count == 1 {
-            atomic_write(path, bytes)
+            let _ = atomic_write(path, bytes)?;
+            Ok(Written::DurabilityUnknown(std::io::Error::other(
+                "no flush",
+            )))
         } else {
             Err(vec![Diagnostic::error(
                 &codes::config::UNREADABLE,
@@ -298,6 +301,9 @@ fn partial_write_failure_names_files_already_written() {
         first.display(),
         faults[0].notes
     );
+    let warned = &faults[1];
+    assert_eq!(warned.severity, fastgate_diag::Severity::Warning);
+    assert!(warned.cause.contains("first.toml") && warned.cause.contains("no flush"));
     assert!(fs::read_to_string(&first).unwrap().contains("[test]"));
     assert!(fs::read_to_string(&second).unwrap().contains("[defaults]"));
 }

@@ -14,12 +14,14 @@ use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::stop::{StopSent, StopStep};
 use crate::isolation::unit::{Claim, CreateFault};
 use fastgate_base::process::Identity;
+use fastgate_base::process::linux::signal_pinned;
+use fastgate_base::sync::lock;
 use rustix::process::Signal;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 
 /// What a unit learned while its work ran.
 #[derive(Debug, Default)]
@@ -404,23 +406,10 @@ pub(crate) fn sweep(driver: &Driver, id: u64) -> Result<Swept, String> {
 
 /// Sends SIGKILL to `pid` through its pidfd, once unit `id`'s scan finds it again under `started`.
 fn kill_member(id: u64, pid: u32, started: u64) -> Result<(), String> {
-    use rustix::process::{Pid, PidfdFlags, pidfd_open, pidfd_send_signal};
-    let p = i32::try_from(pid)
-        .ok()
-        .and_then(Pid::from_raw)
-        .ok_or_else(|| format!("{pid} is no process ID"))?;
-    let pinned = match pidfd_open(p, PidfdFlags::empty()) {
-        Ok(fd) => fd,
-        Err(rustix::io::Errno::SRCH) => return Ok(()),
-        Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
-    };
-    if scan::member(pid, id)?.is_none_or(|again| again.started != started) {
-        return Ok(());
-    }
-    match pidfd_send_signal(&pinned, Signal::KILL) {
-        Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-        Err(e) => Err(format!("process {pid} could not be killed: {e}")),
-    }
+    signal_pinned(pid, Signal::KILL, "could not be killed", |_| {
+        Ok(scan::member(pid, id)?.is_some_and(|again| again.started == started))
+    })
+    .map(drop)
 }
 
 /// The words that start a grandchild in a session of its own, living 30 s, then exec the words
@@ -449,8 +438,4 @@ fn escape_one(command: &Command) -> Command {
         wrapped.current_dir(dir);
     }
     wrapped
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

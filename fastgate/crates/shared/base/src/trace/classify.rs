@@ -19,16 +19,16 @@ pub(crate) fn observe_words(recorder: &Recorder, words: &[String]) {
 }
 
 fn observe_parts(recorder: &Recorder, program: &OsStr, args: &[&OsStr]) {
-    recorder.inc_child_process();
+    recorder.count(|c| c.child_processes += 1);
     let Some(name) = basename(program) else {
         return;
     };
     if is_exe(name, "git") {
-        recorder.inc_git_process();
+        recorder.count(|c| c.git_processes += 1);
     } else if is_exe(name, "cargo") && is_cargo_metadata(args) {
-        recorder.inc_cargo_metadata();
+        recorder.count(|c| c.cargo_metadata_calls += 1);
     } else if is_exe(name, "rustc") && is_rustc_version(args) {
-        recorder.inc_rustc_version();
+        recorder.count(|c| c.rustc_version_calls += 1);
     }
 }
 

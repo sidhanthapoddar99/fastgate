@@ -10,6 +10,7 @@ mod workers;
 
 use super::cargo::Binary;
 use super::harness::{Case, Completed};
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_run::case::{CaseId, CaseResult};
@@ -395,12 +396,6 @@ fn note(pool: &Pool<'_, '_>, run: &Run, counts: &Counts) {
             "native pool: {lent} of the cases ran on slots other targets of the run lent"
         ));
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]

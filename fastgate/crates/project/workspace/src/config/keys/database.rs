@@ -142,32 +142,3 @@ impl crate::config::Loaded {
             .unwrap_or_default()
     }
 }
-
-/// The global config's `[db]` in the home at `home`, read alone, for commands that load no project
-/// config, such as `fastgate db gc`. No file, or no `[db]`, gives the defaults; a file with any
-/// fault is an error, so a typo never silently falls back to a default.
-pub fn read_global_db(home: &std::path::Path) -> Result<DbSection, Vec<fastgate_diag::Diagnostic>> {
-    let file = home.join(crate::config::global::GLOBAL_FILE);
-    let text = match std::fs::read_to_string(&file) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(DbSection::default()),
-        Err(e) => {
-            return Err(vec![fastgate_diag::Diagnostic::error(
-                &fastgate_diag::codes::config::UNREADABLE,
-                format!("{} cannot be read: {e}", file.display()),
-            )]);
-        }
-    };
-    let tree = crate::config::tree::toml_doc::parse(&text, &file)?;
-    let faults: Vec<_> = crate::config::build::check::global_layer(&tree)
-        .into_iter()
-        .filter(|d| d.severity == fastgate_diag::Severity::Error)
-        .collect();
-    if !faults.is_empty() {
-        return Err(faults);
-    }
-    Ok(tree
-        .at(&["db"])
-        .and_then(|node| crate::config::de::read(node, "db", &crate::config::de::Sink::default()))
-        .unwrap_or_default())
-}

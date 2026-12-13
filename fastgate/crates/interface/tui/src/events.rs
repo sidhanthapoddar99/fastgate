@@ -9,9 +9,10 @@ use crate::app::{App, Clock, Effect, Msg};
 use crate::copy::osc52;
 use crate::screen::Screen;
 use crate::{Actions, Scheme, Source};
+use fastgate_base::sync::lock;
 use fastgate_status::Status;
 use std::sync::mpsc::{Receiver, Sender, channel};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 pub(crate) use threads::read_keys;
 use threads::{Outbox, do_work, documents, thread};
@@ -114,7 +115,7 @@ impl Links {
         Ok(match mail {
             Mail::Ended(why) => return Err(std::io::Error::other(why)),
             Mail::Document => {
-                let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut slot = lock(&self.slot);
                 slot.take().map(|(doc, first)| Msg::Document { doc, first })
             }
             Mail::Said(msg) => {

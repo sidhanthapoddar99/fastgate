@@ -4,6 +4,7 @@
 use super::with_children;
 use super::{LAUNCH, SCRATCH, STOPPING, block_launches, hold_if_stopping, launches_blocked};
 use crate::isolation::systemd::scope;
+use fastgate_base::sync::lock;
 use std::io::{self, Write};
 use std::process::{Child, Command};
 use std::sync::Mutex;
@@ -32,7 +33,7 @@ pub fn launch(
     before_work: impl FnOnce(&mut dyn FnMut() -> fastgate_diag::Result<()>) -> fastgate_diag::Result<()>,
     fault: impl Fn(&io::Error) -> Box<fastgate_diag::Diagnostic>,
 ) -> fastgate_diag::Result<Child> {
-    let scratch = crate::process::lock(&SCRATCH).clone();
+    let scratch = lock(&SCRATCH).clone();
     launch_in(
         || command.spawn(),
         scratch.as_deref(),
@@ -56,7 +57,7 @@ pub(in crate::process) fn launch_in(
     let mut child = launching(|| stage(start, scratch, deadline)).map_err(|e| fault(&e))?;
     let pid = child.id();
     let result = prepare(pid).and_then(|()| {
-        let _held = crate::process::lock(&LAUNCH);
+        let _held = lock(&LAUNCH);
         can_authorize(deadline).map_err(|e| fault(&e))?;
         before_work(&mut || {
             can_authorize(deadline).map_err(|e| fault(&e))?;
@@ -169,7 +170,7 @@ fn group_start(pid: i32) -> io::Result<u64> {
 }
 
 pub(crate) fn launching<T>(work: impl FnOnce() -> T) -> T {
-    let held = crate::process::lock(&LAUNCH);
+    let held = lock(&LAUNCH);
     if STOPPING.load(Ordering::SeqCst) {
         drop(held);
         hold_if_stopping();
@@ -225,29 +226,23 @@ pub fn prepare_slice<E>(
 
 /// Records the run's slice, or that the run has none and its trees are found through `/proc`.
 pub fn own(slice: Option<&scope::RunSlice>) {
-    if let Ok(mut o) = OWNED.lock() {
-        o.slice = slice.cloned();
-        o.unguarded = slice.is_none();
-    }
+    let mut o = lock(&OWNED);
+    o.slice = slice.cloned();
+    o.unguarded = slice.is_none();
 }
 
 /// Forgets the run's slice once it has stopped.
 pub fn release() {
-    if let Ok(mut o) = OWNED.lock() {
-        *o = Owned::default();
-    }
+    *lock(&OWNED) = Owned::default();
 }
 
 /// Stops the recorded children and slice, then proves all direct and adopted children retired.
 /// A native case shares the enclosing queue allocation and can sit outside this run's slice.
 pub(super) fn stop_everything() -> Result<(), String> {
     kill_children();
-    let o = match OWNED.lock() {
-        Ok(o) => (o.slice.clone(), o.unguarded),
-        Err(poisoned) => {
-            let o = poisoned.into_inner();
-            (o.slice.clone(), o.unguarded)
-        }
+    let o = {
+        let o = lock(&OWNED);
+        (o.slice.clone(), o.unguarded)
     };
     let slice = match o {
         (Some(slice), _) => slice.stop(),

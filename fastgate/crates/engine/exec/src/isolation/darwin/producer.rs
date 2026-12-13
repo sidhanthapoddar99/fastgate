@@ -10,11 +10,12 @@ use crate::process::Retire;
 use crate::process::owned::{self, WorkPhase};
 use crate::producer::{Ending, Gate, Retired, Spec};
 use fastgate_base::process::ExitWaiter;
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::{ChildStderr, ChildStdout, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 /// How long a group stopped hard may take to show empty.
@@ -25,10 +26,6 @@ const FOLLOW: Duration = super::SAMPLE_EVERY;
 
 /// Every group a home of this process holds, so a stop with no home in hand still reaches each.
 static LIVE: Mutex<Vec<Weak<Mutex<Group>>>> = Mutex::new(Vec::new());
-
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
-    mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
 
 /// The groups one home started, each held until it is shown empty.
 pub(crate) struct Groups {

@@ -2,7 +2,8 @@
 //! acts as a subreaper, so an orphan that starts a new session returns to the launcher.
 
 use fastgate_base::proc;
-use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+use fastgate_base::process::linux::signal_pinned;
+use rustix::process::{Pid, Signal};
 use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
@@ -155,19 +156,7 @@ pub fn signal_descendants(
 ) -> Result<(), String> {
     let me = std::process::id();
     for pid in candidates.into_iter().filter(|&pid| pid != me) {
-        let p = Pid::from_raw(pid as i32).ok_or("no process ID")?;
-        let fd = match pidfd_open(p, PidfdFlags::empty()) {
-            Ok(fd) => fd,
-            Err(rustix::io::Errno::SRCH) => continue,
-            Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
-        };
-        if !has_ancestor(pid, me)? {
-            continue;
-        }
-        match pidfd_send_signal(&fd, sig) {
-            Ok(()) | Err(rustix::io::Errno::SRCH) => {}
-            Err(e) => return Err(format!("process {pid} cannot be signalled: {e}")),
-        }
+        signal_pinned(pid, sig, "cannot be signalled", |_| has_ancestor(pid, me))?;
     }
     Ok(())
 }

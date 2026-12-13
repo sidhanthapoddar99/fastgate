@@ -1,6 +1,7 @@
 //! One target's cases that wait for a slot: a recent failure first, then the longest recorded
 //! case, then the order they were added. Cases can arrive while others run, until it is closed.
 
+use fastgate_base::sync::lock;
 use fastgate_run::case::CaseId;
 use fastgate_run::contract::CasePriority;
 use std::cmp::{Ordering, Reverse};
@@ -201,9 +202,7 @@ impl<'q, T: Named> Queue<'q, T> {
     }
 
     fn state(&self) -> MutexGuard<'_, State<T>> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.state)
     }
 }
 

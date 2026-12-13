@@ -3,8 +3,9 @@
 
 use super::queue::Queue;
 use super::slots::Borrowed;
-use super::{Counts, Msg, Pool, lock};
+use super::{Counts, Msg, Pool};
 use crate::runner::harness::{Case, Completed};
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::owned;
 use std::panic::{AssertUnwindSafe, catch_unwind};

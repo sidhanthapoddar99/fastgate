@@ -1,5 +1,6 @@
 //! Independent calls on a bounded set of threads, with each result kept in its call's place.
 
+use fastgate_base::sync::lock;
 use std::any::Any;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Mutex;
@@ -73,12 +74,6 @@ pub(super) fn in_order<R: Send>(
             .unwrap_or_else(|e| e.into_inner())
             .map(|(_, payload)| payload),
     }
-}
-
-fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    mutex
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]

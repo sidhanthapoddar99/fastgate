@@ -2,9 +2,10 @@
 
 use super::{INTERRUPTED, Live, Mode, Stream};
 use crate::frame::emit::{self, Printed};
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::owned::{self, StopReport};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::{
     sync::mpsc,
     time::{Duration, Instant},
@@ -34,7 +35,7 @@ impl Foreground {
     }
 
     pub(crate) fn finish(self, printed: Printed) -> u8 {
-        let mut terminal = self.terminal.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut terminal = lock(&self.terminal);
         // Once the watcher starts retiring work, only it can claim the terminal report.
         if owned::stopping() {
             drop(terminal);
@@ -62,10 +63,7 @@ fn interrupted(
     report: StopReport,
 ) -> bool {
     let deadline = Instant::now() + INTERRUPT_OUTPUT_BUDGET;
-    let stream = terminal
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .take();
+    let stream = lock(terminal).take();
     if let Some(stream) = stream {
         let printed = interruption(&stream, report);
         write_until(stream, printed, deadline);

@@ -4,6 +4,7 @@
 //! outside that cgroup and report their CPU only when they end.
 
 use super::busy::Activity;
+use fastgate_base::sync::lock;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -82,9 +83,7 @@ struct Record {
 
 impl Work {
     fn record(&self) -> std::sync::MutexGuard<'_, Record> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        lock(&self.0)
     }
 
     pub(super) fn activity(&self) -> Activity {

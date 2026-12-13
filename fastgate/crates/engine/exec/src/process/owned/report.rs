@@ -1,5 +1,6 @@
 //! How a command's signal watcher reports once its cleanup has finished.
 
+use fastgate_base::sync::lock;
 use std::sync::Mutex;
 
 pub struct StopReport {
@@ -14,11 +15,11 @@ static REPORTER: Mutex<Option<Reporter>> = Mutex::new(None);
 /// Return true to exit 130 after reporting, or false when the foreground already owns a settled
 /// result. The handler is process-local and used at most once.
 pub fn on_stop(report: impl FnOnce(StopReport) -> bool + Send + 'static) {
-    *super::super::lock(&REPORTER) = Some(Box::new(report));
+    *lock(&REPORTER) = Some(Box::new(report));
 }
 
 pub(super) fn publish(report: StopReport) -> bool {
-    let reporter = super::super::lock(&REPORTER).take();
+    let reporter = lock(&REPORTER).take();
     if let Some(reporter) = reporter {
         return reporter(report);
     }

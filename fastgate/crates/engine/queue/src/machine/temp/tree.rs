@@ -1,18 +1,14 @@
-//! Descriptor-relative reads and cleanup of claimed files. Neither operation crosses a mount
-//! or follows a symlink. Measurement makes no changes to the producer's files.
+//! Descriptor-relative reads of claimed files. None crosses a mount or follows a symlink.
+//! Measurement makes no changes to the producer's files.
 
-use rustix::fd::{AsRawFd, OwnedFd};
-use rustix::fs::{self, AtFlags, Dir, FileType, Mode, OFlags, ResolveFlags};
+use fastgate_base::fs::tree::{DIRECTORY, WITHIN};
+pub(super) use fastgate_base::fs::tree::{clear, unlink};
+use rustix::fd::OwnedFd;
+use rustix::fs::{self, AtFlags, Dir, FileType, Mode};
 use rustix::io::{Errno, Result};
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-
-const DIRECTORY: OFlags = OFlags::RDONLY
-    .union(OFlags::DIRECTORY)
-    .union(OFlags::NOFOLLOW)
-    .union(OFlags::CLOEXEC);
-const WITHIN: ResolveFlags = ResolveFlags::NO_XDEV.union(ResolveFlags::NO_SYMLINKS);
 
 pub(super) fn open_dir(path: &Path) -> Result<OwnedFd> {
     fs::open(path, DIRECTORY, Mode::empty())
@@ -71,65 +67,5 @@ impl Sample {
                 Err(_) => self.incomplete = true,
             }
         }
-    }
-}
-
-pub(super) fn clear(directory: &OwnedFd) -> Result<()> {
-    for item in Dir::read_from(directory)? {
-        let item = item?;
-        let bytes = item.file_name().to_bytes();
-        if matches!(bytes, b"." | b"..") {
-            continue;
-        }
-        let name = OsStr::from_bytes(bytes);
-        if matches!(item.file_type(), FileType::Directory | FileType::Unknown) {
-            match open_for_cleanup(directory, name) {
-                Ok(child) => {
-                    clear(&child)?;
-                    unlink(directory, name, AtFlags::REMOVEDIR)?;
-                    continue;
-                }
-                Err(Errno::NOENT) => continue,
-                Err(Errno::NOTDIR | Errno::LOOP) => {}
-                Err(e) => return Err(e),
-            }
-        }
-        unlink(directory, name, AtFlags::empty())?;
-    }
-    Ok(())
-}
-
-fn open_for_cleanup(parent: &OwnedFd, name: &OsStr) -> Result<OwnedFd> {
-    let handle = fs::openat2(
-        parent,
-        name,
-        DIRECTORY | OFlags::PATH,
-        Mode::empty(),
-        WITHIN,
-    )?;
-    let stat = fs::fstat(&handle)?;
-    let access = Mode::RUSR | Mode::WUSR | Mode::XUSR;
-    let mode = Mode::from_raw_mode(stat.st_mode);
-    if stat.st_uid == rustix::process::geteuid().as_raw() && !mode.contains(access) {
-        let descriptors = open_dir(Path::new("/proc/self/fd"))?;
-        let descriptor = handle.as_raw_fd().to_string();
-        let linked = fs::statat(&descriptors, descriptor.as_str(), AtFlags::empty())?;
-        if linked.st_dev != stat.st_dev || linked.st_ino != stat.st_ino {
-            return Err(Errno::STALE);
-        }
-        fs::chmodat(
-            &descriptors,
-            descriptor.as_str(),
-            mode | access,
-            AtFlags::empty(),
-        )?;
-    }
-    fs::openat(&handle, c".", DIRECTORY, Mode::empty())
-}
-
-pub(super) fn unlink(parent: &OwnedFd, name: &OsStr, flags: AtFlags) -> Result<()> {
-    match fs::unlinkat(parent, name, flags) {
-        Ok(()) | Err(Errno::NOENT) => Ok(()),
-        Err(e) => Err(e),
     }
 }

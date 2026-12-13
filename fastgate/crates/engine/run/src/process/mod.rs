@@ -9,6 +9,7 @@ mod file_launch;
 pub(crate) use file_launch::FileLog;
 pub use file_launch::{NativeCase, finish_case_group};
 mod launch;
+use fastgate_base::sync::lock;
 use launch::ChildArgs;
 pub mod redact;
 mod texts;
@@ -98,11 +99,6 @@ pub struct Launcher {
     work: Arc<work::Work>,
 }
 
-/// The value behind `m`, even when a thread that held it panicked.
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
 /// What a launcher saw once the target's last child ended.
 #[derive(Debug)]
 pub struct Finished {
@@ -137,9 +133,7 @@ enum RunOutput<'a> {
         stdout: &'a mut dyn FnMut(&str) -> bool,
         stderr: &'a mut dyn FnMut(&str),
     },
-    Bounded(ByteBudget),
-    Watched(ByteBudget, drain::Watch),
-    Streamed(ByteBudget, drain::Watch, drain::Watch),
+    Bounded(drain::Bounded),
 }
 
 impl Launcher {
@@ -299,10 +293,7 @@ impl Launcher {
 
     /// Records a fault the target's verdict must weigh.
     pub fn fault(&self, d: Diagnostic) {
-        match self.faults.lock() {
-            Ok(mut f) => f.push(d),
-            Err(poisoned) => poisoned.into_inner().push(d),
-        }
+        lock(&self.faults).push(d);
     }
 
     /// Hides secrets in `text`.
@@ -366,57 +357,24 @@ impl Launcher {
         .map(|run| run.end)
     }
 
-    /// [`Self::run_bounded`], with `err` shown each piece of stderr the moment it is read, so a
-    /// runner can time what its tool printed while it ran.
-    pub fn run_bounded_watched(
-        &self,
-        argv: &[String],
-        extra_env: &[(String, String)],
-        cap: Duration,
-        bytes: usize,
-        err: drain::Watch,
-    ) -> fastgate_diag::Result<Captured> {
-        self.run_producer(
-            argv,
-            extra_env,
-            Some(cap),
-            RunOutput::Watched(ByteBudget::new(bytes), err),
-        )
-    }
-
-    /// [`Self::run_bounded_watched`], with `out` also shown each piece of stdout the moment it is
-    /// read, so a runner can act on its tool's records while the tool still runs. The captured
-    /// output is whole either way.
-    pub fn run_bounded_streamed(
-        &self,
-        argv: &[String],
-        extra_env: &[(String, String)],
-        cap: Duration,
-        bytes: usize,
-        (out, err): (drain::Watch, drain::Watch),
-    ) -> fastgate_diag::Result<Captured> {
-        self.run_producer(
-            argv,
-            extra_env,
-            Some(cap),
-            RunOutput::Streamed(ByteBudget::new(bytes), out, err),
-        )
-    }
-
-    /// Captures both streams without writing the raw producer output to the shared log.
+    /// Captures both streams without writing the raw producer output to the shared log. `err`, and
+    /// `out` when given, see each piece of their stream the moment it is read, so a runner can time
+    /// what its tool printed, or act on its records, while it still runs.
     pub fn run_bounded(
         &self,
         argv: &[String],
         extra_env: &[(String, String)],
         cap: Duration,
         bytes: usize,
+        out: Option<drain::Watch>,
+        err: drain::Watch,
     ) -> fastgate_diag::Result<Captured> {
-        self.run_producer(
-            argv,
-            extra_env,
-            Some(cap),
-            RunOutput::Bounded(ByteBudget::new(bytes)),
-        )
+        let output = drain::Bounded {
+            budget: ByteBudget::new(bytes),
+            out,
+            err: Some(err),
+        };
+        self.run_producer(argv, extra_env, Some(cap), RunOutput::Bounded(output))
     }
 
     fn run_producer(
@@ -448,10 +406,7 @@ impl Launcher {
             self.kill_tree();
             workload_exec
         };
-        let bounded = matches!(
-            &output,
-            RunOutput::Bounded(_) | RunOutput::Watched(..) | RunOutput::Streamed(..)
-        );
+        let bounded = matches!(&output, RunOutput::Bounded(_));
         let drained = match output {
             RunOutput::Lines { stdout, stderr } => drain::wait(
                 producer,
@@ -468,14 +423,8 @@ impl Launcher {
                 },
                 &mut kill,
             ),
-            RunOutput::Bounded(bytes) => {
-                drain::capture(producer, &limits, started, bytes, &mut kill)
-            }
-            RunOutput::Watched(bytes, err) => {
-                drain::capture_watched(producer, &limits, started, bytes, &mut kill, err)
-            }
-            RunOutput::Streamed(bytes, out, err) => {
-                drain::capture_streamed(producer, &limits, started, bytes, &mut kill, (out, err))
+            RunOutput::Bounded(output) => {
+                drain::capture(producer, &limits, started, output, &mut kill, None)
             }
         };
         owned::hold_if_stopping();

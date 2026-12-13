@@ -18,12 +18,13 @@ use crate::isolation::stop::{StopReason, StopStep};
 use crate::isolation::{Backend, Unit};
 use crate::process::owned::{self, WorkPhase};
 use crate::process::{Retire, writes::Window};
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// The peak a fake reports where its profile measures one. The fake measures nothing, so the
@@ -103,7 +104,7 @@ impl FakeHome {
     }
 
     fn unit(&self) -> MutexGuard<'_, Unit> {
-        self.unit.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.unit)
     }
 
     fn nest(&self, parent: &Unit, level: Level, deadline: Instant) -> Result<Self, String> {

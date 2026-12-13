@@ -83,7 +83,14 @@ impl Session {
             let _ = home.end(POLITE);
             true
         };
-        let drained = drain::capture(producer, &limits, started, bytes.into(), &mut kill);
+        let drained = drain::capture(
+            producer,
+            &limits,
+            started,
+            Into::<ByteBudget>::into(bytes),
+            &mut kill,
+            None,
+        );
         finish(&home, drained, limit)
     }
 
@@ -146,7 +153,7 @@ impl Session {
             let _ = home.end(POLITE);
             true
         };
-        let drained = drain::capture_observed(
+        let drained = drain::capture(
             producer,
             &limits,
             started,

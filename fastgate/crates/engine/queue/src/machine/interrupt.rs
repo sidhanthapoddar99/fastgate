@@ -56,7 +56,7 @@ mod console {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
     fn flags() -> MutexGuard<'static, Vec<(u64, Arc<AtomicBool>)>> {
-        FLAGS.lock().unwrap_or_else(|poison| poison.into_inner())
+        fastgate_base::sync::lock(&FLAGS)
     }
 
     pub(super) fn add(flag: &Arc<AtomicBool>) -> std::io::Result<u64> {

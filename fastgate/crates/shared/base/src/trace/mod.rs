@@ -73,7 +73,7 @@ pub fn seed_for_child(role: ProcessRole, target: Option<String>) -> Option<Trace
 /// Captures this process's spans and counts immediately before an in-place re-exec.
 pub fn handoff_re_exec() -> Option<TraceSeed> {
     let rec = RECORDER.get()?;
-    rec.inc_re_exec();
+    rec.count(|c| c.re_execs += 1);
     Some(TraceSeed {
         origin_us: rec.origin_us(),
         role: rec.role(),
@@ -170,46 +170,38 @@ pub fn observe_words(words: &[String]) {
     }
 }
 
-pub fn record_child_process() {
+fn count(add: impl FnOnce(&mut Counts)) {
     if let Some(rec) = RECORDER.get() {
-        rec.inc_child_process();
+        rec.count(add);
     }
+}
+
+pub fn record_child_process() {
+    count(|c| c.child_processes += 1);
 }
 
 pub fn record_config_load() {
-    if let Some(rec) = RECORDER.get() {
-        rec.inc_config_load();
-    }
+    count(|c| c.config_loads += 1);
 }
 
 pub fn record_list_call() {
-    if let Some(rec) = RECORDER.get() {
-        rec.inc_list_call();
-    }
+    count(|c| c.list_calls += 1);
 }
 
 pub fn record_worker_process() {
-    if let Some(rec) = RECORDER.get() {
-        rec.inc_worker_process();
-    }
+    count(|c| c.worker_processes += 1);
 }
 
 pub fn record_case_temp_dir() {
-    if let Some(rec) = RECORDER.get() {
-        rec.inc_case_temp_dir();
-    }
+    count(|c| c.case_temp_dirs += 1);
 }
 
 pub fn record_poll_wakeup() {
-    if let Some(rec) = RECORDER.get() {
-        rec.inc_poll_wakeup();
-    }
+    count(|c| c.poll_wakeups += 1);
 }
 
 pub fn record_input_snapshot() {
-    if let Some(rec) = RECORDER.get() {
-        rec.inc_input_snapshot();
-    }
+    count(|c| c.input_snapshots += 1);
 }
 
 /// Milliseconds since the trace's clock started, at the first process of this command.

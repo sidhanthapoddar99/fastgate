@@ -3,6 +3,7 @@
 use super::{GRACE, Launcher, Retire, owned, redact::Redactor, scope};
 use crate::machine::Share;
 use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::capabilities::{Proof, Reach};
 use fastgate_store::logs::TextLog;
@@ -53,7 +54,7 @@ impl FileLog {
     }
 
     pub(crate) fn publish(&self) -> std::io::Result<()> {
-        super::lock(&self.file).publish()
+        lock(&self.file).publish()
     }
 
     pub(crate) fn launch(

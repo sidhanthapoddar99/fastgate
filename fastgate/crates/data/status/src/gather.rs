@@ -20,6 +20,7 @@ use crate::doc::{
 };
 use crate::read::{self, history};
 use crate::stored::{Stored, stamp};
+use fastgate_base::sync::lock;
 use fastgate_base::time::{millis, now_ms};
 use fastgate_queue::CpuWindow;
 use fastgate_schedule::Limits;
@@ -486,10 +487,6 @@ fn roots(
     }
     roots.retain(|path, _| path.is_absolute());
     roots
-}
-
-fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 #[cfg(test)]

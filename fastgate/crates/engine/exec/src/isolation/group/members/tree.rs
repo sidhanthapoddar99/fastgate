@@ -5,7 +5,8 @@
 
 use super::{Task, processes, task_of};
 use crate::isolation::handle::{Presence, Swept};
-use rustix::process::{Pid, PidfdFlags, Signal, pidfd_open, pidfd_send_signal};
+use fastgate_base::process::linux::signal_pinned;
+use rustix::process::{Pid, Signal};
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -187,19 +188,8 @@ pub fn sweep(leader: u32, start: u64, ledger: Option<&Path>) -> Result<Swept, St
 
 /// Sends SIGKILL to `pid` through its pidfd, once it is read again alive under start `born`.
 fn kill_known(pid: u32, born: u64) -> Result<(), String> {
-    let p = Pid::from_raw(pid as i32).ok_or("no process ID")?;
-    let fd = match pidfd_open(p, PidfdFlags::empty()) {
-        Ok(fd) => fd,
-        Err(rustix::io::Errno::SRCH) => return Ok(()),
-        Err(e) => return Err(format!("process {pid} cannot be pinned: {e}")),
-    };
-    match task_of(pid)? {
-        Some(task) if task.runs() && task.started == born => {
-            match pidfd_send_signal(&fd, Signal::KILL) {
-                Ok(()) | Err(rustix::io::Errno::SRCH) => Ok(()),
-                Err(e) => Err(format!("process {pid} could not be killed: {e}")),
-            }
-        }
-        _ => Ok(()),
-    }
+    signal_pinned(pid, Signal::KILL, "could not be killed", |_| {
+        Ok(task_of(pid)?.is_some_and(|task| task.runs() && task.started == born))
+    })
+    .map(drop)
 }
