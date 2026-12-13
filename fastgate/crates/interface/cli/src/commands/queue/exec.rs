@@ -368,6 +368,7 @@ fn warn(
             format!("run {}: {why}", lease.run()),
         ));
     }
+    out.extend(finished.and_then(|f| f.limit_warning(0)));
     let left = finished.map_or(0, |f| f.left);
     if left > 0 {
         let why = format!(

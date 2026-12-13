@@ -235,6 +235,7 @@ Every error code, its exit code and its title:
   FG8029  2  a nested run belongs to a different project
   FG8031  3  the queue admission deadline expired
   FG8032  3  fastgate killed the run at its memory budget
+  FG8035  3  the run reached its memory limit
   FG9001  1  a lint, format or typecheck tool found problems
   FG9002  3  a tool's program could not be started
   FG9003  3  a tool's version is not the one the unit pins
@@ -1544,7 +1545,7 @@ exit: Some(0)
       "exit_class": "could-not-run",
       "exit_code": 3,
       "title": "the run was stopped for memory",
-      "explain": "Fastgate reads available memory while work runs and stops its newest owned run when the machine crosses the strictest live hard floor, or the reading is lost. It checks memory again after that run has stopped before choosing another. A cap hit in the run's slice or launcher scope can also make its verdict unjudged, even if the wrapper exits zero. The message names the reason. `fastgate queue` shows the machine's memory now.",
+      "explain": "Fastgate reads available memory while work runs and stops its newest owned run when the machine crosses the strictest live hard floor, or the reading is lost. It checks memory again after that run has stopped before choosing another. A run also has no verdict when the kernel could not make room for a program under the run's own limit, or killed one, even if the command exits zero. The message names the reason. `fastgate queue` shows the machine's memory now.",
       "next": "fastgate queue"
     },
     {
@@ -1593,6 +1594,14 @@ exit: Some(0)
       "exit_code": 3,
       "title": "fastgate killed the run at its memory budget",
       "explain": "Where no kernel caps the run's memory, fastgate samples the memory its processes use and kills the largest target once the total passes the run's budget. The message names the footprint it sampled and the budget it held. The run has no verdict. Ask for more memory with `[share] memory` or `fastgate queue exec --memory`, or run fewer targets at once.",
+      "next": "fastgate queue"
+    },
+    {
+      "code": "FG8035",
+      "exit_class": "could-not-run",
+      "exit_code": 3,
+      "title": "the run reached its memory limit",
+      "explain": "The files a build reads and writes stay in memory until something needs the room, so a large build fills the run's limit, and the kernel makes room by dropping files. That can slow the run down, and the result holds. fastgate does not store such a pass for reuse. In rare cases the kernel refuses a program one large block instead, and only the program sees that error. When a test can skip itself after an error, read the run's log.",
       "next": "fastgate queue"
     },
     {

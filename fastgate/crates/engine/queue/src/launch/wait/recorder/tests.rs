@@ -15,7 +15,6 @@ fn an_active_recorder_only_annotates_confirmed_memory_retirement() {
         "available memory fell to 1 GiB",
         "systemd recorded an OOM kill in the run",
         "an allocation hit the run's hard memory cap (OOM count 1)",
-        "the run hit its hard memory cap (2 max events)",
         "the kernel recorded 1 OOM kill(s) in the run; the cause is unknown",
     ] {
         let mut ended = Ended::Retired(cause.into());

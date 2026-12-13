@@ -176,7 +176,7 @@ fn start(
         forecast,
         wait,
     } = resources;
-    let warnings: Vec<_> = queue
+    let mut warnings: Vec<_> = queue
         .fit_default_memory(&mut request)
         .map_err(queue_fault)?
         .into_iter()
@@ -205,9 +205,7 @@ fn start(
             cmd.stdout(out).stderr(err);
         })
         .and_then(|launch| match launch {
-            Launch::Started(started) => started
-                .wait_observed_with_exit(&interrupt, report::PROVISIONAL_PASS, |_| {})
-                .map(Some),
+            Launch::Started(started) => started.wait_observed(&interrupt, |_| {}).map(Some),
             Launch::Cancelled => Ok(None),
         });
     let kind = pick.kind;
@@ -246,6 +244,7 @@ fn start(
         failure.0.extend_from_slice(&warnings);
         failure
     })?;
+    warnings.extend(finished.limit_warning(report::PROVISIONAL_PASS));
     let (printed, receipt) = report::open_provisional(exit, stdout.read()?, stderr.read()?)?;
     let printed = relay(
         pick.kind,

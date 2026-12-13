@@ -124,7 +124,7 @@ impl Reserved {
     }
 
     /// Whether the run's unit kept clear of its hard memory cap until now, read after this
-    /// process's targets have ended: the slice's own memory events, which its launcher judges at
+    /// process's targets have ended: the slice's own memory events, which its launcher reads at
     /// the run's end, and any process below it killed for memory. A hit the launcher counts later
     /// comes from work still running, not from these targets. `Err` says why no pass may be
     /// stored: the cap was hit, a process was killed for memory, a count could not be read, or the
@@ -920,6 +920,7 @@ fn finish<'a>(
             .ok_or_else(|| fault(format!("the runner was stopped by {status}")))?,
         Ended::Exited(_) => return Err(fault("the runner left processes that had to be stopped")),
     };
+    warnings.extend(finished.limit_warning(0));
     if exit == 130 || interrupted {
         if ctx.path.as_slice() == ["run"] {
             match settled_run(

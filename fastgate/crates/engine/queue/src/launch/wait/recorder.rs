@@ -73,7 +73,6 @@ fn memory_retirement(why: &str) -> bool {
         || why.starts_with("run memory pressure stayed above ")
         || why.starts_with("systemd recorded an OOM kill in ")
         || why.starts_with("an allocation hit the run's hard memory cap ")
-        || why.starts_with("the run hit its hard memory cap ")
         || (why.starts_with("the kernel recorded ") && why.contains(" OOM kill(s) in the run;"))
 }
 

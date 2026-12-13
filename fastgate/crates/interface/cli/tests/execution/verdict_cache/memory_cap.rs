@@ -1,5 +1,5 @@
-//! A run whose slice met its hard memory cap stores no pass, even when its target passed, because
-//! an allocation the cap refused can still end in a passing exit.
+//! A run whose slice met its hard memory cap passes when its target passed, because its own file
+//! cache fills the cap. Its pass is not stored, because a reused pass stands for many later runs.
 
 use super::*;
 
@@ -13,7 +13,7 @@ fi
 "#;
 
 #[test]
-fn a_run_that_hit_its_hard_memory_cap_stores_no_pass() {
+fn a_run_whose_file_cache_filled_its_memory_cap_passes_and_stores_no_pass() {
     if crate::common::guard_off() {
         return;
     }
@@ -42,14 +42,14 @@ fn a_run_that_hit_its_hard_memory_cap_stores_no_pass() {
     let capped = f.invoke(&["run", "--cache", "--json", "t"], "one");
     let doc: Value = serde_json::from_slice(&capped.stdout).unwrap();
     assert_eq!(f.count(), 1, "{doc}");
-    assert_eq!(code(&capped), 3, "{doc}");
+    assert_eq!(code(&capped), 0, "{doc}");
+    assert_eq!(doc["targets"][0]["status"], "passed", "{doc}");
     assert!(
-        doc["diagnostics"].as_array().unwrap().iter().any(|item| {
-            item["code"] == "FG8024"
-                && item["cause"]
-                    .as_str()
-                    .is_some_and(|why| why.contains("hard memory cap"))
-        }),
+        doc["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|item| item["code"] == "FG8035" && item["severity"] == "warning"),
         "{doc}"
     );
     let why = f.invoke(&["why", "t", "--json"], "one");

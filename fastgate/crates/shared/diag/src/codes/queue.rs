@@ -256,8 +256,9 @@ pub const FLOOR_BROKEN: Code = Code {
     title: "the run was stopped for memory",
     explain: "Fastgate reads available memory while work runs and stops its newest owned run when \
 the machine crosses the strictest live hard floor, or the reading is lost. It checks memory again \
-after that run has stopped before choosing another. A cap hit in the run's slice or launcher scope \
-can also make its verdict unjudged, even if the wrapper exits zero. The message names the reason. \
+after that run has stopped before choosing another. A run also has no verdict when the kernel could \
+not make room for a program under the run's own limit, or killed one, even if the command exits \
+zero. The message names the reason. \
 `fastgate queue` shows the machine's memory now.",
     next: Some("fastgate queue"),
 };
@@ -321,6 +322,18 @@ footprint it sampled and the budget it held. The run has no verdict. Ask for mor
     next: Some("fastgate queue"),
 };
 
+pub const MEMORY_LIMIT_REACHED: Code = Code {
+    id: "FG8035",
+    exit: ExitClass::CouldNotRun,
+    title: "the run reached its memory limit",
+    explain: "The files a build reads and writes stay in memory until something needs the room, so \
+a large build fills the run's limit, and the kernel makes room by dropping files. That can slow \
+the run down, and the result holds. fastgate does not store such a pass for reuse. In rare cases \
+the kernel refuses a program one large block instead, and only the program sees that error. When a \
+test can skip itself after an error, read the run's log.",
+    next: Some("fastgate queue"),
+};
+
 pub const ALL: &[&Code] = &[
     &MACHINE_UNREADABLE,
     &QUEUE_IO,
@@ -352,4 +365,5 @@ pub const ALL: &[&Code] = &[
     &NESTED_PROJECT_MISMATCH,
     &ADMISSION_EXPIRED,
     &MEMORY_BUDGET_KILLED,
+    &MEMORY_LIMIT_REACHED,
 ];

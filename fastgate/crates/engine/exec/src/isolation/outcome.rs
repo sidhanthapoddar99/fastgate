@@ -117,7 +117,7 @@ pub struct SliceMemory {
 }
 
 /// The times a run's slice met its own hard memory cap, from the slice's own memory events: the
-/// counts its launcher judges once the run has ended.
+/// counts its launcher reads once the run has ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapHits {
     pub max: u64,

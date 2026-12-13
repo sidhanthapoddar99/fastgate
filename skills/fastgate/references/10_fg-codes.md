@@ -50,6 +50,7 @@ Every fastgate error and warning carries a stable code, such as `FG6021`, with i
 | FG6031 | 3 | the memory guard cannot start: no user systemd | on CI, follow `09_wiring.md` § In CI; on a workstation, fix user systemd and ask the user |
 | FG8024 | 3 | the run was stopped for memory | `fastgate queue` and `fastgate status --machine` show the pressure; run again when memory is free |
 | FG8027 | 1 | a failed job hit its own memory cap | rerun with a larger grant: `fastgate queue exec --memory <size>` |
+| FG8035 | 0 | warning: the run reached its memory limit | nothing: a large build's files fill it, and the result holds. If a test can skip itself after an error, read the log |
 | FG9001 | 1 | a lint, format or typecheck tool found problems | each finding names its file, line, rule and tool; run the tool's own fixer or formatter, then fix the rest |
 | FG9002 | 3 | a unit's tool could not start | install it, or fix `executable` or `launcher` |
 | FG9003 | 3 | the tool's version is not the unit's pinned `version` | install the pinned version, or change the pin on purpose |

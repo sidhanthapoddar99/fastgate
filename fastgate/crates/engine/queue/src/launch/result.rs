@@ -1,5 +1,6 @@
 use super::{HandoffWait, PayloadTiming, TempUsage};
 use crate::history::Measured;
+use fastgate_diag::{Diagnostic, codes::queue as code};
 use std::process::ExitStatus;
 
 /// How the command ended.
@@ -50,5 +51,20 @@ pub struct Finished {
 impl Finished {
     pub fn memory_censored(&self) -> bool {
         self.hard_memory_limit || self.memory_max_events > 0
+    }
+
+    /// The warning a run earns when it reached its memory limit and still ended with `success`.
+    pub fn limit_warning(&self, success: i32) -> Option<Diagnostic> {
+        let passed = matches!(&self.ended, Ended::Exited(status) if status.code() == Some(success));
+        (passed && self.memory_max_events > 0).then(|| {
+            Diagnostic::warning(
+                &code::MEMORY_LIMIT_REACHED,
+                format!(
+                    "the run reached its memory limit {} times, which can slow it down; its \
+                     result holds",
+                    self.memory_max_events
+                ),
+            )
+        })
     }
 }
