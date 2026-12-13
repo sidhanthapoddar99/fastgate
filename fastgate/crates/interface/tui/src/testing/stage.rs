@@ -1,0 +1,213 @@
+//! Plays the view without a terminal: keys as words, the screen as text. What the program would
+//! do for a key, such as reading a log, happens at once.
+
+use super::story;
+use crate::LogText;
+use crate::app::{App, Clock, Effect, Msg, Start};
+use crate::copy::Takes;
+use crate::shell;
+use crate::theme::{Scheme, Theme};
+use fastgate_status::Status;
+use ratatui::buffer::Buffer;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::layout::Rect;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+
+pub(crate) struct Stage {
+    /// A screen of another size is a change of size first, as at a terminal.
+    app: RefCell<App>,
+    logs: BTreeMap<PathBuf, LogText>,
+    clock: Clock,
+    /// Every effect so far.
+    pub(crate) did: Vec<Effect>,
+    /// Keeps logs back until [`Stage::answer`], as a slow disk does.
+    pub(crate) slow: bool,
+    kept: Vec<(u64, PathBuf)>,
+}
+
+impl Stage {
+    /// Without colour, with the logs of the story's two runs that failed in `api`.
+    pub(crate) fn new(doc: Status) -> Self {
+        let mut stage = Self::reading();
+        stage.document(doc);
+        stage
+    }
+
+    /// A start before anything was read.
+    pub(crate) fn reading() -> Self {
+        let app = App::new(Start {
+            theme: Theme::plain(Scheme::Violet),
+            takes: Takes::Maybe,
+            home: Some(story::HOME.into()),
+            size: (120, 40),
+            note: None,
+        });
+        let mut stage = Self {
+            app: RefCell::new(app),
+            logs: story::logs().into_iter().collect(),
+            clock: Clock {
+                wall_ms: story::NOW as u64,
+                steady_ms: 0,
+            },
+            did: Vec::new(),
+            slow: false,
+            kept: Vec::new(),
+        };
+        stage.wait(0);
+        stage
+    }
+
+    pub(crate) fn theme(self, theme: Theme) -> Self {
+        self.app.borrow_mut().theme = theme;
+        self
+    }
+
+    /// At a terminal that takes copies this way.
+    pub(crate) fn takes(self, takes: Takes) -> Self {
+        self.app.borrow_mut().takes = takes;
+        self
+    }
+
+    /// Both clocks go on.
+    pub(crate) fn wait(&mut self, ms: u64) {
+        self.clock.wall_ms += ms;
+        self.clock.steady_ms += ms;
+        self.send(Msg::Tick(self.clock));
+    }
+
+    /// Someone set the wall clock.
+    pub(crate) fn set_clock(&mut self, by_ms: i64) {
+        self.clock.wall_ms = self.clock.wall_ms.saturating_add_signed(by_ms);
+        self.send(Msg::Tick(self.clock));
+    }
+
+    pub(crate) fn document(&mut self, doc: Status) {
+        self.send(Msg::Document {
+            doc: Box::new(doc),
+            first: false,
+        });
+    }
+
+    /// The first document of a start.
+    pub(crate) fn first(&mut self, doc: Status) {
+        self.send(Msg::Document {
+            doc: Box::new(doc),
+            first: true,
+        });
+    }
+
+    pub(crate) fn send(&mut self, msg: Msg) {
+        let effects = self.app.get_mut().take(msg);
+        for effect in effects {
+            match &effect {
+                Effect::ReadLog { ticket, path } if self.slow => {
+                    self.kept.push((*ticket, path.clone()));
+                }
+                Effect::ReadLog { ticket, path } => self.read(*ticket, &path.clone()),
+                Effect::About(key) => self.send(Msg::About {
+                    key: key.clone(),
+                    read: Ok(format!("What {key} does.")),
+                }),
+                Effect::SaveTheme(_) => {
+                    let file = format!("{}/.fastgate/tui.toml", story::HOME);
+                    self.send(Msg::ThemeSaved(Ok(file)));
+                }
+                _ => {}
+            }
+            self.did.push(effect);
+        }
+    }
+
+    fn read(&mut self, ticket: u64, path: &PathBuf) {
+        let log = self.logs.get(path).cloned();
+        let read = log.map(crate::app::log::Log::new);
+        let read = read.ok_or_else(|| "This log is no longer on disk.".to_owned());
+        self.send(Msg::Log { ticket, read });
+    }
+
+    /// The logs that were kept back come, the first asked first.
+    pub(crate) fn answer(&mut self) {
+        for (ticket, path) in std::mem::take(&mut self.kept) {
+            self.read(ticket, &path);
+        }
+    }
+
+    /// Words name keys: `down`, `enter`, `esc`, `ctrl+w`. Any other word is typed letter by
+    /// letter, so `/ api enter` finds `api`.
+    pub(crate) fn press(&mut self, keys: &str) {
+        for word in keys.split_whitespace() {
+            if let Some(code) = named(word) {
+                self.key(code, KeyModifiers::NONE);
+            } else if let Some(letter) = word.strip_prefix("ctrl+") {
+                for c in letter.chars() {
+                    self.key(KeyCode::Char(c), KeyModifiers::CONTROL);
+                }
+            } else {
+                for c in word.chars() {
+                    self.key(KeyCode::Char(c), KeyModifiers::NONE);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
+        self.send(Msg::Key(KeyEvent::new(code, modifiers)));
+    }
+
+    /// The screen as text, without the spaces at the end of each line.
+    pub(crate) fn screen(&self, width: u16, height: u16) -> String {
+        let buffer = self.styled(width, height);
+        let row = |y: u16| -> String {
+            let mut skip = 0;
+            let mut text = String::new();
+            for x in 0..width {
+                // The second cell of a wide sign is not a sign of its own.
+                if skip > 0 {
+                    skip -= 1;
+                    continue;
+                }
+                let symbol = buffer[(x, y)].symbol();
+                skip = crate::fmt::cells(symbol).saturating_sub(1);
+                text.push_str(symbol);
+            }
+            text.trim_end().to_owned() + "\n"
+        };
+        (0..height).map(row).collect()
+    }
+
+    pub(crate) fn styled(&self, width: u16, height: u16) -> Buffer {
+        let mut app = self.app.borrow_mut();
+        if app.size != (width, height) {
+            app.take(Msg::Resized(width, height));
+        }
+        let mut buffer = Buffer::empty(Rect::new(0, 0, width, height));
+        shell::draw(&app, &mut buffer);
+        buffer
+    }
+
+    pub(crate) fn app(&mut self) -> &mut App {
+        self.app.get_mut()
+    }
+}
+
+fn named(word: &str) -> Option<KeyCode> {
+    Some(match word {
+        "up" => KeyCode::Up,
+        "down" => KeyCode::Down,
+        "left" => KeyCode::Left,
+        "right" => KeyCode::Right,
+        "enter" => KeyCode::Enter,
+        "esc" => KeyCode::Esc,
+        "tab" => KeyCode::Tab,
+        "backtab" => KeyCode::BackTab,
+        "pgup" => KeyCode::PageUp,
+        "pgdn" => KeyCode::PageDown,
+        "home" => KeyCode::Home,
+        "end" => KeyCode::End,
+        "backspace" => KeyCode::Backspace,
+        "space" => KeyCode::Char(' '),
+        _ => return None,
+    })
+}

@@ -2,6 +2,7 @@
 //! `fastgate` opens it too for a person who typed it at a terminal. `fastgate tui theme`: its
 //! colour theme, saved in `tui.toml` in fastgate's home.
 
+mod local;
 pub(crate) mod settings;
 
 use super::load_args::{
@@ -13,8 +14,10 @@ use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as code};
 use fastgate_status::{Disk, Gatherer, Setup, Status};
 use fastgate_tui::Scheme;
-use std::io::{IsTerminal, Read, Seek, SeekFrom};
-use std::path::{Path, PathBuf};
+use local::Local;
+use std::io::IsTerminal;
+use std::path::PathBuf;
+use std::sync::Arc;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "tui",
@@ -83,19 +86,19 @@ pub(crate) const NO_TUI_VAR: EnvVar = EnvVar {
     default: None,
 };
 
-const KEYS: &str = "Pages: 1 Now, 2 Live queue, 3 Machine, 4 History, 5 Timings, 6 Analytics, \
-7 Config, 8 Remote hosts, 9 Settings. Keys: 1-9 or Tab to change page, arrows or j and k to move, \
-Enter to open a run in History or use a theme in Settings, / to search History, p to show one \
-project, r to read everything again, ? for help, q to quit.";
+const KEYS: &str = "Pages: 1 Now, 2 Runs, 3 Errors, 4 Speed, 5 Disk, 6 Improve, 7 Setup. Keys: 1 to \
+7 or Tab to change page, arrows or j and k to select a row, Enter to open it, Esc to go back, / to \
+find, s to sort, p to show one project, t to change the time range, c to copy the command that the \
+row stands for, r to read everything again, ? to explain the page, q to quit.";
 
 fn command() -> Command {
     let names: Vec<&'static str> = Scheme::ALL.iter().map(|s| s.name()).collect();
     Command::new("tui")
-        .about("Open the live view of the machine: runs, waits, use, results and times")
+        .about("Open the live view: what runs, what failed and why, what is slow, what the disk takes")
         .long_about(format!(
             "Open the live view, a full-screen view of `fastgate status --machine` that reads it \
              again about once a second. It only reads: each change is a fastgate command, and \
-             Settings names the command for each capability. A value that could not be read \
+             the view shows and copies that command. Only the theme is saved from inside it. A value that could not be read \
              shows as unknown, never 0. It needs stdin and stdout to be a terminal; an agent or a \
              script reads `fastgate status --machine --json` instead. Bare `fastgate` opens it \
              too when both are a terminal.\n\n{KEYS}"
@@ -130,13 +133,18 @@ pub(crate) fn can_open(json: bool, stdin_is_terminal: bool, stdout_is_terminal: 
     !json && stdin_is_terminal && stdout_is_terminal
 }
 
+/// Whether the terminal says that it can only print, as the shell inside an editor does.
+fn only_prints(term: Option<&std::ffi::OsStr>) -> bool {
+    term.is_some_and(|term| term == "dumb")
+}
+
 /// Whether this process can open the view.
 pub(crate) fn here(json: bool) -> bool {
     can_open(
         json,
         std::io::stdin().is_terminal(),
         std::io::stdout().is_terminal(),
-    )
+    ) && !only_prints(std::env::var_os("TERM").as_deref())
 }
 
 /// Whether bare `fastgate` opens the view: a person typed it at a prompt. That needs a terminal
@@ -161,7 +169,7 @@ pub(crate) fn open(json: bool) -> Result<Outcome, Failure> {
     if !here(json) {
         return Err(Diagnostic::error(
             &code::NO_TERMINAL,
-            "the live view needs stdin and stdout to be a terminal",
+            "the live view needs stdin and stdout to be a terminal that can move its cursor",
         )
         .into());
     }
@@ -186,16 +194,14 @@ pub(crate) fn open(json: bool) -> Result<Outcome, Failure> {
         config: Some(options),
         version: crate::version::shown().to_owned(),
         disk: Disk::Background,
-        // Read while the Timings page shows them; the view asks.
+        // Read while the Speed page shows them; the view asks.
         cases: false,
     }));
     let scheme = scheme.unwrap_or(Scheme::Violet);
-    fastgate_tui::run(source, &Local { located }, scheme, note).map_err(|e| {
-        Diagnostic::error(
-            &code::TERMINAL,
-            format!("the live view could not use the terminal: {e}"),
-        )
-    })?;
+    let failed =
+        |e: std::io::Error| Diagnostic::error(&code::TERMINAL, format!("the live view ended: {e}"));
+    let actions = Arc::new(Local::new(located).map_err(failed)?);
+    fastgate_tui::run(source, actions, scheme, note).map_err(failed)?;
     Ok(Outcome::new().diagnostics(warnings))
 }
 
@@ -239,6 +245,9 @@ fn save(located: &fastgate_store::Located, name: &str) -> fastgate_diag::Result<
 struct Live(Gatherer);
 
 impl fastgate_tui::Source for Live {
+    fn first(&mut self) -> Status {
+        self.0.first()
+    }
     fn status(&mut self) -> Status {
         self.0.gather()
     }
@@ -248,68 +257,6 @@ impl fastgate_tui::Source for Live {
     fn want_cases(&mut self, wanted: bool) {
         self.0.want_cases(wanted);
     }
-}
-
-/// What the view may ask: a log's end, and the same theme save `tui theme` does.
-struct Local {
-    located: Result<fastgate_store::Located, String>,
-}
-
-impl fastgate_tui::Actions for Local {
-    /// Reads on a thread of its own and waits at most [`LOG_WAIT`], so a log on a stalled disk
-    /// cannot freeze the view; a read that never ends leaves only that thread behind.
-    fn log(&self, path: &Path, max: usize) -> Result<String, String> {
-        let owned = path.to_owned();
-        let (send, receive) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
-            .name("fastgate-log".into())
-            .spawn(move || drop(send.send(tail(&owned, max))))
-            .map_err(|e| format!("the log could not be read: {e}"))?;
-        match receive.recv_timeout(LOG_WAIT) {
-            Ok(read) => read.map_err(|e| format!("{} could not be read: {e}", path.display())),
-            Err(_) => Err(format!(
-                "{} gave nothing within {} s; its disk may be stalled",
-                path.display(),
-                LOG_WAIT.as_secs()
-            )),
-        }
-    }
-
-    fn save_theme(&self, scheme: Scheme) -> Result<String, String> {
-        let located = self.located.as_ref().map_err(Clone::clone)?;
-        save(located, scheme.name())
-            .map(|f| f.display().to_string())
-            .map_err(|d| d.cause)
-    }
-}
-
-/// How long the view waits for a run's log.
-const LOG_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
-
-/// The last `max` bytes of a regular file, from the first whole line in them. It never follows a
-/// link and never waits on a pipe, because the path comes from the store.
-fn tail(path: &Path, max: usize) -> std::io::Result<String> {
-    use fastgate_base::fs::regular::{self, Refused};
-    let mut file = regular::open(path)
-        .map_err(|why| match why {
-            Refused::NotRegular(kind) => {
-                std::io::Error::other(format!("it is not a regular file ({kind})"))
-            }
-            Refused::TooLong => std::io::Error::other("the log is too long to read"),
-            Refused::Failed(error) => error,
-        })?
-        .ok_or(std::io::ErrorKind::NotFound)?;
-    let meta = file.metadata()?;
-    let len = meta.len();
-    let start = len.saturating_sub(max as u64);
-    file.seek(SeekFrom::Start(start))?;
-    let mut bytes = Vec::with_capacity(max);
-    file.take(max as u64).read_to_end(&mut bytes)?;
-    let text = String::from_utf8_lossy(&bytes).into_owned();
-    Ok(match (start > 0, text.find('\n')) {
-        (true, Some(at)) => text[at + 1..].to_owned(),
-        _ => text,
-    })
 }
 
 #[cfg(all(test, target_os = "linux"))]
@@ -328,6 +275,14 @@ mod tests {
     }
 
     #[test]
+    fn a_dumb_terminal_gets_no_view() {
+        use std::ffi::OsStr;
+        assert!(only_prints(Some(OsStr::new("dumb"))));
+        assert!(!only_prints(Some(OsStr::new("xterm-256color"))));
+        assert!(!only_prints(None), "Windows sets none");
+    }
+
+    #[test]
     fn fastgate_no_tui_turns_the_view_off_unless_empty_or_zero() {
         use std::ffi::OsStr;
         assert!(opted_out(Some(OsStr::new("1"))));
@@ -335,42 +290,5 @@ mod tests {
         assert!(!opted_out(Some(OsStr::new("0"))));
         assert!(!opted_out(Some(OsStr::new(""))));
         assert!(!opted_out(None));
-    }
-
-    #[test]
-    fn a_log_that_is_a_link_or_a_pipe_is_refused_without_waiting() {
-        use rustix::fs::{FileType, Mode};
-        let dir = tempfile::tempdir().expect("a folder");
-        let real = dir.path().join("real.log");
-        std::fs::write(&real, "secret\n").expect("write");
-        let link = dir.path().join("t.log");
-        std::os::unix::fs::symlink(&real, &link).expect("a link");
-        assert!(tail(&link, 100).is_err(), "a link is not followed");
-        let pipe = dir.path().join("p.log");
-        rustix::fs::mknodat(
-            rustix::fs::CWD,
-            &pipe,
-            FileType::Fifo,
-            Mode::RUSR | Mode::WUSR,
-            0,
-        )
-        .expect("a pipe");
-        let refused = tail(&pipe, 100).expect_err("a pipe is not a log");
-        assert!(
-            refused.to_string().contains("not a regular file"),
-            "{refused}"
-        );
-    }
-
-    #[test]
-    fn a_log_tail_starts_at_a_whole_line() {
-        let dir = tempfile::tempdir().expect("a folder");
-        let path = dir.path().join("t.log");
-        std::fs::write(&path, "first line\nsecond line\nthird\n").expect("write");
-        assert_eq!(tail(&path, 14).expect("read"), "third\n");
-        assert_eq!(
-            tail(&path, 1000).expect("read"),
-            "first line\nsecond line\nthird\n"
-        );
     }
 }

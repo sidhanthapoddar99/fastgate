@@ -1,0 +1,164 @@
+//! The documents that every page is drawn with: a full one, the sample, one where nothing could
+//! be read, one of a new machine, and a very large one.
+
+use super::story as made;
+use crate::app::opened::{Opened, What};
+use fastgate_status::{
+    Analytics, Builds, CaseLists, Commands, Part, ProjectInsights, Status, Switch, Timings,
+};
+
+/// Saturday 12 December 2026, 14:32:07, at UTC+5:30: five projects, three runs, two that wait.
+pub(crate) fn story() -> Status {
+    made::status()
+}
+
+/// The sample document of the status crate.
+pub(crate) fn sample() -> Status {
+    let text = include_str!("../../../../data/status/tests/fixtures/status.json");
+    serde_json::from_str(text).expect("the sample is a status document")
+}
+
+const LOCKED: &str = "the store is locked";
+
+fn locked<T>() -> Part<T> {
+    Part::Unknown { why: LOCKED.into() }
+}
+
+/// The story with every part unknown, for the reason "the store is locked".
+pub(crate) fn blank() -> Status {
+    let mut doc = story();
+    doc.host = None;
+    doc.local = Some(locked());
+    doc.machine = locked();
+    doc.queue = locked();
+    doc.share = locked();
+    doc.history = locked();
+    doc.timings = locked();
+    doc.analytics = locked();
+    doc.insights = Some(locked());
+    doc.commands = Some(locked());
+    doc.disks = Some(locked());
+    doc.config = locked();
+    doc.recent.clear();
+    for ability in &mut doc.capabilities {
+        ability.state = Switch::Unknown;
+        ability.detail = LOCKED.into();
+        ability.enable = None;
+    }
+    doc
+}
+
+/// The story with nothing running, no run, no cause and no day.
+pub(crate) fn fresh() -> Status {
+    let mut doc = story();
+    let read_at_ms = doc.at_ms;
+    if let Part::Read(queue) = &mut doc.queue {
+        queue.running.clear();
+        queue.waiting.clear();
+    }
+    if let Part::Read(share) = &mut doc.share {
+        share.projects.clear();
+        (share.runs, share.threads_granted, share.memory_granted) = (0, 0, 0);
+        (share.cpu_threads, share.cpu_threads_measured) = (Some(0.0), 0.0);
+        (share.memory, share.memory_measured) = (Some(0), 0);
+    }
+    doc.commands = Some(Part::Read(Commands {
+        runs: Vec::new(),
+        ahead: 0,
+        kept: 0,
+        oldest_ms: None,
+        keep_days: 92,
+        causes: Vec::new(),
+        days: Vec::new(),
+        targets: Vec::new(),
+        read_at_ms,
+    }));
+    doc.timings = Part::Read(Timings {
+        targets: Vec::new(),
+        cases: Part::Read(CaseLists {
+            slowest: Vec::new(),
+            slowing: Vec::new(),
+            read_at_ms,
+        }),
+        read_at_ms,
+    });
+    doc.analytics = Part::Read(Analytics {
+        projects: Vec::new(),
+        builds: Part::Read(Builds {
+            worktrees: Vec::new(),
+            bytes: 0,
+            unknown: Vec::new(),
+            measured_at_ms: read_at_ms,
+        }),
+        read_at_ms,
+    });
+    doc.insights = Some(Part::Read(ProjectInsights {
+        projects: Vec::new(),
+        read_at_ms,
+    }));
+    if let Some(Part::Read(disks)) = &mut doc.disks {
+        for disk in &mut disks.disks {
+            disk.days.clear();
+        }
+    }
+    doc
+}
+
+/// 4,000 target days, 100 runs, 100 causes, 14 projects.
+pub(crate) fn busy() -> Status {
+    let mut doc = story();
+    let Some(Part::Read(c)) = &mut doc.commands else {
+        panic!("the story has its commands");
+    };
+    let project = |n: usize| format!("project-{:02}-{:012x}", n % 14, n % 14);
+    let days: Vec<_> = c.days.clone();
+    c.days = (0..14 * 30)
+        .map(|n| {
+            let mut day = days[n % days.len()].clone();
+            day.project = project(n);
+            day.age = (n / 14) as u32;
+            day
+        })
+        .collect();
+    let targets: Vec<_> = c.targets.clone();
+    c.targets = (0..4_000)
+        .map(|n| {
+            let mut day = targets[n % targets.len()].clone();
+            day.project = project(n);
+            day.age = (n / 14 % 30) as u32;
+            day.target = format!("{}-{}", day.target, n / 420);
+            day
+        })
+        .collect();
+    let runs: Vec<_> = c.runs.clone();
+    c.runs = (0..100)
+        .map(|n| {
+            let mut run = runs[n % runs.len()].clone();
+            run.id = format!("busy-{n}");
+            run.project = project(n);
+            run.started_ms = made::NOW - n as i64 * 240_000;
+            run
+        })
+        .collect();
+    let causes: Vec<_> = c.causes.clone();
+    c.causes = (0..100)
+        .map(|n| {
+            let mut cause = causes[n % causes.len()].clone();
+            cause.project = project(n);
+            cause.key = format!("{n:032x}");
+            cause.last_ms -= n as i64 * 1_000;
+            cause
+        })
+        .collect();
+    doc
+}
+
+/// The story's failed run of Friday, opened.
+pub(crate) fn opened_run() -> Opened {
+    let doc = story();
+    let runs = doc.commands.as_ref().and_then(Part::read);
+    let runs = runs.expect("the story has its commands").runs.iter();
+    let mut failed = runs.filter(|r| r.command == "gate" && r.result == "failed");
+    let run = failed.next().expect("a failed gate").clone();
+    Opened::new(What::Run(Box::new(run)), None)
+}

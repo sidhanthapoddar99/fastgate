@@ -1,0 +1,108 @@
+//! The threads beside the screen's own: keys, documents, and small jobs.
+
+use super::{Ask, Links, Mail, Msg, Slot, Work, to_second};
+use crate::{Actions, Source};
+use fastgate_status::Status;
+use ratatui::crossterm::event::{Event, KeyEventKind, read};
+use std::sync::PoisonError;
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::time::Duration;
+
+pub(super) fn thread(name: &str, run: impl FnOnce() + Send + 'static) -> std::io::Result<()> {
+    let builder = std::thread::Builder::new().name(name.into());
+    builder.spawn(run).map(drop)
+}
+
+/// Waits for keys and changes of the window's size.
+pub(crate) fn read_keys(links: &Links) -> std::io::Result<()> {
+    let mail = links.mail.clone();
+    thread("fastgate-tui-keys", move || {
+        loop {
+            let sent = match read() {
+                Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => {
+                    mail.send(Mail::Said(Msg::Key(key)))
+                }
+                Ok(Event::Resize(width, height)) => {
+                    mail.send(Mail::Said(Msg::Resized(width, height)))
+                }
+                Ok(_) => Ok(()),
+                Err(error) => {
+                    let why = format!("no more keys can be read: {error}");
+                    drop(mail.send(Mail::Ended(why)));
+                    return;
+                }
+            };
+            if sent.is_err() {
+                return;
+            }
+        }
+    })
+}
+
+/// Where the reader leaves documents. However the reader ends, a panic included, the screen
+/// hears of it, because old numbers that look live are wrong.
+pub(super) struct Outbox {
+    pub(super) slot: Slot,
+    pub(super) mail: Sender<Mail>,
+}
+
+impl Outbox {
+    /// `false` when nobody listens any more.
+    pub(super) fn put(&self, doc: Status, first: bool) -> bool {
+        let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+        let known = slot.replace((Box::new(doc), first)).is_some();
+        known || self.mail.send(Mail::Document).is_ok()
+    }
+}
+
+impl Drop for Outbox {
+    fn drop(&mut self) {
+        let why = "fastgate stopped reading its status";
+        drop(self.mail.send(Mail::Ended(why.into())));
+    }
+}
+
+/// Reads a document at each second of the clock until nobody asks any more. `out` is dropped by
+/// the caller when this ends or panics.
+pub(super) fn documents(mut source: impl Source, out: &Outbox, asks: &Receiver<Ask>) {
+    if !out.put(source.first(), true) {
+        return;
+    }
+    loop {
+        if !out.put(source.status(), false) {
+            return;
+        }
+        let wait = Duration::from_millis(to_second(fastgate_base::time::now_ms()));
+        let first = match asks.recv_timeout(wait) {
+            Ok(first) => first,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        // Presses of `r` that came while a read ran cost one refresh.
+        let mut refresh = false;
+        for ask in std::iter::once(first).chain(asks.try_iter()) {
+            match ask {
+                Ask::Refresh => refresh = true,
+                Ask::Cases(wanted) => source.want_cases(wanted),
+            }
+        }
+        if refresh {
+            source.refresh();
+        }
+    }
+}
+
+pub(super) fn do_work(actions: &dyn Actions, todo: &Receiver<Work>, mail: &Sender<Mail>) {
+    for work in todo {
+        let done = match work {
+            Work::Save(scheme) => Msg::ThemeSaved(actions.save_theme(scheme)),
+            Work::About(key) => Msg::About {
+                read: actions.about(&key),
+                key,
+            },
+        };
+        if mail.send(Mail::Said(done)).is_err() {
+            return;
+        }
+    }
+}

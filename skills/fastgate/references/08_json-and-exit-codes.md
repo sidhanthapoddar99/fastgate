@@ -25,7 +25,7 @@ The command's own fields sit beside the envelope. An error is the document itsel
 
 | Command | Fields |
 |---|---|
-| `run` | `verdict.state` (`green`, `red`, `could_not_run`, `no_work`), `verdict.targets` (counts: `selected`, `passed`, `failed`, `cached`, `not_run`, `no_tests`), `verdict.first_failure`, `next_action`, `failures`, `log` |
+| `run` | `verdict.state` (`green`, `red`, `could_not_run`, `no_work`), `verdict.targets` (counts: `selected`, `passed`, `failed`, `cached`, `not_run`, `no_tests`), `verdict.first_failure`, `next_action`, `failures`, `log`. `effective_width`, `waiting_share` and `phases` are null when a target was stopped at work, as fail-fast does after the first failure, because nobody knows what it used |
 | `gate` | `rungs` holds each rung's `name`, `status`, `exit_code`, `elapsed_ms` and `details`. The gate runs selected checks fresh. Its `phases` and `lease` fields describe the work it admitted. |
 | `lint`, `typecheck` | `units`: each with `name`, `tool`, `status`, `version`, `findings` |
 | `--version` | `program` and `version` |

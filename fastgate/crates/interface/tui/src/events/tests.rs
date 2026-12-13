@@ -1,0 +1,152 @@
+//! The loop itself, with a source, a screen and a clock of the test's own.
+
+mod world;
+
+use super::*;
+use crate::testing::story;
+use fastgate_status::Part;
+use ratatui::crossterm::event::KeyCode;
+use std::sync::atomic::Ordering;
+use world::{Hands, key, play, pressed, real};
+
+const NEVER: u32 = u32::MAX;
+
+#[test]
+fn the_first_document_is_drawn_when_it_comes_not_at_the_next_tick() {
+    let begin = Instant::now();
+    let quits = |hands: Hands| -> Box<dyn FnMut(&str)> {
+        Box::new(move |frame| {
+            if frame.contains("dev-desktop") {
+                hands.press('q');
+            }
+        })
+    };
+    let played = play(NEVER, quits, real);
+    assert!(played.ended.is_ok());
+    assert!(
+        played.frames[0].contains("Reading…"),
+        "the empty frame stands at once"
+    );
+    assert!(
+        begin.elapsed() < Duration::from_millis(900),
+        "{:?}",
+        begin.elapsed()
+    );
+}
+
+#[test]
+fn a_document_costs_one_frame_however_many_came_while_the_screen_was_stuck() {
+    let (slot, (mail, inbox)) = (Slot::default(), channel());
+    let out = Outbox {
+        slot: Arc::clone(&slot),
+        mail,
+    };
+    for _ in 0..1_000 {
+        assert!(out.put(story(), false));
+    }
+    assert_eq!(
+        inbox.try_iter().count(),
+        1,
+        "one message for the newest document"
+    );
+    assert!(slot.lock().expect("nobody panicked").is_some());
+}
+
+#[test]
+fn a_reader_that_panics_ends_the_view() {
+    for after in [0, 1] {
+        let played = play(after, |_| Box::new(|_| {}), real);
+        let why = played
+            .ended
+            .expect_err("old numbers must not stay")
+            .to_string();
+        assert!(why.contains("stopped reading"), "{why}");
+    }
+}
+
+#[test]
+fn a_stop_signal_ends_it_within_a_second() {
+    let stops = |hands: Hands| -> Box<dyn FnMut(&str)> {
+        Box::new(move |_| hands.does.stop.store(true, Ordering::Relaxed))
+    };
+    let begin = Instant::now();
+    assert!(play(NEVER, stops, real).ended.is_ok());
+    assert!(begin.elapsed() < Duration::from_millis(1_500));
+}
+
+#[test]
+fn a_theme_chosen_just_before_the_end_is_saved() {
+    let mut done = false;
+    let picks = move |hands: Hands| -> Box<dyn FnMut(&str)> {
+        Box::new(move |frame| {
+            if frame.contains("5 Disk") && !frame.contains("Reading") && !done {
+                done = true;
+                let enter = || pressed(KeyCode::Enter);
+                let to_theme = "7/theme".chars().map(key);
+                for press in to_theme.chain([enter(), enter(), key('q')]) {
+                    hands.mail.send(press).expect("the loop listens");
+                }
+            }
+        })
+    };
+    let played = play(NEVER, picks, real);
+    assert!(played.ended.is_ok());
+    assert_eq!(played.actions.saved.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn at_rest_it_reads_and_draws_about_once_a_second() {
+    let begin = Instant::now();
+    let quits = move |hands: Hands| -> Box<dyn FnMut(&str)> {
+        Box::new(move |_| {
+            if begin.elapsed() > Duration::from_millis(3_500) {
+                hands.press('q');
+            }
+        })
+    };
+    let wall = |_| Clock {
+        wall_ms: fastgate_base::time::now_ms(),
+        steady_ms: fastgate_base::time::now_ms(),
+    };
+    let played = play(NEVER, quits, wall);
+    let seconds = begin.elapsed().as_secs() as usize + 1;
+    // The empty frame, the first document and the full one come on top, and a busy machine can
+    // make a document later than the tick once in a while.
+    let most = 3 + seconds + 2;
+    assert!(
+        played.frames.len() <= most,
+        "{} frames in {seconds}s",
+        played.frames.len()
+    );
+    assert!((4..=7).contains(&played.read), "{} reads", played.read);
+}
+
+/// A person pressed the key while the old rows were on the screen.
+#[test]
+fn a_key_acts_on_the_row_that_was_drawn_not_on_one_that_came_with_it() {
+    let copies = |hands: Hands| -> Box<dyn FnMut(&str)> {
+        let mut step = 0;
+        Box::new(move |frame| match step {
+            0 if frame.contains("dev-desktop") => {
+                step = 1;
+                hands.press('2');
+            }
+            1 if frame.contains("[2 Runs]") => {
+                step = 2;
+                let mut doc = story();
+                if let Some(Part::Read(c)) = &mut doc.commands {
+                    c.runs.remove(0);
+                }
+                // The document stands before the key in the queue.
+                *hands.slot.lock().expect("nobody panicked") = Some((Box::new(doc), false));
+                hands.mail.send(Mail::Document).expect("the loop listens");
+                hands.press('c');
+                hands.press('q');
+            }
+            _ => {}
+        })
+    };
+    let played = play(NEVER, copies, real);
+    let drawn = "cd /home/dev/projects/studio/.worktrees/slot-2 && fastgate gate --all";
+    assert_eq!(played.sent, [osc52(drawn)]);
+}

@@ -192,17 +192,17 @@
         "effective_width": {
           "type": ["number", "null"],
           "minimum": 0,
-          "description": "The cores the run kept busy on average: its targets' cpu_ms, from each target's cgroup cpu.stat and its native cases, over the run's elapsed time, to one decimal. Compare it with width. null when a target that ran had no cgroup to measure it, never 0."
+          "description": "The cores the run kept busy on average: its targets' cpu_ms, from each target's cgroup cpu.stat and its native cases, over the run's elapsed time, to one decimal. Compare it with width. null when a target that ran had no cgroup to measure it or was stopped at work, such as by fail-fast, never 0."
         },
         "waiting_share": {
           "type": ["number", "null"],
           "minimum": 0,
           "maximum": 1,
-          "description": "The targets' waiting_ms over their summed wall_ms, to two decimals: at least this share of the time no process of a target used a CPU. null when a target that ran had no cgroup to measure it, never 0."
+          "description": "The targets' waiting_ms over their summed wall_ms, to two decimals: at least this share of the time no process of a target used a CPU. null when a target that ran had no cgroup to measure it or was stopped at work, such as by fail-fast, never 0."
         },
         "phases": {
           "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/phases" }],
-          "description": "The phases of the targets that ran, summed key by key, in target time: targets that run at once each add their own, so a sum can exceed the run's elapsed time. A key is null when no target had it; build_cpu_ms is null too when a target that built has none. The whole object is null, unknown, when a target that ran has null phases, because every sum would leave its time out."
+          "description": "The phases of the targets that ran, summed key by key, in target time: targets that run at once each add their own, so a sum can exceed the run's elapsed time. A key is null when no target had it; build_cpu_ms is null too when a target that built has none. The whole object is null, unknown, when a target that ran has null phases or was stopped at work, such as by fail-fast, because every sum would leave its time out."
         },
         "stages": {
           "type": "array",

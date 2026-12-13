@@ -15,5 +15,7 @@ pub mod wait;
 
 pub use doc::*;
 pub use gather::{Disk, Gatherer, Setup};
+/// How many causes the document lists.
+pub use read::commands::CAUSES;
 /// How many of the newest runs the history, and the per-project runs and times, count.
 pub use read::history::RUNS as HISTORY_RUNS;

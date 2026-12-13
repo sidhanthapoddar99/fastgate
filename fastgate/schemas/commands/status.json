@@ -169,6 +169,7 @@
         "id": {"type": "string"},
         "project": {"type": "string"},
         "worktree": {"type": "string"},
+        "worktree_gone": {"type": "boolean"},
         "command": {"type": "string"},
         "result": {"enum": ["passed", "failed", "not_run", "interrupted"]},
         "started_ms": {"type": "integer"},
@@ -194,6 +195,10 @@
           ]
         },
         "wait_reason": {"oneOf": [{"type": "string"}, {"type": "null"}]},
+        "wait_kind": {"type": "string"},
+        "args": {"type": "array", "items": {"type": "string"}},
+        "edited": {"type": "string"},
+        "grant_bytes": {"type": "integer", "minimum": 0},
         "targets": {"type": "array", "items": {"$ref": "#/$defs/command_target"}},
         "reused": {
           "type": "array",
@@ -209,7 +214,7 @@
         },
         "failures": {"type": "array", "items": {"$ref": "#/$defs/command_failure"}}
       },
-      "description": "One command, such as one gate. whole_ms is null and parts is unknown for a run an older fastgate kept."
+      "description": "One command, such as one gate. whole_ms is null and parts is unknown for a run an older fastgate kept. wait_kind is what it waited for most, args are the arguments after run or gate, edited says that files changed while it ran, and grant_bytes is the memory that its targets shared. Each is absent when it was not recorded. worktree_gone is there only when that folder is gone."
     },
     "failure_cause": {
       "type": "object",
@@ -332,13 +337,15 @@
         "write_unknown": {"type": "integer", "minimum": 0},
         "cpu_ms": {"type": "integer", "minimum": 0},
         "cpu_unknown": {"type": "integer", "minimum": 0},
+        "cpu_wall_ms": {"type": "integer", "minimum": 0},
         "build_ms": {"type": "integer", "minimum": 0},
         "test_ms": {"type": "integer", "minimum": 0},
         "phases_unknown": {"type": "integer", "minimum": 0},
+        "phases_wall_ms": {"type": "integer", "minimum": 0},
         "first_commit": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "full_ms": {"type": "array", "items": {"type": "integer", "minimum": 0}}
       },
-      "description": "What one target cost in one worktree on one day. A sum leaves out the runs its _unknown counts, so it is a floor while that is not 0."
+      "description": "What one target cost in one worktree on one day. A sum leaves out the runs its _unknown counts, so it is a floor while that is not 0. cpu_wall_ms is the wall time of the runs whose processor time is in cpu_ms, and it is absent when it was not recorded. phases_wall_ms is the same for build_ms and test_ms, and it is there only while phases_unknown is not 0."
     },
     "part_commands": {
       "oneOf": [
@@ -541,6 +548,31 @@
         },
         "folder": {
           "type": "string"
+        },
+        "local": {
+          "description": "The machine's local clock: from each moment until the next one it is this many minutes ahead of UTC, oldest first.",
+          "oneOf": [
+            {
+              "type": "object",
+              "required": ["state", "offsets"],
+              "properties": {
+                "state": {"const": "read"},
+                "offsets": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "required": ["from_ms", "minutes"],
+                    "properties": {
+                      "from_ms": {"type": "integer"},
+                      "minutes": {"type": "integer", "minimum": -1440, "maximum": 1440}
+                    }
+                  }
+                }
+              }
+            },
+            {"$ref": "#/$defs/not_read"}
+          ]
         },
         "machine": {
           "$ref": "#/$defs/part_machine"
@@ -1505,7 +1537,7 @@
           "minimum": 0
         }
       },
-      "description": "The slowest cases and the ones getting slower, across every project. A live view reads them only while it shows them, because one read walks every case row; `fastgate status --machine` always reads them."
+      "description": "The slowest cases and the ones getting slower, across every project. slowest holds the slowest of the machine and the slowest few of each target. A live view reads them only while it shows them, because one read walks every case row; `fastgate status --machine` always reads them."
     },
     "timings": {
       "type": "object",

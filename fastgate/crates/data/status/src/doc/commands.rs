@@ -25,12 +25,19 @@ pub struct Commands {
     pub read_at_ms: u64,
 }
 
+fn is_false(flag: &bool) -> bool {
+    !*flag
+}
+
 /// One command, such as one `fastgate gate`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CommandRun {
     pub id: String,
     pub project: String,
     pub worktree: String,
+    /// That folder is not there any more, so its commands cannot be run in it.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub worktree_gone: bool,
     /// `run` or `gate`.
     pub command: String,
     /// `passed`, `failed`, `not_run` or `interrupted`.
@@ -46,6 +53,19 @@ pub struct CommandRun {
     pub parts: Part<CommandParts>,
     /// What held it in the queue, when anything did.
     pub wait_reason: Option<String>,
+    /// What it waited for most, in the same words as a waiting run's `kind`. `None` here and in
+    /// the three fields below: not recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_kind: Option<String>,
+    /// The command's own arguments, after `run` or `gate`, with secrets hidden.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub args: Option<Vec<String>>,
+    /// One sentence when files changed while the run went on, so its result is for older code.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited: Option<String>,
+    /// The memory the command was granted, which its targets share.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grant_bytes: Option<u64>,
     pub targets: Vec<TargetCost>,
     pub reused: Vec<ReusedPass>,
     pub failures: Vec<CommandFailure>,
@@ -208,9 +228,10 @@ pub struct CommandDay {
     pub failed: u32,
     pub not_run: u32,
     pub interrupted: u32,
-    /// How long each command took, oldest first, without the interrupted ones.
+    /// How long each command took, oldest first, without those that were stopped or could not run.
     pub whole_ms: Vec<u64>,
-    /// The sum of every command's parts, without the `parts_unknown` that could not say.
+    /// The sum of every command's parts, without the stopped ones and the `parts_unknown` that could
+    /// not say.
     pub parts: CommandParts,
     pub parts_unknown: u32,
 }
@@ -238,9 +259,16 @@ pub struct TargetDay {
     pub write_unknown: u64,
     pub cpu_ms: u64,
     pub cpu_unknown: u64,
+    /// The wall time of the runs whose processor time is in `cpu_ms`. `None`: not recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu_wall_ms: Option<u64>,
     pub build_ms: u64,
     pub test_ms: u64,
     pub phases_unknown: u64,
+    /// The wall time of the runs in `build_ms` and `test_ms`, when some are not. `None` with
+    /// `phases_unknown` over 0: not recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub phases_wall_ms: Option<u64>,
     /// The commit of the day's first run.
     pub first_commit: Option<String>,
     /// How long each pass of the whole target took, oldest first.

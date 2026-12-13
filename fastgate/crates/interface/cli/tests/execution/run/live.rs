@@ -4,6 +4,7 @@
 //! columns wide gets them folded to fit.
 
 use crate::common::Sample;
+use crate::common::terminal::pair;
 use std::io::Read;
 
 /// Runs `fastgate` with stdout and stderr on one pseudo-terminal, `columns` wide when given and
@@ -14,24 +15,8 @@ fn on_a_terminal(
     env: &[(&str, &str)],
     columns: Option<u16>,
 ) -> (Option<i32>, String) {
-    use rustix::fs::{Mode, OFlags};
-    use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-    let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY).expect("a pseudo-terminal");
-    grantpt(&master).expect("grant it");
-    unlockpt(&master).expect("unlock it");
-    let name = ptsname(&master, Vec::new()).expect("its name");
-    let flags = OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC;
-    let terminal =
-        std::fs::File::from(rustix::fs::open(name.as_c_str(), flags, Mode::empty()).expect("open"));
-    if let Some(ws_col) = columns {
-        let size = rustix::termios::Winsize {
-            ws_row: 24,
-            ws_col,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        rustix::termios::tcsetwinsize(&terminal, size).expect("size the terminal");
-    }
+    let (master, terminal) = pair(columns.map(|c| (24, c)));
+    let terminal = std::fs::File::from(terminal);
     let mut cmd = s.command();
     cmd.args(args)
         .envs(env.iter().copied())

@@ -14,8 +14,8 @@ use std::time::Duration;
 
 /// How many of the newest commands the document lists.
 const RUNS: usize = 100;
-/// How many causes it lists.
-const CAUSES: usize = 100;
+/// How many causes the document lists, the ones met last first.
+pub const CAUSES: usize = 100;
 /// A run an older fastgate kept started this long at most before its command's row says, because
 /// the two are read from the clock apart.
 const SLACK_MS: i64 = 2_000;
@@ -50,6 +50,7 @@ pub(crate) fn read(
     runs.extend(older);
     runs.sort_by_key(|run| std::cmp::Reverse(run.started_ms));
     runs.truncate(RUNS);
+    mark_gone(&mut runs);
     Ok(Read {
         commands: Commands {
             runs,
@@ -66,6 +67,21 @@ pub(crate) fn read(
         disk_last: read.disk_last,
         today,
     })
+}
+
+/// Says of each run whether its worktree is still there, asking the disk once for each folder.
+fn mark_gone(runs: &mut [CommandRun]) {
+    let mut known: BTreeMap<String, bool> = BTreeMap::new();
+    for run in runs {
+        run.worktree_gone = *known
+            .entry(run.worktree.clone())
+            .or_insert_with(|| gone(&run.worktree));
+    }
+}
+
+/// A folder that cannot be looked at may be there, so only a certain answer counts.
+fn gone(worktree: &str) -> bool {
+    matches!(Path::new(worktree).try_exists(), Ok(false))
 }
 
 /// Whether a kept command is the one that made this run.
@@ -92,6 +108,7 @@ fn older(run: &RunResult) -> CommandRun {
         id: run.id.clone(),
         project: run.project.clone(),
         worktree: run.worktree.clone(),
+        worktree_gone: false,
         command: "run".into(),
         result: result.into(),
         started_ms: run.started_ms,
@@ -101,6 +118,10 @@ fn older(run: &RunResult) -> CommandRun {
         whole_ms: None,
         parts: unknown(OLDER),
         wait_reason: None,
+        wait_kind: None,
+        args: None,
+        edited: None,
+        grant_bytes: None,
         targets: run
             .targets
             .iter()
@@ -146,6 +167,7 @@ fn run(c: &kept::Command) -> CommandRun {
         id: c.id.clone(),
         project: c.project.clone(),
         worktree: c.worktree.clone(),
+        worktree_gone: false,
         command: c.command.clone(),
         result: result(c.exit).into(),
         started_ms: c.started_ms,
@@ -155,6 +177,10 @@ fn run(c: &kept::Command) -> CommandRun {
         whole_ms: Some(millis(c.whole)),
         parts: part(&c.parts, |p| whole_parts(p, c.whole)),
         wait_reason: c.wait_reason.clone(),
+        wait_kind: c.wait_kind.clone(),
+        args: c.args.clone(),
+        edited: c.edited.clone(),
+        grant_bytes: c.grant_bytes,
         targets: c.targets.iter().map(target).collect(),
         reused: c
             .reused
@@ -255,7 +281,7 @@ fn cause(seen: &kept::Seen) -> FailureCause {
             passed_ms: place.passed.as_ref().map(|p| p.at_ms),
             passed_commit: place.passed.as_ref().and_then(|p| p.commit.clone()),
             came_back: place.came_back,
-            gone: matches!(Path::new(&place.worktree).try_exists(), Ok(false)),
+            gone: gone(&place.worktree),
         })
         .collect();
     FailureCause {
@@ -316,10 +342,12 @@ fn days(wholes: &[kept::WholeRow]) -> Vec<CommandDay> {
             "interrupted" => day.interrupted += 1,
             _ => day.not_run += 1,
         }
-        if row.exit != 130 {
+        if matches!(result(row.exit), "passed" | "failed") {
             day.whole_ms.push(millis(row.whole));
         }
         match &row.parts {
+            // The time of a stopped run says nothing of how a run goes.
+            _ if result(row.exit) == "interrupted" => {}
             Some(parts) => add(&mut day.parts, whole_parts(parts, row.whole)),
             None => day.parts_unknown += 1,
         }
@@ -353,6 +381,8 @@ fn target_day(d: &kept::DayRow) -> TargetDay {
         write_unknown: d.write_unknown,
         cpu_ms: millis(d.cpu),
         cpu_unknown: d.cpu_unknown,
+        cpu_wall_ms: d.cpu_wall.map(millis),
+        phases_wall_ms: (d.phases_wall.filter(|_| d.phases_unknown > 0)).map(millis),
         build_ms: millis(d.build),
         test_ms: millis(d.test),
         phases_unknown: d.phases_unknown,
@@ -385,6 +415,24 @@ mod tests {
             came_back,
             gone,
         }
+    }
+
+    #[test]
+    fn a_stopped_run_adds_nothing_to_the_parts_of_its_day() {
+        let whole = |exit| kept::WholeRow {
+            age: 0,
+            project: "app".into(),
+            exit,
+            whole: Duration::from_secs(9),
+            parts: Some(kept::Parts {
+                built: Duration::from_secs(4),
+                ..kept::Parts::default()
+            }),
+        };
+        let day = &days(&[whole(0), whole(130)])[0];
+        assert_eq!((day.passed, day.interrupted), (1, 1));
+        assert_eq!(day.whole_ms, [9_000]);
+        assert_eq!((day.parts.built_ms, day.parts_unknown), (4_000, 0));
     }
 
     #[test]

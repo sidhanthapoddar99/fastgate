@@ -1,6 +1,7 @@
 //! `config show`: every value in force, with its source and the values it overrides.
 
-use crate::config::load::{LayerKind, Loaded};
+use crate::config::keys::global::SHARED_SECTIONS;
+use crate::config::load::{LayerKind, Loaded, LoadedGlobal};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, Value, join_index, join_key};
 use serde::Serialize;
@@ -116,6 +117,29 @@ pub fn effective(loaded: &Loaded) -> Vec<Row> {
     rows
 }
 
+/// The sections that hold for the whole machine, which no project can set: every key with a value,
+/// set or not. The sections that projects share are in [`effective`] already.
+pub fn global(loaded: &LoadedGlobal) -> Result<Vec<Row>, String> {
+    let mut typed = serde_json::to_value(&loaded.global).map_err(|e| e.to_string())?;
+    if let Json::Object(sections) = &mut typed {
+        sections.retain(|name, _| !SHARED_SECTIONS.contains(&name.as_str()));
+    }
+    let mut rows = Vec::new();
+    json_leaves(&typed, &mut Vec::new(), &mut |path, value| {
+        let set = node_at(&loaded.tree, path);
+        rows.push(Row {
+            key: dotted(path),
+            value: value.clone(),
+            source: set.map_or(Source::Default, |n| n.source.clone()),
+            from_key: None,
+            overrides: Vec::new(),
+            secret: secret_path(path),
+        });
+    });
+    mask(&mut rows);
+    Ok(rows)
+}
+
 /// The same key in lower layers. Rules are entries, not settings: one layer's rule `[2]` is not
 /// another's, so they have no shadows.
 fn shadows(loaded: &Loaded, path: &[Step], winner: &Source) -> Vec<Shadow> {
@@ -125,7 +149,7 @@ fn shadows(loaded: &Loaded, path: &[Step], winner: &Source) -> Vec<Shadow> {
     if section == "rule" {
         return Vec::new();
     }
-    let shared = crate::config::keys::global::SHARED_SECTIONS.contains(&section.as_str());
+    let shared = SHARED_SECTIONS.contains(&section.as_str());
     loaded
         .layers
         .iter()

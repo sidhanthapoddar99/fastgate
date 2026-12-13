@@ -2,12 +2,14 @@
 //! ones cannot disagree. One command is one row: a gate and the targets it ran are not counted
 //! apart.
 
+mod asked;
 mod failures;
 mod rungs;
 mod targets;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use asked::own_args;
 pub(crate) use rungs::Rung;
 
 use fastgate_analytics::commands::{Command, Measured, Span, split};
@@ -17,7 +19,7 @@ use serde_json::Value;
 use std::path::PathBuf;
 use std::time::Duration;
 
-/// Where a command ran, known once its project is.
+/// Where a command ran and how it was asked for, known once its project is.
 #[derive(Debug, Clone)]
 pub(crate) struct Origin {
     pub home: Home,
@@ -26,6 +28,12 @@ pub(crate) struct Origin {
     pub root: PathBuf,
     pub commit: Option<String>,
     pub filter: Option<String>,
+    /// Its own arguments without secrets, when they are known.
+    pub args: Option<Vec<String>>,
+    /// The memory it was granted, once it was.
+    pub grant_bytes: Option<u64>,
+    /// The targets it was to run.
+    pub picked: Vec<String>,
 }
 
 impl Origin {
@@ -41,6 +49,9 @@ impl Origin {
             commit: repo.head().ok().flatten(),
             root: repo.top,
             filter: None,
+            args: None,
+            grant_bytes: None,
+            picked: Vec::new(),
         })
     }
 }
@@ -126,6 +137,9 @@ impl Stages {
     }
 }
 
+/// The exit code of a command that was stopped from outside.
+const STOPPED: u8 = 130;
+
 /// What `name` cost, or `None` when it had nothing to do, such as a run no change called for.
 pub(crate) fn of(
     name: &str,
@@ -134,9 +148,16 @@ pub(crate) fn of(
     rungs: &[Rung<'_>],
     (stages, whole, exit): (&Stages, Duration, u8),
 ) -> Option<Costs> {
+    let parts = stages.parts(whole);
     let tests = rungs::tests(rungs).unwrap_or(doc);
     let mut targets = targets::run(tests, stages);
     targets.extend(rungs::run(rungs, stages));
+    // A worker that is stopped sends no report, so what comes after the wait is not "finishing".
+    let silent = exit == STOPPED && targets.is_empty() && origin.grant_bytes.is_some();
+    let cut = exit == STOPPED && array(&tests["targets"]).any(targets::cut_short);
+    if silent {
+        targets.extend(targets::stopped(&origin.picked, parts.as_ref().ok()));
+    }
     let reused = targets::reused(tests);
     if exit == 0 && targets.is_empty() && reused.is_empty() {
         return None;
@@ -150,6 +171,7 @@ pub(crate) fn of(
             || fastgate_base::RunId::generate().to_string(),
             str::to_owned,
         );
+    let (wait_reason, wait_kind) = asked::wait(doc);
     Some(Costs {
         command: Command {
             id,
@@ -160,6 +182,7 @@ pub(crate) fn of(
                 .unwrap_or_default(),
             started_ms: now_ms.saturating_sub(whole_ms),
             command: name.to_owned(),
+            args: origin.args.clone(),
             worktree: super::canonical_worktree(&origin.root)
                 .unwrap_or_else(|_| origin.root.clone())
                 .to_string_lossy()
@@ -169,8 +192,15 @@ pub(crate) fn of(
             fastgate: crate::version::shown().to_owned(),
             exit,
             whole,
-            parts: stages.parts(whole),
-            wait_reason: wait_reason(doc),
+            parts: if silent || cut {
+                Err(targets::STOPPED.into())
+            } else {
+                parts
+            },
+            wait_reason,
+            wait_kind,
+            edited: asked::edited(doc, tests),
+            grant_bytes: origin.grant_bytes,
             failures: failures::all(name, doc, tests, rungs, exit),
             targets,
             reused,
@@ -189,17 +219,6 @@ pub(crate) fn of_run(
     let whole = Duration::from_millis(elapsed_ms);
     let stages = Stages::new(trace, fastgate_base::trace::elapsed_ms(), whole);
     of("run", origin, doc, &[], (&stages, whole, exit))
-}
-
-/// What held the command in the queue when it last looked, for the ticket that waited longest.
-fn wait_reason(doc: &Value) -> Option<String> {
-    doc["admission_waits"]
-        .as_object()?
-        .values()
-        .map(|ticket| &ticket["last"])
-        .max_by_key(|last| last["elapsed_ms"].as_u64())?["detail"]
-        .as_str()
-        .map(str::to_owned)
 }
 
 fn array(value: &Value) -> impl Iterator<Item = &Value> {

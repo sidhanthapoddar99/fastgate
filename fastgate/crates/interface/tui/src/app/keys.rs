@@ -1,0 +1,260 @@
+//! The one table of keys. The reader, the footer and the help all use it, so a key on the screen
+//! always works and has one meaning.
+
+use super::act::{Act, By, Edit};
+use crate::pages::Page;
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+
+/// What has the keys, as far as the table cares.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Where {
+    Page,
+    Opened,
+    Help,
+    /// A text field: every letter and digit is text.
+    Typing,
+    /// The window is too small to show what a key would change.
+    Small,
+}
+
+/// One entry: what the screen calls it, what it does in a few words, and the keys themselves.
+pub(crate) struct Key {
+    pub(crate) at: &'static [Where],
+    pub(crate) name: &'static str,
+    /// Empty for what the help leaves out.
+    pub(crate) help: &'static str,
+    pub(crate) binds: &'static [(KeyCode, Act)],
+}
+
+const fn key(
+    at: &'static [Where],
+    name: &'static str,
+    help: &'static str,
+    binds: &'static [(KeyCode, Act)],
+) -> Key {
+    Key {
+        at,
+        name,
+        help,
+        binds,
+    }
+}
+
+use KeyCode::{BackTab, Char, Down, End, Enter, Esc, Home, Left, PageDown, PageUp, Right, Tab, Up};
+
+const PAGE: &[Where] = &[Where::Page];
+const OPENED: &[Where] = &[Where::Opened];
+const TYPING: &[Where] = &[Where::Typing];
+const BOTH: &[Where] = &[Where::Page, Where::Opened];
+const LISTS: &[Where] = &[Where::Page, Where::Opened, Where::Help];
+
+const ROWS: &[(KeyCode, Act)] = &[
+    (Up, Act::Move(By::Rows(-1))),
+    (Down, Act::Move(By::Rows(1))),
+    (Char('k'), Act::Move(By::Rows(-1))),
+    (Char('j'), Act::Move(By::Rows(1))),
+];
+
+pub(crate) const TABLE: &[Key] = &[
+    key(
+        LISTS,
+        "1 to 7",
+        "go to a page",
+        &[
+            (Char('1'), Act::Page(Page::Now)),
+            (Char('2'), Act::Page(Page::Runs)),
+            (Char('3'), Act::Page(Page::Errors)),
+            (Char('4'), Act::Page(Page::Speed)),
+            (Char('5'), Act::Page(Page::Disk)),
+            (Char('6'), Act::Page(Page::Improve)),
+            (Char('7'), Act::Page(Page::Setup)),
+        ],
+    ),
+    key(
+        PAGE,
+        "Tab",
+        "the next page, and Shift+Tab the one before",
+        &[
+            (Tab, Act::Turn(1)),
+            (Right, Act::Turn(1)),
+            (Char('l'), Act::Turn(1)),
+            (BackTab, Act::Turn(-1)),
+            (Left, Act::Turn(-1)),
+            (Char('h'), Act::Turn(-1)),
+        ],
+    ),
+    key(
+        OPENED,
+        "Tab",
+        "the next target, and Shift+Tab the one before",
+        &[
+            (Tab, Act::Target(1)),
+            (Right, Act::Target(1)),
+            (BackTab, Act::Target(-1)),
+            (Left, Act::Target(-1)),
+        ],
+    ),
+    key(PAGE, "↑↓", "select a row, also j and k", ROWS),
+    key(OPENED, "↑↓", "move through the log, also j and k", ROWS),
+    key(&[Where::Help, Where::Typing], "↑↓", "", ROWS),
+    key(
+        &[Where::Page, Where::Opened, Where::Help, Where::Typing],
+        "PgUp PgDn",
+        "one screen up or down",
+        &[
+            (PageUp, Act::Move(By::Screens(-1))),
+            (PageDown, Act::Move(By::Screens(1))),
+        ],
+    ),
+    key(
+        LISTS,
+        "Home End",
+        "the first or the last, also g and G",
+        &[
+            (Home, Act::Move(By::First)),
+            (End, Act::Move(By::Last)),
+            (Char('g'), Act::Move(By::First)),
+            (Char('G'), Act::Move(By::Last)),
+        ],
+    ),
+    key(
+        PAGE,
+        "Enter",
+        "open the selected row, if it has more to show",
+        &[(Enter, Act::Enter)],
+    ),
+    key(OPENED, "Enter", "the log alone", &[(Enter, Act::Enter)]),
+    key(TYPING, "Enter", "", &[(Enter, Act::Keep)]),
+    key(
+        &[Where::Page, Where::Opened, Where::Help, Where::Typing],
+        "Esc",
+        "undo the last thing. It never quits",
+        &[(Esc, Act::Back)],
+    ),
+    key(
+        OPENED,
+        "f",
+        "the next failure in the log, and F the one before",
+        &[(Char('f'), Act::Failure(1)), (Char('F'), Act::Failure(-1))],
+    ),
+    key(PAGE, "/", "find in the table", &[(Char('/'), Act::Find)]),
+    key(OPENED, "/", "search the log", &[(Char('/'), Act::Find)]),
+    key(
+        OPENED,
+        "n",
+        "the next match, and N the one before",
+        &[(Char('n'), Act::Match(1)), (Char('N'), Act::Match(-1))],
+    ),
+    key(
+        PAGE,
+        "s",
+        "sort by the next column, S the other way",
+        &[(Char('s'), Act::Sort(1)), (Char('S'), Act::Sort(-1))],
+    ),
+    key(
+        PAGE,
+        "p",
+        "one project, or all",
+        &[(Char('p'), Act::Project)],
+    ),
+    key(
+        PAGE,
+        "t",
+        "today, 7 days, 30 days",
+        &[(Char('t'), Act::Range)],
+    ),
+    key(BOTH, "c", "copy the command", &[(Char('c'), Act::Copy)]),
+    key(
+        BOTH,
+        "r",
+        "read everything again",
+        &[(Char('r'), Act::Refresh)],
+    ),
+    key(LISTS, "?", "this help", &[(Char('?'), Act::Explain)]),
+    key(
+        &[Where::Page, Where::Opened, Where::Help, Where::Small],
+        "q",
+        "quit, also Ctrl+C. Ctrl+Z stops it until fg",
+        &[(Char('q'), Act::Quit)],
+    ),
+];
+
+/// What this key does here, or `None` when it does nothing.
+pub(crate) fn act(at: Where, event: KeyEvent) -> Option<Act> {
+    let ctrl = event.modifiers.contains(KeyModifiers::CONTROL);
+    match event.code {
+        Char('c') if ctrl => return Some(Act::Quit),
+        Char('z') if ctrl && cfg!(unix) => return Some(Act::Stop),
+        _ => {}
+    }
+    if at == Where::Typing
+        && let Some(edit) = edit(event, ctrl)
+    {
+        return Some(Act::Type(edit));
+    }
+    // Shift stands in the sign itself. The others ask for something this view does not know.
+    if ctrl || event.modifiers.contains(KeyModifiers::ALT) {
+        return None;
+    }
+    TABLE
+        .iter()
+        .filter(|k| k.at.contains(&at))
+        .flat_map(|k| k.binds)
+        .find(|(code, _)| *code == event.code)
+        .map(|(_, act)| *act)
+}
+
+fn edit(event: KeyEvent, ctrl: bool) -> Option<Edit> {
+    match event.code {
+        Char('w') if ctrl => Some(Edit::Word),
+        Char('u') if ctrl => Some(Edit::All),
+        Char(c) if !ctrl && !event.modifiers.contains(KeyModifiers::ALT) => Some(Edit::Add(c)),
+        KeyCode::Backspace => Some(Edit::Back),
+        _ => None,
+    }
+}
+
+/// What the screen calls the key that does this here.
+pub(crate) fn name(at: Where, act: Act) -> &'static str {
+    TABLE
+        .iter()
+        .find(|k| k.at.contains(&at) && k.binds.iter().any(|(_, a)| *a == act))
+        .map_or("", |k| k.name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_key_means_two_things_in_one_place() {
+        for at in [Where::Page, Where::Opened, Where::Help, Where::Typing] {
+            let mut seen: Vec<KeyCode> = Vec::new();
+            for (code, _) in TABLE
+                .iter()
+                .filter(|k| k.at.contains(&at))
+                .flat_map(|k| k.binds)
+            {
+                assert!(!seen.contains(code), "{at:?}: {code:?}");
+                seen.push(*code);
+            }
+        }
+    }
+
+    #[test]
+    fn letters_digits_and_signs_are_text_in_a_field_and_ctrl_c_still_quits() {
+        for c in ['1', 'q', '?', 'j', '/', 'S'] {
+            let key = KeyEvent::new(Char(c), KeyModifiers::NONE);
+            assert_eq!(act(Where::Typing, key), Some(Act::Type(Edit::Add(c))));
+        }
+        let quit = KeyEvent::new(Char('c'), KeyModifiers::CONTROL);
+        for at in [Where::Page, Where::Typing, Where::Small, Where::Help] {
+            assert_eq!(act(at, quit), Some(Act::Quit));
+            let stop = KeyEvent::new(Char('z'), KeyModifiers::CONTROL);
+            assert_eq!(act(at, stop), cfg!(unix).then_some(Act::Stop));
+        }
+        let word = KeyEvent::new(Char('w'), KeyModifiers::CONTROL);
+        assert_eq!(act(Where::Typing, word), Some(Act::Type(Edit::Word)));
+        assert_eq!(act(Where::Page, word), None);
+    }
+}

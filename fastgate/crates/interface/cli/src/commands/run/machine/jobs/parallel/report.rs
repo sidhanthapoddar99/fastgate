@@ -133,10 +133,17 @@ fn add_leaf(
         Some(result) => {
             if let Settled::Unjudged(failure) = result {
                 warnings.extend(failure.0);
-                reports.missing(target, Absence::Unjudged);
+                reports.missing(target, Absence::Unjudged, Duration::ZERO);
             } else {
                 let absence = missing(&result, fail_fast)?;
-                reports.missing(target, absence);
+                // One that was stopped at work did work, so it is not reported as 0.
+                let wall = match absence {
+                    Absence::Stopped | Absence::CancelledAfterExec => {
+                        wall_of(batch, std::iter::once(id.clone()))
+                    }
+                    _ => Duration::ZERO,
+                };
+                reports.missing(target, absence, wall);
                 if matches!(absence, Absence::Expired | Absence::Stopped)
                     || (absence == Absence::NotStarted
                         && stop.is_none_or(|(trigger, _)| *trigger == id))
@@ -380,16 +387,18 @@ fn measured(target: &mut Value, merged: &Merge, wall: Duration) {
 /// for a part with no end yet, not the whole batch's, because the batch may run other targets
 /// before or after it. Zero when no part started.
 fn own_wall(batch: &Batch, target: &str, names: &[String]) -> Duration {
+    let parts = names.iter().map(|name| JobId::Part {
+        parent: target.into(),
+        name: name.clone(),
+    });
+    wall_of(batch, parts)
+}
+
+/// From the first grant among these jobs to the last end, or to now for one with no end yet.
+fn wall_of(batch: &Batch, jobs: impl Iterator<Item = JobId>) -> Duration {
     let now = std::time::Instant::now();
-    names
-        .iter()
-        .filter_map(|name| {
-            batch.spans.get(&JobId::Part {
-                parent: target.into(),
-                name: name.clone(),
-            })
-        })
-        .map(|&(start, end)| (start, end.unwrap_or(now)))
+    jobs.filter_map(|id| batch.spans.get(&id).copied())
+        .map(|(start, end)| (start, end.unwrap_or(now)))
         .reduce(|(a, b), (c, d)| (a.min(c), b.max(d)))
         .map_or(Duration::ZERO, |(first, last)| {
             last.saturating_duration_since(first)

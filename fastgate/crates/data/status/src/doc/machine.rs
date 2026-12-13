@@ -92,6 +92,20 @@ pub struct Point {
     pub fastgate_memory: Option<u64>,
 }
 
+/// The local clock, so a reader that cannot ask the system can say `14:27` and "today".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalTime {
+    /// The offset from UTC and each change of it over the kept days, oldest first.
+    pub offsets: Vec<UtcOffset>,
+}
+
+/// From this moment until the next one, the local clock is this many minutes ahead of UTC.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UtcOffset {
+    pub from_ms: i64,
+    pub minutes: i32,
+}
+
 /// Something fastgate can use on this machine.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Capability {

@@ -332,6 +332,15 @@ cache-inputs = 'declared'
         "toolchain-only change must report compiler changed, never files: {doc}"
     );
     assert_compiler_only_warning(&doc);
+    let reader = fastgate_analytics::timings::open_reader_at(&sample.home.path().join("fastgate"))
+        .expect("the history opens")
+        .expect("a history");
+    let edited: String = reader
+        .connection()
+        .query_row("SELECT edited FROM command_run", [], |row| row.get(0))
+        .expect("the history says the result is for another build");
+    assert!(edited.starts_with("The compiler changed"), "{edited}");
+    assert!(edited.ends_with("before the change."), "{edited}");
 }
 
 #[cfg(unix)]

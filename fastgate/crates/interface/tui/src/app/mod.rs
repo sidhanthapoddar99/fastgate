@@ -1,0 +1,250 @@
+//! The view's state, and the one function that changes it. It does no I/O and reads no clock:
+//! each message says what happened, and each effect says what the program must do. So everything
+//! a person can do runs in a test without a terminal.
+
+pub(crate) mod act;
+pub(crate) mod keys;
+pub(crate) mod listing;
+pub(crate) mod log;
+mod message;
+pub(crate) mod mode;
+pub(crate) mod opened;
+mod shown;
+pub(crate) mod trail;
+
+use crate::clean;
+use crate::copy::Takes;
+use crate::cx::{Cx, Facts, Width};
+use crate::model::totals::{Range, Scope};
+use crate::pages::Page;
+use crate::shell::layout;
+use crate::theme::Theme;
+use fastgate_status::{Commands, Status};
+use keys::Where;
+use log::{Log, LogMove};
+pub(crate) use message::{Clock, Effect, Msg, Notice};
+use mode::Mode;
+use ratatui::crossterm::event::KeyEvent;
+pub(crate) use shown::Shown;
+use std::collections::BTreeSet;
+use trail::{PageState, Place};
+
+/// Why the rows must be worked out again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Need {
+    Nothing,
+    /// What is listed changed by itself.
+    Document,
+    /// The person changed what is listed.
+    Person,
+}
+
+/// What the view learns of its terminal and its person before it opens.
+pub(crate) struct Start {
+    pub(crate) theme: Theme,
+    pub(crate) takes: Takes,
+    pub(crate) home: Option<String>,
+    pub(crate) size: (u16, u16),
+    pub(crate) note: Option<String>,
+}
+
+/// The document in view.
+pub(crate) struct Held {
+    doc: Box<Status>,
+    facts: Facts,
+    /// By the steady clock, so a wall clock that is set cannot make it look old or fresh.
+    came_ms: u64,
+}
+
+/// No new document for this long is late. One normal read can take more than two seconds.
+const LATE_MS: u64 = 5_000;
+
+pub(crate) struct App {
+    held: Option<Held>,
+    pub(crate) mode: Mode,
+    pub(crate) page: Page,
+    pub(crate) scope: Scope,
+    pages: [PageState; 7],
+    pub(crate) trail: Vec<Place>,
+    pub(crate) notice: Option<Notice>,
+    pub(crate) theme: Theme,
+    pub(crate) size: (u16, u16),
+    pub(crate) clock: Clock,
+    pub(crate) shown: Option<Shown>,
+    pub(crate) takes: Takes,
+    home: Option<String>,
+    /// The last log asked for.
+    tickets: u64,
+    /// The settings whose words were asked for.
+    asked: BTreeSet<String>,
+    need: Need,
+    dirty: bool,
+}
+
+impl App {
+    pub(crate) fn new(start: Start) -> Self {
+        Self {
+            held: None,
+            mode: Mode::Page,
+            page: Page::Now,
+            scope: Scope {
+                project: None,
+                range: Range::Week,
+            },
+            pages: Default::default(),
+            trail: Vec::new(),
+            notice: start.note.map(Notice::Failed),
+            theme: start.theme,
+            size: start.size,
+            clock: Clock::default(),
+            shown: None,
+            takes: start.takes,
+            home: start.home,
+            tickets: 0,
+            asked: BTreeSet::new(),
+            need: Need::Nothing,
+            dirty: true,
+        }
+    }
+
+    /// Takes one message. It gives back what the program must do.
+    pub(crate) fn take(&mut self, msg: Msg) -> Vec<Effect> {
+        let page = self.page;
+        self.dirty |= !matches!(msg, Msg::Tick(_));
+        let mut effects = Vec::new();
+        match msg {
+            Msg::Key(key) => effects = self.key(key),
+            Msg::Resized(width, height) => self.resize((width, height)),
+            Msg::Tick(clock) => {
+                // The clock on the screen shows seconds.
+                self.dirty |= clock.wall_ms / 1000 != self.clock.wall_ms / 1000;
+                self.clock = clock;
+            }
+            Msg::Document { doc, first } => self.document(doc, first),
+            Msg::Log { ticket, read } => self.log(ticket, read),
+            Msg::About { key, read } => self.about(key, read),
+            Msg::ThemeSaved(saved) => self.notice = Some(self.saved(saved)),
+        }
+        self.follow(page, &mut effects);
+        effects
+    }
+
+    fn resize(&mut self, size: (u16, u16)) {
+        if Width::of(size.0) != Width::of(self.size.0) {
+            self.need = Need::Person;
+        }
+        self.size = size;
+    }
+
+    /// Whether the screen differs from the last one drawn. Asking takes the answer.
+    pub(crate) fn take_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.dirty)
+    }
+
+    fn key(&mut self, key: KeyEvent) -> Vec<Effect> {
+        self.notice = None;
+        keys::act(self.place(), key).map_or_else(Vec::new, |act| self.act(act))
+    }
+
+    /// What has the keys now.
+    pub(crate) fn place(&self) -> Where {
+        match self.mode {
+            _ if !layout::fits(self.size) => Where::Small,
+            Mode::Page => Where::Page,
+            Mode::Opened(_) => Where::Opened,
+            Mode::Explaining { .. } => Where::Help,
+            Mode::Finding | Mode::FindingInLog(_) | Mode::Picking(_) => Where::Typing,
+        }
+    }
+
+    /// The first one of a start still waits for the machine and the queue, so it never takes the
+    /// place of another.
+    fn document(&mut self, mut doc: Box<Status>, first: bool) {
+        if first && self.held.is_some() {
+            return;
+        }
+        clean::document(&mut doc);
+        let abouts = self.held.take().map(|held| held.facts.abouts);
+        self.held = Some(Held {
+            facts: Facts::of(&doc, abouts.unwrap_or_default(), self.home.as_deref()),
+            doc,
+            came_ms: self.clock.steady_ms,
+        });
+        self.need = Need::Document;
+    }
+
+    fn log(&mut self, ticket: u64, read: Result<Log, String>) {
+        if let Some(opened) = self.mode.opened_mut() {
+            let waited = opened.log.read().is_none();
+            opened.log.advance(LogMove::Came { ticket, read });
+            if waited && opened.log.read().is_some() {
+                opened.land();
+            }
+        }
+    }
+
+    fn about(&mut self, key: String, read: Result<String, String>) {
+        if let Some(held) = &mut self.held {
+            held.facts.abouts.insert(key, read);
+            self.need = Need::Document;
+        }
+    }
+
+    fn saved(&self, saved: Result<String, String>) -> Notice {
+        let theme = self.theme.scheme.name();
+        match saved {
+            Err(why) => Notice::Failed(format!("The theme is not saved: {why}")),
+            Ok(_) if self.theme.is_plain() => Notice::Said(format!(
+                "{theme} is saved. It does not show here, because NO_COLOR is set."
+            )),
+            Ok(file) => {
+                let file = self
+                    .cx()
+                    .map_or(file.clone(), |cx| cx.facts.names.path(&file));
+                Notice::Said(format!("{theme} is saved in {file}."))
+            }
+        }
+    }
+
+    fn say(&mut self, what: &str) {
+        self.notice = Some(Notice::Said(what.to_owned()));
+    }
+
+    /// What a page may read now. `None` until the first document.
+    pub(crate) fn cx(&self) -> Option<Cx<'_>> {
+        let held = self.held.as_ref()?;
+        let at_ms = held.doc.at_ms;
+        Some(Cx {
+            doc: &held.doc,
+            facts: &held.facts,
+            scope: &self.scope,
+            now_ms: match self.late_for() {
+                Some(_) => at_ms,
+                None => self.clock.wall_ms.max(at_ms),
+            },
+            theme: &self.theme,
+            width: Width::of(self.size.0),
+        })
+    }
+
+    /// How old a late document is.
+    pub(crate) fn late_for(&self) -> Option<u64> {
+        let old = self
+            .clock
+            .steady_ms
+            .saturating_sub(self.held.as_ref()?.came_ms);
+        (old >= LATE_MS).then_some(old)
+    }
+
+    pub(crate) fn state(&self) -> &PageState {
+        &self.pages[self.page.place()]
+    }
+
+    fn state_mut(&mut self) -> &mut PageState {
+        &mut self.pages[self.page.place()]
+    }
+
+    fn commands(&self) -> Option<&Commands> {
+        self.cx()?.commands().ok()
+    }
+}

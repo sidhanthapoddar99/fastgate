@@ -1,6 +1,7 @@
 //! A failure's line with everything that differs between two runs of one failure taken out.
 //!
-//! Only what is known to vary goes: places in a file, the checkout's own path, temporary names,
+//! Only what is known to vary goes: places in a file, the checkout's own path, a run's ID and the
+//! folders it names, temporary names,
 //! colours, ports, addresses, process IDs, moments and measured times. Every other number stays,
 //! because `409` and `500`, or a limit of `10000` and one of `30000`, are two causes. Where a
 //! number could be either, it stays too: one cause shown twice costs a glance, and two causes
@@ -62,9 +63,12 @@ fn piece(before: &str, rest: &str, root: &str) -> Option<(String, usize)> {
         return Some((String::new(), used + slash));
     }
     if rest.starts_with(['/', 'C', 'D']) {
-        return temporary_path(rest);
+        return passing_path(rest);
     }
-    if let Some(used) = temporary_name(rest).or_else(|| uuid(rest)) {
+    if let Some(used) = temporary_name(rest)
+        .or_else(|| uuid(rest))
+        .or_else(|| run_id(rest))
+    {
         return Some(("<id>".into(), used));
     }
     if !rest.starts_with(|c: char| c.is_ascii_digit()) {
@@ -103,20 +107,25 @@ fn under(rest: &str, root: &str) -> Option<usize> {
     ends.then_some(root.len())
 }
 
-/// A path to a temporary file, as its last name where that is one a person chose.
-fn temporary_path(rest: &str) -> Option<(String, usize)> {
+/// A path that is there for one run: to a temporary file, as its last name where that is one a
+/// person chose, or into a run's own folder, such as its logs, as its last name.
+fn passing_path(rest: &str) -> Option<(String, usize)> {
     let end = rest
         .find(|c: char| c.is_whitespace() || "'\"`()[]{}<>,;:|".contains(c) && c != ':')
         .unwrap_or(rest.len());
     let drive = usize::from(rest.as_bytes().get(1) == Some(&b':')) * 2;
     let end = rest[drive..end].find(':').map_or(end, |at| drive + at);
     let path = &rest[..end];
+    let mut names = path.rsplit(['/', '\\']);
+    let name = names.next().unwrap_or("");
+    if names.any(|folder| run_id(folder) == Some(folder.len())) {
+        return Some((format!("<run>/{name}"), end));
+    }
     let temporary = TEMPORARY.iter().any(|dir| under(path, dir).is_some())
         || (drive > 0 && path.contains("\\Temp\\"));
     if !temporary {
         return None;
     }
-    let name = path.rsplit(['/', '\\']).next().unwrap_or("");
     let (stem, extension) = name.split_once('.').unwrap_or((name, ""));
     let chosen = !stem.is_empty()
         && !stem.starts_with("tmp")
@@ -137,6 +146,22 @@ fn temporary_name(rest: &str) -> Option<usize> {
             && !id.contains(|c: char| c.is_ascii_uppercase())
     });
     (rust || python).then_some(end)
+}
+
+/// The ID fastgate gives a run: the moment in milliseconds, then its process, and in the other form
+/// a counter, with the first two in hexadecimal.
+fn run_id(rest: &str) -> Option<usize> {
+    let end = rest
+        .find(|c: char| !(c.is_ascii_hexdigit() || c == '-'))
+        .unwrap_or(rest.len());
+    let parts: Vec<&str> = rest[..end].split('-').collect();
+    let radix = match parts.as_slice() {
+        [_, process] if !process.is_empty() => 10,
+        [_, process, n] if !process.is_empty() && !n.is_empty() => 16,
+        _ => return None,
+    };
+    let ms = u64::from_str_radix(parts[0], radix).ok()?;
+    (MOMENTS.contains(&(ms / 1000)) && word(&rest[end..]) == 0).then_some(end)
 }
 
 fn word(text: &str) -> usize {
@@ -345,6 +370,11 @@ mod tests {
                 "job fd6f2780-b6c3-47cb-b8a1-0134dfd06f8f lost",
                 "job <id> lost",
             ),
+            (
+                "`x` could not be executed; see /home/dev/.fastgate/logs/p-1/1797108978050-408/t1.log",
+                "`x` could not be executed; see <run>/t1.log",
+            ),
+            ("run 1a26b95109f-8a040-17 is gone", "run <id> is gone"),
             ("at 2026-12-12T19:42:32.976561+00:00", "at <time>"),
             ("at 2026-12-12 19:42:43.753Z.", "at <time>."),
             ("at 19:42:43", "at <time>"),
@@ -389,6 +419,8 @@ mod tests {
     fn what_tells_two_causes_apart_stays() {
         for line in [
             "assert 409 == 201",
+            "see /etc/fastgate/2026-12-12/a.log",
+            "range 10-20-30",
             "assert 10000 == 30000",
             "expected api.get(409) to be 201",
             "timed out after waiting: limit 5000ms",

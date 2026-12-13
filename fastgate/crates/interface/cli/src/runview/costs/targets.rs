@@ -1,7 +1,7 @@
 //! The targets a run's report lists: what each one that ran cost, and which passes it reused.
 
 use super::{Stages, array};
-use fastgate_analytics::commands::{Busy, Cases, Measured, Phases, Reused, TargetCost};
+use fastgate_analytics::commands::{Busy, Cases, Measured, Parts, Phases, Reused, TargetCost};
 use serde_json::Value;
 use std::time::Duration;
 
@@ -11,6 +11,31 @@ pub(super) fn run(doc: &Value, stages: &Stages) -> Vec<TargetCost> {
         .filter(|target| origin(target).is_none())
         .filter_map(|target| cost(target, stages))
         .collect()
+}
+
+/// Why the numbers of a stopped run are not known.
+pub(super) const STOPPED: &str = "it was stopped before it reported what it did";
+
+/// The target of a run that was stopped while it worked. With more than one, which of them had
+/// started is not known, so none is named.
+pub(super) fn stopped(picked: &[String], parts: Option<&Parts>) -> Option<TargetCost> {
+    let ([name], Some(parts)) = (picked, parts) else {
+        return None;
+    };
+    Some(TargetCost {
+        kind: "test".into(),
+        target: name.clone(),
+        status: "interrupted".into(),
+        span: None,
+        wall: parts.finished,
+        cases: None,
+        writes: Err(STOPPED.into()),
+        cpu: Err(STOPPED.into()),
+        phases: Err(STOPPED.into()),
+        placement: None,
+        peak_bytes: None,
+        log: None,
+    })
 }
 
 pub(super) fn reused(doc: &Value) -> Vec<Reused> {
@@ -36,16 +61,22 @@ fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
         .filter(|ms| *ms > 0.0)
         .map_or(Duration::ZERO, |ms| Duration::from_secs_f64(ms / 1000.0));
     let started = !wall.is_zero();
+    // What it had done by then went with its worker.
+    let cut = started && cut_short(target);
+    let status = match cut {
+        true => "interrupted",
+        false => target["status"].as_str()?,
+    };
     Some(TargetCost {
         kind: "test".into(),
         target: name.to_owned(),
-        status: target["status"].as_str()?.to_owned(),
+        status: status.to_owned(),
         span: stages.extent(name),
         wall,
         cases: cases(&target["cases"]),
-        writes: ran(started, || writes(target)),
-        cpu: ran(started, || busy(target)),
-        phases: ran(started, || phases(&target["phases"])),
+        writes: ran(started, cut, || writes(target)),
+        cpu: ran(started, cut, || busy(target)),
+        phases: ran(started, cut, || phases(&target["phases"])),
         placement: target["build_placement"].as_str().map(|name| {
             let reason = target["build_placement_reason"].as_str();
             (name.to_owned(), reason.map(str::to_owned))
@@ -55,11 +86,19 @@ fn cost(target: &Value, stages: &Stages) -> Option<TargetCost> {
     })
 }
 
-fn ran<T>(started: bool, read: impl FnOnce() -> Measured<T>) -> Measured<T> {
-    if started {
-        read()
-    } else {
-        Err("it never started".into())
+/// Whether the target was stopped at work: by a person, or because another one failed.
+pub(super) fn cut_short(target: &Value) -> bool {
+    matches!(
+        target["state"].as_str(),
+        Some("stopped" | "fail_fast_after_exec")
+    )
+}
+
+fn ran<T>(started: bool, cut: bool, read: impl FnOnce() -> Measured<T>) -> Measured<T> {
+    match (started, cut) {
+        (true, true) => Err(STOPPED.into()),
+        (true, false) => read(),
+        (false, _) => Err("it never started".into()),
     }
 }
 

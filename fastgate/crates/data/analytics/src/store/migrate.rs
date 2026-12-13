@@ -30,6 +30,7 @@ pub(crate) const CASE_KEYS_SCHEMA: u32 = 3;
 pub(crate) const COMPLETION_SCHEMA: u32 = 4;
 pub(crate) const NATIVE_TIMINGS_SCHEMA: u32 = 7;
 pub(crate) const COMMANDS_SCHEMA: u32 = 9;
+pub(crate) const ASKED_SCHEMA: u32 = 10;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -77,6 +78,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: COMMANDS_SCHEMA,
         sql: KEPT_DAYS,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: ASKED_SCHEMA,
+        sql: ASKED,
         oldest_usable: 4,
     },
 ];
@@ -318,6 +324,15 @@ CREATE TABLE disk_day (
 INSERT INTO disk_day (disk, day, bytes, since_ms, partial)
   SELECT disk, day, bytes, since_ms, partial FROM disk_day_before;
 DROP TABLE disk_day_before;
+";
+
+/// Step 10 keeps how a command was asked for and what it was given. A row an older build writes has
+/// none of it, which reads as not recorded.
+const ASKED: &str = "
+ALTER TABLE command_run ADD COLUMN args TEXT;
+ALTER TABLE command_run ADD COLUMN wait_kind TEXT;
+ALTER TABLE command_run ADD COLUMN edited TEXT;
+ALTER TABLE command_run ADD COLUMN grant_bytes INTEGER;
 ";
 
 /// The two numbers of a store.

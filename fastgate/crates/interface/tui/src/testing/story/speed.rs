@@ -1,0 +1,154 @@
+//! The times of targets and tests, the build folders, and what the projects' own analysis
+//! suggests.
+
+use super::{AGENT_KS, CSWAP, DOCS, FASTGATE, GB, MINUTE, NOW, STUDIO, tree};
+use fastgate_status::{
+    Analytics, Builds, CaseLists, CaseTimes, Insight, InsightProject, Part, ProjectInsights,
+    Timings, UnitKind, WorktreeBuild,
+};
+use std::collections::BTreeMap;
+
+const READ: u64 = NOW as u64 - 800;
+
+pub(super) fn read() -> (Analytics, Timings) {
+    let folder = |project: &str, slot: &str, gb: u64| WorktreeBuild {
+        project: Some(project.into()),
+        worktree: tree(project, slot).into(),
+        bytes: Some(gb * GB),
+    };
+    let worktrees = vec![
+        folder(STUDIO, "slot-2", 44),
+        folder(STUDIO, "slot-3", 42),
+        folder(STUDIO, "slot-1", 31),
+        folder(STUDIO, "slot-4", 31),
+        folder(FASTGATE, "slot-4", 30),
+        folder(FASTGATE, "slot-1", 21),
+        folder(AGENT_KS, "main", 9),
+        folder(CSWAP, "main", 4),
+        folder(DOCS, "main", 1),
+    ];
+    let analytics = Analytics {
+        projects: Vec::new(),
+        builds: Part::Read(Builds {
+            bytes: worktrees.iter().filter_map(|w| w.bytes).sum(),
+            worktrees,
+            unknown: Vec::new(),
+            measured_at_ms: NOW as u64 - 3 * MINUTE,
+        }),
+        read_at_ms: READ,
+    };
+    let timings = Timings {
+        targets: Vec::new(),
+        cases: Part::Read(cases()),
+        read_at_ms: READ,
+    };
+    (analytics, timings)
+}
+
+/// The twenty-five slowest tests of the machine: target, test and usual time in tenths of a
+/// second.
+const SLOWEST: [(&str, &str, u64); 25] = [
+    ("fastgate", "queue::admission::a_full_machine_waits", 142),
+    ("fastgate", "gate::ladder::the_whole_ladder_is_green", 118),
+    ("fastgate", "store::concurrent::sixteen_writers", 99),
+    ("vector", "index::build::a_million_rows", 88),
+    ("api", "search::reindex_while_reading", 81),
+    ("fastgate", "run::reuse::a_changed_input_runs_fresh", 74),
+    ("fastgate", "exec::launch::a_cancel_ends_the_tree", 66),
+    ("vector", "index::build::resumes_after_a_stop", 63),
+    ("api", "projects::import_ten_thousand", 58),
+    ("web", "editor: opens a large board", 54),
+    ("fastgate", "store::migrates_from_every_version", 51),
+    ("fastgate", "queue::lease::a_dead_holder_is_retired", 48),
+    ("api", "billing::closes_a_month", 44),
+    ("vector", "search::recall_holds_at_ten_million", 42),
+    ("web", "sidebar: keeps its width", 39),
+    ("rust", "graph::walks_the_whole_tree", 36),
+    ("api", "projects::archive_hides_it", 33),
+    ("fastgate", "cache::sampling::finds_a_wrong_pass", 31),
+    ("db-migrations", "from_empty_to_newest", 29),
+    ("api", "search::filters_by_label", 27),
+    ("web", "canvas: undo after a paste", 26),
+    ("rust", "render::every_page_once", 24),
+    ("vector", "quantize::keeps_the_order", 22),
+    ("unit", "accounts::switches_while_running", 21),
+    ("fastgate", "lint::changed_files_only", 19),
+];
+
+fn cases() -> CaseLists {
+    let all = SLOWEST.map(|(target, case, usual)| CaseTimes {
+        project: match target {
+            "fastgate" => FASTGATE,
+            "rust" => AGENT_KS,
+            "unit" => CSWAP,
+            _ => STUDIO,
+        }
+        .into(),
+        target: target.into(),
+        case_id: case.into(),
+        runs: 50,
+        last_ms: usual * 100,
+        previous_ms: None,
+        p50_ms: usual * 100,
+        p95_ms: usual * 130,
+        last_status: "passed".into(),
+    });
+    CaseLists {
+        slowing: Vec::new(),
+        slowest: all.into(),
+        read_at_ms: READ,
+    }
+}
+
+/// What the projects' own analysis found when their last runs ended.
+pub(super) fn insights() -> ProjectInsights {
+    let slower = |target: &str, before: u64, now: u64| Insight {
+        code: "FG6914".into(),
+        target: target.into(),
+        kind: UnitKind::Test,
+        subject: None,
+        evidence: BTreeMap::new(),
+        message: format!(
+            "Investigate the slowdown in {target}. The recent median rose from {before}.0s to \
+             {now}.0s."
+        ),
+        next: times(target),
+        strength: (now - before) * 10_000 / before,
+    };
+    let split = Insight {
+        code: "FG6910".into(),
+        target: "fastgate".into(),
+        kind: UnitKind::Test,
+        subject: Some("queue admission::a_full_machine_waits".into()),
+        evidence: BTreeMap::from([
+            ("median_ms".into(), 14_200),
+            ("peer_floor_ms".into(), 8_300),
+            ("program_scope".into(), 1),
+        ]),
+        message: "Split queue admission::a_full_machine_waits. Its 14.2s median sets the \
+                  estimated minimum for the executable queue at width 16."
+            .into(),
+        next: times("fastgate"),
+        strength: 14_200,
+    };
+    let of = |project: &str, suggestions| InsightProject {
+        project: project.into(),
+        read_at_ms: READ,
+        suggestions,
+        pregate: None,
+        cross_checkout: None,
+    };
+    ProjectInsights {
+        projects: vec![
+            of(FASTGATE, vec![split, slower("fastgate", 152, 192)]),
+            of(STUDIO, vec![slower("api", 116, 152)]),
+        ],
+        read_at_ms: READ,
+    }
+}
+
+fn times(target: &str) -> Vec<String> {
+    ["fastgate", "times", "--slowest", "20", "--", target]
+        .map(str::to_owned)
+        .into()
+}

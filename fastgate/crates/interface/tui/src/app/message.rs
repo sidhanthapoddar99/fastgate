@@ -1,0 +1,61 @@
+//! What the view is told, and what it asks of the program.
+
+use super::log::Log;
+use crate::theme::Scheme;
+use fastgate_status::Status;
+use ratatui::crossterm::event::KeyEvent;
+use std::path::PathBuf;
+
+/// The wall clock, and one that only goes on.
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct Clock {
+    pub(crate) wall_ms: u64,
+    pub(crate) steady_ms: u64,
+}
+
+pub(crate) enum Msg {
+    Key(KeyEvent),
+    Resized(u16, u16),
+    Tick(Clock),
+    /// `first`: the one of a start that still waits for the machine and the queue.
+    Document {
+        doc: Box<Status>,
+        first: bool,
+    },
+    Log {
+        ticket: u64,
+        read: Result<Log, String>,
+    },
+    /// What a setting does.
+    About {
+        key: String,
+        read: Result<String, String>,
+    },
+    ThemeSaved(Result<String, String>),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Effect {
+    ReadLog {
+        ticket: u64,
+        path: PathBuf,
+    },
+    About(String),
+    /// To the terminal's clipboard.
+    Copy(String),
+    SaveTheme(Scheme),
+    Refresh,
+    /// The case lists are read only while a page shows them.
+    ReadCases(bool),
+    Quit,
+    /// The shell gets the terminal until it lets the view go on.
+    Stop,
+}
+
+/// One or a few lines above the keys, until the next key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Notice {
+    Said(String),
+    Failed(String),
+    Sent { text: String, note: Option<String> },
+}

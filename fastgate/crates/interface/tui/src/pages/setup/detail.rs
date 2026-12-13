@@ -1,0 +1,173 @@
+//! The selected row in full: why something is off and the command that turns it on, or what a
+//! setting does.
+
+use super::ability::Ability;
+use super::setting;
+use crate::cx::{Cx, Gap};
+use crate::fmt;
+use crate::pages::{Detail, Room};
+use crate::say;
+use crate::theme::Role;
+use crate::widgets::told_in;
+use crate::widgets::{self, label};
+use fastgate_status::{ConfigRow, ConfigView, Switch};
+use ratatui::text::Line;
+
+const NAME: u16 = 14;
+
+pub(super) fn word(state: Switch) -> &'static str {
+    match state {
+        Switch::On => "on",
+        Switch::Off => "off",
+        Switch::Unknown => fmt::UNKNOWN,
+    }
+}
+
+/// What a row's command is called, and the command.
+fn command(cx: &Cx<'_>, name: &str, command: &str, width: u16) -> Line<'static> {
+    widgets::command(cx.theme, (name, NAME), command.to_owned(), width, false)
+}
+
+pub(super) fn ability(cx: &Cx<'_>, a: &Ability, room: Room) -> Detail {
+    let on = a.state == Switch::On;
+    let name = if on { "How" } else { "Why" };
+    let enable = a.enable.as_ref().filter(|_| !on);
+    let most = usize::from(room.rows).saturating_sub(usize::from(enable.is_some()));
+    let mut lines = told_in(
+        cx.theme,
+        (name, &a.how),
+        (room.width, NAME),
+        most.clamp(1, 2),
+    );
+    if let Some(without) = a.without.filter(|_| !on && room.rows > 2) {
+        // With more rows than the list leaves, a long sentence goes on.
+        let most = if room.rows > 4 { 3 } else { 1 };
+        lines.extend(told_in(
+            cx.theme,
+            ("Without it", without),
+            (room.width, NAME),
+            most,
+        ));
+    }
+    if let Some(enable) = enable {
+        lines.push(command(cx, "Turn it on", enable, room.width));
+        if let Some(then) = a.then {
+            lines.extend(told_in(cx.theme, ("", then), (room.width, NAME), 1));
+        }
+    }
+    lines.truncate(usize::from(room.rows));
+    Detail::new(
+        cx,
+        format!("{}: {}", a.title, word(a.state)),
+        String::new(),
+        lines,
+    )
+}
+
+/// The row that stands for everything that is on.
+pub(super) fn folded(cx: &Cx<'_>, abilities: &[Ability], room: Room) -> Detail {
+    let on = abilities.iter().filter(|a| a.state == Switch::On);
+    let titles: Vec<&str> = on.map(|a| a.title.as_str()).collect();
+    Detail {
+        title: Line::raw(format!(
+            "{} that work",
+            fmt::count(titles.len() as u64, "ability", "abilities")
+        )),
+        right: Line::default(),
+        lines: told_in(
+            cx.theme,
+            ("On", &titles.join("; ")),
+            (room.width, NAME),
+            room.rows.into(),
+        ),
+    }
+}
+
+/// A warning of the settings, or why there are none.
+pub(super) fn note(cx: &Cx<'_>, title: &str, text: &str, room: Room) -> Detail {
+    let most = usize::from(room.rows).saturating_sub(1);
+    let mut lines = told_in(cx.theme, ("Why", text), (room.width, NAME), most);
+    lines.push(command(cx, "See it all", super::SHOW, room.width));
+    Detail::new(cx, title.to_owned(), String::new(), lines)
+}
+
+pub(super) fn setting(cx: &Cx<'_>, config: &ConfigView, row: &ConfigRow, room: Room) -> Detail {
+    let t = cx.theme;
+    let width = usize::from(room.width);
+    let value = setting::value(row);
+    let place = setting::place(cx, config, row);
+    let place = if setting::changed(row) {
+        format!("set in {place}")
+    } else {
+        "not set, so the default holds".into()
+    };
+    let title = format!("{}: {value}", row.key);
+    // A value that does not fit the title gets its own row.
+    let long = fmt::cells(&title) + 2 + fmt::cells(&place) > width;
+    let rows = usize::from(room.rows);
+    let mut lines = Vec::new();
+    if long {
+        let said = ("Value", value.as_str());
+        lines.extend(told_in(t, said, (room.width, NAME), (rows / 2).max(1)));
+    }
+    let over = overrides(row).filter(|_| rows > 2);
+    let taken = lines.len() + usize::from(over.is_some()) + usize::from(rows > 2);
+    let most = rows.saturating_sub(taken);
+    lines.extend(does(cx, &row.key, room.width, most.max(1)));
+    if let Some(over) = over {
+        let said = ("Wins over", over.as_str());
+        lines.extend(told_in(t, said, (room.width, NAME), 1));
+    }
+    if rows > 2 {
+        let more = super::explain(&row.key);
+        lines.push(command(cx, "Read more", &more, room.width));
+    }
+    lines.truncate(rows);
+    Detail::new(
+        cx,
+        if long { row.key.clone() } else { title },
+        say::tail(&place, width * 3 / 5),
+        lines,
+    )
+}
+
+fn overrides(row: &ConfigRow) -> Option<String> {
+    let files = u64::from(row.overrides);
+    let places = fmt::count(files, "other place", "other places");
+    (files > 0).then(|| format!("the same setting in {places}"))
+}
+
+fn does(cx: &Cx<'_>, key: &str, width: u16, most: usize) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let dim = |text: String| {
+        vec![label(
+            t,
+            "What it does",
+            NAME,
+            vec![t.span(Role::Dim, text)],
+        )]
+    };
+    match cx.facts.abouts.get(key) {
+        None => dim("reading…".into()),
+        Some(Ok(text)) if text.trim().is_empty() => dim("fastgate has no words for it".into()),
+        Some(Ok(text)) => told_in(cx.theme, ("What it does", text), (width, NAME), most),
+        Some(Err(why)) => told_in(
+            cx.theme,
+            ("What it does", &format!("unknown: {why}")),
+            (width, NAME),
+            most,
+        ),
+    }
+}
+
+/// The title and the text of the row that stands where the settings would be.
+pub(super) fn missing(gap: &Gap) -> (&'static str, String) {
+    match gap {
+        Gap::Reading => (
+            "The settings are being read",
+            "The next reading has them.".into(),
+        ),
+        Gap::Nothing(why) => ("This folder has no settings of its own", why.clone()),
+        Gap::Unknown(why) => ("The settings could not be read", why.clone()),
+    }
+}

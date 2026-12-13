@@ -3,6 +3,14 @@
 use crate::schedule::Reason;
 use fastgate_base::format::bytes;
 
+fn threads(n: u32) -> String {
+    format!("{n} thread{}", if n == 1 { "" } else { "s" })
+}
+
+fn are(n: u32) -> &'static str {
+    if n == 1 { "is" } else { "are" }
+}
+
 /// The text of a reason that names a run ahead.
 fn behind_text(r: &Reason) -> String {
     match r {
@@ -55,15 +63,18 @@ pub fn reason_text(r: &Reason) -> String {
         Reason::Unprobed { why } => format!("a cgroup above it could not be read: {why}"),
         Reason::ParentGrant { run } => format!("the enclosing grant for {run} is unavailable"),
         Reason::ShareThreads { need, free } => {
-            format!("it needs {need} threads and its project's share leaves {free}")
+            let threads = threads(*need);
+            format!("it needs {threads} and its project's share leaves {free}")
         }
         Reason::Pressure { full10 } => format!(
             "memory pressure is {full10:.1}%, and nothing starts at {:.0}% or more",
             crate::schedule::PRESSURE_STOP
         ),
-        Reason::Threads { need, free } => format!("it needs {need} threads and {free} are free"),
+        Reason::Threads { need, free } => {
+            format!("it needs {} and {free} {} free", threads(*need), are(*free))
+        }
         Reason::Slot { name, need, free } => {
-            format!("it needs {need} of `{name}` and {free} are free")
+            format!("it needs {need} of `{name}` and {free} {} free", are(*free))
         }
         Reason::Lock { name } => format!("another run holds the lock `{name}`"),
         Reason::BehindLock { .. } | Reason::BehindStarved { .. } | Reason::BehindAlone { .. } => {

@@ -1,8 +1,13 @@
 //! One read of the store kept with the stamp of its files, so a reader reads again only after a
 //! write or when the read is old enough.
 
+use fastgate_analytics::timings::open_reader_within;
 use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
+
+/// How long a read waits for a store that another program has locked. fastgate's own writers never
+/// lock readers out, and a view must not stand still for one that does.
+const LOCKED: Duration = Duration::from_secs(2);
 
 /// The last read of the store, with the stamp of its files then. `None` is no store yet.
 pub(crate) struct Stored<T> {
@@ -29,7 +34,7 @@ impl<T> Stored<T> {
         now: Instant,
         read: impl FnOnce(&fastgate_analytics::Reader) -> fastgate_diag::Result<T>,
     ) -> Self {
-        let read = fastgate_analytics::timings::open_reader_at(home)
+        let read = open_reader_within(home, LOCKED)
             .and_then(|reader| reader.map(|r| read(&r)).transpose())
             .map_err(|d| d.cause.clone());
         Self {

@@ -9,10 +9,15 @@
 
 mod commands;
 mod disks;
+mod first;
 mod insights;
+mod local;
 mod stored_parts;
 
-use crate::doc::{Builds, Capability, CaseLists, FORMAT, Part, Point, Remote, Status};
+use crate::doc::{
+    BEING_MEASURED, Builds, CASES_NOT_ASKED, Capability, CaseLists, Disks, FORMAT, NOT_READ, Part,
+    Point, ProjectInsights, Remote, Status,
+};
 use crate::read::{self, history};
 use crate::stored::{Stored, stamp};
 use fastgate_base::time::{millis, now_ms};
@@ -27,6 +32,8 @@ use std::time::{Duration, Instant};
 
 /// The store's runs and target times are read again no sooner than this after its files change.
 const STORE_EVERY: Duration = Duration::from_secs(10);
+/// After a run left the queue the next write is most likely its own record, so it is read at once.
+const STORE_AFTER_A_RUN: Duration = Duration::ZERO;
 /// The case lists are read again no sooner than this after the store's files change. One read
 /// walks every case row: about 0.4 s of CPU with three projects of four targets at their kept
 /// runs, so a view showing them stays under 1% of a core even while runs land every few seconds.
@@ -39,7 +46,7 @@ const BUILDS_EVERY: Duration = Duration::from_secs(30 * 60);
 /// on an n-second clock is read at every n-th tick.
 const TICK_SLACK: Duration = Duration::from_millis(500);
 /// How long the charts look back.
-const RECENT: Duration = Duration::from_secs(300);
+const RECENT: Duration = Duration::from_secs(600);
 
 /// How the build folders are measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -80,6 +87,8 @@ pub struct Gatherer {
     machine_window: CpuWindow,
     slow: Option<Slow>,
     store: Option<Stored<history::Read>>,
+    /// A run left the queue since the store was read.
+    ended: bool,
     /// The failed cases of runs already read, so a store read looks only at new runs' cases.
     failures: fastgate_analytics::timings::KnownFailures,
     cases: Option<Stored<CaseLists>>,
@@ -87,6 +96,7 @@ pub struct Gatherer {
     insights: insights::Reader,
     commands: commands::Reader,
     disks: disks::Reader,
+    local: local::Reader,
     builds: Arc<Mutex<Option<Part<Builds>>>>,
     builds_started: Option<Instant>,
     /// Set while a walk of the build folders runs on its thread, so only one runs at a time and
@@ -95,6 +105,26 @@ pub struct Gatherer {
     /// Read once, and again after a refresh.
     capabilities: Option<Vec<Capability>>,
     recent: VecDeque<Point>,
+}
+
+/// The parts that a live document reads itself, each on its own clock.
+struct Live {
+    machine: Part<crate::doc::Machine>,
+    queue: Part<crate::doc::QueueView>,
+    share: Part<crate::doc::Share>,
+    builds: Part<Builds>,
+    disks: Part<Disks>,
+    insights: Part<ProjectInsights>,
+}
+
+/// Whether a run that held a lease is there no more.
+fn one_left(before: &Part<crate::doc::QueueView>, now: &Part<crate::doc::QueueView>) -> bool {
+    let (Part::Read(before), Part::Read(now)) = (before, now) else {
+        return false;
+    };
+    let runs = before.running.iter();
+    runs.map(|old| &old.run)
+        .any(|old| !now.running.iter().any(|new| new.run == *old))
 }
 
 /// The parts read every few seconds.
@@ -115,11 +145,13 @@ impl Gatherer {
             machine_window: CpuWindow::default(),
             slow: None,
             store: None,
+            ended: false,
             failures: fastgate_analytics::timings::KnownFailures::default(),
             cases: None,
             insights: insights::Reader::default(),
             commands: commands::Reader::default(),
             disks: disks::Reader::default(),
+            local: local::Reader::default(),
             builds: Arc::new(Mutex::new(None)),
             builds_started: None,
             walking: Arc::new(AtomicBool::new(false)),
@@ -138,6 +170,7 @@ impl Gatherer {
         self.insights = insights::Reader::default();
         self.commands = commands::Reader::default();
         self.disks = disks::Reader::default();
+        self.local = local::Reader::default();
         // A walk already running answers this ask too.
         if !self.walking.load(Ordering::Acquire) {
             self.builds_started = None;
@@ -160,8 +193,6 @@ impl Gatherer {
         let look = self.look(now, at_ms);
         let machine = Part::from_result(read::machine::read(look.busy_threads));
         let builds = self.builds(&look.queue, at_ms);
-        let parts =
-            stored_parts::StoreParts::of(self.store.as_ref().map(|s| &s.read), self.cases_part());
         let home = self.setup.home.as_deref().ok();
         let folders = [
             ("home", home),
@@ -169,28 +200,51 @@ impl Gatherer {
         ];
         let disks = self.disks.get(&folders, self.commands.disks(), now, at_ms);
         let config = self.slow.as_ref().map(|s| &s.config);
-        let status = Status {
+        let insights = self.insights.get(&self.setup.home, config, now, at_ms);
+        let live = Live {
+            machine,
+            queue: look.queue,
+            share: look.share,
+            builds,
+            disks,
+            insights,
+        };
+        let status = self.document(live, now, at_ms);
+        self.remember(status)
+    }
+
+    /// The document of these live parts and the last read of the others.
+    fn document(&mut self, live: Live, now: Instant, at_ms: u64) -> Status {
+        let parts =
+            stored_parts::StoreParts::of(self.store.as_ref().map(|s| &s.read), self.cases_part());
+        let oldest_ms = self.commands.oldest_ms();
+        let config = self.slow.as_ref().map(|s| &s.config);
+        Status {
             format: FORMAT,
             at_ms,
             fastgate: self.setup.version.clone(),
             host: read::machine::host(),
+            local: Some(self.local.get(oldest_ms, now, at_ms)),
             folder: self.setup.folder.clone(),
             analytics: match parts.projects {
-                Ok(projects) => {
-                    Part::Read(history::analytics(projects, &look.share, builds, at_ms))
-                }
+                Ok(projects) => Part::Read(history::analytics(
+                    projects,
+                    &live.share,
+                    live.builds,
+                    at_ms,
+                )),
                 Err(why) => Part::Unknown { why },
             },
-            insights: Some(self.insights.get(&self.setup.home, config, now, at_ms)),
+            insights: Some(live.insights),
             commands: Some(self.commands.part()),
-            disks: Some(disks),
+            disks: Some(live.disks),
             capabilities: self
                 .capabilities
                 .get_or_insert_with(read::capabilities::read)
                 .clone(),
             config: config.map_or_else(
                 || Part::Unknown {
-                    why: "not read yet".into(),
+                    why: NOT_READ.into(),
                 },
                 |c| c.view.clone(),
             ),
@@ -198,11 +252,10 @@ impl Gatherer {
             recent: Vec::new(),
             history: parts.history,
             timings: parts.timings,
-            machine,
-            queue: look.queue,
-            share: look.share,
-        };
-        self.remember(status)
+            machine: live.machine,
+            queue: live.queue,
+            share: live.share,
+        }
     }
 
     /// The last look while the queue's clock says it is not due, with the machine's busy threads
@@ -216,6 +269,8 @@ impl Gatherer {
             return kept;
         }
         let look = self.read_queue(at_ms);
+        let before = self.last_look.as_ref().map(|(_, look)| &look.queue);
+        self.ended |= before.is_some_and(|before| one_left(before, &look.queue));
         self.last_look = Some((now, look.clone()));
         look
     }
@@ -255,6 +310,8 @@ impl Gatherer {
     fn remember(&mut self, mut status: Status) -> Status {
         let machine = status.machine.read();
         let share = status.share.read();
+        // After the clock is set back, the points before that lie ahead and fit on no chart.
+        self.recent.retain(|p| p.at_ms <= status.at_ms);
         self.recent.push_back(Point {
             at_ms: status.at_ms,
             busy_threads: machine.and_then(|m| m.busy_threads),
@@ -278,14 +335,13 @@ impl Gatherer {
         {
             return;
         }
-        let limits = self.setup.home.clone().and_then(|home| {
-            let global = fastgate_workspace::config::load_global(&home).map_err(|faults| {
-                faults
-                    .iter()
-                    .map(|d| d.cause.clone())
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            })?;
+        let global = self.setup.home.clone().and_then(|home| {
+            fastgate_workspace::config::load_global(&home).map_err(|faults| {
+                let causes: Vec<_> = faults.iter().map(|d| d.cause.clone()).collect();
+                causes.join("; ")
+            })
+        });
+        let limits = global.as_ref().map_err(Clone::clone).and_then(|global| {
             let parsed = global.global.reserve.limits().map_err(|d| d.cause)?;
             Ok(Limits::new(
                 parsed.cpu,
@@ -296,7 +352,7 @@ impl Gatherer {
             ))
         });
         let config = match &self.setup.config {
-            Some(options) => read::config::read(options, at_ms),
+            Some(options) => read::config::read(options, global.as_ref(), at_ms),
             None => read::config::Read::from_view(Part::None {
                 why: "no config was asked for".into(),
             }),
@@ -313,7 +369,13 @@ impl Gatherer {
             return;
         };
         let stamp = stamp(home);
-        if !Stored::stands(self.store.as_ref(), &stamp, now, STORE_EVERY) {
+        let every = if self.ended {
+            STORE_AFTER_A_RUN
+        } else {
+            STORE_EVERY
+        };
+        if !Stored::stands(self.store.as_ref(), &stamp, now, every) {
+            self.ended = false;
             let known = &mut self.failures;
             let read = Stored::read(home, stamp, now, |r| history::read(r, at_ms, known));
             self.store = Some(read);
@@ -323,7 +385,7 @@ impl Gatherer {
             .as_ref()
             .and_then(|s| s.read.as_ref().ok()?.as_ref());
         self.commands
-            .refresh(home, stamp, history, (now, at_ms), STORE_EVERY);
+            .refresh(home, stamp, history, (now, at_ms), every);
         if self.cases_wanted && !Stored::stands(self.cases.as_ref(), &stamp, now, CASES_EVERY) {
             let read = Stored::read(home, stamp, now, |r| history::read_cases(r, at_ms));
             self.cases = Some(read);
@@ -339,12 +401,10 @@ impl Gatherer {
             },
             Some(Err(why)) => Part::Unknown { why: why.clone() },
             None if self.cases_wanted => Part::None {
-                why: "not read yet".into(),
+                why: NOT_READ.into(),
             },
             None => Part::None {
-                why: "not read: a live view reads the case lists only while it shows them; \
-                      `fastgate status --machine` reads them"
-                    .into(),
+                why: CASES_NOT_ASKED.into(),
             },
         }
     }
@@ -400,7 +460,7 @@ impl Gatherer {
     /// The last measure of the build folders, or unknown while the first is running.
     fn measured(&self) -> Part<Builds> {
         lock(&self.builds).clone().unwrap_or_else(|| Part::Unknown {
-            why: "the build folders are being measured".into(),
+            why: BEING_MEASURED.into(),
         })
     }
 }
@@ -438,47 +498,4 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn gatherer() -> Gatherer {
-        Gatherer::new(Setup {
-            home: Err("no home in this test".into()),
-            folder: PathBuf::from("/"),
-            config: None,
-            version: "0.0.0".into(),
-            disk: Disk::Background,
-            cases: false,
-        })
-    }
-
-    #[test]
-    fn the_case_lists_say_why_they_were_not_read_until_a_view_wants_them() {
-        let mut g = gatherer();
-        let why = |g: &Gatherer| match g.cases_part() {
-            Part::None { why } => why,
-            other => panic!("expected none, got {other:?}"),
-        };
-        assert!(why(&g).contains("only while it shows them"), "{}", why(&g));
-        g.want_cases(true);
-        assert_eq!(why(&g), "not read yet");
-    }
-
-    #[test]
-    fn a_refresh_while_the_build_folders_are_walked_starts_no_second_walk() {
-        let mut g = gatherer();
-        g.builds_started = Some(Instant::now());
-        g.walking.store(true, Ordering::Release);
-        g.refresh_all();
-        assert!(
-            g.builds_started.is_some(),
-            "the running walk answers the refresh"
-        );
-        g.walking.store(false, Ordering::Release);
-        g.refresh_all();
-        assert!(
-            g.builds_started.is_none(),
-            "with no walk running, a refresh walks again"
-        );
-    }
-}
+mod tests;

@@ -8,6 +8,7 @@ pub(crate) mod fixture;
 pub(crate) mod interrupt;
 pub(crate) mod sample_repo;
 mod step_logs;
+pub(crate) mod terminal;
 
 use serde_json::Value;
 use std::os::unix::fs::DirBuilderExt;

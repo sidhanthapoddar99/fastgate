@@ -426,6 +426,12 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             filter: filter
                 .as_ref()
                 .map(|filter| session::kept_filter(&loaded.config, filter)),
+            args: runview::costs::own_args(
+                "run",
+                session::run_redactor(&loaded.config, filter.as_ref()),
+            ),
+            grant_bytes: None,
+            picked: picked.targets.clone(),
         });
     }
     let machine = if nothing.is_none() {
@@ -451,6 +457,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         };
         match lease {
             Some(lease) => {
+                if let Some(live) = ctx.live {
+                    live.granted(lease.memory());
+                }
                 let checkout = {
                     let _verify = fastgate_base::trace::span("worker_verify");
                     if ctx.run_worker.is_some() {

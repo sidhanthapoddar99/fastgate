@@ -3,6 +3,15 @@
  "at_ms": 1764590400000,
  "fast_gate": "0.1.52",
  "host": "forge",
+ "local": {
+  "state": "read",
+  "offsets": [
+   {
+    "from_ms": 1756641600000,
+    "minutes": 330
+   }
+  ]
+ },
  "folder": "/work/fastgate/.worktrees/slot-6",
  "machine": {
   "state": "read",
@@ -469,6 +478,12 @@
      "finished_ms": 4000
     },
     "wait_reason": "needs 12.0 GiB, 8.1 GiB is free",
+    "wait_kind": "memory",
+    "args": [
+     "--all"
+    ],
+    "edited": "2 files changed while it ran, so this result is for older code.",
+    "grant_bytes": 12884901888,
     "targets": [
      {
       "kind": "test",
@@ -742,9 +757,10 @@
     "write_unknown": 1,
     "cpu_ms": 2700000,
     "cpu_unknown": 0,
-    "build_ms": 180000,
-    "test_ms": 120000,
-    "phases_unknown": 0,
+    "build_ms": 90000,
+    "test_ms": 60000,
+    "phases_unknown": 1,
+    "phases_wall_ms": 150000,
     "first_commit": "4bae43e3",
     "full_ms": [
      150000
@@ -766,6 +782,7 @@
     "write_bytes": 9600000000,
     "write_unknown": 0,
     "cpu_ms": 1584000,
+    "cpu_wall_ms": 176000,
     "cpu_unknown": 0,
     "build_ms": 105600,
     "test_ms": 70400,
@@ -901,13 +918,13 @@
   "read_at_ms": 1764590396000,
   "rows": [
    {
-    "key": "defaults.tier",
+    "key": "general.tier",
     "value": "fast",
     "source": "built-in default",
     "overrides": 0
    },
    {
-    "key": "project.id",
+    "key": "general.id",
     "value": "fastgate",
     "source": "fastgate.toml:2:1",
     "overrides": 0
@@ -920,7 +937,7 @@
    },
    {
     "key": "target.fastgate.runner",
-    "value": "nextest",
+    "value": "rust",
     "source": "fastgate.toml:6:1",
     "overrides": 0
    }

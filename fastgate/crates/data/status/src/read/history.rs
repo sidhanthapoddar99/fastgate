@@ -16,6 +16,9 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const RUNS: usize = 100;
 /// How many cases each case list keeps.
 pub(crate) const CASES: usize = 25;
+/// How many of its own slowest cases every target has in the list, also when the machine's
+/// slowest are all in other targets.
+const OF_TARGET: usize = 7;
 
 /// What the light read of the store gives.
 pub(crate) struct Read {
@@ -118,7 +121,7 @@ fn target_times(targets: &[(String, String, Stats)]) -> Vec<TargetTimes> {
 
 fn case_lists(mut cases: Vec<CaseTimes>, now_ms: u64) -> CaseLists {
     cases.sort_by_key(|c| std::cmp::Reverse(c.last_ms));
-    let slowest: Vec<CaseTimes> = cases.iter().take(CASES).cloned().collect();
+    let slowest = slowest(&cases);
     // Growth against the median, for cases with at least three runs, so one noisy run of a new
     // case does not lead the list.
     let growth = |c: &CaseTimes| c.last_ms as f64 / c.p50_ms.max(1) as f64;
@@ -130,6 +133,18 @@ fn case_lists(mut cases: Vec<CaseTimes>, now_ms: u64) -> CaseLists {
         slowing: cases,
         read_at_ms: now_ms,
     }
+}
+
+/// The slowest of the machine and the slowest of each target, as one list. `cases` come slowest
+/// first.
+fn slowest(cases: &[CaseTimes]) -> Vec<CaseTimes> {
+    let mut of_target: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+    let kept = cases.iter().enumerate().filter(|(at, c)| {
+        let before = of_target.entry((&c.project, &c.target)).or_default();
+        *before += 1;
+        *at < CASES || *before <= OF_TARGET
+    });
+    kept.map(|(_, c)| c.clone()).collect()
 }
 
 fn case_times(project: &str, c: &CaseStats) -> CaseTimes {
@@ -286,6 +301,49 @@ mod tests {
             charged_runs: 0,
             counted_in: Vec::new(),
         }
+    }
+
+    fn timed(project: &str, target: &str, last_ms: u64) -> CaseTimes {
+        CaseTimes {
+            project: project.into(),
+            target: target.into(),
+            case_id: format!("case {last_ms}"),
+            runs: 3,
+            last_ms,
+            previous_ms: None,
+            p50_ms: last_ms,
+            p95_ms: last_ms,
+            last_status: "passed".into(),
+        }
+    }
+
+    #[test]
+    fn a_fast_target_has_its_own_slowest_cases_beside_those_of_the_machine() {
+        // Thirty slow cases in one target, ten fast ones in the target of the same name in
+        // another project, and two in a small one.
+        let mut cases: Vec<CaseTimes> = (0..30).map(|n| timed("p", "t", 9_000 + n)).collect();
+        cases.extend((0..10).map(|n| timed("q", "t", 100 + n)));
+        cases.extend([timed("q", "small", 5), timed("q", "small", 7)]);
+        let list = case_lists(cases, 1).slowest;
+        assert!(list.is_sorted_by_key(|c| std::cmp::Reverse(c.last_ms)));
+        let of = |project: &str, target: &str| -> Vec<u64> {
+            let mine = list
+                .iter()
+                .filter(|c| c.project == project && c.target == target);
+            mine.map(|c| c.last_ms).collect()
+        };
+        assert_eq!(of("p", "t").len(), CASES, "its own are among the machine's");
+        assert_eq!(of("q", "t"), [109, 108, 107, 106, 105, 104, 103]);
+        assert_eq!(of("q", "small"), [7, 5], "all it has");
+        // With many targets the list grows by a few for each, and by no more.
+        let targets = 300;
+        let names = (0..targets).flat_map(|n| (0..20).map(move |at| (n, at)));
+        let mut many: Vec<CaseTimes> = names
+            .map(|(n, at)| timed("p", &format!("t{n}"), 1_000 + n * 20 + at))
+            .collect();
+        many.reverse();
+        let length = case_lists(many, 1).slowest.len();
+        assert!((300 * OF_TARGET..=CASES + 300 * OF_TARGET).contains(&length));
     }
 
     fn row(project: &str, cpu: Option<f64>, memory: Option<u64>) -> ShareRow {

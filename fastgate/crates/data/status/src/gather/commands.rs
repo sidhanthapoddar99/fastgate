@@ -38,6 +38,11 @@ impl Reader {
         self.0.as_ref()?.read.as_ref().ok()?.as_ref()
     }
 
+    /// When the oldest kept command started.
+    pub(super) fn oldest_ms(&self) -> Option<i64> {
+        self.kept()?.commands.oldest_ms
+    }
+
     pub(super) fn disks(&self) -> Kept<'_> {
         self.kept().map_or_else(Kept::default, |read| Kept {
             days: &read.disks,

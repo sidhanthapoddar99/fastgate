@@ -272,6 +272,13 @@ impl Live {
         self.lock().origin = Some(origin);
     }
 
+    /// The memory the run was granted, once it was.
+    pub(crate) fn granted(&self, bytes: u64) {
+        if let Some(origin) = &mut self.lock().origin {
+            origin.grant_bytes = Some(bytes);
+        }
+    }
+
     pub(crate) fn show_insights(&self, enabled: bool) {
         self.lock().show_insights = enabled;
     }

@@ -1,7 +1,7 @@
 //! The config in force for the folder in view, masked as `config show` masks it.
 
 use crate::doc::{ConfigRow, ConfigView, Part};
-use fastgate_workspace::config::{LoadOptions, show};
+use fastgate_workspace::config::{LoadOptions, LoadedGlobal, show};
 
 pub(crate) struct Read {
     pub(crate) view: Part<ConfigView>,
@@ -17,9 +17,14 @@ impl Read {
     }
 }
 
-/// Every value in force, set or not, with its source. A folder with no project file is `none`;
-/// a config that does not load is unknown, with the loader's own messages.
-pub(crate) fn read(options: &LoadOptions, now_ms: u64) -> Read {
+/// Every value in force, set or not, with its source: the project's, and the machine's own from
+/// `global`, or a warning that says why those could not be read. A folder with no project file is
+/// `none`; a config that does not load is unknown, with the loader's own messages.
+pub(crate) fn read(
+    options: &LoadOptions,
+    global: Result<&LoadedGlobal, &String>,
+    now_ms: u64,
+) -> Read {
     let loaded = match fastgate_workspace::config::load(options) {
         Ok(loaded) => loaded,
         Err(faults) => {
@@ -38,11 +43,24 @@ pub(crate) fn read(options: &LoadOptions, now_ms: u64) -> Read {
             });
         }
     };
-    config_view(&loaded, now_ms)
+    config_view(&loaded, global, now_ms)
 }
 
-fn config_view(loaded: &fastgate_workspace::config::Loaded, now_ms: u64) -> Read {
-    let rows = show::effective(loaded)
+fn config_view(
+    loaded: &fastgate_workspace::config::Loaded,
+    global: Result<&LoadedGlobal, &String>,
+    now_ms: u64,
+) -> Read {
+    let mut found = show::effective(loaded);
+    let mut warnings: Vec<String> = loaded.warnings.iter().map(|d| d.cause.clone()).collect();
+    match global.map_err(Clone::clone).and_then(show::global) {
+        Ok(rows) => found.extend(rows),
+        Err(why) => warnings.push(format!(
+            "the machine's own settings could not be read: {why}"
+        )),
+    }
+    found.sort_by(|a, b| a.key.cmp(&b.key));
+    let rows = found
         .into_iter()
         .map(|row| ConfigRow {
             value: match &row.value {
@@ -59,9 +77,56 @@ fn config_view(loaded: &fastgate_workspace::config::Loaded, now_ms: u64) -> Read
             root: loaded.root.clone(),
             file: loaded.file.clone(),
             rows,
-            warnings: loaded.warnings.iter().map(|d| d.cause.clone()).collect(),
+            warnings,
             read_at_ms: now_ms,
         }),
         explicit_project: loaded.config.project_id.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_workspace::config::{Find, load_global};
+
+    fn view(global: &str) -> ConfigView {
+        let (home, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let project =
+            "[general]\nid = \"p\"\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+        std::fs::write(root.path().join("fastgate.toml"), project).unwrap();
+        std::fs::write(home.path().join("fastgate.toml"), global).unwrap();
+        let global = load_global(home.path()).map_err(|_| "line 1 is no TOML".to_owned());
+        let options = LoadOptions::files_only(Find::Upward(root.path().into()));
+        match read(&options, global.as_ref(), 5).view {
+            Part::Read(view) => view,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn the_machines_own_settings_stand_among_the_projects_with_their_place() {
+        let view = view("[reserve]\ncpu = \"8\"\n\n[retention]\nkeep-days = 14\n");
+        let row = |key: &str| {
+            let found = view.rows.iter().find(|r| r.key == key);
+            found.unwrap_or_else(|| panic!("no {key}"))
+        };
+        let end = |key: &str, at: &str| row(key).source.ends_with(&format!("fastgate.toml:{at}"));
+        assert!(row("reserve.cpu").value == "8" && end("reserve.cpu", "2:7"));
+        assert!(row("retention.keep-days").value == "14" && end("retention.keep-days", "5:13"));
+        assert_eq!(row("reserve.starve-after").value, "10m");
+        assert_eq!(row("reserve.starve-after").source, "built-in default");
+        assert!(
+            view.rows.is_sorted_by(|a, b| a.key < b.key),
+            "each key once"
+        );
+        assert!(view.warnings.is_empty(), "{:?}", view.warnings);
+    }
+
+    #[test]
+    fn machine_settings_that_do_not_load_are_a_warning_and_not_a_default() {
+        let view = view("[reserve\n");
+        assert!(view.rows.iter().all(|r| !r.key.starts_with("reserve.")));
+        let said = "the machine's own settings could not be read: line 1 is no TOML";
+        assert_eq!(view.warnings, [said]);
     }
 }

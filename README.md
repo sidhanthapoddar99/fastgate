@@ -36,7 +36,7 @@ fastgate's answer: run only what a change reaches, give the machine one queue, a
 | **Never a false pass** | A check that could not run exits 3 and never counts as green. A lint or typecheck whose files change mid-check is refused, and a run whose inputs changed never stores a cached pass. A test case that was listed but never reported does not count as passed. | exit codes |
 | **Built for agents** | Every command prints one JSON document with `--json`, backed by a published schema. Every error has a code, and `fastgate explain` says what to do next. `fastgate --skill` prints a guide for the agent. `fastgate drift` flags weakened tests and code that agents keep rewriting. | `--json`, `fastgate explain`, `fastgate drift` |
 | **Disk guards** | A free-space floor, a per-run write cap, scratch space in RAM, and capped logs. | `fastgate run --write-cap` |
-| **Live view** | The machine in your terminal: runs, waits, CPU and memory use, results and times, in six colour themes. | `fastgate tui` |
+| **Live view** | The machine in your terminal: what runs, what failed and why, what is slow, what the disk takes and what to improve, in six colour themes. | `fastgate tui` |
 
 ## Roadmap
 

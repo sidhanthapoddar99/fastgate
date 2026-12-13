@@ -22,7 +22,9 @@ pub use insights::{
     CrossCheckoutCoverage, CrossCheckoutCredits, Insight, InsightProject, Metrics, ProjectInsights,
     UnitKind,
 };
-pub use machine::{Capability, Machine, Point, Pressure, Remote, Share, ShareRow, Switch};
+pub use machine::{
+    Capability, LocalTime, Machine, Point, Pressure, Remote, Share, ShareRow, Switch, UtcOffset,
+};
 pub use project::{Analytics, Builds, ConfigRow, ConfigView, ProjectStats, WorktreeBuild};
 pub use queue::{Budget, Clock, Damaged, QueueView, Running, Waiting};
 
@@ -44,6 +46,9 @@ pub struct Status {
     pub fastgate: String,
     /// The machine's host name, or `None` when it cannot be read.
     pub host: Option<String>,
+    /// The machine's local time. Older status documents do not have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<Part<LocalTime>>,
     /// The folder it was gathered in, which the config part reads.
     pub folder: PathBuf,
     pub machine: Part<Machine>,
@@ -70,6 +75,14 @@ pub struct Status {
     /// such as the TUI keeps them; a one-shot command has one point.
     pub recent: Vec<Point>,
 }
+
+/// Why a part that the next document will have is not there.
+pub const NOT_READ: &str = "not read yet";
+/// The same for the build folders, whose first walk runs beside the documents.
+pub const BEING_MEASURED: &str = "the build folders are being measured";
+/// The same for the case lists, which a live view asks for while it shows them.
+pub const CASES_NOT_ASKED: &str = "not read: a live view reads the case lists only while it shows \
+                                   them; `fastgate status --machine` reads them";
 
 /// One part of the document: read, nothing there to read, or unknown, each with why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -111,6 +124,13 @@ impl<T> Part<T> {
                 why: error.to_string(),
             },
         }
+    }
+
+    /// Whether a later document of the same reader will have it, so a view can say it is being
+    /// read in place of unknown.
+    pub fn is_coming(&self) -> bool {
+        self.why()
+            .is_some_and(|why| [NOT_READ, BEING_MEASURED, CASES_NOT_ASKED].contains(&why))
     }
 
     pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Part<U> {

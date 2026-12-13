@@ -1,4 +1,4 @@
-//! What this process can tell about the terminal it runs on.
+//! What this process can tell about the terminal it runs on, and the stop that a shell offers.
 
 /// Whether this process leads the foreground job of the terminal on stdin: it heads its own process
 /// group and that group holds the terminal. An interactive shell gives each command typed at its
@@ -15,6 +15,15 @@ pub fn leads_foreground() -> Option<bool> {
     ));
     #[cfg(windows)]
     None
+}
+
+/// Stops this process as Ctrl+Z does and returns once a shell lets it go on. The caller's own
+/// thread gets the signal, so nothing after the call runs before the stop. Where no shell could
+/// let it go on, the system ignores the signal and this returns at once.
+pub fn stop_here() -> std::io::Result<()> {
+    #[cfg(unix)]
+    nix::sys::signal::raise(nix::sys::signal::Signal::SIGTSTP)?;
+    Ok(())
 }
 
 /// Whether process `pid`, in group `group`, leads the terminal's foreground group `foreground`.

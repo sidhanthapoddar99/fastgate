@@ -23,7 +23,7 @@
   waiter s2: Suite Normal, ask 4-8 threads 8589934592 bytes
   verdict s2: {"verdict":"granted","threads":4,"memory":8589934592}
 > admit e2 edit 1 2 512
-  refused FG8004: run e2 would wait, at place 1 in the queue: it needs 1 threads and 0 are free
+  refused FG8004: run e2 would wait, at place 1 in the queue: it needs 1 thread and 0 are free
   plan:
   budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
   machine: 16 threads, 68719476736 bytes, 68719476736 available
@@ -107,7 +107,7 @@
   waiter pg: Suite Normal, ask 2-2 threads 536870912 bytes, slots {"db:pg": Slot { count: 2, capacity: 5, per_thread: true }}
   verdict pg: {"verdict":"granted","threads":2,"memory":536870912}
 > admit pg2 suite 2 2 512 connections 2
-  refused FG8004: run pg2 would wait, at place 1 in the queue: it needs 4 of `db:pg` and 1 are free
+  refused FG8004: run pg2 would wait, at place 1 in the queue: it needs 4 of `db:pg` and 1 is free
   plan:
   budget: 16 threads, 64424509440 bytes; reserve 0 threads, 4294967296 bytes; floor 268435456
   machine: 16 threads, 68719476736 bytes, 68719476736 available

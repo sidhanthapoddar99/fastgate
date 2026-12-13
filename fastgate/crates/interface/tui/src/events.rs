@@ -1,0 +1,203 @@
+//! The one queue that the screen's thread sleeps on. Keys, documents and answers each come from
+//! a thread of their own, so a slow read never holds up a key, and the screen is drawn at most
+//! once for everything that waited.
+
+mod threads;
+
+use crate::app::log::{Log, MOST};
+use crate::app::{App, Clock, Effect, Msg};
+use crate::copy::osc52;
+use crate::screen::Screen;
+use crate::{Actions, Scheme, Source};
+use fastgate_status::Status;
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+pub(crate) use threads::read_keys;
+use threads::{Outbox, do_work, documents, thread};
+
+/// The screen looks at the clock this long after its second. The reader starts on the second, so
+/// one frame shows the new document and the new time.
+const AFTER_MS: u64 = 50;
+/// How long a theme that is being saved may hold up the end.
+const SAVING: Duration = Duration::from_secs(1);
+
+pub(crate) enum Mail {
+    Said(Msg),
+    /// A document lies in the slot.
+    Document,
+    /// The view cannot go on, and this is why.
+    Ended(String),
+}
+
+/// The newest document and whether it is the first one. It holds one, so a terminal that takes
+/// no output does not pile them up.
+type Slot = Arc<Mutex<Option<(Box<Status>, bool)>>>;
+
+enum Ask {
+    Refresh,
+    Cases(bool),
+}
+
+enum Work {
+    Save(Scheme),
+    About(String),
+}
+
+/// The ways from the screen's thread to the others.
+pub(crate) struct Links {
+    mail: Sender<Mail>,
+    slot: Slot,
+    asks: Sender<Ask>,
+    work: Sender<Work>,
+    actions: Arc<dyn Actions>,
+    saving: u32,
+}
+
+impl Links {
+    /// Starts the reader and the worker.
+    pub(crate) fn start(
+        source: impl Source,
+        actions: Arc<dyn Actions>,
+    ) -> std::io::Result<(Self, Receiver<Mail>)> {
+        let (mail, inbox) = channel();
+        let (asks, asked) = channel();
+        let (work, todo) = channel();
+        let slot = Slot::default();
+        let out = Outbox {
+            slot: Arc::clone(&slot),
+            mail: mail.clone(),
+        };
+        thread("fastgate-tui-reader", move || {
+            documents(source, &out, &asked);
+        })?;
+        let (does, back) = (Arc::clone(&actions), mail.clone());
+        thread("fastgate-tui-work", move || do_work(&*does, &todo, &back))?;
+        let links = Self {
+            mail,
+            slot,
+            asks,
+            work,
+            actions,
+            saving: 0,
+        };
+        Ok((links, inbox))
+    }
+
+    /// `true`: the person quits.
+    fn perform(&mut self, effect: Effect, screen: &mut impl Screen) -> std::io::Result<bool> {
+        // A thread that is gone says so by its own message.
+        match effect {
+            Effect::Quit => return Ok(true),
+            Effect::Stop => screen.stop()?,
+            Effect::Copy(text) => screen.send(&osc52(&text))?,
+            Effect::Refresh => drop(self.asks.send(Ask::Refresh)),
+            Effect::ReadCases(wanted) => drop(self.asks.send(Ask::Cases(wanted))),
+            Effect::About(key) => drop(self.work.send(Work::About(key))),
+            Effect::SaveTheme(scheme) => {
+                self.saving += 1;
+                drop(self.work.send(Work::Save(scheme)));
+            }
+            Effect::ReadLog { ticket, path } => {
+                let (actions, mail) = (Arc::clone(&self.actions), self.mail.clone());
+                thread("fastgate-tui-log", move || {
+                    let read = actions.log(&path, MOST).map(Log::new);
+                    drop(mail.send(Mail::Said(Msg::Log { ticket, read })));
+                })?;
+            }
+        }
+        Ok(false)
+    }
+
+    /// `None`: the document of this message was taken with an earlier one.
+    fn message(&mut self, mail: Mail) -> std::io::Result<Option<Msg>> {
+        Ok(match mail {
+            Mail::Ended(why) => return Err(std::io::Error::other(why)),
+            Mail::Document => {
+                let mut slot = self.slot.lock().unwrap_or_else(PoisonError::into_inner);
+                slot.take().map(|(doc, first)| Msg::Document { doc, first })
+            }
+            Mail::Said(msg) => {
+                if matches!(msg, Msg::ThemeSaved(_)) {
+                    self.saving = self.saving.saturating_sub(1);
+                }
+                Some(msg)
+            }
+        })
+    }
+
+    /// A theme chosen just before the end is still saved.
+    fn finish(&mut self, inbox: &Receiver<Mail>) {
+        let end = Instant::now() + SAVING;
+        while self.saving > 0 {
+            let left = end.saturating_duration_since(Instant::now());
+            match inbox.recv_timeout(left) {
+                Ok(mail) => drop(self.message(mail)),
+                Err(_) => return,
+            }
+        }
+    }
+}
+
+/// How long until the clock's next second.
+fn to_second(wall_ms: u64) -> u64 {
+    1000 - wall_ms % 1000
+}
+
+/// Takes what waits, changes the state and draws, until the person quits or the view cannot go
+/// on. It sleeps in between.
+pub(crate) fn turn(
+    app: &mut App,
+    screen: &mut impl Screen,
+    links: &mut Links,
+    inbox: &Receiver<Mail>,
+    mut clock: impl FnMut() -> Clock,
+) -> std::io::Result<()> {
+    let mut now = clock();
+    loop {
+        if links.actions.stop_asked() {
+            return Ok(());
+        }
+        app.take(Msg::Tick(now));
+        if app.take_dirty() {
+            screen.draw(app)?;
+        }
+        let wait = Duration::from_millis(to_second(now.wall_ms) + AFTER_MS);
+        let mail = inbox.recv_timeout(wait).ok();
+        now = clock();
+        // Every message meets the time it came at.
+        app.take(Msg::Tick(now));
+        if act(app, screen, links, inbox, mail)? {
+            return Ok(());
+        }
+    }
+}
+
+/// Takes the message that woke the loop and all that wait behind it. `true`: the person quits.
+fn act(
+    app: &mut App,
+    screen: &mut impl Screen,
+    links: &mut Links,
+    inbox: &Receiver<Mail>,
+    first: Option<Mail>,
+) -> std::io::Result<bool> {
+    let mail = first.into_iter().chain(inbox.try_iter());
+    // A person pressed the key while the old numbers were on the screen, so it acts on them.
+    let (keys, rest): (Vec<Mail>, Vec<Mail>) =
+        mail.partition(|m| matches!(m, Mail::Said(Msg::Key(_))));
+    for mail in keys.into_iter().chain(rest) {
+        let Some(msg) = links.message(mail)? else {
+            continue;
+        };
+        for effect in app.take(msg) {
+            if links.perform(effect, screen)? {
+                links.finish(inbox);
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(test)]
+mod tests;

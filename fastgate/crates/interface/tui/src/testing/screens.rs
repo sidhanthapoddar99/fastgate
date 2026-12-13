@@ -1,0 +1,157 @@
+//! Screens as committed text, and the rules that every screen keeps at every size.
+
+use super::Stage;
+use crate::theme::{Role, Scheme, Theme};
+use fastgate_status::{Part, Status};
+use ratatui::buffer::Buffer;
+use std::path::PathBuf;
+
+/// The sizes that every page is drawn at.
+const SIZES: [(u16, u16); 6] = [
+    (80, 20),
+    (80, 24),
+    (100, 30),
+    (120, 40),
+    (160, 48),
+    (200, 60),
+];
+
+/// Compares with `tests/screens/<file>.txt`, or writes it when FASTGATE_WRITE_SCREENS is set.
+/// Read the difference before committing it.
+pub(crate) fn committed(file: &str, screens: &[(String, String)]) {
+    let now: String = screens
+        .iter()
+        .map(|(name, text)| format!("=== {name} ===\n{text}"))
+        .collect();
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/screens")
+        .join(format!("{file}.txt"));
+    if std::env::var_os("FASTGATE_WRITE_SCREENS").is_some() {
+        std::fs::write(&path, &now).expect("writing the screens");
+        return;
+    }
+    let committed = std::fs::read_to_string(&path).unwrap_or_default();
+    if committed == now {
+        return;
+    }
+    let pairs = committed.lines().zip(now.lines());
+    let same = pairs.take_while(|(a, b)| a == b).count();
+    let was = committed.lines().nth(same).unwrap_or("(nothing)");
+    let is = now.lines().nth(same).unwrap_or("(nothing)");
+    panic!(
+        "{} differs at line {}:\n was {was}\n  is {is}\nFASTGATE_WRITE_SCREENS=1 writes it again",
+        path.display(),
+        same + 1
+    );
+}
+
+/// Draws what these keys show, at every size and in the six themes, with 24-bit colour, with 256
+/// colours and with none. It fails when drawing panics, when a page gives more than it has room
+/// for, when a word is too faint to read, or when nothing says that the parts are unknown.
+pub(crate) fn fits(doc: &Status, keys: &str) {
+    let unread = matches!(doc.queue, Part::Unknown { .. })
+        && matches!(doc.commands, Some(Part::Unknown { .. }));
+    for scheme in Scheme::ALL {
+        let themes = [
+            Theme::exact(scheme),
+            Theme::table(scheme),
+            Theme::plain(scheme),
+        ];
+        for theme in themes {
+            for (width, height) in SIZES {
+                let mut stage = Stage::new(doc.clone()).theme(theme);
+                // The keys meet the size they are pressed at.
+                stage.styled(width, height);
+                stage.press(keys);
+                let at = format!("{keys} at {width} by {height} in {}", scheme.name());
+                let buffer = stage.styled(width, height);
+                readable(&buffer, &theme, &at);
+                room(&mut stage, &at);
+                if unread && scheme == Scheme::Violet {
+                    let text = stage.screen(width, height);
+                    let said = ["unknown", "the store is locked"]
+                        .iter()
+                        .any(|w| text.contains(w));
+                    assert!(said, "{at}: nothing says that it is unknown\n{text}");
+                }
+            }
+        }
+    }
+}
+
+/// The colour of the empty part of a bar is too faint for a word.
+fn readable(buffer: &Buffer, theme: &Theme, at: &str) {
+    let faint = theme.rail().fg;
+    if theme.is_plain() || faint == theme.style(Role::Dim).fg {
+        return;
+    }
+    for cell in buffer.content() {
+        let word = cell.symbol().chars().any(char::is_alphanumeric);
+        assert!(
+            !word || cell.style().fg != faint,
+            "{at}: {:?} is too faint",
+            cell.symbol()
+        );
+    }
+}
+
+/// What a page gives must fit what it was offered, because the rest would be lost unseen.
+fn room(stage: &mut Stage, at: &str) {
+    use crate::cx::Width;
+    use crate::shell::layout::{Body, opened_room};
+    let app = stage.app();
+    let (Some(cx), Some(shown)) = (app.cx(), &app.shown) else {
+        return;
+    };
+    if let Some(run) = app.mode.opened() {
+        let room = opened_room(app.size);
+        let lines = crate::pages::opened::lines(&cx, run, room);
+        assert!(
+            lines.len() <= usize::from(room.rows),
+            "{at}: the opened run"
+        );
+        return;
+    }
+    let tiles = shown.model.tiles(&cx);
+    let most = if cx.width == Width::Compact { 4 } else { 5 };
+    assert!(tiles.len() <= most, "{at}: {} key numbers", tiles.len());
+    let whole: u16 = tiles.iter().map(|t| t.width).sum();
+    assert!(
+        whole <= app.size.0,
+        "{at}: the key numbers are {whole} wide"
+    );
+    for tile in &tiles {
+        let room = usize::from(tile.width.saturating_sub(2));
+        for text in [&tile.value, &tile.context] {
+            assert!(text.width() <= room, "{at}: {} is cut: {text}", tile.label);
+        }
+    }
+    let Some(body) = Body::of(app) else {
+        return;
+    };
+    if let Some(row) = app.selected()
+        && body.detail.height > 0
+    {
+        let room = body.detail_room();
+        let detail = shown.model.detail(&cx, row, room);
+        assert!(
+            detail.lines.len() <= usize::from(room.rows),
+            "{at}: the detail"
+        );
+    }
+    for row in 0..shown.rows.len().min(200) {
+        let columns = &shown.sections[shown.group_of(row)].columns;
+        let inner = body.table.width.saturating_sub(4);
+        let widths = crate::shell::layout::widths(columns, inner);
+        let cells = shown.model.row(&cx, shown.rows[row], &widths);
+        assert_eq!(
+            cells.len(),
+            columns.len(),
+            "{at}: a row needs one cell per column"
+        );
+        assert!(
+            !widths.contains(&0),
+            "{at}: a column has no room: {widths:?}"
+        );
+    }
+}

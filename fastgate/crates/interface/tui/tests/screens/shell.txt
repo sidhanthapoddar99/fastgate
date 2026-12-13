@@ -1,0 +1,210 @@
+=== the list of projects, 80 by 24 ===
+[1 Now] 2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ What is running, and why is something waiting?        Right now · all projects
+
+   Which project?   ▏
+
+ ▌ fastgate      this folder    121 runs    13 minutes ago
+   all projects                 338 runs
+   studio                       138 runs    5 minutes ago
+   agent-ks                      44 runs    37 minutes ago
+   cswap                         23 runs    44 minutes ago
+   docs-site                     12 runs    52 minutes ago
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓ select  type to narrow  Enter use it  Esc keep what was on
+=== the help, 80 by 24 ===
+ 1 Now [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ How did each run go, and where did its time go?     Last 7 days · all projects
+
+ ▌ The selected row                                                  Esc closes
+   Its usual time    not known yet: it needs 3 listed runs that passed with the
+                     same targets.
+   Why it waited     needs 24.0 GiB, 8.1 GiB is free
+   The list          16 of 343 runs of the range. A list holds the newest 16
+                     runs of all projects, and the key numbers count every one.
+   Stopped runs      5 runs were stopped by someone. The key number counts only
+                     runs that came to a result.
+
+   Keys, the same on every page
+   1 to 7     go to a page
+   Tab        the next page, and Shift+Tab the one before
+   ↑↓         select a row, also j and k
+   PgUp PgDn  one screen up or down
+   Home End   the first or the last, also g and G
+   Enter      open the selected row, if it has more to show
+   Esc        undo the last thing. It never quits
+   /          find in the table
+
+ Esc close  ↑↓ scroll  q quit
+=== the help, 120 by 40 ===
+ fastgate  1 Now ●3 [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
+
+ How did each run go, and where did its time go?                                             Last 7 days · all projects
+
+ ▌ The selected row                                                                                          Esc closes
+   Its usual time    not known yet: it needs 3 listed runs that passed with the same targets.
+   Why it waited     needs 24.0 GiB, 8.1 GiB is free
+   The list          16 of 343 runs of the range. A list holds the newest 16 runs of all projects, and the key numbers
+                     count every one.
+   Stopped runs      5 runs were stopped by someone. The key number counts only runs that came to a result.
+
+   Keys, the same on every page
+   1 to 7     go to a page                                     s          sort by the next column, S the other way
+   Tab        the next page, and Shift+Tab the one before      p          one project, or all
+   ↑↓         select a row, also j and k                       t          today, 7 days, 30 days
+   PgUp PgDn  one screen up or down                            c          copy the command
+   Home End   the first or the last, also g and G              r          read everything again
+   Enter      open the selected row, if it has more to show    ?          this help
+   Esc        undo the last thing. It never quits              q          quit, also Ctrl+C. Ctrl+Z stops it until fg
+   /          find in the table
+
+   About this page
+   One row is one command, such as one `fastgate gate`, newest first. Every bar has the same length, so it shows what a
+   run spent its time on, and the number beside it says how long that was. A run that broke says there what broke.
+
+   Result            ✓ passed, ✗ failed, ! could not run, – someone stopped it. A second ! means that files changed
+                     while it ran, so its result is for older code.
+   Whole time        From the command to its verdict. ▲ means at least a quarter and a second longer than usual for the
+                     same command. The wait in line is in the number and not in the mark, because it says how busy the
+                     computer was.
+   Built, tested     Targets run side by side. Each moment counts once: as building while anything builds, as testing
+                     when only tests or checks run.
+   Usual time        The middle one: half of the runs are faster. A row takes passed runs of the same targets, without
+                     their wait in line. The key number takes the whole time of every run of the range that came to a
+                     result, so it changes with what was run and with the waits.
+   Its bar           What the run spent its time on. For one that broke, how many of its tests failed and why. ╌ is
+                     time that nobody can split, because the run was stopped.
+   here              Searched with `/`, this word finds the runs of the worktree you are in.
+
+ Esc close  ↑↓ scroll  q quit
+=== a find, 80 by 24 ===
+ 1 Now [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ How did each run go, and where did its time go?     Last 7 days · all projects
+
+ LAST RUN              RUNS             USUAL WHOLE TIME  WRITTEN TO DISK
+ ✓ 2m 41s, gate        338, 87% passed  1m 48s            at least 1,402 GB
+ 2 minutes ago         41 failed …      was 1m 31s        3 not measured
+
+   Started    Result      Project    What ran      Time   · ░ ▓ █ ▒       Wrote
+ ▌ 14:24      ✗ failed    studio     web            58s   timed out …    1.9 GB
+   14:02      ✗ failed    studio     api         2m 20s   create ret…    6.9 GB
+   13:12      ✗ failed    studio     api         2m 31s   create ret…    7.3 GB
+   Fri 16:48  ✗ failed !  studio     gate        3m 26s   rename ret…   11.4 GB
+   Fri 15:21  ✗ failed    fastgate   lint           21s   unused var…      0 GB
+
+ ▌ studio web in slot-3, 14:24                          ✗ 1 of 183 tests failed
+   Why          timed out after 30s waiting for .sid…  tests/sidebar.spec.ts:31
+   Time         no usual time yet
+   Run it again fastgate run web                                       c copies
+
+
+
+ find: failed   5 of 16 match
+ ↑↓ select  Enter open  c copy  t range  ? explain  Esc clear find  q quit
+=== a copy, 80 by 24 ===
+ 1 Now [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ How did each run go, and where did its time go?     Last 7 days · all projects
+
+ LAST RUN              RUNS             USUAL WHOLE TIME  WRITTEN TO DISK
+ ✓ 2m 41s, gate        338, 87% passed  1m 48s            at least 1,402 GB
+ 2 minutes ago         41 failed …      was 1m 31s        3 not measured
+
+   Started    Result      Project    What ran      Time   · ░ ▓ █ ▒       Wrote
+ ▌ 14:27      ✓ passed    studio     gate        2m 41s   ·░▓▓▓▓▓███▒    8.4 GB
+   14:24      ✗ failed    studio     web            58s   timed out …    1.9 GB
+   14:19      ✓ passed    fastgate   gate        3m 12s   ··░▓▓▓▓███▒    5.2 GB
+   14:11      ✓ passed    fastgate   fastgate    2m 52s   ░▓▓▓▓▓████▒    5.9 GB
+   14:02      ✗ failed    studio     api         2m 20s   create ret…    6.9 GB
+   13:55      ✓ passed    agent-ks   gate           24s   ░█████████▒    300 MB
+   13:48      ! not run   cswap      gate            6s   uv was not…         —
+   … 9 more, the newest 16 are listed
+
+ ▌ studio gate in slot-2, 14:27
+   Time         no usual time yet
+   Run it again fastgate gate --all                                    c copies
+ Sent to the clipboard. If paste gives nothing, select it here:
+ cd /home/dev/projects/studio/.worktrees/slot-2 && fastgate gate --all
+ ↑↓ select  Enter open  / find  c copy  p project  t range  ? explain  q quit
+=== a late document, 80 by 24 ===
+[1 Now] 2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+ ! These numbers are 14s old. fastgate has not answered since 14:32:07.
+ What is running, and why is something waiting?        Right now · all projects
+
+ RUNNING         WAITING           PROCESSOR           MEMORY, DISK
+ 3 runs          2 runs            72% of 32 threads   41.3 of 64.0 GiB
+ ! 1 over time   earliest ~28s     fastgate 18.8       writing 212 MB/s
+
+   State      Project    Target    Where   Progress                        Left
+   ⠦ running  agent-ks   rust      main    ████!! 41s of ~30s        ! 11s over
+   ⠦ running  studio     api       slot-3  ████▊─ 1m 52s of ~2m 20s        ~28s
+   ⠦ running  fastgate   gate      slot-4  █───── 34s of ~3m 10s        ~2m 36s
+ ▌ ○ waiting  studio     web       slot-2  waited 48s for memory        in ~28s
+   ○ waiting  fastgate   fastgate  slot-1  waited 12s for threads    in ~2m 36s
+   ✓ passed   studio     gate      slot-2                        2m 41s   14:29
+   ✗ failed   studio     web       slot-3  timed out after 30…      58s   14:24
+   … 8 more, all finished
+
+ ▌ studio · web in slot-2 is first in line
+   Why          it needs 12.0 GiB and 8.1 GiB of fastgate's budget is free
+   Held by      studio · api in slot-3  24.0 GiB  ~28s left, and 2 more
+   Starts       in ~28s at the earliest, by the usual times of what runs now
+
+ ↑↓ select  Enter its runs  / find  c copy  p project  ? explain  q quit
+=== nothing read yet, 80 by 24 ===
+[1 Now] 2 Runs  3 Errors  4 Speed  5 Disk  6 Improve  7 Setup
+
+ What is running, and why is something waiting?
+
+   Still reading after 6s. The first look at the machine is slow.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ q quit
+=== too small, 60 by 18 ===
+Make this window at least 80 by 20. It is 60 by 18. q quits.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

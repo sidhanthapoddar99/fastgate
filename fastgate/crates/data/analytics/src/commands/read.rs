@@ -126,9 +126,14 @@ pub struct DayRow {
     pub write_unknown: u64,
     pub cpu: Duration,
     pub cpu_unknown: u64,
+    /// The wall time of the runs whose processor time is in `cpu`. `None` when the kept commands do
+    /// not show every one of them.
+    pub cpu_wall: Option<Duration>,
     pub build: Duration,
     pub test: Duration,
     pub phases_unknown: u64,
+    /// The same for `build` and `test`: the wall time of the runs that said how it split.
+    pub phases_wall: Option<Duration>,
     /// The commit of the day's first run here.
     pub first_commit: Option<String>,
     /// How long each pass of the whole target took, oldest first.

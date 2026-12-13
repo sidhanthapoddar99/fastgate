@@ -493,6 +493,9 @@ fn serial(
         }
         (history, interrupt, admitted.map_err(queue_fault)?)
     };
+    if let Some(live) = ctx.live {
+        live.granted(lease.memory());
+    }
     let (plan, output) = {
         let _setup = fastgate_base::trace::span("run_setup");
         let plan = crate::frame::WorkerPlan::Run {

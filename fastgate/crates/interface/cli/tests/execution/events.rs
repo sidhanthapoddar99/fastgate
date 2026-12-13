@@ -362,7 +362,8 @@ fn a_wait_is_provisional_and_the_admission_reason_survives_into_why() {
         waiting["next_action"]["reason"]
             .as_str()
             .unwrap()
-            .contains("threads")
+            .contains("needs 1 thread "),
+        "{waiting}"
     );
     let events: Vec<_> = [start.expect("start"), waiting]
         .into_iter()

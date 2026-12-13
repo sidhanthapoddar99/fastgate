@@ -289,6 +289,8 @@ pub struct LoadedGlobal {
     pub file: PathBuf,
     /// The typed file, with defaults for every key it does not set.
     pub global: GlobalFile,
+    /// The file's tree, which has the place of each key it sets.
+    pub tree: Node,
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -300,6 +302,7 @@ pub fn load_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     let layer = global_layer(&file, MachineRole::Home, &mut found);
     let mut faults = found.faults;
     let mut global = GlobalFile::default();
+    let mut tree = empty_table();
     if let Some(layer) = layer {
         add_new(&mut faults, check::global_layer(&layer.tree));
         let sink = Sink::default();
@@ -312,11 +315,13 @@ pub fn load_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
             .filter(|d| !follows(d, &faults))
             .collect();
         add_new(&mut faults, fresh);
+        tree = layer.tree;
     }
     if faults.is_empty() {
         Ok(LoadedGlobal {
             file,
             global,
+            tree,
             warnings: found.warnings,
         })
     } else {

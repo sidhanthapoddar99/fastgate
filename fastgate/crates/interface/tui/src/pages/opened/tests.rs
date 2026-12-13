@@ -1,0 +1,226 @@
+mod log;
+pub(crate) mod refused;
+pub(crate) mod stopped;
+pub(crate) mod waited;
+
+use crate::LogText;
+use crate::app::log::Log;
+use crate::app::{Effect, Msg};
+use crate::testing::{Stage, committed, fits, sample, story};
+use fastgate_status::{CommandFailure, CommandRun, Commands, Part, Status, TargetCost};
+
+const SMALL: (u16, u16) = (80, 24);
+const FULL: (u16, u16) = (120, 40);
+const WIDE: (u16, u16) = (160, 48);
+const SIZES: [(u16, u16); 6] = [(80, 20), SMALL, (100, 30), FULL, WIDE, (200, 60)];
+
+fn commands(doc: &mut Status) -> &mut Commands {
+    match &mut doc.commands {
+        Some(Part::Read(c)) => c,
+        _ => panic!("the document has its commands"),
+    }
+}
+
+/// The story with its failed gate of Friday only, changed like this.
+fn friday(change: impl FnOnce(&mut CommandRun)) -> Status {
+    let mut doc = story();
+    let c = commands(&mut doc);
+    let failed = |r: &&CommandRun| r.command == "gate" && r.result == "failed";
+    let mut run = c.runs.iter().find(failed).expect("a failed gate").clone();
+    change(&mut run);
+    c.runs = vec![run];
+    doc
+}
+
+/// Opens the first run of the document. With `log`, its target has this log.
+fn opened(doc: Status, size: (u16, u16), log: Option<LogText>) -> Stage {
+    let mut stage = Stage::new(doc);
+    stage.slow = log.is_some();
+    stage.styled(size.0, size.1);
+    stage.press("2 enter");
+    if let Some(log) = log {
+        let asked = stage.did.iter().rev().find_map(|did| match did {
+            Effect::ReadLog { ticket, .. } => Some(*ticket),
+            _ => None,
+        });
+        let ticket = asked.expect("the log was asked for");
+        let read = Ok(Log::new(log));
+        stage.send(Msg::Log { ticket, read });
+    }
+    stage
+}
+
+fn text(text: String) -> LogText {
+    LogText {
+        whole: text.len() as u64,
+        text,
+    }
+}
+
+/// Lines `row 00000 …`, and at `at` the place of the story's first failure.
+fn rows(count: usize, at: Option<usize>) -> String {
+    let place = "panicked at crates/api/tests/projects.rs:161:9:";
+    (0..count)
+        .map(|n| match at {
+            Some(at) if at == n => format!("row {n:05} {place}\n"),
+            _ => format!("row {n:05} goes on {}\n", "and on ".repeat(n % 40)),
+        })
+        .collect()
+}
+
+/// The numbers of the log's lines on the screen.
+fn seen(screen: &str) -> Vec<usize> {
+    screen
+        .lines()
+        .filter_map(|line| line.split_once("row ")?.1.get(..5)?.parse().ok())
+        .collect()
+}
+
+fn says(screen: &str, words: &[&str]) {
+    for word in words {
+        assert!(screen.contains(word), "{word:?} is missing\n{screen}");
+    }
+}
+
+#[test]
+fn the_screens_are_the_committed_ones() {
+    let mut screens = Vec::new();
+    let mut add = |name: &str, (w, h): (u16, u16), downs: usize, keys: &str| {
+        let mut stage = Stage::new(story());
+        stage.styled(w, h);
+        stage.press(&format!("2 {} enter {keys}", "down ".repeat(downs)));
+        screens.push((format!("{name} at {w} by {h}"), stage.screen(w, h)));
+    };
+    for size in [SMALL, FULL, WIDE] {
+        add("a gate that failed", size, 11, "");
+    }
+    add("a gate that passed", SMALL, 2, "");
+    add("a check that could not run", SMALL, 6, "");
+    add("a gate that reused everything", SMALL, 8, "");
+    add("its log alone", FULL, 11, "enter");
+    let mut stage = Stage::new(story());
+    stage.styled(120, 40);
+    stage.press("3 end enter");
+    screens.push((
+        "a cause whose run is gone at 120 by 40".into(),
+        stage.screen(120, 40),
+    ));
+    committed("opened", &screens);
+}
+
+#[test]
+fn a_failed_run_fits_every_size() {
+    fits(&story(), &format!("2 {} enter", "down ".repeat(11)));
+}
+
+#[test]
+fn a_target_without_a_start_has_a_time_and_no_bar() {
+    let doc = friday(|run| {
+        let api = run.targets.iter_mut().find(|t| t.target == "api");
+        let api = api.expect("the api target");
+        (api.start_ms, api.end_ms) = (None, None);
+    });
+    let screen = opened(doc, FULL, None).screen(120, 40);
+    let row = |name: &str| {
+        let start = |l: &&str| l.trim_start_matches([' ', '▌']).starts_with(name);
+        screen.lines().find(start).unwrap_or_default().to_owned()
+    };
+    let api = row("api  ");
+    assert!(api.contains("2m 56s") && !api.contains(['▓', '█']), "{api}");
+    assert!(row("web  ").contains('█'), "{screen}");
+}
+
+/// Fourteen targets, the failed one the shortest.
+fn fourteen(run: &mut CommandRun) {
+    let one = run.targets.iter().find(|t| t.target == "web");
+    let one = one.expect("the web target").clone();
+    let made = (0..13).map(|n| TargetCost {
+        target: format!("part-{n:02}"),
+        ..one.clone()
+    });
+    run.targets.retain(|t| t.target == "api");
+    run.targets.extend(made);
+}
+
+#[test]
+fn fourteen_targets_leave_the_failed_one_and_the_log_in_sight() {
+    let log = text(rows(100, Some(50)));
+    let mut stage = opened(friday(fourteen), SMALL, Some(log));
+    let screen = stage.screen(80, 24);
+    says(&screen, &["▌ api", "and 13 more", "row 00050"]);
+    stage.press("tab tab tab");
+    let screen = stage.screen(80, 24);
+    assert!(screen.contains("▌ part-"), "{screen}");
+}
+
+#[test]
+fn the_title_names_the_page_that_the_way_back_leads_to() {
+    let mut stage = Stage::new(story());
+    stage.styled(120, 40);
+    stage.press("3 enter");
+    says(&stage.screen(120, 40), &["Errors › studio"]);
+    stage.press("esc 2 enter");
+    says(&stage.screen(120, 40), &["Runs › studio"]);
+}
+
+#[test]
+fn a_failure_without_a_place_or_a_cause_does_not_guess() {
+    let doc = friday(|run| {
+        for failure in &mut run.failures {
+            let one: &mut CommandFailure = failure;
+            (one.location, one.cause) = (None, Vec::new());
+        }
+    });
+    let screen = opened(doc, FULL, None).screen(120, 40);
+    says(
+        &screen,
+        &[
+            "3 of 1,395 tests failed, its place may be in the log below",
+            "its cause was not kept",
+        ],
+    );
+}
+
+#[test]
+fn a_run_whose_worktree_is_gone_says_so_beside_its_command() {
+    for size in [FULL, WIDE] {
+        let screen = opened(friday(|run| run.worktree_gone = true), size, None);
+        let screen = screen.screen(size.0, size.1);
+        says(&screen, &["worktree gone, c copies it"]);
+    }
+}
+
+#[test]
+fn where_it_built_is_said_only_for_a_target_that_built() {
+    let built = |build_ms| {
+        let doc = friday(|run| {
+            for t in &mut run.targets {
+                t.placement = Some("disk".into());
+                t.placement_reason = Some("no RAM budget is set".into());
+                if let Part::Read(phases) = &mut t.phases {
+                    (phases.build_ms, phases.test_ms) = (build_ms, Some(9_000));
+                }
+            }
+        });
+        opened(doc, (200, 60), None).screen(200, 60)
+    };
+    let plain = built(None);
+    assert!(!plain.contains("built on disk"), "{plain}");
+    says(
+        &built(Some(1_000)),
+        &["built on disk: no RAM budget is set"],
+    );
+}
+
+#[test]
+fn a_run_of_an_older_fastgate_is_unknown_and_never_0() {
+    let mut stage = Stage::new(sample());
+    stage.styled(120, 40);
+    stage.press("2 down enter");
+    let screen = stage.screen(120, 40);
+    says(&screen, &["time unknown", "an older fastgate"]);
+    assert!(
+        !screen.contains(" 0 GB") && !screen.contains(" 0s"),
+        "{screen}"
+    );
+}

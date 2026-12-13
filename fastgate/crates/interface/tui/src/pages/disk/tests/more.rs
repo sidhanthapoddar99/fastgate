@@ -1,0 +1,163 @@
+//! Build folders, gaps, keys and the first days.
+
+use super::{at, builds, disk, disks, line, numbers};
+use crate::pages::Page;
+use crate::testing::{Stage, sample, story};
+use fastgate_status::{Part, Status, WorktreeBuild};
+
+#[test]
+fn a_folder_without_a_known_size_makes_the_sum_a_floor() {
+    let mut doc = story();
+    let slot = builds(&mut doc).worktrees.iter_mut();
+    let slot = slot.filter(|w| w.worktree.ends_with("studio/.worktrees/slot-1"));
+    slot.for_each(|w| w.bytes = None);
+    builds(&mut doc)
+        .unknown
+        .push("slot-1/target: no right to read it".into());
+    let screen = at(&doc, "5", (120, 40));
+    assert_eq!(numbers(&screen, "studio").last().unwrap(), "117 GB+");
+    assert!(
+        line(&screen, "   Folders ").contains("slot-1 unknown"),
+        "{screen}"
+    );
+    assert!(screen.contains("213 GB+"));
+    let says = at(&doc, "5 ?", (120, 40));
+    assert!(
+        says.contains("slot-1/target: no right to read it"),
+        "{says}"
+    );
+}
+
+#[test]
+fn a_folder_is_unused_only_when_nothing_runs_or_waits_there() {
+    let unused = "! slot-4 31 GB unused for 9 days";
+    assert!(at(&story(), "5", (80, 24)).contains(unused));
+    let mut doc = story();
+    let Part::Read(queue) = &mut doc.queue else {
+        panic!("the story has a queue");
+    };
+    queue.waiting[0].worktree = "/home/dev/projects/studio/.worktrees/slot-4".into();
+    let screen = at(&doc, "5", (120, 40));
+    assert!(!screen.contains("unused"), "{screen}");
+    // Without the queue nobody knows what runs there.
+    doc.queue = Part::Unknown {
+        why: "the queue is locked".into(),
+    };
+    let screen = at(&doc, "5", (120, 40));
+    assert!(!screen.contains("unused"), "{screen}");
+}
+
+#[test]
+fn a_folder_of_no_known_project_has_a_row_of_its_own() {
+    let mut doc = story();
+    builds(&mut doc).worktrees.push(WorktreeBuild {
+        project: None,
+        worktree: "/home/dev/old/thing".into(),
+        bytes: Some(12_000_000_000),
+    });
+    let screen = at(&doc, "5 / known enter", (120, 40));
+    let row = numbers(&screen, "no project known");
+    assert_eq!(
+        (row[0].as_str(), row.last().unwrap().as_str()),
+        ("—", "12 GB")
+    );
+    assert!(screen.contains("unused for 13+ days"), "{screen}");
+}
+
+fn gap(why: &str, none: bool) -> (Status, Status, Status) {
+    fn part<T>(why: &str, none: bool) -> Part<T> {
+        let why = why.to_owned();
+        if none {
+            Part::None { why }
+        } else {
+            Part::Unknown { why }
+        }
+    }
+    let mut docs = (story(), story(), story());
+    docs.0.commands = Some(part(why, none));
+    docs.1.disks = Some(part(why, none));
+    docs.2.analytics = part(why, none);
+    docs
+}
+
+#[test]
+fn each_key_number_says_what_is_missing() {
+    for (why, none, value) in [
+        ("it is locked", false, "unknown"),
+        ("no run so far", true, "none yet"),
+        (fastgate_status::NOT_READ, false, "reading"),
+    ] {
+        let (runs, disk, folders) = gap(why, none);
+        for (doc, tile) in [(&runs, 0), (&disk, 29), (&folders, 99)] {
+            let screen = at(doc, "5", (120, 40));
+            let values = screen.lines().nth(5).expect("the key numbers");
+            let cell: String = values.chars().skip(tile).take(20).collect();
+            assert!(cell.contains(value), "{why}: {cell:?}\n{screen}");
+        }
+    }
+}
+
+#[test]
+fn help_gives_the_reason_of_every_unknown_of_the_row() {
+    let says = at(&story(), "5 ?", (120, 40));
+    assert!(says.contains("target runs were not measured"), "{says}");
+    let says = at(&sample(), "5 end up ?", (120, 40));
+    assert!(
+        says.contains("this machine uses more than one disk"),
+        "{says}"
+    );
+    let mut doc = story();
+    doc.analytics = Part::Unknown {
+        why: "the folders are locked".into(),
+    };
+    let says = at(&doc, "5 ?", (120, 40));
+    assert!(says.contains("the folders are locked"), "{says}");
+}
+
+#[test]
+fn in_the_first_days_no_column_repeats_another() {
+    let screen = at(&sample(), "5", (120, 40));
+    assert_eq!(line(&screen, "Who wrote").matches("2 days").count(), 2);
+    // Nothing was counted before the first day, and that is not nothing written.
+    assert!(line(&screen, "   Tue ").contains('—'));
+}
+
+#[test]
+fn enter_opens_the_runs_of_a_project_and_copy_gives_the_command() {
+    let mut s = Stage::new(story());
+    s.press("5 down enter");
+    assert_eq!(s.app().page, Page::Runs);
+    assert!(s.screen(120, 40).contains("fastgate"));
+    let mut s = Stage::new(story());
+    s.press("5 end enter");
+    assert_eq!(s.app().page, Page::Disk);
+    s.press("c");
+    assert!(format!("{:?}", s.did).contains("fastgate status --machine --disk"));
+}
+
+#[test]
+fn a_filter_keeps_the_machine_whole() {
+    let screen = at(&story(), "5 p studio enter", (120, 40));
+    assert_eq!(numbers(&screen, "studio")[..2], ["121 GB", "902 GB+"]);
+    assert_eq!(numbers(&screen, "other projects")[..2], ["61 GB", "500 GB"]);
+    assert_eq!(
+        numbers(&screen, "everything else")[..2],
+        ["~429 GB", "~3,468 GB"]
+    );
+    assert_eq!(
+        numbers(&screen, "the whole disk")[..2],
+        ["611 GB", "4,870 GB"]
+    );
+    assert!(!screen.contains("agent-ks"), "{screen}");
+}
+
+#[test]
+fn counting_that_began_after_midnight_says_since_when() {
+    let mut doc = story();
+    disk(&mut doc).days[0].since_ms += 33_000_000;
+    let screen = at(&doc, "5", (120, 40));
+    assert!(screen.contains("since 09:10"), "{screen}");
+    disks(&mut doc).disks[0].days.clear();
+    let screen = at(&doc, "5", (120, 40));
+    assert!(screen.contains("not counted yet"), "{screen}");
+}

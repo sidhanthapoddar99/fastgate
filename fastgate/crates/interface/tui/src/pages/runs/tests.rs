@@ -1,0 +1,206 @@
+mod truth;
+mod waited;
+
+use crate::testing::{Stage, blank, committed, fits, fresh, sample, story};
+use fastgate_status::{CommandParts, CommandRun, Commands, Part, Status};
+
+const SMALL: (u16, u16) = (80, 24);
+const FULL: (u16, u16) = (120, 40);
+const WIDE: (u16, u16) = (160, 48);
+
+fn commands(doc: &mut Status) -> &mut Commands {
+    match &mut doc.commands {
+        Some(Part::Read(c)) => c,
+        _ => panic!("the document has its commands"),
+    }
+}
+
+/// The story with one run only, changed like this.
+fn only(pick: impl Fn(&CommandRun) -> bool, change: impl FnOnce(&mut CommandRun)) -> Status {
+    let mut doc = story();
+    let c = commands(&mut doc);
+    let mut run = c.runs.iter().find(|r| pick(r)).expect("the run").clone();
+    change(&mut run);
+    c.runs = vec![run];
+    doc
+}
+
+fn screen(doc: Status, size: (u16, u16), keys: &str) -> String {
+    let mut stage = Stage::new(doc);
+    stage.styled(size.0, size.1);
+    stage.press("2");
+    stage.press(keys);
+    stage.screen(size.0, size.1)
+}
+
+/// The row of the table that starts with this, without the sign of the selected one.
+fn row<'a>(screen: &'a str, start: &str) -> &'a str {
+    let mut rows = screen.lines().map(|l| l.trim_start_matches([' ', '▌']));
+    rows.find(|l| l.starts_with(start))
+        .unwrap_or_else(|| panic!("no row {start}\n{screen}"))
+}
+
+fn says(screen: &str, words: &[&str]) {
+    for word in words {
+        assert!(screen.contains(word), "{word:?} is missing\n{screen}");
+    }
+}
+
+#[test]
+fn the_screens_are_the_committed_ones() {
+    let failed = "down ".repeat(11);
+    let of = |name: &str, doc: Status, size: (u16, u16), keys: &str| {
+        let name = format!("{name} at {} by {}", size.0, size.1);
+        (name, screen(doc, size, keys))
+    };
+    let screens = [
+        of("a run that passed", story(), SMALL, ""),
+        of("a failed gate", story(), FULL, &failed),
+        of("a failed gate", story(), WIDE, &failed),
+        of("a failed gate", story(), (200, 46), &failed),
+        of("nothing read", blank(), SMALL, ""),
+        of("nothing yet", fresh(), SMALL, ""),
+    ];
+    committed("runs", &screens);
+}
+
+#[test]
+fn a_run_that_broke_says_why_and_where_at_every_size() {
+    for size in [SMALL, (100, 30), FULL, WIDE, (200, 60)] {
+        let screen = screen(story(), size, "down ".repeat(11).as_str());
+        says(
+            &screen,
+            &["✗ 3 of 1,395 tests failed", "rename returns 200"],
+        );
+        says(&screen, &["tests/projects.rs:161"]);
+    }
+}
+
+#[test]
+fn a_run_older_than_a_week_shows_its_date_and_its_time() {
+    let doc = only(
+        |r| r.result == "passed",
+        |r| r.started_ms -= 9 * 24 * 60 * 60 * 1000,
+    );
+    let screen = screen(doc, FULL, "t");
+    let row = screen.lines().find(|l| l.contains('▌')).expect("a row");
+    let started: Vec<&str> = row.split_whitespace().skip(1).take(3).collect();
+    assert!(started[2].contains(':'), "{row}");
+}
+
+#[test]
+fn a_run_of_an_older_fastgate_is_unknown_and_never_0() {
+    let doc = sample();
+    let small = screen(doc.clone(), SMALL, "down");
+    let line = row(&small, "00:33");
+    assert_eq!(line.matches("unknown").count(), 3, "{line}");
+    assert!(!line.contains(" 0 "), "{line}");
+    let why = screen(doc, FULL, "down ?");
+    says(&why, &["Its time", "Its usual time", "older fastgate"]);
+}
+
+#[test]
+fn a_run_that_reused_everything_wrote_nothing_that_could_be_measured() {
+    let screen = screen(story(), FULL, "down ".repeat(8).as_str());
+    let row = row(&screen, "13:31");
+    assert!(row.contains("—    6 of 6"), "{row}");
+}
+
+#[test]
+fn a_saving_that_nobody_knows_is_not_0() {
+    let doc = only(
+        |r| r.reused.len() == 3,
+        |r| r.reused.iter_mut().for_each(|pass| pass.saved_ms = None),
+    );
+    let screen = screen(doc, FULL, "enter");
+    says(&screen, &["saving unknown"]);
+    assert!(!screen.contains("0ms"), "{screen}");
+}
+
+#[test]
+fn the_time_of_reused_tests_is_not_called_time_saved() {
+    let screen = screen(story(), FULL, "");
+    says(&screen, &["TESTS NOT REPEATED", "from 507 passes"]);
+    assert!(!screen.contains("SAVED BY REUSE"), "{screen}");
+    let why = super::explain::WORDS
+        .iter()
+        .find(|w| w.0 == "Tests not repeated");
+    assert!(why.is_some_and(|w| w.1.contains("several targets gets shorter by less")));
+}
+
+#[test]
+fn an_interrupted_run_says_so_and_counts_as_neither() {
+    let mut doc = only(
+        |r| r.result == "passed",
+        |r| r.result = "interrupted".into(),
+    );
+    for day in &mut commands(&mut doc).days {
+        (day.passed, day.failed, day.not_run) = (0, 0, 0);
+        day.interrupted = 1;
+    }
+    let screen = screen(doc, FULL, "");
+    says(&screen, &["– stopped", "none"]);
+    assert!(!screen.contains("100%"), "{screen}");
+}
+
+#[test]
+fn a_run_of_no_time_draws() {
+    let doc = only(
+        |r| r.result == "passed",
+        |r| {
+            r.whole_ms = Some(0);
+            r.parts = Part::Read(CommandParts {
+                waited_ms: 0,
+                ready_ms: 0,
+                built_ms: 0,
+                tested_ms: 0,
+                finished_ms: 0,
+            });
+            for target in &mut r.targets {
+                (target.wall_ms, target.start_ms, target.end_ms) = (0, Some(0), Some(0));
+            }
+        },
+    );
+    fits(&doc, "2");
+    fits(&doc, "2 enter");
+    let screen = screen(doc, FULL, "");
+    says(&screen, &["0ms"]);
+    assert_eq!(screen.matches('█').count(), 1, "only the legend\n{screen}");
+}
+
+#[test]
+fn copying_a_gate_without_its_kept_words_says_so() {
+    let mut stage = Stage::new(story());
+    stage.styled(120, 40);
+    stage.press("2");
+    stage.press(&"down ".repeat(11));
+    stage.press("c");
+    let screen = stage.screen(120, 40);
+    says(&screen, &["fastgate gate", "not kept"]);
+}
+
+#[test]
+fn an_empty_list_says_why_and_what_to_do() {
+    let mut doc = story();
+    let c = commands(&mut doc);
+    c.runs.clear();
+    c.days.clear();
+    c.ahead = 2;
+    let empty = screen(doc, FULL, "");
+    says(
+        &empty,
+        &[
+            "in the last 7 days",
+            "fastgate run",
+            "2 runs are dated after today",
+        ],
+    );
+    says(&screen(fresh(), FULL, ""), &["fastgate run"]);
+}
+
+#[test]
+fn a_run_is_found_by_the_target_that_broke_in_it() {
+    let found = screen(story(), FULL, "/ vector enter");
+    says(&found, &["Fri 18:20"]);
+    assert!(!found.contains("13:48"), "{found}");
+}

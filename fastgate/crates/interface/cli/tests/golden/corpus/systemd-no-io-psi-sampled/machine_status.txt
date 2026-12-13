@@ -11,6 +11,10 @@ exit: Some(0)
     "at_ms": <live>,
     "fast_gate": "<version>",
     "host": <live>,
+    "local": {
+      "state": "read",
+      "offsets": <live>
+    },
     "folder": "<project>",
     "machine": {
       "state": "read",
@@ -179,6 +183,10 @@ exit: Some(0)
             "finished_ms": <live>
           },
           "wait_reason": null,
+          "args": [
+            "pass"
+          ],
+          "grant_bytes": 536870912,
           "targets": [
             {
               "kind": "test",
@@ -261,6 +269,7 @@ exit: Some(0)
           "write_unknown": 0,
           "cpu_ms": <live>,
           "cpu_unknown": 0,
+          "cpu_wall_ms": <live>,
           "build_ms": 0,
           "test_ms": 0,
           "phases_unknown": 0,
@@ -349,6 +358,30 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "db.idle-stop-minutes",
+          "value": "30",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "db.max-connections",
+          "value": "400",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "db.memory",
+          "value": "3g",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "db.tmpfs",
+          "value": "2g",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "general.include",
           "value": "[]",
           "source": "built-in default",
@@ -369,6 +402,48 @@ exit: Some(0)
         {
           "key": "python.typecheck.mypy.incremental",
           "value": "false",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "reserve.cpu",
+          "value": "25%",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "reserve.disk-floor",
+          "value": "0KiB",
+          "source": "<home>/fastgate/fastgate.toml:2:14",
+          "overrides": 0
+        },
+        {
+          "key": "reserve.memory-floor",
+          "value": "1.5GiB",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "reserve.starve-after",
+          "value": "10m",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "retention.keep-days",
+          "value": "30",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "retention.max-pass-bytes",
+          "value": "536870912",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "retention.max-trace-bytes",
+          "value": "67108864",
           "source": "built-in default",
           "overrides": 0
         },

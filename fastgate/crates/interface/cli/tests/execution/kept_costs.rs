@@ -1,7 +1,7 @@
 //! What a command leaves in the history: one row for the command, its targets' costs and the
 //! causes of its failures, equal to what its report printed.
 
-use crate::common::{Sample, code};
+use crate::common::{Sample, code, stderr, stdout};
 use serde_json::Value;
 use std::fs;
 
@@ -227,6 +227,61 @@ fn a_secret_a_failing_test_prints_never_reaches_the_history() {
 }
 
 #[test]
+fn a_run_keeps_how_it_was_asked_for_and_the_memory_it_got() {
+    if crate::common::guard_off() {
+        return;
+    }
+    let sample = Sample::new();
+    config(
+        &sample,
+        "[target.t]\nrunner = 'command'\ncommand = ['true']\n",
+    );
+    let secret = "s3cr3t-value-9f31";
+    let env = [("API_TOKEN", secret)];
+    let out = sample.run_env(&["run", "t", "--agent", "--budget", "50s"], &env);
+    assert_eq!(code(&out), 0, "{out:?}");
+    let asked = "SELECT args FROM command_run ORDER BY rowid DESC LIMIT 1";
+    assert_eq!(
+        rows(&sample, asked),
+        [r#"["t","--agent","--budget","50s"]"#]
+    );
+    let granted = "SELECT '' || (grant_bytes > 0) FROM command_run ORDER BY rowid DESC LIMIT 1";
+    assert_eq!(rows(&sample, granted), ["1"]);
+    let doc = sample.json(&["status", "--machine"]).0;
+    let run = &doc["status"]["commands"]["runs"][0];
+    assert_eq!(run["args"][1], "--agent", "{run}");
+    assert!(run["grant_bytes"].is_u64(), "{run}");
+    sample.run_env(&["run", "t", "--filter", secret], &env);
+    assert_eq!(rows(&sample, asked), [r#"["t","--filter","[redacted]"]"#]);
+}
+
+#[test]
+fn a_secret_in_a_refused_override_never_reaches_the_history() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        "[target.t]\nrunner = 'command'\ncommand = ['true']\n",
+    );
+    sample.run_env(&["run", "t"], &[]);
+    for set in [
+        "target.t.env.API_TOKEN=s3cr3t-value-9f31",
+        "target.t.env={API_TOKEN=\"s3cr3t-value-9f31\", X=\"1\"}",
+        "target.t.env={API_TOKEN=\"s3cr3t-value-9f31\"",
+    ] {
+        let out = sample.run_env(&["run", "t", "--set", set], &[]);
+        assert_eq!(code(&out), 2, "{out:?}");
+        let said = format!("{}{}", stdout(&out), stderr(&out));
+        assert!(!said.contains("s3cr3t"), "{said}");
+    }
+    let kept = rows(
+        &sample,
+        "SELECT cause FROM failure_cause UNION ALL SELECT ifnull(args, '') FROM command_run",
+    );
+    assert!(kept.iter().any(|row| row.contains("env")), "{kept:?}");
+    assert!(!kept.concat().contains("s3cr3t"), "{kept:?}");
+}
+
+#[test]
 fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
     if crate::common::guard_off() {
         return;
@@ -252,6 +307,14 @@ fn a_gate_is_one_row_with_its_steps_beside_its_targets() {
             "test|app-tests",
             "typecheck|typecheck"
         ]
+    );
+    assert_eq!(
+        rows(
+            &sample,
+            "SELECT DISTINCT args || '|' || (grant_bytes > 0) FROM command_run"
+        ),
+        [r#"["--all","--json","--json"]|1"#],
+        "as they were given, and the fixture adds one of its own"
     );
     let timed = "SELECT kind FROM command_target WHERE start_ns IS NULL OR end_ns < start_ns";
     assert_eq!(

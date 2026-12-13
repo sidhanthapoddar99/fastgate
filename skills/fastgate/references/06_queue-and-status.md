@@ -52,4 +52,4 @@ Without `--machine`, `fastgate status` shows each target's last recorded result 
 
 `fastgate status --machine --disk` also measures each worktree's build folders.
 
-In `fastgate status --machine` and the live Queue page, a waiting row shows the reason, the runs ahead in the current plan, and live grants using the named resource. Its expected duration appears when the queue has a measurement for the workload.
+In `fastgate status --machine` and the live Now page, a waiting row shows the reason, the runs ahead in the current plan, and live grants using the named resource. Its expected duration appears when the queue has a measurement for the workload.

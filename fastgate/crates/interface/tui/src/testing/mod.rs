@@ -1,0 +1,11 @@
+//! What the tests share: documents, and a stage that plays the whole view without a terminal.
+
+mod documents;
+mod screens;
+mod stage;
+mod story;
+
+pub(crate) use documents::{blank, busy, fresh, opened_run, sample, story};
+pub(crate) use screens::{committed, fits};
+pub(crate) use stage::Stage;
+pub(crate) use story::{HOME, NOW};

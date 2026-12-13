@@ -14,6 +14,9 @@ fn origin(home: &Path) -> Origin {
         root: home.to_owned(),
         commit: None,
         filter: None,
+        args: Some(vec!["api".into()]),
+        grant_bytes: Some(1 << 30),
+        picked: vec!["api".into()],
     }
 }
 
@@ -65,7 +68,7 @@ fn a_report_gives_each_target_its_costs_and_the_parts_fill_the_whole_time() {
         "targets": [target("api", "passed"), {
             "name": "web", "status": "passed", "wall_ms": 0.0, "reused": {"origin": "r0", "passed": 4}
         }],
-        "admission_waits": {"t": {"target": "api", "last": {"elapsed_ms": 9, "detail": "memory"}}},
+        "admission_waits": {"t": {"target": "api", "last": {"elapsed_ms": 9, "detail": "8 GiB is free", "reason": {"kind": "memory"}}}},
     });
     let stages = stages(
         200,
@@ -80,7 +83,10 @@ fn a_report_gives_each_target_its_costs_and_the_parts_fill_the_whole_time() {
     let parts = command.parts.expect("parts");
     assert_eq!(parts.total(), command.whole);
     assert_eq!(parts.built, Duration::from_millis(60));
-    assert_eq!(command.wait_reason.as_deref(), Some("memory"));
+    assert_eq!(command.wait_reason.as_deref(), Some("8 GiB is free"));
+    assert_eq!(command.wait_kind.as_deref(), Some("memory"));
+    assert_eq!(command.args.as_deref(), Some(&["api".to_owned()][..]));
+    assert_eq!(command.grant_bytes, Some(1 << 30));
     let [api] = command.targets.as_slice() else {
         panic!("a reused pass is no run: {:?}", command.targets);
     };
@@ -294,4 +300,83 @@ fn a_gate_is_one_command_with_its_steps_beside_its_targets() {
     };
     assert_eq!(finding.cause.lines, ["unused x (no-unused)"]);
     assert_eq!(finding.cause.location.as_deref(), Some("a.ts:4"));
+}
+
+#[test]
+fn a_run_that_was_stopped_says_what_it_does_not_know() {
+    let spans = [("queue_admission", None, 10.0, 60.0)];
+    let silent = run(&json!({}), &stages(200, &spans), 130).expect("kept");
+    assert_eq!(
+        silent.parts.expect_err("nothing reported its stages"),
+        "it was stopped before it reported what it did"
+    );
+    let [stopped] = silent.targets.as_slice() else {
+        panic!("{:?}", silent.targets);
+    };
+    assert_eq!(
+        (stopped.target.as_str(), stopped.status.as_str()),
+        ("api", "interrupted")
+    );
+    assert_eq!(stopped.wall, Duration::from_millis(150));
+    assert!(stopped.writes.is_err() && stopped.cpu.is_err() && stopped.phases.is_err());
+    // One that could report keeps its own numbers.
+    let told = json!({"targets": [target("api", "interrupted")]});
+    let told = run(&told, &stages(200, &spans), 130).expect("kept");
+    assert!(told.parts.is_ok());
+    assert_eq!(told.targets.len(), 1);
+}
+
+#[test]
+fn a_target_that_was_stopped_at_work_is_not_one_that_never_started() {
+    let left = |name: &str, state: &str, wall_ms: f64| {
+        json!({
+            "name": name, "status": "not_run", "state": state, "wall_ms": wall_ms, "log": null,
+            "write_bytes": null, "write_reason": "no verified execution", "cases": null,
+        })
+    };
+    let doc = json!({
+        "run_id": "r",
+        "targets": [target("api", "passed"), left("web", "stopped", 140.0), left("late", "not_started", 0.0)],
+    });
+    let spans = [("queue_admission", None, 10.0, 60.0)];
+    let kept = run(&doc, &stages(200, &spans), 130).expect("kept");
+    assert_eq!(
+        kept.parts.expect_err("web's part of it is not known"),
+        "it was stopped before it reported what it did"
+    );
+    let [api, web, late] = kept.targets.as_slice() else {
+        panic!("{:?}", kept.targets);
+    };
+    assert!(api.writes.is_ok() && api.status == "passed");
+    assert_eq!(
+        (web.status.as_str(), web.wall),
+        ("interrupted", Duration::from_millis(140))
+    );
+    for why in [
+        web.writes.as_ref().err(),
+        web.cpu.as_ref().err(),
+        web.phases.as_ref().err(),
+    ] {
+        assert_eq!(
+            why.map(String::as_str),
+            Some("it was stopped before it reported what it did")
+        );
+    }
+    assert_eq!(
+        (late.status.as_str(), late.wall),
+        ("not_run", Duration::ZERO)
+    );
+    assert_eq!(
+        late.writes.as_ref().expect_err("nothing ran"),
+        "it never started"
+    );
+
+    // Another target's failure stopped it: the run itself came to its end, so its parts are known.
+    let doc = json!({
+        "run_id": "r",
+        "targets": [target("api", "failed"), left("web", "fail_fast_after_exec", 140.0)],
+    });
+    let kept = run(&doc, &stages(200, &spans), 1).expect("kept");
+    assert!(kept.parts.is_ok());
+    assert_eq!(kept.targets[1].status, "interrupted");
 }

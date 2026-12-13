@@ -1,0 +1,258 @@
+//! Short names: a project without its ID, a worktree by its slot, and which project the folder in
+//! view belongs to.
+
+use fastgate_status::{Part, Status};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+/// Where a project keeps its other worktrees.
+const SLOTS: &str = ".worktrees";
+/// How many signs of the ID stay when two projects have one name.
+const KEPT: usize = 4;
+
+pub(crate) struct Names {
+    short: BTreeMap<String, String>,
+    projects: Vec<String>,
+    /// Each known worktree with its project.
+    worktrees: BTreeMap<String, String>,
+    /// The main checkout of each project, as far as the document tells it.
+    mains: BTreeSet<String>,
+    /// The checkouts whose project has no other one.
+    alone: BTreeSet<String>,
+    /// The person's home folder, which a path shows as `~`.
+    home: Option<String>,
+}
+
+impl Names {
+    pub(crate) fn of(doc: &Status, home: Option<&str>) -> Self {
+        let mut found = Found::default();
+        found.kept(doc);
+        found.live(doc);
+        Self::from(found, home)
+    }
+
+    fn from(found: Found, home: Option<&str>) -> Self {
+        let projects: Vec<String> = found.projects.into_iter().collect();
+        let mut mains = BTreeSet::new();
+        let mut alone = BTreeSet::new();
+        for project in &projects {
+            let trees = found.worktrees.iter().filter(|(_, id)| *id == project);
+            let trees: Vec<&str> = trees.map(|(path, _)| path.as_str()).collect();
+            mains.extend(main(&trees, split_id(project).0));
+            // A slot alone says that there is a main checkout beside it.
+            if let [only] = trees.as_slice()
+                && split_slot(only).is_none()
+            {
+                alone.insert((*only).to_owned());
+            }
+        }
+        Self {
+            short: short(&projects),
+            projects,
+            worktrees: found.worktrees,
+            mains,
+            alone,
+            home: home.filter(|h| h.len() > 1).map(str::to_owned),
+        }
+    }
+
+    /// A path with `~` for the home folder.
+    pub(crate) fn path(&self, path: &str) -> String {
+        let home = self.home.as_deref();
+        match home.and_then(|home| path.strip_prefix(home)) {
+            Some("") => "~".into(),
+            Some(rest) if rest.starts_with(SEPARATORS) => format!("~{rest}"),
+            _ => path.to_owned(),
+        }
+    }
+
+    /// Every project the document names, by ID.
+    pub(crate) fn projects(&self) -> &[String] {
+        &self.projects
+    }
+
+    /// Without its ID. Two projects of one name keep four characters of it.
+    pub(crate) fn project(&self, id: &str) -> String {
+        self.short
+            .get(id)
+            .cloned()
+            .unwrap_or_else(|| split_id(id).0.to_owned())
+    }
+
+    /// `slot-3`, or `main` for the project's main checkout. Any other folder keeps its own name.
+    pub(crate) fn worktree(&self, path: &str) -> String {
+        if let Some((_, slot)) = split_slot(path) {
+            return slot.to_owned();
+        }
+        let path = path.trim_end_matches(SEPARATORS);
+        if self.mains.contains(path) {
+            return "main".into();
+        }
+        path.rsplit(SEPARATORS).next().unwrap_or(path).to_owned()
+    }
+
+    /// ` in slot-3`, after the name of a run. Nothing for the only checkout of a project, because
+    /// the project says it already.
+    pub(crate) fn within(&self, path: &str) -> String {
+        if self.alone.contains(path.trim_end_matches(SEPARATORS)) {
+            return String::new();
+        }
+        format!(" in {}", self.worktree(path))
+    }
+
+    /// The project whose known worktree holds this folder: the innermost one. The checkout that
+    /// a known slot lies in counts too, so a slot where nothing ran yet has its project.
+    pub(crate) fn here(&self, folder: &Path) -> Option<String> {
+        let known = self.worktrees.iter().map(|(path, id)| (path.as_str(), id));
+        let around = known
+            .clone()
+            .filter_map(|(path, id)| split_slot(path).map(|(main, _)| (main, id)));
+        known
+            .chain(around)
+            .filter(|(path, _)| folder.starts_with(path))
+            .max_by_key(|(path, _)| path.len())
+            .map(|(_, project)| project.clone())
+    }
+}
+
+/// The main checkout of a project from all its known ones: the one that holds the slots, else the
+/// only one, else the only one with the project's name. `None` when nothing tells them apart.
+fn main(trees: &[&str], name: &str) -> Option<String> {
+    let around = trees.iter().find_map(|path| split_slot(path));
+    let named = |path: &&&str| path.rsplit(SEPARATORS).next() == Some(name);
+    let found = match (around, trees) {
+        (Some((main, _)), _) => main,
+        (None, [only]) => only,
+        (None, _) => {
+            let mut named = trees.iter().filter(named);
+            let first = named.next()?;
+            named.next().is_none().then_some(*first)?
+        }
+    };
+    Some(found.to_owned())
+}
+
+#[derive(Default)]
+struct Found {
+    projects: BTreeSet<String>,
+    worktrees: BTreeMap<String, String>,
+}
+
+impl Found {
+    fn project(&mut self, id: &str) {
+        if !id.is_empty() && !self.projects.contains(id) {
+            self.projects.insert(id.to_owned());
+        }
+    }
+
+    fn worktree(&mut self, path: &str, project: &str) {
+        self.project(project);
+        let path = path.trim_end_matches(SEPARATORS);
+        if !path.is_empty() && !project.is_empty() && !self.worktrees.contains_key(path) {
+            self.worktrees.insert(path.to_owned(), project.to_owned());
+        }
+    }
+
+    /// From what the store keeps, the newest first, because a folder can change its project.
+    fn kept(&mut self, doc: &Status) {
+        if let Some(c) = doc.commands.as_ref().and_then(Part::read) {
+            for r in &c.runs {
+                self.worktree(&r.worktree, &r.project);
+            }
+            for t in &c.targets {
+                self.worktree(&t.worktree, &t.project);
+            }
+            for cause in &c.causes {
+                for place in &cause.places {
+                    self.worktree(&place.worktree, &cause.project);
+                }
+                self.project(&cause.project);
+            }
+            for d in &c.days {
+                self.project(&d.project);
+            }
+        }
+        if let Some(i) = doc.insights.as_ref().and_then(Part::read) {
+            for p in &i.projects {
+                self.project(&p.project);
+            }
+        }
+    }
+
+    /// From what runs now and what was measured.
+    fn live(&mut self, doc: &Status) {
+        if let Some(q) = doc.queue.read() {
+            for r in &q.running {
+                self.worktree(&r.worktree.to_string_lossy(), &r.project);
+            }
+            for w in &q.waiting {
+                self.worktree(&w.worktree.to_string_lossy(), &w.project);
+            }
+        }
+        if let Some(builds) = doc.analytics.read().and_then(|a| a.builds.read()) {
+            for b in &builds.worktrees {
+                let project = b.project.as_deref().unwrap_or_default();
+                self.worktree(&b.worktree.to_string_lossy(), project);
+            }
+        }
+    }
+}
+
+const SEPARATORS: [char; 2] = ['/', '\\'];
+
+/// The checkout and the slot of a path such as `/work/studio/.worktrees/slot-3`.
+fn split_slot(path: &str) -> Option<(&str, &str)> {
+    let path = path.trim_end_matches(SEPARATORS);
+    let (folder, slot) = path.rsplit_once(SEPARATORS)?;
+    let main = folder.strip_suffix(SLOTS)?.strip_suffix(SEPARATORS)?;
+    Some((main, slot))
+}
+
+/// The name and the ID of `studio-3c1d2e4f5a6b`. A name a person chose has no ID.
+fn split_id(project: &str) -> (&str, &str) {
+    match project.rsplit_once('-') {
+        Some((name, id))
+            if !name.is_empty()
+                && id.len() == 12
+                && id
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) =>
+        {
+            (name, id)
+        }
+        _ => (project, ""),
+    }
+}
+
+fn short(projects: &[String]) -> BTreeMap<String, String> {
+    let mut by_name: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
+    for project in projects {
+        by_name
+            .entry(split_id(project).0)
+            .or_default()
+            .push(project);
+    }
+    let mut out = BTreeMap::new();
+    for (name, same) in by_name {
+        let longer: Vec<String> = same
+            .iter()
+            .map(|project| match split_id(project).1.get(..KEPT) {
+                Some(id) => format!("{name}-{id}"),
+                None => (*project).clone(),
+            })
+            .collect();
+        let told_apart = longer.iter().collect::<BTreeSet<_>>().len() == longer.len();
+        for (project, longer) in same.iter().zip(longer) {
+            let shown = match () {
+                () if same.len() == 1 => name.to_owned(),
+                () if told_apart => longer,
+                () => (*project).clone(),
+            };
+            out.insert((*project).clone(), shown);
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests;

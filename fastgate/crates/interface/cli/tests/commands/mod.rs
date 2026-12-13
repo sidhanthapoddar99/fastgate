@@ -9,5 +9,6 @@ mod init;
 mod rust_native;
 pub(crate) mod schemas;
 mod scratch;
+mod suggested;
 mod templates;
 mod worktree_history;

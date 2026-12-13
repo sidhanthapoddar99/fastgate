@@ -42,6 +42,7 @@ const LIVE_KEYS: &[&str] = &[
     "shmem_peak_bytes",
     "peak_bytes",
     "cpu_ms",
+    "cpu_wall_ms",
     "commit",
     "boot_id",
     // Where a command's time went, and the day it ended on.
@@ -62,6 +63,8 @@ const LIVE_KEYS: &[&str] = &[
 /// the fixed fixture machine pins its threads, memory, reserve and floor.
 pub(super) const HOST_KEYS: &[&str] = &[
     "host",
+    // The local clock's offsets from UTC.
+    "offsets",
     "threads",
     "busy_threads",
     "load1",
@@ -100,7 +103,7 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
     ALL.get_or_init(|| {
         [
             // Advice about how long the last runs took, which a busy machine alone can cause.
-            (r"(?s),\n  \x22insights\x22: \[\n.*?\n  \]", ""),
+            (r"(?s),\n  \x22insights\x22: [\[{]\n.*?\n  [\]}]", ""),
             // A project's hex name that holds no letter, which looks like a number on its own.
             (r"<project-name>-[0-9]{12}\b", "<project-name>-<hex>"),
             // Run IDs: a millisecond clock and a process ID.
@@ -260,6 +263,10 @@ fn advice_and_a_hex_name_without_a_letter_are_masked() {
     };
     let advice = "{\n  \"ok\": true,\n  \"insights\": [\n    {\n      \"files\": []\n    }\n  ],\n  \"next\": []\n}";
     assert_eq!(masked(advice), "{\n  \"ok\": true,\n  \"next\": []\n}");
+    let of_a_gate = advice
+        .replace(": [\n    {", ": {\n    \"top\": {")
+        .replace("}\n  ],", "}\n  },");
+    assert_eq!(masked(&of_a_gate), masked(advice));
     assert_eq!(
         masked("<project-name>-790371414696"),
         "<project-name>-<hex>"

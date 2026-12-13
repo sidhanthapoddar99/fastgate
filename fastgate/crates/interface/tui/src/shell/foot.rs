@@ -1,0 +1,299 @@
+//! The rows at the foot: the keys that do something now, and above them a notice or the text
+//! that is looked for.
+
+use crate::app::act::{Act, By};
+use crate::app::keys::{self, Where};
+use crate::app::log::LogState;
+use crate::app::mode::Mode;
+use crate::app::opened::{Opened, Pane};
+use crate::app::{App, Notice, Shown};
+use crate::copy::Takes;
+use crate::fmt;
+use crate::pages::{Copied, Enter, Page};
+use crate::shell::layout::NOTICE;
+use crate::shell::{lines_at, put};
+use crate::theme::Role;
+use crate::widgets::broken;
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::text::{Line, Span};
+
+/// A key and its word. A smaller `rank` stays longer when there is no room for all.
+struct Hint {
+    key: &'static str,
+    word: String,
+    rank: u8,
+}
+
+pub(super) fn keys(app: &App, buf: &mut Buffer, row: Rect) {
+    let t = &app.theme;
+    let mut hints = hints(app);
+    let room = usize::from(row.width.saturating_sub(2));
+    while width(&hints) > room {
+        let Some(last) = (0..hints.len()).max_by_key(|i| hints[*i].rank) else {
+            break;
+        };
+        hints.remove(last);
+    }
+    let mut line = Line::default();
+    for hint in hints {
+        if !line.spans.is_empty() {
+            line.push_span(Span::raw("  "));
+        }
+        line.push_span(Span::styled(hint.key, t.bold()));
+        line.push_span(t.span(Role::Dim, format!(" {}", hint.word)));
+    }
+    lines_at(buf, row, 1, [line]);
+}
+
+fn width(hints: &[Hint]) -> usize {
+    let texts = hints
+        .iter()
+        .map(|h| fmt::cells(h.key) + 1 + fmt::cells(&h.word));
+    texts.sum::<usize>() + 2 * hints.len().saturating_sub(1)
+}
+
+fn hints(app: &App) -> Vec<Hint> {
+    let place = app.place();
+    let at = |act: Act, word: &str, rank: u8| Hint {
+        key: keys::name(place, act),
+        word: word.to_owned(),
+        rank,
+    };
+    let select = Act::Move(By::Rows(1));
+    match &app.mode {
+        Mode::Finding | Mode::FindingInLog(_) => vec![
+            at(select, "move", 2),
+            at(Act::Keep, "keep", 0),
+            at(Act::Back, "clear", 1),
+        ],
+        Mode::Picking(_) => vec![
+            at(select, "select", 2),
+            Hint {
+                key: "type",
+                word: "to narrow".into(),
+                rank: 3,
+            },
+            at(Act::Keep, "use it", 0),
+            at(Act::Back, "keep what was on", 1),
+        ],
+        Mode::Explaining { .. } => vec![
+            at(Act::Back, "close", 0),
+            at(select, "scroll", 1),
+            at(Act::Quit, "quit", 2),
+        ],
+        Mode::Opened(run) => of_run(run, at),
+        Mode::Page => of_page(app, at),
+    }
+}
+
+/// The longest name of a project in the words of a key.
+const NAME: usize = 16;
+
+/// What Enter does, in a few words.
+fn deeper(app: &App) -> String {
+    match app.enter() {
+        Enter::Nothing => "",
+        Enter::Run(_) => "open",
+        Enter::Cause { .. } => "open log",
+        Enter::Go {
+            page: Page::Speed, ..
+        } => "its times",
+        Enter::Go { .. } => "its runs",
+        Enter::Runs { project, .. } => {
+            let name = app.cx().map(|cx| cx.facts.names.project(&project));
+            return format!("runs of {}", fmt::fit(&name.unwrap_or(project), NAME));
+        }
+        Enter::NextTheme => "change theme",
+    }
+    .into()
+}
+
+fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
+    let mut hints = Vec::new();
+    let counts = |s: &Shown| (s.rows.len(), s.fixed.items.len(), s.fixed.sorts.len());
+    let (rows, items, sorts) = app.shown.as_ref().map_or((0, 0, 0), counts);
+    if rows > 1 {
+        hints.push(at(Act::Move(By::Rows(1)), "select", 2));
+    }
+    let word = deeper(app);
+    if !word.is_empty() {
+        hints.push(at(Act::Enter, &word, 1));
+    }
+    if items > 1 {
+        hints.push(at(Act::Find, "find", 6));
+    }
+    if sorts > 0 && rows > 1 {
+        hints.push(at(Act::Sort(1), "sort", 8));
+    }
+    if copies(app) {
+        hints.push(at(Act::Copy, "copy", 4));
+    }
+    if let Some(cx) = app.cx() {
+        if !cx.facts.names.projects().is_empty() && app.page != Page::Setup {
+            hints.push(at(Act::Project, "project", 7));
+        }
+        if app.page.has_range() {
+            hints.push(at(Act::Range, "range", 5));
+        }
+        hints.push(at(Act::Explain, "explain", 3));
+    }
+    if let Some(word) = undoes(app) {
+        hints.push(at(Act::Back, word, 0));
+    }
+    hints.push(at(Act::Quit, "quit", 1));
+    hints
+}
+
+/// What Esc does on a page, when it does anything.
+fn undoes(app: &App) -> Option<&'static str> {
+    let find = &app.state().find;
+    if !find.is_empty() && find != app.brought() {
+        Some("clear find")
+    } else if !app.trail.is_empty() {
+        Some("back")
+    } else {
+        app.scope.project.as_ref().map(|_| "all projects")
+    }
+}
+
+/// Whether `c` sends something for the selected row.
+fn copies(app: &App) -> bool {
+    let (Some(cx), Some(shown), Some(at)) = (app.cx(), &app.shown, app.selected()) else {
+        return false;
+    };
+    matches!(shown.model.copy(&cx, at), Copied::Text { .. })
+}
+
+fn of_run(run: &Opened, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
+    let read = run.log.read().is_some();
+    let whole = run.pane == Pane::Whole;
+    let mut hints = Vec::new();
+    if read {
+        hints.push(at(Act::Move(By::Rows(1)), "log", 4));
+    }
+    if run.targets().len() > 1 {
+        hints.push(at(Act::Target(1), "target", 3));
+    }
+    if read && !run.failures().is_empty() {
+        hints.push(at(Act::Failure(1), "failure", 1));
+    }
+    if read && !run.find.is_empty() {
+        hints.push(at(Act::Match(1), "next match", 2));
+    }
+    if read {
+        hints.push(at(Act::Find, "search", 5));
+    }
+    if whole && read {
+        hints.push(at(Act::Enter, "log only", 8));
+    }
+    hints.push(at(Act::Copy, "copy", 7));
+    let back = match (run.find.is_empty(), whole) {
+        (false, _) => "clear search",
+        (true, true) => "back",
+        (true, false) => "time line",
+    };
+    hints.push(at(Act::Back, back, 0));
+    hints.push(at(Act::Explain, "explain", 6));
+    hints.push(at(Act::Quit, "quit", 2));
+    hints
+}
+
+/// A notice, which may cover the last rows of the page, or the text that is looked for.
+pub(super) fn notice(app: &App, buf: &mut Buffer, row: Rect) {
+    let width = row.width.saturating_sub(2);
+    let lines = match &app.notice {
+        Some(notice) => said(app, notice, width),
+        None => looking(app).into_iter().collect(),
+    };
+    let height = u16::try_from(lines.len()).unwrap_or(0).min(NOTICE);
+    let top = row.bottom() - height;
+    if height > 1 {
+        // What it covers must not show through.
+        let area = Rect::new(row.x, top, row.width, height);
+        ratatui::widgets::Widget::render(ratatui::widgets::Clear, area, buf);
+        buf.set_style(area, app.theme.base());
+    }
+    for (y, line) in (top..).zip(lines.into_iter().take(usize::from(NOTICE))) {
+        put(buf, row.x + 1, y, width, line);
+    }
+}
+
+fn said(app: &App, notice: &Notice, width: u16) -> Vec<Line<'static>> {
+    let t = &app.theme;
+    let (text, note) = match notice {
+        Notice::Said(text) => return vec![Line::from(t.span(Role::Accent, text.clone()))],
+        Notice::Failed(text) => {
+            return vec![Line::from(t.span(Role::Bad, format!("! {text}")))];
+        }
+        Notice::Sent { text, note } => (text, note),
+    };
+    let head = match app.takes {
+        Takes::Never => "This terminal cannot take a copy. Select it here:",
+        _ => "Sent to the clipboard. If paste gives nothing, select it here:",
+    };
+    let mut lines = vec![Line::from(t.span(Role::Accent, head))];
+    let mut notes: Vec<String> = note.iter().cloned().collect();
+    if app.takes == Takes::Tmux {
+        notes.push("tmux passes it on only with `set -g set-clipboard on`.".into());
+    }
+    let notes = notes.join(" ");
+    let room = usize::from(NOTICE) - 1 - usize::from(!notes.is_empty());
+    let pieces = broken(text, width);
+    let more = pieces.len() > room;
+    for (at, piece) in pieces.into_iter().take(room).enumerate() {
+        let piece = match more && at + 1 == room {
+            true => format!(
+                "{}…",
+                fmt::fit(&piece, usize::from(width) - 1).trim_end_matches('…')
+            ),
+            false => piece,
+        };
+        lines.push(Line::from(Span::styled(piece, t.bold())));
+    }
+    if !notes.is_empty() {
+        lines.push(Line::from(t.span(Role::Dim, notes)));
+    }
+    lines
+}
+
+/// The text of the find field, and how many rows or lines hold it.
+fn looking(app: &App) -> Option<Line<'static>> {
+    let t = &app.theme;
+    let (name, text, typing, count) = match &app.mode {
+        Mode::Page | Mode::Finding => {
+            let shown = app.shown.as_ref()?;
+            let (some, all) = (shown.rows.len() as u64, shown.fixed.items.len() as u64);
+            let count = format!("{} of {} match", fmt::number(some), fmt::number(all));
+            let typing = matches!(app.mode, Mode::Finding);
+            ("find", &app.state().find, typing, count)
+        }
+        Mode::Opened(run) | Mode::FindingInLog(run) => {
+            let hits = run.hits();
+            let at = run.hit.and_then(|hit| hits.iter().position(|h| *h == hit));
+            let all = fmt::number(hits.len() as u64);
+            let count = match (at, &run.log) {
+                (Some(at), _) => format!("match {} of {all}", fmt::number(at as u64 + 1)),
+                (None, LogState::Reading { .. }) => "reading the log".into(),
+                (None, LogState::Read(_)) => "no match".into(),
+                (None, LogState::Missing(_)) => "no log to search".into(),
+            };
+            ("search", &run.find, app.place() == Where::Typing, count)
+        }
+        _ => return None,
+    };
+    if text.is_empty() && !typing {
+        return None;
+    }
+    let count = if text.is_empty() {
+        String::new()
+    } else {
+        format!("   {count}")
+    };
+    Some(Line::from(vec![
+        t.span(Role::Dim, format!("{name}: ")),
+        Span::styled(text.clone(), t.bold()),
+        t.span(Role::Accent, if typing { "▏" } else { "" }),
+        t.span(Role::Dim, count),
+    ]))
+}

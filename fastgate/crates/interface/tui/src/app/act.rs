@@ -1,0 +1,213 @@
+//! What a key means, and doing it. An act changes the view alone. What the program must do for
+//! it, such as reading a log, goes back as an effect.
+
+mod deeper;
+mod moves;
+
+use super::mode::{Mode, Step};
+use super::trail::{Choice, Picker};
+use super::{App, Effect, Need, Notice};
+use crate::copy;
+use crate::pages::Page;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Act {
+    Quit,
+    Stop,
+    Page(Page),
+    Turn(i8),
+    Move(By),
+    Enter,
+    Back,
+    Explain,
+    Refresh,
+    Find,
+    Type(Edit),
+    Keep,
+    Sort(i8),
+    Project,
+    Range,
+    Copy,
+    Target(i8),
+    Failure(i8),
+    Match(i8),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum By {
+    Rows(i8),
+    Screens(i8),
+    First,
+    Last,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Edit {
+    Add(char),
+    Back,
+    Word,
+    All,
+}
+
+impl Edit {
+    /// The longest text a field takes.
+    const MOST: usize = 200;
+
+    fn apply(self, text: &mut String) {
+        match self {
+            Self::Add(c) if text.chars().count() < Self::MOST && !c.is_control() => text.push(c),
+            Self::Add(_) => {}
+            Self::Back => {
+                text.pop();
+            }
+            Self::Word => {
+                let kept = text.trim_end().rfind(' ').map_or(0, |at| at + 1);
+                text.truncate(kept);
+            }
+            Self::All => text.clear(),
+        }
+    }
+}
+
+impl App {
+    pub(super) fn act(&mut self, act: Act) -> Vec<Effect> {
+        match act {
+            Act::Quit => return vec![Effect::Quit],
+            Act::Stop => return vec![Effect::Stop],
+            Act::Page(page) => self.go(page),
+            Act::Turn(by) => self.go(self.page.turned(by)),
+            Act::Move(by) => self.shift(by),
+            Act::Enter => return self.deeper(),
+            Act::Back => self.back(),
+            Act::Explain => self.step(Step::Explain),
+            Act::Refresh => {
+                self.say("Reading everything again.");
+                return vec![Effect::Refresh];
+            }
+            Act::Find => self.step(Step::StartFind),
+            Act::Type(edit) => self.typed(edit),
+            Act::Keep => self.keep(),
+            Act::Sort(by) => self.sort(by),
+            Act::Project => self.pick(),
+            Act::Range => self.range(),
+            Act::Copy => return self.copy(),
+            Act::Target(by) => return self.turn_target(by),
+            Act::Failure(by) => {
+                let shown = self.mode.opened_mut().map(|o| o.show_failure(by));
+                if let Some(Err(why)) = shown {
+                    self.say(why);
+                }
+            }
+            Act::Match(by) => self.show_match(by),
+        }
+        Vec::new()
+    }
+
+    /// The key reader offers a step only where the mode knows it, so a refusal has nothing to
+    /// say to a person.
+    pub(super) fn step(&mut self, step: Step) {
+        let _ = self.mode.advance(step);
+    }
+
+    fn typed(&mut self, edit: Edit) {
+        match &mut self.mode {
+            Mode::Finding => {
+                edit.apply(&mut self.state_mut().find);
+                self.need = Need::Person;
+            }
+            Mode::FindingInLog(opened) => {
+                edit.apply(&mut opened.find);
+                opened.find_from_top();
+            }
+            Mode::Picking(picker) => {
+                edit.apply(&mut picker.typed);
+                picker.at = 0;
+            }
+            _ => {}
+        }
+    }
+
+    fn keep(&mut self) {
+        let Mode::Picking(picker) = &self.mode else {
+            self.step(Step::EndFind);
+            return;
+        };
+        let Some(project) = picker.marked().map(|row| row.project.clone()) else {
+            self.say("No project has this name. Esc keeps what was on.");
+            return;
+        };
+        self.scope.project = project;
+        self.need = Need::Person;
+        self.step(Step::Close);
+    }
+
+    fn pick(&mut self) {
+        let Some(cx) = self.cx() else {
+            return;
+        };
+        if cx.facts.names.projects().is_empty() {
+            self.say("No project is known yet. `fastgate run` in one makes it known.");
+            return;
+        }
+        let picker = Picker::new(&cx);
+        self.step(Step::Pick(picker));
+    }
+
+    fn sort(&mut self, by: i8) {
+        let count = self.shown.as_ref().map_or(0, |s| s.fixed.sorts.len());
+        if count == 0 {
+            self.say("This page has one order.");
+            return;
+        }
+        let state = self.state_mut();
+        let steps = count + 1;
+        state.sort = match by {
+            ..0 => (state.sort + steps - 1) % steps,
+            _ => (state.sort + 1) % steps,
+        };
+        // To see the top is why a person sorts.
+        (state.choice, state.top) = (Choice::Lead, 0);
+        self.need = Need::Person;
+    }
+
+    fn range(&mut self) {
+        let why = match self.page {
+            Page::Now => "Now shows this moment.",
+            Page::Improve => "Improve always looks at 7 days, because one day holds too few runs.",
+            Page::Setup => "Setup has no time range.",
+            _ => {
+                self.scope.range = self.scope.range.next();
+                self.need = Need::Person;
+                return;
+            }
+        };
+        self.say(why);
+    }
+
+    fn copy(&mut self) -> Vec<Effect> {
+        let Some(cx) = self.cx() else {
+            return Vec::new();
+        };
+        let copied = match (self.mode.opened(), self.selected(), &self.shown) {
+            (Some(opened), ..) => opened.rerun(),
+            (None, Some(at), Some(shown)) => shown.model.copy(&cx, at),
+            _ => return Vec::new(),
+        };
+        match copy::ready(copied, &cx.doc.folder) {
+            Err(why) => {
+                self.say(&why);
+                Vec::new()
+            }
+            Ok((text, note)) => {
+                self.notice = Some(Notice::Sent {
+                    text: text.clone(),
+                    note,
+                });
+                match self.takes {
+                    copy::Takes::Never => Vec::new(),
+                    _ => vec![Effect::Copy(text)],
+                }
+            }
+        }
+    }
+}

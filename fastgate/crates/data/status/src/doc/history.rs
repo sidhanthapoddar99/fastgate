@@ -61,7 +61,8 @@ pub struct Timings {
 /// The slowest cases and the ones getting slower, across every project.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CaseLists {
-    /// The slowest cases, by their newest time.
+    /// The slowest cases of the machine and the slowest few of each target, in one list, by
+    /// their newest time.
     pub slowest: Vec<CaseTimes>,
     /// The cases whose newest time grew most against their median.
     pub slowing: Vec<CaseTimes>,

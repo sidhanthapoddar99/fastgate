@@ -1,0 +1,272 @@
+=== a gate that failed at 80 by 24 ===
+ 1 Now [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ Runs › studio gate in slot-3, Fri 16:48                     ✗ failed in 3m 26s
+ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161
+   rename returns 200 (left 404, right 200)   in projects::rename_returns_200
+ ! 2 files changed while it ran, so this result is for older code.
+ WHOLE TIME         TESTS                  WRITTEN           MOST MEMORY
+ 3m 26s             1,388 passed           11.4 GB           13.1 of 24.0 GiB
+ usual 2m 44s       ✗ 3 failed, 4 skipped  usual is 8.9 GB   by api
+   Time line       0s                 2m 00s 3m 26s      Took  Result
+ ▌ api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████     2m 56s  ✗ 3 of 1,212
+   and 2 more      web, lint                                   ✓ all passed
+   reused          vector, db-migrations, types             —  ✓ saved 2m 33s+
+ ▌ api   ▓ built 1m 52s   █ tested 1m 04s   9.4 threads busy   wrote 9.6 GB
+   Run it again   fastgate run --no-fail-fast api --case 'projects::…  c copies
+   Log of api                                     lines 4,096 to 4,100 of 4,188
+
+    ---- projects::rename_returns_200 ----
+  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects
+    .rs:161:9:
+  ✗ assertion `left == right` failed: rename returns 200
+      left: 404
+
+ ↑↓ log  Tab target  f failure  / search  c copy  Esc back  ? explain  q quit
+=== a gate that failed at 120 by 40 ===
+ fastgate  1 Now ●3 [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
+
+ Runs › studio gate in slot-3, Fri 16:48, commit 4be19c2                                             ✗ failed in 3m 26s
+
+ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161
+   rename returns 200 (left 404, right 200)   in projects::rename_returns_200
+ ! 2 files changed while it ran, so this result is for older code.
+
+ WHOLE TIME                TESTS                     WRITTEN               MOST MEMORY           THREADS KEPT BUSY
+ 3m 26s                    1,388 passed              11.4 GB               13.1 of 24.0 GiB      12.2 of 32
+ usual 2m 44s + 18s wait   ✗ 3 failed, 4 skipped     usual is 8.9 GB       by one target: api    on average
+
+   Time line       0s               1m 00s           2m 00s      usual ▾3m 26s      Took    Written  Result
+   waited          ·····                                                             18s             for memory
+   got ready            ░░                                                            8s
+ ▌ api                    ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████████████     2m 56s     9.6 GB  ✗ 3 of 1,212
+   web                    ▓▓▓▓▓▓█████████                                            52s     1.7 GB  ✓ 183 passed
+   lint                   ███                                                         9s     100 MB  ✓ passed
+   finished up                                                               ▒        4s
+   reused          vector, db-migrations, types                                        —             ✓ saved 2m 33s+
+
+ ▌ api   ▓ built 1m 52s   █ tested 1m 04s   9.4 threads busy   13.1 GiB of memory   built on disk
+   Run it again   fastgate run --no-fail-fast api --case 'projects::rename_returns_200'                     c copies it
+
+   Log of api                                                                             lines 4,096 to 4,108 of 4,188
+ 4,096
+ 4,097    ---- projects::rename_returns_200 ----
+ 4,098  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:
+ 4,099  ✗ assertion `left == right` failed: rename returns 200
+ 4,100      left: 404
+ 4,101     right: 200
+ 4,102  ✗ test projects::rename_keeps_id ... FAILED
+ 4,103    test billing::case_4102 ... ok
+ 4,104    test billing::case_4103 ... ok
+ 4,105    test billing::case_4104 ... ok
+ 4,106    test billing::case_4105 ... ok
+ 4,107    test billing::case_4106 ... ok
+ 4,108    test billing::case_4107 ... ok
+
+ ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  Esc back  ? explain  q quit
+=== a gate that failed at 160 by 48 ===
+ fastgate  1 Now ●3 [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                                                         dev-desktop · 14:32:07
+
+ Runs › studio gate in slot-3, Fri 16:48, commit 4be19c2                                                                                     ✗ failed in 3m 26s
+
+ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161
+   rename returns 200 (left 404, right 200)   in projects::rename_returns_200
+ ! 2 files changed while it ran, so this result is for older code.
+
+ WHOLE TIME                TESTS                     WRITTEN               MOST MEMORY           THREADS KEPT BUSY
+ 3m 26s                    1,388 passed              11.4 GB               13.1 of 24.0 GiB      12.2 of 32
+ usual 2m 44s + 18s wait   ✗ 3 failed, 4 skipped     usual is 8.9 GB       by one target: api    on average
+
+   Time line       0s            30s            1m 00s        1m 30s         2m 00s        2m 30s   usual ▾     3m 26s      Took    Written  Result
+   waited          ·········                                                                                                 18s             for memory
+   got ready                ░░░                                                                                               8s
+ ▌ api                         ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████████████      2m 56s     9.6 GB  ✗ 3 of 1,212
+   web                         ▓▓▓▓▓▓▓▓▓▓▓██████████████                                                                     52s     1.7 GB  ✓ 183 passed
+   lint                        █████                                                                                          9s     100 MB  ✓ passed
+   finished up                                                                                                      ▒▒        4s
+   reused          vector, db-migrations, types                                                                                —             ✓ saved 2m 33s+
+
+ ▌ api   ▓ built 1m 52s   █ tested 1m 04s   9.4 threads busy   13.1 GiB of memory   built on disk: no RAM budget is set
+   Run it again   fastgate run --no-fail-fast api --case 'projects::rename_returns_200'                                                             c copies it
+
+   Log of api                                                                                                                     lines 4,096 to 4,116 of 4,188
+ 4,096
+ 4,097    ---- projects::rename_returns_200 ----
+ 4,098  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:
+ 4,099  ✗ assertion `left == right` failed: rename returns 200
+ 4,100      left: 404
+ 4,101     right: 200
+ 4,102  ✗ test projects::rename_keeps_id ... FAILED
+ 4,103    test billing::case_4102 ... ok
+ 4,104    test billing::case_4103 ... ok
+ 4,105    test billing::case_4104 ... ok
+ 4,106    test billing::case_4105 ... ok
+ 4,107    test billing::case_4106 ... ok
+ 4,108    test billing::case_4107 ... ok
+ 4,109    test billing::case_4108 ... ok
+ 4,110    test billing::case_4109 ... ok
+ 4,111    test billing::case_4110 ... ok
+ 4,112    test billing::case_4111 ... ok
+ 4,113    test billing::case_4112 ... ok
+ 4,114    test billing::case_4113 ... ok
+ 4,115    test billing::case_4114 ... ok
+ 4,116    test billing::case_4115 ... ok
+
+ ↑↓ log  Tab target  f failure  / search  Enter log only  c copy  Esc back  ? explain  q quit
+=== a gate that passed at 80 by 24 ===
+ 1 Now [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ Runs › fastgate gate in slot-4, 14:19                       ✓ passed in 3m 12s
+ WHOLE TIME         TESTS                  WRITTEN           MOST MEMORY
+ 3m 12s             2,310 passed           5.2 GB            9.3 of 24.0 GiB
+ no usual time yet  6 skipped              to disk           by fastgate
+   Time line       0s                        3m 12s      Took  Result
+   waited          ······                                 37s  for memory
+   got ready             ░                                 7s
+ ▌ fastgate               ▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████     2m 21s  ✓ 2,310 passed
+   typecheck              ████████████████             1m 36s  ✓ passed
+   lint                   ███                             18s  ✓ passed
+   finished up                                    ▒        7s
+   reused          cli, docs, tui, status, store, …         —  ✓ saved 2m 19s
+ ▌ fastgate   ▓ built 1m 20s   █ tested 1m 01s   14.2 threads busy
+   Run it again   fastgate gate                                        c copies
+   Log of fastgate
+   This log is no longer on disk.
+
+
+
+
+
+ Tab target  c copy  Esc back  ? explain  q quit
+=== a check that could not run at 80 by 24 ===
+ 1 Now [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ Runs › cswap gate in main, 13:48                               ! not run in 6s
+ ! gate could not run
+   uv was not found on PATH
+ WHOLE TIME         TESTS                  WRITTEN           MOST MEMORY
+ 6s                 —                      —                 —
+ no usual time yet  no test ran            no target ran     no target ran
+   Time line       0s                         5s 6s      Took  Result
+   got ready       ░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░        6s
+ ▌ gate                                                     —  ! not run
+ ▌ gate   it never started
+   Run it again   fastgate gate                                        c copies
+   Log of gate
+   This log is no longer on disk.
+
+
+
+
+
+
+
+
+ c copy  Esc back  ? explain  q quit
+=== a gate that reused everything at 80 by 24 ===
+ 1 Now [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ Runs › studio gate in slot-3, 13:31                            ✓ passed in 14s
+ WHOLE TIME         TESTS                  WRITTEN           MOST MEMORY
+ 14s                —                      —                 —
+ no usual time yet  every target was reu…  no target ran     no target ran
+   Time line       0s                     10s   14s      Took  Result
+   got ready       ░░░░░░░░░░░░░░░░░░░░░░░░░              11s
+   finished up                              ▒▒▒▒▒▒▒        3s
+   reused          web, vector, db-migrations, api…         —  ✓ saved 6m 00s+
+   Run it again   fastgate gate                                        c copies
+   No log
+   Every target was reused, so there is no new log.
+
+
+
+
+
+
+
+
+
+
+ c copy  Esc back  ? explain  q quit
+=== its log alone at 120 by 40 ===
+ fastgate  1 Now ●3 [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
+
+ Log of api · studio gate in slot-3, Fri 16:48                                            lines 4,096 to 4,130 of 4,188
+ 4,096
+ 4,097    ---- projects::rename_returns_200 ----
+ 4,098  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:
+ 4,099  ✗ assertion `left == right` failed: rename returns 200
+ 4,100      left: 404
+ 4,101     right: 200
+ 4,102  ✗ test projects::rename_keeps_id ... FAILED
+ 4,103    test billing::case_4102 ... ok
+ 4,104    test billing::case_4103 ... ok
+ 4,105    test billing::case_4104 ... ok
+ 4,106    test billing::case_4105 ... ok
+ 4,107    test billing::case_4106 ... ok
+ 4,108    test billing::case_4107 ... ok
+ 4,109    test billing::case_4108 ... ok
+ 4,110    test billing::case_4109 ... ok
+ 4,111    test billing::case_4110 ... ok
+ 4,112    test billing::case_4111 ... ok
+ 4,113    test billing::case_4112 ... ok
+ 4,114    test billing::case_4113 ... ok
+ 4,115    test billing::case_4114 ... ok
+ 4,116    test billing::case_4115 ... ok
+ 4,117    test billing::case_4116 ... ok
+ 4,118    test billing::case_4117 ... ok
+ 4,119    test billing::case_4118 ... ok
+ 4,120    test billing::case_4119 ... ok
+ 4,121    test billing::case_4120 ... ok
+ 4,122    test billing::case_4121 ... ok
+ 4,123    test billing::case_4122 ... ok
+ 4,124    test billing::case_4123 ... ok
+ 4,125    test billing::case_4124 ... ok
+ 4,126    test billing::case_4125 ... ok
+ 4,127    test billing::case_4126 ... ok
+ 4,128    test billing::case_4127 ... ok
+ 4,129    test billing::case_4128 ... ok
+ 4,130    test billing::case_4129 ... ok
+
+ ↑↓ log  Tab target  f failure  / search  c copy  Esc time line  ? explain  q quit
+=== a cause whose run is gone at 120 by 40 ===
+ fastgate  1 Now ●3  2 Runs [3 Errors ✗2] 4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
+
+ Errors › agent-ks rust, its run is no longer listed                                                       ✓ passes now
+
+ ✗ 1 test failed, its place may be in the log below
+   link target `10_setup.md` is missing   in case
+   Met            once, Mon 09:40
+   slot-1         failed Mon 10:30, passed again Mon 11:00
+
+   Run it again   fastgate run --no-fail-fast rust --case 'case'                                            c copies it
+
+   Log of rust
+   This log is no longer on disk.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ c copy  Esc back  ? explain  q quit

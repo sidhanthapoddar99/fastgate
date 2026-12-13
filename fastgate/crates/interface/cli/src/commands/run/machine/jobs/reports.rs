@@ -8,6 +8,7 @@ use fastgate_run::session::StopReason;
 use serde_json::{Value, json};
 use std::fs::File;
 use std::path::Path;
+use std::time::Duration;
 
 pub(super) struct Packet {
     pub(super) worker: JobPacket,
@@ -155,10 +156,10 @@ impl Packet {
         self
     }
 
-    fn with_absence(mut self, target: &str, absence: Absence<'_>) -> Self {
+    fn with_absence(mut self, target: &str, absence: Absence<'_>, wall: Duration) -> Self {
         use std::fmt::Write;
         let mut row = json!({
-            "name": target, "status": "not_run", "tool": null, "wall_ms": 0,
+            "name": target, "status": "not_run", "tool": null, "wall_ms": wall.as_secs_f64() * 1000.0,
             "peak_bytes": null, "peak_scope": "none", "write_bytes": null,
             "write_source": "unknown", "write_reason": "no verified execution",
             "build_placement": null, "build_placement_reason": null,
@@ -290,13 +291,15 @@ impl<'a> Reports<'a> {
 
     pub(super) fn refused(&mut self, target: &str, leaf: Packet) {
         self.unsettled.push(target.into());
-        self.push(
-            leaf.with_unknown_case_counts()
-                .with_absence(target, Absence::Unjudged),
-        );
+        self.push(leaf.with_unknown_case_counts().with_absence(
+            target,
+            Absence::Unjudged,
+            Duration::ZERO,
+        ));
     }
 
-    pub(super) fn missing(&mut self, target: &str, absence: Absence<'_>) {
+    /// `wall`: how long a target worked that was stopped at work, else zero.
+    pub(super) fn missing(&mut self, target: &str, absence: Absence<'_>, wall: Duration) {
         match absence {
             Absence::Unjudged => self.unsettled.push(target.into()),
             Absence::Stopped | Absence::CancelledAfterExec => self.stopped.push(target.into()),
@@ -322,7 +325,7 @@ impl<'a> Reports<'a> {
                 bytes: 0,
                 timing: None,
             }
-            .with_absence(target, absence),
+            .with_absence(target, absence, wall),
         );
     }
 

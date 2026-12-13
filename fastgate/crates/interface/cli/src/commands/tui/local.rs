@@ -1,0 +1,169 @@
+//! What the live view may ask of this program: the end of a log, what a setting does, a saved
+//! theme, and whether someone asked it to stop.
+
+use fastgate_queue::launch::Interrupt;
+use fastgate_tui::{LogText, Scheme};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::Path;
+use std::sync::Arc;
+use std::time::Duration;
+
+/// What the view may ask: a log's end, and the same theme save `tui theme` does.
+pub(super) struct Local {
+    located: Result<fastgate_store::Located, String>,
+    stop: Arc<Interrupt>,
+}
+
+impl Local {
+    /// Turns the requests to stop into a question that the view asks every second, so it can
+    /// give the terminal back first.
+    pub(super) fn new(located: Result<fastgate_store::Located, String>) -> std::io::Result<Self> {
+        let stop = Arc::new(Interrupt::catch()?);
+        let asked = Arc::clone(&stop);
+        std::thread::Builder::new()
+            .name("fastgate-tui-stop".into())
+            .spawn(move || end_anyway(&asked))?;
+        Ok(Self { located, stop })
+    }
+}
+
+/// Ends the program when the view does not end by itself after a request to stop. A terminal
+/// that takes no output, such as one held by Ctrl-S, keeps the view inside a write for ever, and no
+/// other thread can write to it meanwhile. So the shell gets its modes back and no more. Exit 3 is
+/// the one for what could not be finished.
+fn end_anyway(stop: &Interrupt) {
+    while !stop.requested() {
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    std::thread::sleep(GRACE);
+    fastgate_tui::give_back_modes();
+    std::process::exit(3);
+}
+
+/// The view looks every second, and a theme may still be saved for one more.
+const GRACE: Duration = Duration::from_secs(3);
+
+impl fastgate_tui::Actions for Local {
+    /// Reads on a thread of its own and waits at most [`LOG_WAIT`], so a log on a stalled disk
+    /// cannot freeze the view; a read that never ends leaves only that thread behind.
+    fn log(&self, path: &Path, max: usize) -> Result<LogText, String> {
+        let owned = path.to_owned();
+        let (send, receive) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("fastgate-log".into())
+            .spawn(move || drop(send.send(tail(&owned, max))))
+            .map_err(|e| format!("the log could not be read: {e}"))?;
+        match receive.recv_timeout(LOG_WAIT) {
+            Ok(read) => read.map_err(|e| format!("{} could not be read: {e}", path.display())),
+            Err(_) => Err(format!(
+                "{} gave nothing within {} s; its disk may be stalled",
+                path.display(),
+                LOG_WAIT.as_secs()
+            )),
+        }
+    }
+
+    #[cfg(feature = "schema")]
+    fn about(&self, key: &str) -> Result<String, String> {
+        let about = fastgate_workspace::config::explain::explain(key).map_err(|d| d.cause)?;
+        Ok(about.description)
+    }
+
+    #[cfg(not(feature = "schema"))]
+    fn about(&self, _: &str) -> Result<String, String> {
+        Err("this build of fastgate cannot describe a setting".into())
+    }
+
+    fn stop_asked(&self) -> bool {
+        self.stop.requested()
+    }
+
+    fn save_theme(&self, scheme: Scheme) -> Result<String, String> {
+        let located = self.located.as_ref().map_err(Clone::clone)?;
+        super::save(located, scheme.name())
+            .map(|f| f.display().to_string())
+            .map_err(|d| d.cause)
+    }
+}
+
+/// How long the view waits for a run's log.
+const LOG_WAIT: Duration = Duration::from_secs(2);
+
+/// The last `max` bytes of a regular file and the size of the whole. It never follows a link and
+/// never waits on a pipe, because the path comes from the store.
+fn tail(path: &Path, max: usize) -> std::io::Result<LogText> {
+    use fastgate_base::fs::regular::{self, Refused};
+    let mut file = regular::open(path)
+        .map_err(|why| match why {
+            Refused::NotRegular(kind) => {
+                std::io::Error::other(format!("it is not a regular file ({kind})"))
+            }
+            Refused::TooLong => std::io::Error::other("the log is too long to read"),
+            Refused::Failed(error) => error,
+        })?
+        .ok_or(std::io::ErrorKind::NotFound)?;
+    let meta = file.metadata()?;
+    let len = meta.len();
+    let start = len.saturating_sub(max as u64);
+    file.seek(SeekFrom::Start(start))?;
+    let mut bytes = Vec::with_capacity(max);
+    file.take(max as u64).read_to_end(&mut bytes)?;
+    Ok(LogText {
+        text: String::from_utf8_lossy(&bytes).into_owned(),
+        whole: len,
+    })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_log_that_is_a_link_or_a_pipe_is_refused_without_waiting() {
+        use rustix::fs::{FileType, Mode};
+        let dir = tempfile::tempdir().expect("a folder");
+        let real = dir.path().join("real.log");
+        std::fs::write(&real, "secret\n").expect("write");
+        let link = dir.path().join("t.log");
+        std::os::unix::fs::symlink(&real, &link).expect("a link");
+        assert!(tail(&link, 100).is_err(), "a link is not followed");
+        let pipe = dir.path().join("p.log");
+        rustix::fs::mknodat(
+            rustix::fs::CWD,
+            &pipe,
+            FileType::Fifo,
+            Mode::RUSR | Mode::WUSR,
+            0,
+        )
+        .expect("a pipe");
+        let refused = tail(&pipe, 100).expect_err("a pipe is not a log");
+        assert!(
+            refused.to_string().contains("not a regular file"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn a_long_log_gives_its_end_and_the_size_of_the_whole() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("t.log");
+        std::fs::write(&path, "first line\nsecond line\nthird\n").expect("write");
+        let end = tail(&path, 14).expect("read");
+        assert_eq!((end.text.as_str(), end.whole), ("nd line\nthird\n", 29));
+        let all = tail(&path, 1000).expect("read");
+        assert_eq!(all.text, "first line\nsecond line\nthird\n");
+    }
+
+    #[cfg(feature = "schema")]
+    #[test]
+    fn a_setting_is_described_and_a_made_up_one_is_not() {
+        use fastgate_tui::Actions;
+        let local = Local {
+            located: Err("no home".into()),
+            stop: Arc::new(Interrupt::manual()),
+        };
+        assert!(!local.about("test.budget").expect("a key").is_empty());
+        assert!(!local.about("target.api.runner").expect("a key").is_empty());
+        assert!(local.about("no.such-key").is_err());
+    }
+}

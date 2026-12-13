@@ -1,153 +1,177 @@
-//! Numbers as people read them. A value that is not known prints as [`UNKNOWN`], never as 0.
+//! Numbers and times as people read them, and text cut to a width. A value that is not known is
+//! [`UNKNOWN`], never 0.
+
+use ratatui::style::Style;
+use ratatui::text::Span;
 
 /// What a value that could not be read shows.
 pub(crate) const UNKNOWN: &str = "unknown";
 
-/// How long ago, from two times in milliseconds.
-pub(crate) fn ago(then_ms: u64, now_ms: u64) -> String {
-    let ms = now_ms.saturating_sub(then_ms);
-    if ms < 1_000 {
-        "just now".into()
-    } else {
-        format!("{} ago", fastgate_base::format::duration(ms - ms % 1_000))
+/// How long something took: `850ms`, `4.2s`, `58s`, `2m 41s`, `6h 40m`.
+pub(crate) fn took(ms: u64) -> String {
+    let s = ms / 1000;
+    match ms {
+        0..1_000 => format!("{ms}ms"),
+        1_000..10_000 if ms % 1_000 >= 100 => format!("{s}.{}s", ms % 1_000 / 100),
+        1_000..60_000 => format!("{s}s"),
+        60_000..3_600_000 => format!("{}m {:02}s", s / 60, s % 60),
+        _ => format!("{}h {:02}m", number(s / 3600), s % 3600 / 60),
     }
 }
 
-/// A card title's note for a part read less often than the view asks: how often, and how long
-/// ago, so a part read earlier never looks current. Empty while it is read at every tick.
-pub(crate) fn clock_note(clock: Option<&fastgate_status::Clock>, now_ms: u64) -> String {
-    match clock {
-        Some(c) if u128::from(c.every_ms) > crate::EVERY.as_millis() => format!(
-            " · every {} s, read {}",
-            c.every_ms / 1000,
-            ago(c.read_at_ms, now_ms)
-        ),
-        _ => String::new(),
+/// With a comma between thousands: `1,402`.
+pub(crate) fn number(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
+}
+
+/// Bytes on a disk with their unit: `212 MB`, `182 GB`, `63.1 TB`. GB go up to 9,999, so a
+/// week's writes keep the unit of a day's.
+pub(crate) fn disk(bytes: u64) -> String {
+    const KB: u64 = 1_000;
+    const MB: u64 = KB * KB;
+    const GB: u64 = KB * MB;
+    const TB10: u64 = 10_000 * GB;
+    match bytes {
+        0 => "0 GB".into(),
+        1..KB => format!("{bytes} B"),
+        KB..MB => format!("{} kB", bytes / KB),
+        MB..GB => format!("{} MB", bytes / MB),
+        GB..TB10 => format!("{} GB", scaled(bytes, GB)),
+        _ => format!("{} TB", scaled(bytes, GB * KB)),
     }
 }
 
-/// Threads, such as `3.4`.
-pub(crate) fn threads(t: f64) -> String {
-    format!("{t:.1}")
-}
-
-/// A value when it is known, else [`UNKNOWN`].
-pub(crate) fn known<T>(value: Option<T>, show: impl FnOnce(T) -> String) -> String {
-    value.map_or_else(|| UNKNOWN.to_owned(), show)
-}
-
-/// A share in percent, `None` when the whole is zero.
-pub(crate) fn pct(part: f64, whole: f64) -> Option<f64> {
-    (whole > 0.0).then(|| part / whole * 100.0)
-}
-
-/// The change from `before` to `now`, such as `+12%`.
-pub(crate) fn change(now: u64, before: u64) -> String {
-    if before == 0 {
-        return "new".into();
-    }
-    format!(
-        "{:+.0}%",
-        (now as f64 - before as f64) / before as f64 * 100.0
-    )
-}
-
-/// A count with its noun, such as `1 run` or `3 runs`.
-pub(crate) fn count(n: impl Into<u64>, noun: &str) -> String {
-    let n = n.into();
-    if n == 1 {
-        format!("1 {noun}")
-    } else {
-        format!("{n} {noun}s")
+/// `unit`s with one decimal under 100, and none from there on or when it would be a 0 of ten or
+/// more. Rounded down: a number can stand after `at least` or before `+`, and the same bytes must
+/// read the same everywhere.
+fn scaled(n: u64, unit: u64) -> String {
+    let tenths = (u128::from(n) * 10 / u128::from(unit)) as u64;
+    match (n, tenths) {
+        (0, _) => "0".into(),
+        (_, 0) => "<0.1".into(),
+        (_, 1..1_000) if tenths < 100 || !tenths.is_multiple_of(10) => {
+            format!("{}.{}", tenths / 10, tenths % 10)
+        }
+        _ => number(tenths / 10),
     }
 }
 
-/// A worktree by its folder's name, which tells a project's worktrees apart.
-pub(crate) fn folder(path: &std::path::Path) -> String {
-    path.file_name()
-        .map_or_else(|| path.to_string_lossy(), |n| n.to_string_lossy())
-        .into_owned()
+/// The tenths of a number, rounded down. The last bits of a fraction do not count: 22.7 times ten
+/// can be a hair under 227.
+pub(crate) fn tenths(n: f64) -> f64 {
+    (n * 10.0 + 1e-6).floor() / 10.0
 }
 
-/// Where a project's use is measured when other projects' runs hold some of its runs, from its
-/// share: `all` when they hold every one, so it has no use of its own, and the words that say
-/// where. `None` when no other project's run holds any of them.
-pub(crate) struct Elsewhere {
-    pub all: bool,
-    pub text: String,
+/// Memory, as Linux counts it: `11.2 GiB`, and MiB under a tenth of one. Rounded down, because it
+/// can stand after `at least`.
+pub(crate) fn gib(bytes: u64) -> String {
+    let gib = bytes as f64 / f64::from(1u32 << 30);
+    if bytes > 0 && gib < 0.1 {
+        return format!("{} MiB", (bytes >> 20).max(1));
+    }
+    format!("{:.1} GiB", tenths(gib))
 }
 
-pub(crate) fn elsewhere(charged_runs: u32, counted_in: &[String]) -> Option<Elsewhere> {
-    if counted_in.is_empty() {
+/// Threads: `9.4`.
+pub(crate) fn threads(n: f64) -> String {
+    format!("{n:.1}")
+}
+
+/// A share: `30%`, and `<1%` for what is there but small. `None` when there is no whole. Only all
+/// of it is `100%`.
+pub(crate) fn percent(part: u64, whole: u64) -> Option<String> {
+    if whole == 0 {
         return None;
     }
-    let names: Vec<String> = counted_in.iter().map(|p| format!("{p}'s")).collect();
-    let runs = if counted_in.len() == 1 { "run" } else { "runs" };
-    let inside = format!("inside {} {runs}", names.join(" and "));
-    let all = charged_runs == 0;
-    let text = if all {
-        format!("granted and measured {inside}")
-    } else {
-        format!("and more {inside}")
-    };
-    Some(Elsewhere { all, text })
+    let pct = part as f64 / whole as f64 * 100.0;
+    Some(match () {
+        () if part == 0 => "0%".into(),
+        () if pct < 1.0 => "<1%".into(),
+        () if part < whole && pct > 99.0 => "99%".into(),
+        () => format!("{pct:.0}%"),
+    })
 }
 
-/// `text` cut to `width` characters, with an ellipsis when cut.
+/// The same for a part that is a floor: rounded down from 1 % on.
+pub(crate) fn percent_least(part: u64, whole: u64) -> Option<String> {
+    let down = (u128::from(part) * 100).checked_div(u128::from(whole))?;
+    if down == 0 {
+        return percent(part, whole);
+    }
+    Some(format!("{down}%"))
+}
+
+/// `total` split over the parts in proportion, by the largest remainder. An earlier part wins a
+/// tie, so equal input gives equal output.
+pub(crate) fn share_out(parts: &[u64], total: u64) -> Vec<u64> {
+    let whole: u128 = parts.iter().map(|p| u128::from(*p)).sum();
+    if whole == 0 {
+        return vec![0; parts.len()];
+    }
+    let exact = |p: u64| u128::from(p) * u128::from(total);
+    let mut out: Vec<u64> = parts
+        .iter()
+        .map(|p| u64::try_from(exact(*p) / whole).unwrap_or(total))
+        .collect();
+    let mut order: Vec<usize> = (0..parts.len()).collect();
+    order.sort_by_key(|i| std::cmp::Reverse(exact(parts[*i]) % whole));
+    let left = total.saturating_sub(out.iter().sum());
+    for i in order.into_iter().take(usize::try_from(left).unwrap_or(0)) {
+        out[i] += 1;
+    }
+    out
+}
+
+/// `11.2 of 24.0 GiB`: the unit once, when both have it.
+pub(crate) fn gib_of(part: u64, whole: u64) -> String {
+    let (part, whole) = (gib(part), gib(whole));
+    let unit = |text: &str| text.rsplit_once(' ').map(|(_, unit)| unit.to_owned());
+    match part.rsplit_once(' ') {
+        Some((number, own)) if unit(&whole).as_deref() == Some(own) => {
+            format!("{number} of {whole}")
+        }
+        _ => format!("{part} of {whole}"),
+    }
+}
+
+/// A count with its noun: `1 run`, `338 runs`.
+pub(crate) fn count(n: u64, one: &str, many: &str) -> String {
+    format!("{} {}", number(n), if n == 1 { one } else { many })
+}
+
+/// How many columns a terminal gives this text.
+pub(crate) fn cells(text: &str) -> usize {
+    Span::raw(text).width()
+}
+
+/// `text` cut to `width` columns, with `…` when it was cut.
 pub(crate) fn fit(text: &str, width: usize) -> String {
-    if text.chars().count() <= width {
+    if cells(text) <= width {
         return text.to_owned();
     }
-    if width == 0 {
+    let Some(room) = width.checked_sub(1) else {
         return String::new();
+    };
+    let mut out = String::new();
+    let mut used = 0;
+    for g in Span::raw(text).styled_graphemes(Style::new()) {
+        used += cells(g.symbol);
+        if used > room {
+            break;
+        }
+        out.push_str(g.symbol);
     }
-    let mut out: String = text.chars().take(width - 1).collect();
     out.push('…');
     out
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use fastgate_base::format::{bytes, duration};
-
-    #[test]
-    fn units_and_durations_read_as_people_say_them() {
-        assert_eq!(bytes(512), "512 B");
-        assert_eq!(bytes(3 << 29), "1.5 GiB");
-        assert_eq!(duration(850), "850ms");
-        assert_eq!(duration(4_200), "4.2s");
-        assert_eq!(duration(62_000), "1m02s");
-        assert_eq!(duration(7_500_000), "2h05m");
-        assert_eq!(change(110, 100), "+10%");
-        assert_eq!(fit("abcdef", 4), "abc…");
-        assert_eq!(count(1u32, "run"), "1 run");
-        assert_eq!(count(3u32, "run"), "3 runs");
-    }
-
-    #[test]
-    fn a_part_read_less_often_than_the_view_says_how_often_and_how_long_ago() {
-        use fastgate_status::Clock;
-        let every = |every_ms| Clock {
-            read_at_ms: 10_000,
-            every_ms,
-        };
-        assert_eq!(clock_note(None, 12_000), "");
-        assert_eq!(clock_note(Some(&every(1_000)), 12_000), "");
-        assert_eq!(
-            clock_note(Some(&every(2_000)), 10_400),
-            " · every 2 s, read just now"
-        );
-        assert_eq!(
-            clock_note(Some(&every(2_000)), 11_500),
-            " · every 2 s, read 1.0s ago"
-        );
-    }
-
-    #[test]
-    fn an_unknown_value_never_reads_as_zero() {
-        assert_eq!(known(None::<u64>, bytes), UNKNOWN);
-        assert_eq!(known(Some(0u64), bytes), "0 B");
-        assert_eq!(pct(1.0, 0.0), None);
-    }
-}
+mod tests;

@@ -178,6 +178,12 @@ fn supervise(
         root: inputs.loaded.root.clone(),
         commit: inputs.repo.head().ok().flatten(),
         filter: None,
+        args: runview::costs::own_args(
+            "gate",
+            fastgate_run::session::run_redactor(&inputs.loaded.config, None),
+        ),
+        grant_bytes: None,
+        picked: Vec::new(),
     });
     let _logs = runview::managed_logs(&inputs.loaded, &home, None)?;
     if queue.enclosing_for_run(false)?.is_some() || queue.child_memory_budget().is_some() {
@@ -257,6 +263,9 @@ impl Coordinator<'_, '_> {
         }
         let mut lease = admitted?;
         report.lease = Some(id.to_string());
+        if let Some(origin) = &mut report.origin {
+            origin.grant_bytes = Some(lease.memory());
+        }
         launch_worker(&mut lease, binding, timeout, interrupt, report)
     }
 }

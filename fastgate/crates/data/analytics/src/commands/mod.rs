@@ -36,6 +36,8 @@ pub struct Command {
     pub started_ms: i64,
     /// What was asked for, such as `run` or `gate`.
     pub command: String,
+    /// Its own arguments, already free of secrets. `None` when they are not known.
+    pub args: Option<Vec<String>>,
     pub worktree: String,
     pub commit: Option<String>,
     /// The cases asked for, when the command ran only some. Such a pass says nothing of the rest.
@@ -48,6 +50,12 @@ pub struct Command {
     pub parts: Measured<Parts>,
     /// What held it in the queue the longest.
     pub wait_reason: Option<String>,
+    /// The same as one word, as the queue's own report names it.
+    pub wait_kind: Option<String>,
+    /// That files or the compiler changed while it ran, in one sentence.
+    pub edited: Option<String>,
+    /// The memory it was granted, which its targets share.
+    pub grant_bytes: Option<u64>,
     pub targets: Vec<TargetCost>,
     pub reused: Vec<Reused>,
     pub failures: Vec<Failed>,

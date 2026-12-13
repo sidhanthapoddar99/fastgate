@@ -61,8 +61,9 @@ fn insert_command(tx: &Transaction<'_>, c: &Command) -> rusqlite::Result<()> {
     tx.prepare_cached(
         "INSERT INTO command_run (id, project, started_ms, command, worktree, commit_id, fastgate,
            exit, whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns, parts_reason,
-           filter, wait_reason)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)",
+           filter, wait_reason, args, wait_kind, edited, grant_bytes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
+           ?19, ?20, ?21)",
     )?
     .execute(params![
         c.id,
@@ -82,6 +83,12 @@ fn insert_command(tx: &Transaction<'_>, c: &Command) -> rusqlite::Result<()> {
         reason(&c.parts),
         c.filter,
         c.wait_reason,
+        c.args
+            .as_ref()
+            .map(|args| serde_json::json!(args).to_string()),
+        c.wait_kind,
+        c.edited,
+        c.grant_bytes.map(clamp),
     ])?;
     let ended_ms = c
         .started_ms

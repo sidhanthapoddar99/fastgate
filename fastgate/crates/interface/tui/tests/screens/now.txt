@@ -1,0 +1,313 @@
+=== Two wait, 80 by 24 ===
+[1 Now] 2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ What is running, and why is something waiting?        Right now · all projects
+
+ RUNNING         WAITING           PROCESSOR           MEMORY, DISK
+ 3 runs          2 runs            72% of 32 threads   41.3 of 64.0 GiB
+ ! 1 over time   earliest ~28s     fastgate 18.8       writing 212 MB/s
+
+   State      Project    Target    Where   Progress                        Left
+   ⠦ running  agent-ks   rust      main    ████!! 41s of ~30s        ! 11s over
+   ⠦ running  studio     api       slot-3  ████▊─ 1m 52s of ~2m 20s        ~28s
+   ⠦ running  fastgate   gate      slot-4  █───── 34s of ~3m 10s        ~2m 36s
+ ▌ ○ waiting  studio     web       slot-2  waited 48s for memory        in ~28s
+   ○ waiting  fastgate   fastgate  slot-1  waited 12s for threads    in ~2m 36s
+   ✓ passed   studio     gate      slot-2                        2m 41s   14:29
+   ✗ failed   studio     web       slot-3  timed out after 30…      58s   14:24
+   … 8 more, all finished
+
+ ▌ studio · web in slot-2 is first in line
+   Why          it needs 12.0 GiB and 8.1 GiB of fastgate's budget is free
+   Held by      studio · api in slot-3  24.0 GiB  ~28s left, and 2 more
+   Starts       in ~28s at the earliest, by the usual times of what runs now
+
+ ↑↓ select  Enter its runs  / find  c copy  p project  ? explain  q quit
+=== Two wait, 120 by 40 ===
+ fastgate [1 Now ●3] 2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
+
+ What is running, and why is something waiting?                                                Right now · all projects
+
+ RUNNING            WAITING               PROCESSOR                 MEMORY               WRITING TO DISK
+ 3 runs             2 runs                72%, 23.1 of 32 threads   41.3 of 64.0 GiB     212 MB/s
+ ! 1 over its time  earliest start ~28s   fastgate 18.8             fastgate 18.6 GiB    fastgate's part: off in Setup
+
+   State      Project    Target      Worktree  Progress against its usual time                 Left  Threads     Memory
+   ⠦ running  agent-ks   rust        main      ████████████!!!!!!  41s of ~30s           ! 11s over      2.9    1.4 GiB
+   ⠦ running  studio     api         slot-3    ██████████████▍───  1m 52s of ~2m 20s           ~28s      9.6   11.2 GiB
+   ⠦ running  fastgate   gate        slot-4    ███▎──────────────  34s of ~3m 10s           ~2m 36s      6.3    6.0 GiB
+
+                                               Why it waits                                Earliest              Waited
+ ▌ ○ waiting  studio     web         slot-2    it needs 12.0 GiB and 8.1 GiB is free           ~28s                 48s
+   ○ waiting  fastgate   fastgate    slot-1    it needs 8 threads and 4 are free            ~2m 36s                 12s
+
+   Last finished, Enter opens one
+   ✓ passed   studio     gate        slot-2                                              2m 41s   14:29  2 minutes ago
+   ✗ failed   studio     web         slot-3    timed out after 30s waiting for .sideb…      58s   14:24  7 minutes ago
+   ✓ passed   fastgate   gate        slot-4                                              3m 12s   14:22  9 minutes ago
+   ✓ passed   fastgate   fastgate    slot-4                                              2m 52s   14:13  18 minutes ago
+   … 6 more, all finished
+
+ ▌ studio · web in slot-2 is first in line
+   Why          it needs 12.0 GiB and 8.1 GiB of fastgate's budget is free
+   Held by      studio · api in slot-3     10 threads, 24.0 GiB  ~28s left
+                fastgate · gate in slot-4  7 threads, 12.0 GiB   ~2m 36s left
+                agent-ks · rust in main    3 threads, 3.9 GiB    over its usual time
+   Starts       in ~28s at the earliest, by the usual times of what runs now
+   Full reason  fastgate queue why 1a2417b5d8d-43a99                                                        c copies it
+
+   Processor, last 10 minutes   a full column is 32 threads   Memory, last 10 minutes        a full column is 64.0 GiB
+                   ▁▁▂▃▃▃▂▂▁              ▂▂▃▃▃▃▂▁                        ▂▂▂▁▁▁                ▁▁▁▂▂▂▂▂▂▂▂▁▁▁▁
+   everything  ▅▆▇▇█████████▇▇▅▄▄▃▃▃▃▅▅▆████████████ 23.1     everything  █████████▇▇▇▇▆▆▇▇▇▇██████████████████ 41.3
+                      ▁▁▁                   ▁▁▁
+   fastgate    ▃▃▅▆▇███████▇▆▄▃▂▂▁▁▁▂▂▃▄▅▇▇██████▇▆▆ 18.8     fastgate    ▄▄▄▄▃▃▃▂▂▂▁▁▁▁▁▁▁▁▂▂▂▃▃▃▄▄▄▄▄▄▄▄▄▄▃▃▃ 18.6
+               10 minutes ago                    now                      10 minutes ago                    now
+
+ ↑↓ select  Enter its runs  / find  s sort  c copy  p project  ? explain  q quit
+=== Two wait, 160 by 48 ===
+ fastgate [1 Now ●3] 2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                                                         dev-desktop · 14:32:07
+
+ What is running, and why is something waiting?                                                                                        Right now · all projects
+
+ RUNNING            WAITING               PROCESSOR                 MEMORY               WRITING TO DISK
+ 3 runs             2 runs                72%, 23.1 of 32 threads   41.3 of 64.0 GiB     212 MB/s
+ ! 1 over its time  earliest start ~28s   fastgate 18.8             fastgate 18.6 GiB    fastgate's part: off in Setup
+
+   State      Project         Target            Worktree      Progress against its usual time                    Left     Threads              Memory   Started
+   ⠦ running  agent-ks        rust              main          ███████████████!!!!!!  41s of ~30s           ! 11s over    2.9 of 3      1.4 of 3.9 GiB  14:31:25
+   ⠦ running  studio          api               slot-3        ████████████████▉────  1m 52s of ~2m 20s           ~28s   9.6 of 10    11.2 of 24.0 GiB  14:30:14
+   ⠦ running  fastgate        gate              slot-4        ███▊─────────────────  34s of ~3m 10s           ~2m 36s    6.3 of 7     6.0 of 12.0 GiB  14:31:32
+
+                                                              Why it waits                                   Earliest      Waited     Threads, memory     Since
+ ▌ ○ waiting  studio          web               slot-2        it needs 12.0 GiB and 8.1 GiB is free              ~28s         48s       4-8, 12.0 GiB  14:31:18
+   ○ waiting  fastgate        fastgate          slot-1        it needs 8 threads and 4 are free               ~2m 36s         12s       8-16, 6.0 GiB  14:31:54
+
+   Last finished, Enter opens one
+   ✓ passed   studio          gate              slot-2                                                                           2m 41s   14:29  2 minutes ago
+   ✗ failed   studio          web               slot-3        timed out after 30s waiting for .sidebar                              58s   14:24  7 minutes ago
+   ✓ passed   fastgate        gate              slot-4                                                                           3m 12s   14:22  9 minutes ago
+   ✓ passed   fastgate        fastgate          slot-4                                                                           2m 52s   14:13  18 minutes ago
+   ✗ failed   studio          api               slot-2        create returns 201 (left 409, right 201)                           2m 20s   14:04  27 minutes ago
+   ✓ passed   agent-ks        gate              main                                                                                24s   13:55  36 minutes ago
+   ! not run  cswap           gate              main          uv was not found on PATH                                               6s   13:48  44 minutes ago
+   ✓ passed   docs-site       gate              main                                                                                11s   13:40  51 minutes ago
+   ✓ passed   studio          gate              slot-3                                                                              14s   13:31  1 hour ago
+   ✗ failed   studio          api               slot-2        create returns 201 (left 409, right 201)                           2m 31s   13:14  1 hour ago
+
+ ▌ studio · web in slot-2 is first in line
+   Why          it needs 12.0 GiB and 8.1 GiB of fastgate's budget is free
+   Held by      studio · api in slot-3     10 threads, 24.0 GiB  ~28s left
+                fastgate · gate in slot-4  7 threads, 12.0 GiB   ~2m 36s left
+                agent-ks · rust in main    3 threads, 3.9 GiB    over its usual time
+   Starts       in ~28s at the earliest, by the usual times of what runs now
+   Full reason  fastgate queue why 1a2417b5d8d-43a99                                                                                                c copies it
+
+   Processor, last 10 minutes                       a full column is 32 threads   Memory, last 10 minutes                            a full column is 64.0 GiB
+                           ▁  ▁                               ▁▁
+                  ▁▂▂▃▅▆▆▇██████▇▆▆▅▃▂▂▁             ▁▃▄▄▅▇▇▇██████▇▆▅▅▄                        ▇▇▇▆▆▆▅▅▅▄▄▄▃▃▃▂▂▂▂▂▂▂▂▂▂▂ ▃▃▃▄▄▅▅▅▆▆▆▇▇▇▇▇▇▇▇▇▇▇▆▆▆▅▅▅
+   everything    ▇██████████████████████▇▆▆?▄▄▅▅▅▅▇█████████████████████ 23.1     everything    ██████████████████████████?████████████████████████████ 41.3
+
+                     ▁▂▃▃▄▅▅▅▅▅▅▄▄▃▂▁                   ▁▂▃▄▅▅▅▅▅▅▅▄▃▂▁▁
+   fastgate      ▅▅▆▇█████████████████▇▆▅▄▃?▂▂▂▂▂▃▃▄▅▆▇█████████████████ 18.8     fastgate      ▇▆▆▆▆▅▅▅▄▄▃▃▃▂▂▂▂▁▁▁▁▁▁▁▂▂?▂▃▃▃▄▄▄▅▅▆▆▆▆▇▇▇▇▇▇▇▆▆▆▆▅▅▄▄ 18.6
+                 10 minutes ago                                      now                        10 minutes ago                                      now
+
+
+ ↑↓ select  Enter its runs  / find  s sort  c copy  p project  ? explain  q quit
+=== A late run is selected, 120 by 40 ===
+ fastgate [1 Now ●3] 2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
+
+ What is running, and why is something waiting?                                                Right now · all projects
+
+ RUNNING            WAITING               PROCESSOR                 MEMORY               WRITING TO DISK
+ 3 runs             2 runs                72%, 23.1 of 32 threads   41.3 of 64.0 GiB     212 MB/s
+ ! 1 over its time  earliest start ~28s   fastgate 18.8             fastgate 18.6 GiB    fastgate's part: off in Setup
+
+   State      Project    Target      Worktree  Progress against its usual time                 Left  Threads     Memory
+ ▌ ⠦ running  agent-ks   rust        main      ████████████!!!!!!  41s of ~30s           ! 11s over      2.9    1.4 GiB
+   ⠦ running  studio     api         slot-3    ██████████████▍───  1m 52s of ~2m 20s           ~28s      9.6   11.2 GiB
+   ⠦ running  fastgate   gate        slot-4    ███▎──────────────  34s of ~3m 10s           ~2m 36s      6.3    6.0 GiB
+
+                                               Why it waits                                Earliest              Waited
+   ○ waiting  studio     web         slot-2    it needs 12.0 GiB and 8.1 GiB is free           ~28s                 48s
+   ○ waiting  fastgate   fastgate    slot-1    it needs 8 threads and 4 are free            ~2m 36s                 12s
+
+   Last finished, Enter opens one
+   ✓ passed   studio     gate        slot-2                                              2m 41s   14:29  2 minutes ago
+   ✗ failed   studio     web         slot-3    timed out after 30s waiting for .sideb…      58s   14:24  7 minutes ago
+   ✓ passed   fastgate   gate        slot-4                                              3m 12s   14:22  9 minutes ago
+   ✓ passed   fastgate   fastgate    slot-4                                              2m 52s   14:13  18 minutes ago
+   … 6 more, all finished
+
+ ▌ agent-ks · rust in main                                                                                started 14:31
+   Threads      ██████████████████████████████████████▋─  2.9 busy of the 3 threads it holds
+   Memory       ██████████████▎─────────────────────────  1.4 of the 3.9 GiB it holds
+   Holds up     studio · web in slot-2 and fastgate · fastgate in slot-1
+   Last runs    one passed, in 20s, at 13:55
+
+
+
+   Processor, last 10 minutes   a full column is 32 threads   Memory, last 10 minutes        a full column is 64.0 GiB
+                   ▁▁▂▃▃▃▂▂▁              ▂▂▃▃▃▃▂▁                        ▂▂▂▁▁▁                ▁▁▁▂▂▂▂▂▂▂▂▁▁▁▁
+   everything  ▅▆▇▇█████████▇▇▅▄▄▃▃▃▃▅▅▆████████████ 23.1     everything  █████████▇▇▇▇▆▆▇▇▇▇██████████████████ 41.3
+                      ▁▁▁                   ▁▁▁
+   fastgate    ▃▃▅▆▇███████▇▆▄▃▂▂▁▁▁▂▂▃▄▅▇▇██████▇▆▆ 18.8     fastgate    ▄▄▄▄▃▃▃▂▂▂▁▁▁▁▁▁▁▁▂▂▂▃▃▃▄▄▄▄▄▄▄▄▄▄▃▃▃ 18.6
+               10 minutes ago                    now                      10 minutes ago                    now
+
+ ↑↓ select  Enter its runs  / find  s sort  c copy  p project  ? explain  q quit
+=== A finished run is selected, 80 by 24 ===
+[1 Now] 2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ What is running, and why is something waiting?        Right now · all projects
+
+ RUNNING         WAITING           PROCESSOR           MEMORY, DISK
+ 3 runs          2 runs            72% of 32 threads   41.3 of 64.0 GiB
+ ! 1 over time   earliest ~28s     fastgate 18.8       writing 212 MB/s
+
+   ✓ passed   fastgate   gate      slot-4                        3m 12s   14:22
+   ✓ passed   fastgate   fastgate  slot-4                        2m 52s   14:13
+   ✗ failed   studio     api       slot-2  create returns 201…   2m 20s   14:04
+   ✓ passed   agent-ks   gate      main                             24s   13:55
+   ! not run  cswap      gate      main    uv was not found o…       6s   13:48
+   ✓ passed   docs-site  gate      main                             11s   13:40
+   ✓ passed   studio     gate      slot-3                           14s   13:31
+ ▌ ✗ failed   studio     api       slot-2  create returns 201…   2m 31s   13:14
+   … 7 above, 3 running, 2 waiting and 2 finished
+
+ ▌ studio · api in slot-2  ✗ failed                     ended 13:14, 1 hour ago
+   Cause        create returns 201 (left 409, right 201), at
+                crates/api/tests/projects.rs:118
+   Run it again fastgate run api                                       c copies
+
+ ↑↓ select  Enter open  / find  s sort  c copy  p project  ? explain  q quit
+=== Nothing runs, 120 by 40 ===
+ fastgate [1 Now] 2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                    dev-desktop · 14:32:07
+
+ What is running, and why is something waiting?                                                Right now · all projects
+
+ RUNNING            WAITING               PROCESSOR                 MEMORY               WRITING TO DISK
+ none               none                  72%, 23.1 of 32 threads   41.3 of 64.0 GiB     212 MB/s
+                                          fastgate 18.8             fastgate 18.6 GiB    fastgate's part: off in Setup
+
+   Nothing is running. These finished last, Enter opens one:
+   ✓ passed   studio     gate        slot-2                                              2m 41s   14:29  2 minutes ago
+ ▌ ✗ failed   studio     web         slot-3    timed out after 30s waiting for .sideb…      58s   14:24  7 minutes ago
+   ✓ passed   fastgate   gate        slot-4                                              3m 12s   14:22  9 minutes ago
+   ✓ passed   fastgate   fastgate    slot-4                                              2m 52s   14:13  18 minutes ago
+   ✗ failed   studio     api         slot-2    create returns 201 (left 409, right 20…   2m 20s   14:04  27 minutes ago
+   ✓ passed   agent-ks   gate        main                                                   24s   13:55  36 minutes ago
+   ! not run  cswap      gate        main      uv was not found on PATH                      6s   13:48  44 minutes ago
+   ✓ passed   docs-site  gate        main                                                   11s   13:40  51 minutes ago
+   ✓ passed   studio     gate        slot-3                                                 14s   13:31  1 hour ago
+   ✗ failed   studio     api         slot-2    create returns 201 (left 409, right 20…   2m 31s   13:14  1 hour ago
+
+ ▌ studio · web in slot-3  ✗ failed                                                          ended 14:24, 7 minutes ago
+   What broke   1 of 183 tests failed
+   Cause        timed out after 30s waiting for .sidebar, at tests/sidebar.spec.ts:31
+   Run it again fastgate run web                                                                            c copies it
+
+
+
+
+   Processor, last 10 minutes   a full column is 32 threads   Memory, last 10 minutes        a full column is 64.0 GiB
+                      ▁ ▁                    ▁
+                 ▂▃▆▆████▇▆▆▃▂         ▁▄▄▇▇████▇▅▄▅                      ▇▇▇▆▆▅▅▄▃▃▂▂▂▂▂▂▂▂▃▃▄▄▅▆▆▇▇▇▇▇▇▇▆▆▅▅▅
+   everything  ▇███████████████▆▆▄▅▅▅▇██████████████ 23.1     everything  █████████████████████████████████████ 41.3
+
+                   ▂▃▅▅▅▅▅▃▂             ▂▃▄▅▅▅▅▄▂▁▁
+   fastgate    ▄▅▇███████████▇▅▄▃▂▂▂▂▃▅▆████████████ 18.8     fastgate    ▇▆▆▆▅▅▄▃▃▂▂▂▁▁▁▁▂▂▂▃▃▄▅▅▆▆▆▇▇▇▇▆▆▅▅▄▅ 18.6
+               10 minutes ago                    now                      10 minutes ago                    now
+
+
+
+ ↑↓ select  Enter open  / find  s sort  c copy  p project  ? explain  q quit
+=== No usual time, 120 by 40 ===
+ fastgate [1 Now ●2] 2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
+
+ What is running, and why is something waiting?                                                Right now · all projects
+
+ RUNNING            WAITING               PROCESSOR                 MEMORY               WRITING TO DISK
+ 2 runs             1 run                 72%, 23.1 of 32 threads   41.3 of 64.0 GiB     212 MB/s
+                    first waits 48s       fastgate 18.8             fastgate 18.6 GiB    fastgate's part: off in Setup
+
+   State      Project    Target      Worktree  Progress against its usual time                 Left  Threads     Memory
+   ⠦ running  studio     long        slot-1    no usual time yet   1m 52s                         —      1.0     12 MiB
+   ⠦ running  studio     long        slot-2    no usual time yet   34s                            —      1.0     12 MiB
+
+                                               Why it waits                                Earliest              Waited
+ ▌ ○ waiting  studio     web         slot-2    it needs 4 threads and 0 are free            unknown                 48s
+
+   Last finished, Enter opens one
+   ✓ passed   studio     gate        slot-2                                              2m 41s   14:29  2 minutes ago
+   ✗ failed   studio     web         slot-3    timed out after 30s waiting for .sideb…      58s   14:24  7 minutes ago
+   ✓ passed   fastgate   gate        slot-4                                              3m 12s   14:22  9 minutes ago
+   ✓ passed   fastgate   fastgate    slot-4                                              2m 52s   14:13  18 minutes ago
+   ✗ failed   studio     api         slot-2    create returns 201 (left 409, right 20…   2m 20s   14:04  27 minutes ago
+   ✓ passed   agent-ks   gate        main                                                   24s   13:55  36 minutes ago
+   … 4 more, all finished
+
+ ▌ studio · web in slot-2 is first in line
+   Why          it needs 4 threads and 0 are free
+   Held by      studio · long in slot-1  12 threads, 4.0 GiB   no usual time
+                studio · long in slot-2  12 threads, 4.0 GiB   no usual time
+   Starts       nobody knows: a run that holds it has no usual time yet
+   Full reason  fastgate queue why 1a2417b5d8d-43a99                                                        c copies it
+
+
+   Processor, last 10 minutes   a full column is 32 threads   Memory, last 10 minutes        a full column is 64.0 GiB
+                   ▁▁▂▃▃▃▂▂▁              ▂▂▃▃▃▃▂▁                        ▂▂▂▁▁▁                ▁▁▁▂▂▂▂▂▂▂▂▁▁▁▁
+   everything  ▅▆▇▇█████████▇▇▅▄▄▃▃▃▃▅▅▆████████████ 23.1     everything  █████████▇▇▇▇▆▆▇▇▇▇██████████████████ 41.3
+                      ▁▁▁                   ▁▁▁
+   fastgate    ▃▃▅▆▇███████▇▆▄▃▂▂▁▁▁▂▂▃▄▅▇▇██████▇▆▆ 18.8     fastgate    ▄▄▄▄▃▃▃▂▂▂▁▁▁▁▁▁▁▁▂▂▂▃▃▃▄▄▄▄▄▄▄▄▄▄▃▃▃ 18.6
+               10 minutes ago                    now                      10 minutes ago                    now
+
+ ↑↓ select  Enter its runs  / find  s sort  c copy  p project  ? explain  q quit
+=== Nothing could be read, 80 by 24 ===
+[1 Now] 2 Runs  3 Errors ?  4 Speed  5 Disk  6 Improve  7 Setup
+
+ What is running, and why is something waiting?        Right now · all projects
+
+ RUNNING         WAITING           PROCESSOR           MEMORY, DISK
+ unknown         unknown           unknown             unknown
+                                   fastgate unknown    disk speed unknown
+
+   What runs now is unknown
+ ▌ ? the store is locked
+
+ ▌ The queue could not be read
+   Why          the store is locked
+   Ask it       fastgate queue                                         c copies
+
+
+   The kept runs are unknown: the store is locked.
+
+
+
+
+
+
+ c copy  ? explain  q quit
+=== A new machine, 80 by 24 ===
+[1 Now] 2 Runs  3 Errors  4 Speed  5 Disk  6 Improve  7 Setup !1       14:32:07
+
+ What is running, and why is something waiting?        Right now · all projects
+
+ RUNNING         WAITING           PROCESSOR           MEMORY, DISK
+ none            none              72% of 32 threads   41.3 of 64.0 GiB
+                                   fastgate 0          writing 212 MB/s
+
+   Nothing is running.
+   Start one with  fastgate run
+
+   Processor, last 10 minutes             Memory, last 10 minutes
+
+                ▁▄▇█▇▄▁   ▁▅▇█▇▄                       ▇▆▅▃▂▂▂▂▃▅▆▇▇▇▆▅
+   everything   ███████▆▅▆██████ 23.1     everything   ████████████████ 41.3
+
+                 ▁▄▅▄▁     ▂▄▅▄▁
+   fastgate     ▆█████▆▃▂▃▆█████ 18.8     fastgate     ▆▅▄▃▂▁▁▂▃▄▅▆▇▆▆▅ 18.6
+                earlier      now                       earlier      now
+
+
+
+
+ ? explain  q quit

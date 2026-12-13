@@ -112,4 +112,4 @@ fn glimpse(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

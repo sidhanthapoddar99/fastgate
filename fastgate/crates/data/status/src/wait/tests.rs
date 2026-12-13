@@ -2,7 +2,7 @@ use super::*;
 use crate::doc::{Budget, Clock, Waiting};
 use std::path::PathBuf;
 
-fn view(running: Vec<Running>, waiting: Vec<Waiting>) -> QueueView {
+pub(crate) fn view(running: Vec<Running>, waiting: Vec<Waiting>) -> QueueView {
     QueueView {
         clock: Clock {
             read_at_ms: 0,
@@ -27,7 +27,7 @@ fn view(running: Vec<Running>, waiting: Vec<Waiting>) -> QueueView {
     }
 }
 
-fn holder(target: &str, usual_ms: Option<u64>, claim: bool) -> Running {
+pub(crate) fn holder(target: &str, usual_ms: Option<u64>, claim: bool) -> Running {
     Running {
         run: format!("{target}-run"),
         project: "p".into(),

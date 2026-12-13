@@ -2,7 +2,7 @@
 
 use super::{CaseHistory, CaseStats, Stats};
 use crate::Reader;
-use crate::store::{CASE_KEYS_SCHEMA, COMPLETION_SCHEMA, MIGRATIONS, TIMINGS_SCHEMA};
+use crate::store::{BUSY_TIMEOUT, CASE_KEYS_SCHEMA, COMPLETION_SCHEMA, MIGRATIONS, TIMINGS_SCHEMA};
 use fastgate_store::{Area, Home};
 use rusqlite::Connection;
 use std::collections::BTreeMap;
@@ -19,13 +19,21 @@ pub fn open_reader(home: &Home) -> fastgate_diag::Result<Option<Reader>> {
 /// As [`open_reader`], for a home that may not exist yet, so a command that only reads never
 /// creates one: no home is `None`, as no store is.
 pub fn open_reader_at(home_root: &Path) -> fastgate_diag::Result<Option<Reader>> {
+    open_reader_within(home_root, BUSY_TIMEOUT)
+}
+
+/// As [`open_reader_at`], but it gives up after `wait` on a store that another program has locked.
+pub fn open_reader_within(
+    home_root: &Path,
+    wait: Duration,
+) -> fastgate_diag::Result<Option<Reader>> {
     let path = Area::Store.path(home_root);
     if !path.exists() {
         return Ok(None);
     }
     // An interrupted first setup leaves a file with no schema; the next writer finishes it, so
     // until then there is no history, never an error that stops the run before the writer.
-    let reader = match Reader::open(&path, MIGRATIONS) {
+    let reader = match Reader::open_wait(&path, MIGRATIONS, wait) {
         Ok(r) => r,
         Err(d) if d.code.id == fastgate_diag::codes::home::STORE_NOT_SET_UP.id => return Ok(None),
         Err(d) => return Err(d),

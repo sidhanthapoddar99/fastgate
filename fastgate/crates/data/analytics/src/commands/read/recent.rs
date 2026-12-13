@@ -2,6 +2,7 @@
 
 use super::{duration, lines, measured, parts, unsigned};
 use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost};
+use crate::store::ASKED_SCHEMA;
 use rusqlite::{Connection, Row, params};
 
 /// The newest `limit` commands that started before `before_ms`.
@@ -10,12 +11,20 @@ pub(super) fn recent(
     limit: usize,
     before_ms: i64,
 ) -> rusqlite::Result<Vec<Command>> {
-    let mut statement = conn.prepare(
+    let asked =
+        conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))? >= ASKED_SCHEMA;
+    // A store that no command of this build has written yet lacks the newest columns.
+    let newest = |columns: &'static str, absent: &'static str| if asked { columns } else { absent };
+    let mut statement = conn.prepare(&format!(
         "SELECT id, project, started_ms, command, worktree, commit_id, filter, fastgate, exit,
            whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns, parts_reason,
-           wait_reason
+           wait_reason, {}
          FROM command_run WHERE started_ms < ?2 ORDER BY started_ms DESC, id DESC LIMIT ?1",
-    )?;
+        newest(
+            "args, wait_kind, edited, grant_bytes",
+            "NULL, NULL, NULL, NULL"
+        )
+    ))?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut out = statement
         .query_map(params![limit, before_ms], command)?
@@ -71,6 +80,12 @@ fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
         whole: duration(row, 9)?.unwrap_or_default(),
         parts: measured(parts(row, 10)?, row.get(15)?),
         wait_reason: row.get(16)?,
+        args: row
+            .get::<_, Option<String>>(17)?
+            .and_then(|args| serde_json::from_str(&args).ok()),
+        wait_kind: row.get(18)?,
+        edited: row.get(19)?,
+        grant_bytes: row.get::<_, Option<i64>>(20)?.map(unsigned),
         targets: Vec::new(),
         reused: Vec::new(),
         failures: Vec::new(),

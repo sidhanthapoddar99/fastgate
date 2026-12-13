@@ -1,0 +1,119 @@
+//! Moving: the selected row, the log, the matches in it, the list of projects and the help.
+
+use super::By;
+use crate::app::App;
+use crate::app::mode::Mode;
+use crate::app::trail::Choice;
+use crate::pages::opened;
+use crate::shell::{help, layout};
+
+impl App {
+    pub(super) fn shift(&mut self, by: By) {
+        match &mut self.mode {
+            Mode::Page | Mode::Finding => self.shift_row(by),
+            Mode::Picking(picker) => {
+                let rows = picker.shown().len();
+                picker.at = moved(picker.at, rows, 10, by);
+            }
+            Mode::FindingInLog(_) => match by {
+                By::Rows(by) | By::Screens(by) => self.show_match(by),
+                By::First | By::Last => {}
+            },
+            Mode::Opened(_) => self.shift_log(by),
+            Mode::Explaining { .. } => self.shift_help(by),
+        }
+    }
+
+    /// Any of these pins the row it lands on, except the way back to the page's own first row.
+    fn shift_row(&mut self, by: By) {
+        let Some(at) = self.position() else {
+            return;
+        };
+        if by == By::First {
+            self.state_mut().choice = Choice::Lead;
+            self.state_mut().top = 0;
+            return;
+        }
+        let screen = layout::Body::of(self).map_or(1, |body| body.plan.rows());
+        let Some(shown) = &self.shown else {
+            return;
+        };
+        let at = moved(at, shown.rows.len(), screen, by);
+        if let Some(key) = shown.keys().get(at).map(|key| (*key).clone()) {
+            self.state_mut().choice = Choice::Row { key, at };
+        }
+    }
+
+    fn shift_log(&mut self, by: By) {
+        let room = layout::opened_room(self.size);
+        let (Some(opened), Some(cx)) = (self.mode.opened(), self.cx()) else {
+            return;
+        };
+        if opened.log.read().is_none() {
+            return;
+        }
+        let rows = opened::log_rows(&cx, opened, room).max(1);
+        let last = opened::last_top(&cx, opened, room);
+        let top = match by {
+            By::Last => last,
+            // A match can stand below the last screen's top, and a step down does not go up.
+            by => moved(opened.top, last.max(opened.top) + 1, rows, by),
+        };
+        if let Some(opened) = self.mode.opened_mut() {
+            opened.top = top;
+        }
+    }
+
+    fn shift_help(&mut self, by: By) {
+        let rows = usize::from(layout::Frame::of(self.size).page.height);
+        let lines = help::lines(self).len();
+        if let Mode::Explaining { top, .. } = &mut self.mode {
+            *top = moved(*top, (lines + 1).saturating_sub(rows), rows, by);
+        }
+    }
+
+    pub(super) fn show_match(&mut self, by: i8) {
+        let Some(opened) = self.mode.opened_mut() else {
+            return;
+        };
+        let empty = opened.find.is_empty();
+        match opened.show_match(by) {
+            None if empty => self.say("Nothing to look for yet. / searches the log."),
+            None => self.say("The log does not hold this text."),
+            Some(true) if by > 0 => self.say("Back to the first match."),
+            Some(true) => self.say("Back to the last match."),
+            Some(false) => {}
+        }
+    }
+
+    /// Keeps the selected row in view. A window too small to show the table moves nothing, so the
+    /// same rows are there when it grows again.
+    pub(in crate::app) fn scroll(&mut self) {
+        if !layout::fits(self.size) {
+            return;
+        }
+        if let Some(body) = layout::Body::of(self) {
+            self.state_mut().top = body.plan.top;
+        }
+    }
+}
+
+/// `at` after the move, among `count` places with `screen` of them in view. A screen moves one
+/// less than it shows, so one row stays to read on from.
+fn moved(at: usize, count: usize, screen: usize, by: By) -> usize {
+    let last = count.saturating_sub(1);
+    let step = |by: i8, by_one: usize| {
+        let far = usize::from(by.unsigned_abs()) * by_one;
+        match by {
+            ..0 => at.saturating_sub(far),
+            _ => at.saturating_add(far),
+        }
+    };
+    let to = match by {
+        By::Rows(by) => step(by, 1),
+        By::Screens(by) => step(by, screen.saturating_sub(1).max(1)),
+        By::First => 0,
+        By::Last => last,
+    };
+    to.min(last)
+}

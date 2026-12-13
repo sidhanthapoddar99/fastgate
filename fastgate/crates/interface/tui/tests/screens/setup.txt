@@ -1,0 +1,190 @@
+=== One ability is off, 80 by 24 ===
+ 1 Now  2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ What is fastgate using here?             ~/projects/fastgate/.worktrees/slot-3
+
+ VERSION              ABILITIES               SETTINGS         MACHINES
+ 0.1.230              4 of 5 on               64               none
+ 1 older this week    ! 1 can be turned on    7 changed        runs stay here
+
+ ▌ ! off      Bytes a run is writing right now
+   ✓ on       4 more: whole runs, memory watch, write limit, disk wear
+   theme      violet, 1 of 6      ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒
+
+   Setting, changed ones first     Value            Set in
+   database.main.build-env.API_T…  hidden           fastgate.toml:31
+   general.id                      fastgate         fastgate.toml:2
+   reserve.cpu                     8 threads        ~/.fastgate/fastgate.toml:3
+   reserve.memory                  16 GiB           ~/.fastgate/fastgate.toml:4
+   … 60 more
+
+ ▌ Bytes a run is writing right now: off
+   Why           systemd does not share the disk counter with your user
+   Turn it on    fastgate doctor --fix io-accounting                c copies it
+
+ ↑↓ select  / find  c copy  ? explain  q quit
+=== One ability is off, 120 by 40 ===
+ fastgate  1 Now ●3  2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
+
+ What is fastgate using here?                                                     ~/projects/fastgate/.worktrees/slot-3
+
+ VERSION                        ABILITIES                   SETTINGS                      OTHER MACHINES
+ 0.1.230                        4 of 5 on                   64                            none
+ 1 older one ran this week      ! 1 can be turned on        7 changed from default        runs stay on this one
+
+   What this machine can do
+ ▌ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user
+   ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together
+   ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory
+   ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program
+   ✓ on       How worn the disk is                  the disk says so itself, and no password is needed
+
+   Look
+   theme      violet, 1 of 6                        ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒   Enter takes the next one
+
+   Settings in force, changed ones first
+   Setting                                 Value                      Set in
+   database.main.build-env.API_TOKEN       hidden, maybe secret       fastgate.toml:31
+   general.id                              fastgate                   fastgate.toml:2
+   reserve.cpu                             8 threads                  ~/.fastgate/fastgate.toml:3
+   reserve.memory                          16 GiB                     ~/.fastgate/fastgate.toml:4
+   retention.keep-days                     14                         ~/.fastgate/fastgate.toml:9
+   target.fastgate.runner                  rust                       fastgate.toml:11
+   test.budget                             1s                         fastgate.toml:6
+   beta.intelligence.enabled               no                         default
+   cache.default-excludes                  yes                        default
+   cache.env-mode                          inherit                    default
+   cache.exclude                           none                       default
+   … 53 more
+
+ ▌ Bytes a run is writing right now: off
+   Why           systemd does not share the disk counter with your user
+   Without it    Now cannot show how fast fastgate writes. The total of each run still works.
+   Turn it on    fastgate doctor --fix io-accounting                                                        c copies it
+                 It asks before it changes anything, and works after a restart.
+
+ ↑↓ select  / find  c copy  ? explain  q quit
+=== One ability is off, 160 by 48 ===
+ fastgate  1 Now ●3  2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                                                         dev-desktop · 14:32:07
+
+ What is fastgate using here?                                                                                             ~/projects/fastgate/.worktrees/slot-3
+
+ VERSION                        ABILITIES                   SETTINGS                      OTHER MACHINES
+ 0.1.230                        4 of 5 on                   64                            none
+ 1 older one ran this week      ! 1 can be turned on        7 changed from default        runs stay on this one
+
+   What this machine can do
+ ▌ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user
+   ✓ on       Stop and measure each run as a whole  systemd keeps each run's programs together
+   ✓ on       Hold new runs when memory is short    Linux says when programs must wait for memory
+   ✓ on       Hold a run to its write limit         fastgate counts as it runs, and can miss a very short program
+   ✓ on       How worn the disk is                  the disk says so itself, and no password is needed
+
+   Look
+   theme      violet, 1 of 6                        ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒   Enter takes the next one
+
+   Settings in force, changed ones first
+   Setting                                 Value                                          Set in
+   database.main.build-env.API_TOKEN       hidden, maybe secret                           fastgate.toml:31
+   general.id                              fastgate                                       fastgate.toml:2
+   reserve.cpu                             8 threads                                      ~/.fastgate/fastgate.toml:3
+   reserve.memory                          16 GiB                                         ~/.fastgate/fastgate.toml:4
+   retention.keep-days                     14                                             ~/.fastgate/fastgate.toml:9
+   target.fastgate.runner                  rust                                           fastgate.toml:11
+   test.budget                             1s                                             fastgate.toml:6
+   beta.intelligence.enabled               no                                             default
+   cache.default-excludes                  yes                                            default
+   cache.env-mode                          inherit                                        default
+   cache.exclude                           none                                           default
+   cache.git-ignore                        yes                                            default
+   cache.include-ignored                   none                                           default
+   cache.pass-env                          none                                           default
+   cache.strip-session-env                 none                                           default
+   database.main.description               empty                                          default
+   database.main.image                     postgres:18                                    default
+   database.main.initdb-args               none                                           default
+   database.main.schemas                   none                                           default
+   … 45 more
+
+ ▌ Bytes a run is writing right now: off
+   Why           systemd does not share the disk counter with your user
+   Without it    Now cannot show how fast fastgate writes. The total of each run still works.
+   Turn it on    fastgate doctor --fix io-accounting                                                                                                c copies it
+                 It asks before it changes anything, and works after a restart.
+
+ ↑↓ select  / find  c copy  ? explain  q quit
+=== A setting is selected, 80 by 24 ===
+ 1 Now  2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ What is fastgate using here?             ~/projects/fastgate/.worktrees/slot-3
+
+ VERSION              ABILITIES               SETTINGS         MACHINES
+ 0.1.230              4 of 5 on               64               none
+ 1 older this week    ! 1 can be turned on    7 changed        runs stay here
+
+   Setting, changed ones first     Value            Set in
+ ▌ test.budget                     1s               fastgate.toml:6
+
+ ▌ test.budget: 1s                                       set in fastgate.toml:6
+   What it does  What test.budget does.
+
+
+
+
+
+
+
+
+
+ find: budget   1 of 67 match
+ / find  c copy  ? explain  Esc clear find  q quit
+=== The theme is selected, 80 by 24 ===
+ 1 Now  2 Runs  3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+
+ What is fastgate using here?             ~/projects/fastgate/.worktrees/slot-3
+
+ VERSION              ABILITIES               SETTINGS         MACHINES
+ 0.1.230              4 of 5 on               64               none
+ 1 older this week    ! 1 can be turned on    7 changed        runs stay here
+
+   ! off      Bytes a run is writing right now
+   ✓ on       4 more: whole runs, memory watch, write limit, disk wear
+ ▌ theme      violet, 1 of 6      ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒
+
+   Setting, changed ones first     Value            Set in
+   database.main.build-env.API_T…  hidden           fastgate.toml:31
+   general.id                      fastgate         fastgate.toml:2
+   reserve.cpu                     8 threads        ~/.fastgate/fastgate.toml:3
+   reserve.memory                  16 GiB           ~/.fastgate/fastgate.toml:4
+   … 60 more
+
+ ▌ Theme: violet, 1 of 6                                   violet on blue-black
+   Enter         takes the next one, blue
+   Saved in      tui.toml in fastgate's home, for every project
+
+ ↑↓ select  Enter change theme  / find  c copy  ? explain  q quit
+=== Nothing could be read, 80 by 24 ===
+ 1 Now  2 Runs  3 Errors ?  4 Speed  5 Disk  6 Improve  7 Setup
+
+ What is fastgate using here?             ~/projects/fastgate/.worktrees/slot-3
+
+ VERSION              ABILITIES               SETTINGS         MACHINES
+ 0.1.230              unknown                 unknown          none
+ older ones unknown   none could be checked                    runs stay here
+
+ ▌ ? unknown  Stop and measure each run as a whole
+   ? unknown  Bytes a run is writing right now
+   ? unknown  Hold new runs when memory is short
+   ? unknown  Hold a run to its write limit
+   ? unknown  How worn the disk is
+   theme      violet, 1 of 6      ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒
+
+   The settings could not be read
+   ! the store is locked
+
+ ▌ Stop and measure each run as a whole: unknown
+   Why           the store is locked
+
+
+
+ ↑↓ select  / find  ? explain  q quit

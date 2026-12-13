@@ -43,6 +43,7 @@ fn command(id: &str, started_ms: i64) -> Command {
         project: "p".into(),
         started_ms,
         command: "run".into(),
+        args: None,
         worktree: "/w".into(),
         commit: None,
         filter: None,
@@ -51,6 +52,9 @@ fn command(id: &str, started_ms: i64) -> Command {
         whole: Duration::from_secs(4),
         parts: Err("the stages were left out".into()),
         wait_reason: None,
+        wait_kind: None,
+        edited: None,
+        grant_bytes: None,
         targets: Vec::new(),
         reused: Vec::new(),
         failures: Vec::new(),
@@ -373,6 +377,89 @@ fn a_store_of_the_first_commands_schema_keeps_its_commands_and_disks() {
     );
 }
 
+/// A view of this build can be opened before any command of it has run.
+#[test]
+fn a_store_that_only_the_build_before_wrote_is_read_whole() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("store.sqlite");
+    let mut before = Store::open_at(&path, &MIGRATIONS[..9]).expect("before");
+    before
+        .batch(|tx| {
+            tx.execute_batch(&format!(
+                "INSERT INTO command_run (id, project, started_ms, command, worktree, fastgate,
+                   exit, whole_ns) VALUES ('a', 'p', {NOON}, 'run', '/w', '0', 0, 1);
+                 INSERT INTO command_target (command_id, kind, target, status, wall_ns)
+                   VALUES ('a', 'test', 't', 'passed', 5);"
+            ))
+        })
+        .expect("rows");
+    let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+    let read = read(&reader, NOW, (5, 5)).expect("read").expect("kept");
+    let [command] = read.commands.as_slice() else {
+        panic!("{:?}", read.commands);
+    };
+    assert_eq!((&command.args, &command.edited), (&None, &None));
+    assert_eq!(command.grant_bytes, None);
+}
+
+#[test]
+fn the_wall_time_of_measured_runs_is_known_only_when_every_one_is_kept() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let ms = Duration::from_millis;
+    for (id, wall, cpu) in [("a", 300, true), ("b", 500, false), ("c", 700, true)] {
+        let mut c = command(id, NOON);
+        c.targets.push(TargetCost {
+            wall: ms(wall),
+            cpu: if cpu {
+                Ok(Busy {
+                    cpu: ms(2 * wall),
+                    waiting: None,
+                })
+            } else {
+                Err("no cgroup measured it".into())
+            },
+            ..cost("t", Ok(1))
+        });
+        keep(&mut store, &c);
+    }
+    let day = || {
+        let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
+        let read = read(&reader, NOW, (0, 0)).expect("read").expect("kept");
+        (read.days[0].cpu, read.days[0].cpu_wall)
+    };
+    assert_eq!(day(), (ms(2_000), Some(ms(1_000))));
+    store
+        .batch(|tx| tx.execute("DELETE FROM command_run WHERE id = 'a'", []))
+        .expect("gone");
+    assert_eq!(day(), (ms(2_000), None));
+}
+
+#[test]
+fn the_wall_time_of_split_runs_leaves_out_a_run_that_did_not_split_its_time() {
+    let dir = tempfile::tempdir().expect("temp");
+    let mut store = open(dir.path());
+    let ms = Duration::from_millis;
+    for (id, wall, split) in [("a", 300, true), ("b", 500, false), ("c", 700, true)] {
+        let mut c = command(id, NOON);
+        c.targets.push(TargetCost {
+            wall: ms(wall),
+            phases: if split {
+                Ok(Phases::default())
+            } else {
+                Err("it was stopped".into())
+            },
+            ..cost("t", Ok(1))
+        });
+        keep(&mut store, &c);
+    }
+    let reader = Reader::open(&dir.path().join("store.sqlite"), MIGRATIONS).expect("reader");
+    let read = read(&reader, NOW, (0, 0)).expect("read").expect("kept");
+    let day = &read.days[0];
+    assert_eq!((day.wall, day.phases_unknown), (ms(1_500), 1));
+    assert_eq!(day.phases_wall, Some(ms(1_000)));
+}
+
 #[test]
 fn a_reading_dated_ahead_blocks_no_later_one_and_its_day_is_not_shown() {
     let booted = NOON - 5 * DAY;
@@ -479,12 +566,28 @@ fn a_restart_counts_from_zero_and_marks_the_day_whose_end_was_lost() {
 }
 
 #[test]
-fn a_counter_that_goes_back_in_one_boot_never_adds_a_huge_number() {
+fn a_lower_counter_in_one_boot_is_an_older_reading_and_adds_nothing() {
+    let terabytes = 3_000_000_000_000;
+    let booted = NOON - 5 * DAY;
+    let readings = [
+        reading("a", booted, NOON, terabytes),
+        reading("a", booted, NOON + 5, terabytes + 500_000),
+        // A run that ended at the same time, with its counter read first and its clock last.
+        reading("a", booted, NOON + 6, terabytes + 400_000),
+        reading("a", booted, NOON + 7, terabytes + 600_000),
+    ];
+    assert_eq!(days(&readings), [(600_000, false)]);
+}
+
+#[test]
+fn a_disk_attached_again_makes_its_day_a_floor() {
     let readings = [
         reading("a", NOON - 10, NOON, 4_000_000_000),
-        reading("a", NOON - 10, NOON + 1, 70),
+        reading("a", NOON - 10, NOON + 3_600_000, 70),
+        // Counting goes on from there.
+        reading("a", NOON - 10, NOON + 3_700_000, 170),
     ];
-    assert_eq!(days(&readings), [(4_000_000_070, true)]);
+    assert_eq!(days(&readings), [(4_000_000_100, true)]);
 }
 
 #[test]
@@ -496,7 +599,11 @@ fn what_was_written_reads_back_whole() {
     let mut c = command("a", now - 5_000);
     c.commit = Some("abc".into());
     c.filter = Some("--case x".into());
-    c.wait_reason = Some("memory".into());
+    c.wait_reason = Some("8 GiB is free".into());
+    c.wait_kind = Some("memory".into());
+    c.args = Some(vec!["--set".into(), "a = \"b c\"".into()]);
+    c.edited = Some("Files changed.".into());
+    c.grant_bytes = Some(1 << 33);
     c.exit = 1;
     c.parts = Ok(Parts {
         waited: ms(1_000),
@@ -521,7 +628,7 @@ fn what_was_written_reads_back_whole() {
                 build: Some(ms(3_000)),
                 ..Phases::default()
             }),
-            placement: Some(("disk".into(), None)),
+            placement: Some(("disk".into(), Some("no budget".into()))),
             peak_bytes: Some(7),
             log: Some("/l".into()),
             ..cost("api", Ok(5))
@@ -573,8 +680,7 @@ fn what_was_written_reads_back_whole() {
 fn a_store_an_older_build_made_holds_no_commands_and_says_so() {
     let dir = tempfile::tempdir().expect("temp");
     let path = dir.path().join("store.sqlite");
-    let older = MIGRATIONS.len() - 1;
-    drop(Store::open_at(&path, &MIGRATIONS[..older]).expect("older"));
+    drop(Store::open_at(&path, &MIGRATIONS[..7]).expect("older"));
     let reader = Reader::open(&path, MIGRATIONS).expect("reader");
     assert_eq!(read(&reader, NOW, (10, 10)).expect("read"), None);
 }
@@ -582,12 +688,13 @@ fn a_store_an_older_build_made_holds_no_commands_and_says_so() {
 #[test]
 fn a_view_counts_a_disk_up_to_now_as_the_next_record_will() {
     let before = NOON - DAY;
-    let histories: [&[DiskReading]; 5] = [
+    let histories: [&[DiskReading]; 6] = [
         &[],
         &[reading("a", before, NOON - 9, 900)],
         &[reading("a", before, before + 5, 900)],
         &[reading("b", before, NOON - 9, 900)],
         &[reading("a", before, NOON - 9, 9_000)],
+        &[reading("a", before, NOON - 600_000, 9_000)],
     ];
     for history in histories {
         for booted in [before, NOON - 20] {
