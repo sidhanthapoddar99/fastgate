@@ -43,6 +43,7 @@ const KEYS: &[(&str, &str)] = &[
     ("source", "'.'"),
     ("preset", "'a'"),
     ("configure", "['a']"),
+    ("share-compiles", "true"),
     ("mode", "'edit'"),
 ];
 
@@ -56,7 +57,14 @@ fn a_key_another_runner_reads_is_refused_by_name() {
         ("bun", &[&web[..], &["isolate"]].concat()),
         (
             "cmake",
-            &["args", "profile", "source", "preset", "configure"],
+            &[
+                "args",
+                "profile",
+                "source",
+                "preset",
+                "configure",
+                "share-compiles",
+            ],
         ),
         ("dotnet", &["cwd", "project-file", "args", "profile"]),
         ("unity", &["cwd", "executable", "mode"]),

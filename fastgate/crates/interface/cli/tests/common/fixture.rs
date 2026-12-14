@@ -65,7 +65,7 @@ pub(crate) fn command_in(dir: &Path, home: &Path, runtime: &Path) -> Command {
             cmd.env_remove(&k);
         }
     }
-    cmd.envs(tool_homes());
+    cmd.envs(tool_homes()).envs(super::NO_NETWORK);
     cmd.env("HOME", home)
         .env("FASTGATE_HOME", home)
         .env("FASTGATE_PRIVATE_QUEUE", runtime)

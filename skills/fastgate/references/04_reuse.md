@@ -322,7 +322,7 @@ Two separate clones are two projects and share nothing. Give both the same `[gen
 |---|---|
 | A pass whose build read a file outside the worktree, other than one in a system folder such as `/usr` | That file can differ for another worktree |
 | Lint, format and Clippy results | These units always run, in every worktree |
-| CMake builds | Each checkout and each set of options has its own folder at `cache/<project>/cmake` in the home, so a new worktree builds once from nothing |
+| CMake builds | Each checkout and each set of options has its own folder at `cache/<project>/cmake` in the home, so a new worktree builds once. It takes every C and C++ object that another worktree of the project already compiled from ccache, at `cache/<project>/cmake/ccache` |
 | `fastgate status` and `fastgate last` | They show this worktree's runs only |
 | `fastgate.local.toml` | It holds one person's settings for one checkout, and Git ignores it |
 
@@ -331,6 +331,6 @@ Two separate clones are two projects and share nothing. Give both the same `[gen
 - `fastgate cache status` lists what each project stores, with its build folders.
 - `fastgate cache prune` shows what can go, and `fastgate cache prune --apply` removes it. Passes go only then, oldest first, above `[retention] max-pass-bytes` in the global `fastgate.toml` (default 512 MiB per project).
 - A prune also removes every shared Rust build folder that no run holds, so the next run fills a new one.
-- fastgate removes a shared Rust build folder or a CMake build folder by itself after 30 days without a run.
+- fastgate removes a shared Rust build folder, a CMake build folder or a project's shared C and C++ objects by itself after 30 days without a run.
 - Cargo never removes the old builds in a `target/incremental` folder, and they can reach tens of GB. After a run of a Rust target has given its answer, at most once a day, fastgate removes there what no build wrote for two days. It keeps the newest eight builds of each crate, waits for no running build and takes about two seconds at most. It does so in the checkout's own `target/` and in the shared build folders, on Linux only.
 - `fastgate cache status` shows the size of those builds and how much is old. In a checkout that only plain Cargo builds, run `fastgate cache prune --apply` to remove the old ones. `[retention] clean-old-builds = false` in the global `fastgate.toml` turns the daily cleanup off.

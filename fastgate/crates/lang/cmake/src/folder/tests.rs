@@ -1,4 +1,4 @@
-use super::upkeep::{KEPT, expire, list, prune};
+use super::upkeep::{KEPT, expire, list, prune, shared};
 use super::*;
 
 fn take(all: &Path, root: &Path) -> Result<Folder, String> {
@@ -79,4 +79,25 @@ fn only_a_folder_nobody_uses_goes() {
         [true, true, false, false]
     );
     drop(held);
+}
+
+#[test]
+fn the_shared_compiled_files_are_no_build_folder_and_go_when_nobody_uses_them() {
+    let all = tempfile::tempdir().expect("a folder");
+    assert_eq!(shared(all.path()), None);
+    let objects = all.path().join(OBJECTS);
+    fs::create_dir_all(objects.join("files")).expect("a folder");
+    fs::write(objects.join("files/object"), "12345").expect("an object");
+    let used = File::create(objects.join(USED)).expect("the time of use");
+    assert!(list(all.path()).is_empty());
+    assert_eq!(shared(all.path()).map(|shared| shared.bytes), Some(5));
+    expire(all.path());
+    assert!(prune(all.path(), true).shared.is_none() && objects.exists());
+    let long_ago = std::time::SystemTime::now() - KEPT - Duration::from_secs(60);
+    used.set_modified(long_ago).expect("an old time");
+    let asked = prune(all.path(), false);
+    assert_eq!(asked.shared.map(|shared| shared.bytes), Some(5));
+    assert!(objects.exists(), "a preview removes nothing");
+    expire(all.path());
+    assert!(!objects.exists());
 }

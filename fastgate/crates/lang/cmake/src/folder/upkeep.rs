@@ -1,6 +1,6 @@
 //! Which build folders stay, what they take on disk, and the removal of the others.
 
-use super::{LOCK, locked};
+use super::{LOCK, OBJECTS, USED, locked};
 use crate::changes::walk;
 use fastgate_base::fs::flock;
 use serde::Serialize;
@@ -23,10 +23,18 @@ pub struct Info {
     pub busy: bool,
 }
 
+/// The compiled files that the project's worktrees share.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Shared {
+    pub bytes: u64,
+    pub last_used_unix_ms: Option<u64>,
+}
+
 /// What a prune removed, or would remove.
 #[derive(Debug, Default)]
 pub struct Pruned {
     pub folders: Vec<Info>,
+    pub shared: Option<Shared>,
     /// Whether a folder that had to go stayed because a run has it.
     pub busy: bool,
     /// What could not be removed, and why.
@@ -47,10 +55,37 @@ pub fn list(all: &Path) -> Vec<Info> {
     folders
 }
 
+/// The shared compiled files below `all`, or `None` when no build shared any.
+pub fn shared(all: &Path) -> Option<Shared> {
+    let dir = all.join(OBJECTS);
+    let used = dir.join(USED);
+    used.is_file().then(|| Shared {
+        bytes: bytes(&dir),
+        last_used_unix_ms: time_of(&used),
+    })
+}
+
+/// Removes the shared compiled files that no build used for [`KEPT`]. A build that starts at this
+/// moment only compiles again what it does not find.
+fn settle_shared(all: &Path, apply: bool) -> Result<bool, String> {
+    let dir = all.join(OBJECTS);
+    let used = fs::metadata(dir.join(USED)).and_then(|meta| meta.modified());
+    let old = used.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT));
+    if old && apply {
+        super::remove(&dir, |path| fs::remove_dir_all(path))?;
+    }
+    Ok(old)
+}
+
 /// Removes each folder below `all` that no run has and whose checkout is gone, or that no run took
 /// for [`KEPT`]. Without `apply` it only says which. It goes on after a failure.
 pub fn prune(all: &Path, apply: bool) -> Pruned {
     let mut pruned = Pruned::default();
+    let shared = shared(all);
+    match settle_shared(all, apply) {
+        Ok(old) => pruned.shared = shared.filter(|_| old),
+        Err(why) => pruned.failed.push(why),
+    }
     for dir in folders(all) {
         let folder = info(&dir);
         match settle(&dir, apply) {
@@ -69,6 +104,7 @@ pub(crate) fn expire(all: &Path) {
     for dir in folders(all) {
         let _ = settle(&dir, true);
     }
+    let _ = settle_shared(all, true);
 }
 
 /// Removes the folder at `dir` under its lock when nobody uses it, and only says so without
@@ -104,22 +140,32 @@ fn unused(dir: &Path) -> Option<bool> {
 
 fn folders(all: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(all).into_iter().flatten().flatten();
-    let dirs = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+    let dirs = entries.filter(|entry| {
+        entry.file_name() != OBJECTS && entry.file_type().is_ok_and(|kind| kind.is_dir())
+    });
     dirs.map(|entry| entry.path()).collect()
 }
 
 fn info(dir: &Path) -> Info {
     let lock = dir.join(LOCK);
-    let used = fs::metadata(&lock).and_then(|meta| meta.modified()).ok();
-    let used = used.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
-    let mut bytes = 0;
-    // A file that goes while a build runs is no fault of this look.
-    let _ = walk(dir, &mut |_, meta| bytes += meta.len());
     Info {
         id: dir.file_name().unwrap_or_default().to_string_lossy().into(),
         checkout: fs::read_to_string(&lock).unwrap_or_default(),
-        bytes,
-        last_used_unix_ms: used.and_then(|age| u64::try_from(age.as_millis()).ok()),
+        bytes: bytes(dir),
+        last_used_unix_ms: time_of(&lock),
         busy: flock::held(&lock) != Some(false),
     }
+}
+
+fn time_of(file: &Path) -> Option<u64> {
+    let used = fs::metadata(file).and_then(|meta| meta.modified()).ok()?;
+    let age = used.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(age.as_millis()).ok()
+}
+
+fn bytes(dir: &Path) -> u64 {
+    let mut bytes = 0;
+    // A file that goes while a build runs is no fault of this look.
+    let _ = walk(dir, &mut |_, meta| bytes += meta.len());
+    bytes
 }

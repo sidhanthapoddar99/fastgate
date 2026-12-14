@@ -34,7 +34,7 @@ pub(crate) struct Clashes<'a> {
     path: PathBuf,
     tests: &'a Tests,
     /// The build folder and the checkout.
-    places: [&'a Path; 2],
+    places: [&'a Path; 3],
     entries: BTreeMap<String, Entry>,
 }
 
@@ -47,7 +47,7 @@ impl<'a> Clashes<'a> {
         folder: &Path,
         target: &str,
         tests: &'a Tests,
-        places: [&'a Path; 2],
+        places: [&'a Path; 3],
     ) -> Self {
         let path = folder.join(format!("{target}.json"));
         let bytes = regular::read(&path, MAX_RECORD).ok().flatten();

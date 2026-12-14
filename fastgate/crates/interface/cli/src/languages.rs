@@ -53,7 +53,7 @@ mod tests {
         let go = Go::new(&folder, &folder, false);
         let python = Python::new(&folder);
         let web = Web::new(&folder, false);
-        let cmake = Cmake::new(&folder);
+        let cmake = Cmake::new(&folder, std::path::PathBuf::new());
         let languages = run(&go, &python, &web, &cmake, &LINT);
         for tool in SuiteTool::NAMES {
             let dir = tempfile::tempdir().expect("project folder");

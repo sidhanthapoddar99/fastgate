@@ -55,6 +55,7 @@ fn a_runner_alone_is_a_whole_target_with_the_tools_own_defaults() {
         preset: None,
         build_type: None,
         configure: Vec::new(),
+        share_compiles: true,
     };
     let dotnet = SuiteTool::Dotnet {
         project: None,
@@ -121,7 +122,7 @@ fn each_tool_keeps_the_settings_that_are_its_own() {
         }
     );
     let cmake = "runner = 'cmake'\nsource = 'native'\npreset = 'ci'\nprofile = 'Release'\n\
-                 configure = ['-DTOKEN=x']\nargs = ['-LE', 'slow']";
+                 configure = ['-DTOKEN=x']\nshare-compiles = false\nargs = ['-LE', 'slow']";
     let suite = suite(&root, cmake);
     assert_eq!(
         suite.tool,
@@ -130,6 +131,7 @@ fn each_tool_keeps_the_settings_that_are_its_own() {
             preset: Some("ci".into()),
             build_type: Some("Release".into()),
             configure: words(&["-DTOKEN=x"]),
+            share_compiles: false,
         }
     );
     // Any of them can hold a credential, so the run's redactor reads them all.

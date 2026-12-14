@@ -18,7 +18,8 @@
               "run_bytes",
               "lanes",
               "removed_lane_bytes",
-              "cmake_builds"
+              "cmake_builds",
+              "cmake_shared_compiles"
             ],
             "properties": {
               "project": {
@@ -46,6 +47,11 @@
                 "type": "array",
                 "description": "The project's CMake build folders, one for each checkout and set of options.",
                 "items": { "required": ["id", "checkout", "bytes", "last_used_unix_ms", "busy"] }
+              },
+              "cmake_shared_compiles": {
+                "type": ["object", "null"],
+                "description": "The compiled C and C++ files that the project's worktrees share, or null when there are none.",
+                "required": ["bytes", "last_used_unix_ms"]
               }
             }
           }

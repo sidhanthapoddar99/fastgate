@@ -114,7 +114,7 @@ impl CmakeRunner<'_> {
                 true
             })?;
         ctx.launcher.freeze()?;
-        let (report, others) = read(&folder, tests, taken);
+        let (report, others) = read(&folder, built, tests, taken);
         // CTest adds the tests that set up what a chosen one needs, whatever it was told.
         if let Some(ran) = others.iter().find(|row| ctx.left_out.contains(&row.id)) {
             let why = format!(
@@ -141,13 +141,18 @@ impl CmakeRunner<'_> {
 }
 
 /// The report's rows of the tests `taken`, and those of the tests that CTest added.
-fn read(folder: &Claimed, tests: &Tests, taken: &BTreeSet<&CaseId>) -> (Report, Vec<CaseResult>) {
+fn read(
+    folder: &Claimed,
+    built: &Built,
+    tests: &Tests,
+    taken: &BTreeSet<&CaseId>,
+) -> (Report, Vec<CaseResult>) {
     let text = match folder.read(REPORT) {
         Ok(Some(bytes)) => String::from_utf8(bytes).map_err(|why| why.to_string()),
         Ok(None) => return (Report::Missing, Vec::new()),
         Err(why) => Err(why),
     };
-    match text.and_then(|text| report::rows(&text, tests)) {
+    match text.and_then(|text| report::rows(&text, tests, built.place.as_ref())) {
         Ok(rows) => {
             let (rows, others): (Vec<_>, Vec<_>) =
                 rows.into_iter().partition(|row| taken.contains(&row.id));

@@ -146,7 +146,7 @@ impl Tests {
 
     /// A digest of the test's command and properties, the same in each of `places`: the folders
     /// that another checkout has elsewhere. `None` for a test that CTest does not list.
-    pub(crate) fn definition(&self, id: &CaseId, places: [&Path; 2]) -> Option<String> {
+    pub(crate) fn definition(&self, id: &CaseId, places: [&Path; 3]) -> Option<String> {
         let mut text = serde_json::to_string(&self.find(id)?.0).ok()?;
         for place in places {
             // CMake writes every path with `/`.

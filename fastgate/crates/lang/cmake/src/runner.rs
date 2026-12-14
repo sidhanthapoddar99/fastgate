@@ -7,6 +7,7 @@ use crate::build::{Builder, Built, Stop};
 use crate::folder::{Folder, upkeep};
 use crate::listing::Tests;
 use crate::project::{COMPILERS, Project, compiler, environment, read_env};
+use crate::sharing::{self, Sharing};
 use call::{Ended, Place};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
@@ -18,6 +19,7 @@ use fastgate_run::{CaseId, CaseResult, Reported};
 use fastgate_workspace::config::Suite;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 use std::time::Instant;
 
 mod apart;
@@ -27,6 +29,8 @@ pub(crate) struct CmakeRunner<'a> {
     pub suite: &'a Suite,
     pub project: Project<'a>,
     pub builds: Builds<'a>,
+    /// The folder of the programs fastgate fetches.
+    pub tools: &'a Path,
 }
 
 impl Runner for CmakeRunner<'_> {
@@ -45,14 +49,20 @@ impl Runner for CmakeRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> Executed {
         let width = fastgate_run::width::test_width(self.suite.threads, ctx.width);
-        let built = match self.build(ctx, width) {
+        let mut said = None;
+        let built = match self.build(ctx, width, &mut said) {
             Ok(built) => built,
-            Err(stop) => return stop.into(),
+            Err(stop) => {
+                let mut stopped = Executed::from(stop);
+                stopped.warnings.extend(said);
+                return stopped;
+            }
         };
         let mut executed = match self.test(ctx, &built, width, filter, sink) {
             Ok(executed) => executed,
             Err(fault) => Executed::stopped(*fault),
         };
+        executed.warnings.extend(said);
         executed.compiled_inputs = Some(built.compiled);
         executed.tool = ToolObservation::Read(format!("cmake {}", built.version));
         executed
@@ -60,21 +70,64 @@ impl Runner for CmakeRunner<'_> {
 }
 
 impl CmakeRunner<'_> {
-    fn build(&self, ctx: &RunCtx<'_>, width: u32) -> Result<Built, Stop> {
+    /// Builds the target, with shared compiles when they are on and ccache is there. `said` gets
+    /// what the run has to say about that.
+    fn build(
+        &self,
+        ctx: &RunCtx<'_>,
+        width: u32,
+        said: &mut Option<Diagnostic>,
+    ) -> Result<Built, Stop> {
         let all = (self.builds)()?;
         upkeep::expire(&all);
         let env = environment(&ctx.run.env);
+        let get = |name: &str| env.get(name).cloned();
+        if !sharing::wanted(&self.project, ctx.root, &get) {
+            return self.build_in(ctx, width, &all, &env, None);
+        }
+        // ccache sees each folder by its own name, with no link above it.
+        let all = fastgate_base::path::canonical(&all).unwrap_or(all);
+        let (sharing, line) = Sharing::find(self.tools, &all);
+        *said = line.map(|line| {
+            let line = format!("target `{}`: {line}", ctx.target);
+            Diagnostic::warning(&code::SHARED_COMPILES, line)
+        });
+        match self.build_in(ctx, width, &all, &env, sharing.as_ref()) {
+            Err(Stop::Apart(why)) => {
+                let why = format!("shares no compiled files with other worktrees: {why}");
+                ctx.launcher.note(&why);
+                self.build_in(ctx, width, &all, &env, None)
+            }
+            built => built,
+        }
+    }
+
+    fn build_in(
+        &self,
+        ctx: &RunCtx<'_>,
+        width: u32,
+        all: &Path,
+        env: &BTreeMap<String, String>,
+        sharing: Option<&Sharing>,
+    ) -> Result<Built, Stop> {
         let limit = Instant::now() + ctx.run.timeout;
         let waits = || {
             let why = "waits for another run that uses this checkout's build folder";
             ctx.launcher.note(why);
         };
-        let folder = Folder::take(&all, &self.id(ctx, &env), ctx.root, limit, &waits);
+        let folder = Folder::take(
+            all,
+            &self.id(ctx, env, sharing.is_some()),
+            ctx.root,
+            limit,
+            &waits,
+        );
         let folder = folder.map_err(|why| fault(ctx, &why))?;
         let builder = Builder {
             ctx,
             project: &self.project,
-            env: &env,
+            sharing,
+            env,
             width: width.to_string(),
         };
         let _build = fastgate_base::trace::target_span("cmake_build", ctx.target);
@@ -83,7 +136,7 @@ impl CmakeRunner<'_> {
 
     /// The name of the target's build folder: what CMake settles in a folder once, so another value
     /// needs a folder of its own.
-    fn id(&self, ctx: &RunCtx<'_>, env: &BTreeMap<String, String>) -> String {
+    fn id(&self, ctx: &RunCtx<'_>, env: &BTreeMap<String, String>, shared: bool) -> String {
         let get = |name: &str| env.get(name).cloned();
         let source = self.project.source(ctx.root);
         let compilers = COMPILERS.map(|row| compiler(&self.project, row, &get));
@@ -97,7 +150,9 @@ impl CmakeRunner<'_> {
             self.project.generator(&get),
             read_env(env.clone().into_iter()).collect::<Vec<_>>(),
         );
-        let digest = Sha256::digest(format!("{said:?}"));
+        // A folder made before compiles were shared keeps its name, and no shared build takes it.
+        let kind = if shared { " shared" } else { "" };
+        let digest = Sha256::digest(format!("{said:?}{kind}"));
         fastgate_base::hex::encode(&digest[..12])
     }
 

@@ -338,7 +338,8 @@ fn command(home: &Path) -> Command {
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
         .env("FG_TEST_RUNTIME", scratch_runtime(home))
-        .envs(guard_env());
+        .envs(guard_env())
+        .envs(NO_NETWORK);
     fixture_admission(&mut cmd);
     cmd
 }
@@ -361,6 +362,12 @@ pub(crate) fn scratch_runtime(home: &Path) -> PathBuf {
         .expect("fixture runtime");
     runtime
 }
+
+/// A proxy that nothing serves, so no test ever fetches a tool from the network.
+pub(crate) const NO_NETWORK: [(&str, &str); 2] = [
+    ("https_proxy", "http://127.0.0.1:9"),
+    ("ALL_PROXY", "http://127.0.0.1:9"),
+];
 
 /// What the memory guard needs from the caller's environment: the variables that reach the user
 /// systemd manager, and `FASTGATE_GUARD`, which a machine with no user systemd sets to `off`.

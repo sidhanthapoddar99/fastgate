@@ -12,8 +12,10 @@ mod listing;
 mod project;
 mod report;
 mod runner;
+mod sharing;
 
 pub use folder::upkeep as folders;
+pub use sharing::compile::stand_in as stand_in_for_a_compiler;
 
 use fastgate_run::contract::{Runner, Schedule};
 use fastgate_run::language::{Ask, Language, PassInputs};
@@ -27,11 +29,13 @@ pub type Builds<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
 /// The language of a C or C++ project's tests.
 pub struct Cmake<'a> {
     builds: Builds<'a>,
+    tools: PathBuf,
 }
 
 impl<'a> Cmake<'a> {
-    pub fn new(builds: Builds<'a>) -> Self {
-        Self { builds }
+    /// `tools` is the folder of fastgate's home for the programs it fetches.
+    pub fn new(builds: Builds<'a>, tools: PathBuf) -> Self {
+        Self { builds, tools }
     }
 }
 
@@ -50,6 +54,7 @@ impl Language for Cmake<'_> {
             suite,
             project,
             builds: self.builds,
+            tools: &self.tools,
         }))
     }
 

@@ -61,7 +61,7 @@ fn every_way_a_test_ends_has_its_own_result() {
         ),
         ("notrun", "", Reported::Failed),
     ] {
-        let rows = rows(&report(&[("a", status, inner)]), &listed(&["a"])).expect("rows");
+        let rows = rows(&report(&[("a", status, inner)]), &listed(&["a"]), None).expect("rows");
         assert_eq!(rows[0].reported, expected, "{status} {inner}");
         assert_eq!(rows[0].id.0, "t a");
         assert_eq!(rows[0].duration, Some(Duration::from_millis(250)));
@@ -74,7 +74,7 @@ fn every_way_a_test_ends_has_its_own_result() {
 fn a_report_that_cannot_be_trusted_gives_no_row() {
     let good = report(&[("a", "run", ""), ("b", "run", "")]);
     let tests = listed(&["a", "b"]);
-    assert_eq!(rows(&good, &tests).map(|rows| rows.len()), Ok(2));
+    assert_eq!(rows(&good, &tests, None).map(|rows| rows.len()), Ok(2));
     let cut = &good[..good.find("<testcase name=\"b\"").expect("the second test")];
     let failed_pass = report(&[
         ("a", "run", "<failure message=\"Failed\"/>"),
@@ -89,7 +89,7 @@ fn a_report_that_cannot_be_trusted_gives_no_row() {
         (report(&[("a", "run", ""), ("a", "run", "")]), "listed 1"),
         (String::new(), "cut off"),
     ] {
-        let said = rows(&bad, &tests).expect_err(why);
+        let said = rows(&bad, &tests, None).expect_err(why);
         assert!(said.contains(why), "{said}");
     }
 }
@@ -97,7 +97,7 @@ fn a_report_that_cannot_be_trusted_gives_no_row() {
 #[test]
 fn tests_of_one_name_are_told_apart_by_their_order() {
     let tests = listed(&["a", "b", "a"]);
-    let report_of = |cases: &[(&str, &str, &str)]| rows(&report(cases), &tests);
+    let report_of = |cases: &[(&str, &str, &str)]| rows(&report(cases), &tests, None);
     let failed = "<failure message=\"Failed\"/>";
     let rows = report_of(&[("a", "run", ""), ("b", "run", ""), ("a", "fail", failed)]);
     let rows = rows.expect("rows");

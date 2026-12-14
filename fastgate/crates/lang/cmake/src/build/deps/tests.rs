@@ -74,3 +74,19 @@ fn a_file_no_rule_names_changes_no_build() {
     assert!(named(&rules, "/p/with space.txt"));
     assert!(named(&[], "/p/README.md"));
 }
+
+#[test]
+fn a_path_that_leaves_the_checkout_through_the_link_is_named() {
+    let own = ["fastgate-checkout", "build"];
+    let escaped = |text: &str| escaped(&[text.to_owned()], Path::new("/h/one"), &own);
+    assert_eq!(
+        escaped("-I/h/one/fastgate-checkout/a -I/h/one/build/gen /h/one/build"),
+        None
+    );
+    assert_eq!(escaped("-I/h/one/fastgate-checkout/a/../b"), None);
+    assert_eq!(escaped("-I/h/one/beside/a"), Some("beside/a".to_owned()));
+    let through = "-I/h/one/fastgate-checkout/a/../../beside -c";
+    assert_eq!(escaped(through), Some("beside".to_owned()));
+    assert_eq!(escaped("/h/one/build/../../up"), Some("../up".to_owned()));
+    assert_eq!(escaped("\"/h/one/beside\""), Some("beside".to_owned()));
+}

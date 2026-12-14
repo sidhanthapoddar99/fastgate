@@ -5,6 +5,7 @@
 //! CTest counts the second as a failure, and so does this reader.
 
 use crate::listing::Tests;
+use crate::sharing::paths::Place;
 use fastgate_run::case::output::Output;
 use fastgate_run::{CaseId, CaseResult, Reported};
 use quick_xml::Reader;
@@ -28,7 +29,7 @@ struct Case {
 }
 
 impl Case {
-    fn row(self, id: CaseId) -> Result<CaseResult, String> {
+    fn row(self, id: CaseId, place: Option<&Place>) -> Result<CaseResult, String> {
         let message = self.message.as_deref().unwrap_or_default();
         let reported = match (self.status.as_str(), message) {
             ("run", "") => Reported::Passed,
@@ -47,8 +48,10 @@ impl Case {
         // The runner never lets CTest repeat a test, so each one ran once.
         row.retries = Some(0);
         if reported != Reported::Passed {
-            row.message = self.message;
+            let real = |text: String| place.map_or(text.clone(), |place| place.real(&text));
+            row.message = self.message.map(&real);
             (row.output, row.output_bytes_dropped) = self.output.finish();
+            row.output = real(row.output);
         }
         Ok(row)
     }
@@ -60,8 +63,13 @@ fn asked_to_skip(why: &str) -> bool {
 }
 
 /// The rows of the report `xml` by the case IDs of `tests`. The report holds no folder and no
-/// number, so tests of one name are told apart by their order.
-pub(crate) fn rows(xml: &str, tests: &Tests) -> Result<Vec<CaseResult>, String> {
+/// number, so tests of one name are told apart by their order. What they printed names the
+/// checkout's own files, also for a build that took them through `place`.
+pub(crate) fn rows(
+    xml: &str,
+    tests: &Tests,
+    place: Option<&Place>,
+) -> Result<Vec<CaseResult>, String> {
     let named = tests.of_name();
     let cases = cases(xml)?;
     let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
@@ -84,7 +92,7 @@ pub(crate) fn rows(xml: &str, tests: &Tests) -> Result<Vec<CaseResult>, String> 
     cases
         .into_iter()
         .zip(ids)
-        .map(|(case, id)| case.row(id))
+        .map(|(case, id)| case.row(id, place))
         .collect()
 }
 

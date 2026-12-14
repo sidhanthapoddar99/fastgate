@@ -18,7 +18,7 @@ impl Printed {
     }
 
     /// `failure` with the first error as its reason: CMake's own or a compiler's, else the
-    /// linker's.
+    /// linker's. `redact` gives the text as the report may show it.
     pub(super) fn explain(
         self,
         redact: &dyn Fn(&str) -> String,

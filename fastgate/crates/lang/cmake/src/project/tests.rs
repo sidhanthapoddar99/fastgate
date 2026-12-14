@@ -4,6 +4,7 @@ fn project(words: &[String]) -> Project<'_> {
     Project {
         source: ".",
         preset: None,
+        share: true,
         build_type: None,
         words,
     }

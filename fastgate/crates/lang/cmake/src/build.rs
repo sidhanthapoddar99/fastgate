@@ -6,8 +6,13 @@ mod tools;
 
 use crate::asked::{self, Asked, Own};
 use crate::changes::{self, Configure, Moment, now, walk};
-use crate::folder::{Build, Folder, Record};
+use crate::folder::{Build, FASTGATE, Folder, Record, SETTINGS, TRACE};
 use crate::project::Project;
+use crate::sharing::{
+    Sharing,
+    paths::{LINK, Place},
+};
+pub(crate) use deps::paths;
 use errors::Printed;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{CompiledInputs, Executed, Listing, RunCtx};
@@ -33,6 +38,8 @@ pub(crate) struct Built {
     pub version: String,
     /// Every file the compilers read for this build.
     pub compiled: CompiledInputs,
+    /// Where the build takes the checkout from, when it shares its compiles.
+    pub place: Option<Place>,
     _folder: Folder,
 }
 
@@ -41,6 +48,9 @@ pub(crate) enum Stop {
     /// The project's own configure or build failed.
     Unbuilt(Box<Diagnostic>),
     Fault(Box<Diagnostic>),
+    /// The project was not configured through the link of a shared build, for this reason. The same
+    /// project may build in a folder that shares nothing.
+    Apart(String),
 }
 
 impl From<Box<Diagnostic>> for Stop {
@@ -54,6 +64,8 @@ impl From<Stop> for Executed {
         match stop {
             Stop::Unbuilt(why) => Self::new(Listing::Unbuilt(*why), None, Vec::new()),
             Stop::Fault(why) => Self::stopped(*why),
+            // The runner builds such a project again, so none is left here.
+            Stop::Apart(why) => Self::stopped(Diagnostic::error(&code::CANNOT_START, why)),
         }
     }
 }
@@ -62,6 +74,8 @@ impl From<Stop> for Executed {
 pub(crate) struct Builder<'a> {
     pub ctx: &'a RunCtx<'a>,
     pub project: &'a Project<'a>,
+    /// What makes the compiles of the build shared.
+    pub sharing: Option<&'a Sharing>,
     /// The environment its children get.
     pub env: &'a BTreeMap<String, String>,
     /// How many compilers run at once.
@@ -82,6 +96,18 @@ impl Builder<'_> {
                 ..Record::default()
             };
         }
+        if let Some(why) = record.apart.take() {
+            let seen = record.files.look(self.ctx.root);
+            let seen = seen.map_err(|why| self.fault(why))?;
+            // The project is asked again once a file that CMake may have read changed.
+            if record.files.configure(&seen) == Configure::Keep {
+                return Err(Stop::Apart(why));
+            }
+        }
+        if let Some(sharing) = self.sharing {
+            let ready = sharing.prepare(&folder, self.ctx.root);
+            ready.map_err(|why| self.fault(why))?;
+        }
         let configure = self.changes(&mut record, &dir)?;
         let mut built = self.make(&folder, &mut record, configure)?;
         // The build tool ran CMake itself, because a file it read changed. That leaves the old
@@ -96,8 +122,14 @@ impl Builder<'_> {
             ctest: self.program(&entries, "CMAKE_CTEST_COMMAND", "ctest"),
             version: record.cmake.1,
             compiled,
+            place: self.place(&folder),
             _folder: folder,
         })
+    }
+
+    fn place(&self, folder: &Folder) -> Option<Place> {
+        self.sharing?;
+        Place::new(folder.dir(), self.ctx.root)
     }
 
     /// Configures and builds once. Gives CMake's cache, the configuration when the folder holds
@@ -174,7 +206,11 @@ impl Builder<'_> {
         folder.forget_tests().map_err(|why| self.fault(why))?;
         let dir = folder.build();
         let mut argv = vec!["cmake".to_owned()];
-        let source = self.project.source(self.ctx.root);
+        let root = match self.sharing {
+            Some(_) => folder.checkout(),
+            None => self.ctx.root.to_owned(),
+        };
+        let source = self.project.source(&root);
         for (flag, path) in [("-S", &source), ("-B", &dir)] {
             argv.extend([flag.to_owned(), path.display().to_string()]);
         }
@@ -188,8 +224,18 @@ impl Builder<'_> {
         let trace = folder.trace();
         argv.extend(asked::trace_to(&trace));
         let before = asked::tree(self.ctx.root).map_err(|why| self.fault(why))?;
+        let place = self.place(folder);
+        let launchers = match self.sharing {
+            Some(_) => Sharing::launchers(folder),
+            None => Vec::new(),
+        };
         let started = now();
-        let worked = self.work(&argv, "CMake could not configure the project");
+        let configured = self.work(
+            &argv,
+            &launchers,
+            place.as_ref(),
+            "CMake could not configure the project",
+        );
         let entries = cache(&dir).map_err(|why| self.fault(why));
         let own = |entries: &Cache| entries.get("CMAKE_ROOT").map(PathBuf::from);
         let cmake = entries.as_ref().ok().and_then(own);
@@ -198,15 +244,43 @@ impl Builder<'_> {
             build: &dir,
             cmake: cmake.as_deref(),
         };
-        record.asked = Asked::read(&trace, &own, started, before).ok();
+        // A shared build reads the checkout through its link, so the trace names the link; read
+        // as the checkout's own paths, or nothing is known and the next run configures again.
+        let read = match &place {
+            Some(place) => real_trace(&trace, place),
+            None => Ok(()),
+        };
+        record.asked = read
+            .and_then(|()| Asked::read(&trace, &own, started, before))
+            .ok();
         let _ = std::fs::remove_file(&trace);
-        worked?;
+        if let (Err(Stop::Unbuilt(why)), Some(_)) = (&configured, self.sharing) {
+            return Err(Stop::Apart(why.cause.clone()));
+        }
+        configured?;
         let entries = entries?;
         record.compilers = compilers(&entries);
         record.made_with = self.made_with(record)?;
         record.configured = true;
         record.generated = folder.generated();
-        folder.write(record).map_err(|why| self.fault(why))
+        folder.write(record).map_err(|why| self.fault(why))?;
+        match self.sharing {
+            Some(_) => self.stays_inside(folder, record),
+            None => Ok(()),
+        }
+    }
+
+    /// Stops a shared build that names a file outside the checkout through the link, and records
+    /// that for the next run.
+    fn stays_inside(&self, folder: &Folder, record: &mut Record) -> Result<(), Stop> {
+        let own = [LINK, "build", FASTGATE, SETTINGS, TRACE];
+        let Some(name) = deps::escaped(&deps::words(&folder.build()), folder.dir(), &own) else {
+            return Ok(());
+        };
+        let why = format!("it uses `{name}`, which lies beside the checkout");
+        record.apart = Some(why.clone());
+        folder.write(record).map_err(|why| self.fault(why))?;
+        Err(Stop::Apart(why))
     }
 
     /// Runs the build tool, and records what it read. A build that failed is recorded too, because
@@ -226,12 +300,18 @@ impl Builder<'_> {
             format!("-j{}", self.width),
         ];
         argv.extend(config.map(|config| format!("--config={config}")));
+        if let Some(sharing) = self.sharing {
+            let compilers = self.compilers_are(record)?;
+            let ready = sharing.start(folder, self.ctx.root, &compilers);
+            ready.map_err(|why| self.fault(why))?;
+        }
+        let place = self.place(folder);
         if std::mem::take(&mut record.clean) {
             let clean = [&argv[..], &["--target=clean".to_owned()]].concat();
-            self.work(&clean, "the build folder could not be cleaned")?;
+            self.work(&clean, &[], None, "the build folder could not be cleaned")?;
         }
         let started = now();
-        let built = self.work(&argv, "the build failed");
+        let built = self.work(&argv, &[], place.as_ref(), "the build failed");
         if let Err(Stop::Fault(why)) = built {
             return Err(Stop::Fault(why));
         }
@@ -241,7 +321,7 @@ impl Builder<'_> {
         let read = read.map_err(|why| self.fault(why))?;
         // The key holds CMake itself, so not each of the files that came with it.
         let own = entries.get("CMAKE_ROOT").map(Path::new);
-        let known = [Some(self.ctx.root), Some(&*dir), own];
+        let known = [Some(self.ctx.root), Some(folder.dir()), own];
         let known: Vec<&Path> = known.into_iter().flatten().collect();
         let mut configured = deps::configured(&dir, &known);
         let asked = record.asked.iter();
@@ -257,11 +337,17 @@ impl Builder<'_> {
 
     /// Runs one step of the build. A step that ended by itself with an error failed on the project,
     /// and `what` with the first error it printed says how.
-    fn work(&self, argv: &[String], what: &str) -> Result<(), Stop> {
+    fn work(
+        &self,
+        argv: &[String],
+        env: &[(String, String)],
+        place: Option<&Place>,
+        what: &str,
+    ) -> Result<(), Stop> {
         let printed = RefCell::new(Printed::default());
         let ended = self.ctx.launcher.run_observed(
             argv,
-            &[],
+            env,
             self.ctx.target_cap(),
             &mut |line| {
                 printed.borrow_mut().line(line);
@@ -274,7 +360,10 @@ impl Builder<'_> {
             Some(0) => Ok(()),
             Some(_) => {
                 let failure = self.diagnostic(&code::TARGET_FAILED, what.to_owned());
-                let redact = |text: &str| self.ctx.launcher.redact(text);
+                let redact = |text: &str| {
+                    let text = self.ctx.launcher.redact(text);
+                    place.map_or(text.clone(), |place| place.real(&text))
+                };
                 Err(Stop::Unbuilt(
                     printed.take().explain(&redact, failure).boxed(),
                 ))
@@ -324,4 +413,12 @@ fn drop_unfinished(dir: &Path, since: Moment) -> Result<Moment, String> {
         std::fs::remove_file(&path).map_err(|why| format!("{}: {why}", path.display()))?;
     }
     Ok(newest)
+}
+
+/// Rewrites the trace at `trace`, which names the checkout through the link of a shared build, with
+/// the checkout's own paths, so what CMake read is known by the paths the next run looks at.
+fn real_trace(trace: &Path, place: &Place) -> Result<(), String> {
+    let text =
+        std::fs::read_to_string(trace).map_err(|why| format!("{}: {why}", trace.display()))?;
+    std::fs::write(trace, place.real(&text)).map_err(|why| format!("{}: {why}", trace.display()))
 }

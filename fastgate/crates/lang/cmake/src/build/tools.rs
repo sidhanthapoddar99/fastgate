@@ -5,6 +5,7 @@ use super::{Builder, OLDEST, Stop};
 use crate::changes::{Stamp, now};
 use crate::folder::Record;
 use crate::project::found;
+use crate::sharing;
 use fastgate_diag::codes::run as code;
 use std::collections::BTreeMap;
 use std::fs::File;
@@ -70,6 +71,16 @@ impl Builder<'_> {
                 with.push(format!("{:?}", now()));
             }
         }
+        if self.sharing.is_some() {
+            with.push(sharing::identity());
+        }
+        with.extend(self.compilers_are(record)?);
+        Ok(with)
+    }
+
+    /// What tells the compilers of the last configure call from any others.
+    pub(super) fn compilers_are(&self, record: &Record) -> Result<Vec<String>, Stop> {
+        let mut with = Vec::new();
         for compiler in &record.compilers {
             if !compiler.is_file() {
                 with.push(format!("{} is gone", compiler.display()));

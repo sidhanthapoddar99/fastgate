@@ -193,6 +193,7 @@ Every error code, its exit code and its title:
   FG6037  3  a stored pass did not hold
   FG6038  3  a run writes a file that its pass depends on
   FG6039  2  an entry of the skip list matches no case
+  FG6040  3  shared C and C++ compiles: ccache was fetched, or is missing
   FG7001  3  Docker is not available
   FG7002  3  a Docker command failed
   FG7003  3  the test server did not accept connections in time

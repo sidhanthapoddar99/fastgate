@@ -1235,6 +1235,10 @@
           "description": "For CMake: extra words for the configure call, such as `-DBUILD_TESTING=ON`.",
           "default": []
         },
+        "share-compiles": {
+          "type": "boolean",
+          "description": "For CMake: share compiled C and C++ files between the project's worktrees through ccache,\nwhich fastgate fetches once when a target first needs it. Defaults to true. `false` also\nmeans no download. A compiler launcher of the project's own always wins."
+        },
         "mode": {
           "description": "For Unity: the test platform. Defaults to `edit`.",
           "$ref": "#/$defs/UnityMode"

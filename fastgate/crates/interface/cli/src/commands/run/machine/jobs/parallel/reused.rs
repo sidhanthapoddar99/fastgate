@@ -77,7 +77,8 @@ impl Work<'_> {
         let go_temp = || folder(fastgate_store::CacheShare::GoTemp);
         let go = fastgate_lang_go::Go::new(&go_cache, &go_temp, false);
         let cmake_builds = || folder(fastgate_store::CacheShare::Cmake);
-        let cmake = fastgate_lang_cmake::Cmake::new(&cmake_builds);
+        let cmake =
+            fastgate_lang_cmake::Cmake::new(&cmake_builds, home.path(fastgate_store::Area::Tools));
         let jest_cache = || folder(fastgate_store::CacheShare::Jest);
         let web = fastgate_lang_web::Web::new(&jest_cache, false);
         let databases = crate::commands::db::Databases::new(self.loaded, home, None);

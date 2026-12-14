@@ -287,6 +287,18 @@ pass is not stored.",
     next: Some("fastgate help config-files"),
 };
 
+pub const SHARED_COMPILES: Code = Code {
+    id: "FG6040",
+    exit: ExitClass::CouldNotRun,
+    title: "shared C and C++ compiles: ccache was fetched, or is missing",
+    explain: "The worktrees of a project share compiled C and C++ files through ccache, a separate \
+program under the GPL-3.0-or-later licence. fastgate fetches its own pinned copy once from \
+ccache's GitHub release into `tools/ccache` in its home, and checks its SHA-256. When that fails, \
+the target is compiled without it, its result stays the same, and fastgate tries again after a \
+day. `share-compiles = false` in the target turns the sharing and the download off.",
+    next: Some("fastgate help config-files"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -316,4 +328,5 @@ pub const ALL: &[&Code] = &[
     &STORED_PASS_WRONG,
     &RUN_WRITES_INPUT,
     &SKIP_MATCHES_NOTHING,
+    &SHARED_COMPILES,
 ];

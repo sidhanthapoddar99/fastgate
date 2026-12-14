@@ -32,6 +32,7 @@ source = "."
 preset = "ci"
 profile = "Release"
 configure = ["-DBUILD_TESTING=ON"]
+share-compiles = false
 args = ["-LE", "slow"]
 
 [target.net]

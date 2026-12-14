@@ -15,7 +15,12 @@ fn listed(root: &str, names: &[&str], lock: &str) -> Tests {
 }
 
 fn load<'a>(folder: &Path, root: &'a str, build: &'a str, tests: &'a Tests) -> Clashes<'a> {
-    Clashes::load(folder, "c", tests, [Path::new(build), Path::new(root)])
+    Clashes::load(
+        folder,
+        "c",
+        tests,
+        [Path::new(build), Path::new(root), Path::new("/link")],
+    )
 }
 
 #[test]

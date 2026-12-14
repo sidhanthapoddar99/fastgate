@@ -42,11 +42,13 @@ const READ: [&str; 21] = [
 ];
 
 pub(crate) struct Project<'a> {
-    source: &'a str,
+    pub source: &'a str,
     pub preset: Option<&'a str>,
     pub build_type: Option<&'a str>,
     /// Words of the configure call.
     pub words: &'a [String],
+    /// Worktrees may share what the compilers made.
+    pub share: bool,
 }
 
 impl<'a> Project<'a> {
@@ -56,6 +58,7 @@ impl<'a> Project<'a> {
             preset,
             build_type,
             configure,
+            share_compiles,
         } = &suite.tool
         else {
             return None;
@@ -65,6 +68,7 @@ impl<'a> Project<'a> {
             preset: preset.as_deref(),
             build_type: build_type.as_deref(),
             words: configure,
+            share: *share_compiles,
         })
     }
 

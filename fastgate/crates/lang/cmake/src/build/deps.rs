@@ -81,7 +81,7 @@ pub(super) fn configured(dir: &Path, known: &[&Path]) -> BTreeSet<String> {
 
 /// The files a compiler's list names: what follows the object's own name, with the spaces and
 /// signs that Make needs marked.
-fn paths(list: &str) -> Vec<String> {
+pub(crate) fn paths(list: &str) -> Vec<String> {
     let mut paths = Vec::new();
     let mut path = String::new();
     let mut letters = list.chars().peekable();
@@ -100,17 +100,53 @@ fn paths(list: &str) -> Vec<String> {
 
 /// The text of the build tool's rules in `dir`.
 pub(super) fn rules(dir: &Path) -> Vec<String> {
-    let mut rules = Vec::new();
+    texts(dir, &["build.make", "Makefile.cmake"])
+}
+
+/// Those rules, and the compilers' and the linkers' words, which Make takes from files of their own.
+pub(super) fn words(dir: &Path) -> Vec<String> {
+    let names = ["build.make", "Makefile.cmake", "flags.make", "link.txt"];
+    texts(dir, &names)
+}
+
+/// The text of Ninja's files in `dir` and of each file with one of `names`.
+fn texts(dir: &Path, names: &[&str]) -> Vec<String> {
+    let mut texts = Vec::new();
     let _ = walk(dir, &mut |path, _| {
-        let is_rule = path.extension().is_some_and(|end| end == "ninja")
-            || path
-                .file_name()
-                .is_some_and(|name| name == "build.make" || name == "Makefile.cmake");
-        if is_rule {
-            rules.extend(fs::read(path).map(|text| String::from_utf8_lossy(&text).into_owned()));
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        if name.ends_with(".ninja") || names.contains(&&*name) {
+            texts.extend(fs::read(&path).map(|text| String::from_utf8_lossy(&text).into_owned()));
         }
     });
-    rules
+    texts
+}
+
+/// A path in `rules` that leaves the checkout through the link in `dir`, such as one of
+/// `${CMAKE_SOURCE_DIR}/../other`. CMake and ccache shorten it by its letters alone, so it then
+/// names a place in fastgate's home. `own` are the names that lie there.
+pub(super) fn escaped(rules: &[String], dir: &Path, own: &[&str]) -> Option<String> {
+    let dir = format!("{}/", dir.display());
+    let ends = [' ', '"', '\'', '\\', ';', '\n', ':', ')', '|', '&', '$'];
+    let paths = rules.iter().flat_map(|rule| rule.split(&dir).skip(1));
+    let paths = paths.map(|rest| rest.split(ends).next().unwrap_or_default());
+    paths.map(shortened).find(|path| {
+        let name = path.split('/').next().unwrap_or_default();
+        !name.is_empty() && !own.contains(&name)
+    })
+}
+
+/// `path` without each `..` and the name before it. A `..` with no name before it stays.
+fn shortened(path: &str) -> String {
+    let mut names: Vec<&str> = Vec::new();
+    for name in path.split('/').filter(|name| !matches!(*name, "" | ".")) {
+        match names.last() {
+            Some(last) if name == ".." && *last != ".." => {
+                names.pop();
+            }
+            _ => names.push(name),
+        }
+    }
+    names.join("/")
 }
 
 /// Whether one of `rules` names the file at `path`. Without any rule to read, it may.

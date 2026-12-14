@@ -2,6 +2,7 @@
 //! made, so a new worktree can ask too.
 
 use crate::project::{COMPILERS, Project, compiler, read_env};
+use crate::sharing;
 use fastgate_run::language::{Ask, PassInputs, ToolQuery};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -47,6 +48,11 @@ pub(crate) fn of(
             None => "none".into(),
         };
         facts.push(fact(&format!("{language} compiler"), said));
+    }
+    // A run without ccache, as after a fetch that failed, is the compiler's own work, so it may
+    // answer for one with it.
+    if sharing::wanted(project, root, &get) {
+        facts.push(fact("shared compiles", sharing::identity()));
     }
     let read = read_env(env.clone().into_iter());
     facts.extend(read.map(|(name, value)| fact(&format!("env {name}"), value)));

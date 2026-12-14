@@ -13,6 +13,9 @@ fn main() -> std::process::ExitCode {
     if let Some(code) = fastgate_lang_rust::runner::stand_in_for_rustdoc() {
         return code;
     }
+    if let Some(code) = fastgate_lang_cmake::stand_in_for_a_compiler() {
+        return code;
+    }
     languages::register_lint();
     if let Err(error) = fastgate_exec::isolation::enter_held() {
         eprintln!("fastgate: the worker could not enter its allocation: {error}");

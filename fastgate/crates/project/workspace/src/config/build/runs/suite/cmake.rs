@@ -9,7 +9,14 @@ use std::path::Path;
 /// It reads no `cwd`: `source` says where the project is, and CTest runs each test in the folder
 /// the test names.
 pub(super) const RULES: Rules = Rules {
-    keys: &["args", "source", "preset", "profile", "configure"],
+    keys: &[
+        "args",
+        "source",
+        "preset",
+        "profile",
+        "configure",
+        "share-compiles",
+    ],
     owned: &[
         Owned {
             flags: &["--repeat"],
@@ -61,5 +68,6 @@ pub(super) fn tool(
         preset: (def.preset.as_ref()).map(|key| word(key, "a preset", faults)),
         build_type: (def.profile.as_ref()).map(|key| word(key, "a build type", faults)),
         configure: strings(&def.configure),
+        share_compiles: def.share_compiles.as_ref().is_none_or(|share| share.value),
     })
 }

@@ -38,12 +38,17 @@ pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result
         let mut row = json!(result);
         row["lanes"] = json!(lanes);
         row["removed_lane_bytes"] = json!(left);
-        let cmake = home.map(|home| folders::list(&cmake(home, &result.project)));
-        let cmake = cmake.unwrap_or_default();
+        let builds = home.map(|home| cmake(home, &result.project));
+        let cmake = builds.as_deref().map(folders::list).unwrap_or_default();
         for folder in &cmake {
             let _ = writeln!(text, "  {}", cmake_line(folder));
         }
+        let shared = builds.as_deref().and_then(folders::shared);
+        if let Some(shared) = &shared {
+            let _ = writeln!(text, "  {}", shared_line(shared));
+        }
         row["cmake_builds"] = json!(cmake);
+        row["cmake_shared_compiles"] = json!(shared);
         rows.push(row);
     }
     let of_projects = projects
@@ -83,6 +88,13 @@ fn cmake_line(folder: &folders::Info) -> String {
         checkout, bytes, ..
     } = folder;
     format!("CMake build of {checkout} — {bytes} bytes, {last}")
+}
+
+/// `shared C and C++ compiles — 2147483648 bytes, last used 3h ago`.
+fn shared_line(shared: &folders::Shared) -> String {
+    let last = last_use(shared.last_used_unix_ms, false);
+    let bytes = shared.bytes;
+    format!("shared C and C++ compiles — {bytes} bytes, {last}")
 }
 
 fn last_use(at: Option<u64>, busy: bool) -> String {
@@ -131,11 +143,15 @@ pub(super) fn prune(
         for folder in &cmake.folders {
             let _ = writeln!(text, "  {action} {}", cmake_line(folder));
         }
+        if let Some(shared) = &cmake.shared {
+            let _ = writeln!(text, "  {action} {}", shared_line(shared));
+        }
         let faults = failed.into_iter().chain(cmake.failed).map(io::Error::other);
         stayed.extend(faults.map(|why| fault("prune", why)));
         let mut row = json!(old);
         row["lanes"] = json!(lanes);
         row["cmake_builds"] = json!(cmake.folders);
+        row["cmake_shared_compiles"] = json!(cmake.shared);
         let busy = old.busy || busy || cmake.busy;
         row["busy"] = Value::Bool(busy);
         rows.insert(id.clone(), row);

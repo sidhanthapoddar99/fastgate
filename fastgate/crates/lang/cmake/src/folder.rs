@@ -6,11 +6,16 @@
 //!   when a run last took it.
 //! - `record.json`: what the last build in it was made from.
 //! - `build`: CMake's own build folder.
+//! - of a build that shares its compiles, the link to the checkout and what [`crate::sharing`]
+//!   keeps beside it.
+//!
+//! The folder [`OBJECTS`] beside them holds the compiled files that those builds share.
 
 pub mod upkeep;
 
 use crate::asked::Asked;
 use crate::changes::{Files, Moment, Stamp};
+use crate::sharing::paths::LINK;
 use fastgate_base::fs::{atomic, file, flock, regular};
 use fastgate_exec::process::owned;
 use serde::{Deserialize, Serialize};
@@ -22,6 +27,16 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_millis(50);
 const LOCK: &str = "lock";
 const RECORD: &str = "record.json";
+/// The folder of the shared compiled files, and the file in it whose time says when a build last
+/// used them.
+pub(crate) const OBJECTS: &str = "ccache";
+pub(crate) const USED: &str = "used";
+/// The link to this fastgate, the settings of `fastgate __compile` and ccache's own file.
+pub(crate) const FASTGATE: &str = "fastgate";
+pub(crate) const SETTINGS: &str = "compile.json";
+pub(crate) const CONFIG: &str = "ccache.conf";
+/// Where CMake writes what a configure call does, beside `build`.
+pub(crate) const TRACE: &str = "trace.json";
 const MAX_RECORD: usize = 256 << 20;
 
 /// How far the folder's last build came.
@@ -54,6 +69,9 @@ pub(crate) struct Record {
     /// the next run configures again.
     #[serde(default)]
     pub asked: Option<Asked>,
+    /// Why this project cannot be built through the link of a shared build.
+    #[serde(default)]
+    pub apart: Option<String>,
     /// Every built file must go before the next build.
     pub clean: bool,
     pub build: Build,
@@ -112,7 +130,29 @@ impl Folder {
 
     /// Where CMake writes what a configure call does, until it is read.
     pub(crate) fn trace(&self) -> PathBuf {
-        self.dir.join("trace.json")
+        self.dir.join(TRACE)
+    }
+
+    /// The folder of one build that holds `build` and what lies beside it.
+    pub(crate) fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// The link to the checkout.
+    pub(crate) fn checkout(&self) -> PathBuf {
+        self.dir.join(LINK)
+    }
+
+    pub(crate) fn fastgate(&self) -> PathBuf {
+        self.dir.join(FASTGATE)
+    }
+
+    pub(crate) fn settings(&self) -> PathBuf {
+        self.dir.join(SETTINGS)
+    }
+
+    pub(crate) fn config(&self) -> PathBuf {
+        self.dir.join(CONFIG)
     }
 
     pub(crate) fn record(&self) -> Option<Record> {

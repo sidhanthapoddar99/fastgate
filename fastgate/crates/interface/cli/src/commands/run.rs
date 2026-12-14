@@ -928,7 +928,8 @@ fn targets(
     let go = fastgate_lang_go::Go::new(&go_cache, &go_temp, run.fresh)
         .over_change(picked.only_go_source);
     let cmake_builds = || folder(fastgate_store::CacheShare::Cmake);
-    let cmake = fastgate_lang_cmake::Cmake::new(&cmake_builds);
+    let cmake =
+        fastgate_lang_cmake::Cmake::new(&cmake_builds, run.home.path(fastgate_store::Area::Tools));
     let jest_cache = || folder(fastgate_store::CacheShare::Jest);
     let web = fastgate_lang_web::Web::new(&jest_cache, run.fresh);
     // A build the coordinator funds with its pool's threads runs as wide as the pool funds it.

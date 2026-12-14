@@ -19,7 +19,9 @@ temporary name, flushed, then renamed, so a reader never sees half a file. A pro
 shares it. The main checkout keeps its own Cargo build folder. Linked worktrees take turns on
 shared ones at cache/<project>/lanes in this home. The Go runner shares its trimmed build
 cache at cache/<project>/go in this home. The CMake runner builds at cache/<project>/cmake, in one
-folder for each checkout and each set of options.
+folder for each checkout and each set of options. The compiled C and C++ files that its worktrees
+share lie beside them in cmake/ccache, at most 5 GB for each project, and go after 30 days without a
+build. tools/ccache holds the one ccache that fastgate fetched.
 
 Repairs. fastgate never deletes state and never advises it. `fastgate home status` lists what is
 wrong as warnings and still describes the rest. To keep working while you look into a problem, point

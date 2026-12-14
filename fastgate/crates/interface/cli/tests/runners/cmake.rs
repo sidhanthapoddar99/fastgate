@@ -10,6 +10,7 @@ mod clashes;
 mod configured;
 mod passes;
 mod project;
+mod sharing;
 mod skips;
 
 const C_LISTS: &str = "

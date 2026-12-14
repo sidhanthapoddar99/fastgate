@@ -9,6 +9,7 @@
 use super::call::{Ended, Place};
 use super::{CmakeRunner, failed};
 use crate::clashes::{Clashes, Why};
+use crate::sharing::paths::LINK;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{Report, ResultSink, RunEnd};
 use fastgate_run::{CaseId, CaseResult, Reported};
@@ -49,7 +50,8 @@ impl CmakeRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> fastgate_diag::Result<(RunEnd, Vec<CaseResult>)> {
         let Place { ctx, tests, .. } = *place;
-        let places = [place.built.dir.as_path(), ctx.root];
+        let link = place.built.dir.with_file_name(LINK);
+        let places = [place.built.dir.as_path(), ctx.root, &link];
         let mut clashes = Clashes::load(&(self.builds)()?, ctx.target, tests, places);
         let known = chosen.iter().copied().filter(|id| clashes.has(id));
         let known = tests.with_bound(known.collect());
