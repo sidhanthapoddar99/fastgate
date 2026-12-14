@@ -158,6 +158,21 @@ fn an_argument_fastgate_gives_the_tool_itself_is_refused() {
         ("cmake", "--test-dir=b", "--test-dir", "lists the tests"),
         ("cmake", "-N", "--show-only", "lists the tests"),
         ("cmake", "-I", "--tests-information", "number"),
+        ("dotnet", "--logger:trx", "--logger", "results"),
+        ("dotnet", "--report-trx", "--report-trx", "results"),
+        ("dotnet", "-m:8", "-m", "`threads`"),
+        ("dotnet", "-maxcpucount:8", "-maxcpucount", "`threads`"),
+        ("dotnet", "-c", "-c", "`profile`"),
+        ("dotnet", "--project=A", "--project", "`project-file`"),
+        ("dotnet", "--filter", "--filter", "whole suite"),
+        ("dotnet", "--no-build", "--no-build", "older build"),
+        ("dotnet", "-nodeReuse:true", "-nodeReuse", "build server"),
+        (
+            "dotnet",
+            "--retry-failed-tests",
+            "--retry-failed-tests",
+            "a failure",
+        ),
     ] {
         let (code, at, cause) = fault(&format!("runner = '{runner}'\nargs = ['a', '{arg}']"));
         assert_eq!((code, &*at), ("FG2013", "target.t.args[1]"), "{arg}");
@@ -166,7 +181,7 @@ fn an_argument_fastgate_gives_the_tool_itself_is_refused() {
         assert_eq!(
             named,
             if short {
-                arg.split('=').next().unwrap()
+                arg.split(['=', ':']).next().unwrap()
             } else {
                 flag
             }
@@ -179,7 +194,7 @@ fn an_argument_fastgate_gives_the_tool_itself_is_refused() {
         "runner = 'jest'\nargs = ['--watchman=false']",
         "runner = 'cmake'\nargs = ['--rerun-failure', '-j', '2']",
         "runner = 'pytest'\nargs = ['-m', 'not slow', '-n', '4']",
-        "runner = 'dotnet'\nargs = ['-p:X=1']",
+        "runner = 'dotnet'\nargs = ['-p:X=1', '--coverage', '--framework', 'net8.0', '--', 'a:b']",
     ] {
         suite(root.path(), body);
     }

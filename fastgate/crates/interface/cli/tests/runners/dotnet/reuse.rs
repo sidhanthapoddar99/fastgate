@@ -1,0 +1,98 @@
+//! When a .NET target reuses its pass, so `dotnet` does not start at all.
+
+use super::*;
+use crate::common::{commit, document, git, target};
+use std::path::Path;
+
+fn passing() -> Project {
+    let project = Project::new("");
+    project.reports("one", A, &[("Adds", "Passed")]);
+    commit(project.sample.dir.path(), "the solution");
+    project
+}
+
+/// Whether the run in `dir` reused the pass, and started nothing then.
+#[track_caller]
+fn reused(project: &Project, dir: &Path) -> bool {
+    let before = project.calls().len();
+    let mut command = project.sample.kept_command();
+    let out = command.current_dir(dir).args(["run", "net", "--json"]);
+    let (doc, code) = document(&out.output().expect("run fastgate"));
+    assert_eq!(code, 0, "{doc:#}");
+    let reused = !target(&doc, "net")["reused"].is_null();
+    assert_eq!(reused, project.calls().len() == before, "{doc:#}");
+    reused
+}
+
+#[test]
+fn a_run_that_writes_its_build_folders_keeps_its_pass_for_every_worktree() {
+    let project = passing();
+    let dir = project.sample.dir.path();
+    assert!(!reused(&project, dir));
+    assert!(dir.join("A/obj/made").is_file());
+    assert!(reused(&project, dir));
+    let beside = tempfile::tempdir().expect("a folder");
+    let tree = beside.path().join("linked");
+    git(
+        dir,
+        &["worktree", "add", "-q", "--detach", tree.to_str().unwrap()],
+    );
+    assert!(reused(&project, &tree));
+}
+
+/// Git then names each ignored file of the folder, and the build writes other ones every time.
+#[test]
+fn a_build_folder_that_holds_a_tracked_file_keeps_the_pass_too() {
+    let project = passing();
+    let dir = project.sample.dir.path();
+    project.sample.write("A/bin/tool.txt", "one");
+    git(dir, &["add", "-f", "A/bin/tool.txt"]);
+    git(dir, &["commit", "-qm", "a tool"]);
+    assert!(!reused(&project, dir));
+    assert!(reused(&project, dir));
+    std::fs::remove_file(dir.join("A/bin/made")).unwrap();
+    assert!(reused(&project, dir), "what the build made does not count");
+    project.sample.write("A/bin/tool.txt", "two");
+    assert!(!reused(&project, dir), "the tracked file does");
+}
+
+#[test]
+fn a_change_the_build_could_see_runs_the_tests_again() {
+    let project = passing();
+    let dir = project.sample.dir.path();
+    assert!(!reused(&project, dir));
+    let changes: [(&str, &dyn Fn()); 3] = [
+        ("a source file", &|| {
+            project.sample.write("A/T.cs", "class T;")
+        }),
+        ("an SDK", &|| project.tool("sdk/8.0.200/x", "")),
+        ("a runtime", &|| project.tool("shared/App/8.0.2/x", "")),
+    ];
+    for (what, change) in changes {
+        assert!(reused(&project, dir), "before {what}");
+        change();
+        assert!(!reused(&project, dir), "after {what}");
+    }
+}
+
+#[test]
+fn a_floating_version_runs_fresh_and_says_why() {
+    let project = passing();
+    let dir = project.sample.dir.path();
+    project.sample.write(
+        "A/A.csproj",
+        "<PackageReference Include='X' Version='1.*' />",
+    );
+    for _ in 0..2 {
+        assert!(!reused(&project, dir));
+    }
+    let (doc, _) = project.run(&[]);
+    let why = target(&doc, "net")["cache"]["why"].to_string();
+    assert!(
+        why.contains("1.*") && why.contains("packages.lock.json"),
+        "{doc:#}"
+    );
+    project.sample.write("A/packages.lock.json", "{}");
+    assert!(!reused(&project, dir));
+    assert!(reused(&project, dir));
+}

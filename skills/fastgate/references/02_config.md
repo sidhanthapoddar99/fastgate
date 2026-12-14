@@ -49,11 +49,14 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 | `pytest` | the project's own pytest, with its settings, in groups of test files side by side | `cwd`, `paths` (default: what pytest is configured to collect), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process |
 | `cmake` | a CMake project's CTest tests, after a build in a folder of fastgate's own, each test judged on its own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `args` (words for CTest, such as `["-LE", "slow"]`) |
 | `vitest`, `jest`, `bun` | the project's own installed tool, once, with each case read from its report | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate` (Bun) |
+| `dotnet` | `dotnet test`, once over one solution or project, with each test read from the reports | `project-file` (default: the one solution or project in `cwd`), `profile` (the configuration), `args`, `threads`, `cwd` |
 | `command` | one command or one launch per tracked test file, with optional JUnit reports | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
 | `parts` | named opt-in leaf targets in a fixed order, as one target | `parts` |
 | `ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`, `mypy`, `ty`, `tsc` | a lint, format or typecheck unit | see the units section below |
 
 For `vitest`, `jest` and `bun`, fastgate installs nothing, so install the packages first. It sets the reporter, the worker count and the snapshot mode itself, and refuses those flags in `args`. Snapshots behave as on CI: a missing one fails, and so does a Vitest file with an obsolete one. Update them with the tool itself. Vitest needs version 3 or newer and Jest 29 or newer; run an older one with `command`. A test that skips itself is counted and does not fail the target.
+
+For `dotnet`, fastgate sets the report, the width and the configuration itself, and refuses those flags in `args`, with `--filter`, `--no-build` and `--no-restore`. A case is `<project> <class>.<test>`, with `[<framework>]` after a project whose tests ran on several. `--case` still runs the whole suite and judges that case alone. Under Microsoft.Testing.Platform, which `global.json` turns on from SDK 10, every test project needs xunit v3 or the package `Microsoft.Testing.Extensions.TrxReport`; else the target is one case, judged by its exit code, and a warning says so. A floating package version without `packages.lock.json` never reuses a pass.
 
 With `junit = true`, fastgate names a fresh report for each launch. It passes the path in `FASTGATE_JUNIT` and in place of `{junit}` in the command's arguments.
 

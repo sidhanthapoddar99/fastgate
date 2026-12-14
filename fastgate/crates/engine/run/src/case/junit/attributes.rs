@@ -59,7 +59,7 @@ pub(super) fn time_of(e: &BytesStart<'_>) -> Result<Option<Duration>, String> {
     attr(e, "time")?.map(|t| seconds(&t)).transpose()
 }
 
-pub(super) fn attr(e: &BytesStart<'_>, key: &str) -> Result<Option<String>, String> {
+pub(in crate::case) fn attr(e: &BytesStart<'_>, key: &str) -> Result<Option<String>, String> {
     for a in e.attributes() {
         let a = a.map_err(|err| err.to_string())?;
         if a.key.as_ref() == key {
@@ -78,7 +78,7 @@ fn seconds(text: &str) -> Result<Duration, String> {
 }
 
 /// Decode only XML's predefined entities and numeric character references.
-pub(super) fn unescape(text: &str) -> Result<String, String> {
+pub(in crate::case) fn unescape(text: &str) -> Result<String, String> {
     quick_xml::escape::unescape(text)
         .map(std::borrow::Cow::into_owned)
         .map_err(|e| e.to_string())

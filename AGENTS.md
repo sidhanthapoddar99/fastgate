@@ -86,7 +86,7 @@ Keep dependencies acyclic in `fastgate/crates/`. Start supervised child processe
 | `lang/python` | `fastgate-lang-python` | pytest behind the run's `Language` hook: finds the project's Python, spreads the test files over processes and reads `reporters/pytest/`. File times: `cache/<project>/pytest` |
 | `lang/web` | `fastgate-lang-web` | the Vitest, Jest and Bun runners: one start of the project's own tool for each target, read through `fastgate/reporters/` or Bun's JUnit file, and what a pass depends on in `node_modules`. Jest's cache is `cache/<project>/jest` in the home |
 | `lang/cmake` | `fastgate-lang-cmake` | CMake and CTest behind the run's `Language` hook: the build folder it keeps for each checkout and each set of options at `cache/<project>/cmake` in the home, the build, the changes file times do not show, and the runner that reads CTest's own list and report |
-| `lang/dotnet` | `fastgate-lang-dotnet` | `dotnet test`; it only recognises its targets so far, and the config loader refuses them with `FG2040` |
+| `lang/dotnet` | `fastgate-lang-dotnet` | `dotnet test`, once for each target: which solution it runs, the TRX report of each module, a compiler server of its own, and what a pass depends on in the SDK and NuGet settings |
 | `lang/unity` | `fastgate-lang-unity` | the Unity Editor's test runner; it only recognises its targets so far, and the config loader refuses them with `FG2040` |
 | `checks/slop` | `fastgate-slop` | deterministic checks for agent-degraded code: `fastgate drift`'s test-weakening and fix-churn findings, read from Git, and the `HealthAnalyzer` trait an optional code-health analyzer implements |
 | `engine/remote` | `fastgate-remote` | placeholder with no code: running queued work on other hosts |

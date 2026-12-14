@@ -15,10 +15,10 @@
 
 use crate::case::{CaseId, CaseResult, Reported};
 use attributes::{attr, declared_kind, testcase, time_of, totals, unescape};
-mod attributes;
-pub use file::read_copy;
+pub(super) mod attributes;
 #[cfg(test)]
 use file::read_kept;
+pub use file::{number_duplicates, read_copy};
 use quick_xml::Reader;
 use quick_xml::events::{BytesStart, Event};
 #[cfg(test)]

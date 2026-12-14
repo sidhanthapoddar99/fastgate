@@ -2,6 +2,7 @@
 
 pub mod junit;
 pub mod output;
+pub mod trx;
 
 use serde::Serialize;
 use std::fmt;

@@ -1,0 +1,169 @@
+//! What a pass of a .NET target depends on beside the checkout's own files: the SDK and the
+//! runtimes that are installed, and the settings that the build reads above the checkout and in the
+//! user's home. No program is asked, so a run that reuses a pass starts none.
+
+use crate::project::{is, is_project};
+use crate::sdk;
+use fastgate_run::language::{Ignored, PassInputs};
+use std::collections::BTreeMap;
+use std::fs::Metadata;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
+
+/// What the build and the compiler read in every folder above a project.
+const ABOVE: [&str; 9] = [
+    "global.json",
+    "Directory.Build.props",
+    "Directory.Build.targets",
+    "Directory.Build.rsp",
+    "Directory.Packages.props",
+    "Directory.Solution.props",
+    "Directory.Solution.targets",
+    ".editorconfig",
+    ".globalconfig",
+];
+/// NuGet's settings may hold a password, so they count by size and time and are never opened.
+const NUGET_ABOVE: [&str; 3] = ["nuget.config", "NuGet.config", "NuGet.Config"];
+/// Where NuGet keeps a user's settings and a machine's, each below the folder a variable names.
+const NUGET: [(&str, &str); 6] = [
+    ("DOTNET_CLI_HOME", ".nuget/NuGet/NuGet.Config"),
+    ("HOME", ".nuget/NuGet/NuGet.Config"),
+    ("HOME", ".nuget/config"),
+    ("HOME", ".config/NuGet/NuGet.Config"),
+    ("APPDATA", "NuGet/NuGet.Config"),
+    ("ProgramFiles(x86)", "NuGet/Config"),
+];
+/// The folders of an installation whose entries name the versions in it.
+const INSTALLED: [&str; 4] = ["sdk", "host/fxr", "shared", "packs"];
+/// Folders that hold no project of the checkout.
+const SKIPPED: [&str; 5] = ["bin", "obj", "artifacts", "node_modules", ".git"];
+
+pub(crate) fn inputs(root: &Path, env: &BTreeMap<String, String>) -> Result<PassInputs, String> {
+    let get = |name: &str| env.get(name).cloned();
+    let (program, install) = sdk::installed(root, &get)
+        .ok_or("the `dotnet` that PATH finds lies in no SDK folder, so its version is not known")?;
+    let mut inputs = PassInputs {
+        folders: vec![root.to_owned()],
+        files: vec![program],
+        facts: Vec::new(),
+        ignored: Ignored::Everything,
+    };
+    let other = get("DOTNET_ROOT").map(PathBuf::from);
+    let other = other.filter(|other| *other != install && other.is_dir());
+    for install in [Some(install), other].into_iter().flatten() {
+        versions(&install, &mut inputs.facts)?;
+    }
+    for folder in root.ancestors().skip(1) {
+        let present = ABOVE.iter().map(|name| folder.join(name));
+        inputs.files.extend(present.filter(|file| file.is_file()));
+        for name in NUGET_ABOVE {
+            unopened(&folder.join(name), &mut inputs.facts);
+        }
+    }
+    for (variable, file) in NUGET {
+        if let Some(home) = get(variable).filter(|home| !home.is_empty()) {
+            unopened(&Path::new(&home).join(file), &mut inputs.facts);
+        }
+    }
+    unopened(Path::new("/etc/opt/NuGet/Config"), &mut inputs.facts);
+    pinned(root, &inputs.files)?;
+    Ok(inputs)
+}
+
+/// The versions installed in `install`, by the entries and the times of the folders that list them.
+fn versions(install: &Path, facts: &mut Vec<(String, String)>) -> Result<(), String> {
+    let mut lists: Vec<PathBuf> = INSTALLED.map(|name| install.join(name)).into();
+    while let Some(list) = lists.pop() {
+        // An installation of runtimes alone has no SDKs.
+        if !list.is_dir() {
+            continue;
+        }
+        let unread = |e: std::io::Error| format!("{}: {e}", list.display());
+        let mut held = Vec::new();
+        for entry in std::fs::read_dir(&list).map_err(unread)? {
+            let entry = entry.map_err(unread)?;
+            let when = stamp(&entry.metadata().map_err(unread)?);
+            held.push(format!("{} {when}", entry.file_name().to_string_lossy()));
+            // `shared` and `packs` hold one folder of versions for each of their frameworks.
+            if list.parent() == Some(install) && entry.path().is_dir() && !list.ends_with("sdk") {
+                lists.push(entry.path());
+            }
+        }
+        held.sort();
+        facts.push((list.display().to_string(), held.join("\n")));
+    }
+    facts.sort();
+    Ok(())
+}
+
+fn stamp(meta: &Metadata) -> String {
+    let time = meta.modified().ok();
+    let time = time.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+    format!("{} {}", meta.len(), time.unwrap_or_default().as_nanos())
+}
+
+fn unopened(file: &Path, facts: &mut Vec<(String, String)>) {
+    if let Ok(meta) = file.metadata() {
+        facts.push((file.display().to_string(), stamp(&meta)));
+    }
+}
+
+/// A floating version takes the newest package there is on the day of its restore, unless each
+/// project has a lock file.
+fn pinned(root: &Path, above: &[PathBuf]) -> Result<(), String> {
+    let mut floating = None;
+    let mut unlocked = None;
+    let mut folders = vec![root.to_owned()];
+    let mut files = above.to_vec();
+    while let Some(folder) = folders.pop() {
+        let unread = |e: std::io::Error| format!("{}: {e}", folder.display());
+        for entry in std::fs::read_dir(&folder).map_err(unread)? {
+            let entry = entry.map_err(unread)?;
+            let skipped = SKIPPED.iter().any(|name| entry.file_name() == *name);
+            match entry.file_type().map_err(unread)? {
+                kind if kind.is_dir() && !skipped => folders.push(entry.path()),
+                kind if kind.is_dir() => {}
+                _ => files.push(entry.path()),
+            }
+        }
+    }
+    files.sort();
+    for file in files {
+        if is_project(&file) && !file.with_file_name("packages.lock.json").is_file() {
+            unlocked.get_or_insert(file.clone());
+        } else if !is_project(&file) && !is(&file, &["props", "targets"]) {
+            continue;
+        }
+        let text = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+        if let Some(version) = float(&String::from_utf8_lossy(&text)) {
+            floating.get_or_insert((version, file));
+        }
+    }
+    match (floating, unlocked) {
+        (Some((version, file)), Some(project)) => Err(format!(
+            "{} asks for the version `{version}`, which can be another one tomorrow, and {} has \
+             no packages.lock.json beside it",
+            file.display(),
+            project.display()
+        )),
+        _ => Ok(()),
+    }
+}
+
+/// The first value in a project file that is a version with a `*`, such as `1.2.*` or `[1.0,*)`.
+fn float(text: &str) -> Option<String> {
+    let version = |value: &&str| {
+        let mut words = value.split('-');
+        let number = words.next().unwrap_or_default();
+        let starts = value.starts_with(|c: char| c.is_ascii_digit() || "[(*".contains(c));
+        let numbers = |c: char| c.is_ascii_digit() || "[](),.* ".contains(c);
+        // `**` and `*.*` name files.
+        let files = value.contains("**") || value.contains("*.");
+        value.contains('*') && starts && !files && number.chars().all(numbers)
+    };
+    let mut values = text.split(['"', '\'', '<', '>']).map(str::trim);
+    values.find(version).map(str::to_owned)
+}
+
+#[cfg(all(test, unix))]
+mod tests;

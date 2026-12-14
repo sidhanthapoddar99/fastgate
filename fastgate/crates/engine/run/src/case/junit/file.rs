@@ -57,7 +57,8 @@ pub fn read_copy(
     parsed.map(Some)
 }
 
-fn number_duplicates(rows: &mut [CaseResult]) {
+/// Numbers the cases that share a name, as `name [#1]` and `name [#2]`.
+pub fn number_duplicates(rows: &mut [CaseResult]) {
     // Reserve every reported name before assigning any numbers, including names that
     // already look like a numbered case.
     let mut counts = HashMap::<CaseId, usize>::new();

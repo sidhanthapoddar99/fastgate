@@ -17,7 +17,7 @@ use std::path::PathBuf;
 
 /// The runners whose language crate cannot run a target yet. The change that gives a crate its
 /// runner deletes the runner's line here, and nothing else switches it on.
-const NOT_BUILT: &[Runner] = &[Runner::Dotnet, Runner::Unity];
+const NOT_BUILT: &[Runner] = &[Runner::Unity];
 
 /// Whether this version runs a target of `runner`.
 pub(crate) fn runner_is_built(runner: Runner) -> bool {
@@ -229,9 +229,9 @@ fn owned(arg: &Sourced<String>, owned: &[Owned]) -> Option<Diagnostic> {
 }
 
 /// Whether `arg` gives `flag`, with or without its value. The JavaScript tools read `--max-workers`
-/// as `--maxWorkers`, and `--outputFile.junit` as part of `--outputFile`.
+/// as `--maxWorkers`, and `--outputFile.junit` as part of `--outputFile`. .NET reads `-m:8` too.
 fn is_flag(arg: &str, flag: &str) -> bool {
-    let given = arg.split(['=', '.']).next().unwrap_or(arg);
+    let given = arg.split(['=', '.', ':']).next().unwrap_or(arg);
     if !flag.starts_with("--") {
         return given == flag;
     }

@@ -761,8 +761,13 @@ dependencies = [
 name = "fastgate-lang-dotnet"
 version = "0.0.0"
 dependencies = [
+ "fastgate-base",
+ "fastgate-diag",
  "fastgate-run",
  "fastgate-workspace",
+ "jsonc-parser",
+ "serde_json",
+ "tempfile",
 ]
 
 [[package]]

@@ -1,25 +1,45 @@
-//! Everything fastgate knows about `dotnet test`, behind the run's `Language` hook. The CLI registers
-//! [`Dotnet`] with the run. It has no runner yet, so the config loader refuses its targets.
+//! Everything fastgate knows about `dotnet test`: which solution or project a target runs, the
+//! runner that starts it once and reads each test from the reports of its modules, and what a pass
+//! of the target depends on beside the checkout's files. The CLI registers [`Dotnet`] with the run.
+
+mod pass;
+mod project;
+mod runner;
+mod sdk;
 
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::Language;
-use fastgate_workspace::config::{Run, SuiteTool};
+use fastgate_run::language::{Ask, Language, PassInputs};
+use fastgate_workspace::config::{Run, Suite, SuiteTool};
+use runner::DotnetRunner;
+use std::collections::BTreeMap;
+use std::path::Path;
 
 /// The language of a .NET solution's tests.
 pub struct Dotnet;
 
 impl Language for Dotnet {
     fn runs(&self, run: &Run) -> bool {
-        run.kind
-            .suite()
-            .is_some_and(|suite| matches!(suite.tool, SuiteTool::Dotnet { .. }))
+        suite(run).is_some()
     }
 
-    fn runner<'a>(
-        &'a self,
-        _run: &'a Run,
-        _schedule: Schedule<'a>,
-    ) -> Option<Box<dyn Runner + 'a>> {
-        None
+    fn runner<'a>(&'a self, run: &'a Run, _schedule: Schedule<'a>) -> Option<Box<dyn Runner + 'a>> {
+        let suite = suite(run)?;
+        Some(Box::new(DotnetRunner { suite }))
     }
+
+    fn pass_inputs(
+        &self,
+        root: &Path,
+        run: &Run,
+        env: &BTreeMap<String, String>,
+        _ask: &Ask<'_>,
+    ) -> Option<Result<PassInputs, String>> {
+        suite(run)?;
+        Some(pass::inputs(root, env))
+    }
+}
+
+fn suite(run: &Run) -> Option<&Suite> {
+    let dotnet = |suite: &&Suite| matches!(suite.tool, SuiteTool::Dotnet { .. });
+    run.kind.suite().filter(dotnet)
 }

@@ -1,0 +1,7 @@
+<!-- Gives each test project a report folder of its own, because two modules that start together can
+     pick the same file name. The SDK reads it after it has settled how a project is started. -->
+<Project>
+  <PropertyGroup Condition="'$(FastgateReports)' != ''">
+    <RunArguments>$(RunArguments) --results-directory "$(FastgateReports)/$(MSBuildProjectName)-$(TargetFramework)"</RunArguments>
+  </PropertyGroup>
+</Project>

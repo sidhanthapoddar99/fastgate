@@ -69,6 +69,11 @@ one process. A project that configures pytest-xdist itself, or a coverage report
 process with its own arguments. args passes options to pytest, and paths names what to collect.
 Use --filter for a substring of a case or --case with the file, a space and the test's name.
 
+For .NET, declare runner = "dotnet". project-file names the solution or project and defaults to
+the only one in cwd, and profile is the configuration. fastgate starts `dotnet test` once. A case
+is the project, a space, and the class and name of the test. The build writes bin and obj in the
+checkout, as it always does.
+
 cache-inputs on a target says when it may reuse an earlier pass. "auto", the default, leaves
 that to fastgate, which runs the target fresh for now. "declared" promises that the rules name
 every file the target reads, so a pass can be reused. "never" always runs the target.
