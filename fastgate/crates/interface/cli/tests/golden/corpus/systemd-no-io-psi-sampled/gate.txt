@@ -5,9 +5,6 @@ lint: passed (<secs> s)
 typecheck: passed (<secs> s)
 test: passed (<secs> s)
 check: passed (<secs> s)
-warning[FG4012]: 2 tracked files at the project root match no rule, such as `.gitignore`, so a change to one runs every default target
-  --> .gitignore
-  hint: run fastgate help selection
 fastgate gate passed (exit 0)
 --- stderr
 
@@ -227,24 +224,10 @@ exit: Some(0)
           "groups": 0,
           "rules": 1
         },
-        "diagnostics": [
-          {
-            "code": "FG4012",
-            "severity": "warning",
-            "exit_class": "usage",
-            "title": "a tracked file matches no rule",
-            "cause": "2 tracked files at the project root match no rule, such as `.gitignore`, so a change to one runs every default target",
-            "location": {
-              "file": ".gitignore",
-              "line": null,
-              "column": null,
-              "key": null
-            },
-            "next": "fastgate help selection",
-            "notes": [],
-            "rendered": "warning[FG4012]: 2 tracked files at the project root match no rule, such as `.gitignore`, so a change to one runs every default target\n  --> .gitignore\n  hint: run fastgate help selection\n"
-          }
+        "hints": [
+          "a change to 2 of the 8 tracked files runs every default target, because no rule matches them; a `[[rule]]` with `paths` and `ignore = true` leaves out files no test reads"
         ],
+        "diagnostics": [],
         "next": [
           "fastgate config show"
         ]

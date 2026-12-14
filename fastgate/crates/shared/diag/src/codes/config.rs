@@ -10,7 +10,8 @@ pub const NOT_FOUND: Code = Code {
     title: "no fastgate.toml was found",
     explain: "fastgate looks for `fastgate.toml` in the current folder and each folder above it, or reads \
 the file `--config <path>` or `FASTGATE_CONFIG` names. The folder that holds it is the project root, the \
-root of every path in it. Create one at the project root, or pass `--config`.",
+root of every path in it. `fastgate init` writes one from the project's manifests, and `fastgate init \
+--print` shows it first. No command runs on a guessed config.",
     next: Some("fastgate help config-files"),
 };
 

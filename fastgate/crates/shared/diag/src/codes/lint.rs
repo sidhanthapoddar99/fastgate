@@ -109,7 +109,8 @@ pub const NO_CHECK_CONFIG: Code = Code {
     explain: "A lint, format or typecheck rung is planned from the units that `follows` the targets \
 the changes reach. The project's config loads no unit with `follows` for this rung, so no change could \
 select one, and an empty plan would read as a pass. Give the rung's units `follows`, naming the test \
-targets or groups whose changes they check.",
+targets or groups whose changes they check. `fastgate gate` only warns when the config has no unit at all \
+for a rung: it reports the rung as `no-work` and names it in the verdict, because nothing was checked there.",
     next: Some("fastgate config show"),
 };
 

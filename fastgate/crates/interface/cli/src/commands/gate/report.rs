@@ -253,6 +253,17 @@ impl Report {
         self
     }
 
+    /// The rungs that checked nothing because the config has no unit for them.
+    fn without_unit(&self) -> Vec<&'static str> {
+        let mut rungs: Vec<_> = RUNGS.into_iter().zip(&self.rungs).collect();
+        rungs.retain(|(_, row)| {
+            row.details
+                .as_ref()
+                .is_some_and(|said| said["no_unit"] == true)
+        });
+        rungs.into_iter().map(|(name, _)| name).collect()
+    }
+
     pub(super) fn interrupted(&mut self) {
         self.failure = Some(130);
         self.add([Diagnostic::error(
@@ -398,6 +409,7 @@ impl Report {
     pub(super) fn publish(mut self, json: bool, warnings: Vec<Diagnostic>) -> Outcome {
         self.add(warnings);
         let exit = self.exit();
+        let without_unit = self.without_unit();
         if json {
             let rungs: Vec<_> = RUNGS
                 .iter()
@@ -417,6 +429,9 @@ impl Report {
             document["root"] = json!(self.root);
             document["lease"] = json!(self.lease);
             document["rungs"] = json!(rungs);
+            if !without_unit.is_empty() {
+                document["rungs_without_unit"] = json!(without_unit);
+            }
             if let Some(suggestions) = self
                 .insights
                 .as_ref()
@@ -439,7 +454,11 @@ impl Report {
             130 => "was interrupted",
             _ => "could not run in full",
         };
-        let _ = writeln!(text, "fastgate gate {verdict} (exit {exit})");
+        let missing = match without_unit.join(" and ") {
+            none if none.is_empty() => none,
+            rungs => format!(", without {rungs}: the config has no unit there"),
+        };
+        let _ = writeln!(text, "fastgate gate {verdict}{missing} (exit {exit})");
         if self.show_insights
             && let Some(snapshot) = &self.insights
         {

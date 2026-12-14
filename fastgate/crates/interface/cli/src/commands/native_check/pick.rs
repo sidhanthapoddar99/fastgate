@@ -1,7 +1,7 @@
 //! Select native units and keep the exact Git scope the queue worker must verify.
 
 use super::Kind;
-use crate::frame::spec::Failure;
+use crate::frame::spec::{self, Failure};
 use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::{Job, Scope};
 use fastgate_workspace::check::Tool;
@@ -234,6 +234,24 @@ pub(in crate::commands) fn require_automatic(kind: Kind, loaded: &Loaded) -> Res
             kind.label()
         )))
     }
+}
+
+/// The outcome of a rung that the config names no unit for: nothing was checked, which is said and
+/// is no pass. Units that only run by name are a mistake in the config, and stay a fault.
+pub(in crate::commands) fn no_unit(kind: Kind, loaded: &Loaded) -> Option<spec::Outcome> {
+    let mut targets = loaded.config.model.targets.values();
+    if targets.any(|target| kind.rungs().contains(&target.rung)) {
+        return None;
+    }
+    let why = format!(
+        "the config has no {} unit, so nothing was checked",
+        kind.label()
+    );
+    let said = Diagnostic::warning(&code::NO_CHECK_CONFIG, why);
+    let outcome = spec::Outcome::new()
+        .field("outcome", "no-work")
+        .field("no_unit", true);
+    Some(outcome.diagnostic(said))
 }
 
 impl Pick {

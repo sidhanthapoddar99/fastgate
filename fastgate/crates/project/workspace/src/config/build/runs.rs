@@ -24,6 +24,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 pub(super) use suite::not_built;
 pub use suite::{Suite, SuiteTool};
+pub(crate) use suite::{runner_is_built, suite_owns_flag};
 
 /// What one target runs, and how.
 #[derive(Debug, Clone, PartialEq, Eq)]

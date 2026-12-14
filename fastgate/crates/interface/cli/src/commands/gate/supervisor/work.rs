@@ -8,7 +8,10 @@ use super::super::{
 };
 use super::{fault, io_fault};
 use crate::commands::{
-    native_check::{self, Kind, SharedClippy, pick::Pick},
+    native_check::{
+        self, Kind, SharedClippy,
+        pick::{self, Pick},
+    },
     run,
 };
 use crate::frame::spec::{Ctx, Failure, Outcome};
@@ -123,6 +126,9 @@ impl Work<'_, '_> {
         prepared: Option<&Pick>,
         clippy: Option<&mut SharedClippy<'_>>,
     ) -> Result<Outcome, Failure> {
+        if let Some(outcome) = pick::no_unit(kind, &self.inputs.loaded) {
+            return Ok(outcome);
+        }
         let fallback;
         let pick = match prepared {
             Some(pick) => pick,

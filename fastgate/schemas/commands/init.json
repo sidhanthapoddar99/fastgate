@@ -1,21 +1,48 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate init --json",
+  "description": "The targets found in the project's manifests, and what was left out.",
   "allOf": [
     {"$ref": "envelope.json"},
     {
       "type": "object",
       "properties": {
-        "path": {"type": "string"},
+        "command": {"const": "init"},
+        "path": {
+          "description": "The file that was written, or null with --print.",
+          "type": ["string", "null"]
+        },
         "targets": {
           "type": "array",
-          "minItems": 1,
           "uniqueItems": true,
-          "items": {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"}
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9_][A-Za-z0-9_-]*$"}
+        },
+        "left_out": {
+          "description": "Everything that could be tested and has no target.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {"description": "The manifest or folder, from the project root.", "type": "string"},
+              "why": {"type": "string"}
+            },
+            "required": ["at", "why"],
+            "additionalProperties": false
+          }
+        },
+        "config": {"description": "The text of the config.", "type": "string"},
+        "hints": {
+          "description": "What `fastgate check` advises about the written file.",
+          "type": "array",
+          "items": {"type": "string"}
         }
       },
       "if": {"properties": {"ok": {"const": true}}},
-      "then": {"required": ["path", "targets"]}
+      "then": {
+        "required": ["path", "targets", "left_out", "config"],
+        "properties": {"targets": {"minItems": 1}}
+      }
     }
-  ]
+  ],
+  "unevaluatedProperties": false
 }

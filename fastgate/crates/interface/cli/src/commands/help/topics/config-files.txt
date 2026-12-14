@@ -31,7 +31,8 @@ An unknown key, a wrong type, a missing required key, a bad include, a bad durat
 refers to nothing, a bad glob and a bad covered-by fail with exit 2 and the place of the bad value,
 in every command that reads the config. `fastgate check` also measures the rules against the files
 git tracks: two targets' owns on one file is an error, and a rule that matches nothing, a rule that
-never wins and a file no rule matches are warnings.
+never wins and a file no rule matches are warnings. A config with no [[rule]] gets one hint in place
+of that last warning. The init command writes the first config.
 
 Related:
   fastgate help selection      how the rules pick targets for a change

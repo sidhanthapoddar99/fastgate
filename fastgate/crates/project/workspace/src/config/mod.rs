@@ -27,6 +27,7 @@ pub use build::runs::{
     DEFAULT_TIMEOUT, GoTest, PerFile, Run, RunKind, RustBuild, RustGroup, RustScope, RustShare,
     RustTargets, RustTest, Step, StepPath, Suite, SuiteTool,
 };
+pub(crate) use build::runs::{runner_is_built, suite_owns_flag};
 pub use build::settings::{
     BuildSettings, EffectiveSettings, KeyParticipation, RunSettings, SETTINGS_SCHEMA,
     TargetSetting, TargetSettingsReport, stores_verdict_pass,

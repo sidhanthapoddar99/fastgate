@@ -50,8 +50,8 @@ fn command() -> Command {
         .about("Check the config: every key, type, value, name and glob, and the rules against the tracked files")
         .long_about(
             "Check the config: every key, type, value, name and glob, and the rules against the \
-             tracked files. Suggest a single integration harness for Rust crates with multiple \
-             tracked test binaries.",
+             tracked files. Name each project with tests that no target covers, and suggest a \
+             single integration harness for Rust crates with multiple tracked test binaries.",
         )
         .args(load_args())
 }
@@ -61,7 +61,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = match fastgate_workspace::config::load(&options) {
         Ok(l) => l,
         Err(d) => {
-            diagnostics.extend(d);
+            diagnostics.extend(selection::missing::name_projects(&options, d));
             return Err(Failure(diagnostics));
         }
     };
@@ -76,10 +76,14 @@ pub(super) fn gate(loaded: &fastgate_workspace::config::Loaded, tracked: &[Strin
 
 fn check_loaded(
     loaded: &fastgate_workspace::config::Loaded,
-    mut diagnostics: Vec<Diagnostic>,
+    diagnostics: Vec<Diagnostic>,
     tree: Vec<Diagnostic>,
     tracked: &[String],
 ) -> Outcome {
+    let found = fastgate_workspace::init::scan(&loaded.root, tracked);
+    let uncovered = fastgate_workspace::init::uncovered(&found, loaded);
+    let (diagnostics, mut hints) = findings(loaded, diagnostics, tree, tracked);
+    hints.extend(uncovered);
     let model = &loaded.config.model;
     let summary = Summary {
         file: &loaded.file,
@@ -87,6 +91,16 @@ fn check_loaded(
         groups: model.groups.len(),
         rules: model.rules.len(),
     };
+    report(&summary, diagnostics, &hints)
+}
+
+/// Every diagnostic and every hint about a loaded config and the files of its project.
+pub(super) fn findings(
+    loaded: &fastgate_workspace::config::Loaded,
+    mut diagnostics: Vec<Diagnostic>,
+    tree: Vec<Diagnostic>,
+    tracked: &[String],
+) -> (Vec<Diagnostic>, Vec<String>) {
     let git_ok = tree
         .iter()
         .all(|note| note.severity != fastgate_diag::Severity::Error);
@@ -94,8 +108,12 @@ fn check_loaded(
     diagnostics.extend(tree);
     let mut hints = fastgate_lang_rust::cargo::hints::hints(&loaded.root, tracked);
     hints.extend(retry_hints(&loaded.config.runs));
+    hints.extend(fastgate_workspace::select::without_rules(
+        &loaded.compiled,
+        tracked,
+    ));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
-    report(&summary, diagnostics, &hints)
+    (diagnostics, hints)
 }
 
 fn retry_hints(

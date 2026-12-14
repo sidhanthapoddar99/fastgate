@@ -1,6 +1,6 @@
 # Write and adapt fastgate.toml
 
-`fastgate.toml` names the targets (the checks fastgate can run), the groups, and the ordered `[[rule]]` list that gives each changed path an owner. Start from a template in `templates/`, then change it with the facts below. `fastgate config explain <key>` gives any key's meaning, type and default from the installed program, and `fastgate config explain <target> <key>` shows which file and table won a setting for one target and what lost.
+`fastgate.toml` names the targets (the checks fastgate can run), the groups, and the ordered `[[rule]]` list that gives each changed path an owner. Start from what `fastgate init` writes, then change it with the facts below. `templates/monorepo/fastgate.toml` shows the units, groups and rules that `init` does not write. `fastgate config explain <key>` gives any key's meaning, type and default from the installed program, and `fastgate config explain <target> <key>` shows which file and table won a setting for one target and what lost.
 
 ## Contents
 
@@ -101,7 +101,7 @@ Globs are relative to the project root. `*` stays inside one folder, and `**` is
 
 `fastgate plan --explain <path>` shows the rule one path takes, the other rules it matches and the targets that read it. `fastgate why <target> --changed <ref>` explains one target.
 
-Order the rules from narrow to broad, because the first match wins. The templates put shared files (the config, lockfiles at the root, the toolchain file) in a group that `reaches = ["@default"]`, and documentation in an `ignore` rule.
+Order the rules from narrow to broad, because the first match wins. The template puts shared files (the config, lockfiles at the root, the toolchain file) in a group that `reaches = ["@default"]`, and documentation in an `ignore` rule.
 
 ## Lint, format and typecheck units
 
@@ -127,7 +127,7 @@ A Clippy unit at the Cargo workspace root checks every workspace package by defa
 
 rustfmt checks selected Git Rust files. The effective `rustfmt.toml` can set the edition. Otherwise fastgate uses the configured edition, the Cargo target edition, or the package edition for files that are outside a Cargo target. For a Rust file outside a package, set `args = ["--edition=2024"]` with its actual edition. An edit to a formatter config or package manifest checks the files that use it. Declared formatter verdicts also bind the selected file set.
 
-Format the whole project once before the first `fastgate gate`, as step 6 of `SKILL.md` § Adopt fastgate in a repository says.
+Format the whole project once before the first `fastgate gate`, because a change to `fastgate.toml` makes a format unit check every file in its scope.
 
 A `command` target with `rung = "lint"` or `"typecheck"` loads, but `fastgate gate` and `fastgate lint` count only units. Run other linters from the project's own gate (`09_wiring.md`).
 
@@ -139,7 +139,7 @@ A whole-command target without `junit`, and a `parts` target, run as one case an
 
 ## Rust targets
 
-- Commit `Cargo.lock`, as step 5 of `SKILL.md` § Adopt fastgate in a repository says. When a Rust target stops with exit 3 and a hint to run `mise install`, read the target's log first, because a missing lockfile shows only there.
+- Commit `Cargo.lock`, as step 4 of `SKILL.md` § Adopt fastgate in a repository says. When a Rust target stops with exit 3 and a hint to run `mise install`, read the target's log first, because a missing lockfile shows only there.
 - The built-in runner applies `case-wrap` only to native test cases. The command receives the test executable and its arguments. For database tests, start a database session and set `case-wrap = ["fastgate", "wrap-db"]`.
 - `fastgate plan` can add Rust targets from Cargo metadata that the rules miss.
 - A run's Rust targets that agree on folder, wrapper, `env`, `needs`, manifest, `target-dir` and `profile`, and that each name `packages`, build with one `cargo test --no-run` for every package they declare, so Cargo compiles each crate once. Each target's `features` go to that call as `package/feature`, so they turn on in its own package, and in others only where that package's feature table carries them (`bx = ["a/y"]`); its tests then see the features Cargo unifies across the call, as one workspace `cargo test` with those features does. A target with `features` joins only when it names one package by its name, every feature is that package's own, and every other target that names that package asks the same features of it; otherwise it builds alone. A target whose own package fails to compile in a call that carries other targets' features builds alone, so another target's feature never fails it. The call selects every target kind a member names (`lib`, `bins`, `tests`, `test`), and each target runs only its own tests. When that would build a test some member does not run, the members that name the same kinds share a call instead. Targets that name no kinds group only with each other. Each target keeps its own verdict, and its `--json` report row says `"rust_build": "group"`; the build counts once in the run's `build_ms`, on the target that ran it. A pass stored from a group build is reused only by a group build, and one stored alone only by an alone build. A run that selects one such target builds it alone (`"alone"`), with its own features, unless `[rust.test] one-target = "group"`. With `one-target = "auto"` it takes the group's build when the build folder already holds one, so a small edit after a run of the group compiles only what changed, and builds alone in any other folder. fastgate stores no pass from an `auto` run that built alone. `[rust.test] build-once = false` gives every target its own Cargo call.
@@ -214,15 +214,31 @@ Errors carry the file, line and column of the bad value. Fix every warning befor
 |---|---|---|
 | FG4010 | a rule matches no tracked file | fix its globs, or delete it |
 | FG4011 | a rule matches tracked files but never wins | an earlier rule takes them; reorder or narrow |
-| FG4012 | a tracked file matches no rule, so a change to it runs every default target | give it an owner, or an `ignore` rule |
+| FG4012 | the config has `[[rule]]`s and a tracked file matches none, so a change to it runs every default target | give it an owner, or an `ignore` rule |
 | FG4013 | an owner reaches no target a change can select | point its `reaches` at a default or affected target |
 | FG4014 | a `reads` glob matches no tracked file | fix the glob |
 
-`fastgate check` reads only tracked files, so `git add` new files before you run it (step 7 of `SKILL.md` § Adopt fastgate in a repository).
+`fastgate check` reads only tracked files, so `git add` new files before you run it (step 4 of `SKILL.md` § Adopt fastgate in a repository).
+
+It also prints hints, which are advice and no fault: a project with tests that no target covers, and, in a config with no `[[rule]]`, how many files run every default target.
 
 ## `fastgate init`
 
-`fastgate init` writes a commented `fastgate.toml` in the current folder. It discovers Rust packages listed in `Cargo.toml`, JavaScript packages whose `package.json` declares a test script, with their workspaces, and a pytest target for `pyproject.toml`. It reads the manifests and runs nothing. It refuses to overwrite an existing file (exit 2). Its targets have no rules and no lint units, so a change to any path runs every target until you add them.
+`fastgate init` writes the smallest `fastgate.toml` that runs the project's tests, in the current folder, and checks it. It reads the files Git lists and their manifests, and starts no project tool. It never replaces a file (exit 2). `--print` prints the text and writes nothing.
+
+| Found | Target |
+|---|---|
+| a Cargo workspace, or a package outside one, with a test | `rust` |
+| a `go.mod` with a `*_test.go` file | `go` |
+| pytest settings or the pytest dependency, and a test file | `pytest` |
+| a `test` script that is one plain call of Vitest, Jest or `bun test`, after nothing but lint or type checks | that runner; any other script stays a `command` |
+| a top `CMakeLists.txt` that declares tests | `cmake` |
+| one .NET solution with a test project | `dotnet test` as a `command` |
+
+- While the installed version cannot run a target's runner, `init` writes the project's own test command as a `command` target.
+- The `test` script at a JavaScript workspace's root stands for all its packages. Without one, each package with a `test` script is a target.
+- With several targets, each project in its own folder `owns` it and `reaches` the projects that depend on it. Any other file runs every default target.
+- It writes no rule, no lint or typecheck unit and no budget. It skips manifests below folders such as `fixtures`, `testdata` and `vendor` without naming them. Anything else it left out stands, with the reason, in its output and in the file's comments.
 
 ## Other sections
 

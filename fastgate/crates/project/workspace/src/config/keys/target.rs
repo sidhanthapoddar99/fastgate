@@ -324,7 +324,7 @@ pub enum Runner {
 
 impl Runner {
     /// The name the config gives it.
-    pub(in crate::config) const fn name(self) -> &'static str {
+    pub(crate) const fn name(self) -> &'static str {
         match self {
             Self::Command => "command",
             Self::Rust => "rust",

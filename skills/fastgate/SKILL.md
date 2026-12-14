@@ -1,6 +1,6 @@
 ---
 name: fastgate
-description: Adopt, run and read fastgate, the command-line program that picks a repository's tests, lint, format and typecheck checks from its Git changes, runs them under one queue shared by every run on the machine and judges each test case. Use this skill whenever a repository has a fastgate.toml or the user mentions fastgate, and whenever someone asks to add fastgate to a project, write or fix fastgate.toml, pick a starter config for a Rust workspace, a TypeScript, Python or Go project or a monorepo, run `fastgate run`, `gate`, `lint`, `typecheck`, `plan` or `check`, read an FG error code such as FG6021 or FG9014, understand exit 3 ("could not run"), parse fastgate's `--json` output, find out why a run waits in the queue, deal with a flaky or over-budget test, or call fastgate from a project's own gate script or CI. Use it even when the user never says fastgate but asks to "only run the tests my change touches", "stop worktrees rebuilding and retesting the same thing", or "why did the test gate exit 3".
+description: Adopt, run and read fastgate, the command-line program that picks a repository's tests, lint, format and typecheck checks from its Git changes, runs them under one queue shared by every run on the machine and judges each test case. Use this skill whenever a repository has a fastgate.toml or the user mentions fastgate, and whenever someone asks to add fastgate to a project, write or fix fastgate.toml, write a first config with `fastgate init`, run `fastgate run`, `gate`, `lint`, `typecheck`, `plan` or `check`, read an FG error code such as FG6021 or FG9014, understand exit 3 ("could not run"), parse fastgate's `--json` output, find out why a run waits in the queue, deal with a flaky or over-budget test, or call fastgate from a project's own gate script or CI. Use it even when the user never says fastgate but asks to "only run the tests my change touches", "stop worktrees rebuilding and retesting the same thing", or "why did the test gate exit 3".
 ---
 
 # fastgate
@@ -27,45 +27,25 @@ The installed program is the authority on every flag, key and code, because it d
 ## Adopt fastgate in a repository
 
 1. Run `fastgate --version`. If the command is missing, read `references/01_install.md` and ask the user where their fastgate comes from, because installing a program for the account is the user's call.
-2. Find the project root: the folder that holds the repository's top manifest. `fastgate.toml` goes there, because fastgate finds it by walking up from the current folder and every path in it is relative to it.
-3. Copy the template that matches the project from the table below to `fastgate.toml`. When no template fits, run `fastgate init` in the root to discover the packages, then reshape its output like the nearest template. `init` writes test targets only, with no rules and no units.
-4. Adapt the template: target names, `owns` globs, and each tool's exact `version`. A Rust target's `packages` takes the `name` from the crate's `[package]` table, which can differ from its folder name. Read `references/02_config.md` for every key a template uses.
-5. Create each lockfile the project lacks: `cargo generate-lockfile` (add `--offline` with no network), `bun install`, `uv lock` or `go mod tidy`. The Rust runner builds with `--locked`, so without `Cargo.lock` every Rust target stops with exit 3.
-6. When the config has a format unit, run its tool once over the whole project, such as `node_modules/.bin/oxfmt` for an `oxfmt` unit. A change to `fastgate.toml` makes the format unit check every file in its scope, so the first gate fails on any file that was never formatted.
-7. Commit `fastgate.toml`, the lockfiles and the formatted files, or at least `git add` them. `fastgate check` reads only the files Git tracks, and it does not warn about an untracked one.
-8. Run `fastgate check` until it prints no error and no warning. A warning such as FG4012 (a tracked file matches no rule) means a change to that file runs every default target.
-9. Run `fastgate plan` to see every target and why it was chosen. On a branch, also run `fastgate plan --changed <base>`, with `<base>` the branch the work started from, such as `main`. A rule that selects too much or too little shows here before you spend a run on it.
-10. Prove the whole project with the command the next section names, and report its exit code.
+2. Run `fastgate init` in the folder that holds the repository's top manifest. It writes a test target for each project that its manifests prove, checks the file, and starts none of the project's tools. `fastgate init --print` shows the text and writes nothing.
+3. Read what it left out. Each entry says why. Add the missing targets, an `ignore` rule for files no test reads, and lint, format and typecheck units if the project wants them, from `references/02_config.md` and `templates/monorepo/fastgate.toml`. After an edit, run `fastgate check` until it prints no error and no warning.
+4. Commit `fastgate.toml` and the project's lockfiles, or at least `git add` them. The Rust runner builds with `--locked`, so without `Cargo.lock` every Rust target stops with exit 3.
+5. Run `fastgate run` and report its exit code.
 
 ## Which command proves a change
 
-`fastgate gate` runs lint, typecheck, test and check in order under one machine grant. Its lint rung needs at least one lint or format unit (`ruff`, `oxlint`, `oxfmt`, `clippy`, `rustfmt`), and its typecheck rung needs at least one typecheck unit (`mypy`, `ty`, `tsc`, or `clippy` on the typecheck rung). A config without one of each exits 3 with FG9014, whatever the tests did.
+`fastgate gate` runs lint, typecheck, test and check in order under one machine grant. When the config has no unit for the lint or the typecheck rung, that rung shows `no-work` with an FG9014 warning, and the verdict line names it, so a green gate without units is proof for the tests alone.
 
-Name the change set every time. With no flag, `fastgate gate` checks only the uncommitted changes. On a clean tree its lint, typecheck and test rungs report `no-work`, only the check rung runs, and the gate exits 0 having checked none of the project's code. `fastgate run --changed <base>` differs: with no change it exits 3 (FG6026). Prove a whole project with `fastgate gate --all`, which checks every default and affected target, or with `fastgate run`, which runs every default target. Prove a branch with `fastgate gate --delta <base>` or `fastgate run --changed <base>`.
+Name the change set every time. With no flag, `fastgate gate` checks only the uncommitted changes. On a clean tree its lint, typecheck and test rungs report `no-work`, only the check rung runs, and the gate exits 0 having checked none of the project's code. `fastgate run --changed <base>` differs: with no change it exits 3 (FG6026).
 
-| Project | Proof | Why |
-|---|---|---|
-| TypeScript or JavaScript with oxlint, oxfmt and tsc | `fastgate gate --all` | the lint and typecheck rungs have units |
-| Python with ruff and mypy | `fastgate gate --all`; if ruff or mypy stops with FG9004, `fastgate run` plus `fastgate check`, with ruff and mypy in the project's own gate | the units read the tools' own output, and some real projects produce output they reject |
-| Rust with Clippy and rustfmt | `fastgate gate --all` | Clippy checks the types for its selected packages, and rustfmt checks their formatting |
-| Go | `fastgate run` plus `fastgate check` | the same: no Go lint or typecheck unit |
-| Monorepo with at least one unit of each kind | `fastgate gate --all` | a change that reaches no unit shows `no-work` on lint and typecheck, and those rungs pass |
+| What to prove | Proof |
+|---|---|
+| A whole project | `fastgate gate --all` |
+| A branch | `fastgate gate --delta <base>` |
 
-Keep the project's own linters, such as gofmt and go vet, in its own gate when fastgate has no unit for them, so a change is still linted. `references/09_wiring.md` shows how to run them under the same queue.
+Keep the project's own linters, such as gofmt and go vet, in its own gate when fastgate has no unit for them, so a change is still linted. When a unit stops with FG9004, because it cannot read its tool's output, keep that tool there too. `references/09_wiring.md` shows how to run them under the same queue.
 
 Green is exit 0 over a named change set, and nothing else. Exit 3 means a check could not run or could not be judged, so nothing is known about it.
-
-## Templates
-
-Each template is a complete `fastgate.toml`. Its header says what to change, and every key carries a comment. Each one passes `fastgate check` with no warning on a tree of the shape it describes.
-
-| Template | For |
-|---|---|
-| `templates/rust-workspace/fastgate.toml` | a Cargo workspace with crates under `crates/` |
-| `templates/typescript-bun/fastgate.toml` | a TypeScript project tested with `bun test`, with oxlint, oxfmt and tsc |
-| `templates/python-pytest/fastgate.toml` | a Python project managed with uv, tested with pytest, with ruff and mypy |
-| `templates/go-module/fastgate.toml` | one Go module at the repository root |
-| `templates/monorepo/fastgate.toml` | a TypeScript app, a Python service, a Rust package and a shared folder in one repository |
 
 ## The edit loop
 
@@ -96,7 +76,7 @@ fastgate explain FG6010                    # an error code: meaning and next com
 
 Decide these yourself and keep going:
 
-- which template to start from;
+- which of the projects that `init` left out to add;
 - target and group names, rule order and `owns` globs;
 - an `ignore` rule for files no check reads;
 - which command proves the change.

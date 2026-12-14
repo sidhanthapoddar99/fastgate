@@ -19,11 +19,24 @@ use std::path::PathBuf;
 /// runner deletes the runner's line here, and nothing else switches it on.
 const NOT_BUILT: &[Runner] = &[Runner::Dotnet, Runner::Unity];
 
+/// Whether this version runs a target of `runner`.
+pub(crate) fn runner_is_built(runner: Runner) -> bool {
+    !NOT_BUILT.contains(&runner)
+}
+
+/// Whether fastgate gives the tool of `runner` this argument itself, so a target may not.
+pub(crate) fn suite_owns_flag(runner: Runner, arg: &str) -> bool {
+    rules(runner).is_some_and(|rules| {
+        let mut flags = rules.owned.iter().flat_map(|one| one.flags);
+        flags.any(|flag| is_flag(arg, flag))
+    })
+}
+
 /// The fault of a target whose runner this version cannot run. The load stops on it, because a
 /// target that starts no test must never look green.
 pub(in crate::config::build) fn not_built(target: &Sourced<TargetDef>) -> Option<Diagnostic> {
     let runner = target.value.runner;
-    NOT_BUILT.contains(&runner).then(|| {
+    (!runner_is_built(runner)).then(|| {
         target.child_diagnostic(
             "runner",
             &code::RUNNER_NOT_BUILT,

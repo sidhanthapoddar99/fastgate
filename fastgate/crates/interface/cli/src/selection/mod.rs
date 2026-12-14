@@ -3,6 +3,7 @@
 
 pub(crate) mod inputs;
 pub(crate) mod json;
+pub(crate) mod missing;
 pub(crate) mod text;
 
 /// Each target's run times from the history, by name; a target with none is missing.
@@ -32,7 +33,7 @@ pub(crate) fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
             Ok(loaded)
         }
         Err(faults) => {
-            warnings.splice(0..0, faults);
+            warnings.splice(0..0, missing::name_projects(&options, faults));
             Err(Failure(warnings))
         }
     }

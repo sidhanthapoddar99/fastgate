@@ -1,0 +1,48 @@
+//! The config's text.
+
+use super::{Found, LeftOut, blank};
+use crate::config::keys::target::TargetDef;
+use std::fmt::Write as _;
+
+/// The keys a person reads first. Every other key follows by its name.
+const FIRST: [&str; 5] = ["runner", "cwd", "manifest", "source", "command"];
+
+impl Found {
+    /// The text of the config file.
+    pub fn config(&self) -> String {
+        let mut out = String::from(
+            "# Written by `fastgate init`. Paths are relative to this file. `fastgate check` measures it.\n",
+        );
+        for found in &self.targets {
+            let _ = write!(out, "\n[target.{}]\n{}", found.name, keys(&found.config));
+        }
+        for left in &self.left_out {
+            let _ = write!(out, "\n# Not covered: {}.\n", left.line());
+        }
+        out
+    }
+}
+
+impl LeftOut {
+    /// The entry on one line, so a name from the project can never end a comment.
+    pub fn line(&self) -> String {
+        format!("{}: {}", self.at, self.why).replace(char::is_control, " ")
+    }
+}
+
+/// The keys that the target sets, and none that holds its default.
+fn keys(config: &TargetDef) -> String {
+    let table = |def: &TargetDef| toml::Table::try_from(def).expect("a target is a TOML table");
+    let defaults = table(&blank(config.runner));
+    let mut set: Vec<_> = table(config).into_iter().collect();
+    set.retain(|(key, value)| key == "runner" || defaults.get(key) != Some(value));
+    set.sort_by_key(|(key, _)| {
+        FIRST
+            .iter()
+            .position(|first| first == key)
+            .unwrap_or(FIRST.len())
+    });
+    set.iter()
+        .map(|(key, value)| format!("{key} = {value}\n"))
+        .collect()
+}

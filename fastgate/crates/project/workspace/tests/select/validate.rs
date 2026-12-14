@@ -1,7 +1,7 @@
 //! Model validation and the tree check.
 
 use crate::selection::common::M;
-use fastgate_workspace::select::{SelectionKind, check_tree, validate};
+use fastgate_workspace::select::{SelectionKind, check_tree, validate, without_rules};
 
 fn ids(faults: &[fastgate_diag::Diagnostic]) -> Vec<&str> {
     faults.iter().map(|d| d.code.id).collect()
@@ -274,4 +274,21 @@ fn the_tree_check_groups_unowned_files_by_top_folder() {
             .iter()
             .any(|m| m.contains("`tools/run.sh` matches no rule"))
     );
+}
+
+#[test]
+fn a_config_without_rules_gets_one_line_of_advice_and_no_warning() {
+    let files = tracked(&["Makefile", "docs/a.md", "src/a.rs", "tool/a.go"]);
+    let owns = M::new().target("a").owns("a", &["src/**"]).compile();
+    assert_eq!(ids(&check_tree(&owns, &files)), [""; 0]);
+    let advice = without_rules(&owns, &files).expect("advice");
+    assert!(
+        advice.starts_with("a change to 3 of the 4 tracked files"),
+        "{advice}"
+    );
+    assert_eq!(without_rules(&owns, &files[2..3]), None);
+
+    let ruled = M::new().owner(&["src/**"], "a").target("a").compile();
+    assert_eq!(check_tree(&ruled, &files).len(), 3);
+    assert_eq!(without_rules(&ruled, &files), None);
 }

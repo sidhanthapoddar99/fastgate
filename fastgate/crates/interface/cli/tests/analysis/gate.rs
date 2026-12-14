@@ -10,6 +10,7 @@ mod git_target;
 mod review;
 mod suite_budget;
 mod tmpfs_fit;
+mod units;
 mod worker;
 
 const CONFIG: &str = r#"

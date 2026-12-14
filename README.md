@@ -78,8 +78,9 @@ fastgate needs:
 
 ```sh
 cd your-project
-fastgate init                    # write fastgate.toml from the project's manifests
-fastgate check                   # check the config against your tracked files
+fastgate init                    # write fastgate.toml from the project's manifests, and check it
+git add fastgate.toml
+fastgate run                     # run every test target
 fastgate plan --changed main     # what your branch's changes would run, and why
 fastgate gate                    # lint, typecheck, test and check your uncommitted changes
 fastgate tui                     # watch the machine
@@ -97,7 +98,7 @@ runner = "command"
 command = ["bun", "test"]
 ```
 
-[`skills/fastgate/templates/`](skills/fastgate/templates/) has starting configs for a Rust workspace, a Bun TypeScript project, pytest, a Go module and a monorepo.
+[`skills/fastgate/templates/monorepo/`](skills/fastgate/templates/monorepo/fastgate.toml) shows what `init` does not write: lint and typecheck units, shared folders and ignored files.
 
 ## Documentation
 

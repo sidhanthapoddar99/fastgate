@@ -27,7 +27,7 @@ Every fastgate error and warning carries a stable code, such as `FG6021`, with i
 
 | Code | Exit | What it means | Fix |
 |---|---|---|---|
-| FG2001 | 2 | no `fastgate.toml` from here upward | create it at the project root, or pass `--config` |
+| FG2001 | 2 | no `fastgate.toml` from here upward | run `fastgate init` at the project root, or pass `--config` |
 | FG2010, FG2011, FG2013 | 2 | a key is unknown, has the wrong type, or has a value not allowed | the error names the file, line and column; `fastgate config explain <key>` gives the right form |
 | FG2026 | 2 | Git tracks `fastgate.local.toml` | `git rm --cached fastgate.local.toml` and ignore it |
 | FG3001 | 2 | the project is not in a Git work tree | run from a checkout |
@@ -58,4 +58,4 @@ Every fastgate error and warning carries a stable code, such as `FG6021`, with i
 | FG9007 | 3 | a unit's paths hold no file its tool checks | fix the unit's `paths` or `root` |
 | FG9008 | 2 | a unit's settings are not valid, such as a `rung` that does not match the tool | the error names the key |
 | FG9009 | 2 | a unit is placed so selection could take it for a test | select it with `follows` or `reads`, never with a rule, `reaches` or `selects` |
-| FG9014 | 3 | the lint or typecheck rung has no unit to follow the changes | add a unit with `follows`, or prove the change as `SKILL.md` § Which command proves a change says for a project with none |
+| FG9014 | 3, or a warning in `gate` | the lint or typecheck rung has no unit to follow the changes | add a unit with `follows`; as a warning, the config has no unit for the rung and the gate went on without it |

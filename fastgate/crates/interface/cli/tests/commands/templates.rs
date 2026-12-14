@@ -7,79 +7,24 @@ use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const RUST_CORE: &str = "[package]\nname = \"core-lib\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
-const RUST_CLI: &str = "[package]\nname = \"cli\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
-const RUST_ENGINE: &str = "[package]\nname = \"engine\"\nversion = \"0.1.0\"\nedition = \"2024\"\n";
-
 /// The files each template's rules expect, as (path, contents). Manifests that `check` parses are
 /// real; the rest only need to exist and be tracked.
-const TREES: &[(&str, &[(&str, &str)])] = &[
-    (
-        "go-module",
-        &[
-            ("go.mod", "module example.com/calc\n\ngo 1.27\n"),
-            ("main.go", "package main\n"),
-            ("calc/calc.go", "package calc\n"),
-            ("calc/calc_test.go", "package calc\n"),
-            ("README.md", "# calc\n"),
-        ],
-    ),
-    (
-        "monorepo",
-        &[
-            ("apps/web/package.json", "{\"name\": \"web\"}\n"),
-            ("apps/web/bun.lock", "{}\n"),
-            ("apps/web/src/index.ts", "export {};\n"),
-            ("apps/web/src/index.test.ts", "export {};\n"),
-            ("services/api/pyproject.toml", "[project]\nname = \"api\"\n"),
-            ("services/api/uv.lock", "version = 1\n"),
-            ("services/api/src/api/__init__.py", "\n"),
-            ("services/api/tests/test_api.py", "\n"),
-            ("crates/engine/Cargo.toml", RUST_ENGINE),
-            ("crates/engine/Cargo.lock", "version = 4\n"),
-            ("crates/engine/src/lib.rs", "\n"),
-            ("schema/user.json", "{}\n"),
-            (".mise.toml", "[tools]\n"),
-            ("README.md", "# mono\n"),
-        ],
-    ),
-    (
-        "python-pytest",
-        &[
-            ("pyproject.toml", "[project]\nname = \"calc\"\n"),
-            ("uv.lock", "version = 1\n"),
-            ("src/calc/__init__.py", "\n"),
-            ("tests/test_calc.py", "\n"),
-            ("README.md", "# calc\n"),
-        ],
-    ),
-    (
-        "rust-workspace",
-        &[
-            (
-                "Cargo.toml",
-                "[workspace]\nmembers = [\"crates/*\"]\nresolver = \"3\"\n",
-            ),
-            ("Cargo.lock", "version = 4\n"),
-            ("crates/core/Cargo.toml", RUST_CORE),
-            ("crates/core/src/lib.rs", "\n"),
-            ("crates/cli/Cargo.toml", RUST_CLI),
-            ("crates/cli/src/main.rs", "fn main() {}\n"),
-            ("README.md", "# workspace\n"),
-        ],
-    ),
-    (
-        "typescript-bun",
-        &[
-            ("package.json", "{\"name\": \"calc\"}\n"),
-            ("bun.lock", "{}\n"),
-            ("tsconfig.json", "{}\n"),
-            ("src/add.ts", "export {};\n"),
-            ("src/add.test.ts", "export {};\n"),
-            ("README.md", "# calc\n"),
-        ],
-    ),
-];
+const TREES: &[(&str, &[(&str, &str)])] = &[(
+    "monorepo",
+    &[
+        ("apps/web/package.json", "{\"name\": \"web\"}\n"),
+        ("apps/web/bun.lock", "{}\n"),
+        ("apps/web/src/index.ts", "export {};\n"),
+        ("apps/web/src/index.test.ts", "export {};\n"),
+        ("services/api/pyproject.toml", "[project]\nname = \"api\"\n"),
+        ("services/api/uv.lock", "version = 1\n"),
+        ("services/api/src/api/__init__.py", "\n"),
+        ("services/api/tests/test_api.py", "\n"),
+        ("schema/user.json", "{}\n"),
+        (".mise.toml", "[tools]\n"),
+        ("README.md", "# mono\n"),
+    ],
+)];
 
 #[test]
 fn every_template_has_a_tree_and_every_tree_a_template() {

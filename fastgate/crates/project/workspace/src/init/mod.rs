@@ -1,112 +1,154 @@
-//! Discover runnable targets from local manifests without invoking their tools.
+//! Finds the projects of a repository from its file list and their manifests, and writes the
+//! smallest config that tests them. No tool of the project starts. What the manifests do not prove
+//! becomes no target: it is left out, with the reason.
 
-mod discover;
-mod members;
+mod cmake;
+mod cover;
+mod dotnet;
+mod go;
+mod javascript;
+mod links;
+mod python;
+mod render;
+mod rust;
+#[cfg(test)]
+mod tests;
+mod tree;
+mod unity;
 
-pub use discover::targets;
-use fastgate_diag::{Diagnostic, Location, codes};
-use serde::Serialize;
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
+pub use cover::uncovered;
 
-/// An unreadable manifest or project path, with the command that documents discovery.
-pub fn unreadable(path: &Path, why: impl std::fmt::Display) -> Diagnostic {
-    Diagnostic::error(
-        &codes::config::UNREADABLE,
-        format!("{}: {why}", path.display()),
-    )
-    .at(Location::file(path))
-    .next("fastgate init --help")
+use crate::config::de::Sourced;
+use crate::config::keys::target::{Runner, TargetDef};
+use crate::config::runner_is_built;
+use links::Project;
+use std::path::Path;
+use tree::{Tree, folder};
+
+/// What the manifests of one repository say about its tests.
+#[derive(Debug, Default)]
+pub struct Found {
+    pub targets: Vec<Target>,
+    pub left_out: Vec<LeftOut>,
 }
 
-/// A manifest-derived target and the settings used to seed its config.
+/// One target, as the config's own type, so no key can be written that the loader does not know.
+#[derive(Debug)]
 pub struct Target {
     pub name: String,
-    pub source: PathBuf,
-    pub config: TargetConfig,
-}
-
-/// The settings for one discovered target.
-#[derive(Serialize)]
-#[serde(tag = "runner", rename_all = "snake_case")]
-pub enum TargetConfig {
-    Rust {
-        manifest: PathBuf,
-        packages: Vec<String>,
-    },
-    Command {
-        #[serde(skip_serializing_if = "at_root")]
-        cwd: PathBuf,
-        command: Vec<String>,
-    },
-}
-
-fn at_root(path: &Path) -> bool {
-    path == Path::new(".")
+    /// The manifest that proves it.
+    pub source: String,
+    pub config: TargetDef,
+    family: &'static str,
 }
 
 impl Target {
-    fn rust(name: String, manifest: PathBuf) -> Self {
-        Self {
-            source: manifest.clone(),
-            config: TargetConfig::Rust {
-                manifest,
-                packages: vec![name.clone()],
-            },
-            name: target_name("rust", &name),
-        }
-    }
-
-    fn command(
-        prefix: &str,
-        name: String,
-        cwd: PathBuf,
-        command: &[&str],
-        source: PathBuf,
-    ) -> Self {
-        Self {
-            name: target_name(prefix, &name),
-            source,
-            config: TargetConfig::Command {
-                cwd,
-                command: command.iter().map(|word| (*word).to_owned()).collect(),
-            },
-        }
+    /// Its folder from the project root, empty for the root itself.
+    pub fn at(&self) -> &str {
+        folder(&self.source)
     }
 }
 
-fn target_name(prefix: &str, name: &str) -> String {
-    let normalized: String = name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || c == '_' {
-                c
-            } else {
-                '-'
-            }
-        })
-        .collect();
-    let trimmed = normalized.trim_matches('-');
-    let label = if trimmed.is_empty() {
-        "project"
-    } else {
-        trimmed
+/// Something that could be tested and has no target.
+#[derive(Debug)]
+pub struct LeftOut {
+    pub at: String,
+    pub why: String,
+}
+
+/// Finds the projects among `files`, the paths under `root` that Git tracks or would add.
+pub fn scan(root: &Path, files: &[String]) -> Found {
+    scan_with(root, files, &runner_is_built)
+}
+
+fn scan_with(root: &Path, files: &[String], built: &dyn Fn(Runner) -> bool) -> Found {
+    let mut scan = Scan {
+        tree: Tree::new(root, files),
+        built,
+        found: Found::default(),
+        projects: Vec::new(),
     };
-    format!("{prefix}-{label}")
+    rust::find(&mut scan);
+    go::find(&mut scan);
+    python::find(&mut scan);
+    javascript::find(&mut scan);
+    cmake::find(&mut scan);
+    dotnet::find(&mut scan);
+    unity::find(&mut scan);
+    links::own(&mut scan.found.targets, &scan.projects, &scan.tree);
+    scan.found
 }
 
-fn name_targets(targets: &mut [Target]) {
-    let mut used = BTreeSet::new();
-    for target in targets {
-        if used.insert(target.name.clone()) {
-            continue;
+/// One scan while it runs.
+struct Scan<'a> {
+    tree: Tree<'a>,
+    /// Whether this version can run a target of the runner.
+    built: &'a dyn Fn(Runner) -> bool,
+    found: Found,
+    /// Every manifest with what it needs, also those that give no target.
+    projects: Vec<Project>,
+}
+
+impl Scan<'_> {
+    /// Adds a target in the folder of `source`, with the folder in its name.
+    fn add(&mut self, family: &'static str, source: &str, config: TargetDef) {
+        let label = folder(source).replace(|c: char| !c.is_ascii_alphanumeric() && c != '_', "-");
+        let mut name = format!("{family}-{}", label.trim_matches('-'));
+        name.truncate(name.trim_end_matches('-').len());
+        // `a/b` and `a-b` give one name.
+        while self.found.targets.iter().any(|target| target.name == name) {
+            name.push_str("-2");
         }
-        for n in 2.. {
-            let name = format!("{}-{n}", target.name);
-            if used.insert(name.clone()) {
-                target.name = name;
-                break;
-            }
+        let source = source.to_owned();
+        let target = Target {
+            name,
+            source,
+            config,
+            family,
+        };
+        self.found.targets.push(target);
+    }
+
+    fn leave(&mut self, at: &str, why: impl Into<String>) {
+        let (at, why) = (at.to_owned(), why.into());
+        self.found.left_out.push(LeftOut { at, why });
+    }
+
+    /// The value of a manifest, or a note that it could not be read. One broken manifest never
+    /// hides the other projects.
+    fn kept<T>(&mut self, file: &str, read: Result<T, String>) -> Option<T> {
+        read.map_err(|why| self.leave(file, why)).ok()
+    }
+
+    /// A target of `runner` in `at`, or the project's own command while this version cannot run it.
+    fn suite(&self, runner: Runner, at: &str, command: &[&str]) -> TargetDef {
+        if (self.built)(runner) {
+            in_folder(runner, at)
+        } else {
+            command_in(at, command)
         }
     }
+}
+
+/// A definition that sets its runner alone.
+fn blank(runner: Runner) -> TargetDef {
+    serde_json::from_value(serde_json::json!({ "runner": runner }))
+        .expect("every key but the runner has a default")
+}
+
+fn in_folder(runner: Runner, at: &str) -> TargetDef {
+    let mut config = blank(runner);
+    config.cwd = (!at.is_empty()).then(|| text(at));
+    config
+}
+
+fn command_in(at: &str, command: &[&str]) -> TargetDef {
+    let mut config = in_folder(Runner::Command, at);
+    let command = command.iter().copied().map(str::to_owned).collect();
+    config.command = Some(Sourced::default_value(command));
+    config
+}
+
+fn text(value: impl Into<String>) -> Sourced<String> {
+    Sourced::default_value(value.into())
 }

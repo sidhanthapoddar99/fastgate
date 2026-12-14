@@ -1,7 +1,8 @@
 //! The rules measured against the tracked files: a rule that matches none, a rule that matches some
 //! but never wins, a `reads` glob that matches none, and the files no rule matches, grouped by top
 //! folder. Each is a warning, because the rules still select safely; two `owns` matching one file is
-//! an error, as it is in selection. An owner that reaches no selectable target is a warning found
+//! an error, as it is in selection. A config with no `[[rule]]` runs everything for such a file on
+//! purpose, so it gets one line of advice and no warning. An owner that reaches no selectable target is a warning found
 //! from the model alone.
 
 use crate::select::compiled::Compiled;
@@ -44,8 +45,32 @@ pub fn check_tree(compiled: &Compiled, tracked: &[String]) -> Vec<Diagnostic> {
     }
     out.extend(unread_globs(model, &seen.read));
     out.extend(owners_reaching_nothing(model));
-    out.extend(unowned_by_folder(&seen.unowned));
+    if has_rules(model) {
+        out.extend(unowned_by_folder(&seen.unowned));
+    }
     out
+}
+
+/// The advice for a config that writes no `[[rule]]`: how many tracked files select every target.
+pub fn without_rules(compiled: &Compiled, tracked: &[String]) -> Option<String> {
+    let free = tracked
+        .iter()
+        .filter(|path| compiled.rules().first(path).is_none())
+        .count();
+    (free > 0 && !has_rules(compiled.model())).then(|| {
+        format!(
+            "a change to {free} of the {} tracked files runs every default target, because no rule matches \
+             them; a `[[rule]]` with `paths` and `ignore = true` leaves out files no test reads",
+            tracked.len()
+        )
+    })
+}
+
+fn has_rules(model: &Model) -> bool {
+    model
+        .rules
+        .iter()
+        .any(|rule| matches!(rule.origin, RuleOrigin::Explicit))
 }
 
 impl<'a> Seen<'a> {

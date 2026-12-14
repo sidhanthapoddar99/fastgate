@@ -1,14 +1,18 @@
-//! Generate a first project config from local manifests.
+//! Write a project's first config from its manifests, and check it.
 
+#[cfg(test)]
+mod tests;
+
+use super::check;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
-use clap::{ArgMatches, Command};
+use crate::selection;
+use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::{Diagnostic, Location, codes};
-use fastgate_workspace::{
-    config::PROJECT_FILE,
-    init::{self, Target},
-};
-use std::fmt::Write;
+use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE};
+use fastgate_workspace::git::Repo;
+use fastgate_workspace::init::{self, Found};
+use serde_json::{Value, json};
 use std::io;
 use std::path::Path;
 
@@ -22,25 +26,25 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate init",
-                does: "Create a starting config in the current project root",
+                does: "Write fastgate.toml in the current folder, the project's root, and check it",
             },
             Example {
-                run: "fastgate init --json",
-                does: "Create the config and return the file and its targets as a document",
+                run: "fastgate init --print",
+                does: "Print the config and write no file",
             },
         ],
         failing: &[Example {
             run: "fastgate init",
             does: "Exit 2: fastgate.toml already exists",
         }],
-        related: &["check", "plan", "config show"],
+        related: &["check", "plan", "run"],
         exit_codes: &[
-            (0, "a new config was written"),
+            (0, "a new config was written, or printed"),
             (
                 2,
-                "the destination exists, or the manifests cannot describe runnable targets",
+                "the file exists, the folder is in no git work tree, or no manifest proves a test",
             ),
-            (3, "the file could not be written"),
+            (3, "the file could not be written, or git failed"),
         ],
         schema: Some(include_str!("../../../../../../schemas/commands/init.json")),
         ..Doc::EMPTY
@@ -50,16 +54,23 @@ pub(crate) const SPEC: Spec = Spec {
 
 fn command() -> Command {
     Command::new("init")
-        .about("Seed fastgate.toml from local project manifests")
+        .about("Write the project's first fastgate.toml from its manifests")
         .long_about(
-            "Write a commented fastgate.toml in the current directory. Run from the project's \
-             root. Discover Rust packages listed in Cargo.toml, JavaScript packages declaring a \
-             test script in package.json and its workspaces, and a pytest target for pyproject.toml. \
-             Discovery reads manifests without running their tools. An existing destination is refused.",
+            "Write the smallest fastgate.toml that runs the project's tests. Run it at the \
+             project's root. It reads the files git lists and their manifests, for Rust, Go, \
+             pytest, Vitest, Jest, Bun, CMake and .NET, and starts none of their tools. What the \
+             manifests do not prove is left out and named. An existing file is never replaced. To \
+             change an answer, edit the file.",
+        )
+        .arg(
+            Arg::new("print")
+                .long("print")
+                .action(ArgAction::SetTrue)
+                .help("Print the config to the terminal and write no file"),
         )
 }
 
-fn run(_ctx: &Ctx, _matches: &ArgMatches) -> Result<Outcome, Failure> {
+fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
     let root = std::env::current_dir().map_err(|e| {
         Diagnostic::error(
             &codes::cli::CURRENT_DIR,
@@ -67,50 +78,88 @@ fn run(_ctx: &Ctx, _matches: &ArgMatches) -> Result<Outcome, Failure> {
         )
     })?;
     let path = root.join(PROJECT_FILE);
-    verify_absent(&path)?;
-    let output_path = path
-        .to_str()
-        .ok_or_else(|| init::unreadable(&path, "the project path cannot be written as UTF-8"))?;
-    let targets = init::targets(&root)?;
-    if targets.is_empty() {
-        return Err(Diagnostic::error(
-            &codes::config::BAD_VALUE,
-            "no targets found in Cargo.toml, package.json workspaces, or pyproject.toml",
-        )
-        .at(Location::file(&root))
-        .next("fastgate init --help")
-        .into());
+    let print = matches.get_flag("print");
+    if !print {
+        verify_absent(&path)?;
     }
-    let text = render(&targets)?;
-    let durability = publish(&path, &text)?;
-    let names: Vec<_> = targets.iter().map(|target| target.name.as_str()).collect();
-    let mut outcome = Outcome::new()
-        .text(format!(
-            "Created {}\nTargets: {}\n",
-            path.display(),
-            names.join(", ")
-        ))
-        .field("path", output_path)
+    let mut files = Repo::open(&root)?.files()?;
+    let found = init::scan(&root, &files);
+    let outcome = described(&found);
+    if found.targets.is_empty() {
+        let why = "no manifest here proves a test, so there is no target to write";
+        let mut nothing = Diagnostic::error(&codes::config::BAD_VALUE, why)
+            .at(Location::file(&root))
+            .next("fastgate help config-files");
+        nothing.notes = found.left_out.iter().map(init::LeftOut::line).collect();
+        return Ok(outcome.field("path", Value::Null).diagnostic(nothing));
+    }
+    let text = found.config();
+    if print {
+        return Ok(outcome.text(text).field("path", Value::Null));
+    }
+    let Some(shown) = path.to_str() else {
+        let why = "the project path cannot be written as UTF-8";
+        let refused = Diagnostic::error(&codes::config::UNREADABLE, why);
+        return Err(refused.at(Location::file(&path)).into());
+    };
+    let written = publish(&path, &text)?;
+    // The file counts as listed from here on, as it will once it is added.
+    files.push(PROJECT_FILE.to_owned());
+    files.sort_unstable();
+    files.dedup();
+    let loaded =
+        fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(path.clone())))
+            .map_err(Failure)?;
+    let tree = selection::tree_with_tracked(&loaded, &loaded.compiled, &files);
+    let (diagnostics, hints) = check::findings(&loaded, unflushed(written, &path), tree, &files);
+    Ok(outcome
+        .text(summary(&found, shown, &diagnostics, &hints))
+        .field("path", shown)
+        .field("hints", hints)
+        .diagnostics(diagnostics)
+        .next("git add fastgate.toml")
+        .next("fastgate run"))
+}
+
+/// What was found, as the document's fields.
+fn described(found: &Found) -> Outcome {
+    let left_out = |left: &init::LeftOut| json!({ "at": left.at, "why": left.why });
+    let left_out: Vec<_> = found.left_out.iter().map(left_out).collect();
+    let names: Vec<_> = found.targets.iter().map(|target| &target.name).collect();
+    Outcome::new()
         .field("targets", names)
-        .next("fastgate config show");
-    if let Written::DurabilityUnknown(e) = durability {
-        outcome = outcome.diagnostic(
-            Diagnostic::warning(
-                &codes::home::HOME_IO,
-                format!("the config was written, but its directory could not be flushed: {e}"),
-            )
-            .at(Location::file(&path))
-            .next("fastgate config show"),
-        );
+        .field("left_out", left_out)
+        .field("config", found.config())
+}
+
+/// What a person must know about the file, and cannot see in it.
+const ADVICE: &str = "\
+With `--changed`, an edit that a target `owns` runs that target and what it `reaches`, and no other.
+Give a target that reads those files a `reads`. No lint or typecheck unit is written, so
+`fastgate gate` proves the tests alone.";
+
+fn summary(found: &Found, path: &str, diagnostics: &[Diagnostic], hints: &[String]) -> String {
+    let mut lines = vec![format!("Wrote {path}")];
+    for target in &found.targets {
+        lines.push(format!("  {} from {}", target.name, target.source));
     }
-    Ok(outcome)
+    for left in &found.left_out {
+        lines.push(format!("left out: {}", left.line()));
+    }
+    lines.push(ADVICE.into());
+    lines.extend(hints.iter().map(|hint| format!("hint: {hint}")));
+    lines.push(match diagnostics.len() {
+        0 => "check: no errors\n".into(),
+        n => format!("check: {n} to read, below\n"),
+    });
+    lines.join("\n")
 }
 
 fn verify_absent(path: &Path) -> Result<(), Failure> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Err(exists(path)),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(init::unreadable(path, e).into()),
+        Err(e) => Err(Diagnostic::io(&codes::config::UNREADABLE, path, "read", &e).into()),
     }
 }
 
@@ -120,7 +169,7 @@ fn exists(path: &Path) -> Failure {
         format!("{} already exists", path.display()),
     )
     .at(Location::file(path))
-    .next("fastgate init --help")
+    .next("fastgate check")
     .into()
 }
 
@@ -133,26 +182,10 @@ fn publish(path: &Path, text: &str) -> Result<Written, Failure> {
     }
 }
 
-fn render(targets: &[Target]) -> Result<String, Failure> {
-    let mut text = String::from(
-        "# Generated by fastgate init. All paths are relative to this file.\n\
-         # Changes select all default targets until you add explicit ownership rules.\n\
-         # Run fastgate config show to review the settings.\n",
-    );
-    for target in targets {
-        let source = target.source.to_string_lossy();
-        let _ = writeln!(
-            text,
-            "\n# Discovered from {source:?}\n[target.{}]",
-            target.name
-        );
-        let config = toml::to_string(&target.config).map_err(|e| {
-            Diagnostic::error(
-                &codes::cli::INTERNAL,
-                format!("cannot serialize target {}: {e}", target.name),
-            )
-        })?;
-        text.push_str(&config);
-    }
-    Ok(text)
+fn unflushed(written: Written, path: &Path) -> Vec<Diagnostic> {
+    let Written::DurabilityUnknown(e) = written else {
+        return Vec::new();
+    };
+    let why = format!("the config was written, but its directory could not be flushed: {e}");
+    vec![Diagnostic::warning(&codes::home::HOME_IO, why).at(Location::file(path))]
 }

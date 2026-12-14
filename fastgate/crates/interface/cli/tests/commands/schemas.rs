@@ -303,7 +303,8 @@ fn init_sample() -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     std::fs::remove_file(root.join("fastgate.toml")).expect("fixture has no gate config yet");
-    std::fs::write(root.join("pyproject.toml"), "[project]\nname = 'example'\n").expect("manifest");
+    std::fs::write(root.join("pyproject.toml"), "[tool.pytest]\n").expect("manifest");
+    std::fs::write(root.join("test_a.py"), "\n").expect("test file");
     sample
 }
 
