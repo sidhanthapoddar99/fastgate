@@ -24,6 +24,10 @@ struct Step {
 
 const WORKFLOW: &[Step] = &[
     Step {
+        purpose: "In another folder than the code you edit, name its checkout on any command: --dir FOLDER, or --worktree BRANCH for a worktree of this repository",
+        command: "fastgate run --dir FOLDER",
+    },
+    Step {
         purpose: "Choose a target and see why it was selected",
         command: "fastgate plan --changed main",
     },

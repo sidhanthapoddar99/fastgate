@@ -9,6 +9,7 @@ pub(crate) mod emit;
 pub(crate) mod events;
 pub(crate) mod exits;
 mod flood;
+pub(crate) mod folder;
 mod outcome;
 mod panic;
 mod path;
@@ -89,7 +90,8 @@ pub(crate) fn worker_args_for(
                 .into_iter()
                 .flat_map(|channel| ["__live".into(), channel.into()]),
         )
-        .chain(strip_trace_args(args))
+        .chain(folder::handed())
+        .chain(folder::typed(strip_trace_args(args)))
         .collect())
 }
 
@@ -145,6 +147,7 @@ pub(crate) fn main() -> std::process::ExitCode {
         None
     };
     let address = run_worker.as_ref().and_then(|_| worker_channel(&mut args));
+    folder::take(&mut args);
     // A run's worker stopped by a signal still writes its report, saying it was interrupted.
     let is_worker = run_worker.is_some();
     if is_worker {
@@ -218,8 +221,9 @@ fn invoke(
     mut cli_parse: Option<fastgate_base::trace::SpanGuard>,
 ) -> Printed {
     let root = tree::tree();
+    let given = args;
     // Expand the worktree shorthand before parsing, so a worker can replay the same arguments.
-    let args = shorthand::expand(&root, args);
+    let args = shorthand::expand(&root, given);
     let words: Vec<String> = args
         .iter()
         .map(|a| a.to_string_lossy().into_owned())
@@ -239,6 +243,14 @@ fn invoke(
             let json = json || run.is_some_and(|m| m.get_flag("events"));
             panic::set_json(json);
             drop(cli_parse.take());
+            if let Err(failure) = folder::enter(&root, given, &m) {
+                if let Some(run) = run {
+                    stream.get_or_init(|| start(run, json));
+                }
+                let path = m.subcommand().map(|(name, sub)| leaf_path(name, sub));
+                let command = path.unwrap_or_default().join(" ");
+                return emit::result(json, &command, Err(failure));
+            }
             dispatch(&root, &m, json, run_worker, address, stream)
         }
         Err(e) => {
@@ -271,6 +283,12 @@ fn run_mode(run: &ArgMatches, json: bool) -> Mode {
     } else {
         Mode::Agent
     }
+}
+
+/// The run's foreground in the mode its flags ask for.
+fn start(run: &ArgMatches, json: bool) -> Foreground {
+    let max = run.get_one::<usize>("max-output").copied();
+    Foreground::start(run_mode(run, json), max.unwrap_or(events::MAX_OUTPUT))
 }
 
 fn parse_mode(
@@ -333,11 +351,7 @@ fn dispatch(
     let run_config = (name == "run").then(|| crate::commands::run::prepare(sub));
     if name == "run" && run_worker.is_none() {
         let _setup = fastgate_base::trace::span("run_setup");
-        let max = sub
-            .get_one::<usize>("max-output")
-            .copied()
-            .unwrap_or(events::MAX_OUTPUT);
-        stream.get_or_init(|| Foreground::start(run_mode(sub, json), max));
+        stream.get_or_init(|| start(sub, json));
     }
     let stream = stream.get();
     let admission = admission::Waits::new(stream.map(|stream| stream.live.clone()));

@@ -176,6 +176,16 @@
         "session": { "type": "string", "description": "A short key that is the same for every command of one agent process. Absent when only a variable named the agent." }
       }
     },
+    "checkout": {
+      "type": "object",
+      "description": "The checkout that was tested, as its short output names it.",
+      "additionalProperties": false,
+      "required": ["folder", "branch"],
+      "properties": {
+        "folder": { "type": "string", "description": "The name of the checkout's folder." },
+        "branch": { "type": ["string", "null"], "description": "Null outside Git and at a detached HEAD." }
+      }
+    },
     "insight": {
       "type": "object",
       "additionalProperties": false,
@@ -270,6 +280,7 @@
         "base_ref": { "type": "string" },
         "base": { "type": ["string", "null"] },
         "root": { "type": "string" },
+        "checkout": { "$ref": "#/$defs/checkout" },
         "outcome": { "enum": ["checked", "no-work"] },
         "summary": { "$ref": "#/$defs/check-summary" },
         "units": { "type": "array", "items": { "$ref": "#/$defs/native-unit" } },

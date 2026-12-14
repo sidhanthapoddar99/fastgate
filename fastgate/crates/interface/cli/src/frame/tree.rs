@@ -50,6 +50,7 @@ pub(crate) fn tree() -> Command {
                 .help("Print the agent guide for this version"),
         )
         .arg(commands::load_args::config_dir_arg())
+        .args(super::folder::args())
         .before_help(groups(false))
         .before_long_help(groups(true))
         .after_long_help(root_after());
@@ -240,6 +241,10 @@ mod tests {
                         "--json",
                         "config-dir",
                         "--config-dir",
+                        "dir",
+                        "--dir",
+                        "worktree",
+                        "--worktree",
                         "--version",
                         "--help"
                     ]

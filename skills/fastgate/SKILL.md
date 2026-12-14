@@ -14,6 +14,17 @@ The installed program is the authority, because it describes its own version. Wh
 - `fastgate config explain <key>`: a setting's meaning, default and source, such as `target.<name>.timeout`.
 - `fastgate why <target>`: why a target ran or was reused.
 
+## Name the checkout
+
+fastgate checks the project your shell stands in. When the code you edit is in another folder or worktree, name that checkout instead of trusting the current folder, because a green for another checkout proves nothing about your change:
+
+```sh
+fastgate run --dir <folder>          # as if started in <folder>; short form -C
+fastgate run --worktree <name>       # this repository's worktree with that branch or folder name
+```
+
+Both work on every command. The verdict line of `run` and `gate` ends with the checkout it tested, such as `in slot-3 (my-branch)`: read it before you report green. Every command that fastgate prints then carries `--dir`, so paste it as it is.
+
 ## Find your task
 
 | You want to | Do this |

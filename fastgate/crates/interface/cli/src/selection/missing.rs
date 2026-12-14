@@ -6,12 +6,16 @@ use fastgate_workspace::git::Repo;
 use fastgate_workspace::init;
 use std::path::Path;
 
+const ELSEWHERE: &str = "for a project in another folder, add `--dir <folder>`, or \
+                         `--worktree <name>` for a worktree of this repository";
+
 /// `faults`, with the projects found here when they say that no config was found. Nothing runs on
 /// this guess: two versions could guess differently, and two worktrees would both look green.
 pub(crate) fn name_projects(options: &LoadOptions, mut faults: Vec<Diagnostic>) -> Vec<Diagnostic> {
     if let Find::Upward(start) = &options.find {
         let missing = |fault: &&mut Diagnostic| fault.code.id == codes::config::NOT_FOUND.id;
         for fault in faults.iter_mut().filter(missing) {
+            fault.notes.push(ELSEWHERE.into());
             if let Some(notes) = notes(start) {
                 fault.notes.extend(notes);
                 fault.next = Some("fastgate init".into());

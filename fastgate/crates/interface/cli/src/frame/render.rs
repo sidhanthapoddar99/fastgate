@@ -4,6 +4,7 @@
 //! Every diagnostic gets a hint: when neither the occurrence nor its code names a next command,
 //! the hint is `fastgate explain <code>`, whose long form says how to fix it.
 
+use super::folder;
 use fastgate_diag::{Diagnostic, ExitClass, Location, Severity};
 use serde::Serialize;
 use std::fmt::Write;
@@ -11,9 +12,10 @@ use std::fmt::Write;
 /// The next command this diagnostic's hint names: the occurrence's, else the code's, else
 /// `fastgate explain <code>`.
 pub(crate) fn hint(d: &Diagnostic) -> String {
-    d.next_command()
-        .map(str::to_owned)
-        .unwrap_or_else(|| format!("fastgate explain {}", d.code.id))
+    d.next_command().map_or_else(
+        || format!("fastgate explain {}", d.code.id),
+        |next| folder::command(next).into_owned(),
+    )
 }
 
 /// The word a severity prints as.

@@ -73,11 +73,15 @@ fn a_gate_that_ran_no_test_says_so_and_how_to_run_one() {
         stdout(&out)
     };
     let text = said();
-    let last = "fastgate gate passed: nothing changed, so no test ran (exit 0)\nnext: fastgate gate --all ";
-    assert!(text.contains(last), "{text}");
+    let name = sample.dir.path().file_name().unwrap().to_str().unwrap();
+    let place = format!(" · in {name} (main)\n");
+    let last = "fastgate gate passed: nothing changed, so no test ran (exit 0)";
+    let last = format!("{last}{place}next: fastgate gate --all ");
+    assert!(text.contains(&last), "{text}");
     fs::write(sample.dir.path().join("verdict.txt"), "pass\n\n").unwrap();
     let text = said();
-    assert!(text.ends_with("fastgate gate passed (exit 0)\n"), "{text}");
+    let last = format!("fastgate gate passed (exit 0){place}");
+    assert!(text.ends_with(&last), "{text}");
 }
 
 #[test]

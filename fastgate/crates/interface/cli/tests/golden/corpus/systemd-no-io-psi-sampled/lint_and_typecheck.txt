@@ -16,6 +16,10 @@ exit: Some(0)
   "base_ref": "HEAD",
   "base": "<hex>",
   "root": "<project>",
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "outcome": "no-work",
   "summary": {
     "units": 0,
@@ -51,6 +55,10 @@ exit: Some(0)
   "base_ref": "HEAD",
   "base": "<hex>",
   "root": "<project>",
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "outcome": "no-work",
   "summary": {
     "units": 0,
@@ -92,6 +100,10 @@ exit: Some(1)
   "base_ref": "HEAD",
   "base": "<hex>",
   "root": "<project>",
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "outcome": "checked",
   "summary": {
     "units": 1,
@@ -164,6 +176,10 @@ exit: Some(0)
   "base_ref": "HEAD~1",
   "base": "<hex>",
   "root": "<project>",
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "outcome": "checked",
   "summary": {
     "units": 1,

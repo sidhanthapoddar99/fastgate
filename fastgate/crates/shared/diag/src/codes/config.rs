@@ -11,7 +11,9 @@ pub const NOT_FOUND: Code = Code {
     explain: "fastgate looks for `fastgate.toml` in the current folder and each folder above it, or reads \
 the file `--config <path>` or `FASTGATE_CONFIG` names. The folder that holds it is the project root, the \
 root of every path in it. `fastgate init` writes one from the project's manifests, and `fastgate init \
---print` shows it first. No command runs on a guessed config.",
+--print` shows it first. No command runs on a guessed config.\n\nWhen the project is in another folder, name \
+it: `fastgate --dir <folder>` runs there, and `fastgate --worktree <name>` runs in the worktree with that \
+branch or folder name.",
     next: Some("fastgate help config-files"),
 };
 

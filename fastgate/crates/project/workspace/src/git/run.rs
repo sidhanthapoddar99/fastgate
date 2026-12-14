@@ -57,16 +57,20 @@ fn local_vars() -> fastgate_diag::Result<&'static [String]> {
 /// way, and like the user's config files they are kept.
 const CONFIG_VARS: [&str; 2] = ["GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"];
 
+/// Every repository-local variable but the config ones.
+pub(super) fn repository_vars() -> fastgate_diag::Result<impl Iterator<Item = &'static str>> {
+    let vars = local_vars()?.iter().map(String::as_str);
+    Ok(vars.filter(|var| !CONFIG_VARS.contains(var)))
+}
+
 /// `git -C <dir>` with every repository-local variable but the config ones removed. The project
 /// root is the one source of the repository: a `GIT_DIR` inherited from a hook in another checkout
 /// would otherwise make git read that repository and its index, and the changed paths would be
 /// another tree's.
 pub(super) fn command(dir: &Path) -> fastgate_diag::Result<Command> {
     let mut c = Command::new("git");
-    for var in local_vars()? {
-        if !CONFIG_VARS.contains(&var.as_str()) {
-            c.env_remove(var);
-        }
+    for var in repository_vars()? {
+        c.env_remove(var);
     }
     c.arg("-C").arg(dir);
     Ok(c)

@@ -48,6 +48,49 @@ impl Target {
     }
 }
 
+impl Worktree {
+    /// The folder of the one worktree of `from`'s repository that has the branch `name` checked
+    /// out or whose path ends in `name`. A name that fits none is FG3010 and one that fits several
+    /// is FG3009; both list the worktrees.
+    pub fn named(from: &Path, name: &str) -> fastgate_diag::Result<PathBuf> {
+        let listed = Self::list(from)?;
+        let reference = format!("refs/heads/{name}");
+        let by_folder = ending_in(&listed, name);
+        let fits: Vec<&Self> = listed
+            .iter()
+            .filter(|w| w.branch.as_deref() == Some(&reference) || by_folder.contains(w))
+            .collect();
+        match fits.as_slice() {
+            [one] => top(name, one),
+            [] => Err(fail(
+                &codes::git::UNKNOWN_TARGET,
+                format!(
+                    "no worktree has the branch or the folder name `{name}`; there are: {}",
+                    shown(listed.iter().filter(|w| !w.bare))
+                ),
+            )),
+            several => Err(fail(
+                &codes::git::AMBIGUOUS_TARGET,
+                format!(
+                    "`{name}` fits {} worktrees: {}; name one by its folder with `--dir`",
+                    several.len(),
+                    shown(several.iter().copied())
+                ),
+            )),
+        }
+    }
+}
+
+/// Each worktree's folder and branch, in Git's order.
+fn shown<'a>(worktrees: impl Iterator<Item = &'a Worktree>) -> String {
+    let each = worktrees.map(|w| {
+        let branch = w.branch.as_deref().unwrap_or("no branch");
+        let branch = branch.strip_prefix("refs/heads/").unwrap_or(branch);
+        format!("{} ({branch})", w.path.display())
+    });
+    each.collect::<Vec<_>>().join(", ")
+}
+
 /// A name written as a path: from a root, such as `/repo` or, on Windows, `C:\repo`, or relative
 /// to the current folder with a leading `.`.
 fn is_path(name: &str) -> bool {

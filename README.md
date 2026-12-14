@@ -227,6 +227,7 @@ The commands you and your agents use most:
 | `fastgate run` | Runs every test that has no valid pass |
 | `fastgate run --changed main` | Runs only what your branch can affect |
 | `fastgate gate` | Lint, type checks and tests for your uncommitted changes |
+| `fastgate run --dir <folder>` | Runs in another folder, as if you had gone there first. `--worktree <name>` does the same for a worktree. Both work on every command |
 | `fastgate why <target>` | Says why something ran or was skipped |
 | `fastgate queue why` | Says what a waiting run waits for |
 | `fastgate tui` | Opens the live view |

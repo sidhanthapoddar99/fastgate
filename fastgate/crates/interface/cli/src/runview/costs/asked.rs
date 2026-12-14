@@ -9,7 +9,7 @@ use std::ffi::OsString;
 /// they cannot be told apart or are no text, because half a command line is another command.
 pub(crate) fn own_args(command: &str, redactor: Redactor) -> Option<Vec<String>> {
     let given = crate::frame::strip_trace_args(crate::commands::gate::replay_args());
-    after(given, command, redactor)
+    after(crate::frame::folder::typed(given), command, redactor)
 }
 
 fn after(

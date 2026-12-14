@@ -5,7 +5,7 @@ lint: passed (<secs> s)
 typecheck: passed (<secs> s)
 test: passed (<secs> s)
 check: passed (<secs> s)
-fastgate gate passed (exit 0)
+fastgate gate passed (exit 0) · in .<project-name> (main)
 --- stderr
 
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate gate --all --no-cache --json
@@ -23,6 +23,10 @@ exit: Some(0)
   "base": null,
   "root": "<project>",
   "started_by": "<starter>",
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "lease": "<gate-run>",
   "rungs": [
     {
@@ -38,6 +42,10 @@ exit: Some(0)
         "base_ref": "all",
         "base": "",
         "root": "<project>",
+        "checkout": {
+          "folder": ".<project-name>",
+          "branch": "main"
+        },
         "outcome": "checked",
         "summary": {
           "units": 1,
@@ -81,6 +89,10 @@ exit: Some(0)
         "base_ref": "all",
         "base": "",
         "root": "<project>",
+        "checkout": {
+          "folder": ".<project-name>",
+          "branch": "main"
+        },
         "outcome": "checked",
         "summary": {
           "units": 1,
@@ -248,7 +260,7 @@ typecheck: passed (<secs> s) · reused from the last pass, nothing ran, `--no-ca
 test: passed (<secs> s) · reused from the last pass, nothing ran, `--no-cache` runs fresh
   app-tests reused from <gate-run>
 check: passed (<secs> s)
-fastgate gate passed (exit 0)
+fastgate gate passed (exit 0) · in .<project-name> (main)
 --- stderr
 
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate gate --all --json
@@ -266,6 +278,10 @@ exit: Some(0)
   "base": null,
   "root": "<project>",
   "started_by": "<starter>",
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "lease": "<gate-run>",
   "rungs": [
     {
@@ -281,6 +297,10 @@ exit: Some(0)
         "base_ref": "all",
         "base": "",
         "root": "<project>",
+        "checkout": {
+          "folder": ".<project-name>",
+          "branch": "main"
+        },
         "outcome": "checked",
         "summary": {
           "units": 1,
@@ -324,6 +344,10 @@ exit: Some(0)
         "base_ref": "all",
         "base": "",
         "root": "<project>",
+        "checkout": {
+          "folder": ".<project-name>",
+          "branch": "main"
+        },
         "outcome": "checked",
         "summary": {
           "units": 1,
@@ -510,7 +534,7 @@ fastgate run: red · 1 of 1 target failed · 1 case, 1 failed · <dur> · width 
   rerun: fastgate run app-tests
 next: rerun fastgate run app-tests
 check: not-run
-fastgate gate failed (exit 1)
+fastgate gate failed (exit 1) · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log
 --- stderr
 
@@ -529,6 +553,10 @@ exit: Some(1)
   "base": null,
   "root": "<project>",
   "started_by": "<starter>",
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "lease": "<gate-run>",
   "rungs": [
     {
@@ -544,6 +572,10 @@ exit: Some(1)
         "base_ref": "all",
         "base": "",
         "root": "<project>",
+        "checkout": {
+          "folder": ".<project-name>",
+          "branch": "main"
+        },
         "outcome": "checked",
         "summary": {
           "units": 1,
@@ -587,6 +619,10 @@ exit: Some(1)
         "base_ref": "all",
         "base": "",
         "root": "<project>",
+        "checkout": {
+          "folder": ".<project-name>",
+          "branch": "main"
+        },
         "outcome": "checked",
         "summary": {
           "units": 1,
@@ -813,7 +849,7 @@ lint: not-run
 typecheck: not-run
 test: not-run
 check: not-run
-fastgate gate could not run in full (exit 3)
+fastgate gate could not run in full (exit 3) · in .<project-name> (main)
 --- stderr
 error[FG8011]: the ladder needs a user systemd scope
   hint: run fastgate queue
@@ -845,6 +881,10 @@ exit: Some(3)
   "base": null,
   "root": "<project>",
   "started_by": "<starter>",
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "lease": null,
   "rungs": [
     {

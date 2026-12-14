@@ -2,6 +2,7 @@
 
 use super::{Diagnostic, Failure, Outcome, RunId, Work, fault, output_fault};
 use crate::frame::emit::{self, JOB_REPORT_LIMIT, JobPacket, JobTimings, Printed};
+use crate::frame::folder;
 use crate::frame::usage_error::quote;
 use fastgate_run::session::StopReason;
 use serde_json::{Value, json};
@@ -445,7 +446,10 @@ impl<'a> Reports<'a> {
                 })
                 .cloned()
                 .collect::<Vec<_>>();
-            doc["next"] = json!([with_targets(self.work.rerun.to_owned(), &pending)]);
+            doc["next"] = json!([with_targets(
+                folder::command(self.work.rerun).into_owned(),
+                &pending
+            )]);
         } else if doc["next"][0].is_null()
             && let Some(rerun) = doc["failures"][0]["rerun"].as_str()
         {
@@ -454,7 +458,7 @@ impl<'a> Reports<'a> {
     }
 
     fn rerun_stopped(&self, targets: &[String]) -> String {
-        let mut rerun = format!("{} --no-fail-fast", self.work.rerun);
+        let mut rerun = format!("{} --no-fail-fast", folder::command(self.work.rerun));
         if let Some(filter) = self.work.filter {
             let redactor =
                 fastgate_run::session::run_redactor(&self.work.loaded.config, Some(filter));

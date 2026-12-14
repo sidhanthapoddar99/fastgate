@@ -22,6 +22,10 @@ pub(crate) const SPEC: Spec = Spec {
                 run: "fastgate last --failed --config fastgate.toml --tier fast --budget 30s",
                 does: "Find the latest retained run that failed a check",
             },
+            Example {
+                run: "fastgate last --worktree main",
+                does: "Read the latest run of the worktree that has the branch main",
+            },
         ],
         failing: &[Example {
             run: "fastgate last --config missing.toml",

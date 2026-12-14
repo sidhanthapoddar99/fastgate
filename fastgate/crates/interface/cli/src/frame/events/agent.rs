@@ -11,6 +11,7 @@ use crate::runview::model::Model;
 use crate::runview::model::Snapshot;
 use crate::runview::model::human::{count, millis, ordinal};
 use crate::runview::{rows, verdict::single_line};
+use fastgate_workspace::git::Place;
 use serde_json::Value;
 use std::time::Instant;
 
@@ -365,6 +366,9 @@ fn verdict_line(doc: &Value) -> String {
     }
     if ran && doc["targets"].as_array().is_some_and(|t| !t.is_empty()) {
         parts.push(busy_text(doc, doc["width"].as_u64()));
+    }
+    if let Ok(checkout) = serde_json::from_value::<Place>(doc["checkout"].clone()) {
+        parts.push(single_line(&format!("in {checkout}")));
     }
     format!("fastgate run: {}", parts.join(" · "))
 }

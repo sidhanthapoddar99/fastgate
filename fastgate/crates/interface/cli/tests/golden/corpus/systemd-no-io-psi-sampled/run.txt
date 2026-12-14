@@ -2,7 +2,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache
 exit: Some(0)
 --- stdout
 fastgate run: 1 target · cases unknown · time unknown
-fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · waiting <share>%
+fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · waiting <share>% · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
@@ -139,6 +139,10 @@ exit: Some(0)
     "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
     "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
   },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "stages": <live>,
   "counts": {
     "git_processes": 7,
@@ -161,7 +165,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run fail --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: 1 target · cases unknown · time unknown
-fastgate run: red · 1 of 1 target failed · 1 case, 1 failed · <dur> · width <share> of 12 · waiting <share>%
+fastgate run: red · 1 of 1 target failed · 1 case, 1 failed · <dur> · width <share> of 12 · waiting <share>% · in .<project-name> (main)
 ✗ fail fail the command exited 1
   out
   err
@@ -372,6 +376,10 @@ exit: Some(1)
     "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
     "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
   },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "stages": <live>,
   "counts": {
     "git_processes": 12,
@@ -394,7 +402,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: 2 targets · about 2 cases · about <dur>
-fastgate run: red · 1 of 2 targets failed · 2 cases, 1 failed · <dur> · width <share> of 1 · waiting <share>%
+fastgate run: red · 1 of 2 targets failed · 2 cases, 1 failed · <dur> · width <share> of 1 · waiting <share>% · in .<project-name> (main)
 ✗ fail fail the command exited 1
   out
   err
@@ -642,6 +650,10 @@ exit: Some(1)
     "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
     "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
   },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "stages": <live>,
   "counts": {
     "git_processes": 18,
@@ -664,7 +676,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass
 exit: Some(0)
 --- stdout
 fastgate run: 1 target · about 1 case · about <dur>
-fastgate run: green · 1 target · 1 case · reused from the last pass, nothing ran, `--no-cache` runs fresh · <dur>
+fastgate run: green · 1 target · 1 case · reused from the last pass, nothing ran, `--no-cache` runs fresh · <dur> · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
@@ -803,6 +815,10 @@ exit: Some(0)
     "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
     "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
   },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "stages": <live>,
   "counts": {
     "git_processes": 15,
@@ -936,7 +952,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache --write-cap 107374182
 exit: Some(0)
 --- stdout
 fastgate run: 1 target · about 1 case · about <dur>
-fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · waiting <share>%
+fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · waiting <share>% · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
@@ -1074,6 +1090,10 @@ exit: Some(0)
     "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
     "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
   },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
+  },
   "stages": <live>,
   "counts": {
     "git_processes": 7,
@@ -1096,7 +1116,7 @@ $ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run pass --no-cache
 exit: Some(0)
 --- stdout
 fastgate run: 1 target · about 1 case · about <dur>
-fastgate run: green · 1 target · 1 case · <dur> · width unknown
+fastgate run: green · 1 target · 1 case · <dur> · width unknown · in .<project-name> (main)
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
@@ -1244,6 +1264,10 @@ exit: Some(0)
   "log": {
     "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
     "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
+  },
+  "checkout": {
+    "folder": ".<project-name>",
+    "branch": "main"
   },
   "stages": <live>,
   "counts": {

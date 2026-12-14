@@ -26,6 +26,7 @@ use crate::runview::{
 };
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::cli as code};
+use fastgate_workspace::git::Place;
 use serde_json::{Value, json};
 use std::{
     sync::{Arc, Mutex, mpsc},
@@ -191,6 +192,9 @@ impl Stream {
             printed,
             self.live.mode.json(),
         );
+        if let Some(root) = doc["root"].as_str() {
+            doc["checkout"] = json!(Place::of(root.as_ref()));
+        }
         let scheme = state.progress.scheme();
         let origin = state.origin.take();
         drop(state);

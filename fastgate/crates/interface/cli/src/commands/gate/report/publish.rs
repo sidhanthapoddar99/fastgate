@@ -4,15 +4,16 @@ use super::{RUNGS, Report, Status, TESTS, timing};
 use crate::frame::{
     emit::{self, Printed},
     events::{self, LogPlace},
-    render,
+    folder, render,
     spec::Outcome,
 };
-use crate::runview::{self, retained::READ_LIMIT};
+use crate::runview::{self, retained::READ_LIMIT, verdict};
 use fastgate_base::RunId;
 use fastgate_base::starter::Starter;
 use fastgate_diag::{Diagnostic, codes::home as code};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Place;
 use serde_json::{Value, json};
 use std::fmt::Write as _;
 
@@ -106,6 +107,9 @@ impl Report {
         document["base"] = json!(self.base);
         document["root"] = json!(self.root);
         document["started_by"] = json!(Starter::of_this_process());
+        if let Some(root) = &self.root {
+            document["checkout"] = json!(Place::of(root));
+        }
         document["lease"] = json!(self.lease);
         document["rungs"] = json!(rungs);
         let without_unit = self.without_unit();
@@ -147,11 +151,21 @@ impl Report {
         let untested = self.untested().filter(|_| exit == 0);
         let why = untested.map(|why| format!(": {why}, so no test ran"));
         let why = why.unwrap_or_default();
-        let _ = writeln!(text, "fastgate gate {verdict}{missing}{why} (exit {exit})");
+        let checkout = self.root.as_deref().map(|root| {
+            let named = format!(" · in {}", Place::of(root));
+            verdict::single_line(&named)
+        });
+        let checkout = checkout.unwrap_or_default();
+        let _ = writeln!(
+            text,
+            "fastgate gate {verdict}{missing}{why} (exit {exit}){checkout}"
+        );
         if untested.is_some() {
-            text.push_str(
-                "next: fastgate gate --all runs every check, fastgate gate --delta <ref> checks \
-                 what the branch changed\n",
+            let _ = writeln!(
+                text,
+                "next: {} runs every check, {} checks what the branch changed",
+                folder::command("fastgate gate --all"),
+                folder::command("fastgate gate --delta <ref>"),
             );
         }
         if self.show_insights

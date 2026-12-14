@@ -15,7 +15,7 @@ use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::findings::{Summary, UnitResult, report};
 use fastgate_diag::{Diagnostic, ExitClass, codes::lint as code};
 use fastgate_workspace::config::Loaded;
-use fastgate_workspace::git::Repo;
+use fastgate_workspace::git::{Place, Repo};
 use fastgate_workspace::select::Rung;
 use serde::Serialize;
 
@@ -209,6 +209,7 @@ fn outcome(
     };
     let report = comparison(kind, reference, Some(&pick.base), &text)
         .field("root", &loaded.root)
+        .field("checkout", Place::of(&loaded.root))
         .field(
             "outcome",
             if uncovered.is_some() {

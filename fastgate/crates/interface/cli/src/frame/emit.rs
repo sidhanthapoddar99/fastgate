@@ -2,7 +2,7 @@
 //! nothing else. Admission progress is written separately to stderr.
 
 use super::spec::{Failure, Outcome};
-use crate::frame::render;
+use crate::frame::{folder, render};
 use fastgate_diag::{Diagnostic, codes::cli as code};
 use serde_json::{Map, Value, json};
 use std::io::{self, Seek, Write};
@@ -356,6 +356,7 @@ fn envelope(
     }
     let diags: Vec<_> = diags.iter().map(render::json).collect();
     doc.insert("diagnostics".into(), json!(diags));
+    let next: Vec<_> = next.iter().map(|text| folder::command(text)).collect();
     doc.insert("next".into(), json!(next));
     Value::Object(doc)
 }
@@ -437,7 +438,7 @@ fn render_outcome(
     }
     if exit == 0 {
         for n in next {
-            writeln!(stdout, "next: {n}")?;
+            writeln!(stdout, "next: {}", folder::command(n))?;
         }
     }
     for d in &diags {

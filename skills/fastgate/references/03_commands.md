@@ -2,6 +2,16 @@
 
 Every command here reads `fastgate.toml` from the current folder upward. `--config <path>` reads another file, and `--json` prints one document on stdout. `fastgate <command> --help` lists every flag and exit code.
 
+## Run in another folder or worktree
+
+These two options work on every command. The result is the one after `cd`: the same config, and passes are reused both ways.
+
+- `--dir <folder>`, short `-C`, acts as if fastgate had been started in that folder. A folder that is not there exits 2 (FG1001).
+- `--worktree <name>` takes the worktree that has the branch `<name>` checked out, or whose folder has that name. It looks in this repository, or in the one `--dir` names. A name that fits no worktree (FG3010) or two (FG3009) exits 2 and lists them.
+- A relative path in another option, such as `--config` or `--log`, counts from the new folder, as with `git -C`.
+- Every command fastgate prints, such as `rerun:` and `next:`, carries `--dir` with the full path, so it works from where you stand.
+- `run` and `gate` end their verdict line with the checkout they tested, such as `in slot-3 (my-branch)`. `checkout` in `--json` holds the same, also for `lint` and `typecheck`.
+
 ## Which changes each command sees
 
 The commands do not share one default, so name the change set every time:

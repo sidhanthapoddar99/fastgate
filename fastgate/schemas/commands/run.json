@@ -15,6 +15,7 @@
           "type": "string",
           "description": "The project root."
         },
+        "checkout": { "$ref": "envelope.json#/$defs/checkout" },
         "run_id": {
           "type": "string",
           "description": "This run's ID; its logs and reports are under run_dir."

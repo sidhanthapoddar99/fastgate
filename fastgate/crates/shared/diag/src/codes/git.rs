@@ -83,24 +83,27 @@ entries. Stage their resolutions before retrying.",
 pub const AMBIGUOUS_TARGET: Code = Code {
     id: "FG3009",
     exit: ExitClass::Usage,
-    title: "the `--git` name means more than one thing",
+    title: "the `--git` or `--worktree` name means more than one thing",
     explain: "`--git` takes a worktree, a branch or a commit. A worktree is gated with its files as they are \
 now, and a branch or a commit with its committed tree only, so a guess between them could gate other code \
 than the one meant. The name matches more than one of them: a worktree and a branch, a worktree and a tag \
 or commit, two worktrees whose paths end the same way, a branch and a tag at different commits, or a short \
 commit ID that several objects share. Write `worktree:<name>`, `branch:<name>` or `commit:<id>`, give a \
-worktree by its path, or give more of the ID.",
+worktree by its path, or give more of the ID.\n\n`--worktree` takes a branch that a worktree has checked out, \
+or the last parts of a worktree's path. When it fits two worktrees, name one by its folder with `--dir`.",
     next: Some("git worktree list"),
 };
 
 pub const UNKNOWN_TARGET: Code = Code {
     id: "FG3010",
     exit: ExitClass::Usage,
-    title: "the `--git` name names no worktree, branch or commit here",
+    title: "the `--git` or `--worktree` name names nothing in this repository",
     explain: "`--git` takes one of this repository's worktrees, by its path or by the last parts of its \
 path as `git worktree list` shows it, a local branch, or a commit. The name matches none of them here, a \
 prefix asked for a kind the name is not, or the worktree is still listed but its folder is gone. Check the \
-spelling, list the worktrees, fetch the branch first, or remove a gone worktree with `git worktree prune`.",
+spelling, list the worktrees, fetch the branch first, or remove a gone worktree with `git worktree prune`.\n\n\
+`--worktree` takes only a worktree: the branch it has checked out, or the last parts of its path. With \
+`--dir` it looks in that folder's repository.",
     next: Some("git worktree list"),
 };
 

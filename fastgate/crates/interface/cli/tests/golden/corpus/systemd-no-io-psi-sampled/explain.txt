@@ -127,8 +127,8 @@ Every error code, its exit code and its title:
   FG3006  3  a git variable points at another checkout
   FG3007  3  the git index can hide changes to a tracked path
   FG3008  3  the git index has unresolved conflicts
-  FG3009  2  the `--git` name means more than one thing
-  FG3010  2  the `--git` name names no worktree, branch or commit here
+  FG3009  2  the `--git` or `--worktree` name means more than one thing
+  FG3010  2  the `--git` or `--worktree` name names nothing in this repository
   FG3011  2  the `--git` path is not a worktree of this repository
   FG3012  3  the shallow clone stops before the merge base
   FG3013  2  the `--git` branch or commit has no checked-out files

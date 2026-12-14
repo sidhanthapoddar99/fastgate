@@ -11,6 +11,7 @@
 mod checkout;
 mod diff;
 mod inherited;
+mod place;
 mod run;
 mod shallow;
 mod uncommitted;
@@ -19,6 +20,7 @@ mod worktree;
 use fastgate_base::fs::own_output;
 use fastgate_diag::codes;
 pub use inherited::Inherited;
+pub use place::{Place, left_behind};
 use run::{fail, git, git_with, line, nul_paths, value};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -506,6 +508,5 @@ fn confirm_missing(root: &std::path::Path, relative: &str) -> std::io::Result<()
 
 /// A `.git` file or folder at `root` or above it, read from the path alone.
 pub fn in_a_checkout(root: &Path) -> bool {
-    let root = fastgate_base::path::canonical(root).unwrap_or_else(|_| root.to_path_buf());
-    root.ancestors().any(|d| d.join(".git").exists())
+    place::top(root).is_some()
 }

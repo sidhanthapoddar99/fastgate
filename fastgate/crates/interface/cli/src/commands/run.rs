@@ -69,11 +69,11 @@ pub(crate) const SPEC: Spec = Spec {
             },
             Example {
                 run: if HOLDS_WRITE_CAP {
-                    "fastgate run t --no-fail-fast --case t --max-output 20 --agent --why --write-cap 1073741824"
+                    "fastgate run t --dir . --no-fail-fast --case t --max-output 20 --agent --why --write-cap 1073741824"
                 } else {
-                    "fastgate run t --no-fail-fast --case t --max-output 20 --agent --why"
+                    "fastgate run t --dir . --no-fail-fast --case t --max-output 20 --agent --why"
                 },
-                does: "Run one case by its whole ID and print a compact report",
+                does: "Run one case by its whole ID in the project at --dir and print a compact report",
             },
         ],
         failing: if HOLDS_WRITE_CAP {
@@ -1150,7 +1150,7 @@ fn rerun_of(m: &ArgMatches) -> String {
         || "fastgate run".to_owned(),
         |bytes| format!("fastgate run --write-cap {bytes}"),
     );
-    std::iter::once(start)
+    std::iter::once(crate::frame::folder::command(&start).into_owned())
         .chain(
             load_args::given(m)
                 .iter()
