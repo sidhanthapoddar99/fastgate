@@ -85,6 +85,7 @@ impl Work<'_> {
             setting_sources: &self.loaded.setting_sources,
             set_overrides: &set_overrides,
             picked: self.picked,
+            root: &self.loaded.root,
             report,
             run_id: run,
             run_dir: dir.path(),

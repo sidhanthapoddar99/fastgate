@@ -206,3 +206,67 @@ fn bun_gives_each_kind() {
     let flaky = format!("test('flaky', {AGAIN}, {{ retry: 3 }});");
     gives_each_kind_of_result("bun", "", import, &flaky);
 }
+
+/// A source file that does not parse, as the failure that its test file gives. `import` loads it.
+fn names_the_file_that_does_not_parse(runner: &str, modules: &str, import: &str) {
+    let test = format!("{import}\ntest('x', () => {{ x; }});\n");
+    let files = [
+        ("price.test.js", test.as_str()),
+        ("src/price.js", "const y = 1;\nconst x = );\n"),
+    ];
+    let sample = project(runner, modules, &files);
+    let (exit, .., doc) = run(&sample, &[]);
+    assert_eq!(exit, 1, "{doc:#}");
+    let place = match doc["failures"][0]["location"].as_str() {
+        Some(place) => place.to_owned(),
+        None => place_of_the_fault(&doc),
+    };
+    assert!(place.starts_with("src/price.js:2"), "{place}: {doc:#}");
+}
+
+fn place_of_the_fault(doc: &Value) -> String {
+    let at = &doc["diagnostics"][0]["location"];
+    format!("{}:{}", at["file"].as_str().unwrap_or_default(), at["line"])
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn vitest_names_a_broken_file_and_a_broken_config() {
+    let import = "import { test } from 'vitest';\nimport { x } from './src/price.js';";
+    names_the_file_that_does_not_parse("vitest", "FG_WEB_VITEST", import);
+    let files = [
+        ("a.test.js", ""),
+        ("vitest.config.ts", "export default {\n"),
+    ];
+    let sample = project("vitest", "FG_WEB_VITEST", &files);
+    let (exit, .., doc) = run(&sample, &[]);
+    assert_eq!(exit, 3, "{doc:#}");
+    assert_eq!(place_of_the_fault(&doc), "vitest.config.ts:1", "{doc:#}");
+}
+
+#[test]
+#[ignore = "requires node and FG_WEB_JEST, a node_modules folder with Jest 29 or 30"]
+fn jest_names_a_broken_file_and_a_broken_config() {
+    let import = "const { x } = require('./src/price.js');";
+    names_the_file_that_does_not_parse("jest", "FG_WEB_JEST", import);
+    let files = [
+        ("a.test.js", ""),
+        ("jest.config.js", "module.exports = {\n"),
+    ];
+    let sample = project("jest", "FG_WEB_JEST", &files);
+    let (exit, .., doc) = run(&sample, &[]);
+    assert_eq!(exit, 3, "{doc:#}");
+    says(&doc, "FG6021", "SyntaxError");
+    assert_eq!(place_of_the_fault(&doc), "jest.config.js:2", "{doc:#}");
+}
+
+#[test]
+#[ignore = "requires bun"]
+fn bun_names_a_broken_file_and_says_why_it_found_no_test() {
+    let import = "import { test } from 'bun:test';\nimport { x } from './src/price.js';";
+    names_the_file_that_does_not_parse("bun", "", import);
+    let sample = project("bun", "", &[("a.js", "")]);
+    let (exit, .., doc) = run(&sample, &[]);
+    assert_eq!(exit, 3, "{doc:#}");
+    says(&doc, "FG6021", ".test");
+}

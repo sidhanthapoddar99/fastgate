@@ -4,6 +4,7 @@ use super::{Batch, Request, target};
 use crate::command::per_file::{Completed, Launch};
 use crate::contract::{CasePriority, Listing};
 use crate::driver::{CaseEvent, Event};
+use crate::judge::said::Folders;
 use crate::process::{FileLog, busy, redact::Redactor, target_home};
 use crate::session::environment;
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -216,6 +217,7 @@ impl<'a, 'r> Group<'a, 'r> {
                     result: &shown,
                     filterable: true,
                     log,
+                    folders: Folders::of(self.req.root, self.t.run),
                 }),
                 self.t.part,
             ));

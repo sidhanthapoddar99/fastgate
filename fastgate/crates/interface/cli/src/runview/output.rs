@@ -7,6 +7,7 @@ use super::failures::{self, Failure};
 use crate::frame::spec::Outcome;
 use fastgate_base::time::millis;
 use fastgate_run::CaseStatus;
+use fastgate_run::judge::said::Folders;
 use fastgate_run::session::{PartReport, Report, ReusedPass, TargetReport};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -27,6 +28,7 @@ pub(crate) struct Shown<'a> {
     /// Raw `--set <key>=<value>` overrides passed to this run, in order.
     pub set_overrides: &'a [&'a str],
     pub picked: &'a Picked,
+    pub root: &'a Path,
     pub report: &'a Report,
     pub run_id: &'a str,
     pub run_dir: &'a Path,
@@ -34,6 +36,14 @@ pub(crate) struct Shown<'a> {
     pub max_output: usize,
     /// How the run was started, without its targets and filter, for each failure's rerun.
     pub rerun: &'a str,
+}
+
+impl<'a> Shown<'a> {
+    fn folders(&self, target: &str) -> Folders<'a> {
+        let root = self.root;
+        let run = self.runs.get(target);
+        run.map_or(Folders { root, cwd: root }, |run| Folders::of(root, run))
+    }
 }
 
 /// Case counts of one target or of the run.
@@ -102,7 +112,7 @@ impl Counts {
 }
 
 pub(crate) fn outcome(s: &Shown<'_>) -> Outcome {
-    let mut fails = failures::collect(&s.report.targets, s.rerun);
+    let mut fails = failures::collect(&s.report.targets, &|name| s.folders(name), s.rerun);
     if let Some(stop) = &s.report.stopped
         && let Some(case) = &stop.first_case
         && let Some(i) = fails

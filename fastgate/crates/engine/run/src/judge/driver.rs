@@ -6,6 +6,7 @@
 use crate::case::{CaseId, CaseResult};
 use crate::contract::{Filter, Grain, Listing, ResultSink, RunCtx, RunEnd, Runner};
 use crate::judge::evidence::{Evidence, Pressure};
+use crate::judge::said::Folders;
 use crate::process::Launcher;
 use fastgate_diag::{Diagnostic, codes::run as code};
 
@@ -36,6 +37,7 @@ pub struct CaseEvent<'a> {
     pub result: &'a CaseResult,
     pub filterable: bool,
     pub log: &'a std::path::Path,
+    pub folders: Folders<'a>,
 }
 
 /// What one target's drive gives.
@@ -64,6 +66,7 @@ struct Collect<'p> {
     progress: &'p mut dyn FnMut(Event<'_>),
     launcher: &'p Launcher,
     filterable: bool,
+    folders: Folders<'p>,
 }
 
 /// A result with secrets masked in its ID, output and message, as in the logs, because people
@@ -84,6 +87,7 @@ impl ResultSink for Collect<'_> {
             result: &masked(self.launcher, &result),
             filterable: self.filterable,
             log: self.launcher.log_path(),
+            folders: self.folders,
         }));
         self.results.push(result);
     }
@@ -104,6 +108,7 @@ pub fn drive<R: Runner + ?Sized>(
         progress,
         launcher: ctx.launcher,
         filterable: caps.filter,
+        folders: Folders::of(ctx.root, ctx.run),
     };
     let executed = runner.execute(ctx, filter, phase, &mut sink);
     let selection = selected(

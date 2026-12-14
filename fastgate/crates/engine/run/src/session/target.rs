@@ -9,11 +9,12 @@ use crate::contract::{Filter, Listing, RunCtx, Schedule};
 use crate::driver::{self, Driven, Event};
 use crate::judge::evidence::Evidence;
 use crate::judge::mask;
+use crate::judge::said::{self, Folders, Reached};
 use crate::language::Languages;
 use crate::machine::{LoadWatch, memory_width};
 use crate::process::Launcher;
 use crate::verdict;
-use crate::verdict::TargetStatus;
+use crate::verdict::{CaseStatus, TargetStatus};
 use fastgate_base::env::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -335,7 +336,24 @@ pub(super) fn judged(
         .extend(retire_fault(ctx.target, finished.retire));
     let verdict = {
         let _judge = fastgate_base::trace::agg_target_span("judging", ctx.target);
-        verdict::decide(&evidence)
+        let mut verdict = verdict::decide(&evidence);
+        // A failed case explains the end of its tool by itself.
+        if verdict.status == TargetStatus::NotRun
+            && !verdict
+                .cases
+                .iter()
+                .any(|case| case.status == CaseStatus::Failed)
+        {
+            let reached = match evidence.selection {
+                Listing::Unknown(_) => Reached::Nothing,
+                _ if verdict.cases.is_empty() => Reached::Tests,
+                _ => Reached::Cases,
+            };
+            let folders = Folders::of(ctx.root, ctx.run);
+            let log = ctx.launcher.log_path();
+            said::explain(&mut verdict.diagnostics, log, reached, folders);
+        }
+        verdict
     };
     let first_failed = around::first_failed(&evidence, &verdict);
     Pass {

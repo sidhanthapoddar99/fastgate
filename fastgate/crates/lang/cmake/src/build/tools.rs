@@ -111,8 +111,10 @@ impl Builder<'_> {
         if ended.exit == Some(0) {
             return Ok(());
         }
-        let first = launcher.redact(&first);
-        let why = format!("`{}` failed: {first}", argv.join(" "));
+        let mut why = format!("`{}` failed", argv.join(" "));
+        if !first.is_empty() {
+            why = format!("{why}: {}", launcher.redact(&first));
+        }
         Err(self.diagnostic(&code::CANNOT_START, why).boxed())
     }
 }

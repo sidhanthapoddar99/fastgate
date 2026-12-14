@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 mod bun;
 mod real;
+mod said;
 
 /// Says its version, or writes what it was called with, and the report and the exit that the test prepared.
 const TOOL: &str = r#"#!/bin/sh

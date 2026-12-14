@@ -124,10 +124,16 @@ function attempts(test) {
 }
 
 function failure(errors, log = "") {
-  const told = errors.map((error) => [error.stack ?? error.message ?? String(error), error.diff].filter(Boolean).join("\n"));
+  const told = errors.map((error) => [place(error), error.stack ?? error.message ?? String(error), error.diff].filter(Boolean).join("\n"));
   const output = told.join("\n\n") + (log && `\n--- console ---\n${log}`);
   const message = errors[0]?.message ?? String(errors[0]);
   return { message: message.slice(0, MESSAGE), output: output.slice(0, OUTPUT), dropped: Math.max(0, output.length - OUTPUT) };
+}
+
+// A file that does not parse is named beside the error, and in none of its text.
+function place(error) {
+  const { id, loc } = error?.__vitest_rollup_error__ ?? error ?? {};
+  return id && loc?.line ? `at ${id}:${loc.line}:${loc.column ?? 0}` : undefined;
 }
 
 // Rust's strings cannot hold half of a surrogate pair, so it is written out.

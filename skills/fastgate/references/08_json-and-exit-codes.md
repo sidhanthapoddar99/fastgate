@@ -30,7 +30,7 @@ The command's own fields sit beside the envelope. An error is the document itsel
 | `lint`, `typecheck` | `units`: each with `name`, `tool`, `status`, `version`, `findings` |
 | `--version` | `program` and `version` |
 
-`next_action` is the run's next move when it has one. Its `kind` is `fix` (with a `location`), `rerun`, `wait` or `setup`.
+`next_action` is the run's next move when it has one. Its `kind` is `fix` (with a `location`), `rerun`, `wait` or `setup`. A failed case has a `location` when its output names a file of the project.
 
 ## The event stream
 

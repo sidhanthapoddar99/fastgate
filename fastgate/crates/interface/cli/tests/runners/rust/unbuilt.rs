@@ -41,3 +41,21 @@ fn a_project_without_a_lockfile_is_told_how_to_make_one() {
     assert!(text.contains("next: cargo generate-lockfile"), "{text}");
     assert!(!root.join("Cargo.lock").exists(), "fastgate writes none");
 }
+
+#[test]
+fn a_package_that_is_not_there_is_named_by_cargo() {
+    let sample = project("#[test]\nfn t() {}\n");
+    let config = sample.dir.path().join("fastgate.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(
+        &config,
+        text.replace("lib = true", "packages = ['fork-fixtur']"),
+    )
+    .unwrap();
+    let (code, text) = plain(&sample);
+    assert_eq!(code, 3, "{text}");
+    assert!(
+        text.contains("package ID specification `fork-fixtur`"),
+        "{text}"
+    );
+}

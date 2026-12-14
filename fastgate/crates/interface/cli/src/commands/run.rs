@@ -627,6 +627,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         setting_sources: &loaded.setting_sources,
         set_overrides: &set_overrides,
         picked,
+        root: &loaded.root,
         report: &report,
         run_id: &run_id,
         run_dir: run_dir.path(),

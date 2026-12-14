@@ -5,6 +5,8 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
     Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, ToolObservation,
 };
+use fastgate_run::judge::said::Folders;
+use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::process::Ended;
 use fastgate_run::{CaseResult, Reported};
 
@@ -56,7 +58,7 @@ pub(super) fn executed(
     results: Results<'_>,
 ) -> Executed {
     let Results { filter, rows, .. } = results;
-    let outside = outside(ctx.target, tool, &results.errors);
+    let outside = outside(ctx, tool, &results.errors);
     let silent = rows.is_empty() && outside.is_none() && results.fault.is_none() && !ended.killed;
     let inventory = match filter {
         Some(filter) if silent => Listing::Missed(missed(ctx.target, filter)),
@@ -98,12 +100,18 @@ fn judged(filter: Option<&Filter>, rows: &[CaseResult]) -> Vec<fastgate_run::Cas
         .collect()
 }
 
-fn outside(target: &str, tool: &str, errors: &[String]) -> Option<Diagnostic> {
+fn outside(ctx: &RunCtx<'_>, tool: &str, errors: &[String]) -> Option<Diagnostic> {
+    let (target, folders) = (ctx.target, Folders::of(ctx.root, ctx.run));
     let first = errors.first()?;
     let fault = Diagnostic::error(
         &code::TARGET_FAILED,
-        format!("target `{target}`: {tool} met an error outside its cases: {first}"),
+        format!("target `{target}`: {tool} met an error outside its cases"),
     );
+    let error = ToolError {
+        text: first.clone(),
+        place: folders.place(first, None),
+    };
+    let fault = ToolError::explain(Some(error), fault);
     Some(
         errors[1..]
             .iter()

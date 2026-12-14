@@ -203,6 +203,47 @@ fn a_failing_doctest_hides_no_other_package() {
         case.starts_with("rustdoc/b b/src/lib.rs - f (line "),
         "{case}"
     );
+    // The file that rustdoc wrote for the example is gone, so the place is the example's own.
+    let place = json["failures"][0]["location"].as_str().unwrap();
+    assert!(place.starts_with("b/src/lib.rs:"), "{json}");
+    let cause = json["failures"][0]["cause"].to_string();
+    assert!(cause.contains("assertion failed"), "{cause}");
+}
+
+#[test]
+fn a_build_error_beside_another_packages_doctests_is_the_compilers() {
+    let sample = workspace();
+    let root = sample.dir.path();
+    let broken = |path: &str, text: &str| {
+        let whole = fs::read_to_string(root.join(path)).unwrap_or_default();
+        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
+        fs::write(root.join(path), whole + text).unwrap();
+    };
+    broken("a/tests/prices.rs", "#[test]\nfn total() { let x = (1; }\n");
+    let errors = |json: &serde_json::Value| -> Vec<String> {
+        let all = json["diagnostics"].as_array().unwrap();
+        let all = all.iter().filter(|d| d["severity"] == "error");
+        all.map(|d| format!("{} {}", d["code"].as_str().unwrap(), d["cause"]))
+            .collect()
+    };
+    let (exit, json, _) = run_all(&sample, &[]);
+    assert_eq!(exit, 1, "{json}");
+    let told = errors(&json);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].starts_with("FG6012") && told[0].contains("mismatched closing"),
+        "{told:?}"
+    );
+    assert_eq!(
+        json["diagnostics"][0]["location"]["file"], "a/tests/prices.rs",
+        "{json}"
+    );
+
+    // An error in a library breaks the doctests' own build too, and is told once.
+    broken("b/src/lib.rs", "fn broken() { let y = (1; }\n");
+    let (exit, json, _) = run_all(&sample, &[]);
+    assert_eq!(exit, 1, "{json}");
+    assert_eq!(errors(&json).len(), 1, "{json}");
 }
 
 #[test]

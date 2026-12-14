@@ -2,6 +2,23 @@ use super::*;
 
 const PANIC: &str = "\nrunning 1 test\ntest tests::fails ... FAILED\n\nthread 'tests::fails' (12) panicked at src/lib.rs:5:26:\nassertion `left == right` failed: one is not two\n  left: 1\n right: 2\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n";
 
+/// Folders that hold no file, so no text has a place.
+fn nowhere() -> Folders<'static> {
+    let root = std::path::Path::new("/nonexistent");
+    Folders { root, cwd: root }
+}
+
+#[test]
+fn a_go_failure_starts_with_what_the_test_said() {
+    let text = "=== RUN   TestTotal\n=== RUN   TestTotal/sub\n    a_test.go:11: total = 770\n--- FAIL: TestTotal (0.00s)\n    --- FAIL: TestTotal/sub (0.00s)\n";
+    let (_, said, _) = cause_of(text);
+    let want = [
+        "    a_test.go:11: total = 770",
+        "    --- FAIL: TestTotal/sub (0.00s)",
+    ];
+    assert_eq!(said, want);
+}
+
 #[test]
 fn a_panic_gives_its_place_and_message() {
     let (at, cause, cut) = cause(PANIC, Some(Why::Failed));
@@ -133,7 +150,7 @@ fn failed_target(case: &str) -> TargetReport {
 #[test]
 fn a_case_whose_shown_id_is_masked_reruns_its_whole_target() {
     let t = failed_target(&format!("foo {}", fastgate_workspace::config::secret::MASK));
-    let f = failure(&t, &t.cases[0], "fastgate run");
+    let f = failure(&t, &t.cases[0], nowhere(), "fastgate run");
     assert_eq!(f.rerun, "fastgate run all", "{}", f.rerun);
 }
 
@@ -142,7 +159,7 @@ fn native_doctest_reruns_run_the_target_without_an_exact_case() {
     let t = failed_target("rustdoc/sample src/lib.rs - demo (line 2)");
     let run = "fastgate run --config project.toml";
     let expected = "fastgate run --config project.toml --no-fail-fast all";
-    let f = failure(&t, &t.cases[0], run);
+    let f = failure(&t, &t.cases[0], nowhere(), run);
     assert_eq!(f.rerun, expected);
 
     let event = fastgate_run::driver::CaseEvent {
@@ -151,6 +168,7 @@ fn native_doctest_reruns_run_the_target_without_an_exact_case() {
         result: &t.cases[0].result,
         filterable: true,
         log: &t.log,
+        folders: nowhere(),
     };
     assert_eq!(observed(&event, run).unwrap().rerun, expected);
 
@@ -166,11 +184,11 @@ fn native_doctest_reruns_run_the_target_without_an_exact_case() {
         reason: None,
         reused: None,
     });
-    let f = failure(&part, &part.cases[0], run);
+    let f = failure(&part, &part.cases[0], nowhere(), run);
     assert_eq!(f.rerun, expected);
 
     let t = failed_target("sample regular_test");
-    let f = failure(&t, &t.cases[0], run);
+    let f = failure(&t, &t.cases[0], nowhere(), run);
     assert_eq!(f.rerun, format!("{expected} --case 'sample regular_test'"));
 }
 

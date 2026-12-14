@@ -74,10 +74,10 @@ fn compiler(line: &str) -> Option<ToolError> {
     .filter_map(|mark| line.find(mark))
     .min()?;
     let text = line[at + 2..].trim().to_owned();
-    Some(ToolError {
-        place: place(line[..at].trim()),
-        text,
-    })
+    let place = place(line[..at].trim());
+    // The compiler that started the linker only says that it failed. The linker says why.
+    let of_linker = place.is_none() && text.contains("exit status");
+    (!of_linker).then_some(ToolError { text, place })
 }
 
 fn place(at: &str) -> Option<Location> {

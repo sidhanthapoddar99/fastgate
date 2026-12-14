@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 const OUTSIDE: &str = "# Unhandled error between tests";
+/// What comes between an error and the first place Bun gives it.
+const AT: &str = " at ";
 
 pub(super) fn run(
     start: &Start<'_>,
@@ -163,6 +165,13 @@ impl Printed {
             && error.is_empty()
         {
             error.push_str(line);
+        } else if line.trim_start().starts_with("at ")
+            && let Some(error) = self.errors.last_mut()
+            && !error.is_empty()
+            && !error.contains(AT)
+        {
+            error.push_str(AT);
+            error.push_str(&line.trim_start()["at ".len()..]);
         } else if let Some(case) = line.strip_prefix("(pass) ") {
             let (name, tries) = tried(case);
             self.lines.push(Line::Passed(Passed {

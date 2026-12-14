@@ -184,3 +184,45 @@ func TestQuiet(t *testing.T) { t.Fatal("the last word") }
     assert!(end.contains("the last word"));
     assert!(log.len() <= 4 << 20, "{} bytes", log.len());
 }
+
+#[test]
+fn a_go_failure_names_its_file_with_its_folder() {
+    let sample = project(PLAIN);
+    let dir = sample.dir.path();
+    write(
+        dir,
+        "store/store.go",
+        "package store\n\nvar kept map[string]int\n\nfunc Keep() { kept[\"a\"] = 1 }\n",
+    );
+    let test = "package store\nimport \"testing\"\nfunc TestKeep(t *testing.T) { BODY }\n";
+    for (body, cause, place) in [
+        (
+            "Keep()",
+            "panic: assignment to entry in nil map",
+            "store/store.go:5",
+        ),
+        (
+            "t.Error(\"no\")",
+            "store_test.go:3: no",
+            "store/store_test.go:3",
+        ),
+    ] {
+        write(dir, "store/store_test.go", &test.replace("BODY", body));
+        let (doc, exit) = run(&sample, dir, &["--no-fail-fast"], &[]);
+        assert_eq!(exit, 1, "{doc}");
+        let failure = &doc["failures"][0];
+        let said = failure["cause"][0].as_str().expect("a cause");
+        assert!(said.contains(cause), "{doc}");
+        assert_eq!(failure["location"], place, "{doc}");
+    }
+}
+
+#[test]
+fn a_go_that_never_starts_its_tests_is_quoted() {
+    let sample = project(PLAIN);
+    let dir = sample.dir.path();
+    write(dir, "go.mod", "module example.test/fixture\n\ngo 1.99\n");
+    let (doc, exit) = run(&sample, dir, &[], &[]);
+    assert_eq!(exit, 3, "{doc}");
+    assert!(said(&doc, "go.mod requires go >= 1.99"), "{doc}");
+}

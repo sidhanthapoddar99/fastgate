@@ -1,7 +1,7 @@
 //! Real CMake projects, built with this machine's compilers and run by its CTest through the
 //! guarded CLI. Without CMake or a compiler each test says so and checks nothing.
 
-use crate::common::{git_command, stdout};
+use crate::common::{git_command, stdout, write_script};
 use project::{CONFIG, CXX_LISTS, Project, passes};
 use std::fs;
 
@@ -143,6 +143,30 @@ fn a_configure_error_is_a_failed_build_too() {
     assert!(doc.to_string().contains("needs a moon"), "{doc:#}");
     project.write("CMakeLists.txt", CXX_LISTS);
     passes(&project.run(&["c"]));
+}
+
+#[test]
+fn a_missing_function_and_a_cmake_that_does_not_start_are_named() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    project.write("limit.cpp", "#include \"limit.h\"\n");
+    let (doc, exit) = project.run(&["c"]);
+    assert_eq!(exit, 1, "{doc:#}");
+    let cause = doc["diagnostics"][0]["cause"].as_str().expect("a cause");
+    assert!(cause.contains("limit()"), "{doc:#}");
+
+    // Such as a version manager's stand-in with no version set.
+    let shim = tempfile::tempdir().expect("a folder");
+    let text = "#!/bin/sh\necho 'mise ERROR No version is set for shim: cmake' >&2\nexit 1\n";
+    write_script(&shim.path().join("cmake"), text);
+    let path = std::env::var("PATH").expect("PATH");
+    let path = format!("{}:{path}", shim.path().display());
+    let (doc, exit) = project.run_env(&["c"], &[("PATH", &path)]);
+    assert_eq!(exit, 3, "{doc:#}");
+    let cause = doc["diagnostics"][0]["cause"].as_str().expect("a cause");
+    let want = "`cmake --version` failed: mise ERROR No version is set for shim: cmake";
+    assert!(cause.ends_with(want), "{doc:#}");
 }
 
 #[test]

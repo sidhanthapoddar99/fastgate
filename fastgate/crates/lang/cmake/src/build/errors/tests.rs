@@ -64,6 +64,14 @@ fn the_first_error_is_the_reason() {
             "",
             "undefined reference to `limit'",
         ),
+        (
+            &[
+                "/usr/bin/ld: a.o: undefined reference to `limit'",
+                "collect2: error: ld returned 1 exit status",
+            ],
+            "",
+            "linking failed: undefined reference to `limit'",
+        ),
         (&["make: *** [all] Error 2"], "", "the build failed"),
     ] {
         let said = first(lines);

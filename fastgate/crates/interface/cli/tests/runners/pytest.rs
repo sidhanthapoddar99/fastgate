@@ -153,3 +153,38 @@ fn heavy(seconds: usize, code: &str) -> String {
         format!("#{}\n", "x".repeat(98)).repeat(1000 * seconds)
     )
 }
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_file_that_does_not_load_says_why_and_where() {
+    let suite = Suite::new(&[
+        ("shop.py", "def total():\n    return (1\n"),
+        ("tests/test_a.py", "from shop import total\n"),
+        ("tests/test_b.py", "import os\nfrom os import nothing\n"),
+        ("tests/test_c.py", "def test_c():\n    assert 1 == 2\n"),
+    ]);
+    let ran = suite.run(&[]);
+    assert_eq!(ran.exit, 1, "{:#}", ran.doc);
+    let told = |file: &str| {
+        let rows = ran.doc["failures"].as_array().expect("failures");
+        let row = rows
+            .iter()
+            .find(|row| row["case"].to_string().contains(file));
+        let row = row.unwrap_or_else(|| panic!("no {file}: {:#}", ran.doc));
+        let text = |value: &Value| value.as_str().expect("text").to_owned();
+        (text(&row["cause"][0]), text(&row["location"]))
+    };
+    for (file, cause, place) in [
+        ("test_a", "SyntaxError: ", "shop.py:2"),
+        (
+            "test_b",
+            "ImportError: cannot import name 'nothing'",
+            "tests/test_b.py:2",
+        ),
+        ("test_c", "assert 1 == 2", "tests/test_c.py:2"),
+    ] {
+        let (said, at) = told(file);
+        assert!(said.starts_with(cause), "{file}: {said}");
+        assert_eq!(at, place, "{file}: {said}");
+    }
+}

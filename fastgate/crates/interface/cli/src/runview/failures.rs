@@ -4,6 +4,7 @@
 
 use crate::frame::usage_error::quote;
 use fastgate_lang_rust::runner::is_doc;
+use fastgate_run::judge::said::{Folders, lead};
 use fastgate_run::verdict::{CaseStatus, Judged, Why};
 use fastgate_run::{CaseId, session::TargetReport};
 use serde::Serialize;
@@ -17,6 +18,9 @@ const LINE_CHARS: usize = 240;
 /// The most failures the JSON document lists, and the most other cases one failure names.
 pub(crate) const MAX_FAILURES: usize = 100;
 const MAX_SAME_CAUSE: usize = 20;
+
+/// What Go prints in capitals when a test changes its state.
+const GO_STEPS: [&str; 4] = ["RUN ", "PAUSE ", "CONT ", "NAME "];
 
 /// One failing case as an agent reads it.
 #[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
@@ -46,11 +50,15 @@ pub(crate) struct Failure {
 /// Every failing or unjudged case of these targets, with repeated causes collapsed: the same
 /// target, place, kind and text. `run` is how the run was started, such as `fastgate run
 /// --config x.toml`, so each rerun reads the same config.
-pub(crate) fn collect(targets: &[TargetReport], run: &str) -> Vec<Failure> {
+pub(crate) fn collect<'a>(
+    targets: &[TargetReport],
+    folders: &dyn Fn(&str) -> Folders<'a>,
+    run: &str,
+) -> Vec<Failure> {
     let mut out: Vec<Failure> = Vec::new();
     for t in targets {
         for c in t.cases.iter().filter(|c| c.status != CaseStatus::Passed) {
-            let f = failure(t, c, run);
+            let f = failure(t, c, folders(&t.name), run);
             let same = |o: &&mut Failure| {
                 o.target == f.target
                     && !f.cause.is_empty()
@@ -73,13 +81,14 @@ pub(crate) fn collect(targets: &[TargetReport], run: &str) -> Vec<Failure> {
     out
 }
 
-fn failure(t: &TargetReport, c: &Judged, run: &str) -> Failure {
+fn failure(t: &TargetReport, c: &Judged, folders: Folders<'_>, run: &str) -> Failure {
     let (filterable, log, doctest) = case_location(t, &c.result.id);
     let display = CaseDisplay {
         target: &t.name,
         filterable,
         doctest,
         log,
+        folders,
         run,
         part: None,
     };
@@ -92,6 +101,7 @@ struct CaseDisplay<'a> {
     filterable: bool,
     doctest: bool,
     log: &'a std::path::Path,
+    folders: Folders<'a>,
     run: &'a str,
 }
 
@@ -103,7 +113,7 @@ impl CaseDisplay<'_> {
         why: Option<Why>,
     ) -> Failure {
         let retries = result.retries.filter(|&n| n > 0);
-        let (location, cause, cause_cut) = case_cause(result, why, retries);
+        let (location, cause, cause_cut) = case_cause(result, self.folders, why, retries);
         let id = &result.id.0;
         let case = self
             .part
@@ -144,15 +154,21 @@ impl CaseDisplay<'_> {
 
 fn case_cause(
     result: &fastgate_run::CaseResult,
+    folders: Folders<'_>,
     why: Option<Why>,
     retries: Option<usize>,
 ) -> (Option<String>, Vec<String>, bool) {
-    let text = format!(
-        "{}\n{}",
-        result.message.as_deref().unwrap_or_default(),
-        result.output
-    );
-    let (location, mut lines, mut cut) = cause(&text, why);
+    let message = result.message.as_deref().unwrap_or_default();
+    // A tool with no short message gives its whole text as both.
+    let text = match result.output.starts_with(message) {
+        true => result.output.clone(),
+        false => format!("{message}\n{}", result.output),
+    };
+    let (panicked, mut lines, mut cut) = cause(&text, why);
+    let location = panicked.or_else(|| {
+        let place = folders.place(&text, result.id.group())?;
+        Some(crate::frame::render::location(&place))
+    });
     if why == Some(Why::Flaky) {
         let summary = match retries {
             Some(1) => "flaky: passed after 1 retry".into(),
@@ -180,6 +196,7 @@ pub(crate) fn observed(event: &fastgate_run::driver::CaseEvent<'_>, run: &str) -
         filterable: event.filterable,
         doctest: is_doc(&event.result.id),
         log: event.log,
+        folders: event.folders,
         run,
     };
     let mut failure = display.failure(event.result, CaseStatus::Failed, Some(why));
@@ -241,6 +258,7 @@ fn cause(text: &str, why: Option<Why>) -> (Option<String>, Vec<String>, bool) {
         .filter(|l| !is_harness_noise(l))
         .copied()
         .collect();
+    let said = if panic.is_none() { lead(said) } else { said };
     let (mut cause, mut cut) = bounded(&said);
     let location = location.map(|l| {
         let (l, long) = cut_line(&l);
@@ -291,7 +309,7 @@ fn ends_panic(line: &str) -> bool {
     l.starts_with("note: run with `RUST_BACKTRACE") || l.starts_with("stack backtrace:")
 }
 
-/// Routine framing around a Rust test's output.
+/// Routine framing around the output of a Rust, Go or Jest test.
 fn is_harness_noise(line: &str) -> bool {
     let l = line.trim();
     l.starts_with("running ")
@@ -299,6 +317,9 @@ fn is_harness_noise(line: &str) -> bool {
         || l.starts_with("test ") && (l.ends_with("... FAILED") || l.ends_with("... ok"))
         || l == "failures:"
         || l.starts_with("---- ")
+        || l == "● Test suite failed to run"
+        || l.starts_with("=== ") && GO_STEPS.iter().any(|step| l[4..].starts_with(step))
+        || line.starts_with("--- FAIL: ")
         || l.starts_with("thread '") && l.contains("panicked at")
 }
 

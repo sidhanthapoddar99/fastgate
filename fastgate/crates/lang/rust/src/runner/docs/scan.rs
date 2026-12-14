@@ -8,6 +8,8 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 const MAX_CASES: usize = 100_000;
+/// The most bytes kept of what one failed doctest printed.
+const MAX_DETAIL: usize = 8 * 1024;
 const MAX_NAME_BYTES: usize = 4 * 1024 * 1024;
 
 pub(super) struct Scan<'a> {
@@ -35,6 +37,8 @@ struct Suite {
     expected: usize,
     rows: Vec<CaseResult>,
     details: bool,
+    /// The failed case whose output is being read.
+    told: Option<usize>,
 }
 
 impl Suite {
@@ -51,6 +55,19 @@ impl Suite {
             && summary.failed == count(Reported::Failed)
             && summary.ignored == count(Reported::Skipped)
     }
+}
+
+/// `line` with the example's own place where a panic names the file that rustdoc wrote for it,
+/// which is gone by now. `name` is such as `src/lib.rs - show (line 6)`.
+fn in_source(line: &str, name: &str) -> String {
+    let placed = || {
+        let (before, place) = line.split_once("panicked at ")?;
+        let (file, example) = name.split_once(" - ")?;
+        let (number, _) = example.rsplit_once("(line ")?.1.split_once(')')?;
+        let written = place.contains("rustdoctest");
+        written.then(|| format!("{before}panicked at {file}:{number}:"))
+    };
+    placed().unwrap_or_else(|| line.to_owned())
 }
 
 pub(super) enum Evidence {
@@ -98,7 +115,10 @@ impl<'a> Scan<'a> {
             // Captured failure output can contain lines that look like harness output.
             return match summary {
                 Ok(Some(summary)) if suite.agrees(&summary) => self.close(summary),
-                _ => Ok(()),
+                _ => {
+                    self.detail(line);
+                    Ok(())
+                }
             };
         }
         if let Some(summary) = summary? {
@@ -120,6 +140,7 @@ impl<'a> Scan<'a> {
                 expected,
                 rows: Vec::new(),
                 details: false,
+                told: None,
             });
         } else if line == "failures:" {
             let suite = self
@@ -142,6 +163,29 @@ impl<'a> Scan<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Gives a line between the rows and the closing counts to the failed case it is about.
+    fn detail(&mut self, line: &str) {
+        let Some(suite) = &mut self.current else {
+            return;
+        };
+        if let Some(name) = line
+            .strip_prefix("---- ")
+            .and_then(|name| name.strip_suffix(" stdout ----"))
+        {
+            let named = |row: &CaseResult| row.id.name() == name;
+            suite.told = suite.rows.iter().position(named);
+        } else if line == "failures:" {
+            suite.told = None;
+        } else if let Some(at) = suite.told {
+            let row = &mut suite.rows[at];
+            if row.output.len() + line.len() < MAX_DETAIL {
+                let line = in_source(line, row.id.name());
+                row.output.push_str(&line);
+                row.output.push('\n');
+            }
+        }
     }
 
     /// Takes the next package from the stand-in. Cargo runs each package once, and the package
