@@ -3,6 +3,7 @@ mod growth;
 mod memory;
 mod ordering;
 mod priority;
+mod sharing;
 
 use super::*;
 use crate::model::{Cap, Class, Kept, LockMode, Slot};

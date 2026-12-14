@@ -8,6 +8,7 @@ mod capacity;
 mod child;
 mod order;
 mod room;
+pub mod share;
 mod walk;
 
 pub use capacity::{most, never_fits};
@@ -29,7 +30,7 @@ use room::Room;
 use serde::Serialize;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use walk::{Walk, spent_under};
+use walk::{Pass, Walk, spent_under};
 
 /// A lease that is alive, with what its cgroup measures now when it names one.
 #[derive(Debug, Clone, PartialEq)]
@@ -300,17 +301,16 @@ pub fn plan_with_child_rooms(
         ahead: None,
         passing: false,
         spent,
-        claims: walk::claims(waiters),
+        claims: walk::claims(waiters).into(),
         child_rooms,
     };
     let mut entries = Vec::new();
-    let mut place = 0;
-    for i in order {
+    for (at, &i) in order.iter().enumerate() {
         let w = &waiters[i];
-        place += 1;
+        let place = at + 1;
         let policy = w.ticket.policy;
-        walk.room
-            .set_budget(policy.budget(machine).strictest(&kept));
+        let own = policy.budget(machine).strictest(&kept);
+        walk.room.set_budget(own);
         let mut adjusted;
         let w = match w
             .ticket
@@ -333,8 +333,16 @@ pub fn plan_with_child_rooms(
             }
             None => w,
         };
-        let starved = order::starved(&w.ticket, boot_ms);
-        let verdict = walk.decide(w, starved, place);
+        let behind = order[at + 1..].iter().map(|&i| &waiters[i]);
+        let pass = Pass {
+            starved: order::starved(&w.ticket, boot_ms),
+            place,
+            leases,
+            behind: behind
+                .map(|w| (w, w.ticket.policy.budget(machine).strictest([&own.kept()])))
+                .collect(),
+        };
+        let verdict = walk.decide(w, &pass);
         if matches!(verdict, Verdict::Granted { .. })
             && w.ticket.parent.is_none()
             && !w.ticket.ask.claims_only()

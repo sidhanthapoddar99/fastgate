@@ -7,11 +7,14 @@ use crate::store::{Admission, TicketFile};
 use fastgate_base::time::now_ms;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::{self, Grant, Registration, Ticket};
-use fastgate_schedule::schedule::Verdict;
+use fastgate_schedule::schedule::{Verdict, share};
 use std::time::{Duration, Instant};
 
 /// How long a run that does not wait may clean up what holds the machine before it leaves.
 const REFUSED_CLEANUP: Duration = Duration::from_secs(2);
+
+/// How long the first of several runs gives the others to register.
+const REGISTER: Duration = Duration::from_millis(80);
 
 pub(super) struct Pending {
     pub(super) ticket: Ticket,
@@ -66,6 +69,7 @@ impl Queue {
         waiting: &mut dyn FnMut(&Verdict),
     ) -> fastgate_diag::Result<Lease> {
         let mut pending = self.publish(req, parent, waiting_for)?;
+        self.let_others_register(&pending.ticket, waiting_for)?;
         loop {
             match self.attempt(&mut pending, waiting_for)? {
                 Step::Granted(lease) => return Ok(*lease),
@@ -76,6 +80,22 @@ impl Queue {
                 }
             }
         }
+    }
+
+    /// Runs an agent starts together register a few milliseconds apart, and the first to plan would
+    /// take every thread for its whole life. So a long suite that would share them waits once, for
+    /// a moment, when nothing holds a lease yet.
+    fn let_others_register(&self, own: &Ticket, waiting_for: WaitFor<'_>) -> Result<()> {
+        let Some(pace) = share::flexible(own).filter(|pace| pace.wall_ms >= share::LONG_MS) else {
+            return Ok(());
+        };
+        let widest = self.machine()?.threads.min(own.ask.threads_max);
+        if pace.leaves_idle(widest) && self.store.scan()?.leases.is_empty() {
+            #[cfg(test)]
+            tests::HELD.with(|held| held.set(held.get() + 1));
+            std::thread::sleep(REGISTER);
+        }
+        waiting_for.check(&own.run)
     }
 
     pub(super) fn publish(
@@ -97,6 +117,13 @@ impl Queue {
         let mut own =
             fastgate_base::bounded_io::within(deadline, || self.ticket(req, slice.as_ref()))?;
         own.parent = parent;
+        // The planner may keep a suite of known pace waiting for a better width until it counts as
+        // starved. A run that has to start before that, or leave, takes the width it is offered.
+        let patience = deadline.map(|end| end.saturating_duration_since(started));
+        let starves = Duration::from_millis(own.policy.starve_after_ms);
+        own.pace = own
+            .pace
+            .filter(|_| patience.is_some_and(|patience| patience > starves));
         if !own.ask.claims_only() {
             let mode = if self.application != super::Application::Explicit || self.parent.is_some()
             {

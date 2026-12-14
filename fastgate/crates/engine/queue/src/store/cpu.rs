@@ -161,7 +161,8 @@ fn rates(from: &Reading, to: &Reading, leases: &mut [Live]) -> f64 {
     let ticks = to.ticks.total.saturating_sub(from.ticks.total);
     let busy = to.ticks.busy.saturating_sub(from.ticks.busy);
     for l in leases {
-        l.cpu_threads = lease_rate(from, to, &registration_key(l));
+        l.cpu_threads =
+            lease_rate(from, to, &registration_key(l)).or_else(|| new_lease_rate(from, to, l));
     }
     if ticks == 0 {
         // No time between the readings tells nothing of the load, so every CPU counts as busy.
@@ -181,6 +182,19 @@ fn lease_rate(from: &Reading, to: &Reading, registration: &str) -> Option<f64> {
         .get(registration)?
         .checked_sub(*from.after.get(registration)?)?;
     Some(used as f64 / (elapsed as f64 * 1000.0))
+}
+
+/// The rate of a lease granted after `from`: its slice is its own and new, so all it has used falls
+/// inside the window. Without this its CPU would count as work outside fastgate, beside its grant,
+/// and the next run would start on too few threads.
+fn new_lease_rate(from: &Reading, to: &Reading, lease: &Live) -> Option<f64> {
+    let elapsed = to.boot_ms.checked_sub(from.boot_ms)?;
+    let key = registration_key(lease);
+    if elapsed == 0 || lease.age_ms >= elapsed || from.after.contains_key(&key) {
+        return None;
+    }
+    let used = to.before.get(&key)?;
+    Some(*used as f64 / (elapsed as f64 * 1000.0))
 }
 
 /// A reader's own CPU readings, kept in memory between looks. A view that refreshes every second

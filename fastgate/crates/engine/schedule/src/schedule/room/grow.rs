@@ -41,9 +41,16 @@ impl Room {
     /// The memory `t` gets with `threads`: what it asked for, or more when its ask may grow. Each
     /// granted thread brings its own memory, but at every level no more than its equal part of
     /// what is free there, so the threads that stay free keep memory for the next run. `bound` is
-    /// the least room a cgroup above the run leaves. A child keeps what it asked for, because its
+    /// the least room a cgroup above the run leaves, and `kept` what the runs that start with it need
+    /// at least. A child keeps what it asked for, because its
     /// enclosing grant is what its peers share.
-    pub(in crate::schedule) fn grown(&self, t: &Ticket, threads: u32, bound: Option<u64>) -> u64 {
+    pub(in crate::schedule) fn grown(
+        &self,
+        t: &Ticket,
+        threads: u32,
+        bound: Option<u64>,
+        kept: u64,
+    ) -> u64 {
         let asked = self.settled(t);
         let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
             return asked;
@@ -73,6 +80,7 @@ impl Room {
                 u64::min,
             )
             .min(growth.most)
+            .min(u64::try_from(memory).unwrap_or(0).saturating_sub(kept))
             .max(asked)
     }
 }

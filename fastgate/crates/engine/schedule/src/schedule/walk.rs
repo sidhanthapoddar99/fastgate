@@ -31,6 +31,7 @@ pub(super) fn spent_under(leases: &[Live], waiters: &[Waiter]) -> BTreeMap<PathB
 }
 
 /// The state of one pass over the order.
+#[derive(Clone)]
 pub(super) struct Walk<'a> {
     pub room: Room,
     /// The first starved run that cannot start until shared room frees up.
@@ -40,8 +41,17 @@ pub(super) struct Walk<'a> {
     /// What each waiter's cgroup has spent: the leases under it, then the grants of this pass.
     pub spent: BTreeMap<PathBuf, u64>,
     /// Each lock the waiters ask for, with when each asked, its run and its mode.
-    pub claims: BTreeMap<String, Vec<Claim>>,
+    pub claims: std::rc::Rc<BTreeMap<String, Vec<Claim>>>,
     pub child_rooms: &'a BTreeMap<crate::model::Registration, Result<u64, String>>,
+}
+
+/// What the pass knows about one waiter beside its own ticket.
+pub(super) struct Pass<'a> {
+    pub starved: bool,
+    pub place: usize,
+    pub leases: &'a [Live],
+    /// The waiters after it, with the budget each plans on.
+    pub behind: Vec<(&'a Waiter, crate::model::Budget)>,
 }
 
 /// One waiter's claim on a lock: its registration order, run ID, and mode.
@@ -67,19 +77,21 @@ pub(super) fn claims(waiters: &[Waiter]) -> BTreeMap<String, Vec<Claim>> {
 }
 
 impl Walk<'_> {
-    pub(super) fn decide(&mut self, w: &Waiter, starved: bool, place: usize) -> Verdict {
-        let check = self.check(w);
+    pub(super) fn decide(&mut self, w: &Waiter, pass: &Pass<'_>) -> Verdict {
+        let (starved, place) = (pass.starved, pass.place);
         let t = &w.ticket;
+        let check = self.check(w).and_then(|offered| {
+            let width = self.shared(w, offered, &pass.behind);
+            match self.too_few(t, width.threads, pass.leases) {
+                Some(reason) if !starved => Err(reason),
+                _ => Ok(width),
+            }
+        });
         match check {
-            Ok(threads) => {
-                let memory = self.grant_memory(w, threads);
-                self.room.take(t, threads, memory, true);
-                if t.allocation_parent().is_none() {
-                    for b in &w.bounds {
-                        let charge = self.spent.entry(b.dir.clone()).or_default();
-                        *charge = charge.saturating_add(memory);
-                    }
-                }
+            Ok(width) => {
+                let threads = width.threads;
+                let memory = self.grant_memory(w, threads, width.kept);
+                self.start(w, threads, memory);
                 Verdict::Granted { threads, memory }
             }
             Err(reason) => {
@@ -91,9 +103,20 @@ impl Walk<'_> {
         }
     }
 
-    /// The memory `w` gets with `threads`. A run that passes an earlier one which waits for memory
-    /// takes no more than it asked for, because the rest is what the earlier one waits for.
-    fn grant_memory(&self, w: &Waiter, threads: u32) -> u64 {
+    /// Takes what `w` is granted out of the room this pass has left.
+    pub(super) fn start(&mut self, w: &Waiter, threads: u32, memory: u64) {
+        self.room.take(&w.ticket, threads, memory, true);
+        if w.ticket.allocation_parent().is_none() {
+            for b in &w.bounds {
+                let charge = self.spent.entry(b.dir.clone()).or_default();
+                *charge = charge.saturating_add(memory);
+            }
+        }
+    }
+
+    /// The memory `w` gets with `threads`, leaving `kept` for the runs that start with it. A run
+    /// that passes an earlier one which waits for memory takes no more than it asked for, because the rest is what the earlier one waits for.
+    fn grant_memory(&self, w: &Waiter, threads: u32, kept: u64) -> u64 {
         if self.passing {
             return self.room.settled(&w.ticket);
         }
@@ -102,7 +125,7 @@ impl Walk<'_> {
             let room = b.read.as_ref().map_or(0, CgroupMemory::room);
             room.saturating_sub(spent)
         });
-        self.room.grown(&w.ticket, threads, bounds.min())
+        self.room.grown(&w.ticket, threads, bounds.min(), kept)
     }
 
     /// Keep the oldest blocked run's place when letting newer work start would starve it.
@@ -122,7 +145,7 @@ impl Walk<'_> {
         }
     }
 
-    fn check(&self, w: &Waiter) -> Result<u32, Reason> {
+    pub(super) fn check(&self, w: &Waiter) -> Result<u32, Reason> {
         let t = &w.ticket;
         // The nested pass sees live grants and the claims granted earlier in that pass.
         // An outside waiter owns nothing until the parent and its children can finish.

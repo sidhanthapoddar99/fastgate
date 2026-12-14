@@ -4,7 +4,7 @@ use super::*;
 use crate::model::Growth;
 
 /// Asks for 4 GiB at least and 2 GiB for each thread.
-fn growing(run: &str, threads: (u32, u32), at: u64) -> Ticket {
+pub(super) fn growing(run: &str, threads: (u32, u32), at: u64) -> Ticket {
     let mut ticket = ticket(run, "p", Class::Suite, threads, 4, at);
     ticket.ask.grow = Some(Growth {
         per_thread: 2 * GIB,
@@ -13,7 +13,7 @@ fn growing(run: &str, threads: (u32, u32), at: u64) -> Ticket {
     ticket
 }
 
-fn grants(plan: &Plan) -> Vec<(u32, u64)> {
+pub(super) fn grants(plan: &Plan) -> Vec<(u32, u64)> {
     plan.entries
         .iter()
         .filter_map(|(_, verdict)| match verdict {

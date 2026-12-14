@@ -79,6 +79,7 @@ impl crate::Queue {
         if let Some(estimate) = history.estimate() {
             estimate.apply(request, least);
         }
+        request.pace = history.pace();
         Ok(history)
     }
 }
@@ -96,6 +97,7 @@ impl Store {
         if let Some(estimate) = history.estimate() {
             estimate.apply(request, 0);
         }
+        request.pace = history.pace();
         Ok(history)
     }
 }

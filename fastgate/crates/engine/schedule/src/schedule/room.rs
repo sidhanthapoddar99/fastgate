@@ -107,6 +107,15 @@ impl Room {
         room
     }
 
+    /// The threads no run holds, granted in this plan or before.
+    pub(super) fn free_threads(&self) -> u32 {
+        u32::try_from(self.threads.max(0)).unwrap_or(u32::MAX)
+    }
+
+    pub(super) fn budget_threads(&self) -> u32 {
+        self.budget.threads
+    }
+
     pub(super) fn build_memory_room(&self) -> u64 {
         if self.pressure.is_some_and(|value| value >= PRESSURE_STOP) {
             return 0;

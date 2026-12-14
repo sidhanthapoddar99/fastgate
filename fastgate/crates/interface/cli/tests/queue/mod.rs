@@ -10,6 +10,7 @@ mod held;
 mod homes;
 mod orphans;
 mod refused_start;
+mod sharing;
 mod sizing;
 mod steer;
 

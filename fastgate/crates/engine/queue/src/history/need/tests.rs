@@ -136,3 +136,23 @@ fn only_a_stop_at_its_own_cap_says_the_run_needs_more() {
     passed.hard_memory_limit = true;
     assert!(!passed.stopped_at_cap(), "a run that ended was not stopped");
 }
+
+#[test]
+fn the_pace_is_that_of_the_busiest_recent_run() {
+    let fixture = Fixture::new();
+    assert_eq!(fixture.history().pace(), None, "nothing has measured it");
+    // The last one ran on a single thread, and one has no CPU count.
+    for (wall_ms, cpu_usec) in [
+        (20_000, Some(80_000_000)),
+        (5_000, None),
+        (90_000, Some(90_000_000)),
+    ] {
+        let mut finished = exited(0, GIB, GIB);
+        let measured = finished.measured.as_mut().expect("sampled");
+        (measured.wall_ms, measured.cpu_usec) = (wall_ms, cpu_usec);
+        let run = MeasuredRun::exited(&finished).expect("a measured run");
+        fixture.history().record_pass(run).expect("recorded");
+    }
+    let pace = fixture.history().pace().expect("measured");
+    assert_eq!((pace.wall_ms, pace.millithreads), (20_000, 4_000));
+}

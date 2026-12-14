@@ -317,6 +317,9 @@ pub struct Ticket {
     pub expected_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub memory_estimate: Option<u64>,
+    /// How fast its busiest recent run went, to choose a width beside other suites.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pace: Option<super::Pace>,
     pub asked_at_ms: u64,
     /// Where the run registered among all runs, counted under the admission lock, so two runs that
     /// asked in one millisecond go in the order they arrived. `0` before it registers.

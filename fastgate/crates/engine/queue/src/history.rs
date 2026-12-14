@@ -13,7 +13,7 @@ use crate::store::{Store, io, make_dir, read_small};
 use fastgate_base::bounded_io::MAX_BYTES;
 use fastgate_diag::{Diagnostic, codes::queue as code};
 use fastgate_schedule::Request;
-use fastgate_schedule::model::{Class, FORMAT, TempLimits};
+use fastgate_schedule::model::{Class, FORMAT, Pace, TempLimits};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
@@ -131,6 +131,14 @@ impl WorkloadHistory {
             projection.memory = projection.memory.max(round_mib(memory_floor));
         }
         Some(projection)
+    }
+
+    /// How fast the recent run went that kept the most threads busy. A run on few threads says
+    /// little about a wide one, so the busiest is the one to plan with.
+    pub fn pace(&self) -> Option<Pace> {
+        let runs = self.peaks.runs.iter().map(|sample| sample.measured);
+        runs.filter_map(|run| Pace::new(run.wall_ms, run.cpu_usec?))
+            .max_by_key(|pace| pace.millithreads)
     }
 
     pub fn record_pass(&self, measured: MeasuredRun) -> fastgate_diag::Result<()> {

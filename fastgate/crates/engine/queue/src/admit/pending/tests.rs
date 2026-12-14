@@ -8,6 +8,7 @@ use fastgate_base::amount::Amount;
 use fastgate_schedule::Wait;
 use fastgate_schedule::model::{Kept, Limits, Machine};
 use std::cell::Cell;
+use std::time::{Duration, Instant};
 
 const GIB: u64 = 1 << 30;
 
@@ -75,4 +76,70 @@ fn a_waiter_whose_disk_check_fails_still_sweeps_the_claimed_orphans() {
         refused.cause
     );
     assert_eq!(sweeps() - before, 1, "the claimed trees were swept first");
+}
+
+thread_local! {
+    /// How many times this thread gave other runs a moment to register.
+    pub(super) static HELD: Cell<usize> = const { Cell::new(0) };
+}
+
+/// A suite that keeps two of the eight threads busy for `wall_ms`.
+fn paced(dir: &std::path::Path, run: &str, wall_ms: u64) -> fastgate_schedule::Request {
+    let run = RunId::new(run).expect("id");
+    let mut request = crate::ticket::fixture(run, dir, "p", "t", 8, GIB);
+    request.ask.threads_min = 1;
+    request.pace = fastgate_schedule::model::Pace::new(wall_ms, wall_ms * 2_000);
+    request
+}
+
+fn eight_threads(dir: &std::path::Path) -> Queue {
+    let mut queue = Queue::new(
+        Store::at(&dir.join("queue")).expect("store"),
+        Limits::fixture(GIB),
+    );
+    queue.scopes = false;
+    queue.cgroups.clear();
+    queue.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, 64 * GIB));
+    queue
+}
+
+#[test]
+fn only_the_first_of_the_long_suites_waits_for_others_to_register() {
+    let dir = tempfile::tempdir().expect("temp");
+    let queue = eight_threads(dir.path());
+    let wait = || Wait::Until(Instant::now() + Duration::from_secs(3_600));
+    let held = |request, wait| {
+        let before = HELD.with(Cell::get);
+        let lease = queue.admit(request, wait, &mut |_| {}).expect("a lease");
+        (HELD.with(Cell::get) - before, lease)
+    };
+    let (moments, first) = held(paced(dir.path(), "first", 60_000), wait());
+    assert_eq!((moments, first.threads()), (1, 8), "alone, it gets it all");
+    drop(first);
+    assert_eq!(held(paced(dir.path(), "short", 2_000), wait()).0, 0);
+    assert_eq!(held(paced(dir.path(), "refused", 60_000), Wait::No).0, 0);
+    let mut narrow = paced(dir.path(), "narrow", 60_000);
+    narrow.ask.threads_max = 4;
+    let (moments, _running) = held(narrow, wait());
+    assert_eq!(moments, 1);
+    assert_eq!(held(paced(dir.path(), "second", 60_000), wait()).0, 0);
+}
+
+/// The planner may keep a suite of known pace waiting until it is starved, so a run that has to
+/// start or leave before that is planned without one.
+#[test]
+fn a_run_that_cannot_wait_until_it_is_starved_is_planned_without_its_pace() {
+    let dir = tempfile::tempdir().expect("temp");
+    let queue = eight_threads(dir.path());
+    let published = |wait| {
+        let request = paced(dir.path(), "a", 60_000);
+        let pending = queue
+            .publish(request, None, super::WaitFor(wait, None))
+            .expect("registers");
+        pending.ticket.pace.is_some()
+    };
+    let within = |secs| Wait::Until(Instant::now() + Duration::from_secs(secs));
+    assert!(published(within(3_600)));
+    assert!(!published(within(60)));
+    assert!(!published(Wait::No));
 }

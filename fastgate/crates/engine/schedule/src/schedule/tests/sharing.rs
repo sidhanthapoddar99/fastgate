@@ -1,0 +1,164 @@
+//! Suites that wait together share the free threads, and none starts on a few leftover ones when
+//! waiting gets it done sooner.
+
+use super::growth::{grants, growing};
+use super::*;
+use crate::model::Pace;
+
+/// Keeps 12 threads busy for 20 s, so two of them fill the 24 threads of the test machine.
+const HALF: Pace = Pace {
+    wall_ms: 20_000,
+    millithreads: 12_000,
+};
+
+fn paced(run: &str, threads: (u32, u32), at: u64) -> Ticket {
+    let mut ticket = growing(run, threads, at);
+    ticket.pace = Some(HALF);
+    ticket
+}
+
+fn widths(plan: &Plan) -> Vec<u32> {
+    granted(plan).into_iter().map(|(_, width)| width).collect()
+}
+
+/// A suite that holds `threads` and has run for `age` ms.
+fn holding(threads: u32, age: u64) -> Live {
+    let mut lease = live(paced("x", (1, 24), 0), threads);
+    lease.age_ms = age;
+    lease
+}
+
+#[test]
+fn suites_that_wait_together_share_the_threads_evenly() {
+    let three = ["a", "b", "c"].iter().zip(0..);
+    let waiting = three.map(|(run, at)| paced(run, (1, 24), at)).collect();
+    let plan = run(&machine(), &[], waiting);
+    assert_eq!(granted(&plan), [("a".into(), 12), ("b".into(), 12)]);
+    assert!(matches!(reason(&plan, "c"), Reason::Threads { .. }));
+}
+
+#[test]
+fn as_many_suites_share_as_it_takes_to_keep_the_threads_busy() {
+    let waiting = ["a", "b", "c", "d"].iter().zip(0..).map(|(run, at)| {
+        let mut ticket = paced(run, (1, 24), at);
+        ticket.pace = Pace::new(20_000, 120_000_000);
+        ticket
+    });
+    let plan = run(&machine(), &[], waiting.collect());
+    assert_eq!(widths(&plan), [6, 6, 6, 6]);
+}
+
+#[test]
+fn a_run_alone_keeps_every_thread() {
+    let plan = run(&machine(), &[], vec![paced("a", (1, 24), 0)]);
+    assert_eq!(widths(&plan), [24]);
+}
+
+#[test]
+fn a_suite_takes_no_more_than_its_ceiling_and_leaves_the_rest() {
+    for (first, second) in [(4, 24), (24, 4)] {
+        let waiting = vec![paced("a", (1, first), 0), paced("b", (1, second), 1)];
+        let plan = run(&machine(), &[], waiting);
+        assert_eq!(widths(&plan), [first.min(20), second.min(20)]);
+    }
+}
+
+#[test]
+fn a_suite_that_fills_its_width_shares_nothing() {
+    let waiting = ["a", "b"].iter().zip(0..).map(|(run, at)| {
+        let mut ticket = paced(run, (1, 24), at);
+        ticket.pace = Pace::new(20_000, 440_000_000);
+        ticket
+    });
+    let plan = run(&machine(), &[], waiting.collect());
+    assert_eq!(widths(&plan), [24]);
+}
+
+#[test]
+fn only_measured_suites_of_any_width_share() {
+    let changes: [fn(&mut Ticket); 4] = [
+        |ticket| ticket.pace = None,
+        |ticket| ticket.who.class = Class::Edit,
+        |ticket| ticket.ask.alone = true,
+        |ticket| ticket.ask.threads_min = ticket.ask.threads_max,
+    ];
+    for (n, change) in changes.into_iter().enumerate() {
+        // Ahead of a suite that would share, and behind one.
+        let mut other = paced("other", (1, 24), 0);
+        change(&mut other);
+        let plan = run(&machine(), &[], vec![other.clone(), paced("a", (1, 24), 1)]);
+        assert_eq!(granted(&plan), [("other".into(), 24)], "change {n}");
+        (other.seq, other.registered_tick) = (2, 2);
+        if other.who.class == Class::Suite {
+            let plan = run(&machine(), &[], vec![paced("a", (1, 24), 1), other]);
+            assert_eq!(granted(&plan), [("a".into(), 24)], "change {n}");
+        }
+    }
+}
+
+#[test]
+fn suites_the_memory_cannot_hold_take_no_part() {
+    let reserve = budget(&machine()).reserve_memory;
+    let pair = || vec![paced("a", (1, 24), 0), paced("b", (1, 24), 1)];
+    // Room for one ask of 4 GiB.
+    let m = Machine::fixed(32, 128 * GIB, reserve + 6 * GIB);
+    assert_eq!(widths(&run(&m, &[], pair())), [24]);
+    // Room for both: the first leaves the second what it asks for.
+    let m = Machine::fixed(32, 128 * GIB, reserve + 9 * GIB);
+    let plan = run(&m, &[], pair());
+    assert_eq!(widths(&plan), [12, 12]);
+    let memory: u64 = grants(&plan).iter().map(|(_, gib)| gib).sum();
+    assert!((8..=9).contains(&memory), "{plan:?}");
+}
+
+#[test]
+fn no_thread_is_handed_out_twice() {
+    for held in 0..24 {
+        for count in 1..6 {
+            let leases: Vec<_> = (held > 0)
+                .then(|| holding(held, 60_000))
+                .into_iter()
+                .collect();
+            let names = (0..count).map(|n| (format!("r{n}"), n));
+            let waiting = names.map(|(run, at)| paced(&run, (1, 24), at)).collect();
+            let given: u32 = widths(&run(&machine(), &leases, waiting)).iter().sum();
+            assert!(
+                given > 0 && held + given <= 24,
+                "{held} held, {given} given"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_suite_waits_for_a_run_that_ends_soon_rather_than_start_on_one_thread() {
+    let offered = |age, change: fn(&mut Ticket)| {
+        let mut next = paced("a", (1, 24), 0);
+        change(&mut next);
+        run(&machine(), &[holding(23, age)], vec![next])
+    };
+    // One thread takes it 240 s. Twelve take it 20 s, and the other run needs at most 20 more.
+    // At 30 s that run is late, and still likely to end.
+    for age in [0, 10_000, 30_000] {
+        let waits = reason(&offered(age, |_| ()), "a");
+        let Reason::Threads { need, free } = waits else {
+            panic!("{waits:?}")
+        };
+        assert_eq!((need, free), (12, 1), "{age}");
+    }
+    let starts = |plan: Plan| assert_eq!(widths(&plan), [1]);
+    // Nobody knows when a run at twice its time ends.
+    starts(offered(40_000, |_| ()));
+    starts(offered(0, |next| next.pace = None));
+    starts(offered(0, |next| next.policy.starve_after_ms = 1_000));
+    // A suite of 2 s starts at once.
+    starts(offered(0, |next| next.pace = Pace::new(2_000, 24_000_000)));
+}
+
+#[test]
+fn a_suite_does_not_wait_for_a_run_that_lasts_longer_than_it_would() {
+    let mut long = holding(20, 0);
+    (long.lease.ticket.pace, long.lease.ticket.expected_ms) = (None, Some(600_000));
+    let plan = run(&machine(), &[long], vec![paced("a", (1, 24), 0)]);
+    assert_eq!(widths(&plan), [4]);
+}

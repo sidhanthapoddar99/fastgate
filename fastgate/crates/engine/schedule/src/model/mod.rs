@@ -4,12 +4,14 @@
 mod disk;
 mod limits;
 mod machine;
+mod pace;
 mod record;
 mod sizing;
 
 pub use disk::DiskPolicy;
 pub use limits::{Budget, Limits, WaitingPolicy};
 pub use machine::{CgroupMemory, Machine};
+pub use pace::Pace;
 pub use record::{
     ALONE, APPLICATION_GRANT, Ask, CHECKOUT_CAP, CHILD_ALLOCATION, Cap, Class, EXPLICIT_SHARE,
     FORMAT, Grant, Growth, KNOWN_NEEDS, Kept, Lease, LockMode, POOL_PREFIX, Priority, Registration,

@@ -54,6 +54,29 @@ fn lease_credit_covers_only_the_inner_interval() {
     assert_eq!(lease_rate(&from, &to, "run"), None);
 }
 
+/// A lease granted inside the window counts from zero. One that is older and has no first reading
+/// may have used any of its CPU before the window, so it gets no rate.
+#[test]
+fn a_lease_granted_inside_the_window_is_credited_with_all_it_used() {
+    use fastgate_schedule::model::{Lease, Ticket};
+
+    let (from, mut to) = (at(10_000, 0, 0), at(11_000, 4_000, 8_000));
+    let ticket = Ticket::fixture("new", 4, 1);
+    let mut lease = Live {
+        lease: Lease::fixture(ticket, 4),
+        memory_now: None,
+        cpu_threads: None,
+        age_ms: 600,
+        slice: None,
+    };
+    to.before.insert(registration_key(&lease), 1_500_000);
+    rates(&from, &to, std::slice::from_mut(&mut lease));
+    assert_eq!(lease.cpu_threads, Some(1.5));
+    lease.age_ms = 1_000;
+    rates(&from, &to, std::slice::from_mut(&mut lease));
+    assert_eq!(lease.cpu_threads, None);
+}
+
 #[test]
 fn wall_clock_cache_entries_cannot_be_used_as_boot_time_readings() {
     let legacy = r#"{"format":1,"readings":[{"at_ms":1234,"ticks":{"busy":4,"total":8,"cpus":2},"runs":{}}]}"#;
