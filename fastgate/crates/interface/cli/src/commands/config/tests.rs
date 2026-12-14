@@ -51,9 +51,7 @@ fn config_schema_prints_the_committed_schemas() {
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&printed.stdout).expect("printed schema"),
             serde_json::from_str::<serde_json::Value>(file).expect("committed schema"),
-            "{flag:?}: the committed schema is stale. Write it again with `fastgate config schema \
-             {}` into `fastgate/schemas/`",
-            flag.unwrap_or_default(),
+            "{flag:?}"
         );
     }
 }

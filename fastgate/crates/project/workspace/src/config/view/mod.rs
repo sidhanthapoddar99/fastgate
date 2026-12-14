@@ -1,5 +1,5 @@
 //! What `config show`, `config explain` and `config schema` print. Explain and schema read the
-//! JSON Schemas the config types generate, so they build only with the `schema` feature.
+//! committed JSON Schemas, and they build only with the `schema` feature.
 
 #[cfg(feature = "schema")]
 pub mod explain;
