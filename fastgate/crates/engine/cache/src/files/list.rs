@@ -1,11 +1,12 @@
 //! The list of a checkout's files, which Git gives anew for every look.
 
 use super::Stop;
-use super::git::{Tracked, Tree, submodule};
+use super::git::{Head, Tracked, Tree, submodule};
 use super::scan::Table;
 use super::seen::{Look, Seen};
 use super::stamp::{Stamp, unreadable};
 use fastgate_workspace::git::Repo;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -19,6 +20,10 @@ pub(super) struct List {
     pub(super) nested: BTreeSet<String>,
     /// Why nothing can stand for what is at a path.
     pub(super) refused: BTreeMap<String, String>,
+    /// When HEAD of each tree last moved, read before anything else.
+    pub(super) heads: Vec<Head>,
+    /// The digest of each tree's index.
+    pub(super) index: [u8; 32],
     /// The credential files of each tree that have a blob ID, relative to the tree.
     private: Vec<Vec<(String, String)>>,
 }
@@ -29,14 +34,18 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
         trees: Vec::new(),
         nested: BTreeSet::new(),
         refused: BTreeMap::new(),
+        heads: Vec::new(),
+        index: [0; 32],
         private: Vec::new(),
     };
+    let mut index = Sha256::new();
     let mut next = vec![Tree {
         prefix: String::new(),
         repo: repo.clone(),
     }];
     while let Some(tree) = next.pop() {
-        let (tracked, others) = tree.files(look.until)?;
+        list.heads.push(tree.head());
+        let (tracked, others) = tree.files(&mut index, look.until)?;
         let mut private = Vec::new();
         for entry in tracked {
             match entry {
@@ -79,6 +88,7 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
         list.trees.push(tree);
         list.private.push(private);
     }
+    list.index = index.finalize().into();
     list.paths.sort_unstable();
     // A path in conflict has several entries, and Git's two answers can both name a new one.
     list.paths.dedup();

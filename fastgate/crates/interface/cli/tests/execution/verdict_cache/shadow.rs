@@ -150,7 +150,7 @@ fn a_shadow_run_records_would_reuse_and_each_change_turns_it_off() {
 }
 
 #[test]
-fn a_would_reuse_whose_fresh_run_fails_disagrees_and_disables_reuse() {
+fn a_would_reuse_whose_fresh_run_fails_disagrees_and_loses_its_pass() {
     let fixture = Shadowed::new();
     fixture.matched();
     fs::write(fixture.path(".git/shadow-fail"), "").unwrap();
@@ -159,12 +159,10 @@ fn a_would_reuse_whose_fresh_run_fails_disagrees_and_disables_reuse() {
     assert_eq!(failed["shadow"]["would_reuse"], true, "{failed}");
     assert_eq!(failed["shadow"]["agreement"], "disagreed", "{failed}");
 
-    // The disagreement disabled reuse, so even with the unseen file gone nothing matches.
+    // The disagreement deleted the pass, so even with the unseen file gone nothing matches once.
     fs::remove_file(fixture.path(".git/shadow-fail")).unwrap();
-    let after = fixture.run();
-    assert_eq!(after["shadow"]["would_reuse"], false, "{after}");
-    let why = after["shadow"]["why"].as_str().unwrap_or_default();
-    assert!(why.contains("disabled"), "{after}");
+    would_not_reuse(&fixture.run(), None);
+    assert_eq!(fixture.run()["shadow"]["would_reuse"], true);
 }
 
 #[test]
@@ -194,7 +192,9 @@ fn a_failing_run_never_becomes_the_last_passing_build() {
 
 #[test]
 fn a_target_that_can_never_reuse_still_gets_its_shadow_record() {
-    let config = format!("{TARGET}[target.cmd]\nrunner = 'command'\ncommand = ['true']\n");
+    let config = format!(
+        "{TARGET}[target.cmd]\nrunner = 'command'\ncommand = ['true']\ncache-inputs = 'never'\n"
+    );
     let project = project_with(&config, SOURCE);
     let (exit, report) = run_targets(&project, &["--cache-shadow"], &["cmd"], &[]);
     assert_eq!(exit, 0, "{report}");
@@ -205,7 +205,7 @@ fn a_target_that_can_never_reuse_still_gets_its_shadow_record() {
         shadow["why"]
             .as_str()
             .unwrap_or_default()
-            .contains("not eligible"),
+            .contains("always runs"),
         "{report}"
     );
 }

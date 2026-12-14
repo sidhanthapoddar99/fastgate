@@ -18,6 +18,7 @@ pub(crate) mod output;
 pub(crate) mod phases;
 pub(crate) mod progress;
 pub(crate) mod record;
+pub(crate) mod reused;
 mod stopped;
 pub(crate) mod verdict;
 

@@ -195,8 +195,8 @@ fn a_run_removes_the_lanes_that_no_run_took_for_a_month_but_the_held_one() {
         names.sort();
         names
     };
-    // Any run does it, also one that builds nothing.
-    let quick = || assert_eq!(lab.report(&b, &["run", "quick"]).exit, 0);
+    // Any run that starts a test does it, also one that builds nothing.
+    let quick = || assert_eq!(lab.report(&b, &["run", "--no-cache", "quick"]).exit, 0);
     last_used(1, 31);
     last_used(2, 29);
     quick();

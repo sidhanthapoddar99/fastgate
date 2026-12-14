@@ -2,7 +2,7 @@
 
 use super::read::query;
 use crate::Reader;
-use crate::store::COMPLETION_SCHEMA;
+use crate::store::{COMMANDS_SCHEMA, COMPLETION_SCHEMA};
 use serde::Serialize;
 use std::path::Path;
 
@@ -51,27 +51,44 @@ fn spellings(
     Ok(paths)
 }
 
+/// A target that a stored pass answered started no test, so its result is in the record of the
+/// command. Without that the target would keep the failure from before it. The record of a command
+/// that could not judge what it ran gives no result.
+const REUSED: &str = "UNION ALL
+     SELECT u.target, c.id, c.started_ms, c.commit_id, c.filter, 'passed', 1
+     FROM command_run c JOIN command_reused u ON u.command_id = c.id
+     WHERE c.project = ?1 AND c.exit IN (0, 1) AND c.worktree IN";
+
 fn latest(reader: &Reader, args: &[&str]) -> fastgate_diag::Result<Vec<(String, WorktreeResult)>> {
-    let roots = vec!["?"; args.len() - 1].join(", ");
-    let complete = if reader.schema()?.written >= COMPLETION_SCHEMA {
+    let places: Vec<String> = (2..=args.len()).map(|at| format!("?{at}")).collect();
+    let roots = places.join(", ");
+    let written = reader.schema()?.written;
+    let complete = if written >= COMPLETION_SCHEMA {
         "t.completion = 'complete'"
     } else {
         "1"
     };
+    let reused = if written >= COMMANDS_SCHEMA {
+        format!("{REUSED} ({roots})")
+    } else {
+        String::new()
+    };
     query(
         reader,
         &format!(
-            "WITH results AS (
-                 SELECT t.target, r.id, r.started_ms, r.commit_id, r.filter, t.status,
-                        {complete} AS complete,
-                        ROW_NUMBER() OVER (
-                            PARTITION BY t.target ORDER BY r.started_ms DESC, r.id DESC
-                        ) AS position
+            "WITH results (target, id, started_ms, commit_id, filter, status, complete) AS (
+                 SELECT t.target, r.id, r.started_ms, r.commit_id, r.filter, t.status, {complete}
                  FROM run r JOIN target_run t ON t.run_id = r.id
-                 WHERE r.project = ? AND r.worktree IN ({roots})
+                 WHERE r.project = ?1 AND r.worktree IN ({roots})
+                 {reused}
+             ), placed AS (
+                 SELECT *, ROW_NUMBER() OVER (
+                     PARTITION BY target ORDER BY started_ms DESC, id DESC
+                 ) AS position
+                 FROM results
              )
              SELECT target, id, started_ms, commit_id, filter, status, complete
-             FROM results WHERE position = 1 ORDER BY target"
+             FROM placed WHERE position = 1 ORDER BY target"
         ),
         args,
         |row| {

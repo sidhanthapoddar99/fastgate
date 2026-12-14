@@ -63,13 +63,22 @@ fn targets_on_disk() -> Sample {
 fn run() {
     let sample = targets_without_insights();
     let mut r = Recorder::new(&sample);
+    r.both(&["run", "pass", "--no-cache"], &[LIGHT_JOBS]);
+    r.both(&["run", "fail", "--no-cache"], &[LIGHT_JOBS]);
+    r.both(&["run", "--no-fail-fast", "--no-cache"], &[LIGHT_JOBS]);
+    // The first run stores the pass that answers the two of the case.
+    sample.run_env(&["run", "pass"], &[LIGHT_JOBS, super::FIXED]);
     r.both(&["run", "pass"], &[LIGHT_JOBS]);
-    r.both(&["run", "fail"], &[LIGHT_JOBS]);
-    r.both(&["run", "--no-fail-fast"], &[LIGHT_JOBS]);
     r.both(&["run", "missing"], &[]);
     r.both(&["run", "pass"], &[("FASTGATE_GUARD", "bogus")]);
-    r.both(&["run", "pass", "--write-cap", "1073741824"], &[LIGHT_JOBS]);
-    r.both(&["run", "pass"], &[LIGHT_JOBS, ("FASTGATE_GUARD", "off")]);
+    r.both(
+        &["run", "pass", "--no-cache", "--write-cap", "1073741824"],
+        &[LIGHT_JOBS],
+    );
+    r.both(
+        &["run", "pass", "--no-cache"],
+        &[LIGHT_JOBS, ("FASTGATE_GUARD", "off")],
+    );
     check("run", &r);
 }
 
@@ -87,9 +96,12 @@ fn status() {
 fn gate() {
     let sample = crate::analysis::gate::fixture();
     let mut r = Recorder::new(&sample);
+    r.both(&["gate", "--all", "--no-cache"], &[LIGHT_JOBS]);
+    // The first gate stores the pass that answers the two of the case.
+    sample.run_env(&["gate", "--all"], &[LIGHT_JOBS, super::FIXED]);
     r.both(&["gate", "--all"], &[LIGHT_JOBS]);
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").expect("break the test");
-    r.both(&["gate", "--all"], &[LIGHT_JOBS]);
+    r.both(&["gate", "--all", "--no-cache"], &[LIGHT_JOBS]);
     // A PATH without `systemd-run` is a host with no user systemd: the gate refuses.
     let tools = sample.home.path().join("plain-tools");
     fs::create_dir(&tools).expect("a folder of plain tools");

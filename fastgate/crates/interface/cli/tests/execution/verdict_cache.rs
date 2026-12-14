@@ -4,7 +4,9 @@ mod absent;
 mod coordinator;
 mod environment;
 mod git_calls;
+mod holes;
 mod memory_cap;
+mod moved;
 mod rooted;
 mod runners;
 mod rust;
@@ -268,10 +270,10 @@ fn amended_during_run(restore: bool) {
 }
 
 #[test]
-fn retries_and_an_unknown_retry_count_stay_fresh() {
-    for (proof, exit) in [
-        ("", 0),
-        ("<property name=\"fastgate.retries\" value=\"1\"/>", 1),
+fn a_report_that_shows_a_retry_stores_no_pass_and_a_silent_one_does() {
+    for (proof, exit, runs) in [
+        ("", 0, 1),
+        ("<property name=\"fastgate.retries\" value=\"1\"/>", 1, 2),
     ] {
         let f = Fixture::new();
         f.write(
@@ -279,12 +281,10 @@ fn retries_and_an_unknown_retry_count_stay_fresh() {
             &REPORTER.replace("<property name=\"fastgate.retries\" value=\"0\"/>", proof),
         );
         for _ in 0..2 {
-            let out = f.invoke(&["run", "--cache", "--json", "t"], "one");
+            let out = f.invoke(&["run", "--json", "t"], "one");
             assert_eq!(code(&out), exit, "{}", stdout(&out));
-            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
-            assert!(report["targets"][0].get("reused").is_none(), "{report}");
         }
-        assert_eq!(f.count(), 2);
+        assert_eq!(f.count(), runs, "{proof:?}");
     }
 }
 
@@ -359,11 +359,14 @@ fn a_second_repository_cannot_use_a_pass_from_the_same_explicit_project_id() {
 }
 
 #[test]
-fn cache_is_off_by_default_even_after_a_pass_is_known() {
+fn a_plain_run_reuses_the_last_pass_and_no_cache_runs_fresh() {
     let f = Fixture::new();
     f.prime();
     let before = f.count();
     let report = passed(f.invoke(&["run", "--json", "t"], "one"));
+    assert_reused(&report, &["t"]);
+    assert_eq!(f.count(), before);
+    let report = passed(f.invoke(&["run", "--no-cache", "--json", "t"], "one"));
     assert_eq!(f.count(), before + 1);
     assert!(report["targets"][0].get("reused").is_none(), "{report}");
 }

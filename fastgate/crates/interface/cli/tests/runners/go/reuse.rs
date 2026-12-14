@@ -20,11 +20,9 @@ func TestGood(t *testing.T) {
 fn reusing(config: &str) -> Sample {
     let sample = project(TEST);
     let dir = sample.dir.path();
-    write(
-        dir,
-        "fastgate.toml",
-        &format!("[cache]\nreuse = true\n{config}"),
-    );
+    write(dir, "fastgate.toml", config);
+    // The template's ignored settings are in the main checkout alone, so it would differ.
+    fs::remove_dir_all(dir.join(".fastgate-settings")).expect("removed");
     write(dir, ".gitignore", "/dist/\n");
     write(dir, "dist/app.txt", "good");
     write(dir, "data.txt", "good");

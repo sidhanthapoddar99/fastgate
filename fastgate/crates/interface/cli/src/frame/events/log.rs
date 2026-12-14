@@ -236,8 +236,11 @@ fn target_text(t: &Value) -> String {
     } else {
         "no case counts".to_owned()
     };
-    let cached = crate::runview::cached::text([t])
-        .map(|packages| format!(", {packages}"))
+    let origin = t["reused"]["origin"].as_str();
+    let cached = origin
+        .map(|origin| format!("reused from {origin}"))
+        .or_else(|| crate::runview::cached::text([t]))
+        .map(|said| format!(", {said}"))
         .unwrap_or_default();
     let log = t["log"]
         .as_str()

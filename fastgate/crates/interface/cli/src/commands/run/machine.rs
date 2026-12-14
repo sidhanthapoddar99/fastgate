@@ -7,6 +7,7 @@ use crate::frame::spec::{Ctx, Failure, Outcome};
 use crate::frame::{TargetJob, WorkerPlan, worker::BuildFolder};
 use crate::runview::Picked;
 use fastgate_run::placement::Placement;
+pub(super) mod again;
 pub(super) mod builds;
 mod forecast;
 mod jobs;
@@ -328,7 +329,7 @@ pub(super) struct Work<'a> {
     pub checkout: &'a project::Checkout,
     /// Which targets may reuse a verified pass, and the arguments the run's decisions reload its
     /// config with; `None` when the run reuses nothing.
-    pub reuse: Option<(fastgate_run::verdict_cache::Mode, &'a clap::ArgMatches)>,
+    pub reuse: Option<&'a clap::ArgMatches>,
 }
 
 impl Work<'_> {

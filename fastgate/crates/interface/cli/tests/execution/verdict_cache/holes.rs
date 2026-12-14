@@ -1,0 +1,295 @@
+//! Changes that a stored pass must see although Git never lists them, and targets whose pass no key
+//! can hold. Each of these once let an old pass answer for code that had changed.
+
+use super::whole::{COMMAND, NOTE, Project, RUST, why};
+use crate::common::{commit, document, git, target};
+use std::fs;
+use std::os::unix::fs::symlink;
+use std::path::Path;
+
+/// A command target whose words are `argv`, TOML strings without their brackets.
+fn words(argv: &str) -> String {
+    COMMAND.replace("'sh', 'note'", argv)
+}
+
+/// Runs twice, and both times the test must start, for a reason that names `part`.
+#[track_caller]
+fn never_kept(project: &Project, part: &str) {
+    for _ in 0..2 {
+        let report = project.fresh(part);
+        assert!(why(&report).contains(part), "{part}: {report}");
+    }
+}
+
+/// One run in `folder`, which must start the test.
+#[track_caller]
+fn fresh_in(project: &Project, folder: &Path) {
+    let before = project.ran();
+    let report = project.run_in(folder);
+    assert_eq!(project.ran(), before + 1, "{report}");
+}
+
+#[test]
+fn an_ignored_folder_counts_whatever_its_name_is_unless_it_is_a_known_cache() {
+    let project = Project::command(COMMAND);
+    project.write(
+        ".gitignore",
+        "bin/\n__generated__/\ncmake-build-debug/\n.cache/\n",
+    );
+    let built = [
+        "bin/tool",
+        "src/__generated__/a.js",
+        "cmake-build-debug/app",
+    ];
+    for path in built.iter().chain(&[".cache/x"]) {
+        project.write(path, "one");
+    }
+    project.fresh_once("the first run");
+    for path in built {
+        project.write(path, "two");
+        project.fresh_once(path);
+    }
+    project.write(".cache/x", "two");
+    project.reused("a cache");
+
+    commit(project.root(), "the same files");
+    let beside = tempfile::tempdir().expect("a folder");
+    let tree = beside.path().join("linked");
+    let path = tree.to_str().expect("a plain path");
+    git(project.root(), &["worktree", "add", "-q", "--detach", path]);
+    fresh_in(&project, &tree);
+}
+
+/// A folder that is an environment for Python, whose program is the shell.
+fn environment(home: &Path, package: &str) {
+    let packages = home.join("lib/python3.12/site-packages/pkg");
+    fs::create_dir_all(&packages).expect("folders");
+    fs::create_dir_all(home.join("bin")).expect("a folder");
+    fs::write(home.join("pyvenv.cfg"), "version = 3.12.1\n").expect("written");
+    fs::write(packages.join("__init__.py"), package).expect("written");
+    let info = home.join(format!(
+        "lib/python3.12/site-packages/pkg-{package}.dist-info"
+    ));
+    fs::create_dir_all(&info).expect("a folder");
+    fs::write(info.join("RECORD"), package).expect("written");
+    if !home.join("bin/python").exists() {
+        symlink("/bin/sh", home.join("bin/python")).expect("a link");
+    }
+}
+
+#[test]
+fn a_python_environment_counts_wherever_it_lies() {
+    let beside = tempfile::tempdir().expect("a folder");
+    let home = beside.path().join("tools");
+    environment(&home, "1");
+    let python = home.join("bin/python");
+    let project = Project::command(&words(&format!("'{}', 'note'", python.display())));
+    project.fresh_once("the first run");
+    environment(&home, "2");
+    project.fresh_once("a package was installed in an environment outside the checkout");
+    let own = home.join("lib/python3.12/site-packages/own.pth");
+    fs::write(own, "/usr/share\n").expect("written");
+    never_kept(&project, "own.pth");
+}
+
+#[test]
+fn a_tool_that_hides_its_python_environment_runs_fresh() {
+    let project = Project::command(COMMAND);
+    for tool in ["pipenv", "conda"] {
+        project.write("note", &format!("{NOTE}false && {tool} run pytest\ntrue\n"));
+        never_kept(&project, tool);
+    }
+}
+
+#[test]
+fn a_package_that_is_a_link_out_of_the_checkout_runs_fresh() {
+    let beside = tempfile::tempdir().expect("a folder");
+    let project = Project::command(COMMAND);
+    project.write(".gitignore", "node_modules/\n");
+    project.write("node_modules/.package-lock.json", "{}");
+    project.write("packages/own/index.js", "one");
+    let modules = project.root().join("node_modules");
+    symlink("../packages/own", modules.join("own")).expect("a link");
+    project.fresh_once("a workspace package");
+    fs::create_dir(modules.join("@s")).expect("a folder");
+    symlink(beside.path(), modules.join("@s/linked")).expect("a link");
+    never_kept(&project, "@s/linked");
+}
+
+#[test]
+fn packages_above_the_checkout_count() {
+    let project = Project::command(COMMAND);
+    project.write(".gitignore", "/node_modules/\n/.worktrees/\n");
+    project.write("node_modules/.package-lock.json", "one");
+    project.write("node_modules/a/package.json", r#"{"version":"1.0.0"}"#);
+    commit(project.root(), "what is ignored");
+    let tree = project.root().join(".worktrees/slot");
+    let path = tree.to_str().expect("a plain path");
+    git(project.root(), &["worktree", "add", "-q", "--detach", path]);
+    fresh_in(&project, &tree);
+    let before = project.ran();
+    project.run_in(&tree);
+    assert_eq!(project.ran(), before, "nothing changed");
+    project.write("node_modules/.package-lock.json", "two");
+    fresh_in(&project, &tree);
+}
+
+#[test]
+fn a_change_that_is_undone_during_the_run_stores_nothing() {
+    let project = Project::command(COMMAND);
+    project.write(".gitignore", "dist/\n");
+    project.write("dist/app.js", "one");
+    commit(project.root(), "what is ignored");
+    project.fresh_once("the first run");
+
+    project.write("data/input.txt", "two");
+    let report = project.run_held(|project| {
+        project.write("dist/app.js", "two");
+        project.write("dist/app.js", "one");
+    });
+    assert!(why(&report).contains("`dist/app.js`"), "{report}");
+    project.fresh_once("the ignored file was written twice");
+
+    // Another commit that has one file more: going there and back leaves every file as it was.
+    commit(project.root(), "the input");
+    project.write("data/more.txt", "one");
+    commit(project.root(), "one file more");
+    git(project.root(), &["checkout", "-q", "--detach", "HEAD~1"]);
+    project.write("note", &format!("{NOTE}true\n"));
+    let report = project.run_held(|project| {
+        git(project.root(), &["checkout", "-q", "-"]);
+        assert!(project.root().join("data/more.txt").is_file());
+        git(project.root(), &["checkout", "-q", "-"]);
+    });
+    assert!(!why(&report).contains("was stored"), "{report}");
+    project.fresh_once("the checkout moved to another commit and back");
+}
+
+#[test]
+fn a_script_that_picks_its_tests_runs_fresh_and_one_that_asks_git_follows_its_answer() {
+    let project = Project::command(&words("'make', 'unit'"));
+    project.write("Makefile", "unit:\n\t@sh note\n");
+    project.write(
+        "note",
+        &format!("{NOTE}git diff --name-only HEAD~1 > /dev/null\ntrue\n"),
+    );
+    never_kept(&project, "git diff");
+
+    project.write(
+        "note",
+        &format!("{NOTE}git describe --always > /dev/null\n"),
+    );
+    commit(project.root(), "a script that names its version");
+    project.fresh_once("the version is the commit");
+    git(
+        project.root(),
+        &["commit", "-q", "--allow-empty", "-m", "the same files"],
+    );
+    project.fresh_once("a commit without a change is another version");
+    git(project.root(), &["tag", "v9"]);
+    project.fresh_once("so is a tag");
+
+    for (path, text) in [
+        ("pytest.ini", "[pytest]\naddopts = --lf\n"),
+        ("note", "false && pytest\n"),
+    ] {
+        let own = if path == "note" { NOTE } else { "" };
+        project.write(path, &format!("{own}{text}true\n"));
+    }
+    never_kept(&project, "--lf");
+}
+
+#[test]
+fn a_file_that_the_config_names_counts_although_git_ignores_it() {
+    let reads = "reads = ['samples/**']\n";
+    let step = "needs = ['s']\n";
+    let inputs = "[step.s]\ncommand = ['true']\ninputs = ['samples/**']\n";
+    for (config, steps, linked) in [(reads, "", false), (step, inputs, false), ("", "", true)] {
+        let project = Project::rust_in_app(&format!("{RUST}{config}"));
+        let config = fs::read_to_string(project.root().join("fastgate.toml")).expect("read");
+        project.write("fastgate.toml", &format!("{config}{steps}"));
+        project.write(".gitignore", "target/\n/samples/\n/other/\n");
+        project.write("samples/deep/a.txt", "one");
+        project.write("other/a.txt", "one");
+        if linked {
+            // A link that Git lists names the folder as well as a word of the config does.
+            symlink("../samples", project.root().join("app/samples")).expect("a link");
+        }
+        project.fresh_once("the first run");
+        project.write("samples/deep/a.txt", "two");
+        project.fresh_once("the named file changed");
+        project.write("other/a.txt", "two");
+        project.reused("nobody named the folder");
+    }
+}
+
+#[test]
+fn a_command_that_reaches_another_machine_or_a_container_runs_fresh() {
+    let project = Project::command(COMMAND);
+    for program in ["docker", "podman", "kubectl", "ssh"] {
+        project.write("note", &format!("{NOTE}false && {program} ps\ntrue\n"));
+        never_kept(&project, program);
+    }
+}
+
+/// A JUnit report says nothing about retries unless a case was tried again.
+#[test]
+fn a_junit_report_without_a_retry_is_kept_and_one_with_a_retry_is_not() {
+    let project = Project::command(&format!("{COMMAND}junit = true\n"));
+    let report = |case: &str| {
+        let xml = format!(
+            "<testsuite><testcase classname=\"c\" name=\"a\" time=\"0\">{case}</testcase></testsuite>"
+        );
+        format!("{NOTE}printf '%s' '{xml}' > \"$FASTGATE_JUNIT\"\n")
+    };
+    project.write("note", &report(""));
+    project.fresh_once("a report without a word of retries");
+    let property = "<properties><property name=\"fastgate.retries\" value=\"1\"/></properties>";
+    project.write("note", &report(property));
+    for _ in 0..2 {
+        let before = project.ran();
+        let mut command = project.sample.kept_command();
+        command
+            .args(["run", "--json", "t"])
+            .output()
+            .expect("the binary runs");
+        assert_eq!(project.ran(), before + 1, "a retried case");
+    }
+}
+
+/// A target that fails can write what its failing left behind, so its files moved too. The pass of
+/// the files as they were must not come back with them.
+#[test]
+fn a_check_that_fails_and_writes_a_file_deletes_the_pass_too() {
+    let project = Project::command(COMMAND);
+    let fails = "if [ -e 'GIT/fail' ]; then echo x > data/input.txt; exit 1; fi\n";
+    project.write("note", &format!("{NOTE}{fails}"));
+    let draw = project.git.join("draw");
+    let run = |exit: i32| {
+        let mut command = project.sample.kept_command();
+        command.args(["run", "--json", "t"]);
+        let out = command.env("FG_TEST_DRAW_SAMPLES", &draw).output();
+        let (report, ended) = document(&out.expect("the binary runs"));
+        assert_eq!(ended, exit, "{report}");
+        report
+    };
+    run(0);
+    assert!(!target(&run(0), "t")["reused"].is_null());
+    for mark in ["draw", "fail"] {
+        project.write(&format!(".git/{mark}"), "");
+    }
+    let report = run(1);
+    let said = report["diagnostics"].as_array().expect("diagnostics");
+    let said = said.iter().find(|said| said["code"] == "FG6037");
+    let cause = said.and_then(|said| said["cause"].as_str());
+    assert!(
+        cause.is_some_and(|why| why.contains("files changed")),
+        "{report}"
+    );
+
+    for mark in ["draw", "fail"] {
+        fs::remove_file(project.git.join(mark)).expect("removed");
+    }
+    project.write("data/input.txt", "one");
+    assert!(target(&run(0), "t")["reused"].is_null());
+}

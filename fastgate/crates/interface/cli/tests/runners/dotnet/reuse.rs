@@ -7,6 +7,9 @@ use std::path::Path;
 fn passing() -> Project {
     let project = Project::new("");
     project.reports("one", A, &[("Adds", "Passed")]);
+    // The sample's own folder, which no other worktree has.
+    let settings = project.sample.dir.path().join(".fastgate-settings");
+    std::fs::remove_dir_all(settings).expect("removed");
     commit(project.sample.dir.path(), "the solution");
     project
 }

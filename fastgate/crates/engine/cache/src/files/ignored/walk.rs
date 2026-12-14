@@ -1,0 +1,306 @@
+//! The walk over the folders that Git ignores. It stops at a bound, so a folder of a million files
+//! costs a moment: its target then runs fresh, and the reason names the folder.
+
+mod kind;
+
+use super::glob::Globs;
+use super::packages::Packages;
+use super::{Wanted, excluded, name, node, noise, python};
+use crate::files::Stop;
+use crate::files::seen::Look;
+use crate::files::stamp::{refused, unreadable};
+use fastgate_workspace::git::Repo;
+use kind::{Child, Kind, known, runs};
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// Above this many entries in all the ignored folders of a checkout, looking at them costs more
+/// than a target saves.
+const MOST_ENTRIES: usize = 50_000;
+
+/// Which files of a folder count.
+#[derive(Clone, Copy, PartialEq)]
+enum Take {
+    /// Those that the config names.
+    Named,
+    /// Those that the runner's tests can see.
+    Seen,
+    /// All of them, because the config names the folder.
+    Whole,
+}
+
+/// The files that count in one folder that Git ignores.
+#[derive(Default)]
+pub(super) struct Folder {
+    pub(super) path: String,
+    pub(super) files: Vec<String>,
+    pub(super) bytes: u64,
+    /// How many entries the walk met in it, also those that do not count.
+    entries: usize,
+}
+
+pub(super) struct Walk<'a> {
+    look: &'a Look,
+    wanted: &'a Wanted,
+    globs: &'a Globs,
+    repo: &'a Repo,
+    pub(super) folders: Vec<Folder>,
+    pub(super) packages: Packages,
+    /// Folders that nobody watches.
+    pub(super) unwatched: Vec<PathBuf>,
+    /// How many entries the walk met in all.
+    entries: usize,
+}
+
+impl<'a> Walk<'a> {
+    pub(super) fn new(
+        look: &'a Look,
+        (wanted, globs): (&'a Wanted, &'a Globs),
+        repo: &'a Repo,
+    ) -> Self {
+        Self {
+            look,
+            wanted,
+            globs,
+            repo,
+            folders: Vec::new(),
+            packages: Packages::default(),
+            unwatched: Vec::new(),
+            entries: 0,
+        }
+    }
+
+    /// Takes what counts in a folder that Git named.
+    pub(super) fn ignored_folder(&mut self, path: &str) -> Result<(), Stop> {
+        let at = Path::new(path);
+        let out = excluded(&self.look.exclude, at) && !self.globs.lifts(path, &self.look.exclude);
+        if out || self.globs.made(path) {
+            return Ok(());
+        }
+        match self.take(path, Take::Named) {
+            Some(take) => self.folder(path.to_owned(), take),
+            None => {
+                if known(name(path)) != Some(Kind::Cache) {
+                    self.unwatched.push(at.to_owned());
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Takes every file below `path`, such as code that a tool generated into a package folder.
+    pub(super) fn whole_folder(&mut self, path: String) -> Result<(), Stop> {
+        self.folder(path, Take::Whole)
+    }
+
+    fn folder(&mut self, top: String, take: Take) -> Result<(), Stop> {
+        self.folders.push(Folder {
+            path: top.clone(),
+            ..Folder::default()
+        });
+        let mut next = vec![(top, take)];
+        while let Some((path, take)) = next.pop() {
+            self.visit(&path, take, &mut next)?;
+        }
+        Ok(())
+    }
+
+    /// How much counts at `path`, below a folder of which `above` counts. `None` for nothing.
+    fn take(&self, path: &str, above: Take) -> Option<Take> {
+        let exclude = &self.look.exclude;
+        let out = excluded(exclude, name(path).as_ref());
+        if self.globs.made(path) || out && !self.globs.lifts(path, exclude) {
+            return None;
+        }
+        Some(match above {
+            _ if self.globs.named(path) => Take::Whole,
+            Take::Whole | Take::Seen if !out => above,
+            _ if self.wanted.seen.takes(path) && !out => Take::Seen,
+            _ if self.wanted.seen.below(path) || self.globs.below(path) => Take::Named,
+            _ => return None,
+        })
+    }
+
+    fn visit(
+        &mut self,
+        path: &str,
+        take: Take,
+        next: &mut Vec<(String, Take)>,
+    ) -> Result<(), Stop> {
+        let by_name = known(name(path));
+        let spelled = self.globs.spells(path);
+        if by_name == Some(Kind::Cache) && !spelled {
+            return Ok(());
+        }
+        let (children, kind) = match by_name {
+            Some(kind) if !spelled => (Vec::new(), kind),
+            _ => {
+                let children = self.list(path)?;
+                let kind = by_name.map_or_else(|| self.kind(path, &children), Ok)?;
+                (children, kind)
+            }
+        };
+        if kind != Kind::Files {
+            if take != Take::Named {
+                self.known(kind, (path, take), &children, next)?;
+            }
+            if !spelled {
+                return Ok(());
+            }
+        }
+        // A folder of a known kind that the config spells out counts as far as it is named.
+        let take = match kind {
+            Kind::Files => take,
+            _ if self.globs.named(path) => Take::Whole,
+            _ => Take::Named,
+        };
+        self.children(path, take, children, next);
+        Ok(())
+    }
+
+    /// Takes the files that count of a folder of no known kind, and its folders for later.
+    fn children(
+        &mut self,
+        path: &str,
+        take: Take,
+        children: Vec<Child>,
+        next: &mut Vec<(String, Take)>,
+    ) {
+        for child in children {
+            let at = format!("{path}/{}", child.name);
+            let Some(take) = self.take(&at, take) else {
+                continue;
+            };
+            if child.folder {
+                next.push((at, take));
+            } else if take == Take::Whole || take == Take::Seen && !noise(&at) {
+                self.add(at, child.size);
+            }
+        }
+    }
+
+    /// What counts of a folder of a known kind.
+    fn known(
+        &mut self,
+        kind: Kind,
+        (path, take): (&str, Take),
+        children: &[Child],
+        next: &mut Vec<(String, Take)>,
+    ) -> Result<(), Stop> {
+        let whole = take == Take::Whole;
+        match kind {
+            Kind::Files | Kind::Cache => {}
+            Kind::Cargo if whole || self.wanted.programs => self.programs(path, children)?,
+            Kind::Cargo => {}
+            Kind::Node if whole || self.wanted.node => {
+                let none = BTreeSet::new();
+                let generated = node::installed(self.look, path, &none, &mut self.packages)?;
+                next.extend(generated.into_iter().map(|path| (path, Take::Whole)));
+            }
+            Kind::Python if whole || self.wanted.python => {
+                python::environment(self.look, Path::new(path), &mut self.packages)?;
+            }
+            Kind::Vendor => {
+                for marker in VENDOR {
+                    self.packages.bytes(self.look, format!("{path}/{marker}"))?;
+                }
+            }
+            Kind::Worktree | Kind::Node | Kind::Python => {
+                self.unwatched.push(PathBuf::from(path));
+            }
+        }
+        Ok(())
+    }
+
+    /// The programs that Cargo left for people to start: `target/debug/app`, and the same for each
+    /// platform. The rest of its folder only speeds up the next build.
+    fn programs(&mut self, path: &str, children: &[Child]) -> Result<(), Stop> {
+        let mut folders = Vec::new();
+        for child in children.iter().filter(|child| child.folder) {
+            let profile = format!("{path}/{}", child.name);
+            // A platform's name has two dashes at least.
+            if child.name.matches('-').count() >= 2 {
+                let profiles = self.list(&profile)?.into_iter();
+                let profiles = profiles.filter(|child| child.folder);
+                folders.extend(profiles.map(|child| format!("{profile}/{}", child.name)));
+            }
+            folders.push(profile);
+        }
+        for folder in folders {
+            for child in self.list(&folder)? {
+                if child.program && !child.folder {
+                    self.add(format!("{folder}/{}", child.name), child.size);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn add(&mut self, path: String, size: u64) {
+        let folder = self.folders.last_mut().expect("a folder is walked");
+        folder.files.push(path);
+        folder.bytes += size;
+    }
+
+    /// The entries of a folder. A link to a folder outside the checkout is a folder here, because
+    /// nothing else looks at what it leads to.
+    fn list(&mut self, path: &str) -> Result<Vec<Child>, Stop> {
+        let failed = |why| unreadable(path, &why);
+        let mut children = Vec::new();
+        for entry in fs::read_dir(self.look.root.join(path)).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            self.count()?;
+            let name = entry.file_name().into_string();
+            let name = name.map_err(|_| refused(path, "holds a name that is not UTF-8"))?;
+            let kind = entry.file_type().map_err(failed)?;
+            if !kind.is_dir() && !kind.is_file() && !kind.is_symlink() {
+                continue;
+            }
+            let meta = entry.metadata().ok();
+            children.push(Child {
+                folder: kind.is_dir() || kind.is_symlink() && self.leads_away(&entry.path(), &name),
+                size: meta.as_ref().map_or(0, fs::Metadata::len),
+                program: meta.is_some_and(|meta| runs(&name, &meta)),
+                name,
+            });
+        }
+        Ok(children)
+    }
+
+    fn leads_away(&self, link: &Path, name: &str) -> bool {
+        let real = fastgate_base::path::canonical(link).ok();
+        real.is_some_and(|real| {
+            real.is_dir() && (known(name).is_some() || !real.starts_with(&self.look.root))
+        })
+    }
+
+    /// Counts one entry against the bound of the whole walk.
+    fn count(&mut self) -> Result<(), Stop> {
+        let folder = self.folders.last_mut().expect("a folder is walked");
+        folder.entries += 1;
+        self.entries += 1;
+        let what = match Instant::now() >= self.look.until {
+            true => "could not be looked through in time",
+            false if self.entries > MOST_ENTRIES => {
+                "holds most of more than 50,000 ignored entries"
+            }
+            false => return Ok(()),
+        };
+        let largest = self.folders.iter().max_by_key(|folder| folder.entries);
+        Err(too_much(&largest.expect("the folder above").path, what))
+    }
+}
+
+/// Files that Go and Composer leave in `vendor`.
+const VENDOR: &[&str] = &["modules.txt", "composer/installed.json"];
+
+/// Why an ignored folder means a fresh run, with the line that leaves it out.
+pub(super) fn too_much(folder: &str, what: &str) -> Stop {
+    let line = name(folder);
+    refused(
+        folder,
+        &format!("{what}. If no test reads it, add `{line}` to `[cache] exclude`"),
+    )
+}

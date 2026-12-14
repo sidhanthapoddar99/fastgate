@@ -132,7 +132,7 @@ pub(super) fn verify_artifacts(
     .map_err(|error| format!("the recorded artifacts could not be rechecked ({error})"))?
 }
 
-/// A marker that exists, or one that could not be read, keeps the target out of reuse.
+/// A marker that still counts, or one that could not be read, keeps the target out of reuse.
 pub(super) fn disabled(marker: &Path) -> bool {
-    !matches!(regular::open(marker), Ok(None))
+    !matches!(regular::open(marker), Ok(None)) && super::doubt::remembered(marker)
 }

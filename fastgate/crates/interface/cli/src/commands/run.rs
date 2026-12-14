@@ -433,7 +433,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         picked.targets = answered.left(&selection);
     }
     let picked = &picked;
-    let reused = || reuse::mode(m, loaded, &selection).map(|mode| (mode, m));
+    let reused = reuse::asked(m, &loaded.config).then_some(m);
     let work = |run_id| machine::Work {
         loaded,
         project: &project,
@@ -450,7 +450,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         worker_command: None,
         write_cap,
         checkout: opened,
-        reuse: reused(),
+        reuse: reused,
     };
     let machine = if nothing.is_none() {
         let (mut queue, warnings, lease) = {
@@ -586,8 +586,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 job: target_job,
                 fail_fast,
                 commit: commit.as_deref(),
-                verdicts: reused(),
+                verdicts: reused,
                 selection: &selection,
+                drawn: answered.is_some(),
                 answered: answered.unwrap_or_default(),
                 fresh: crate::selection::reuses_nothing(m, &loaded.config),
             };
@@ -852,11 +853,13 @@ struct Started<'a> {
     commit: Option<&'a str>,
     /// Which targets may reuse a pass, and the arguments that load the config again to confirm
     /// it did not change under the run; `None` when none may.
-    verdicts: Option<(fastgate_run::verdict_cache::Mode, &'a ArgMatches)>,
+    verdicts: Option<&'a ArgMatches>,
     /// Every target of the run, also those that its starter settled.
     selection: &'a [String],
     /// What the run's starter settled before it asked the queue.
     answered: fastgate_run::verdict_cache::Answered,
+    /// Whether the run's starter drew already which stored pass the run checks.
+    drawn: bool,
     /// Whether the run reuses nothing.
     fresh: bool,
 }
@@ -947,7 +950,8 @@ fn targets(
             .job
             .map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
     };
-    let mut verdicts = run.verdicts.and_then(|(mode, args)| {
+    let decisions = || {
+        let args = run.verdicts?;
         let scope = fastgate_run::verdict_cache::Scope {
             loaded: &planned,
             home: run.home,
@@ -955,7 +959,6 @@ fn targets(
             run_id: run.run_id,
             dir: run.run_dir,
             languages: &languages,
-            mode,
             shadow: reuse::shadow(args),
         };
         fastgate_run::verdict_cache::Run::new(
@@ -966,8 +969,9 @@ fn targets(
                     .map(|(options, _)| options)
             }),
         )
-    });
-    if let Some(verdicts) = verdicts.as_mut() {
+    };
+    let mut verdicts = decisions();
+    if let Some(verdicts) = verdicts.as_mut().filter(|_| run.drawn) {
         verdicts.sample(&run.answered.sampled);
     }
     if let Some(verdicts) = verdicts.as_mut()
@@ -1002,6 +1006,7 @@ fn targets(
             .and_then(|()| no_memory_kill(&report));
         verdicts.finish(&report, clear)
     });
+    diags.append(&mut finished.wrong);
     let in_ram = |target: &session::TargetReport| target.build_placement.name() == "ram";
     if let Some(cache) = run.machine.claimed_builds()
         && report.targets.iter().any(in_ram)
@@ -1014,6 +1019,12 @@ fn targets(
         run.run_dir,
         (&mut report, &mut finished.notes),
     )?;
+    if run.job.is_none() {
+        let place = (run.loaded.root.as_path(), config, &languages);
+        let since = machine::again::since(Some(&run.answered), run.run_id);
+        let look = |leaves| machine::again::moved(leaves, place, (decisions(), since));
+        machine::again::check(config, (&mut report, &mut finished.notes), look);
+    }
 
     let timing = if part.is_some() || keys.is_none() {
         None

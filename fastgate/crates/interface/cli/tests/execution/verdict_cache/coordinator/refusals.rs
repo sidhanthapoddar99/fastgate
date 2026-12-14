@@ -84,7 +84,7 @@ fn a_change_one_target_sees_runs_only_that_target_fresh() {
 }
 
 #[test]
-fn a_drawn_sample_runs_fresh_in_its_worker_and_a_disagreement_turns_reuse_off() {
+fn a_drawn_sample_runs_fresh_in_its_worker_and_a_second_disagreement_turns_reuse_off() {
     let project = workspace();
     let root = root(&project);
     let marks = tempfile::tempdir().unwrap();
@@ -119,8 +119,41 @@ fn a_drawn_sample_runs_fresh_in_its_worker_and_a_disagreement_turns_reuse_off() 
     let (exit, failed) = run_in_shell(&project, &["--no-fail-fast"], &env);
     assert_eq!(exit, 1, "{failed}");
     assert_eq!(target(&failed, "alpha")["status"], "failed", "{failed}");
+    let wrong = |report: &Value, part: &str| {
+        let said = report["diagnostics"].as_array().expect("diagnostics");
+        let mut said = said.iter().filter(|said| said["code"] == "FG6037");
+        let cause = said
+            .next()
+            .map_or("", |said| said["cause"].as_str().expect("a cause"));
+        assert!(
+            cause.contains("`alpha`") && cause.contains(part),
+            "{report}"
+        );
+        assert!(said.next().is_none(), "{report}");
+    };
+    wrong(&failed, "deleted every stored pass");
+    fs::remove_file(&draw).unwrap();
+
+    // The wrong pass is gone, so the red test stays red, and alpha earns a new pass once.
+    let (exit, again) = run_in_shell(&project, &["--no-fail-fast"], &env);
+    assert_eq!(
+        (exit, &target(&again, "alpha")["status"]),
+        (1, &"failed".into()),
+        "{again}"
+    );
+    fs::remove_file(root.join(".git/fail-alpha")).unwrap();
+    ran_fresh(&project, &env, &["alpha"]);
+    fully_reused(&project, &env);
+
+    // The second wrong pass within a month turns reuse off for alpha.
+    fs::write(&draw, "").unwrap();
+    fs::write(root.join(".git/fail-alpha"), "").unwrap();
+    let (exit, failed) = run_in_shell(&project, &["--no-fail-fast"], &env);
+    assert_eq!(exit, 1, "{failed}");
+    wrong(&failed, "reuses no pass for 30 days");
     fs::remove_file(&draw).unwrap();
     fs::remove_file(root.join(".git/fail-alpha")).unwrap();
+    ran_fresh(&project, &env, &["alpha"]);
     let after = ran_fresh(&project, &env, &["alpha"]);
     let why = target(&after, "alpha")["cache"]["why"]
         .as_str()

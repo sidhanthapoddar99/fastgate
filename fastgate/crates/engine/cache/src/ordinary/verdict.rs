@@ -7,7 +7,7 @@ use super::{
 use crate::Unkeyable;
 use crate::declared::{Stamps, Whole};
 use crate::input::{InputKind, InputStamp};
-use crate::maintenance::{LockMode, record_disable_locked, with_ordinary};
+use crate::maintenance::{LockMode, with_ordinary};
 use fastgate_base::hex;
 use fastgate_store::{Home, ProjectId};
 use serde::{Deserialize, Serialize};
@@ -85,7 +85,7 @@ impl Results {
                 counts: row.counts,
                 cases: row.verdict.cases,
             };
-            if sample.for_declared().choose() {
+            if sample.choose() {
                 Lookup::Sample(evidence)
             } else {
                 Lookup::Hit(evidence)
@@ -149,19 +149,6 @@ impl Results {
             feed(&mut hash, b"case", case.as_bytes());
         }
         hex::encode(self.keys.for_result(&hash.finalize().into()))
-    }
-
-    pub fn disable_verdict(&self, attempt: &Attempt, reason: &str) -> Result<(), Unkeyable> {
-        attempt.check_store(self)?;
-        with_ordinary(&attempt.marker, LockMode::Exclusive, |marker| {
-            record_disable_locked(marker, Some(&attempt.target), reason)?;
-            purge(
-                marker.parent().ok_or(io::ErrorKind::InvalidInput)?,
-                &attempt.target,
-            )
-        })
-        .and_then(|result| result)
-        .map_err(unavailable)
     }
 
     pub fn confirm_verdict(&self, attempt: &Attempt) -> bool {
@@ -293,7 +280,8 @@ impl Results {
     }
 }
 
-fn purge(folder: &Path, target: &str) -> io::Result<()> {
+/// Deletes every stored pass of `target`. The caller holds the folder's lock.
+pub(super) fn purge(folder: &Path, target: &str) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let name = entry.file_name();

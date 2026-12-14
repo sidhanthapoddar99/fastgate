@@ -48,6 +48,10 @@ const LIVE_KEYS: &[&str] = &[
     // Where a command's time went, and the day it ended on.
     "stages",
     "poll_wakeups",
+    // How often systemd is asked depends on when a unit ends, so on how busy the machine is.
+    "child_processes",
+    // A file written a moment ago is read again, because its time cannot be trusted yet.
+    "files_hashed",
     "whole_ms",
     "ready_ms",
     "tested_ms",

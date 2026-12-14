@@ -7,9 +7,9 @@ The results cache: it fingerprints the inputs of a check, which are the whole ch
 | Module | What it gives |
 |---|---|
 | `input` | `InputStamp` and `InputKind`: one declared path, its kind and its SHA-256 digest. `declared_input` and `recheck_input` take a stamp. `verify_inputs_at` checks saved stamps |
-| `files` | `Files`: the list that Git gives of a checkout's files, with a digest of each one, kept in an index so an unchanged file is not read again. `look` takes it, `again` names what moved since, and `ignored` reads the installed packages, build output and loose files that Git ignores |
+| `files` | `Files`: the list that Git gives of a checkout's files, with a digest of each one, kept in an index so an unchanged file is not read again. `look` takes it, `again` names what moved since, and `ignored` reads the folders and files that Git ignores, with the installed packages by their manager's own record |
 | `declared` | `Place`, `Listing`, `Request`, `RunInputs`, `Whole`, `collect_shared_verdict`, `covered_units` and `search`: the inventory a run's changed-path selector and tools reach, taken before and after the command, so an input edited during the run refuses reuse. `default_excludes` and `ignored_hints` name the paths left out |
-| `ordinary` | `Results`, the pass records of one project: `open_verdict`, `lookup_verdict`, `remember_verdict`, `confirm_verdict`, `disable_verdict`, `verdict_key`, `verdict_cases`, the hints for files beside the index and the verdict notes. `Lookup` and `BoundLookup` (`Miss`, `Hit`, `Sample`, `Disabled`) are a reuse decision bound to its `Attempt`. `VerdictKey`, `VerdictPass`, `VerdictScope`, `VerdictNote`, `VerdictState`, `PassCounts` and `SampleRate`, which re-runs a sample of hits |
+| `ordinary` | `Results`, the pass records of one project: `open_verdict`, `lookup_verdict`, `remember_verdict`, `confirm_verdict`, `distrust_verdict`, `verdict_key`, `verdict_cases`, the hints for files beside the index and the verdict notes. `Lookup` and `BoundLookup` (`Miss`, `Hit`, `Sample`, `Disabled`) are a reuse decision bound to its `Attempt`. `VerdictKey`, `VerdictPass`, `VerdictScope`, `VerdictNote`, `VerdictState`, `PassCounts` `SampleRate`, which draws the one hit that a run checks, and `Distrust`, what a wrong pass costs its target |
 | `maintenance` | `status` and `prune`: inspect and retire only the cache files whose owner fastgate can verify. `Policy`, `Status`, `Pruned` and `Disable` |
 | `Unkeyable` | why a pass could not be keyed or reused, at the crate root. Its message never holds an input's value |
 
@@ -22,7 +22,7 @@ A verdict key holds the target triple the crate was built for, which `build.rs` 
 - `fastgate-store`, for the cache home, the project ID and the folders each project's passes and runs live in.
 - `sha2` for the input and key digests, and `sha1` for the Git blob ID of a file's bytes.
 - `serde` and `serde_json`, because a pass record and a disable reason are JSON files.
-- `getrandom`, for the sample that re-runs a hit.
+- `getrandom`, for the draw of the hit that a run checks.
 - `tempfile`, only in tests, for fixture folders.
 - `rustix` (Unix), for the no-follow folder walk and the `fstat` and `fsync` calls of maintenance.
 

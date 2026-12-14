@@ -120,3 +120,37 @@ fn a_whole_gate_runs_its_other_rungs_when_stored_passes_answer_its_tests() {
     assert!(ran("tsc.checks") >= checks, "{second}");
     assert!(second["lease"].is_string(), "{second}");
 }
+
+/// A tool of another rung writes what the answered test reads. The gate tells both.
+#[test]
+fn a_gate_takes_back_the_answer_of_a_test_whose_files_another_rung_wrote() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let root = sample.dir.path();
+    let undeclared = CONFIG.replacen("cache-inputs = \"declared\"\nowns", "owns", 1);
+    fs::write(root.join("fastgate.toml"), undeclared).unwrap();
+    fs::write(root.join(".gitignore"), "out/\n").unwrap();
+    fs::create_dir(root.join("out")).unwrap();
+    fs::write(root.join("out/kept"), "one").unwrap();
+    let tool = fs::read_to_string(root.join("app/ruff")).unwrap();
+    let writes = "\n[ -e ../.git/writes ] && date +%N > ../out/made\n";
+    let (first, rest) = tool.split_once('\n').unwrap();
+    fs::write(root.join("app/ruff"), format!("{first}{writes}{rest}")).unwrap();
+    commit(root, "a test rung that may read an ignored folder");
+    let tests = |report: &serde_json::Value| report["rungs"][2]["details"].clone();
+    gate(&sample, &["--all"], 0);
+    let report = gate(&sample, &["--all"], 0);
+    assert_reused(&tests(&report), &["app-tests"]);
+
+    fs::write(root.join(".git/writes"), "").unwrap();
+    let report = gate(&sample, &["--all"], 3);
+    assert!(report.to_string().contains("FG6036"), "{report}");
+    // The files are as they were, and the deleted pass does not answer for them.
+    fs::remove_file(root.join(".git/writes")).unwrap();
+    fs::remove_file(root.join("out/made")).unwrap();
+    let report = gate(&sample, &["--all"], 0);
+    let target = &tests(&report)["targets"][0];
+    assert!(target["reused"].is_null(), "{report}");
+}

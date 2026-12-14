@@ -1,0 +1,134 @@
+//! What a JavaScript package manager wrote down about the packages it installed. A package that a
+//! person edits inside its installed folder keeps the key: reading every installed file on every
+//! run would cost more than it finds.
+
+use super::packages::{Packages, names};
+use super::walk::Walk;
+use crate::files::Stop;
+use crate::files::seen::Look;
+use crate::files::stamp::refused;
+use fastgate_base::fs::file::{is_absent, without_mark};
+use std::collections::BTreeSet;
+
+/// Files that npm, pnpm and Yarn leave in `node_modules`. pnpm's `.modules.yaml` is not one of
+/// them, because it holds a time and the path of the machine's own store.
+const MARKERS: &[&str] = &[
+    ".package-lock.json",
+    ".pnpm/lock.yaml",
+    ".yarn-integrity",
+    ".yarn-state.yml",
+];
+/// Folders in `node_modules` that a tool generates from the project's own files.
+const GENERATED: &str = ".prisma";
+
+/// The packages that Node finds in the `node_modules` at `path`, without those in `nearer`. Returns
+/// the folders in it that hold generated code.
+pub(super) fn installed(
+    look: &Look,
+    path: &str,
+    nearer: &BTreeSet<String>,
+    found: &mut Packages,
+) -> Result<Vec<String>, Stop> {
+    let own = packages(look, path)?;
+    let own: Vec<_> = own
+        .into_iter()
+        .filter(|(name, _)| !nearer.contains(name))
+        .collect();
+    for (name, _) in own.iter().filter(|(_, link)| *link) {
+        stays(look, &format!("{path}/{name}"))?;
+    }
+    if own.is_empty() && !nearer.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut marked = false;
+    for marker in MARKERS {
+        marked |= found.bytes(look, format!("{path}/{marker}"))?;
+    }
+    if !marked {
+        for (name, _) in &own {
+            found.name(format!("{path}/{name}"));
+            let manifest = format!("{path}/{name}/package.json");
+            found.file(look, manifest, |bytes| Ok((version(bytes), ())))?;
+        }
+        // Bun names the packages that other packages need only here.
+        for package in names(look, &format!("{path}/.bun"))? {
+            found.name(format!("{path}/.bun/{}", package.name));
+        }
+    }
+    let mut homes = vec![path.to_owned()];
+    // pnpm keeps each package, with what is generated beside it, in a folder of its own.
+    for package in names(look, &format!("{path}/.pnpm"))? {
+        if package.name.starts_with("@prisma+client@") {
+            homes.push(format!("{path}/.pnpm/{}/node_modules", package.name));
+        }
+    }
+    let generated = homes.iter().map(|home| format!("{home}/{GENERATED}"));
+    Ok(generated
+        .filter(|path| look.root.join(path).is_dir())
+        .collect())
+}
+
+/// Node looks for a package in every folder above the checkout too, where the main checkout of a
+/// worktree often lies. What it finds there counts, but for the names that the checkout's own
+/// folder has.
+pub(super) fn above(look: &Look, walk: &mut Walk<'_>) -> Result<(), Stop> {
+    let mut nearer = BTreeSet::new();
+    nearer.extend(packages(look, "node_modules")?.into_iter().map(|own| own.0));
+    let mut path = String::new();
+    for folder in look.root.ancestors().skip(1) {
+        path.push_str("../");
+        if !folder.join("node_modules").is_dir() {
+            continue;
+        }
+        let modules = format!("{path}node_modules");
+        for generated in installed(look, &modules, &nearer, &mut walk.packages)? {
+            walk.whole_folder(generated)?;
+        }
+        nearer.extend(packages(look, &modules)?.into_iter().map(|own| own.0));
+    }
+    Ok(())
+}
+
+/// Each package by its whole name, and whether its folder is a link.
+fn packages(look: &Look, path: &str) -> Result<Vec<(String, bool)>, Stop> {
+    let mut found = Vec::new();
+    for entry in names(look, path)? {
+        if entry.name.starts_with('@') {
+            let scoped = names(look, &format!("{path}/{}", entry.name))?;
+            let scoped = scoped.into_iter();
+            found.extend(scoped.map(|own| (format!("{}/{}", entry.name, own.name), own.link)));
+        } else if !entry.name.starts_with('.') {
+            found.push((entry.name, entry.link));
+        }
+    }
+    Ok(found)
+}
+
+/// A link to a package of the checkout leads to files that count, and one into a package store to
+/// files that nobody edits. Any other one leads to code that changes unseen.
+fn stays(look: &Look, path: &str) -> Result<(), Stop> {
+    let real = match fastgate_base::path::canonical(look.root.join(path)) {
+        Ok(real) => real,
+        Err(why) if is_absent(&why) => return Ok(()),
+        Err(_) => return Err(refused(path, "is a link that cannot be followed")),
+    };
+    let store = real.iter().any(|name| name == "node_modules");
+    if store || real.starts_with(&look.root) {
+        return Ok(());
+    }
+    let why = format!(
+        "is a link to `{}`, outside the checkout, where an edit leaves no sign",
+        real.display()
+    );
+    Err(refused(path, &why))
+}
+
+/// The version that a manifest gives, or all of its bytes when it gives none that can be read. A
+/// broken package is often a test's own, and must not cost the target its reuse.
+fn version(manifest: &[u8]) -> Vec<u8> {
+    let read = serde_json::from_slice::<serde_json::Value>(without_mark(manifest));
+    match read.ok().as_ref().and_then(|read| read["version"].as_str()) {
+        Some(version) => [b"version ", version.as_bytes()].concat(),
+        None => [b"bytes ", manifest].concat(),
+    }
+}

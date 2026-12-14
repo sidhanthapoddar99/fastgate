@@ -119,7 +119,13 @@ fn a_compiler_that_is_not_known_gives_no_inputs() {
     put("cross.cmake", "set(CMAKE_C_COMPILER arm-gcc)");
     let with = |file: &str| suite(&[&format!("-DCMAKE_TOOLCHAIN_FILE={file}")], None);
     let inputs = machine.inputs(&with("flags.cmake")).expect("the inputs");
-    assert_eq!(inputs.files, [machine.root.path().join("flags.cmake")]);
+    assert_eq!(inputs.files[0], machine.root.path().join("flags.cmake"));
+    assert_eq!(
+        inputs.files.len(),
+        3,
+        "and both compilers: {:?}",
+        inputs.files
+    );
     for file in ["cross.cmake", "gone.cmake"] {
         let why = machine.inputs(&with(file)).expect_err(file);
         assert!(why.contains(file), "{why}");

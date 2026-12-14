@@ -1,17 +1,27 @@
 # Cache and run retention
 
-Selected lint, typecheck and test targets run fresh by default. A Rust test
-target with `cache-inputs = "declared"` reuses its verified pass when its inputs
-have not changed, unless `--no-cache` is given. `[cache] reuse = true` turns reuse
-on for every test target, also for those that declare nothing. mypy alone can keep
-a cache of its own, when `[python.typecheck.mypy] incremental` is on.
+An unchanged project answers from its last pass, and any edit runs the tests it can
+reach again. That holds for every whole test target of every runner, with nothing to
+write. The output says "reused from the last pass", and `--no-cache` runs fresh. Lint
+and typecheck units always run. mypy alone can keep a cache of its own, when
+`[python.typecheck.mypy] incremental` is on.
 
 `cache-inputs = "never"` makes one target run every time. `[cache] reuse = false`
 does that for the whole project, as `--no-cache` does for one run, and `--cache`
-does not override it. `reuse = true` and `"whole"` act alike today: both reuse only
-the pass of a whole target. Written in a config file, either one turns on the passes
-of every target, as `--cache` does for one run. The unwritten default reuses only the
-passes of Rust targets that declare their inputs.
+does not override it. `reuse = true`, the default, and `"whole"` act alike today:
+both reuse only the pass of a whole target.
+
+About one run in a hundred checks reuse itself: it starts one of the targets that
+match and compares the two. When the fresh run gives another result, that result
+counts, FG6037 says so, and every stored pass of the target is deleted. After a
+second time within 30 days the target reuses nothing for 30 days.
+
+A run whose targets partly ran looks at the answered ones once more at its end. When
+the files of one changed meanwhile, the run ends with exit 3 and FG6036, which names
+the first file or folder that changed. Run again: the passes of that target are
+deleted, so the next run runs it fresh. When each run writes such a file, the target
+keeps no pass from then on and runs each time, until `[cache] exclude` names the
+file or its folder. Exclude only what no test reads.
 
 ## Nothing declared (`cache-inputs = "auto"`, the default)
 
@@ -19,14 +29,21 @@ The key holds the whole checkout, also what lies above the project's own folder:
 
 - every file that Git tracks or would add, by its content. An untracked file that
   Git does not ignore counts, so a new one makes the target run;
-- of what Git ignores, the installed packages (`node_modules`, a virtual
-  environment, `vendor`) by the package manager's own record of them, build folders
-  such as `dist` and `build`, and single files that lie beside files Git tracks;
-- for a Rust or Go target, of what Git ignores only the build folders and the single
-  files inside its own packages, and for Go also each file that its packages are built
-  from. Other ignored folders are not watched, such as a `web/dist` that a Rust server
-  serves, and `fastgate why <target>` names them. Name one in `include-ignored` when a
+- every folder and file that Git ignores, by content, whatever its name. Reports and
+  state that tools keep for themselves do not count, such as `coverage`,
+  `test-results`, `.cache`, `__pycache__`, `.pytest_cache`, `.turbo`, `.gradle`,
+  `.idea` and `*.log`. In Cargo's `target` only the programs count;
+- the installed packages (`node_modules`, `vendor`, a Python environment) by the
+  package manager's own record of them. That includes a `node_modules` above the
+  checkout, and the environment or the system Python that a command's programs run
+  from, wherever it lies;
+- for a Rust or Go target, of what Git ignores only what lies inside its own
+  packages, and for Go also each file that its packages are built from. Other ignored
+  folders are not watched, such as a `web/dist` that a Rust server serves, and
+  `fastgate why <target>` names them. Name one in `reads` or `include-ignored` when a
   test reads it;
+- the state of Git, when a script of the command mentions `git`. Such a target runs
+  again after each commit;
 - the programs, versions, variables and settings that `03_commands.md` lists.
 
 So an edit to any file makes every such target run. An edit that is undone brings
@@ -44,20 +61,40 @@ worktree does not match until `exclude` takes the name out.
 
 A run stores its pass only when nothing in the key changed meanwhile, also not an
 edit that was undone. `fastgate why` names the file. When the run itself writes it,
-add it to `.gitignore`, or name it in the `outputs` of the step that writes it. A
-run that writes other bytes into an ignored report each time stores nothing until
-`exclude` names the report; one that writes the same bytes does.
+name its folder in `[cache] exclude`, or in the `outputs` of the step that writes it.
+Until then a test that writes into an ignored folder on every run stores nothing.
 
-A target that declares nothing always runs fresh, with the reason in `cache.why`,
-when:
+A target runs fresh, with the reason in `cache.why`, when:
 
 - the checkout holds another Git repository that is no submodule, and neither Git
   ignores it nor `exclude` names it;
 - a file of the key cannot be read, or is a link to a folder outside the checkout;
-- a build folder, or a folder that `include-ignored` names, has more than 50,000
-  entries;
+- the ignored folders hold more than 50,000 entries, or cannot be looked through in
+  time. The reason names the largest one and the line that leaves it out;
+- an installed package is a link to a folder outside the checkout, or a Python
+  environment reads code from outside, as an editable install does;
+- its command, or a script it starts, names `docker`, `podman`, `kubectl` or `ssh`,
+  or chooses its own tests, such as `--lf`, `--changed`, `jest -o` or a script with
+  `git diff --name-only`;
+- it runs through `conda`, `mamba` or `hatch`, whose environment fastgate cannot
+  find. Name its Python instead;
 - a Go module comes from a folder outside the checkout, or `GOFLAGS` has `-modfile`
-  or `-overlay`.
+  or `-overlay`;
+- an external tree feeds it, or the project has a `[database]`.
+
+## What no key holds
+
+A reused pass can be wrong when one of these decides the result. Give such a target
+`cache-inputs = "never"`:
+
+- a service or a database that the project does not name in `[database]`, also when a
+  test skips itself because the service is down;
+- the network, the date or the time;
+- an installed package that a person edited by hand in `node_modules` or in a Python
+  environment;
+- a Rust test that starts a program of another package from `target/`;
+- a checkout with more than 5,000 files whose sizes and times a tool keeps equal while
+  it changes their content.
 
 ## Declared inputs (`cache-inputs = "declared"`)
 

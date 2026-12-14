@@ -9,13 +9,12 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-/// Nothing but the runner and what it runs, and the switch that asks for every runner's passes.
-const COMMAND: &str =
-    "[cache]\nreuse = true\n[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\n";
-const RUST: &str = "[cache]\nreuse = true\n[target.t]\nrunner = 'rust'\nlib = true\n";
+/// Nothing but the runner and what it runs.
+pub(super) const COMMAND: &str = "[target.t]\nrunner = 'command'\ncommand = ['sh', 'note']\n";
+pub(super) const RUST: &str = "[target.t]\nrunner = 'rust'\nlib = true\n";
 
 /// Adds a line to `GIT/ran`, then waits while `GIT/hold` is there and `GIT/release` is not.
-const NOTE: &str = "echo run >> 'GIT/ran'\nif [ -e 'GIT/hold' ]; then\n: > 'GIT/ready'\n\
+pub(super) const NOTE: &str = "echo run >> 'GIT/ran'\nif [ -e 'GIT/hold' ]; then\n: > 'GIT/ready'\n\
                     while [ ! -e 'GIT/release' ]; do sleep 0.05; done\nfi\n";
 const CASE: &str = r#"#[test]
 fn counted() {
@@ -33,49 +32,63 @@ fn counted() {
 "#;
 
 /// A project whose only test notes each time it runs in the main checkout's `.git`.
-struct Project {
-    sample: Sample,
-    git: PathBuf,
+pub(super) struct Project {
+    pub(super) sample: Sample,
+    pub(super) git: PathBuf,
 }
 
 impl Project {
-    fn command(config: &str) -> Self {
+    pub(super) fn command(config: &str) -> Self {
         let project = Self::of(project_with(config, ""));
         project.write("note", NOTE);
         commit(project.root(), "the command");
         project
     }
 
-    fn rust(config: &str) -> Self {
+    pub(super) fn rust(config: &str) -> Self {
         let project = Self::of(project_with(config, ""));
         project.write("src/lib.rs", CASE);
         commit(project.root(), "the case");
         project
     }
 
+    /// A Rust package in the folder `app`, so nothing beside that folder is its own.
+    pub(super) fn rust_in_app(config: &str) -> Self {
+        let project = Self::rust(&format!("{config}manifest = 'app/Cargo.toml'\n"));
+        fs::create_dir(project.root().join("app")).expect("a folder");
+        for name in ["Cargo.toml", "Cargo.lock", "src"] {
+            let at = project.root().join(name);
+            fs::rename(at, project.root().join("app").join(name)).expect("moved");
+        }
+        commit(project.root(), "the package's folder");
+        project
+    }
+
     fn of(sample: Sample) -> Self {
         let git = sample.dir.path().join(".git");
+        // The template's ignored settings are in the main checkout alone, so it would differ.
+        fs::remove_dir_all(sample.dir.path().join(".fastgate-settings")).expect("removed");
         sample.write("data/input.txt", "one");
         Self { sample, git }
     }
 
-    fn root(&self) -> &Path {
+    pub(super) fn root(&self) -> &Path {
         self.sample.dir.path()
     }
 
     /// Writes a file that may name the folder of the notes.
-    fn write(&self, path: &str, text: &str) {
+    pub(super) fn write(&self, path: &str, text: &str) {
         let git = self.git.to_str().expect("a plain path");
         self.sample.write(path, &text.replace("GIT", git));
     }
 
     /// How often the test ran in any checkout.
-    fn ran(&self) -> usize {
+    pub(super) fn ran(&self) -> usize {
         let notes = fs::read_to_string(self.git.join("ran"));
         notes.unwrap_or_default().lines().count()
     }
 
-    fn run_in(&self, folder: &Path) -> Value {
+    pub(super) fn run_in(&self, folder: &Path) -> Value {
         let mut command = self.sample.kept_command();
         let out = command
             .current_dir(folder)
@@ -88,14 +101,14 @@ impl Project {
 
     /// One run that must start the test, and then one that must not.
     #[track_caller]
-    fn fresh_once(&self, what: &str) -> Value {
+    pub(super) fn fresh_once(&self, what: &str) -> Value {
         let report = self.fresh(what);
         self.reused(what);
         report
     }
 
     #[track_caller]
-    fn fresh(&self, what: &str) -> Value {
+    pub(super) fn fresh(&self, what: &str) -> Value {
         let before = self.ran();
         let report = self.run_in(self.root());
         assert_eq!(self.ran(), before + 1, "{what}: {report}");
@@ -103,7 +116,7 @@ impl Project {
     }
 
     #[track_caller]
-    fn reused(&self, what: &str) -> Value {
+    pub(super) fn reused(&self, what: &str) -> Value {
         let before = self.ran();
         let report = self.run_in(self.root());
         assert_eq!(self.ran(), before, "{what}: {report}");
@@ -112,7 +125,7 @@ impl Project {
     }
 
     /// One run whose test is held until `change` is made, and its report.
-    fn run_held(&self, change: impl FnOnce(&Self)) -> Value {
+    pub(super) fn run_held(&self, change: impl FnOnce(&Self)) -> Value {
         self.write(".git/hold", "");
         let child = self
             .sample
@@ -140,7 +153,7 @@ impl Project {
     }
 }
 
-fn why(report: &Value) -> &str {
+pub(super) fn why(report: &Value) -> &str {
     target(report, "t")["cache"]["why"]
         .as_str()
         .unwrap_or_default()
@@ -199,17 +212,24 @@ fn a_rust_target_that_declares_nothing_reuses_its_pass_until_a_file_changes() {
     a_pass_lives_as_long_as_the_files(&Project::rust(RUST));
 }
 
-/// The built-in default still reuses only a Rust target that declares its inputs.
+/// Every target reuses its pass without a word in the config, and a person can turn that off for
+/// a project or for one target.
 #[test]
-fn a_project_that_writes_nothing_about_reuse_runs_fresh_and_says_how_to_ask() {
-    let silent = |config: &str| config.replace("[cache]\nreuse = true\n", "");
-    for project in [
-        Project::command(&silent(COMMAND)),
-        Project::rust(&silent(RUST)),
-    ] {
-        project.fresh("the first run");
-        let report = project.fresh("the second run");
-        assert!(target(&report, "t")["reused"].is_null(), "{report}");
+fn a_project_that_wants_no_reuse_says_so() {
+    for config in [COMMAND, RUST] {
+        let start = |config: &str| match config.contains("rust") {
+            true => Project::rust(config),
+            false => Project::command(config),
+        };
+        start(config).fresh_once("a project that writes nothing about reuse");
+        for off in [
+            format!("[cache]\nreuse = false\n{config}"),
+            format!("{config}cache-inputs = 'never'\n"),
+        ] {
+            let project = start(&off);
+            project.fresh("the first run");
+            project.fresh("the second run");
+        }
     }
 }
 
@@ -245,23 +265,21 @@ fn an_installed_package_misses_for_a_command_and_not_for_rust_and_a_built_file_f
     }
 }
 
-/// fastgate learns nothing about outputs: a test that writes other bytes into an ignored file on
-/// each run stores no pass and the report names the file. One that writes the same bytes does.
+/// fastgate learns nothing about outputs: a test that writes an ignored file on each run stores no
+/// pass, because another program could have changed the file in the same moment. The report names
+/// the file and the line that leaves it out.
 #[test]
-fn a_run_that_rewrites_an_ignored_report_is_stored_only_with_the_same_bytes() {
+fn a_run_that_writes_an_ignored_report_stores_no_pass_until_the_config_leaves_it_out() {
     let project = Project::command(COMMAND);
     project.write(".gitignore", "/target\n/report.xml\n");
-    project.write("note", &format!("{NOTE}echo same > report.xml\n"));
-    project.fresh("the report is new");
-    project.fresh_once("the report has the same bytes");
-
-    project.write("note", &format!("{NOTE}wc -l < 'GIT/ran' > report.xml\n"));
-    for _ in 0..2 {
-        let report = project.fresh("the report has other bytes each time");
+    for text in ["echo same", "wc -l < 'GIT/ran'"] {
+        project.write("note", &format!("{NOTE}{text} > report.xml\n"));
+        project.fresh("the report is new");
+        let report = project.fresh(text);
         assert!(why(&report).contains("`report.xml`"), "{report}");
         assert!(why(&report).contains("[cache] exclude"), "{report}");
     }
-    let config = COMMAND.replace("reuse = true", "reuse = true\nexclude = ['report.xml']");
+    let config = format!("[cache]\nexclude = ['report.xml']\n{COMMAND}");
     project.write("fastgate.toml", &config);
     project.fresh_once("the config takes the report out");
 }
@@ -311,8 +329,8 @@ fn a_pass_of_declared_inputs_is_none_of_the_whole_checkout() {
 /// A Rust target looks at no ignored folder, so a person can ask which ones those are.
 #[test]
 fn why_names_the_ignored_folders_that_a_rust_target_does_not_look_at() {
-    let project = Project::rust(RUST);
-    project.write(".gitignore", "/target\n/web/\n");
+    let project = Project::rust_in_app(RUST);
+    project.write(".gitignore", "target/\n/web/\n");
     project.write("web/dist/app.js", "one");
     let report = project.fresh_once("the first run");
     let named = target(&report, "t")["cache"]["unwatched"].to_string();
@@ -323,8 +341,11 @@ fn why_names_the_ignored_folders_that_a_rust_target_does_not_look_at() {
 
     project.write("web/dist/app.js", "two");
     project.reused("nobody named the folder");
-    let config = format!("{RUST}include-ignored = ['web/dist/**']\n");
-    project.write("fastgate.toml", &config);
+    let config = fs::read_to_string(project.root().join("fastgate.toml")).expect("read");
+    project.write(
+        "fastgate.toml",
+        &format!("{config}include-ignored = ['web/dist/**']\n"),
+    );
     let report = project.fresh_once("the config names the folder");
     let named = target(&report, "t")["cache"]["unwatched"].to_string();
     assert!(!named.contains("web"), "{report}");

@@ -1,7 +1,7 @@
 //! The stamps a pass takes for what its build read beyond the declared inputs.
 
 use super::compiled::extra_compiled_stamps;
-use super::proof_tests::snapshot_fixture;
+use super::shared_build_tests::snapshot_fixture;
 use crate::contract::{CompiledDigest, CompiledInputs};
 use fastgate_cache::input::{InputKind, declared_input, verify_inputs_at};
 use sha2::{Digest, Sha256};

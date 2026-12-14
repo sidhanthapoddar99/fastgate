@@ -2,8 +2,10 @@
 
 use super::Stop;
 use super::stamp::{Stamp, refused, unreadable};
+use crate::key::feed;
 use fastgate_base::forbidden;
 use fastgate_workspace::git::{Inherited, Repo};
+use sha2::Sha256;
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::mpsc;
@@ -13,12 +15,20 @@ use std::{fs, thread};
 /// The most text of paths in one command. Windows takes 32 KiB for the whole command line.
 const WORDS: usize = 24 << 10;
 
+/// How [`super::Files::again`] names a move of HEAD.
+pub const HEAD_LOG: &str = ".git/logs/HEAD";
+
 /// The project's checkout, or a submodule's inside it.
 pub(super) struct Tree {
     /// Where it lies in the project's checkout, with a slash at its end, or empty.
     pub(super) prefix: String,
     pub(super) repo: Repo,
 }
+
+/// When HEAD last moved. A branch that was checked out and left again leaves every file as it was,
+/// but not these two files of Git's own.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Head([Option<Stamp>; 2]);
 
 /// A path in Git's index.
 pub(super) enum Tracked {
@@ -69,11 +79,24 @@ impl Tree {
         Answer(receive)
     }
 
+    pub(super) fn head(&self) -> Head {
+        let at = |file: &str| Stamp::at(&self.repo.git_dir.join(file)).ok().flatten();
+        Head(["HEAD", "logs/HEAD"].map(|file| at(file).map(|(_, stamp)| stamp)))
+    }
+
     /// Every path in the index, and every file that Git would add. A nested repository is one path
     /// with a slash at its end. Paths are relative to this tree.
-    pub(super) fn files(&self, until: Instant) -> Result<(Vec<Tracked>, Vec<String>), Stop> {
+    /// Each line of the index is fed into `index`, so its digest says what is staged.
+    pub(super) fn files(
+        &self,
+        index: &mut Sha256,
+        until: Instant,
+    ) -> Result<(Vec<Tracked>, Vec<String>), Stop> {
         let others = self.ask(&["--others", "--exclude-standard"]);
         let tracked = self.ask(&["-v", "-s"]).wait(until)?;
+        for line in &tracked {
+            feed(index, self.prefix.as_bytes(), line.as_bytes());
+        }
         let tracked = tracked
             .iter()
             .map(|line| parse(line))

@@ -45,7 +45,13 @@ fn only_a_run_that_reuses_nothing_asks_for_such_a_package_and_compiles_it_again(
         let calls = fs::read_to_string(&calls).unwrap();
         (
             exit,
-            calls.lines().map(str::to_owned).collect::<Vec<_>>(),
+            // The stored pass asks `go` too, for its version, its settings and its packages.
+            calls
+                .lines()
+                .filter(|call| !call.starts_with("env ") && *call != "version")
+                .filter(|call| !call.contains(",Imports,"))
+                .map(str::to_owned)
+                .collect::<Vec<_>>(),
             doc,
         )
     };
@@ -53,6 +59,7 @@ fn only_a_run_that_reuses_nothing_asks_for_such_a_package_and_compiles_it_again(
     assert_eq!(exit, 0, "{doc}");
     // Both start at once, so either can be the first.
     asked.sort();
+    asked.dedup();
     assert!(asked[0].starts_with("list -deps -test "), "{asked:?}");
     assert_eq!(asked[1..], ["test -json -trimpath ./..."]);
     fs::write(dir.join("include/limit.h"), "#define LIMIT 99\n").unwrap();

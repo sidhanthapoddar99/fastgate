@@ -230,9 +230,9 @@ fn stripping_a_terminal_identity_keeps_one_complete_event_stream() {
 #[test]
 fn the_summary_reuses_the_single_json_verdict_and_keeps_usage_distinct() {
     let sample = Sample::new();
-    let (plain, out) = sample.json(&["run", "t"]);
+    let (plain, out) = sample.json(&["run", "--no-cache", "t"]);
     assert_eq!(code(&out), 0, "{plain}");
-    let streamed = sample.run(&["run", "t", "--events"]);
+    let streamed = sample.run(&["run", "--no-cache", "t", "--events"]);
     let items = records(&streamed);
     let report = verify_stream(&sample, &items);
     assert_eq!(code(&streamed), 0, "{report}");
@@ -313,7 +313,7 @@ command = ["true"]
         current["explanation"]["selection"]["reasons"][0]["path"],
         "owned.txt"
     );
-    let (run, out) = sample.json(&["run", "--changed", "HEAD"]);
+    let (run, out) = sample.json(&["run", "--no-cache", "--changed", "HEAD"]);
     assert_eq!(code(&out), 0, "{run}");
     fs::remove_file(root.join("owned.txt")).unwrap();
     let (record, _) = sample.json(&["why", "t", "--run", run["run_id"].as_str().unwrap()]);

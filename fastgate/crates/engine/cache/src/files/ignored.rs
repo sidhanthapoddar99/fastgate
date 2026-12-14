@@ -1,26 +1,34 @@
 //! What stands in the key for the files that Git ignores.
 //!
-//! An installed package folder counts by what its package manager wrote down. A folder of build
-//! output counts file by file, and so do the ignored files that lie beside listed ones. Every other
-//! ignored folder is only named, so a message can say that nobody watches it.
+//! Every ignored folder that a test can read counts file by file, but for the few kinds that are
+//! known: an installed package folder counts by what its package manager wrote down, Cargo's
+//! build folder by the programs in it, and a cache not at all.
 
-mod built;
-mod installed;
+mod glob;
+mod moved;
+mod node;
+mod output;
+mod packages;
+mod python;
+mod walk;
 
 use super::list::excluded;
 use super::scan::look;
 use super::seen::Look;
 use super::{Files, Stop};
 use crate::Unkeyable;
-use crate::globs::GlobScope;
 use crate::key::feed;
-use built::Output;
+use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Pattern;
+use glob::Globs;
+use output::Output;
+use packages::Packages;
 use sha2::{Digest, Sha256};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
+use walk::Walk;
 
 /// Files that tools and editors leave, and that no test reads.
 const NOISE: &[&str] = &[".log", ".pyc", ".pyo", ".tsbuildinfo", ".swp", ".swo", "~"];
@@ -32,15 +40,20 @@ pub struct Wanted {
     pub node: bool,
     pub python: bool,
     pub vendor: bool,
-    /// The folders of build output that count.
-    pub built: Where,
-    /// The ignored files that count of those that lie beside listed ones.
-    pub loose: Where,
+    /// The programs that Cargo built.
+    pub programs: bool,
+    /// Where an ignored folder or file counts though the config does not name it.
+    pub seen: Where,
     /// The project's folder, relative to the checkout's top. The globs below begin there.
     pub project: PathBuf,
-    /// Ignored files and folders that the config names. They count as build output does, also
-    /// where an excluded name lies on the way.
+    /// Ignored files and folders that `include-ignored` names. They count also where an excluded
+    /// name lies on the way.
     pub also: Vec<Pattern>,
+    /// What the target or one of its steps says it reads. A pattern that begins with a wildcard
+    /// reaches into no folder of a known kind.
+    pub reads: Vec<Pattern>,
+    /// Folders that count whole wherever they lie, relative to the checkout's top.
+    pub whole: Vec<PathBuf>,
     /// What the steps before the target write. Their inputs stand for it, so it does not count.
     pub made: Vec<Pattern>,
 }
@@ -58,6 +71,10 @@ pub enum Where {
 pub struct Ignored {
     installed: Digests,
     files: Digests,
+    /// The revision of everything above, which also shows a change that was undone.
+    revisions: Digests,
+    /// The ignored folders that were looked into.
+    folders: Vec<String>,
     /// Ignored folders that are not in the key, sorted.
     pub unwatched: Vec<PathBuf>,
     /// Credential files that count by size and time, because fastgate never opens one.
@@ -101,9 +118,51 @@ impl Files {
         wanted: &Wanted,
         until: Instant,
     ) -> Result<Ignored, Unkeyable> {
-        let look = look(&self.root, &self.exclude, until);
+        let look = Arc::new(look(&self.root, &self.exclude, until));
         let globs = Globs::of(wanted)?;
-        Ok(collect(entries, wanted, globs, look)?)
+        let index = self.ignored_index(wanted);
+        Ok(collect(
+            entries,
+            wanted,
+            &globs,
+            (&look, &self.repo, &index),
+        )?)
+    }
+
+    /// The packages of the Python environment in `home`, wherever it lies. One that reads code
+    /// from outside itself and this checkout has no answer.
+    pub fn python_environment(&self, home: &Path, until: Instant) -> Result<[u8; 32], Unkeyable> {
+        self.packages(until, |look, found| python::environment(look, home, found))
+    }
+
+    /// The packages that a Python outside any environment finds. `programs` are the places where
+    /// it lies, and `user` is the folder of the user's own packages.
+    pub fn system_python(
+        &self,
+        programs: &[PathBuf],
+        user: Option<&Path>,
+        until: Instant,
+    ) -> Result<[u8; 32], Unkeyable> {
+        self.packages(until, |look, found| {
+            python::system(look, programs, user, found)
+        })
+    }
+
+    fn packages(
+        &self,
+        until: Instant,
+        read: impl FnOnce(&Look, &mut Packages) -> Result<(), Stop>,
+    ) -> Result<[u8; 32], Unkeyable> {
+        let mut found = Packages::default();
+        read(&look(&self.root, &self.exclude, until), &mut found)?;
+        Ok(digest(&found.content))
+    }
+
+    /// Where the stamps of ignored files that were read are kept, for each scope on its own.
+    fn ignored_index(&self, wanted: &Wanted) -> PathBuf {
+        let scope = format!("\0ignored {:?}", wanted.seen);
+        let parts = self.exclude.iter().cloned().chain([scope]).collect();
+        super::store::path(&self.folder, &self.root, &parts)
     }
 }
 
@@ -118,12 +177,17 @@ impl Ignored {
         digest(&self.files)
     }
 
-    /// The paths that a later look at the same checkout found otherwise. Content decides here, so
-    /// a test that writes the same report on every run keeps its pass.
-    pub fn moved(&self, now: &Self) -> Vec<PathBuf> {
-        let mut changed = moved(&self.installed, &now.installed);
-        changed.extend(moved(&self.files, &now.files));
-        changed
+    /// The digest of every revision. It never holds in another checkout.
+    pub fn revisions(&self) -> [u8; 32] {
+        digest(&self.revisions)
+    }
+}
+
+impl Entries {
+    /// Whether Git ignores the folder at `path`, or one above it.
+    pub fn hide(&self, path: &Path) -> bool {
+        let mut folders = self.0.iter().filter(|entry| entry.folder);
+        folders.any(|entry| path.starts_with(&entry.path))
     }
 }
 
@@ -135,108 +199,48 @@ fn digest(digests: &Digests) -> [u8; 32] {
     hash.finalize().into()
 }
 
-fn moved(was: &Digests, now: &Digests) -> Vec<PathBuf> {
-    let paths: BTreeSet<&String> = was.keys().chain(now.keys()).collect();
-    let moved = paths
-        .into_iter()
-        .filter(|path| was.get(*path) != now.get(*path));
-    moved.map(PathBuf::from).collect()
-}
-
-/// The globs of a [`Wanted`], for paths relative to the checkout's top.
-struct Globs {
-    project: PathBuf,
-    also: GlobScope,
-    made: GlobScope,
-}
-
-impl Globs {
-    fn of(wanted: &Wanted) -> Result<Self, Unkeyable> {
-        Ok(Self {
-            project: wanted.project.clone(),
-            also: GlobScope::new(&wanted.also)?,
-            made: GlobScope::new(&wanted.made)?,
-        })
-    }
-
-    fn inside<'p>(&self, path: &'p str) -> Option<&'p Path> {
-        Path::new(path).strip_prefix(&self.project).ok()
-    }
-
-    /// The config names the path, or a folder above it.
-    fn named(&self, path: &str) -> bool {
-        self.inside(path)
-            .is_some_and(|path| self.also.includes(path))
-    }
-
-    /// The config may name something below the folder.
-    fn may_name_below(&self, folder: &str) -> bool {
-        self.inside(folder)
-            .is_some_and(|folder| self.also.can_contain(folder))
-    }
-
-    fn made(&self, path: &str) -> bool {
-        self.inside(path)
-            .is_some_and(|path| self.made.includes(path))
-    }
-}
-
-fn collect(entries: &Entries, wanted: &Wanted, globs: Globs, look: Look) -> Result<Ignored, Stop> {
-    let mut installed = Digests::new();
-    let mut unwatched = Vec::new();
-    let mut output = Output::default();
-    for Entry { path, folder } in &entries.0 {
-        if globs.made(path) {
-            continue;
-        }
-        let named = globs.named(path);
-        if !named && excluded(&look.exclude, path.as_ref()) {
-            continue;
-        }
-        if !folder {
-            if named || wanted.loose.takes(path) && !noise(path) {
-                output.loose.push(path.clone());
-            }
-            continue;
-        }
-        if named || wanted.built.takes(path) && built_name(name(path)) {
-            output.folders.push(path.clone());
-            continue;
-        }
-        let partly = globs.may_name_below(path);
-        if partly {
-            output.partly.push(path.clone());
-        }
-        let found = packages(&look, wanted, path, &mut output.folders)?;
-        if found.is_empty() && !partly {
-            unwatched.push(PathBuf::from(path));
-        }
-        installed.extend(found);
-    }
-    unwatched.sort_unstable();
-    let (files, unopened) = output.read(&Arc::new(look), &globs)?;
-    Ok(Ignored {
-        installed,
-        files,
-        unwatched,
-        unopened,
-    })
-}
-
-/// The packages installed in the folder at `path`, or none when the runner does not ask for it or
-/// nothing in it says what it holds. Generated folders among them are added to `output`.
-fn packages(
-    look: &Look,
+fn collect(
+    entries: &Entries,
     wanted: &Wanted,
-    path: &str,
-    output: &mut Vec<String>,
-) -> Result<Digests, Stop> {
-    match name(path) {
-        "node_modules" if wanted.node => installed::node(look, path, output),
-        ".venv" | "venv" if wanted.python => installed::python(look, path),
-        "vendor" if wanted.vendor => installed::vendor(look, path),
-        _ => Ok(Digests::new()),
+    globs: &Globs,
+    (look, repo, index): (&Arc<Look>, &Repo, &Path),
+) -> Result<Ignored, Stop> {
+    let mut walk = Walk::new(look, (wanted, globs), repo);
+    let mut loose = Vec::new();
+    for Entry { path, folder } in &entries.0 {
+        if *folder {
+            walk.ignored_folder(path)?;
+            continue;
+        }
+        let takes = globs.named(path) || wanted.seen.takes(path) && !noise(path);
+        let lifted = !excluded(&look.exclude, path.as_ref()) || globs.lifts(path, &look.exclude);
+        if takes && lifted && !globs.made(path) {
+            loose.push(path.clone());
+        }
     }
+    if wanted.node && !look.exclude.contains("node_modules") {
+        node::above(look, &mut walk)?;
+    }
+    let Walk {
+        folders,
+        packages,
+        mut unwatched,
+        ..
+    } = walk;
+    unwatched.sort_unstable();
+    let looked = folders.iter().map(|folder| folder.path.clone()).collect();
+    let output = Output { folders, loose };
+    let read = output.read(look, index)?;
+    let mut revisions = packages.revisions;
+    revisions.extend(read.revisions);
+    Ok(Ignored {
+        installed: packages.content,
+        files: read.files,
+        revisions,
+        folders: looked,
+        unwatched,
+        unopened: read.unopened,
+    })
 }
 
 impl Where {
@@ -249,13 +253,11 @@ impl Where {
             Self::All => true,
         }
     }
-}
 
-/// A folder that holds what a build wrote.
-#[rustfmt::skip]
-fn built_name(name: &str) -> bool {
-    matches!(name, "dist" | "build" | "out" | "lib" | "pkg" | "generated" | ".next" | ".output"
-        | ".svelte-kit" | "_build" | "esm" | "cjs")
+    /// Whether a folder that counts lies in the one at `path`.
+    fn below(&self, path: &str) -> bool {
+        matches!(self, Self::Within(folders) if folders.iter().any(|folder| folder.starts_with(path)))
+    }
 }
 
 fn name(path: &str) -> &str {

@@ -1,36 +1,39 @@
-//! The run's reused verdicts: Rust targets that declare their inputs by default, and targets of every
-//! runner when the run or the project asks. No cache fault can replace the runner's judgment.
+//! The run's reused verdicts: an unchanged target of any runner answers from its last pass. No cache fault can replace the runner's judgment.
 
 mod answered;
 mod around;
+mod check;
 mod compiled;
 mod decide;
 mod key;
 mod permit;
 mod proof;
+mod python;
+mod reach;
 mod self_selecting;
 mod shadow;
 mod snapshot;
 mod tools;
 
-pub use answered::{Answer, Answered};
+pub use answered::{Answer, Answered, Moved};
 pub use decide::{Decided, Reused};
-pub use permit::every_runner;
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use tools::SharedMetadata;
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, run_redactor};
+use crate::verdict::TargetStatus;
+use check::Checks;
 use fastgate_cache::{
     Unkeyable,
     declared::{Listing, Place},
     files::Files,
     input::InputStamp,
     ordinary::{
-        Attempt, ChangedEnvironment, Results, SampleRate, VerdictKey, VerdictNote, VerdictPass,
-        VerdictState,
+        Attempt, ChangedEnvironment, Results, VerdictKey, VerdictNote, VerdictPass, VerdictState,
     },
 };
+use fastgate_diag::Diagnostic;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
     config::{LoadOptions, Loaded},
@@ -50,17 +53,8 @@ use std::{
 /// under the run.
 pub type Reload<'a> = Box<dyn Fn() -> Option<LoadOptions> + 'a>;
 
-/// Which targets a run may reuse a pass for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mode {
-    /// Rust targets that declare their inputs, which every run reuses unless told not to.
-    Rust,
-    /// Targets of every runner, also those that declare nothing, as `--cache` or the project asks.
-    Every,
-}
-
 /// What one run's verdict decisions need: its config, home, project, run ID and run folder, the
-/// languages that derive a target's own inputs, and which targets may reuse a pass.
+/// languages that derive a target's own inputs.
 pub struct Scope<'a> {
     pub loaded: &'a Loaded,
     pub home: &'a Home,
@@ -68,7 +62,6 @@ pub struct Scope<'a> {
     pub run_id: &'a str,
     pub dir: &'a fastgate_base::fs::claimed::Claimed,
     pub languages: &'a Languages<'a>,
-    pub mode: Mode,
     /// Run every target fresh, and record which ones a verified pass would have let the run skip.
     pub shadow: bool,
 }
@@ -76,7 +69,6 @@ pub struct Scope<'a> {
 pub struct Run<'a> {
     loaded: &'a Loaded,
     languages: &'a Languages<'a>,
-    mode: Mode,
     answers: tools::Answers,
     reload: Reload<'a>,
     run_id: &'a str,
@@ -99,8 +91,10 @@ pub struct Run<'a> {
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
     /// `Some` in shadow mode, which reuses nothing.
     shadow: Option<shadow::Ledger>,
-    /// How often a matching pass is run fresh to verify it.
-    sample: SampleRate,
+    /// Which matching passes are run fresh to verify them.
+    checks: Checks,
+    /// What to tell a person about the stored passes that did not hold.
+    wrong: Vec<Diagnostic>,
     /// The targets whose matching pass is always run fresh to verify it.
     drawn: BTreeSet<String>,
     /// Starting snapshot digests captured before the run started any target, keyed by target name.
@@ -148,6 +142,8 @@ pub type Notes = BTreeMap<String, VerdictNote>;
 /// target's shadow record.
 #[derive(Default)]
 pub struct Finished {
+    /// What the run tells a person about a stored pass that a fresh run did not repeat.
+    pub wrong: Vec<Diagnostic>,
     pub notes: Notes,
     pub shadow: BTreeMap<String, Shadow>,
     pub stale_shared_build: Vec<(String, StaleSharedBuild)>,
@@ -156,6 +152,9 @@ pub struct Finished {
 struct Pending {
     attempt: Attempt,
     key: VerdictKey,
+    /// The key of the same target built with its group, when the build folder decides which of the
+    /// two the run makes.
+    grouped: Option<VerdictKey>,
     before: Snapshot,
     environment: Vec<(OsString, OsString)>,
     /// The environment the target runs with, which a language's own tools run in too.
@@ -179,7 +178,6 @@ impl<'a> Run<'a> {
         Some(Self {
             loaded: run.loaded,
             languages: run.languages,
-            mode: run.mode,
             answers: tools::Answers::new(keys),
             reload,
             run_id: run.run_id,
@@ -195,7 +193,8 @@ impl<'a> Run<'a> {
             pending: BTreeMap::new(),
             decisions: BTreeMap::new(),
             shadow: run.shadow.then(shadow::Ledger::default),
-            sample: decide::first_rate(),
+            checks: Checks::One(decide::first_rate()),
+            wrong: Vec::new(),
             drawn: BTreeSet::new(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,
@@ -231,7 +230,7 @@ impl<'a> Run<'a> {
     /// Runs every matching pass fresh to verify it, for a target whose coordinator already drew
     /// the verification sample.
     pub fn sample_every_match(&mut self) {
-        self.sample = SampleRate::ALWAYS;
+        self.checks = Checks::Every;
     }
 
     /// Installs pre-run `cargo metadata` answers captured by this run's coordinator.
@@ -342,24 +341,11 @@ impl<'a> Run<'a> {
                         .map(Cow::Borrowed)
                 })
             };
-            // By default a run reports only the targets it considered, so a run with nothing
-            // eligible reads as it did before reuse.
-            if self.mode == Mode::Rust
-                && publication.is_none()
-                && !self.decisions.contains_key(&target.name)
-            {
-                continue;
-            }
-            let (loaded, mode) = (self.loaded, self.mode);
+            let loaded = self.loaded;
             let (_, note) = self
                 .decisions
                 .entry(target.name.clone())
-                .or_insert_with(|| {
-                    (
-                        None,
-                        fresh(unpermitted_reason_for(loaded, &target.name, mode)),
-                    )
-                });
+                .or_insert_with(|| (None, fresh(unpermitted_reason_for(loaded, &target.name))));
             if let Some(result) = publication {
                 note.why.push_str(". ");
                 match result {
@@ -393,6 +379,7 @@ impl<'a> Run<'a> {
             self.keep_notes(decisions)
         };
         Finished {
+            wrong: std::mem::take(&mut self.wrong),
             notes,
             shadow,
             stale_shared_build,
@@ -432,7 +419,20 @@ impl<'a> Run<'a> {
                 "the target built alone after its group's build failed, so its pass is not stored",
             );
         }
-        pending.before.verify_unchanged(&after)?;
+        let pass = self.proved_pass(target);
+        let unchanged = pending.before.verify_unchanged(&after);
+        let proved = pass.as_ref().map(|(pass, _)| pass);
+        // A red check deletes the pass although the run moved a file, because the files as they
+        // were still have the key of that pass.
+        if (unchanged.is_ok() || target.status == TargetStatus::Failed)
+            && let Some(why) = self.check(target, &pending, (proved, unchanged.is_ok()))
+        {
+            return Ok(why);
+        }
+        unchanged?;
+        if let Some(why) = self.moves_each_run(&target.name, &pending.before) {
+            return Err(why);
+        }
         if let Some(shared) = &target.shared_build
             && let Some((why, change)) = proof::shared_build_check(
                 shared,
@@ -466,27 +466,10 @@ impl<'a> Run<'a> {
             .map_err(Unkeyable)?,
             None => Vec::new(),
         };
-        let pass = self.proved_pass(target);
-        let agreed = pending.sampled.as_ref().map(|sampled| {
-            pass.as_ref().is_some_and(|(now, _)| {
-                now.counts.passed == sampled.counts.passed
-                    && now.counts.skipped == sampled.counts.skipped
-                    && now.cases == sampled.cases
-            })
-        });
-        if let (Some(ledger), Some(agreed)) = (self.shadow.as_mut(), agreed) {
-            ledger.compared(&target.name, agreed);
-        }
-        if agreed == Some(false) {
-            let disabled = self
-                .store
-                .disable_verdict(&pending.attempt, "a sampled run disagreed with its verdict");
-            return Ok(if disabled.is_ok() {
-                "the sample disagreed and disabled reuse"
-            } else {
-                "the sample disagreed but its cache state could not be retired"
-            });
-        }
+        let key = match (&pending.grouped, target.build_mode) {
+            (Some(grouped), Some("group")) => grouped,
+            _ => &pending.key,
+        };
         if let Some((pass, report)) = pass {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
@@ -494,7 +477,7 @@ impl<'a> Run<'a> {
             let saved = self.store.remember_verdict(
                 &self.loaded.root,
                 &pending.attempt,
-                &pending.key,
+                key,
                 pass,
                 artifacts,
             );
@@ -529,15 +512,15 @@ impl<'a> Run<'a> {
 }
 
 /// Why a target the run never looked up reuses nothing.
-fn unpermitted_reason_for(loaded: &Loaded, target: &str, mode: Mode) -> Cow<'static, str> {
-    permit::refusal(loaded, target, mode)
+fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> Cow<'static, str> {
+    permit::refusal(loaded, target)
         .unwrap_or_else(|| "a run of chosen cases or packages reuses no whole pass".into())
 }
 
 impl Run<'_> {
     /// Whether the config permits reusing a pass of `target` in this run.
     pub(crate) fn permits(&self, target: &str) -> bool {
-        permit::refusal(self.loaded, target, self.mode).is_none()
+        permit::refusal(self.loaded, target).is_none()
     }
 
     /// Decides each of `asked`, whose commands a `parts` target runs after the steps `above`. A
@@ -643,5 +626,7 @@ mod compiled_tests;
 mod decide_tests;
 #[cfg(test)]
 mod proof_tests;
+#[cfg(test)]
+mod shared_build_tests;
 #[cfg(test)]
 mod tests;

@@ -1,14 +1,15 @@
 //! The inputs of a target at one moment, as its key holds them.
 
 use super::around::{self, Beside};
-use super::{Run, tools};
-use crate::language::{Ignored, Languages, PassInputs};
+use super::reach::reach;
+use super::{Run, python, tools};
+use crate::language::{Ignored, Languages, PassInputs, ToolQuery};
 use fastgate_cache::{
     Unkeyable,
     declared::{self, Around, Derived, Listing, Over, RunInputs, Sees},
     files::Files,
 };
-use fastgate_workspace::config::{Loaded, RunKind, keys::target::CacheInputs};
+use fastgate_workspace::config::{Loaded, RunKind, Step, keys::target::CacheInputs};
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -17,6 +18,8 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+type AskTool<'a> = dyn Fn(&ToolQuery) -> Result<String, String> + 'a;
 
 /// How long one look at the inputs may take. The first one of a large checkout reads every file.
 const LIMIT: Duration = Duration::from_secs(10);
@@ -137,7 +140,7 @@ impl Reader<'_> {
         let PassInputs {
             folders,
             files,
-            facts,
+            mut facts,
             ignored,
         } = self
             .derived(target, environment, launched)?
@@ -169,12 +172,63 @@ impl Reader<'_> {
             folders: &folders,
             files: &files,
         };
+        if !matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_)) {
+            let place = python::Place {
+                files: listing.files(),
+                cwd,
+                search: request.search,
+                env: launched,
+                which: &*which,
+            };
+            let ask = |query: &ToolQuery| self.answers.ask(query, environment, launched);
+            facts.extend(self.reached(run, &steps, (&place, &beside.required, &ask), listing)?);
+        }
         let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         Ok(Snapshot {
             files: Arc::clone(listing.files()),
             inputs,
             facts,
         })
+    }
+
+    /// What the words of the target's commands add to its inputs: the packages of each Python they
+    /// run from, and what Git would answer them.
+    fn reached(
+        &self,
+        run: &fastgate_workspace::config::Run,
+        steps: &[(&str, &Step)],
+        (place, required, ask): (&python::Place<'_>, &[String], &AskTool<'_>),
+        listing: &Listing<'_>,
+    ) -> Result<Vec<(String, String)>, Unkeyable> {
+        let files = listing.files();
+        let own = run.wrap.iter().chain(run.kind.arguments()).cloned();
+        let mut own: Vec<String> = own.collect();
+        if let RunKind::PerFile(per_file) = &run.kind {
+            let matcher = per_file.matcher().map_err(Unkeyable)?;
+            own.extend(
+                listing
+                    .inventory()
+                    .iter()
+                    .filter(|path| matcher.is_match(path))
+                    .cloned(),
+            );
+        }
+        let cwd = fastgate_base::path::canonical(place.cwd).unwrap_or_else(|_| place.cwd.into());
+        let root = listing.root();
+        let steps = steps.iter().map(|(_, step)| {
+            let words = step.wrap.iter().chain(&step.argv).cloned();
+            (root.to_owned(), words.collect())
+        });
+        let reach = reach(files, place.env, steps.chain([(cwd, own)]))?;
+        let mut facts = match run.kind {
+            RunKind::Suite(_) => Vec::new(),
+            _ => python::facts(place, (required, &reach), ask, until())?,
+        };
+        if reach.git {
+            let state = listing.git_state(reach.asks_branch())?;
+            facts.push(("git".into(), fastgate_base::hex::encode(state)));
+        }
+        Ok(facts)
     }
 
     /// What the target's language adds to its inputs, `None` for a command, which has none. A

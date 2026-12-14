@@ -21,19 +21,22 @@ fn an_unchanged_suite_is_answered_from_its_pass_in_every_worktree() {
         ("test_b.py", "def test_two():\n    pass\n"),
         ("data.txt", "one"),
     ]);
-    suite.run(&["--cache"]).reused(false, "the first run");
+    // The sample's own folder, which no other worktree has.
+    let settings = suite.0.dir.path().join(".fastgate-settings");
+    fs::remove_dir_all(settings).expect("removed");
+    suite.run(&[]).reused(false, "the first run");
     // The first run wrote compiled files and pytest's own cache, which are no inputs.
-    suite.run(&["--cache"]).reused(true, "nothing changed");
+    suite.run(&[]).reused(true, "nothing changed");
     suite
         .run(&["--no-cache"])
         .reused(false, "asked for a fresh run");
 
     suite.write("data.txt", "two");
-    assert_eq!(suite.run(&["--cache"]).exit, 1, "a file a test reads");
+    assert_eq!(suite.run(&[]).exit, 1, "a file a test reads");
     suite.write("data.txt", "one");
-    suite.run(&["--cache"]).reused(true, "the edit was undone");
+    suite.run(&[]).reused(true, "the edit was undone");
     suite.write("conftest.py", "");
-    suite.run(&["--cache"]).reused(false, "a new conftest.py");
+    suite.run(&[]).reused(false, "a new conftest.py");
 
     git(suite.0.dir.path(), &["add", "."]);
     git(suite.0.dir.path(), &["commit", "-qm", "a conftest"]);
@@ -44,6 +47,6 @@ fn an_unchanged_suite_is_answered_from_its_pass_in_every_worktree() {
         suite.0.dir.path(),
         &["worktree", "add", "-q", "--detach", path],
     );
-    let ran = suite.run_in(&tree, &["--cache"]);
+    let ran = suite.run_in(&tree, &[]);
     ran.reused(true, "another worktree");
 }

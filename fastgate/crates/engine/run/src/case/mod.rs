@@ -102,12 +102,15 @@ impl CaseResult {
         self.retry_count_unknown || !self.earlier.is_empty()
     }
 
+    /// Whether the runner said that the case was not tried again.
     pub(crate) fn retry_free(&self) -> bool {
-        !self.retried()
-            && match self.reported {
-                Reported::Skipped => self.retries.unwrap_or(0) == 0,
-                _ => self.retries == Some(0),
-            }
+        self.shows_no_retry() && (self.retries.is_some() || self.reported == Reported::Skipped)
+    }
+
+    /// Whether nothing says that the case was tried again. A JUnit report has no field of its own
+    /// for a retry, so a report without one says nothing, and the exit code alone would say less.
+    pub(crate) fn shows_no_retry(&self) -> bool {
+        !self.retried() && self.retries.unwrap_or(0) == 0
     }
 
     /// The block a failing case gets in its target's log: its ID and outcome, the runner's

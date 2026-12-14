@@ -16,7 +16,7 @@ use std::num::NonZeroU32;
 #[serde(rename_all = "kebab-case")]
 pub enum CacheInputs {
     /// Every file that Git tracks or would add, and the ignored state that the runner's tests can
-    /// see. Such a pass is reused only with `--cache` or a written `[cache] reuse = true`.
+    /// see. An unchanged checkout answers from the last pass, and any edit runs the target again.
     #[default]
     Auto,
     /// The target reads nothing in the checkout but what its rules, `reads` and packages name.

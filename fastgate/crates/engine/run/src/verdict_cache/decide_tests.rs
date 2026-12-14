@@ -3,7 +3,7 @@
 //! many targets sharing one language tool query run it once, and a panicking snapshot worker never
 //! turns into a reused pass.
 
-use super::{Mode, Run, Scope};
+use super::{Run, Scope};
 use crate::contract::{Runner, Schedule};
 use crate::language::{Ask, Ignored, Language, Languages, PassInputs, ToolQuery};
 use crate::session::{Report, TargetReport};
@@ -183,13 +183,12 @@ impl Checkout {
                 run_id: "test-run",
                 dir,
                 languages,
-                mode: Mode::Rust,
                 shadow: false,
             },
             Box::new(move || Some(options.clone())),
         )
         .expect("verdict cache run");
-        run.sample = SampleRate::NEVER;
+        run.checks = super::check::Checks::Drawn;
         run
     }
 
@@ -304,6 +303,24 @@ fn file_edited_between_looks_refuses_only_its_readers() {
     assert!(notes["b"].1.state == VerdictState::Fresh);
     assert!(notes["c"].1.state == VerdictState::Reused);
     assert!(notes["d"].1.state == VerdictState::Reused);
+}
+
+/// Whatever runner a match is of, the run checks one of them all, and a later decision none.
+#[test]
+fn a_run_checks_one_of_its_matches_and_reuses_the_others() {
+    let checkout = Checkout::new(names("t", 4), |_| "shared.txt");
+    checkout.prime(&checkout.names);
+    let lang = StubRust::default();
+    let languages = Languages::new().with(&lang);
+    let run_dir = checkout.claim("draws");
+    let mut run = checkout.run(&checkout.home, &run_dir, &languages);
+    run.checks = super::check::Checks::One(SampleRate::ALWAYS);
+    let first = run.decide_all(&checkout.asked(&checkout.names[..3]));
+    assert_eq!((first.sampled.len(), first.reused.len()), (1, 2));
+    let drawn = first.sampled.first().expect("one");
+    assert!(run.decisions[drawn].1.state == VerdictState::Sampled);
+    let later = run.decide_all(&checkout.asked(&checkout.names[3..]));
+    assert_eq!((later.sampled.len(), later.reused.len()), (0, 1));
 }
 
 #[test]

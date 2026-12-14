@@ -12,6 +12,8 @@ pub(super) struct Counts {
     pub(super) failed: usize,
     pub(super) not_run: usize,
     pub(super) no_tests: usize,
+    /// The passed ones that were answered from their last pass.
+    pub(super) reused: usize,
 }
 
 impl Counts {
@@ -26,6 +28,8 @@ impl Counts {
             }
         }
         counts.selected = statuses.len();
+        let reused = rows(doc, "targets").filter(|row| crate::runview::reused::is(row));
+        counts.reused = reused.count();
         for status in statuses.into_values() {
             match status {
                 "passed" => counts.passed += 1,

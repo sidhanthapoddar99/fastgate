@@ -49,6 +49,7 @@ pub(super) fn list(cache: Option<&Folder>) -> io::Result<Vec<Disable>> {
         let name = name?;
         if let Ok(name) = name.to_str()
             && let Some(entry) = read(&dir, name)?
+            && crate::ordinary::remembered(&dir.path().join(name))
         {
             disabled.push(entry);
         }

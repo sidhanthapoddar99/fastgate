@@ -1434,7 +1434,7 @@
         {
           "type": "string",
           "const": "auto",
-          "description": "Every file that Git tracks or would add, and the ignored state that the runner's tests can\nsee. Such a pass is reused only with `--cache` or a written `[cache] reuse = true`."
+          "description": "Every file that Git tracks or would add, and the ignored state that the runner's tests can\nsee. An unchanged checkout answers from the last pass, and any edit runs the target again."
         },
         {
           "type": "string",

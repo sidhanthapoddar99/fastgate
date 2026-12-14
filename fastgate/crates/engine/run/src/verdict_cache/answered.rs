@@ -1,14 +1,18 @@
 //! What a run settles from its stored passes before it asks the queue for anything.
 //!
-//! A pass settled here speaks for the moment of this look: its inputs were read twice then, and
-//! nothing reads them again for this run. A target that is not settled, also one drawn for a
+//! A pass settled here speaks for the moment of this look: its inputs were read twice then. They
+//! are read once more only when other targets of the run ran, which may have written them. A
+//! target that is not settled, also one drawn for a
 //! verification sample, is decided again by the process that holds the run's grant.
 
-use super::Run;
-use crate::session::ReusedPass;
+use super::{Run, Snapshot, check::Checks, unix_now};
+use crate::session::{ReusedPass, run_redactor};
+use fastgate_cache::Unkeyable;
+use fastgate_cache::declared::RunInputs;
 use fastgate_cache::ordinary::VerdictNote;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 /// The settled targets of one run, and those that must run although a pass matches.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -19,6 +23,20 @@ pub struct Answered {
     /// The targets drawn for a verification sample: each runs fresh, however often it is decided.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     pub sampled: BTreeSet<String>,
+    /// When the look began, as Unix `(secs, nanos)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at: Option<(i64, i64)>,
+}
+
+/// What a run knows of an answered target whose files changed before the run ended.
+#[derive(Debug, Default)]
+pub struct Moved {
+    /// The first file or folder that changed, when it can be told.
+    pub path: Option<String>,
+    /// The name that `[cache] exclude` takes to leave it out, for one that Git ignores.
+    pub exclude: Option<String>,
+    /// Whether its passes are deleted, so the next run starts it.
+    pub forgotten: bool,
 }
 
 /// One settled target: its pass, the cases its runner skipped, and the note that says why.
@@ -55,6 +73,7 @@ impl Answered {
 impl Run<'_> {
     /// Decides each of `asked` before the run has a grant, and keeps the note of each one settled.
     pub fn answer(mut self, asked: &[(String, BTreeMap<String, String>)]) -> Answered {
+        let at = unix_now();
         self.draw_test_samples();
         let decided = self.decide_all(asked);
         let mut notes = self.keep_reused();
@@ -73,13 +92,95 @@ impl Run<'_> {
         Answered {
             passes: passes.collect(),
             sampled: decided.sampled,
+            at,
         }
     }
 
+    /// Those of `asked` whose pass no longer matches, because their files changed since the time
+    /// `since`, when the run was answered. Each comes with its environment and the steps above it.
+    /// Their passes are deleted, so the next run starts them: one that answered again and moved
+    /// again would never let a run end.
+    pub fn moved(
+        mut self,
+        asked: Vec<(String, BTreeMap<String, String>, Vec<String>)>,
+        since: Option<(i64, i64)>,
+    ) -> BTreeMap<String, Moved> {
+        self.checks = Checks::Drawn;
+        let names: Vec<String> = asked.iter().map(|(name, ..)| name.clone()).collect();
+        let mut alone = Vec::new();
+        for (name, environment, above) in asked {
+            self.above.insert(name.clone(), above);
+            alone.push((name, environment));
+        }
+        let still = self.decide_all(&alone).reused;
+        let gone = names.into_iter().filter(|name| !still.contains_key(name));
+        let told = gone.map(|name| {
+            let inputs = self
+                .pending
+                .get(&name)
+                .map(|pending| &pending.before.inputs);
+            let change = inputs
+                .zip(since)
+                .and_then(|(inputs, since)| self.change(inputs, since));
+            let (path, exclude) = change.unzip();
+            let forgotten = self.store.forget_verdicts(&name).is_ok();
+            let exclude = exclude.flatten();
+            (
+                name,
+                Moved {
+                    path,
+                    exclude,
+                    forgotten,
+                },
+            )
+        });
+        told.collect()
+    }
+
+    /// Why the pass of `target`, whose files stood still while it ran, is not stored all the same:
+    /// another target of the run wrote them before it began, and has moved them in an earlier run.
+    /// The next run would begin with this pass, and lose it to that target again.
+    pub(super) fn moves_each_run(&self, target: &str, before: &Snapshot) -> Option<Unkeyable> {
+        let began = self.starting_snapshots.get(target)?;
+        if *began == before.digest() || !self.store.files_move(target) {
+            return None;
+        }
+        let change = self.run_started;
+        let change = change.and_then(|since| self.change(&before.inputs, since));
+        let what = match &change {
+            Some((path, _)) => format!("`{path}`"),
+            None => "a file".to_owned(),
+        };
+        let exclude = match change {
+            Some((_, Some(name))) => {
+                format!(". If no test reads it, add `{name}` to `[cache] exclude`")
+            }
+            _ => String::new(),
+        };
+        Some(Unkeyable(format!(
+            "{what} changed after the run began and before the target did, as in an earlier run, \
+             so its pass is not stored{exclude}"
+        )))
+    }
+
+    /// A file that changed since `since`, and the name that leaves it out if Git ignores it.
+    fn change(&self, inputs: &RunInputs, since: (i64, i64)) -> Option<(String, Option<String>)> {
+        let shown = |path: &Path| {
+            let own = path.strip_prefix(&self.loaded.root).unwrap_or(path);
+            run_redactor(&self.loaded.config, None).apply(&own.display().to_string())
+        };
+        if let Some(path) = inputs.changed_since(since, 1).first() {
+            return Some((shown(path), None));
+        }
+        let (path, line) = inputs.whole()?.ignored_since(since)?;
+        Some((shown(&path), Some(line)))
+    }
+
     /// Runs each of `targets` fresh when a pass matches it, because an earlier decision of this run
-    /// drew it for a verification sample.
+    /// drew it for a verification sample. This one draws none, so a run draws once.
     pub fn sample(&mut self, targets: &BTreeSet<String>) {
         self.drawn.clone_from(targets);
+        self.checks = Checks::Drawn;
     }
 }
 
@@ -107,6 +208,7 @@ mod tests {
         Answered {
             passes: names.iter().map(|n| (n.clone(), answer.clone())).collect(),
             sampled: BTreeSet::new(),
+            at: None,
         }
     }
 

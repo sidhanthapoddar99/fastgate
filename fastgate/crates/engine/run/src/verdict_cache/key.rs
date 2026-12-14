@@ -9,7 +9,7 @@ use fastgate_base::env::{
 };
 use fastgate_workspace::config::keys::target::RunIgnored;
 use fastgate_workspace::config::{
-    Loaded, ROOT_WORD, Run, RustBuild, RustGroup, RustShare, RustTargets, RustTest,
+    Loaded, ROOT_WORD, Run, RunKind, RustBuild, RustGroup, RustShare, RustTargets, RustTest,
 };
 use serde::Serialize;
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
@@ -17,6 +17,28 @@ use std::{collections::BTreeMap, ffi::OsString, path::Path};
 /// Canonical bytes of `run`'s effective settings for the verdict key's `settings` part.
 pub(super) fn settings(run: &Run) -> Vec<u8> {
     run.settings.key_bytes()
+}
+
+/// Which build a key names for a target that takes its group's build only when the folder holds it.
+/// Nobody knows before the run which of the two that will be, and a feature of another member can
+/// make the difference between a pass and a failure, so each has a key of its own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Built {
+    /// The target's own packages, as it declares them. Every run asks for this pass.
+    Alone,
+    /// The whole group, whose pass answers a run that builds the group for certain.
+    Group,
+}
+
+impl Built {
+    /// Whether the build folder decides which of the two a run of the target makes.
+    pub(super) fn either(run: &Run) -> bool {
+        let RunKind::Rust(rust) = &run.kind else {
+            return false;
+        };
+        let group = rust.build.group.as_ref();
+        group.is_some_and(|group| group.only_held)
+    }
 }
 
 /// Structural identity of a Rust test target, serialized deterministically without `Debug`.
@@ -60,7 +82,7 @@ impl<'a> From<&'a RustGroup> for RustGroupAction<'a> {
             shares,
             // Every member's own settings are equal to these, and they are in its `settings` part.
             build_settings: _,
-            // A pass is kept only when the group's build made it, whichever run asked for that.
+            // It decides whether the key names the group at all.
             only_held: _,
         } = group;
         Self {
@@ -74,8 +96,9 @@ impl<'a> From<&'a RustGroup> for RustGroupAction<'a> {
 }
 
 /// Takes each struct apart by name, so a field added later does not compile until it enters the key
-/// here or is left out with its reason.
-fn rust_action_json(rust: &RustTest) -> String {
+/// here or is left out with its reason. The group stands in it when `built` says that its build
+/// makes the target's tests.
+fn rust_action_json(rust: &RustTest, built: Built) -> String {
     let RustTest {
         build,
         doc_only,
@@ -102,7 +125,10 @@ fn rust_action_json(rust: &RustTest) -> String {
         doc_only: *doc_only,
         features,
         filter: filter.as_deref(),
-        group: group.as_deref().map(RustGroupAction::from),
+        group: group
+            .as_deref()
+            .filter(|group| !group.only_held || built == Built::Group)
+            .map(RustGroupAction::from),
         manifest,
         manifest_declared,
         packages,
@@ -209,7 +235,7 @@ mod tests {
         let root = loaded.root.to_string_lossy().into_owned();
         let run = &loaded.config.runs["t"];
         let steps = around::steps(&loaded.config, &[], run);
-        let act = action(&loaded, "t", &steps)
+        let act = action(&loaded, "t", &steps, super::Built::Alone)
             .unwrap()
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
@@ -404,7 +430,7 @@ mod tests {
         let parts = load_fixture(
             "[target.t]\nrunner = \"parts\"\nparts = [\"u\"]\n[target.u]\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"opt-in\"\n",
         );
-        assert!(action(&parts, "t", &[]).is_none());
+        assert!(action(&parts, "t", &[], super::Built::Alone).is_none());
         let parts_def = &parts.project.target["t"].value;
         for &setting in TargetSetting::all() {
             assert!(!setting.participation(parts_def).in_pass_key);

@@ -99,6 +99,15 @@ impl Tests<'_> {
     ) -> Result<Outcome, Failure> {
         let left = self.left(answered);
         if left.targets.is_empty() {
+            // The gate's other rungs ran since, and one of them may have written a file.
+            let moved = self.with(self.picked, Some(answered), |work| {
+                work.answers_moved(self.home)
+            });
+            if !moved.is_empty() {
+                let told = moved.iter();
+                let told = told.map(|(name, moved)| machine::again::refusal(name, moved));
+                return Err(Failure(told.collect()));
+            }
             return self.reused(ctx, answered);
         }
         self.with(&left, Some(answered), |work| {
@@ -122,13 +131,12 @@ impl Tests<'_> {
         let opened = Checkout::new(&self.loaded.root);
         let commit = super::head_of(&opened);
         let selection = &self.picked.targets;
-        let mode = super::reuse::mode(self.args, self.loaded, selection);
         then(&machine::Work {
             selection,
             answered,
             commit: commit.as_deref(),
             worker_command: Some(&command),
-            reuse: mode.map(|mode| (mode, self.args)),
+            reuse: super::reuse::asked(self.args, &self.loaded.config).then_some(self.args),
             ..work(self.loaded, self.project, left, &run, &opened)
         })
     }

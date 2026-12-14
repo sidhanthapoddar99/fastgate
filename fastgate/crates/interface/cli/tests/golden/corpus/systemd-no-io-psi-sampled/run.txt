@@ -1,4 +1,4 @@
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache
 exit: Some(0)
 --- stdout
 fastgate run: 1 target · cases unknown · time unknown
@@ -6,7 +6,7 @@ fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · wai
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --json
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache --json
 exit: Some(0)
 --- stdout
 {
@@ -113,7 +113,8 @@ exit: Some(0)
       "passed": 1,
       "failed": 0,
       "not_run": 0,
-      "no_tests": 0
+      "no_tests": 0,
+      "reused": 0
     },
     "elapsed_ms": <live>,
     "first_failure": null
@@ -148,14 +149,14 @@ exit: Some(0)
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
     "input_snapshots": 0,
-    "files_hashed": 0,
-    "child_processes": 23,
+    "files_hashed": <live>,
+    "child_processes": <live>,
     "re_execs": 1
   }
 }
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run fail
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run fail --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: 1 target · cases unknown · time unknown
@@ -168,7 +169,7 @@ next: rerun fastgate run fail
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run fail --json
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run fail --no-cache --json
 exit: Some(1)
 --- stdout
 {
@@ -323,7 +324,8 @@ exit: Some(1)
       "passed": 0,
       "failed": 1,
       "not_run": 0,
-      "no_tests": 0
+      "no_tests": 0,
+      "reused": 0
     },
     "elapsed_ms": <live>,
     "first_failure": {
@@ -379,14 +381,14 @@ exit: Some(1)
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
     "input_snapshots": 0,
-    "files_hashed": 0,
-    "child_processes": 23,
+    "files_hashed": <live>,
+    "child_processes": <live>,
     "re_execs": 1
   }
 }
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache
 exit: Some(1)
 --- stdout
 fastgate run: 2 targets · about 2 cases · about <dur>
@@ -399,7 +401,7 @@ next: rerun fastgate run fail
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --json
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run --no-fail-fast --no-cache --json
 exit: Some(1)
 --- stdout
 {
@@ -592,7 +594,8 @@ exit: Some(1)
       "passed": 1,
       "failed": 1,
       "not_run": 0,
-      "no_tests": 0
+      "no_tests": 0,
+      "reused": 0
     },
     "elapsed_ms": <live>,
     "first_failure": {
@@ -648,8 +651,168 @@ exit: Some(1)
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
     "input_snapshots": 0,
-    "files_hashed": 0,
-    "child_processes": 52,
+    "files_hashed": <live>,
+    "child_processes": <live>,
+    "re_execs": 1
+  }
+}
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass
+exit: Some(0)
+--- stdout
+fastgate run: 1 target · about 1 case · about <dur>
+fastgate run: green · 1 target · 1 case · reused from the last pass, nothing ran, `--no-cache` runs fresh · <dur>
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
+--- stderr
+
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --json
+exit: Some(0)
+--- stdout
+{
+  "schema_version": 1,
+  "command": "run",
+  "ok": true,
+  "exit_code": 0,
+  "run_id": "<run>",
+  "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>",
+  "base": null,
+  "no_work": null,
+  "stopped": null,
+  "queue": "machine",
+  "width": 0,
+  "machine": {
+    "load_max": null,
+    "over_full": <live>
+  },
+  "targets": [
+    {
+      "name": "pass",
+      "status": "passed",
+      "tool": null,
+      "wall_ms": <live>,
+      "peak_bytes": null,
+      "peak_scope": "none",
+      "write_bytes": null,
+      "write_source": "unknown",
+      "write_reason": "reused verdict",
+      "build_placement": "disk",
+      "build_placement_reason": "reused verdict",
+      "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<run>/pass.log",
+      "cases": {
+        "selected": 1,
+        "passed": 1,
+        "failed": 0,
+        "not_run": 0,
+        "unjudged": 0,
+        "skipped": 0
+      },
+      "reused": {
+        "origin": "<run>",
+        "passed": 1
+      },
+      "cache": {
+        "state": "reused",
+        "why": "the action, tools, environment and inputs match a verified pass",
+        "origin": "<run>"
+      },
+      "settings": {
+        "build": {},
+        "run": {
+          "timeout_ms": 3600000
+        },
+        "schema": 2,
+        "sources": {
+          "timeout": {
+            "value": "60m",
+            "file": null,
+            "line": null,
+            "column": null,
+            "table": null,
+            "source": "built-in"
+          }
+        }
+      },
+      "cpu_ms": null,
+      "waiting_ms": null,
+      "effective_width": null,
+      "waiting_share": null,
+      "phases": {
+        "build_ms": null,
+        "build_cpu_ms": null,
+        "test_ms": null,
+        "lock_wait_ms": null
+      }
+    }
+  ],
+  "steps": [],
+  "left_out": [
+    {
+      "target": "fail",
+      "why": "not named"
+    }
+  ],
+  "cases": {
+    "selected": 1,
+    "passed": 1,
+    "failed": 0,
+    "not_run": 0,
+    "unjudged": 0,
+    "skipped": 0
+  },
+  "failures": [],
+  "truncated": false,
+  "root": "<project>",
+  "diagnostics": [],
+  "next": [
+    "fastgate times --slowest 10"
+  ],
+  "verdict": {
+    "state": "green",
+    "reason": "",
+    "targets": {
+      "selected": 1,
+      "passed": 1,
+      "failed": 0,
+      "not_run": 0,
+      "no_tests": 0,
+      "reused": 1
+    },
+    "elapsed_ms": <live>,
+    "first_failure": null
+  },
+  "estimate": {
+    "targets": 1,
+    "cases": 1,
+    "time_ms": <live>,
+    "finish_ms": <live>,
+    "queue": null
+  },
+  "effective_width": null,
+  "waiting_share": null,
+  "phases": {
+    "build_ms": null,
+    "build_cpu_ms": null,
+    "test_ms": null,
+    "lock_wait_ms": null
+  },
+  "log": {
+    "path": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
+    "report": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/report.json"
+  },
+  "stages": <live>,
+  "counts": {
+    "git_processes": 12,
+    "config_loads": 2,
+    "cargo_metadata_calls": 0,
+    "rustc_version_calls": 0,
+    "list_calls": 0,
+    "worker_processes": 0,
+    "case_temp_dirs": 0,
+    "poll_wakeups": <live>,
+    "input_snapshots": 2,
+    "files_hashed": <live>,
+    "child_processes": <live>,
     "re_execs": 1
   }
 }
@@ -694,7 +857,8 @@ exit: Some(2)
       "passed": 0,
       "failed": 0,
       "not_run": 0,
-      "no_tests": 0
+      "no_tests": 0,
+      "reused": 0
     },
     "elapsed_ms": <live>,
     "first_failure": null
@@ -747,7 +911,8 @@ exit: Some(2)
       "passed": 0,
       "failed": 0,
       "not_run": 0,
-      "no_tests": 0
+      "no_tests": 0,
+      "reused": 0
     },
     "elapsed_ms": <live>,
     "first_failure": null
@@ -761,7 +926,7 @@ exit: Some(2)
 }
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --write-cap 1073741824
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache --write-cap 1073741824
 exit: Some(0)
 --- stdout
 fastgate run: 1 target · about 1 case · about <dur>
@@ -769,7 +934,7 @@ fastgate run: green · 1 target · 1 case · <dur> · width <share> of 12 · wai
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --write-cap 1073741824 --json
+$ FG_TEST_COLD_MEMORY_MIB=512 fastgate run pass --no-cache --write-cap 1073741824 --json
 exit: Some(0)
 --- stdout
 {
@@ -877,7 +1042,8 @@ exit: Some(0)
       "passed": 1,
       "failed": 0,
       "not_run": 0,
-      "no_tests": 0
+      "no_tests": 0,
+      "reused": 0
     },
     "elapsed_ms": <live>,
     "first_failure": null
@@ -912,14 +1078,14 @@ exit: Some(0)
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
     "input_snapshots": 0,
-    "files_hashed": 0,
-    "child_processes": 23,
+    "files_hashed": <live>,
+    "child_processes": <live>,
     "re_execs": 1
   }
 }
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run pass
+$ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run pass --no-cache
 exit: Some(0)
 --- stdout
 fastgate run: 1 target · about 1 case · about <dur>
@@ -927,7 +1093,7 @@ fastgate run: green · 1 target · 1 case · <dur> · width unknown
 log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<run>/run.log
 --- stderr
 
-$ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run pass --json
+$ FG_TEST_COLD_MEMORY_MIB=512 FASTGATE_GUARD=off fastgate run pass --no-cache --json
 exit: Some(0)
 --- stdout
 {
@@ -1046,7 +1212,8 @@ exit: Some(0)
       "passed": 1,
       "failed": 0,
       "not_run": 0,
-      "no_tests": 0
+      "no_tests": 0,
+      "reused": 0
     },
     "elapsed_ms": <live>,
     "first_failure": null
@@ -1081,8 +1248,8 @@ exit: Some(0)
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
     "input_snapshots": 0,
-    "files_hashed": 0,
-    "child_processes": 13,
+    "files_hashed": <live>,
+    "child_processes": <live>,
     "re_execs": 1
   }
 }

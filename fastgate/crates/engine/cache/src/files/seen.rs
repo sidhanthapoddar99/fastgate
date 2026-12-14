@@ -67,6 +67,11 @@ impl Seen {
         }
     }
 
+    /// How many bytes a read of the file takes.
+    pub(super) fn size(&self) -> u64 {
+        self.behind.or(self.stamp).map_or(0, |stamp| stamp.size)
+    }
+
     pub(super) fn newest(&self) -> Option<Time> {
         let stamps = [self.stamp, self.behind].into_iter().flatten();
         stamps.map(|stamp| stamp.newest()).max()

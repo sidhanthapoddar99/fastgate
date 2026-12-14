@@ -13,9 +13,11 @@ use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
 /// Programs a command is likely to start without naming them. A system upgrade can replace one in
 /// its place, and then no other part of a command's key changes.
-const COMMAND_PROGRAMS: [&str; 13] = [
-    "bun", "c++", "cargo", "cc", "dotnet", "go", "java", "mise", "node", "python3", "rustc", "sh",
-    "uv",
+#[rustfmt::skip]
+const COMMAND_PROGRAMS: [&str; 34] = [
+    "bash", "bun", "c++", "cargo", "cc", "clang", "cmake", "deno", "dotnet", "g++", "gcc", "git",
+    "go", "java", "just", "ld", "make", "mise", "mvn", "ninja", "node", "npm", "perl", "php",
+    "pnpm", "python", "python3", "ruby", "rustc", "sh", "swift", "tsc", "uv", "yarn",
 ];
 
 /// The programs the Rust runner starts: Cargo, its compiler and the linker.

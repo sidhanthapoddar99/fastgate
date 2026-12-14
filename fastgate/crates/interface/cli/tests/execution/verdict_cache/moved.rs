@@ -1,0 +1,108 @@
+//! A target that its stored pass answered, and another target of the same run that then writes what
+//! the first one reads. The run ends without a result for the first, and the next runs end green.
+
+use super::whole::{COMMAND, Project, why};
+use crate::common::{document, target};
+use serde_json::Value;
+use std::fs;
+
+/// Writes when `.gitignore` hides `out`, so only the key of a target without a list holds it.
+fn writer(extra: &str) -> String {
+    format!(
+        "[target.writer]\nrunner = 'command'\ncommand = ['sh', 'write']\n\
+         cache-inputs = 'never'\n{extra}"
+    )
+}
+
+fn project(config: &str, write: &str) -> Project {
+    let project = Project::command(config);
+    project.write(".gitignore", "out/\n");
+    project.write("out/kept", "one");
+    project.write("write", write);
+    project
+}
+
+/// One run of both targets, and its exit.
+fn both(project: &Project) -> (Value, i32) {
+    let mut command = project.sample.kept_command();
+    let out = command.args(["run", "--json", "writer", "t"]).output();
+    document(&out.expect("the binary runs"))
+}
+
+/// A run whose writer moved the files of the answered `t`.
+#[track_caller]
+fn taken_back(project: &Project, file: &str) {
+    let (report, exit) = both(project);
+    assert_eq!(exit, 3, "{report}");
+    assert_eq!(target(&report, "writer")["status"], "passed", "{report}");
+    assert_ne!(target(&report, "t")["status"], "passed", "{report}");
+    let said = report["diagnostics"].as_array().expect("diagnostics");
+    let said = said.iter().find(|said| said["code"] == "FG6036");
+    let cause = said.and_then(|said| said["cause"].as_str()).expect("why");
+    for part in [file, "runs `t` fresh", "add `out` to `[cache] exclude`"] {
+        assert!(cause.contains(part), "{part}: {cause}");
+    }
+}
+
+/// A green run of both that starts `t`.
+#[track_caller]
+fn green_and_fresh(project: &Project) -> Value {
+    let before = project.ran();
+    let (report, exit) = both(project);
+    assert_eq!((exit, project.ran()), (0, before + 1), "{report}");
+    report
+}
+
+#[track_caller]
+fn green_and_reused(project: &Project) {
+    let before = project.ran();
+    let (report, exit) = both(project);
+    assert_eq!((exit, project.ran()), (0, before), "{report}");
+    assert!(!target(&report, "t")["reused"].is_null(), "{report}");
+}
+
+#[test]
+fn a_target_answered_before_another_one_wrote_its_files_is_no_pass() {
+    let config = format!("{COMMAND}{}", writer(""));
+    let project = project(&config, "echo x > out/made\n");
+    project.fresh_once("the first run");
+    taken_back(&project, "`out/made`");
+    // The files are again as they were, and the deleted pass does not answer for them once more.
+    fs::remove_file(project.root().join("out/made")).expect("removed");
+    green_and_fresh(&project);
+
+    project.write("write", "true\n");
+    project.fresh_once("the writer writes nothing now");
+    green_and_reused(&project);
+    // A folder for temporary files is no input, at the second look as at the first one.
+    let temp = tempfile::tempdir().expect("a folder");
+    let before = project.ran();
+    let mut command = project.sample.kept_command();
+    command.args(["run", "--json", "writer", "t"]);
+    let out = command.env("TMPDIR", temp.path()).output();
+    let (report, exit) = document(&out.expect("the binary runs"));
+    assert_eq!((exit, project.ran()), (0, before), "{report}");
+}
+
+/// The writer ends before `t` starts, so the files stand still while `t` runs. A pass stored then
+/// would answer the next run, and the writer would move its files again.
+#[test]
+fn a_file_that_each_run_writes_takes_back_one_pass_and_no_more() {
+    let share = "[share]\ncpu = '2'\nmemory = '1GiB'\n";
+    let wide = "threads = 2\n";
+    let config = format!("{share}{COMMAND}{wide}{}", writer(wide));
+    let project = project(&config, "echo x >> out/lines\n");
+    green_and_fresh(&project);
+    taken_back(&project, "`out/lines`");
+    for _ in 0..3 {
+        let report = green_and_fresh(&project);
+        assert!(
+            why(&report).contains("`out/lines` changed after the run began"),
+            "{report}"
+        );
+    }
+
+    project.write("write", "true\n");
+    green_and_fresh(&project);
+    green_and_reused(&project);
+}

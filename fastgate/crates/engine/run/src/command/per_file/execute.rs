@@ -213,7 +213,14 @@ fn junit_result(
     Ok(row)
 }
 
+/// How often the file's cases were tried again, or `None` when its report does not say.
 fn retry_proof(rows: &[CaseResult]) -> Option<usize> {
+    if !rows.iter().all(CaseResult::shows_no_retry) {
+        let counts = rows
+            .iter()
+            .map(|row| row.retries.unwrap_or(row.earlier.len()));
+        return Some(counts.max().unwrap_or(0).max(1));
+    }
     (rows.iter().any(|row| row.reported != Reported::Skipped)
         && rows.iter().all(CaseResult::retry_free))
     .then_some(0)

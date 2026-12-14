@@ -1,4 +1,5 @@
-//! A Rust target that always runs in full, in a project whose other Rust targets reuse passes.
+//! A Rust target that no pass answered all week, in a project whose other Rust targets reuse
+//! passes. Most often that is a target which any edit in the checkout runs again.
 
 use super::{Evidence, Saved, Suggestion, Try, Unit, Week, about, about_bytes};
 use crate::copy::quote;
@@ -8,7 +9,7 @@ use crate::model::sum::{Ratio, Sum, ratio};
 use crate::pages::setup::setting::changed;
 use fastgate_status::ConfigView;
 
-/// Lets a Rust target reuse its pass while its declared inputs stay the same.
+/// Lets a Rust target keep its pass over an edit outside its declared inputs.
 pub(in crate::pages::improve) const LINE: &str = "cache-inputs = \"declared\"";
 
 /// A target's name holds only letters, digits, `-` and `_`, so it needs no quotes.
@@ -23,7 +24,7 @@ pub fn suggested_config(target: &str) -> String {
 
 /// Fewer full runs than this say little about how often a target could reuse.
 const ENOUGH: usize = 10;
-/// A target with one of these set either reuses already, or never can.
+/// A target with one of these set either keeps its pass over such an edit already, or never can.
 const BLOCKS: [&str; 2] = ["cache-inputs", "case-wrap"];
 
 /// Nothing without the settings, which are only known of the project in view.
@@ -118,8 +119,8 @@ fn one(week: &Week<'_>, config: &ConfigView, r: &SpeedRow, rate: f64) -> Suggest
         now: Some(week.takes(r)),
         evidence: Evidence::Fair,
         why: format!(
-            "It reused no pass this week. Reuse skips {}% of the full runs of this project's \
-             other targets that have it.",
+            "It reused no pass this week, because any edit runs it again. Reuse skips {}% of \
+             the full runs of this project's other targets.",
             less.percent
         ),
         worked: less.worked(),
@@ -131,14 +132,14 @@ fn one(week: &Week<'_>, config: &ConfigView, r: &SpeedRow, rate: f64) -> Suggest
         )),
         careful: Some((
             "Use --no-cache until it has agreed over some days of real changes.",
-            "With the line in place, every other run and gate reuses passes at once. A file that \
-             the target reads but does not declare can change, and the old pass would still count.",
+            "Without the line any edit runs the target again. With it, a file that the target \
+             reads but does not declare can change, and the old pass would still count.",
         )),
         ..Suggestion::new("reuse", &unit, place, change)
     }
 }
 
-/// It skips nothing. Without the config line it only says that the target cannot reuse. A wrong
+/// It skips nothing. Without the config line it compares by the whole checkout instead. A wrong
 /// pass shows only after a change to a file that is read and not declared, so two runs in a row
 /// prove nothing.
 fn compare(target: &str) -> Try {
@@ -157,7 +158,7 @@ fn is_rust(config: &ConfigView, target: &str) -> bool {
     found.is_some_and(|r| r.value.trim_matches('"') == "rust")
 }
 
-/// Whether nothing in its settings turns reuse on already, or forbids it.
+/// Whether nothing in its settings declares its inputs already, or forbids reuse.
 fn allowed(config: &ConfigView, target: &str) -> bool {
     let table = format!("target.{target}.");
     let own = config.rows.iter().filter(|r| changed(r));

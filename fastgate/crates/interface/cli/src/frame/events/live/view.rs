@@ -297,7 +297,10 @@ fn counted(doc: &Value, details: &mut Vec<Fact>) {
     if n("not_run") > 0 {
         details.push(Fact::dim(format!("{} not run", count(n("not_run")))));
     }
-    if doc["targets"].as_array().is_some_and(|t| !t.is_empty()) {
+    let reused = crate::runview::reused::text(&doc["targets"]);
+    let ran = reused.is_none() || doc["width"].as_u64() != Some(0);
+    details.extend(reused.map(Fact::plain));
+    if ran && doc["targets"].as_array().is_some_and(|t| !t.is_empty()) {
         details.push(Fact::dim(busy_text(doc, doc["width"].as_u64())));
     }
 }

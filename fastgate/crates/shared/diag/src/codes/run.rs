@@ -238,6 +238,32 @@ its own. Its result is right. Only the time that sharing saves is lost.",
     next: Some("fastgate config explain rust.test.share-builds"),
 };
 
+pub const REUSED_PASS_MOVED: Code = Code {
+    id: "FG6036",
+    exit: ExitClass::CouldNotRun,
+    title: "the files of a reused pass changed during the run",
+    explain: "A target was answered from its last pass, and other targets of the same run then ran. \
+The files the answered target depends on changed meanwhile, so its pass says nothing about the code \
+as it is now. Run again: the pass is deleted, so the next run runs the target fresh. When a run \
+writes such a file each time, that run stores no pass of the target, so the target runs each time. \
+Name the file or its folder in `[cache] exclude` if no test reads it, or give the target \
+`cache-inputs = \"never\"`.",
+    next: Some("fastgate run"),
+};
+
+pub const STORED_PASS_WRONG: Code = Code {
+    id: "FG6037",
+    exit: ExitClass::CouldNotRun,
+    title: "a stored pass did not hold",
+    explain: "About one run in a hundred starts one target although its last pass still matches, to \
+check that reuse can be trusted. This time the fresh run gave another result, and that result \
+counts. Either the test is flaky, or it depends on something that fastgate does not watch: a \
+service, the network, the time, or a file outside the project. fastgate deletes the target's stored \
+passes. After a second time within 30 days the target reuses no pass for 30 days. Fix the test, or \
+give the target `cache-inputs = \"never\"`.",
+    next: Some("fastgate run"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -263,4 +289,6 @@ pub const ALL: &[&Code] = &[
     &BAD_GUARD,
     &SHARED_BUILD_CHANGED,
     &BUILDS_NOT_SHARED,
+    &REUSED_PASS_MOVED,
+    &STORED_PASS_WRONG,
 ];

@@ -48,6 +48,8 @@ Every fastgate error and warning carries a stable code, such as `FG6021`, with i
 | FG6024 | 3 | a runner's program could not start | install the tool the target needs. For Rust, the hint names `mise install` even when the cause is a missing `Cargo.lock`, so read the log first. As a warning, FG6024 names scratch folders of other runs the sweep could not retire; it leaves the exit code alone, and the sweep retries them on the next run |
 | FG6026 | 3 | `run --changed` found no change, so nothing was checked | run `fastgate run` for every default target, or name targets |
 | FG6031 | 3 | the memory guard cannot start: no user systemd | on CI, follow `09_wiring.md` § In CI; on a workstation, fix user systemd and ask the user |
+| FG6036 | 3 | a target was answered from its last pass, and its files changed while the others ran | run again: the pass is deleted, so the next run runs the target fresh. The cause names the first file or folder that changed. When a run writes it each time and no test reads it, add it to `[cache] exclude` |
+| FG6037 | 0 | warning: a fresh run did not repeat a stored pass, so the pass was deleted | the fresh result counts. Find what decides it that fastgate does not watch (`04_cache.md` § What no key holds), or the flaky test |
 | FG8024 | 3 | the run was stopped for memory | `fastgate queue` and `fastgate status --machine` show the pressure; run again when memory is free |
 | FG8027 | 1 | a failed job hit its own memory cap | rerun with a larger grant: `fastgate queue exec --memory <size>` |
 | FG8035 | 0 | warning: the run reached its memory limit | nothing: a large build's files fill it, and the result holds. If a test can skip itself after an error, read the log |

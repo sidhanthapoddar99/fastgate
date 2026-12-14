@@ -19,7 +19,7 @@ Runs a list of targets and judges them: the runner contract a language crate fil
 | `process` | `Launcher`, `Finished`, `Ended`, `Captured`, `NativeCase`, `GRACE` and `finish_case_group`: start a target's children in its slice, log every line with secrets hidden, and kill a tree that runs past its cap or outlives its child; `redact::Redactor` and `busy`, the CPU time a target's slice charged |
 | `placement` | `Placement`: where a target's build outputs went, on disk or in a RAM directory |
 | `width` | `split`, `leaf_width`, `test_width` and `TooWide`: how a lease's threads split across the targets ready to start |
-| `verdict_cache` | `Run`, `Scope`, `Reload` and `Notes`: the run's reused verdicts, which never replace the runner's judgment |
+| `verdict_cache` | `Run`, `Scope`, `Reload` and `Notes`: the run's reused verdicts, which never replace the runner's judgment, and the check that now and then runs one of them fresh |
 
 `junit`, `driver` and `verdict` are also at the crate root, with `CaseId`, `CaseResult`, `Reported`, `CaseStatus`, `TargetStatus` and `Why`.
 

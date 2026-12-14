@@ -1,0 +1,50 @@
+//! The targets of a run that were answered from their last pass, so nothing of them ran.
+
+use crate::runview::model::human::count;
+use serde_json::Value;
+
+/// How to run them all the same, for a person who does not trust the answer.
+const FRESH: &str = "`--no-cache` runs fresh";
+
+/// Whether the target in a report reused its pass, all of it.
+pub(in crate::runview) fn is(target: &Value) -> bool {
+    target["reused"]["origin"].is_string()
+}
+
+/// `reused from the last pass, so nothing ran, …` or `2 of 3 targets reused, …`, over the targets of
+/// a report. `None` when each of them ran.
+pub(crate) fn text(targets: &Value) -> Option<String> {
+    let targets = targets.as_array().map_or(&[][..], Vec::as_slice);
+    let reused = targets.iter().filter(|target| is(target)).count();
+    let all = targets.len();
+    match reused {
+        0 => None,
+        _ if reused == all => Some(format!("reused from the last pass, nothing ran, {FRESH}")),
+        _ => Some(format!(
+            "{} of {} reused, {FRESH}",
+            count(reused),
+            count(all)
+        )),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::text;
+    use serde_json::json;
+
+    #[test]
+    fn a_person_reads_that_a_pass_was_reused_and_how_to_run_fresh() {
+        let ran = json!({"name": "a", "status": "passed"});
+        let reused = json!({"name": "b", "reused": {"origin": "r", "passed": 1}});
+        assert_eq!(text(&json!([ran])), None);
+        assert_eq!(text(&json!(null)), None);
+        let all = text(&json!([reused, reused])).expect("a text");
+        assert_eq!(
+            all,
+            "reused from the last pass, nothing ran, `--no-cache` runs fresh"
+        );
+        let part = text(&json!([ran, reused])).expect("a text");
+        assert_eq!(part, "1 of 2 reused, `--no-cache` runs fresh");
+    }
+}

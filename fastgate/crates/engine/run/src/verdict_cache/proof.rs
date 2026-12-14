@@ -1,6 +1,9 @@
-//! The masked JUnit report and the judgment must both prove a zero-retry pass.
+//! What a pass must prove before it is kept: every case passed or was skipped, and none was tried
+//! again. A JUnit report that says nothing of retries is kept, as a command with no report at all
+//! is kept by its exit code; one that shows a retry never is.
 
 use super::Run;
+use crate::CaseResult;
 use crate::session::TargetReport;
 use fastgate_cache::{
     input::{InputKind, InputStamp, declared_input},
@@ -21,7 +24,12 @@ impl Run<'_> {
             let (pass, stamp) = self.reported_pass(target)?;
             return Some((pass, Some(stamp)));
         }
-        let (counts, names) = judged_pass(target)?;
+        // A JUnit report has no field of its own for a retry; every other runner counts them.
+        let once = match &run.kind {
+            RunKind::PerFile(per_file) if per_file.junit => CaseResult::shows_no_retry,
+            _ => CaseResult::retry_free,
+        };
+        let (counts, names) = judged_pass(target, once)?;
         let pass = VerdictPass {
             origin: self.run_id.into(),
             counts,
@@ -31,7 +39,7 @@ impl Run<'_> {
     }
 
     fn reported_pass(&self, target: &TargetReport) -> Option<(VerdictPass, InputStamp)> {
-        let counts = pass_counts(target)?;
+        let counts = pass_counts(target, CaseResult::shows_no_retry)?;
         // The target's folder lies beside its log, which for a part is below its parent's folder.
         let folder = target.log.parent()?.join(&target.name);
         if !folder.starts_with(self.dir.path()) {
@@ -49,7 +57,7 @@ impl Run<'_> {
             .count()
             != counts.passed.get()
             || rows.len().checked_sub(counts.passed.get())? != counts.skipped
-            || rows.iter().any(|row| !row.zero_retry())
+            || rows.iter().any(|row| !row.shows_no_retry())
             || stamp != declared_input(&self.loaded.root, path, InputKind::NativeContent).ok()?
         {
             return None;
@@ -80,25 +88,25 @@ struct ReportRow {
 }
 
 impl ReportRow {
-    fn zero_retry(&self) -> bool {
+    fn shows_no_retry(&self) -> bool {
         use crate::Reported;
         !self.id.0.is_empty()
             && !self.retry_count_unknown
-            && match self.reported {
-                Reported::Passed => self.retries == Some(0),
-                Reported::Skipped => self.retries.unwrap_or(0) == 0,
-                _ => false,
-            }
+            && matches!(self.reported, Reported::Passed | Reported::Skipped)
+            && self.retries.unwrap_or(0) == 0
     }
 }
 
 /// The counts and case names of a complete pass judged from the target's own cases: every case
-/// passed or skipped, none retried.
-pub(super) fn judged_pass(target: &TargetReport) -> Option<(PassCounts, Vec<String>)> {
+/// passed or skipped, and each ran `once`.
+pub(super) fn judged_pass(
+    target: &TargetReport,
+    once: fn(&CaseResult) -> bool,
+) -> Option<(PassCounts, Vec<String>)> {
     if target.status != crate::verdict::TargetStatus::Passed || target.reused.is_some() {
         return None;
     }
-    let counts = pass_counts(target)?;
+    let counts = pass_counts(target, once)?;
     let names = target
         .cases
         .iter()
@@ -107,14 +115,13 @@ pub(super) fn judged_pass(target: &TargetReport) -> Option<(PassCounts, Vec<Stri
     Some((counts, names))
 }
 
-fn pass_counts(target: &TargetReport) -> Option<PassCounts> {
-    if target.exit() != 0
-        || !target.parts.is_empty()
-        || target
-            .cases
-            .iter()
-            .any(|row| !crate::case::proves_zero_retry_pass(std::slice::from_ref(&row.result)))
-    {
+/// The counts of a target whose every case passed, each `once` by what its runner said of it.
+fn pass_counts(target: &TargetReport, once: fn(&CaseResult) -> bool) -> Option<PassCounts> {
+    let passed = |row: &crate::verdict::Judged| {
+        let result = &row.result;
+        !result.id.0.is_empty() && result.reported == crate::Reported::Passed && once(result)
+    };
+    if target.exit() != 0 || !target.parts.is_empty() || !target.cases.iter().all(passed) {
         return None;
     }
     Some(PassCounts {
@@ -174,9 +181,13 @@ pub(super) fn built_other_than_keyed(
     run: Option<&fastgate_workspace::config::Run>,
     built: Option<&'static str>,
 ) -> bool {
-    let planned_group = matches!(
-        run.map(|run| &run.kind),
-        Some(fastgate_workspace::config::RunKind::Rust(rust)) if rust.build.group.is_some()
-    );
-    planned_group && built != Some("group")
+    let Some(RunKind::Rust(rust)) = run.map(|run| &run.kind) else {
+        return false;
+    };
+    match &rust.build.group {
+        None => false,
+        // Either build may be made, and each has its own key.
+        Some(group) if group.only_held => !matches!(built, Some("group" | "alone")),
+        Some(_) => built != Some("group"),
+    }
 }

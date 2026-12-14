@@ -31,19 +31,14 @@ impl Work<'_> {
         let whole = self.filter.is_none() && self.write_cap.is_none();
         let nested = queue.child_memory_budget().is_some();
         let may = whole && !nested && Results::holds_a_pass(home, self.project);
-        let Some((mode, args)) = self.reuse.filter(|_| may) else {
+        let Some(args) = self.reuse.filter(|_| may) else {
             return Answered::default();
         };
-        // No decision reads or writes the run's own folder, which its worker claims later.
-        let logs = home.project_dir(Area::Logs, self.project);
-        let dir = logs
-            .ok()
-            .and_then(|(dir, _)| Folder::open_private(&dir).ok());
-        let (false, Some(dir)) = (reuse::shadow(args), dir) else {
+        let (false, Some(dir)) = (reuse::shadow(args), self.looking_from(home)) else {
             return Answered::default();
         };
         let _span = fastgate_base::trace::span("coordinator_reuse");
-        self.deciding(home, &dir, (mode, args), |verdicts, planned, languages| {
+        self.deciding(home, &dir, args, |verdicts, planned, languages| {
             let Some(verdicts) = verdicts else {
                 return Answered::default();
             };
@@ -63,6 +58,13 @@ impl Work<'_> {
             }
             answered
         })
+    }
+
+    /// The folder that a look names as the run's own, which its worker claims later. No decision
+    /// reads or writes it.
+    pub(super) fn looking_from(&self, home: &Home) -> Option<Folder> {
+        let (dir, _) = home.project_dir(Area::Logs, self.project).ok()?;
+        Folder::open_private(&dir).ok()
     }
 
     /// The outcome of a run with ID `run` whose `report` holds reused targets alone, and its
@@ -86,7 +88,7 @@ impl Work<'_> {
             report,
             run_id: run,
             run_dir: dir.path(),
-            max_output: self.reuse.map_or(0, |(_, args)| max_output(args)),
+            max_output: self.reuse.map_or(0, max_output),
             rerun: self.rerun,
         };
         // What a worker warns of before its target runs.

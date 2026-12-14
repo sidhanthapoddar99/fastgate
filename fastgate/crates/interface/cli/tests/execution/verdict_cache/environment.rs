@@ -195,11 +195,11 @@ fn a_terminals_own_values_share_a_verdict_and_an_unknown_one_is_named() {
             "printf '%s %s\\n' \"${HC_TERMINAL_ID-unset}\" \"${FG_FIXTURE_SESSION-unset}\" > \"$git_dir/session\"\nprintf '%s\\n' \"$VARIANT\"",
         ),
     );
-    let invoke = |terminal, unknown, cache| {
+    let invoke = |terminal, unknown, cache: bool| {
         let mut command = f.command("one");
         command.args(["run", "--json", "t"]);
-        if cache {
-            command.arg("--cache");
+        if !cache {
+            command.arg("--no-cache");
         }
         command.env("FG_FIXTURE_SESSION", unknown);
         for name in ["HC_TERMINAL_ID", "OLDPWD", "SHLVL"] {

@@ -2,18 +2,18 @@
 //! add, and the ignored state that its runner can see. Only an `ignore` rule takes a file that Git
 //! tracks out, and `[cache] exclude` any other one, because both say that no target reads it.
 
+mod kept;
 mod made;
 
 use super::listing::Listing;
-use super::{Derived, Request, Sees, covered_units, explicit, refusal};
+use super::{Derived, Request, Sees, refusal};
 use crate::Unkeyable;
 use crate::files::ignored::{Entries, Ignored, Wanted, Where};
-use crate::files::{Files, Kind};
-use crate::globs::GlobScope;
-use fastgate_workspace::select::{Pattern, RuleAction};
+use crate::files::{HEAD_LOG, Kind};
+use fastgate_workspace::select::Pattern;
+use kept::{Kept, kept, reads};
 use made::Made;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -25,41 +25,9 @@ type IgnoredCell = Arc<OnceLock<Result<Arc<Ignored>, Unkeyable>>>;
 pub(super) struct Shared {
     kept: OnceLock<Arc<Kept>>,
     entries: OnceLock<Result<Entries, Unkeyable>>,
+    /// The folders that listed links lead to.
+    linked: OnceLock<Vec<PathBuf>>,
     ignored: Mutex<Vec<(Wanted, IgnoredCell)>>,
-}
-
-/// The listed files but those that are no input.
-struct Kept {
-    files: Arc<Files>,
-    /// Relative to the checkout's top.
-    without: BTreeSet<PathBuf>,
-    digest: OnceLock<[u8; 32]>,
-    revisions: OnceLock<[u8; 32]>,
-}
-
-impl Kept {
-    fn new(files: &Arc<Files>, without: BTreeSet<PathBuf>) -> Arc<Self> {
-        Arc::new(Self {
-            files: Arc::clone(files),
-            without,
-            digest: OnceLock::new(),
-            revisions: OnceLock::new(),
-        })
-    }
-
-    fn holds(&self, path: &Path) -> bool {
-        !self.without.contains(path)
-    }
-
-    fn digest(&self) -> [u8; 32] {
-        let keep = |path: &Path| self.holds(path);
-        *self.digest.get_or_init(|| self.files.digest(&keep))
-    }
-
-    fn revisions(&self) -> [u8; 32] {
-        let keep = |path: &Path| self.holds(path);
-        *self.revisions.get_or_init(|| self.files.revisions(&keep))
-    }
 }
 
 /// The whole checkout as one target's key holds it.
@@ -82,8 +50,9 @@ impl Whole {
         if let Some((_, why)) = refused.find(|(path, _)| kept.holds(path)) {
             return Err(Unkeyable(why.into()));
         }
-        let folders = folders(listing, derived.folders)?;
-        let wanted = wanted(request, listing, (folders, sees))?;
+        // A folder outside the checkout is refused, because no file there is keyed.
+        let folders = super::inside(listing.files().root(), derived.folders)?;
+        let wanted = wanted(request, listing, (folders, sees), until)?;
         Ok(Self {
             kept,
             made: Made::of(request, listing)?,
@@ -120,7 +89,9 @@ impl Whole {
         let counts = |path: &&PathBuf| {
             (self.kept.holds(path) || after.kept.holds(path)) && !self.rewritten(after, path)
         };
-        if let Some(path) = after.moved.iter().find(counts) {
+        let head = Path::new(HEAD_LOG);
+        let mut moved = after.moved.iter().filter(|path| *path != head);
+        if let Some(path) = moved.find(counts) {
             let shown = path.display();
             return Err(refusal(&match self.kept.files.file(path) {
                 Some(_) => format!("`{shown}` changed during the command"),
@@ -132,10 +103,16 @@ impl Whole {
         }
         if let Some(path) = self.ignored.moved(&after.ignored).first() {
             return Err(refusal(&format!(
-                "the ignored `{}` changed during the command. If no test reads it, add its name \
-                 to `[cache] exclude`",
-                path.display()
+                "the ignored `{}` changed during the command. If no test reads it, add `{}` to \
+                 `[cache] exclude`",
+                path.display(),
+                after.ignored.line(path)
             )));
+        }
+        if after.moved.iter().any(|path| path == head) {
+            return Err(refusal(
+                "Git's HEAD moved during the command, so files may have come and gone",
+            ));
         }
         if self.parts() != after.parts() {
             return Err(refusal("the checkout changed during the command"));
@@ -154,6 +131,7 @@ impl Whole {
         for (_, part) in self.parts() {
             hash.update(part);
         }
+        hash.update(self.ignored.revisions());
         hash.update(match self.made.nothing() {
             true => self.kept.revisions(),
             false => {
@@ -161,6 +139,14 @@ impl Whole {
                 self.kept.files.revisions(&keep)
             }
         });
+    }
+
+    /// A path that Git ignores and that changed at or after the time `since`, with the name that
+    /// `[cache] exclude` takes to leave it out. The folder stands for a file that is gone.
+    pub fn ignored_since(&self, since: (i64, i64)) -> Option<(PathBuf, String)> {
+        let path = self.ignored.changed_since(self.kept.files.root(), since)?;
+        let line = self.ignored.line(&path);
+        Some((path, line))
     }
 
     /// Up to `limit` files of the key that changed at or after the time `since`.
@@ -174,63 +160,11 @@ impl Whole {
     }
 }
 
-/// The checkout's files but those an `ignore` rule covers. A rule says that no check reads a file,
-/// so the target's own `reads` bring one back.
-fn kept(request: &Request<'_>, listing: &Listing<'_>) -> Result<Arc<Kept>, Unkeyable> {
-    let files = listing.files();
-    let all = listing
-        .whole
-        .kept
-        .get_or_init(|| Kept::new(files, covered(listing)));
-    if all.without.is_empty() {
-        return Ok(Arc::clone(all));
-    }
-    let model = request.compiled.model();
-    let units = covered_units(request.compiled, &request.targets);
-    let reads = units.iter().flat_map(|unit| &model.targets[*unit].reads);
-    let reads: Vec<Pattern> = reads.chain(request.around.reads).cloned().collect();
-    let reads = GlobScope::new(&explicit::with_folders(listing.root(), &reads))?;
-    let prefix = &listing.place.repo.prefix;
-    let read = |path: &PathBuf| {
-        let own = path.strip_prefix(prefix);
-        own.is_ok_and(|path| reads.includes(path))
-    };
-    if !all.without.iter().any(read) {
-        return Ok(Arc::clone(all));
-    }
-    let without = all.without.iter().filter(|path| !read(path));
-    Ok(Kept::new(files, without.cloned().collect()))
-}
-
-/// The files whose first rule is an `ignore` rule.
-fn covered(listing: &Listing<'_>) -> BTreeSet<PathBuf> {
-    let compiled = listing.place.compiled;
-    let rules = &compiled.model().rules;
-    let ignores = |rule: usize| matches!(rules[rule].action, RuleAction::Ignore);
-    if !(0..rules.len()).any(ignores) {
-        return BTreeSet::new();
-    }
-    let prefix = &listing.place.repo.prefix;
-    let covered = listing.files().paths().filter(|path| {
-        // A rule names paths below the project's own folder.
-        let own = path.strip_prefix(prefix).ok();
-        let own = own.and_then(fastgate_base::path::slashes);
-        let hit = own.and_then(|own| compiled.rules().first(&own).map(|hit| hit.rule));
-        hit.is_some_and(ignores)
-    });
-    covered.map(PathBuf::from).collect()
-}
-
-/// The folders that a language derived, relative to the checkout's top. One outside the checkout
-/// is refused, because no file there is keyed.
-fn folders(listing: &Listing<'_>, folders: &[PathBuf]) -> Result<Vec<PathBuf>, Unkeyable> {
-    super::inside(listing.files().root(), folders)
-}
-
 fn wanted(
     request: &Request<'_>,
     listing: &Listing<'_>,
     (folders, sees): (Vec<PathBuf>, Sees),
+    until: Instant,
 ) -> Result<Wanted, Unkeyable> {
     let target = |name: &&str| request.project.target.get(*name);
     let own = request.targets.iter().filter_map(target);
@@ -244,20 +178,38 @@ fn wanted(
         })
     });
     let every = matches!(sees, Sees::Everything);
-    let seen = match sees {
-        Sees::Everything => Where::All,
-        Sees::Folders => Where::Within(folders),
-    };
+    // A link that Git tracks leads its readers to the folder behind it, ignored or not.
+    let linked = listing
+        .whole
+        .linked
+        .get_or_init(|| listing.files().linked_folders());
+    let entries = entries(listing, until)?;
+    let (whole, beside) = linked
+        .iter()
+        .cloned()
+        .partition(|folder| entries.hide(folder));
     Ok(Wanted {
         node: every,
         python: every,
         vendor: every,
-        built: seen.clone(),
-        loose: seen,
+        programs: every,
+        seen: match sees {
+            Sees::Everything => Where::All,
+            Sees::Folders => Where::Within([folders, beside].concat()),
+        },
         project: PathBuf::from(&listing.place.repo.prefix),
         also: also.collect::<Result<_, Unkeyable>>()?,
+        reads: reads(request),
+        whole,
         made: request.around.made.to_vec(),
     })
+}
+
+/// What Git ignores, asked once for all targets of the moment.
+fn entries<'l>(listing: &'l Listing<'_>, until: Instant) -> Result<&'l Entries, Unkeyable> {
+    let entries = &listing.whole.entries;
+    let entries = entries.get_or_init(|| listing.files().ignored_entries(until));
+    entries.as_ref().map_err(Clone::clone)
 }
 
 /// The ignored state as `wanted` asks for it, read once for every target that asks the same.
@@ -266,14 +218,11 @@ fn ignored(
     wanted: Wanted,
     until: Instant,
 ) -> Result<Arc<Ignored>, Unkeyable> {
-    let Shared {
-        entries, ignored, ..
-    } = &listing.whole;
     let files = listing.files();
-    let entries = entries.get_or_init(|| files.ignored_entries(until));
-    let entries = entries.as_ref().map_err(Clone::clone)?;
+    let entries = entries(listing, until)?;
     let cell = {
-        let mut cells = ignored.lock().unwrap_or_else(PoisonError::into_inner);
+        let cells = listing.whole.ignored.lock();
+        let mut cells = cells.unwrap_or_else(PoisonError::into_inner);
         match cells.iter().find(|(known, _)| *known == wanted) {
             Some((_, cell)) => Arc::clone(cell),
             None => {

@@ -82,6 +82,16 @@ impl Verdict {
         attempt
     }
 
+    /// Two wrong passes turn the target's reuse off.
+    fn disable(&self, attempt: &Attempt) {
+        for _ in 0..2 {
+            let store = &self.fixture.store;
+            store
+                .distrust_verdict(attempt, "the sampled run disagreed")
+                .unwrap();
+        }
+    }
+
     /// A disabled target refuses reuse and refuses to publish a pass from its last attempt.
     fn assert_disabled(&self, key: &VerdictKey, last: &Attempt) {
         assert!(matches!(self.decision(key), Lookup::Disabled));
@@ -152,10 +162,7 @@ fn sampled_disagreement_disables_the_target_across_recipes() {
     let sampled = v.sample(&key, "first");
     assert!(v.fixture.store.confirm_verdict(&sampled));
 
-    v.fixture
-        .store
-        .disable_verdict(&sampled, "the sampled run disagreed")
-        .unwrap();
+    v.disable(&sampled);
 
     assert!(v.fixture.store.disabled("t").exists());
     v.assert_disabled(&key, &sampled);
@@ -179,10 +186,7 @@ fn a_disable_refuses_an_in_flight_pass() {
     .unwrap();
     let sampled = v.sample(&other, "sampled");
 
-    v.fixture
-        .store
-        .disable_verdict(&sampled, "the sampled run disagreed")
-        .unwrap();
+    v.disable(&sampled);
 
     assert!(!v.fixture.store.confirm_verdict(&in_flight));
     assert_eq!(
@@ -193,36 +197,51 @@ fn a_disable_refuses_an_in_flight_pass() {
     assert!(matches!(v.decision(&key), Lookup::Disabled));
 }
 
+/// One red run can be a flaky test, so the first one costs the target only the passes it has.
 #[test]
-fn a_second_disagreeing_sample_keeps_the_first_reason() {
+fn the_first_wrong_pass_deletes_them_all_and_the_second_turns_reuse_off_for_a_month() {
     let v = Verdict::new();
     let inputs = v.inputs(&["input"], "unchanged");
     let key = v.key(&inputs);
-    v.remember(
-        &attempt(&v.fixture.store, &v.root, "t", &key),
-        &key,
-        "sampled",
-    )
-    .unwrap();
-    let first = v.sample(&key, "sampled");
-    let second = v.sample(&key, "sampled");
+    let bound = attempt(&v.fixture.store, &v.root, "t", &key);
+    let distrust = |why: &str| v.fixture.store.distrust_verdict(&bound, why);
+    let keep = || v.remember(&bound, &key, "kept");
 
-    v.fixture
-        .store
-        .disable_verdict(&first, "first disagreement")
-        .unwrap();
-    v.fixture
-        .store
-        .disable_verdict(&second, "second disagreement")
-        .unwrap();
+    keep().unwrap();
+    assert_eq!(distrust("first"), Ok(Distrust::Dropped));
+    assert!(matches!(v.decision(&key), Lookup::Miss(_)));
+    keep().unwrap();
+    assert!(matches!(v.decision(&key), Lookup::Hit(_)));
 
-    let marker: serde_json::Value =
-        serde_json::from_slice(&fs::read(v.fixture.store.disabled("t")).unwrap()).unwrap();
+    // Passes whose files moved go too, and that says nothing against them.
+    assert!(!v.fixture.store.files_move("t"));
+    v.fixture.store.forget_verdicts("t").unwrap();
+    assert!(v.fixture.store.files_move("t"));
+    assert!(matches!(v.decision(&key), Lookup::Miss(_)));
+
+    // A first time that is long ago is forgotten.
+    let old = |path: PathBuf| {
+        let month = std::time::Duration::from_secs(31 * 86_400);
+        let file = fs::File::open(path).unwrap();
+        file.set_modified(std::time::SystemTime::now() - month)
+            .unwrap();
+    };
+    let disabled = v.fixture.store.disabled("t");
+    let name = disabled.file_name().unwrap().to_str().unwrap();
+    old(disabled.with_file_name(name.replace("disabled-", "doubted-")));
+    assert_eq!(distrust("another first"), Ok(Distrust::Dropped));
+
+    assert_eq!(distrust("second"), Ok(Distrust::Off));
+    let marker: serde_json::Value = serde_json::from_slice(&fs::read(&disabled).unwrap()).unwrap();
     assert_eq!(
         marker,
-        serde_json::json!({ "name": "t", "reason": "first disagreement" })
+        serde_json::json!({ "name": "t", "reason": "second" })
     );
-    v.assert_disabled(&key, &second);
+    v.assert_disabled(&key, &bound);
+
+    old(disabled);
+    keep().unwrap();
+    assert!(matches!(v.decision(&key), Lookup::Hit(_)));
 }
 
 #[test]
@@ -239,10 +258,7 @@ fn a_disable_while_inputs_are_checked_refuses_the_receipt() {
     let sampled = v.sample(&key, "first");
 
     let raced = v.lookup_while_checking(&key, || {
-        v.fixture
-            .store
-            .disable_verdict(&sampled, "the sampled run disagreed")
-            .unwrap();
+        v.disable(&sampled);
     });
 
     assert!(matches!(raced, Lookup::Disabled));

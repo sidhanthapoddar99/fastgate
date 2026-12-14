@@ -745,14 +745,19 @@
         "reason": { "type": "string" },
         "targets": {
           "type": "object",
-          "required": ["selected", "passed", "failed", "not_run", "no_tests"],
+          "required": ["selected", "passed", "failed", "not_run", "no_tests", "reused"],
           "additionalProperties": false,
           "properties": {
             "selected": { "type": "integer", "minimum": 0 },
             "passed": { "type": "integer", "minimum": 0 },
             "failed": { "type": "integer", "minimum": 0 },
             "not_run": { "type": "integer", "minimum": 0 },
-            "no_tests": { "type": "integer", "minimum": 0 }
+            "no_tests": { "type": "integer", "minimum": 0 },
+            "reused": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "How many of the passed targets were answered from their last pass, so nothing of them ran. `--no-cache` runs them fresh."
+            }
           }
         },
         "elapsed_ms": { "type": "integer", "minimum": 0 },

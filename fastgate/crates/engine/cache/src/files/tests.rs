@@ -10,7 +10,9 @@ mod ignored;
 mod index;
 mod key;
 mod list;
+mod packages;
 mod private;
+mod walk;
 
 type Hook = Box<dyn FnOnce()>;
 

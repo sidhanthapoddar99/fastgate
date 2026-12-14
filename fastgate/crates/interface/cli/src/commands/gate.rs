@@ -88,12 +88,12 @@ fn command() -> Command {
         .arg(toggle("all", "Check every default and affected target"))
         .arg(toggle(
             "cache",
-            "Reuse verified passes of whole targets of every runner, unless `[cache] reuse = false`",
+            "Reuse the last pass of each unchanged target, unless `[cache] reuse = false` [default]",
         ))
         .arg(
             toggle(
                 "no-cache",
-                "Run every target fresh, reusing no verified pass and no answer from mypy's cache [default: Rust targets that declare their inputs reuse]",
+                "Run every target fresh, also an unchanged one, which otherwise answers from its last pass, and use no answer from mypy's cache",
             )
             .conflicts_with("cache"),
         )

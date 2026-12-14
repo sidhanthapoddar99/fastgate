@@ -34,6 +34,12 @@ pub fn no_follow(
     }
 }
 
+/// The text without the UTF-8 byte-order mark that some editors put first. JSON has none, and the
+/// tools that read a person's JSON skip it.
+pub fn without_mark(text: &[u8]) -> &[u8] {
+    text.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(text)
+}
+
 /// Whether `why` says that nothing is at the path, which is also so when a parent in it is a file.
 pub fn is_absent(why: &io::Error) -> bool {
     matches!(

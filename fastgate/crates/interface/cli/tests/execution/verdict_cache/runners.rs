@@ -72,8 +72,12 @@ fn a_command_without_a_report_is_proved_by_its_exit_alone() {
 }
 
 #[test]
-fn a_written_reuse_asks_for_the_passes_of_every_runner() {
-    for (written, runs) in [("", 2), ("[cache]\nreuse = true\n", 1)] {
+fn every_runner_reuses_unless_the_project_says_no() {
+    for (written, runs) in [
+        ("", 1),
+        ("[cache]\nreuse = true\n", 1),
+        ("[cache]\nreuse = false\n", 2),
+    ] {
         let project = Project::new(&format!("{COMMAND}{written}"));
         for _ in 0..2 {
             let out = project.0.invoke(&["run", "--json", "t"], "one");

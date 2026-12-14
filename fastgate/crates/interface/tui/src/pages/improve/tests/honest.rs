@@ -49,7 +49,7 @@ fn the_advice_on_reuse_asks_for_days_of_real_changes() {
         "Run it after real changes, over some days.",
         "Two runs with no change between them always agree.",
         "Use --no-cache until it has agreed over some days of real changes.",
-        "every other run and gate reuses passes at once",
+        "Without the line any edit runs the target again",
     ] {
         assert!(screen.contains(says), "{says}\n{screen}");
     }

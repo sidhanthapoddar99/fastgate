@@ -242,12 +242,8 @@ fn one_target_takes_its_groups_build_in_auto_only_where_the_folder_holds_it() {
 }
 
 #[test]
-fn in_auto_only_a_pass_the_groups_build_made_is_kept() {
-    let targets = APART.replace(
-        "runner = 'rust'\n",
-        "runner = 'rust'\ncache-inputs = 'declared'\n",
-    );
-    let sample = workspace(&format!("[rust]\none-target = 'auto'\n{targets}"));
+fn in_auto_a_pass_answers_only_a_run_that_could_not_build_otherwise() {
+    let sample = workspace(&format!("[rust]\none-target = 'auto'\n{APART}"));
     let root = sample.dir.path();
     let passes = |targets: &[&str]| {
         let mut run = sample.kept_command();
@@ -260,14 +256,18 @@ fn in_auto_only_a_pass_the_groups_build_made_is_kept() {
     let settle = || std::thread::sleep(std::time::Duration::from_secs(3));
     edit(root, false, "nothing held");
     settle();
-    for _ in 0..2 {
-        let doc = passes(&["alpha"]);
-        assert_eq!(target(&doc, "alpha")["rust_build"], "alone", "{doc}");
-    }
+    let doc = passes(&["alpha"]);
+    assert_eq!(target(&doc, "alpha")["rust_build"], "alone", "{doc}");
+    assert_reused(&passes(&["alpha"]), &["alpha"]);
     edit(root, true, "the group runs");
     settle();
     passes(&["alpha", "beta"]);
-    assert_reused(&passes(&["alpha"]), &["alpha"]);
+    // The group's features may have made that pass, and only the folder says that they would again.
+    let doc = passes(&["alpha"]);
+    assert_eq!(target(&doc, "alpha")["rust_build"], "group", "{doc}");
+    let doc = passes(&["alpha"]);
+    assert!(target(&doc, "alpha")["reused"].is_null(), "{doc}");
+    assert_reused(&passes(&["alpha", "beta"]), &["alpha", "beta"]);
 }
 
 #[test]

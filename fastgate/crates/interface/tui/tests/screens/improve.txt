@@ -157,15 +157,15 @@
 
  ▌ 1  Reuse a pass by declared inputs                                                               fastgate · fastgate
    Time      █████████████████████████████████████───────────────────  25m 24s a day in this target, up to ~8m 36s less
-   Why       It reused no pass this week. Reuse skips 38% of the full runs of this project's other targets that have
-             it.
+   Why       It reused no pass this week, because any edit runs it again. Reuse skips 38% of the full runs of this
+             project's other targets.
    Add       cache-inputs = "declared"  under [target.fastgate] in fastgate.toml
    Try       fastgate run --cache-shadow --json fastgate                                                    c copies it
              Run it after real changes, over some days. It skips nothing, and its "agreement" says whether the old pass
              was still right. Two runs with no change between them always agree.
    ! Careful Use --no-cache until it has agreed over some days of real changes.
-             With the line in place, every other run and gate reuses passes at once. A file that the target reads but
-             does not declare can change, and the old pass would still count.
+             Without the line any edit runs the target again. With it, a file that the target reads but does not
+             declare can change, and the old pass would still count.
 
 
 

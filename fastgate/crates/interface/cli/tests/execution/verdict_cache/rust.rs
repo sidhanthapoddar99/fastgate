@@ -1,6 +1,6 @@
 //! A Rust target that declares its inputs reuses its verified pass by default: an unchanged rerun
 //! runs nothing, even after the first run in a checkout, while `--no-cache`, a changed variable, an
-//! edited source, an opted-out target, an undeclared target and a compiler that changed during the
+//! edited source, an opted-out target and a compiler that changed during the
 //! run each run fresh.
 
 use crate::common::{Sample, assert_reused, commit, document, fixture, write_script};
@@ -121,7 +121,7 @@ fn an_unchanged_rust_target_reuses_its_pass_unless_told_not_to() {
     assert!(edited["targets"][0]["reused"].is_null(), "{edited}");
 }
 
-/// `true` and `"whole"` keep the pass of a target that declares its inputs. `false` for the whole
+/// `true` and `"whole"` keep the pass of a target, whatever it declares. `false` for the whole
 /// project, or `never` for the one target, runs it every time.
 #[test]
 fn a_target_that_says_never_and_a_project_without_reuse_run_every_time() {
@@ -130,7 +130,7 @@ fn a_target_that_says_never_and_a_project_without_reuse_run_every_time() {
         (with("true"), 1),
         (with("'whole'"), 1),
         (with("false"), 2),
-        (TARGET.replace("'declared'", "'auto'"), 2),
+        (TARGET.replace("'declared'", "'auto'"), 1),
         (TARGET.replace("'declared'", "'never'"), 2),
     ] {
         let fixture = project(&config);
@@ -169,14 +169,15 @@ fn a_rust_target_bound_to_its_checkout_reuses_its_pass_there() {
 }
 
 #[test]
-fn a_rust_target_that_does_not_declare_its_inputs_always_runs_fresh() {
+fn a_rust_target_that_declares_nothing_reuses_its_pass_until_an_edit() {
     let undeclared = TARGET.replace("cache-inputs = 'declared'\n", "");
     let fixture = project(&undeclared);
     run(&fixture, &[]);
+    reused(&fixture);
+    assert_eq!(count(&fixture), 1);
+    fs::write(fixture.dir.path().join("beside.txt"), "new").unwrap();
     let report = run(&fixture, &[]);
     assert_eq!(count(&fixture), 2, "{report}");
-    assert!(report["targets"][0]["reused"].is_null(), "{report}");
-    assert!(report["targets"][0]["cache"].is_null(), "{report}");
 }
 
 /// A compiler whose version report the test can change, as a toolchain update would.

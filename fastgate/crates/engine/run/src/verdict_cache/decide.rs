@@ -10,7 +10,7 @@
 //! every first look has ended: it asks Git and the disk again. Any target whose inputs moved
 //! between looks, or whose snapshot thread panicked, runs fresh.
 
-use super::key::{action, effective_environment, settings, written_environment};
+use super::key::{Built, action, effective_environment, settings, written_environment};
 use super::snapshot::{Snapshot, until};
 use super::{Pending, Run, around, fresh};
 use crate::session::ReusedPass;
@@ -179,7 +179,13 @@ impl<'a> Run<'a> {
                 return decided;
             }
         };
-        let matched = self.look_up_all(asked, &lookups, &mut decided.snapshots);
+        let mut matched = self.look_up_all(asked, &lookups, &mut decided.snapshots);
+        if self.shadow.is_none()
+            && let Some(place) = self.checks.draw(matched.len())
+        {
+            let Matched { looked, pass } = matched.remove(place);
+            self.verify(looked, pass);
+        }
         for target in asked.iter().map(|(target, _)| target) {
             if self
                 .pending
@@ -375,17 +381,14 @@ impl<'a> Run<'a> {
         let run = &self.loaded.config.runs[&target];
         let above = self.above.get(&target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&self.loaded.config, above, run);
-        let Some(action) = action(self.loaded, &target, &steps) else {
-            return Err((target, "each part keeps its own pass".into()));
-        };
-        let key = self.store.verdict_key(
-            VerdictScope {
+        let keyed = |built| {
+            let action = action(self.loaded, &target, &steps, built)?;
+            let scope = VerdictScope {
                 root: &self.loaded.root,
                 common_git_dir: &self.common_git_dir,
                 project_prefix: &self.place.repo.prefix,
-            },
-            &target,
-            KeyedRun {
+            };
+            let keyed = KeyedRun {
                 action: &action,
                 settings: &settings(run),
                 environment: &written_environment(self.loaded, &target, &environment),
@@ -393,14 +396,15 @@ impl<'a> Run<'a> {
                 inputs: before.inputs.stamps(),
                 whole: before.inputs.whole(),
                 facts: &before.facts,
-            },
-        );
-        snapshots.insert(target.clone(), before.digest());
-        let sample = if self.drawn.contains(&target) {
-            SampleRate::ALWAYS
-        } else {
-            self.sample
+            };
+            Some(self.store.verdict_key(scope, &target, keyed))
         };
+        let Some(key) = keyed(Built::Alone) else {
+            return Err((target, "each part keeps its own pass".into()));
+        };
+        let grouped = Built::either(run).then(|| keyed(Built::Group)).flatten();
+        snapshots.insert(target.clone(), before.digest());
+        let sample = self.checks.rate(self.drawn.contains(&target));
         let (attempt, decision) = match self
             .store
             .lookup_verdict(&self.loaded.root, &target, &key, listing.stamps(), sample)
@@ -431,6 +435,7 @@ impl<'a> Run<'a> {
             pending: Pending {
                 attempt,
                 key,
+                grouped,
                 before,
                 environment,
                 launched,
@@ -444,15 +449,12 @@ impl<'a> Run<'a> {
     /// A first look's match, which waits for its second look, or else the decision kept: a miss,
     /// or outside shadow mode a match drawn for a sample. Shadow mode checks a match as a hit
     /// would, then runs fresh to compare.
-    fn sort(&mut self, mut looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
+    fn sort(&mut self, looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
         match decision {
             Lookup::Hit(pass) => Some(Matched { looked, pass }),
             Lookup::Sample(pass) if self.shadow.is_some() => Some(Matched { looked, pass }),
             Lookup::Sample(pass) => {
-                looked.note.state = VerdictState::Sampled;
-                looked.note.why = "a fresh run was selected to verify a matching pass".into();
-                looked.note.origin = Some(pass.origin.clone());
-                self.wait(looked, Some(pass));
+                self.verify(looked, pass);
                 None
             }
             _ => {
@@ -460,6 +462,14 @@ impl<'a> Run<'a> {
                 None
             }
         }
+    }
+
+    /// Runs the target fresh although `pass` matches, to compare the two.
+    fn verify(&mut self, mut looked: Looked, pass: VerdictPass) {
+        looked.note.state = VerdictState::Sampled;
+        looked.note.why = "a fresh run was selected to verify a matching pass".into();
+        looked.note.origin = Some(pass.origin.clone());
+        self.wait(looked, Some(pass));
     }
 
     /// Keeps the note of a target that runs fresh, and what its run needs to store the pass it

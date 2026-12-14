@@ -1,0 +1,152 @@
+use super::{Reach, reach};
+use fastgate_cache::files::Files;
+use fastgate_workspace::git::Repo;
+use std::collections::BTreeSet;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+/// A checkout of `files`, where `data/` is ignored.
+fn checkout(files: &[(&str, &str)]) -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a folder");
+    let write = |path: &str, text: &str| {
+        let path = dir.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a parent")).expect("folders");
+        std::fs::write(path, text).expect("written");
+    };
+    write(".gitignore", "/data/\n");
+    files.iter().for_each(|(path, text)| write(path, text));
+    let git = std::process::Command::new("git")
+        .args(["init", "-q"])
+        .current_dir(dir.path())
+        .status();
+    assert!(git.expect("git starts").success());
+    dir
+}
+
+/// What `argv` reaches, started in the folder `cwd` of `dir`.
+fn from(dir: &Path, cwd: &str, argv: &[&str]) -> Result<Reach, String> {
+    let repo = Repo::open(dir).expect("a checkout");
+    let until = Instant::now() + Duration::from_secs(60);
+    let files = Files::look(
+        &repo,
+        &dir.join(".git/index-of-files"),
+        &BTreeSet::new(),
+        until,
+    );
+    let files = files.expect("a look");
+    let env = [("TOOLS".to_owned(), "tools".to_owned())].into();
+    let argv = argv.iter().map(|&word| word.to_owned()).collect();
+    reach(&files, &env, [(files.root().join(cwd), argv)]).map_err(|why| why.0)
+}
+
+#[test]
+fn a_choice_is_found_in_every_file_that_the_command_reaches() {
+    let dir = checkout(&[
+        (
+            "run.sh",
+            "#!/bin/sh\n# --lf is for people\nexec \"$ROOT/tools/unit\"\n",
+        ),
+        ("tools/unit", "pytest $(git diff --name-only main)\n"),
+        (
+            "Makefile",
+            "unit: prepare\n\tsh run.sh\nprepare:\n\ttrue\nplain:\n\tpytest\n",
+        ),
+        (
+            "justfile",
+            "quick *args:\n    pytest --lf\nall:\n    pytest\n",
+        ),
+        (
+            "package.json",
+            r#"{"scripts": {"test": "npm run unit", "unit": "jest -o", "all": "jest"}}"#,
+        ),
+        (
+            "web/package.json",
+            r#"{"name": "web", "scripts": {"part": "vitest --changed"}}"#,
+        ),
+        (
+            "py/pyproject.toml",
+            "[tool.pytest.ini_options]\naddopts = [\n  '-q',\n  '--lf',\n]\nx = 1\n",
+        ),
+        ("tools/pick.py", "subprocess.run(['pytest', '--testmon'])\n"),
+    ]);
+    for (cwd, argv, place) in [
+        ("", &["sh", "run.sh"][..], "tools/unit"),
+        ("", &["sh", "-c", "$TOOLS/unit"], "tools/unit"),
+        ("", &["sh", "-c", "${TOOLS}/unit"], "tools/unit"),
+        ("", &["make", "unit"], "tools/unit"),
+        ("", &["make"], "tools/unit"),
+        ("", &["just", "quick"], "justfile"),
+        ("", &["npm", "test"], "package.json"),
+        ("", &["npm", "t"], "package.json"),
+        (
+            "",
+            &["npm", "--prefix", "web", "run", "part"],
+            "web/package.json",
+        ),
+        (
+            "",
+            &["npm", "--prefix=web", "run", "part"],
+            "web/package.json",
+        ),
+        ("", &["sh", "-c", "cd web && pnpm part"], "web/package.json"),
+        ("", &["pnpm", "-r", "part"], "web/package.json"),
+        ("py", &["pytest"], "py/pyproject.toml"),
+        ("", &["python3", "tools/pick.py"], "tools/pick.py"),
+    ] {
+        let why = from(dir.path(), cwd, argv).expect_err("it chooses");
+        assert!(
+            why.contains(&format!("` in `{place}` chooses")),
+            "{argv:?}: {why}"
+        );
+    }
+    for argv in [
+        &["make", "plain"][..],
+        &["just", "all"],
+        &["npm", "run", "all"],
+        &["pytest"],
+    ] {
+        let found = from(dir.path(), "", argv).expect("it runs all of its tests");
+        assert!(!found.git, "{argv:?}: {found:?}");
+    }
+}
+
+#[test]
+fn a_program_with_a_state_of_its_own_is_found_where_it_is_started() {
+    let dir = checkout(&[
+        (
+            "Makefile",
+            "test: up\n\tpytest\nup:\n\tdocker compose up -d\nlint:\n\truff check\n",
+        ),
+        ("README.md", "Start it with docker.\n"),
+    ]);
+    let why = from(dir.path(), "", &["make", "test"]).expect_err("a container");
+    assert!(why.contains("`docker` in `Makefile`"), "{why}");
+    assert!(from(dir.path(), "", &["/usr/bin/podman", "run", "x"]).is_err());
+    assert!(from(dir.path(), "", &["make", "lint"]).is_ok());
+    assert!(from(dir.path(), "", &["vale", "README.md"]).is_ok());
+}
+
+#[test]
+fn a_mention_of_git_and_what_cannot_be_followed_ask_for_gits_state() {
+    let long = "x".repeat(300 << 10);
+    let dir = checkout(&[
+        ("version.sh", "git describe --tags\n"),
+        ("eval.sh", "eval \"$1\"\n"),
+        ("more.sh", ". \"$LIB/x\"\n"),
+        ("long.sh", &long),
+        ("a.sh", "sh b.sh"),
+        ("b.sh", "sh c.sh"),
+        ("c.sh", "sh d.sh"),
+        ("d.sh", "sh e.sh"),
+        ("e.sh", "true"),
+        ("loop.sh", "sh loop.sh"),
+        ("data/hidden.sh", "git log"),
+    ]);
+    let asks = |script: &str| from(dir.path(), "", &["sh", script]).expect("a key").git;
+    for script in ["version.sh", "eval.sh", "more.sh", "long.sh", "a.sh"] {
+        assert!(asks(script), "{script}");
+    }
+    for script in ["b.sh", "loop.sh", "data/hidden.sh", "absent.sh"] {
+        assert!(!asks(script), "{script}");
+    }
+}

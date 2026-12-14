@@ -6,6 +6,7 @@
 //! goes to a worker, which decides it again and keeps its own note. One the decision drew for a
 //! verification sample tells its worker so, and that worker runs it fresh to compare.
 
+use super::super::super::again;
 use super::super::{Failure, Home, Work, fault, reports};
 use super::{Batch, Driver, Settled};
 use crate::commands::run::leaf_evidence;
@@ -29,7 +30,7 @@ impl Driver<'_, '_> {
     /// only records starting digests and lets workers decide.
     pub(super) fn settle_reused(&self, batch: &mut Batch, dir: &Folder) -> Result<(), Failure> {
         let _span = fastgate_base::trace::span("coordinator_reuse");
-        let Some((mode, args)) = self.work.reuse else {
+        let Some(args) = self.work.reuse else {
             return Ok(());
         };
         for name in self.work.answered.iter().flat_map(|a| a.passes.keys()) {
@@ -56,7 +57,7 @@ impl Driver<'_, '_> {
                 Some(verdicts) => self.settle_decided(batch, dir, (planned, languages, verdicts)),
                 None => Ok(()),
             };
-        self.work.deciding(home, dir, (mode, args), decide)
+        self.work.deciding(home, dir, args, decide)
     }
 }
 
@@ -67,7 +68,7 @@ impl Work<'_> {
         &self,
         home: &Home,
         dir: &Folder,
-        (mode, args): (verdict_cache::Mode, &clap::ArgMatches),
+        args: &clap::ArgMatches,
         decide: impl FnOnce(Option<verdict_cache::Run<'_>>, &Config, &Languages<'_>) -> T,
     ) -> T {
         let shadow = crate::commands::run::reuse::shadow(args);
@@ -94,7 +95,6 @@ impl Work<'_> {
             run_id: self.run_id,
             dir,
             languages: &languages,
-            mode,
             shadow,
         };
         let reload = Box::new(move || {
@@ -216,6 +216,36 @@ impl Driver<'_, '_> {
         let status = Ended::Passed;
         self.publish(&run, Seen::End { target, status });
         Ok(())
+    }
+
+    /// Takes back each reused pass whose target's files a worker of the run changed.
+    pub(super) fn take_back_moved(&self, batch: &mut Batch, dir: &Folder) {
+        if batch.spans.is_empty() || batch.interrupted {
+            return;
+        }
+        let reused = |result: &Settled| match result {
+            Settled::Judged(packet) => {
+                packet.worker.document["targets"][0]["reused"]["origin"].is_string()
+            }
+            _ => false,
+        };
+        let ids: Vec<JobId> = (batch.results.iter())
+            .filter(|(_, result)| reused(result))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let runs = &self.work.loaded.config.runs;
+        let leaves = ids.iter().map(|id| {
+            let above = id.names().1.and(runs.get(id.names().0));
+            let above = above.map_or_else(Vec::new, |parent| parent.needs.clone());
+            (id.run_name().to_owned(), above)
+        });
+        let moved = self.work.moved(self.home, dir, leaves.collect());
+        for id in ids {
+            if let Some(moved) = moved.get(id.run_name()) {
+                let why = Failure(vec![again::refusal(id.run_name(), moved)]);
+                batch.results.insert(id, Settled::Unjudged(why));
+            }
+        }
     }
 
     /// The result and run ID of the worker that would have reported `target` as reused: the run's

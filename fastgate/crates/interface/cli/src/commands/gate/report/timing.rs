@@ -14,5 +14,9 @@ pub(super) fn rung(out: &mut String, name: &str, row: &Row) {
         let seconds = Duration::from_millis(elapsed).as_secs_f64();
         let _ = write!(out, " ({seconds:.3} s)");
     }
+    let targets = row.details.as_ref().map(|details| &details["targets"]);
+    if let Some(reused) = targets.and_then(crate::runview::reused::text) {
+        let _ = write!(out, " · {reused}");
+    }
     out.push('\n');
 }

@@ -15,7 +15,7 @@ pub(crate) fn of(
     ask: &Ask<'_>,
 ) -> Result<PassInputs, String> {
     let get = |name: &str| env.get(name).cloned();
-    let files = project.settings_files(root, &get)?;
+    let mut files = project.settings_files(root, &get)?;
     for file in &files {
         hides_a_compiler(file)?;
     }
@@ -39,7 +39,11 @@ pub(crate) fn of(
     }
     for (language, program) in compilers {
         let said = match &program {
-            Some(program) => format!("{}\n{}", program.display(), version(program)?),
+            Some(program) => {
+                // Another compiler can report the same version.
+                files.push(real(program)?);
+                format!("{}\n{}", program.display(), version(program)?)
+            }
             None => "none".into(),
         };
         facts.push(fact(&format!("{language} compiler"), said));
@@ -52,6 +56,11 @@ pub(crate) fn of(
         facts,
         ignored: Ignored::Everything,
     })
+}
+
+fn real(program: &Path) -> Result<PathBuf, String> {
+    let unread = |why| format!("{}: {why}", program.display());
+    fastgate_base::path::canonical(program).map_err(unread)
 }
 
 fn fact(name: &str, value: impl Into<String>) -> (String, String) {

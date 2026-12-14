@@ -1,3 +1,4 @@
+mod reused;
 mod timing_history;
 
 use crate::common::{Sample, code, conforms, git, stderr, stdout};

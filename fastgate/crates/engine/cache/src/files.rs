@@ -15,15 +15,18 @@ mod stamp;
 mod store;
 
 pub use changes::Changed;
+pub use git::HEAD_LOG;
 pub use seen::Kind;
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
 use crate::key::feed;
+use fastgate_base::path::canonical;
 use fastgate_workspace::git::Repo;
 use git::Tree;
 use list::list;
 use scan::{Table, look, scan};
+use seen::Seen;
 use sha2::{Digest, Sha256};
 use stamp::unreadable;
 use std::collections::BTreeSet;
@@ -66,7 +69,11 @@ pub struct FileState {
 pub struct Files {
     repo: Repo,
     root: PathBuf,
+    /// The folder of the indexes.
+    folder: PathBuf,
     exclude: BTreeSet<String>,
+    heads: Vec<git::Head>,
+    index: [u8; 32],
     /// The checkout and its submodules.
     trees: Vec<Tree>,
     nested: BTreeSet<String>,
@@ -95,8 +102,8 @@ impl Files {
         exclude: &BTreeSet<String>,
         until: Instant,
     ) -> Result<Self, Unkeyable> {
-        let root = fastgate_base::path::canonical(&repo.top)
-            .map_err(|why| unreadable(&repo.top.to_string_lossy(), &why))?;
+        let root =
+            canonical(&repo.top).map_err(|why| unreadable(&repo.top.to_string_lossy(), &why))?;
         let index = store::path(folder, &root, exclude);
         let look = look(&root, exclude, until);
         let (kept, list) = thread::scope(|threads| {
@@ -117,7 +124,10 @@ impl Files {
         Ok(Self {
             repo: repo.clone(),
             root,
+            folder: folder.into(),
             exclude: exclude.clone(),
+            heads: list.heads,
+            index: list.index,
             trees: list.trees,
             nested: list.nested,
             table: scan.finish()?,
@@ -130,6 +140,12 @@ impl Files {
     /// The checkout's top, resolved.
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// The digest of what Git has staged, also in submodules. With the files and the commit of
+    /// HEAD it settles every answer of `git status` and `git diff`.
+    pub fn staged(&self) -> [u8; 32] {
+        self.index
     }
 
     /// Why nothing can stand for a listed path, such as a repository of its own that Git found, or
@@ -226,6 +242,27 @@ impl Files {
             let digest = stamp::sealed(&[&state, &seen.digest]);
             InputStamp::listed((path.into(), kind), digest, seen.revision())
         }))
+    }
+
+    /// Whether a listed file lies in the folder at `path`.
+    pub fn holds_folder(&self, path: &Path) -> bool {
+        let Some(path) = fastgate_base::path::slashes(path) else {
+            return false;
+        };
+        let start = path + "/";
+        let paths = &self.table.paths;
+        let at = paths.partition_point(|known| known.as_str() < start.as_str());
+        paths.get(at).is_some_and(|known| known.starts_with(&start))
+    }
+
+    /// The folders of this checkout that its listed links lead to, relative to its top.
+    pub(crate) fn linked_folders(&self) -> Vec<PathBuf> {
+        let to_folder = |_: &str, seen: &Seen| seen.kind == Kind::Link && seen.behind.is_none();
+        let links = self.those(to_folder).into_iter();
+        let real = links.filter_map(|link| canonical(self.root.join(link)).ok());
+        let real = real.filter(|real| real.is_dir());
+        let inside = real.filter_map(|real| Some(real.strip_prefix(&self.root).ok()?.to_owned()));
+        inside.collect::<BTreeSet<_>>().into_iter().collect()
     }
 
     /// Every listed path, sorted, with the deleted ones.

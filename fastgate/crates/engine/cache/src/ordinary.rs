@@ -16,6 +16,7 @@ use std::{
 };
 
 mod binaries;
+mod doubt;
 mod hints;
 mod lookup;
 mod recipe;
@@ -24,6 +25,9 @@ mod verdict;
 mod verdict_notes;
 
 pub use binaries::BinaryStamp;
+pub use doubt::Distrust;
+#[cfg(target_os = "linux")]
+pub(crate) use doubt::remembered;
 pub use lookup::{BoundLookup, Lookup};
 pub use verdict::{KeyedRun, VerdictKey, VerdictPass, VerdictScope};
 pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
@@ -86,7 +90,8 @@ pub struct PassCounts {
 pub struct SampleRate(u16);
 
 impl SampleRate {
-    pub const DEFAULT: Self = Self(25);
+    /// One run in a hundred checks one of its passes.
+    pub const DEFAULT: Self = Self(100);
 
     /// Every matching pass runs fresh to verify it.
     pub const ALWAYS: Self = Self(10_000);
@@ -94,8 +99,14 @@ impl SampleRate {
     /// No matching pass is drawn, for a test that counts exactly which targets are reused.
     pub const NEVER: Self = Self(0);
 
-    pub fn for_declared(self) -> Self {
-        Self(self.0.saturating_mul(4).min(10_000))
+    /// The place of the one pass among `matches` that a run checks, or `None` when it checks none.
+    pub fn draw(self, matches: usize) -> Option<usize> {
+        if matches == 0 || !self.choose() {
+            return None;
+        }
+        let mut seed = [0; 8];
+        getrandom::fill(&mut seed).ok()?;
+        Some((u64::from_ne_bytes(seed) % matches as u64) as usize)
     }
 
     fn choose(self) -> bool {

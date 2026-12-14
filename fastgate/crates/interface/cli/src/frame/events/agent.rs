@@ -252,13 +252,18 @@ fn stale_guard_lines(doc: &Value) -> Vec<String> {
 
 /// Run-level warnings that must appear in the compact plain-text report even when a log is kept.
 fn warning_lines(doc: &Value) -> Vec<String> {
-    use fastgate_diag::codes::run::{BUILDS_NOT_SHARED, SHARED_BUILD_CHANGED};
+    use fastgate_diag::codes::run::{BUILDS_NOT_SHARED, SHARED_BUILD_CHANGED, STORED_PASS_WRONG};
+    const SHOWN: [&str; 3] = [
+        SHARED_BUILD_CHANGED.id,
+        BUILDS_NOT_SHARED.id,
+        STORED_PASS_WRONG.id,
+    ];
     doc["diagnostics"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|d| Some((d["code"].as_str()?, d["cause"].as_str()?)))
-        .filter(|(code, _)| [SHARED_BUILD_CHANGED.id, BUILDS_NOT_SHARED.id].contains(code))
+        .filter(|(code, _)| SHOWN.contains(code))
         .map(|(code, cause)| format!("warning[{code}]: {}", single_line(cause)))
         .collect()
 }
@@ -306,11 +311,14 @@ fn verdict_line(doc: &Value) -> String {
     parts.extend(crate::runview::cached::text(
         doc["targets"].as_array().into_iter().flatten(),
     ));
+    let reused = crate::runview::reused::text(&doc["targets"]);
+    let ran = reused.is_none() || doc["width"].as_u64() != Some(0);
+    parts.extend(reused);
     parts.push(elapsed);
     if n("not_run") > 0 {
         parts.push(format!("{} not run", count(n("not_run"))));
     }
-    if doc["targets"].as_array().is_some_and(|t| !t.is_empty()) {
+    if ran && doc["targets"].as_array().is_some_and(|t| !t.is_empty()) {
         parts.push(busy_text(doc, doc["width"].as_u64()));
     }
     format!("fastgate run: {}", parts.join(" · "))

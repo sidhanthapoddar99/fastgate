@@ -1,7 +1,7 @@
 //! What a target runs, as its key holds it: each runner's own words, and the steps and the wrapper
 //! around them.
 
-use super::rust_action_json;
+use super::{Built, rust_action_json};
 use fastgate_workspace::config::{
     GoTest, Loaded, PerFile, RunKind, Step, Suite, SuiteTool, de::Sourced,
 };
@@ -16,6 +16,7 @@ pub(in crate::verdict_cache) fn action(
     loaded: &Loaded,
     target: &str,
     steps: &[(&str, &Step)],
+    built: Built,
 ) -> Option<Vec<OsString>> {
     let run = &loaded.config.runs[target];
     let (kind, words) = match &run.kind {
@@ -28,7 +29,7 @@ pub(in crate::verdict_cache) fn action(
             (kind, argv.clone())
         }
         RunKind::PerFile(per_file) => ("test:per-file", vec![typed(&PerFileAction::of(per_file))]),
-        RunKind::Rust(rust) => ("test:rust", vec![rust_action_json(rust)]),
+        RunKind::Rust(rust) => ("test:rust", vec![rust_action_json(rust, built)]),
         RunKind::Go(go) => ("test:go", vec![typed(&GoAction::of(go))]),
         RunKind::Suite(suite) => ("test:suite", vec![typed(&SuiteAction::of(suite))]),
         RunKind::Parts(_) => return None,

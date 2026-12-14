@@ -4,6 +4,8 @@
 //! nothing changed since an earlier one takes the [`Listing::next`] of that moment: it looks at
 //! every file again and keeps only the earlier selection mapping, when no file came or went.
 
+mod git_state;
+
 use super::excludes::{Entries, GitIgnored};
 use super::refusal;
 use super::stamps::Stamps;
@@ -86,6 +88,8 @@ pub struct Listing<'a> {
     /// The listed files and what they reach through the model.
     reached: OnceLock<Result<Mapped, Unkeyable>>,
     ignored: OnceLock<Result<Entries, Unkeyable>>,
+    /// The commit of HEAD and the tags.
+    refs: OnceLock<Result<(String, Vec<u8>), Unkeyable>>,
     /// The links and nested repositories in each folder that targets derived.
     unusual: Mutex<BTreeMap<PathBuf, UnusualCell>>,
     pub(super) stamps: Stamps,
@@ -139,6 +143,7 @@ impl<'a> Listing<'a> {
             prior_reached: None,
             reached: OnceLock::new(),
             ignored: OnceLock::new(),
+            refs: OnceLock::new(),
             unusual: Mutex::default(),
             stamps: Stamps::default(),
             whole: Shared::default(),
@@ -162,13 +167,13 @@ impl<'a> Listing<'a> {
     }
 
     /// The project's folder, resolved.
-    pub(super) fn root(&self) -> &Path {
+    pub fn root(&self) -> &Path {
         &self.root
     }
 
     /// The project's files that Git tracks or would add, relative to its folder and sorted. A
     /// repository inside it is one entry, and none of its files is listed.
-    pub(super) fn inventory(&self) -> &[String] {
+    pub fn inventory(&self) -> &[String] {
         self.inventory.get_or_init(|| {
             let nested = self.files.nested();
             let in_nested = |path: &Path| {

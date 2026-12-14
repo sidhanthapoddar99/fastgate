@@ -88,11 +88,37 @@ fn every_file_git_tracks_or_would_add_is_an_input_also_beside_the_project() {
     checkout.write("new.txt", "");
     assert_ne!(checkout.parts(), first);
     checkout.remove("new.txt");
-    checkout.write(
-        "target/debug/app",
-        "Git ignores it, and the folder is no build output",
-    );
+    checkout.write("target/.rustc_info.json", "{}");
+    checkout.write("target/debug/app.d", "Cargo's own");
     assert_eq!(checkout.parts(), first);
+}
+
+/// A declared read counts wherever Git hides it, for every runner.
+#[test]
+fn a_read_and_the_folder_behind_a_link_count_also_when_git_ignores_them() {
+    let checkout = Checkout::new("reads = [\"data/in.txt\"]\n");
+    checkout.write(".git/info/exclude", "data/\nfar/\n");
+    let app = fastgate_base::path::canonical(checkout.dir.path().join("app")).unwrap();
+    let parts = || {
+        let inputs = checkout.inputs(Sees::Folders, &[app.join("src")]);
+        inputs.unwrap().whole().unwrap().parts()
+    };
+    fs::create_dir(app.join("src")).unwrap();
+    checkout.write("app/data/in.txt", "one");
+    checkout.write("app/data/other.txt", "one");
+    checkout.write("far/away/x.txt", "one");
+    let first = parts();
+    checkout.write("app/data/other.txt", "two");
+    assert_eq!(parts(), first, "nobody says that it is read");
+    checkout.write("app/data/in.txt", "two");
+    let read = parts();
+    assert_ne!(read, first);
+    checkout.write("far/away/x.txt", "two");
+    assert_eq!(parts(), read, "nothing leads there");
+    fastgate_base::fs::link::symlink("../far/away".as_ref(), &app.join("link")).unwrap();
+    let linked = parts();
+    checkout.write("far/away/x.txt", "three");
+    assert_ne!(parts(), linked);
 }
 
 #[test]
@@ -152,11 +178,17 @@ fn a_change_during_the_run_names_its_file_also_when_it_was_undone() {
         &|now| now.write("app/dist/app.js", "two"),
         "`app/dist/app.js` changed",
     );
-    // A build that writes the same output again is no change.
-    assert_eq!(
-        checkout.during(|now| now.write("app/dist/app.js", "two")),
-        None
+    says(
+        &|now| now.write("app/dist/app.js", "two"),
+        "add `dist` to `[cache] exclude`",
     );
+    // A branch that came and went leaves no other trace than this.
+    let away = |now: &Checkout| {
+        let commit = ["-c", "user.name=a", "-c", "user.email=a@b.c", "commit"];
+        git(now.dir.path(), &[&commit[..], &["-qm", "x"]].concat());
+    };
+    says(&away, "Git's HEAD moved");
+    assert_eq!(checkout.during(|_| {}), None);
 }
 
 #[test]

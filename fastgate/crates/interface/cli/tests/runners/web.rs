@@ -8,9 +8,10 @@ use std::path::PathBuf;
 mod bun;
 mod real;
 
-/// Writes what it was called with, and the report and the exit that the test prepared.
+/// Says its version, or writes what it was called with, and the report and the exit that the test prepared.
 const TOOL: &str = r#"#!/bin/sh
 dir=$(dirname "$0")
+test "$*" != --version || { echo v24.0.0; exit; }
 printf '%s\n' "$@" > "$dir/args"
 env > "$dir/env"
 for word; do

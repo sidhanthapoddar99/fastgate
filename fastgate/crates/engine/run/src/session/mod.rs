@@ -178,6 +178,30 @@ impl TargetReport {
         }
     }
 
+    /// The leaves of the target that reused a pass, each with the steps that run before it.
+    pub fn reused_leaves<'a>(
+        &'a self,
+        needs: &'a [String],
+    ) -> impl Iterator<Item = (&'a str, &'a [String])> {
+        let own = self.reused.iter().filter(|_| self.parts.is_empty());
+        let own = own.map(|_| (self.name.as_str(), &[][..]));
+        let parts = self.parts.iter().filter(|part| part.reused().is_some());
+        own.chain(parts.map(move |part| (part.name(), needs)))
+    }
+
+    /// Takes the reused pass of `leaf` back for the reason `why`, so the target proves nothing.
+    pub fn take_back(&mut self, leaf: &str, why: Diagnostic) {
+        for part in self.parts.iter_mut().filter(|part| part.name() == leaf) {
+            *part = PartReport::NotRun {
+                name: leaf.to_owned(),
+                reason: StopReason::CouldNotRun,
+            };
+        }
+        self.reused = None;
+        self.status = TargetStatus::NotRun;
+        self.diagnostics.push(why);
+    }
+
     /// Whether a part of the target reused its pass, so the target's time says little.
     pub fn reused_a_part(&self) -> bool {
         self.parts.iter().any(|part| part.reused().is_some())

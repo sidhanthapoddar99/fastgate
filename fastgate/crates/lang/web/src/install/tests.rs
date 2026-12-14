@@ -110,3 +110,39 @@ fn an_install_is_told_by_its_managers_own_file_or_by_its_packages() {
     assert_eq!(mark(&[a, isolated]), ["a@1.0.0 c@3.0.0"]);
     assert!(mark(&[]).is_empty());
 }
+
+/// Node skips a byte-order mark, and only the test tool itself needs a manifest that reads.
+#[test]
+fn a_manifest_with_a_mark_gives_its_version_and_a_broken_package_its_digest() {
+    let odd = "node_modules/odd/package.json";
+    let marked = "\u{feff}{\"version\":\"4.0.0\",\"bin\":\"a\"}";
+    assert_eq!(mark(&[(odd, marked)]), ["odd@4.0.0"]);
+    let seen =
+        ["{ broken", "{ broken too", "{}", r#"{"version":1}"#].map(|text| mark(&[(odd, text)]));
+    for (at, one) in seen.iter().enumerate() {
+        assert!(
+            one[0].starts_with("odd#") && !seen[..at].contains(one),
+            "{one:?}"
+        );
+    }
+    let tool_of = checkout(&[("node_modules/vitest/package.json", marked)]);
+    let found = tool(tool_of.path(), tool_of.path(), "vitest", 3).expect("the tool");
+    assert_eq!(found.version, "4.0.0");
+}
+
+#[test]
+fn packages_above_the_checkout_count_unless_they_are_the_same_install() {
+    let lock = "node_modules/.package-lock.json";
+    let found = |above: &str, own: Option<&str>| {
+        let slot = format!(".worktrees/slot/{lock}");
+        let mut files = vec![(lock, above), (".worktrees/slot/package.json", "{}")];
+        files.extend(own.map(|own| (slot.as_str(), own)));
+        let dir = checkout(&files);
+        let root = dir.path().join(".worktrees/slot");
+        std::fs::write(root.join(".git"), "gitdir: elsewhere").expect("a worktree");
+        marks(&root, &root).expect("marks").len()
+    };
+    assert_eq!(found("one", None), 1);
+    assert_eq!(found("one", Some("two")), 2);
+    assert_eq!(found("one", Some("one")), 1);
+}

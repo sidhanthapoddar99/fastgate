@@ -1,0 +1,151 @@
+//! The second look at the targets that a run answered from stored passes, once its other targets
+//! have run. One of those may have written what an answered target reads, and then the stored pass
+//! says nothing about the files as they are now. The run does not start such a target again: it
+//! ends with an error, because a second round could move the next one, and it deletes the pass, so
+//! the next run starts the target.
+
+use super::Work;
+use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_run::language::Languages;
+use fastgate_run::session::{self, Report};
+use fastgate_run::verdict_cache::{self, Answered, Moved, Notes};
+use fastgate_store::Home;
+use fastgate_workspace::config::Config;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// A target or a part that reused its pass, and the steps that run before it.
+pub(in crate::commands::run) type Leaf = (String, Vec<String>);
+
+/// Those of `leaves` whose pass no longer matches, `since` being when the run was answered.
+pub(in crate::commands::run) fn moved(
+    leaves: Vec<Leaf>,
+    (root, config, languages): (&Path, &Config, &Languages<'_>),
+    (verdicts, since): (Option<verdict_cache::Run<'_>>, Option<(i64, i64)>),
+) -> BTreeMap<String, Moved> {
+    let _span = fastgate_base::trace::span("coordinator_reuse");
+    let names: Vec<String> = leaves.iter().map(|(name, _)| name.clone()).collect();
+    let asked = leaves.into_iter().map(|(name, above)| {
+        let run = config.runs.get(&name)?;
+        let env = session::keyed_environment(config, languages, root, run, run.env.clone())?;
+        Some((name, env, above))
+    });
+    match (verdicts, asked.collect()) {
+        (Some(verdicts), Some(asked)) => verdicts.moved(asked, since),
+        // What cannot be looked at again proves nothing.
+        _ => names
+            .into_iter()
+            .map(|name| (name, Moved::default()))
+            .collect(),
+    }
+}
+
+/// When the run `id` was answered: at the starter's look, or else after the run began.
+pub(in crate::commands::run) fn since(answered: Option<&Answered>, id: &str) -> Option<(i64, i64)> {
+    let began = || {
+        let ms: i64 = id.split('-').next()?.parse().ok()?;
+        Some((ms / 1000, ms % 1000 * 1_000_000))
+    };
+    answered.and_then(|answered| answered.at).or_else(began)
+}
+
+impl Work<'_> {
+    /// Those of `leaves` whose pass no longer matches, for a run whose folder is `dir`.
+    pub(super) fn moved(
+        &self,
+        home: &Home,
+        dir: &Folder,
+        leaves: Vec<Leaf>,
+    ) -> BTreeMap<String, Moved> {
+        let Some(args) = self.reuse.filter(|_| !leaves.is_empty()) else {
+            return BTreeMap::new();
+        };
+        self.deciding(home, dir, args, |verdicts, config, languages| {
+            let since = since(self.answered, self.run_id);
+            let place = (self.loaded.root.as_path(), config, languages);
+            moved(leaves, place, (verdicts, since))
+        })
+    }
+}
+
+impl Work<'_> {
+    /// Those of the run's targets, each answered whole, whose pass no longer matches.
+    pub(in crate::commands::run) fn answers_moved(&self, home: &Home) -> BTreeMap<String, Moved> {
+        let leaves = self.picked.targets.iter();
+        let leaves: Vec<Leaf> = leaves.map(|name| (name.clone(), Vec::new())).collect();
+        match self.looking_from(home) {
+            Some(dir) => self.moved(home, &dir, leaves),
+            None => leaves
+                .into_iter()
+                .map(|(name, _)| (name, Moved::default()))
+                .collect(),
+        }
+    }
+}
+
+/// Takes back each pass in `report` that `look` finds moved, when anything of the run ran.
+pub(in crate::commands::run) fn check(
+    config: &Config,
+    (report, notes): (&mut Report, &mut Notes),
+    look: impl FnOnce(Vec<Leaf>) -> BTreeMap<String, Moved>,
+) {
+    let ran = |target: &session::TargetReport| target.reused.is_none();
+    if report.steps.is_empty() && !report.targets.iter().any(ran) {
+        return;
+    }
+    let needs: BTreeMap<String, Vec<String>> = (report.targets.iter())
+        .filter_map(|target| {
+            Some((
+                target.name.clone(),
+                config.runs.get(&target.name)?.needs.clone(),
+            ))
+        })
+        .collect();
+    let leaves = |target: &session::TargetReport| -> Vec<Leaf> {
+        let needs = needs.get(&target.name).map_or(&[][..], Vec::as_slice);
+        let found = target.reused_leaves(needs);
+        found
+            .map(|(name, above)| (name.to_owned(), above.to_vec()))
+            .collect()
+    };
+    let reused: Vec<Leaf> = report.targets.iter().flat_map(leaves).collect();
+    if reused.is_empty() {
+        return;
+    }
+    let moved = look(reused);
+    for target in &mut report.targets {
+        for (leaf, _) in leaves(target) {
+            if let Some(moved) = moved.get(&leaf) {
+                target.take_back(&leaf, refusal(&leaf, moved));
+                if let Some(note) = notes.get_mut(&leaf) {
+                    note.state = fastgate_cache::ordinary::VerdictState::Fresh;
+                    note.why = "its files changed while the run's other targets ran".into();
+                }
+            }
+        }
+    }
+}
+
+/// Why `target` has no result, what changed, and what the next run does.
+pub(in crate::commands::run) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
+    let what = match &moved.path {
+        Some(path) => format!("`{path}`, which its result depends on, changed"),
+        None => "a file that its result depends on changed".to_owned(),
+    };
+    let next = match moved.forgotten {
+        true => format!("Run again: the pass is deleted, so the next run runs `{target}` fresh"),
+        false => "Run again with `--no-cache`, because the pass could not be deleted".to_owned(),
+    };
+    let exclude = match &moved.exclude {
+        Some(name) => format!("add `{name}` to `[cache] exclude`"),
+        None => "name it in `[cache] exclude`, unless Git tracks it".to_owned(),
+    };
+    Diagnostic::error(
+        &code::REUSED_PASS_MOVED,
+        format!(
+            "`{target}` was answered from its last pass, and then {what} while the rest of the run \
+             went on. {next}. If a run writes this file each time, {exclude}"
+        ),
+    )
+}

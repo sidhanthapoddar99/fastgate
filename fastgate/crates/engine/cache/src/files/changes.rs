@@ -1,5 +1,6 @@
 //! What moved since an earlier look, or since a moment in time.
 
+use super::git::HEAD_LOG;
 use super::list::list;
 use super::scan::{Table, look, scan};
 use super::seen::{Kind, Seen};
@@ -53,12 +54,18 @@ impl Changed {
 
 impl Files {
     /// Looks again. Nothing moved since this look began only when the answer is `Ok`: no path came
-    /// or went, and every file has the revision it had, so an edit that was undone counts too.
+    /// or went, and every file has the revision it had, so an edit that was undone counts too. A
+    /// move of HEAD is named as [`HEAD_LOG`]: files can come with a branch and go with it.
     pub fn again(&self, until: Instant) -> Result<(), Changed> {
         let look = look(&self.root, &self.exclude, until);
         let mut list = list(&self.repo, &look)?;
+        let head = list.heads != self.heads;
         let now = scan(look, &mut list, &self.table)?.finish()?;
-        Changed::none_of(moved(&self.table, &now))
+        let mut moved = moved(&self.table, &now);
+        if head {
+            moved.push(HEAD_LOG.into());
+        }
+        Changed::none_of(moved)
     }
 
     /// The files that changed at or after `when` in this checkout, for a message that says why a

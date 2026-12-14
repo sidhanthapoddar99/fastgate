@@ -62,8 +62,19 @@ impl GlobScope {
     }
 }
 
+/// The characters that make a name in a glob more than a name.
+const WILD: [char; 5] = ['*', '?', '[', '{', '\\'];
+
+/// The part of a glob that spells out a path: all of it when it holds no wildcard.
+pub(crate) fn literal(glob: &str) -> &str {
+    match glob.contains(WILD) {
+        true => start(glob),
+        false => glob,
+    }
+}
+
 pub(crate) fn start(glob: &str) -> &str {
-    let end = glob.find(['*', '?', '[', '{', '\\']).unwrap_or(glob.len());
+    let end = glob.find(WILD).unwrap_or(glob.len());
     glob[..end]
         .rsplit_once('/')
         .map_or("", |(prefix, _)| prefix)

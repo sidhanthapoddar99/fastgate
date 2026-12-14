@@ -1,10 +1,16 @@
 //! The packages a project installed: its test tool, and the mark its package manager left. Nothing
-//! here installs, and nothing above the checkout counts, because no other worktree has it.
+//! here installs. The tool comes from the checkout alone, because no other worktree has what lies
+//! above it. A test still loads packages from there, as Node looks in every folder above, so the
+//! marks of those folders count.
 
+use fastgate_base::fs::file::without_mark;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+
+const MANIFEST: &str = "package.json";
 
 /// A test tool in a `node_modules` folder.
 pub(crate) struct Installed {
@@ -86,15 +92,27 @@ fn installer(root: &Path, cwd: &Path) -> &'static str {
 }
 
 fn manifest(package: &Path) -> Result<Option<Manifest>, String> {
-    let path = package.join("package.json");
-    let unread = |why: String| format!("{} could not be read: {why}", path.display());
-    match std::fs::read(&path) {
-        Ok(bytes) => serde_json::from_slice(&bytes)
-            .map(Some)
-            .map_err(|e| unread(e.to_string())),
+    let Some(bytes) = manifest_bytes(package)? else {
+        return Ok(None);
+    };
+    serde_json::from_slice(without_mark(&bytes))
+        .map(Some)
+        .map_err(|why| unread(package, &why))
+}
+
+fn manifest_bytes(package: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(package.join(MANIFEST)) {
+        Ok(bytes) => Ok(Some(bytes)),
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(None),
-        Err(e) => Err(unread(e.to_string())),
+        Err(e) => Err(unread(package, &e)),
     }
+}
+
+fn unread(package: &Path, why: &dyn std::fmt::Display) -> String {
+    format!(
+        "{} could not be read: {why}",
+        package.join(MANIFEST).display()
+    )
 }
 
 /// What tells one state of a `node_modules` folder from another.
@@ -105,8 +123,35 @@ pub(crate) enum Mark {
     Packages(BTreeSet<String>),
 }
 
-/// The mark of each `node_modules` folder that the target's packages come from.
+/// The mark of each `node_modules` folder that the target's packages come from. One above the
+/// checkout that holds the same install as one inside adds nothing, so a worktree that lies in the
+/// main checkout keeps the passes of it.
 pub(crate) fn marks(root: &Path, cwd: &Path) -> Result<Vec<Mark>, String> {
+    let mut found = Vec::new();
+    for at in folders(root, cwd) {
+        found.extend(mark(&at.join("node_modules"))?);
+    }
+    let inside = folders(root, cwd).count();
+    let mut known: BTreeSet<Vec<u8>> = found.iter().filter_map(Mark::bytes).collect();
+    for at in cwd.ancestors().skip(inside) {
+        let above = mark(&at.join("node_modules"))?;
+        found.extend(above.filter(|mark| mark.bytes().is_none_or(|bytes| known.insert(bytes))));
+    }
+    Ok(found)
+}
+
+impl Mark {
+    /// What the package manager wrote in the file.
+    fn bytes(&self) -> Option<Vec<u8>> {
+        match self {
+            Self::File(path) => std::fs::read(path).ok(),
+            Self::Packages(_) => None,
+        }
+    }
+}
+
+/// The mark of the `node_modules` folder at `at`, `None` when there is none.
+fn mark(at: &Path) -> Result<Option<Mark>, String> {
     // pnpm's `.modules.yaml` is left out: it holds the time of the last cleanup, so no two
     // checkouts ever have the same one.
     const FILES: [&str; 4] = [
@@ -115,20 +160,14 @@ pub(crate) fn marks(root: &Path, cwd: &Path) -> Result<Vec<Mark>, String> {
         ".yarn-state.yml",
         ".yarn-integrity",
     ];
-    folders(root, cwd)
-        .map(|at| at.join("node_modules"))
-        .filter(|at| at.is_dir())
-        .map(|at| {
-            let file = FILES
-                .iter()
-                .map(|name| at.join(name))
-                .find(|at| at.is_file());
-            file.map_or_else(
-                || packages(&at).map(Mark::Packages),
-                |at| Ok(Mark::File(at)),
-            )
-        })
-        .collect()
+    if !at.is_dir() {
+        return Ok(None);
+    }
+    let mut files = FILES.iter().map(|name| at.join(name));
+    match files.find(|file| file.is_file()) {
+        Some(file) => Ok(Some(Mark::File(file))),
+        None => packages(at).map(|names| Some(Mark::Packages(names))),
+    }
 }
 
 fn packages(modules: &Path) -> Result<BTreeSet<String>, String> {
@@ -149,8 +188,19 @@ fn packages(modules: &Path) -> Result<BTreeSet<String>, String> {
     Ok(found)
 }
 
+/// The package and the version its manifest gives, or the digest of the manifest when it gives none
+/// that can be read. A broken package is often a test's own, and must not stop the target.
 fn versioned(name: &str, package: &Path) -> Result<Option<String>, String> {
-    Ok(manifest(package)?.map(|manifest| format!("{name}@{}", manifest.version)))
+    Ok(manifest_bytes(package)?.map(|bytes| {
+        let read = serde_json::from_slice::<serde_json::Value>(without_mark(&bytes));
+        match read.ok().as_ref().and_then(|read| read["version"].as_str()) {
+            Some(version) => format!("{name}@{version}"),
+            None => {
+                let digest = fastgate_base::hex::encode(Sha256::digest(&bytes));
+                format!("{name}#{digest}")
+            }
+        }
+    }))
 }
 
 fn entries(folder: &Path) -> Result<Vec<(String, PathBuf)>, String> {

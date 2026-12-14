@@ -59,7 +59,7 @@ impl Ledger {
         run: Option<&Run>,
         why: String,
     ) -> Shadow {
-        let proved = super::proof::judged_pass(target).is_some();
+        let proved = super::proof::judged_pass(target, crate::CaseResult::retry_free).is_some();
         let shared_build = target.build_mode == Some("group")
             && group_members(run)
                 .is_some_and(|members| self.shares_build_with_fresh(&target.name, members));

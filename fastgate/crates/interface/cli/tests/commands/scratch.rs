@@ -346,11 +346,17 @@ fn a_failed_raw_cleanup_leaves_the_claim_for_the_next_sweep() {
     // A file in place of a producer directory makes recursive raw cleanup fail.
     let raw = path.join("producer-unexpected");
     std::fs::write(&raw, "raw producer secret").expect("raw file");
-    let out = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    let out = sample.run_env(
+        &["run", "--no-cache", "--json"],
+        &[("FASTGATE_GUARD", "off")],
+    );
     assert_eq!(code(&out), 0, "{}", common::stdout(&out));
     assert!(path.join(".fastgate-claim").is_file());
     std::fs::remove_file(raw).expect("clear the cleanup fault");
-    let out = sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    let out = sample.run_env(
+        &["run", "--no-cache", "--json"],
+        &[("FASTGATE_GUARD", "off")],
+    );
     assert_eq!(code(&out), 0, "{}", common::stdout(&out));
     assert!(!path.exists(), "the sweep did not retry");
 }
@@ -421,7 +427,12 @@ fn a_sweep_clears_raw_output_at_every_mode_without_following_links() {
     // or written.
     let mut runs = [(0o700, false), (0o555, true), (0o444, true), (0o000, true)]
         .map(|(mode, locked)| RawOutput::new(&sample, &root, mode, locked));
-    let sweep = || sample.run_env(&["run", "--json"], &[("FASTGATE_GUARD", "off")]);
+    let sweep = || {
+        sample.run_env(
+            &["run", "--no-cache", "--json"],
+            &[("FASTGATE_GUARD", "off")],
+        )
+    };
 
     let first = sweep();
     let after_first = runs.each_ref().map(|run| mode_of(&run.work));

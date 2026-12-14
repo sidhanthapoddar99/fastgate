@@ -146,6 +146,7 @@ impl Driver<'_, '_> {
             let _ = std::fs::remove_file(dir.path().join(&meta_ref.file));
         }
         driven?;
+        self.take_back_moved(&mut batch, &dir);
         if !batch.interrupted
             && let Some(cache) = &claimed
             && let Some(passed) = batch.built_in_ram()
