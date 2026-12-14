@@ -1,7 +1,7 @@
 //! What a command leaves in the history: one row for the command, its targets' costs and the
 //! causes of its failures, equal to what its report printed.
 
-use crate::common::{Sample, code, stderr, stdout};
+use crate::common::{Sample, code, commit, stderr, stdout};
 use serde_json::Value;
 use std::fs;
 
@@ -403,4 +403,31 @@ exit 1
     assert_eq!(kept.len(), 1, "{kept:?}");
     assert!(kept[0].contains("[redacted]"), "{kept:?}");
     assert!(!kept[0].contains(secret), "{kept:?}");
+}
+
+/// How long an agent writes after its last save is what an early build could use.
+#[test]
+fn a_run_keeps_when_its_newest_uncommitted_file_was_saved() {
+    let sample = Sample::new();
+    config(
+        &sample,
+        "[target.good]\nrunner = 'command'\ncommand = ['sleep', '1']\n",
+    );
+    commit(sample.dir.path(), "all");
+    let saved = "SELECT ifnull(started_ms - saved_ms, 'none') || '' FROM command_run \
+                 ORDER BY started_ms DESC LIMIT 1";
+    let (doc, _) = sample.json(&["run", "--json"]);
+    assert_eq!(
+        rows(&sample, saved),
+        ["none"],
+        "nothing is uncommitted: {doc}"
+    );
+    for (name, age) in [("older.txt", 90), ("newest.txt", 30)] {
+        let file = fs::File::create(sample.dir.path().join(name)).expect("a file");
+        let time = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+        file.set_modified(time).expect("its time");
+    }
+    let (doc, _) = sample.json(&["run", "--json"]);
+    let age: i64 = rows(&sample, saved)[0].parse().expect("a number");
+    assert!((29_000..45_000).contains(&age), "{age}: {doc}");
 }

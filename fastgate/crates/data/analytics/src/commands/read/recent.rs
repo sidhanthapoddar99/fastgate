@@ -2,7 +2,7 @@
 
 use super::{duration, lines, measured, parts, unsigned};
 use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost};
-use crate::store::ASKED_SCHEMA;
+use crate::store::{ASKED_SCHEMA, SAVED_SCHEMA};
 use rusqlite::{Connection, Row, params};
 
 /// The newest `limit` commands that started before `before_ms`.
@@ -11,19 +11,23 @@ pub(super) fn recent(
     limit: usize,
     before_ms: i64,
 ) -> rusqlite::Result<Vec<Command>> {
-    let asked =
-        conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))? >= ASKED_SCHEMA;
+    let written = conn.pragma_query_value(None, "user_version", |row| row.get::<_, u32>(0))?;
     // A store that no command of this build has written yet lacks the newest columns.
-    let newest = |columns: &'static str, absent: &'static str| if asked { columns } else { absent };
+    let newest = |schema, columns: &'static str, absent: &'static str| match written >= schema {
+        true => columns,
+        false => absent,
+    };
     let mut statement = conn.prepare(&format!(
         "SELECT id, project, started_ms, command, worktree, commit_id, filter, fastgate, exit,
            whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns, parts_reason,
-           wait_reason, {}
+           wait_reason, {}, {}
          FROM command_run WHERE started_ms < ?2 ORDER BY started_ms DESC, id DESC LIMIT ?1",
         newest(
+            ASKED_SCHEMA,
             "args, wait_kind, edited, grant_bytes",
             "NULL, NULL, NULL, NULL"
-        )
+        ),
+        newest(SAVED_SCHEMA, "saved_ms", "NULL"),
     ))?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut out = statement
@@ -71,6 +75,7 @@ fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
         id: row.get(0)?,
         project: row.get(1)?,
         started_ms: row.get(2)?,
+        saved_ms: row.get(21)?,
         command: row.get(3)?,
         worktree: row.get(4)?,
         commit: row.get(5)?,

@@ -31,6 +31,7 @@ pub(crate) const COMPLETION_SCHEMA: u32 = 4;
 pub(crate) const NATIVE_TIMINGS_SCHEMA: u32 = 7;
 pub(crate) const COMMANDS_SCHEMA: u32 = 9;
 pub(crate) const ASKED_SCHEMA: u32 = 10;
+pub(crate) const SAVED_SCHEMA: u32 = 11;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -83,6 +84,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: ASKED_SCHEMA,
         sql: ASKED,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: SAVED_SCHEMA,
+        sql: SAVED,
         oldest_usable: 4,
     },
 ];
@@ -333,6 +339,11 @@ ALTER TABLE command_run ADD COLUMN args TEXT;
 ALTER TABLE command_run ADD COLUMN wait_kind TEXT;
 ALTER TABLE command_run ADD COLUMN edited TEXT;
 ALTER TABLE command_run ADD COLUMN grant_bytes INTEGER;
+";
+
+/// When the newest changed file was saved, as a command started.
+const SAVED: &str = "
+ALTER TABLE command_run ADD COLUMN saved_ms INTEGER;
 ";
 
 /// The two numbers of a store.

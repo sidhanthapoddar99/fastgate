@@ -13,6 +13,7 @@ mod diff;
 mod inherited;
 mod run;
 mod shallow;
+mod uncommitted;
 mod worktree;
 
 use fastgate_base::fs::own_output;

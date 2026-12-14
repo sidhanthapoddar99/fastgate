@@ -62,6 +62,7 @@ fn command(id: &str, started_ms: i64) -> Command {
         wait_reason: None,
         wait_kind: None,
         edited: None,
+        saved_ms: Some(NOON - 12_000),
         grant_bytes: None,
         targets: Vec::new(),
         reused: Vec::new(),

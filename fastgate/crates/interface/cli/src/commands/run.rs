@@ -431,6 +431,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
             ),
             grant_bytes: None,
             picked: picked.targets.clone(),
+            saved: last_save(ctx, opened),
         });
     }
     let selection = picked.targets.clone();
@@ -1089,6 +1090,12 @@ fn targets_use_cargo(config: &fastgate_workspace::config::Config, names: &[Strin
             }
             fastgate_lang_rust::builds::native(run)
         })
+}
+
+/// When the checkout was last saved. A gate's worker leaves that to the gate.
+fn last_save(ctx: &Ctx, checkout: &Checkout) -> runview::costs::LastSave {
+    let repo = checkout.repo().ok().filter(|_| ctx.run_worker.is_none());
+    runview::costs::LastSave::look(repo)
 }
 
 /// The commit the run tests, read before any target starts, because with the guard off every

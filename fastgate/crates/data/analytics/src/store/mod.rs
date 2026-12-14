@@ -15,7 +15,7 @@ pub(crate) mod peek;
 
 pub(crate) use migrate::{
     ASKED_SCHEMA, CASE_KEYS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA, NATIVE_TIMINGS_SCHEMA,
-    TIMINGS_SCHEMA,
+    SAVED_SCHEMA, TIMINGS_SCHEMA,
 };
 pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schema as read_schema};
 

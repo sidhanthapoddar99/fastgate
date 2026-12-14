@@ -34,6 +34,10 @@ pub struct Command {
     pub project: String,
     /// When it started, in milliseconds since the Unix epoch.
     pub started_ms: i64,
+    /// When the newest uncommitted file had been saved as it started, in the same milliseconds. The
+    /// time from there to the start is what an early build could have used. `None` without such a
+    /// file, or when it was not looked up.
+    pub saved_ms: Option<i64>,
     /// What was asked for, such as `run` or `gate`.
     pub command: String,
     /// Its own arguments, already free of secrets. `None` when they are not known.

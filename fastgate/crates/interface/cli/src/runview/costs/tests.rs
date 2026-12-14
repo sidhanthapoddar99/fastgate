@@ -17,6 +17,7 @@ fn origin(home: &Path) -> Origin {
         args: Some(vec!["api".into()]),
         grant_bytes: Some(1 << 30),
         picked: vec!["api".into()],
+        saved: LastSave::default(),
     }
 }
 

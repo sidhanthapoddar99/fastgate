@@ -5,12 +5,14 @@
 mod asked;
 mod failures;
 mod rungs;
+mod saved;
 mod targets;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use asked::own_args;
 pub(crate) use rungs::Rung;
+pub(crate) use saved::LastSave;
 
 use super::{rows, started::Started};
 use fastgate_analytics::commands::{Command, Measured, Span, split};
@@ -35,6 +37,8 @@ pub(crate) struct Origin {
     pub grant_bytes: Option<u64>,
     /// The targets it was to run.
     pub picked: Vec<String>,
+    /// When its newest uncommitted file was saved.
+    pub saved: LastSave,
 }
 
 impl Origin {
@@ -53,6 +57,7 @@ impl Origin {
             args: None,
             grant_bytes: None,
             picked: Vec::new(),
+            saved: LastSave::default(),
         })
     }
 }
@@ -200,6 +205,7 @@ pub(crate) fn of(
                 .map(|project| project.as_str().to_owned())
                 .unwrap_or_default(),
             started_ms: now_ms.saturating_sub(whole_ms),
+            saved_ms: origin.saved.known(),
             command: name.to_owned(),
             args: origin.args.clone(),
             worktree: super::canonical_worktree(&origin.root)

@@ -189,6 +189,7 @@ fn supervise(
         ),
         grant_bytes: None,
         picked: Vec::new(),
+        saved: runview::costs::LastSave::look(Some(&inputs.repo)),
     });
     let worktree = runview::canonical_worktree(&inputs.loaded.root)?;
     runview::started::Started::now("gate").keep(&home, &project, &worktree);
