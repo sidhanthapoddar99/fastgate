@@ -86,8 +86,8 @@ impl Whole {
     }
 
     /// Nothing that the key holds moved until the later look `after`, also no edit that was undone.
-    /// A step before the target, or the target itself for the files of `own`, may write a file again
-    /// with the content that it had.
+    /// A step before the target, or the target itself for what [`Whole::written`] gave `own` after
+    /// the run before, may write a file again with the content that it had.
     pub(super) fn verify_unchanged(
         &self,
         after: &Self,
@@ -101,10 +101,7 @@ impl Whole {
         if let Some(path) = self.moved(after).find(counts) {
             let shown = path.display();
             return Err(refusal(&match self.kept.files.file(path) {
-                Some(_) if again.contains(path) => format!(
-                    "`{shown}` was written during the command and holds what it held before. If \
-                     the next run writes it too, its pass is stored"
-                ),
+                Some(_) if again.contains(path) => put_back(path),
                 Some(_) => format!("`{shown}` changed during the command"),
                 None => format!(
                     "`{shown}` appeared during the command. If a run writes it, add it to \
@@ -112,12 +109,16 @@ impl Whole {
                 ),
             }));
         }
-        if let Some((path, name)) = self.ignored_moved(after) {
+        if let Some((path, name)) = self.ignored_moved(after, |_| true) {
             return Err(refusal(&format!(
                 "the ignored `{}` changed during the command. If no test reads it, add `{name}` to \
                  `[cache] exclude`",
                 path.display()
             )));
+        }
+        let mut written = self.ignored.moved(&after.ignored).into_iter();
+        if let Some(path) = written.find(|path| !own.contains(&after.ignored.place(path))) {
+            return Err(refusal(&put_back(&path)));
         }
         if after.moved.iter().any(|path| path == head) {
             return Err(refusal(
@@ -139,8 +140,17 @@ impl Whole {
             .filter(held)
     }
 
-    /// Those of them that something wrote again with the content that they had.
-    pub(super) fn rewritten(&self, after: &Self) -> BTreeSet<PathBuf> {
+    /// What something wrote until the later look `after`: the files of the key that it wrote again
+    /// with the content that they had, and each ignored folder or file that moved.
+    pub(super) fn written(&self, after: &Self) -> BTreeSet<PathBuf> {
+        let ignored = self.ignored.moved(&after.ignored).into_iter();
+        let mut written = self.rewritten(after);
+        written.extend(ignored.map(|path| after.ignored.place(&path)));
+        written
+    }
+
+    /// The files of the key that something wrote again with the content that they had.
+    fn rewritten(&self, after: &Self) -> BTreeSet<PathBuf> {
         let same = |path: &&PathBuf| self.kept.files.file(path) == after.kept.files.file(path);
         self.moved(after).filter(same).cloned().collect()
     }
@@ -160,10 +170,18 @@ impl Whole {
         });
     }
 
-    /// The first path that Git ignores and that moved until the later look `after`, with the name
-    /// that `[cache] exclude` takes to leave it out.
-    pub fn ignored_moved(&self, after: &Self) -> Option<(PathBuf, String)> {
-        let path = self.ignored.moved(&after.ignored).first()?.clone();
+    /// The first path that Git ignores and that the later look `after` finds with another content,
+    /// with the name that `[cache] exclude` takes to leave it out. `among` is asked about its
+    /// ignored folder.
+    pub fn ignored_moved(
+        &self,
+        after: &Self,
+        among: impl Fn(&Path) -> bool,
+    ) -> Option<(PathBuf, String)> {
+        let mut moved = self.ignored.moved(&after.ignored).into_iter();
+        let path = moved.find(|path| {
+            !self.ignored.same(&after.ignored, path) && among(&after.ignored.place(path))
+        })?;
         let name = after.ignored.line(&path);
         Some((path, name))
     }
@@ -185,6 +203,14 @@ impl Whole {
         let changed = changed.filter(|path| self.kept.holds(path));
         changed.take(limit).collect()
     }
+}
+
+fn put_back(path: &Path) -> String {
+    format!(
+        "`{}` was written during the command and holds what it held before. If the next run writes \
+         it too, its pass is stored",
+        path.display()
+    )
 }
 
 fn wanted(

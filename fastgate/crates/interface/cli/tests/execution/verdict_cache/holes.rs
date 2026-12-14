@@ -180,7 +180,7 @@ fn a_run_says_which_ignored_file_keeps_it_from_reusing_a_pass() {
         let mut said = said.filter(|said| said["code"] == "FG6038");
         said.next().map(|said| said["cause"].to_string())
     };
-    project.fresh("the first run");
+    assert_eq!(told(&project.fresh("the first run")), None);
     let said = told(&project.fresh("the database grew")).expect("a warning");
     assert!(
         said.contains("`state/db/log.txt` changed while `t` ran"),
@@ -192,6 +192,13 @@ fn a_run_says_which_ignored_file_keeps_it_from_reusing_a_pass() {
         &format!("[cache]\nexclude = ['state']\n{COMMAND}"),
     );
     assert_eq!(told(&project.fresh_once("nothing reads it")), None);
+
+    // A folder that every run builds again from the same files says nothing of itself.
+    project.write(".gitignore", "state/\ndist/\n");
+    let build = "rm -rf dist; mkdir -p dist/js; echo built > dist/js/app.js\n";
+    project.write("note", &format!("{NOTE}{build}"));
+    assert_eq!(told(&project.fresh("the first build")), None);
+    assert_eq!(told(&project.fresh_once("the same build")), None);
 }
 
 /// Such as a test of a file watcher, which edits a fixture and puts it back.

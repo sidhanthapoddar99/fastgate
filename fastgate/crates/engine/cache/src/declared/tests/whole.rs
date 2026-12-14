@@ -179,8 +179,12 @@ fn a_change_during_the_run_names_its_file_also_when_it_was_undone() {
         "`app/dist/app.js` changed",
     );
     says(
-        &|now| now.write("app/dist/app.js", "two"),
+        &|now| now.write("app/dist/app.js", "three"),
         "add `dist` to `[cache] exclude`",
+    );
+    says(
+        &|now| now.write("app/dist/app.js", "three"),
+        "`app/dist/app.js` was written during the command",
     );
     // A branch that came and went leaves no other trace than this.
     let away = |now: &Checkout| {

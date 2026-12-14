@@ -32,13 +32,15 @@ deleted, so the next run runs it fresh. When each run writes such a file, the ta
 keeps no pass from then on and runs each time, until `[cache] exclude` names the
 file or its folder. Exclude only what no test reads.
 
-A target whose own tests write such a file keeps no pass either:
+A target whose own tests write such a file keeps no pass either, until two runs in a
+row leave the file as they found it:
 
-- an ignored file or folder, such as a database that grows with each run. FG6038
-  names it, and the name that `[cache] exclude` takes;
-- a file that Git tracks and that the tests write back as it was. The first run keeps
-  no pass, because a person may have undone an edit. When the next run writes the
-  same file back too, its pass is kept.
+- a file that ends as it was, tracked or ignored, such as a fixture that a test
+  restores or a `dist` folder that a test builds again. One run keeps no pass, because
+  a person may have undone an edit. When the next run writes there too, its pass is
+  kept;
+- an ignored file that ends otherwise each time, such as a database that grows. From
+  the second run on FG6038 names it, and the name that `[cache] exclude` takes.
 
 ## Nothing declared (`cache-inputs = "auto"`, the default)
 

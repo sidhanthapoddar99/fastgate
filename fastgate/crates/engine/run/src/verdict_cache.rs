@@ -438,9 +438,9 @@ impl<'a> Run<'a> {
         let pass = self.proved_pass(target);
         let known = self.store.rewrites(&target.name);
         let unchanged = pending.before.verify_unchanged(&after, &known);
-        let again = pending.before.inputs.rewritten(&after.inputs);
-        if again != known {
-            self.store.keep_rewrites(&target.name, &again);
+        let written = pending.before.inputs.written(&after.inputs);
+        if written != known {
+            self.store.keep_rewrites(&target.name, &written);
         }
         let proved = pass.as_ref().map(|(pass, _)| pass);
         // A red check deletes the pass although the run moved a file, because the files as they
@@ -451,7 +451,7 @@ impl<'a> Run<'a> {
             return Ok(why);
         }
         if unchanged.is_err() && pass.is_some() {
-            self.tell_what_it_writes(&target.name, &pending.before, &after);
+            self.tell_what_it_writes(&target.name, (&pending.before, &after), &known);
         }
         unchanged?;
         if let Some(why) = self.moves_each_run(&target.name, &pending.before) {
@@ -516,12 +516,19 @@ impl<'a> Run<'a> {
         Ok("the report did not prove a complete zero-retry pass")
     }
 
-    /// Says which ignored file keeps `target` from ever reusing a pass. A person has to decide
-    /// whether a test reads it, so it is told where they read the verdict.
-    fn tell_what_it_writes(&mut self, target: &str, before: &Snapshot, after: &Snapshot) {
+    /// Says which ignored file keeps `target` from ever reusing a pass, when the run before wrote
+    /// in the same place: the first run that makes a folder may be the last to change it. A person
+    /// has to decide whether a test reads it, so it is told where they read the verdict.
+    fn tell_what_it_writes(
+        &mut self,
+        target: &str,
+        (before, after): (&Snapshot, &Snapshot),
+        known: &BTreeSet<PathBuf>,
+    ) {
         let both = before.inputs.whole().zip(after.inputs.whole());
-        let Some((path, name)) = both.and_then(|(before, after)| before.ignored_moved(after))
-        else {
+        let moved =
+            both.and_then(|(before, after)| before.ignored_moved(after, |at| known.contains(at)));
+        let Some((path, name)) = moved else {
             return;
         };
         let shown = run_redactor(&self.loaded.config, None).apply(&path.display().to_string());

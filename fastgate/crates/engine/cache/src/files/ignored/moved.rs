@@ -19,12 +19,22 @@ impl Ignored {
         paths.find(changed).map(PathBuf::from)
     }
 
-    /// The name that `[cache] exclude` takes to leave `path` out: that of its ignored folder.
-    pub fn line(&self, path: &Path) -> String {
+    /// The ignored folder that `path` lies in, or else `path`.
+    pub fn place(&self, path: &Path) -> PathBuf {
         let mut folders = self.folders.iter();
         let folder = folders.find(|folder| path.starts_with(folder));
-        let shown = path.to_string_lossy();
-        name(folder.map_or(&shown, |folder| folder)).to_owned()
+        folder.map_or_else(|| path.to_owned(), PathBuf::from)
+    }
+
+    /// The name that `[cache] exclude` takes to leave `path` out: that of its ignored folder.
+    pub fn line(&self, path: &Path) -> String {
+        name(&self.place(path).to_string_lossy()).to_owned()
+    }
+
+    /// Whether the file at `path` holds in the later look `now` what it held.
+    pub fn same(&self, now: &Self, path: &Path) -> bool {
+        let held = path.to_str().and_then(|path| self.files.get(path));
+        held.is_some() && held == path.to_str().and_then(|path| now.files.get(path))
     }
 
     /// The paths that a later look at the same checkout found otherwise, also where the content is

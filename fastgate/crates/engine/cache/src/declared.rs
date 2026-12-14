@@ -136,16 +136,16 @@ impl RunInputs {
         self.stamps.dedup();
     }
 
-    /// The files of the checkout that a command wrote again, until the later look `after`, with the
-    /// content that they had.
-    pub fn rewritten(&self, after: &Self) -> BTreeSet<PathBuf> {
+    /// What a command wrote until the later look `after`: the files of the checkout that it wrote
+    /// again with the content that they had, and each ignored folder or file that moved.
+    pub fn written(&self, after: &Self) -> BTreeSet<PathBuf> {
         let both = self.whole.as_ref().zip(after.whole.as_ref());
-        both.map(|(whole, after)| whole.rewritten(after))
+        both.map(|(whole, after)| whole.written(after))
             .unwrap_or_default()
     }
 
-    /// Nothing moved until the later look `after`. The target may write the files of `own` again
-    /// with the content that they had.
+    /// Nothing moved until the later look `after`. The target may write what it wrote in the run
+    /// before, which [`Inputs::written`] gave as `own`, again with the content that it had.
     pub fn verify_verdict_unchanged(
         &self,
         after: &Self,

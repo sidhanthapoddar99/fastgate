@@ -79,8 +79,8 @@ impl Results {
         beside(&self.disabled(target), "moved-").is_ok_and(|mark| remembered(&mark))
     }
 
-    /// The files that the last run of `target` wrote again with the content that they had. Once can
-    /// be a person who undid an edit while the tests ran. Twice in a row is the suite itself.
+    /// What the last run of `target` wrote. A file that holds what it held can be one that a person
+    /// changed and put back while the tests ran. Twice in a row is the suite itself.
     pub fn rewrites(&self, target: &str) -> BTreeSet<PathBuf> {
         let kept = beside(&self.disabled(target), "rewrites-").ok();
         kept.and_then(|path| read(&path)).unwrap_or_default()
