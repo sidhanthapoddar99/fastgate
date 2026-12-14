@@ -161,6 +161,52 @@ fn history_orders_direct_cases_and_cases_inside_parts() {
     }
 }
 
+/// The whole loop through a run's own records. The case is the shortest one, so its time alone
+/// would start it last.
+#[test]
+fn a_case_that_failed_starts_first_until_it_passes() {
+    let (sample, home, target) = sample(false);
+    let args = ["run", "--no-fail-fast", "--no-cache", target, "--json"];
+    let first = |planted: bool| {
+        let _ = fs::remove_file(sample.dir.path().join("trace"));
+        let (_, trace) = run(&sample, &home, &args, planted);
+        let place = trace.lines().position(|case| case == "failed-first");
+        place.expect("the case ran") == 0
+    };
+    assert!(
+        first(true),
+        "it failed in another checkout, and never ran here"
+    );
+    newer_outcome(&home, "passed");
+    assert!(
+        first(false),
+        "it failed here, whatever another checkout says"
+    );
+    newer_outcome(&home, "failed");
+    assert!(!first(false), "it passed here");
+}
+
+/// Another checkout ends the case that fails, later than every run so far.
+fn newer_outcome(home: &Home, status: &str) {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+    let id = "fork-fixture seeded::z_failed_only";
+    let row = CaseRow {
+        case_key: home.case_keys().unwrap().for_case(id),
+        case_id: id.into(),
+        target: "rust".into(),
+        whole: false,
+        attempt: 1,
+        status: status.into(),
+        duration: Some(Duration::from_nanos(1)),
+        cpu: None,
+        peak_bytes: None,
+    };
+    let mut store = Store::open(home).unwrap();
+    let index = if status == "passed" { 100 } else { 101 };
+    seed_run(&mut store, "rust", now, index, &[row]);
+}
+
 #[test]
 fn the_prior_failure_stops_dispatch_and_keeps_the_neighbourhood() {
     let (sample, home, target) = sample(false);

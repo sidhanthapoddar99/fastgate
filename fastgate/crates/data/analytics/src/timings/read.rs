@@ -79,13 +79,16 @@ pub fn case_stats(
 }
 
 /// Keyed, individual cases with a judged attempt. A newer unjudged attempt does not
-/// supersede the last observed pass or failure.
+/// supersede the last observed pass or failure. The last one in the checkout at `worktree` counts
+/// before a newer one of another checkout, whose files are others, and that one counts for a case
+/// that this checkout never judged.
 pub fn case_history(
     reader: &Reader,
     project: &str,
     target: &str,
+    worktree: &str,
 ) -> fastgate_diag::Result<Vec<CaseHistory>> {
-    let rows = case_rows(reader, Some(project), Some(target))?;
+    let rows = case_rows(reader, Some(project), Some(target), worktree)?;
     Ok(histories(rows)
         .into_iter()
         .filter_map(|((_, _, whole, key, _), history)| {
@@ -95,7 +98,7 @@ pub fn case_history(
             Some(CaseHistory {
                 case_key: key?,
                 case_id: history.case_id,
-                last_failed: history.last_failed?,
+                last_failed: history.failed_here.or(history.last_failed)?,
                 passing: Stats::of(&history.times),
             })
         })
@@ -114,16 +117,18 @@ fn cases(
     project: Option<&str>,
     target: Option<&str>,
 ) -> fastgate_diag::Result<Vec<(String, CaseStats)>> {
-    let mut all = by_case(case_rows(reader, project, target)?);
+    let mut all = by_case(case_rows(reader, project, target, "")?);
     all.sort_by(|a, b| b.1.stats.last_ms.total_cmp(&a.1.stats.last_ms));
     Ok(all)
 }
 
-/// Every attempt of the project's cases, or every project's, newest run first.
+/// Every attempt of the project's cases, or every project's, newest run first, each with whether
+/// `worktree` made it.
 fn case_rows(
     reader: &Reader,
     project: Option<&str>,
     target: Option<&str>,
+    worktree: &str,
 ) -> fastgate_diag::Result<Vec<Row>> {
     let source = if reader.schema()?.written >= CASE_KEYS_SCHEMA {
         "SELECT run_id, target, whole, case_key, case_id, attempt, status, duration_ns, NULL AS legacy_id FROM keyed_case_run
@@ -142,12 +147,12 @@ fn case_rows(
         reader,
         &format!(
             "SELECT r.project, c.target, c.whole, c.case_key, c.case_id, c.status, c.duration_ns,
-         c.legacy_id
+         c.legacy_id, r.worktree = ?3
          FROM ({source}) c JOIN run r ON r.id = c.run_id
          WHERE {projects} AND (?2 = '' OR c.target = ?2)
          ORDER BY r.started_ms DESC, r.id DESC, c.attempt DESC"
         ),
-        &[project.unwrap_or(""), target.unwrap_or("")],
+        &[project.unwrap_or(""), target.unwrap_or(""), worktree],
         |row| {
             Ok(Row {
                 project: row.get(0)?,
@@ -158,6 +163,7 @@ fn case_rows(
                 status: row.get(5)?,
                 ns: row.get(6)?,
                 legacy_id: row.get(7)?,
+                here: row.get(8)?,
             })
         },
     )
@@ -189,6 +195,8 @@ struct History {
     case_id: String,
     last_status: String,
     last_failed: Option<bool>,
+    /// The same in the checkout that the rows were read for.
+    failed_here: Option<bool>,
     times: Vec<Duration>,
 }
 
@@ -206,9 +214,11 @@ fn histories(rows: Vec<Row>) -> BTreeMap<Identity, History> {
                 case_id: r.case_id,
                 last_status: r.status,
                 last_failed: None,
+                failed_here: None,
                 times: Vec::new(),
             });
         entry.last_failed = entry.last_failed.or(failed);
+        entry.failed_here = entry.failed_here.or(failed.filter(|_| r.here));
         entry
             .times
             .extend(r.ns.filter(|_| failed == Some(false)).map(nanos));
@@ -226,6 +236,8 @@ struct Row {
     case_id: String,
     status: String,
     ns: Option<i64>,
+    /// Whether the checkout that the rows were read for made it.
+    here: bool,
 }
 
 pub(crate) fn query<T>(
@@ -390,6 +402,46 @@ pub(crate) mod tests {
             (2, 30.0),
             "a case of the same name in another project stays apart"
         );
+    }
+
+    #[test]
+    fn the_last_outcome_here_counts_before_a_newer_one_of_another_checkout() {
+        let dir = tempfile::tempdir().expect("temp");
+        let path = dir.path().join("store.sqlite");
+        let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
+        let ended = |id: &str, status: &str| CaseRow {
+            status: status.into(),
+            ..case(id, 1)
+        };
+        let runs = [
+            (
+                "/w",
+                vec![ended("red here", "failed"), ended("green here", "passed")],
+            ),
+            (
+                "/other",
+                vec![
+                    ended("red here", "passed"),
+                    ended("green here", "failed"),
+                    ended("red there", "failed"),
+                ],
+            ),
+            ("/w", vec![ended("red here", "unjudged")]),
+        ];
+        for (i, (worktree, cases)) in runs.into_iter().enumerate() {
+            let mut row = run(&format!("r{i}"), i64::try_from(i).expect("small"));
+            row.worktree = worktree.into();
+            record(&mut store, &row, &[target(1)], &cases, 5).expect("record");
+        }
+        let reader = Reader::open(&path, MIGRATIONS).expect("reader");
+        let red = |worktree: &str| {
+            let cases = case_history(&reader, "p", "t", worktree).expect("history");
+            let red = cases.into_iter().filter(|case| case.last_failed);
+            red.map(|case| case.case_id).collect::<Vec<_>>()
+        };
+        assert_eq!(red("/w"), ["red here", "red there"]);
+        assert_eq!(red("/other"), ["green here", "red there"]);
+        assert_eq!(red("/new"), ["green here", "red there"]);
     }
 
     #[test]

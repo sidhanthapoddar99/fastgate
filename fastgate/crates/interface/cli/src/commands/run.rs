@@ -898,12 +898,16 @@ fn targets(
         ..*d
     };
     let keys = run.home.case_keys().map_err(|d| diags.push(warn(d))).ok();
-    let priorities =
-        runview::order::priorities(run.home, run.project, &picked.targets, keys.as_ref())
-            .unwrap_or_else(|d| {
-                diags.push(warn(d));
-                Default::default()
-            });
+    let priorities = runview::order::priorities(
+        run.home,
+        (run.project, &run.loaded.root),
+        &picked.targets,
+        keys.as_ref(),
+    )
+    .unwrap_or_else(|d| {
+        diags.push(warn(d));
+        Default::default()
+    });
     let progress = std::cell::RefCell::new(progress);
     let close = || progress.borrow_mut().case_failed();
 
