@@ -17,4 +17,5 @@ pub mod resolve;
 mod rules;
 pub mod runs;
 pub mod settings;
+pub(in crate::config) mod skips;
 mod values;

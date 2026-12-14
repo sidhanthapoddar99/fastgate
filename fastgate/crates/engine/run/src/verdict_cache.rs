@@ -469,6 +469,11 @@ impl<'a> Run<'a> {
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
         }
+        // A reused pass says that each entry's case exists and was left out, so one that found no
+        // case makes none.
+        if target.status == TargetStatus::Passed && !target.skip_list.unmatched.is_empty() {
+            return Ok("an entry of the skip list matches no case, so its pass is not stored");
+        }
         let proved = pass.as_ref().map(|(pass, _)| pass);
         // A red check deletes the pass although the run moved a file, because the files as they
         // were still have the key of that pass.

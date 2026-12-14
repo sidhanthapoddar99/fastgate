@@ -217,6 +217,7 @@ pub(super) fn end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&
 pub(crate) fn result(doc: &Value, max: usize, kept: Option<&str>) -> String {
     let mut lines = stale_guard_lines(doc);
     lines.push(verdict_line(doc));
+    lines.extend(crate::runview::skip_list::lines(doc));
     lines.extend(warning_lines(doc));
     lines.extend(crate::runview::faults::lines(doc));
     lines.extend(not_run_line(doc));
@@ -288,14 +289,18 @@ fn stale_guard_lines(doc: &Value) -> Vec<String> {
 
 /// Run-level warnings that must appear in the compact plain-text report even when a log is kept.
 fn warning_lines(doc: &Value) -> Vec<String> {
+    use fastgate_diag::codes::config::SKIP_OVER;
     use fastgate_diag::codes::run::{
-        BUILDS_NOT_SHARED, RUN_WRITES_INPUT, SHARED_BUILD_CHANGED, STORED_PASS_WRONG,
+        BUILDS_NOT_SHARED, RUN_WRITES_INPUT, SHARED_BUILD_CHANGED, SKIP_MATCHES_NOTHING,
+        STORED_PASS_WRONG,
     };
-    const SHOWN: [&str; 4] = [
+    const SHOWN: [&str; 6] = [
         SHARED_BUILD_CHANGED.id,
         BUILDS_NOT_SHARED.id,
         STORED_PASS_WRONG.id,
         RUN_WRITES_INPUT.id,
+        SKIP_MATCHES_NOTHING.id,
+        SKIP_OVER.id,
     ];
     doc["diagnostics"]
         .as_array()

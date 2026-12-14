@@ -55,7 +55,7 @@ impl PartReport {
 #[cfg(test)]
 mod tests;
 
-pub(super) fn case_name(part: &str, id: &str) -> String {
+pub(crate) fn case_name(part: &str, id: &str) -> String {
     format!("{part}::{id}")
 }
 
@@ -358,6 +358,7 @@ fn merge(
     combined.peak_bytes = combined.peak_bytes.max(leaf.peak_bytes);
     combined.peak_scope = super::peak_scope(combined.peak_bytes);
     combined.skipped += leaf.skipped;
+    combined.skip_list.add(&leaf.name, leaf.skip_list);
     combined.diagnostics.extend(leaf.diagnostics);
     combined
         .cases

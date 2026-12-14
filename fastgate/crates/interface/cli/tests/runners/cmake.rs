@@ -9,6 +9,7 @@ mod changes;
 mod clashes;
 mod passes;
 mod project;
+mod skips;
 
 const C_LISTS: &str = "
 cmake_minimum_required(VERSION 3.15)

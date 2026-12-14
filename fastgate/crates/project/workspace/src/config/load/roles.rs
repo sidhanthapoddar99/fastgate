@@ -27,16 +27,7 @@ pub(in crate::config) const PROJECT_ONLY_RUST_KEYS: &[&str] = &[
 /// `FG2018` faults in `found`.
 pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut Found) {
     let shared = format!("{PROJECT_FILE} or {LOCAL_FILE}");
-    let mut refuse = |dotted: &str, place: &str| {
-        let path: Vec<&str> = dotted.split('.').collect();
-        if let Some(entry) = tree.take(&path) {
-            let diag = Diagnostic::error(
-                &codes::config::NOT_IN_INCLUDE,
-                format!("`{dotted}` is set in {what}; set it in {place}"),
-            );
-            found.faults.push(entry.key_source.place(diag, dotted));
-        }
-    };
+    let mut refuse = |dotted: &str, place: &str| refuse(tree, dotted, what, place, found);
     match kind {
         LayerKind::Env | LayerKind::Flags => return,
         LayerKind::Global | LayerKind::Reserve => {
@@ -66,5 +57,24 @@ pub(super) fn enforce(tree: &mut Node, kind: &LayerKind, what: &str, found: &mut
         for key in PROJECT_ONLY_RUST_KEYS {
             refuse(key, PROJECT_FILE);
         }
+    }
+}
+
+/// Refuses the keys that one file alone may set for a person, because the files of the project's
+/// local folder have no order in which one could win.
+pub(super) fn enforce_folder(tree: &mut Node, what: &str, found: &mut Found) {
+    for key in ["share", "config-dir"] {
+        refuse(tree, key, what, LOCAL_FILE, found);
+    }
+}
+
+fn refuse(tree: &mut Node, dotted: &str, what: &str, place: &str, found: &mut Found) {
+    let path: Vec<&str> = dotted.split('.').collect();
+    if let Some(entry) = tree.take(&path) {
+        let diag = Diagnostic::error(
+            &codes::config::NOT_IN_INCLUDE,
+            format!("`{dotted}` is set in {what}; set it in {place}"),
+        );
+        found.faults.push(entry.key_source.place(diag, dotted));
     }
 }

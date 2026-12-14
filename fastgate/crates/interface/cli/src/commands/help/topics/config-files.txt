@@ -8,8 +8,34 @@ gives each changed path an owner. `general.include` merges more TOML files in pa
 fastgate.extra.json beside it is merged over it for options a tool writes. A person's settings
 for one checkout go in fastgate.local.toml, beside both files and ignored by Git.
 
+The .fastgate/ folder beside fastgate.toml is optional, and needs no include:
+
+  .fastgate/targets/*.toml   more targets, which Git keeps. One that only this folder defines runs
+                             by name alone, unless it sets selection
+  .fastgate/skip.toml        the skip list, and nothing else
+  .fastgate/local/*.toml     one person's own files. Keep them out of Git with .fastgate/.gitignore
+  .fastgate/scripts/         the project's own scripts. fastgate does nothing with them
+
+fastgate never writes results there. They go to its home, ~/.fastgate by default, which is never
+read as a project's folder.
+
+[[skip]] leaves one case out until a day, for a test that cannot pass for now:
+
+  [[skip]]
+  case = "tests/test_pay.py test_refund"   the whole ID, as fastgate prints it
+  target = "py"                            optional when the project has one test target
+  reason = "the bank's sandbox is down"
+  until = 2027-03-01                       it runs again from this day, which begins at 00:00 UTC
+  owner = "payments"                       optional
+
+Every run of the target names the cases it left out, in text and JSON, and counts them as skipped.
+--case with the case's ID still runs it. From the end day on it runs, and a warning says that the
+entry is over. The runners rust (without doctests), pytest and cmake take it, and command with
+per-file. The others cannot leave out exactly one case, so there the entry is an error.
+
 Precedence, lowest first: built-in defaults, the global config ($FASTGATE_HOME/fastgate.toml), the
-project file and its includes, the extra JSON, the local TOML, FASTGATE_* variables, flags. Every value keeps its
+project file with its includes and .fastgate/ files, the extra JSON, the local TOML with
+.fastgate/local/*.toml, FASTGATE_* variables, flags. Every value keeps its
 source: a file with line and column, a variable or a flag.
 
 The machine settings directory comes from --config-dir, FASTGATE_CONFIG_DIR, the local file, the
@@ -32,7 +58,7 @@ refers to nothing, a bad glob and a bad covered-by fail with exit 2 and the plac
 in every command that reads the config. `fastgate check` also measures the rules against the files
 git tracks: two targets' owns on one file is an error, and a rule that matches nothing, a rule that
 never wins and a file no rule matches are warnings. A config with no [[rule]] gets one hint in place
-of that last warning. The init command writes the first config.
+of that last warning. The init command writes the first config and the .fastgate/ folder.
 
 Related:
   fastgate help selection      how the rules pick targets for a change

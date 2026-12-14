@@ -259,6 +259,7 @@ fn keyed(basis: Basis, cwd: PathBuf) -> (Run, Check) {
         strict_profile_packages: BTreeMap::new(),
         explicit_profile_debug: false,
         rust_manifests: Vec::new(),
+        skips: Vec::new(),
     };
     let check = Check {
         inputs: PassInputs {

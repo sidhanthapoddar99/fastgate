@@ -1,11 +1,11 @@
 //! Reads each file layer: the global config, the project file and its includes, extra JSON and local TOML.
 
 use super::discover::{present, unreadable};
+use super::folder::Part;
 use super::migrate;
 use super::roles;
 use super::{ConfigFile, EXTRA_FILE, LOCAL_FILE, Layer, LayerKind, PROJECT_FILE, include};
-use crate::config::de::Sourced;
-use crate::config::de::{Sink, read};
+use crate::config::de::{Sink, Sourced, read};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Node, Value, json_doc, toml_doc};
 use fastgate_diag::{Diagnostic, Severity, codes};
@@ -112,17 +112,16 @@ pub(super) fn global_layer(file: &Path, role: MachineRole, found: &mut Found) ->
     Some(file_layer(kind, file, tree))
 }
 
-/// The project file and its includes, then the extra JSON and local TOML when present. A file
-/// that cannot be read is left out, with its faults recorded.
+/// The project file and its includes, then the extra JSON and the local TOML files when present.
+/// A file that cannot be read is left out, with its faults recorded.
 pub(super) fn project_layers(
-    root: &Path,
-    file: &Path,
-    project: Option<Layer>,
-    local: Option<Layer>,
+    (root, file): (&Path, &Path),
+    (project, local): (Option<Layer>, Option<Layer>),
+    folder: Vec<Sourced<String>>,
     home: Option<&Path>,
     found: &mut Found,
 ) -> Vec<Layer> {
-    let mut layers = main_and_includes(root, file, project, home, found);
+    let (mut layers, own) = main_and_includes((root, file), project, folder, home, found);
     let extra = file.with_file_name(EXTRA_FILE);
     if found.optional_present(&extra) == Some(true)
         && let Some(mut tree) = read_json(root, &extra, found)
@@ -132,6 +131,8 @@ pub(super) fn project_layers(
         layers.push(file_layer(LayerKind::Extra, &extra, tree));
     }
     layers.extend(local);
+    layers.extend(own);
+    super::folder::opt_in(root, &mut layers);
     layers
 }
 
@@ -163,38 +164,56 @@ pub(super) fn local_layer(root: &Path, file: &Path, found: &mut Found) -> Option
     Some(file_layer(LayerKind::Local, &local, tree))
 }
 
-/// The project file and its includes. The include globs are in the project file, so when it
-/// cannot be read there is no include to read either.
+/// The project file and its includes, then one person's files of the project's folder. The
+/// include globs are in the project file, so when it cannot be read there is no include to read
+/// either.
 fn main_and_includes(
-    root: &Path,
-    file: &Path,
+    (root, file): (&Path, &Path),
     project: Option<Layer>,
+    folder: Vec<Sourced<String>>,
     home: Option<&Path>,
     found: &mut Found,
-) -> Vec<Layer> {
+) -> (Vec<Layer>, Vec<Layer>) {
     let Some(main) = project else {
-        return Vec::new();
+        return Default::default();
     };
     // The include list is read on its own, so a fault elsewhere in `[general]` does not stop
     // the includes; the layer check reports that fault.
-    let globs: Vec<Sourced<String>> = main
+    let named: Vec<Sourced<String>> = main
         .tree
         .at(&["general", "include"])
         .and_then(|n| read(n, "general.include", &Sink::default()))
         .unwrap_or_default();
+    let reads_folder = !folder.is_empty();
+    let globs = include::Patterns { named, folder };
     let (includes, diags, include_globs) = include::resolve(root, file, &globs, home);
     found.include_globs = include_globs;
     found.add(diags);
-    let mut layers = vec![main];
+    let (mut layers, mut own) = (vec![main], Vec::new());
     for inc in includes {
-        let part = read_toml(root, &inc, found).and_then(|t| part_root(t, &mut found.faults));
-        if let Some(mut tree) = part {
-            migrate::normalize_layer(&mut tree, &LayerKind::Include, found);
-            roles::enforce(&mut tree, &LayerKind::Include, "an included file", found);
-            layers.push(file_layer(LayerKind::Include, &inc, tree));
+        let part = Part::of(root, &inc).filter(|_| reads_folder);
+        let (kind, what) = match part {
+            Some(Part::Local) => (LayerKind::Local, "a local file of the project's folder"),
+            _ => (LayerKind::Include, "an included file"),
+        };
+        let tree = read_toml(root, &inc, found).and_then(|t| part_root(t, &mut found.faults));
+        let Some(mut tree) = tree else {
+            continue;
+        };
+        migrate::normalize_layer(&mut tree, &kind, found);
+        roles::enforce(&mut tree, &kind, what, found);
+        match part {
+            Some(Part::Local) => {
+                roles::enforce_folder(&mut tree, what, found);
+                own.push(file_layer(kind, &inc, tree));
+                continue;
+            }
+            Some(Part::Skips) => super::folder::only_skips(&mut tree, found),
+            Some(Part::Targets) | None => {}
         }
+        layers.push(file_layer(kind, &inc, tree));
     }
-    layers
+    (layers, own)
 }
 
 fn read_json(root: &Path, file: &Path, found: &mut Found) -> Option<Node> {

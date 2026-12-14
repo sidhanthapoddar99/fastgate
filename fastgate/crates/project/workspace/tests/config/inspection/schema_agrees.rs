@@ -65,12 +65,32 @@ fn the_share_builds_schema_and_loader_accept_the_same_values() {
     }
 }
 
+/// A target that can leave out one case, with an entry that has `until` as its last line.
+fn skip(until: &str) -> String {
+    let files = "per-file = { files = [\"t/*\"], command = [\"sh\", \"{file}\"] }";
+    format!(
+        "[target.t]\nrunner = \"command\"\n{files}\n\
+         [[skip]]\ncase = \"t/a\"\nreason = \"r\"\n{until}\n"
+    )
+}
+
 fn valid(schema: &serde_json::Value, toml_text: &str) -> bool {
-    let doc: toml::Value = toml::from_str(toml_text).expect("TOML");
+    let mut doc: toml::Value = toml::from_str(toml_text).expect("TOML");
+    dates_as_text(&mut doc);
     let doc = serde_json::to_value(doc).expect("JSON");
     jsonschema::validator_for(schema)
         .expect("schema")
         .is_valid(&doc)
+}
+
+/// JSON has no date, so an editor hands a TOML date to the schema as text.
+fn dates_as_text(value: &mut toml::Value) {
+    match value {
+        toml::Value::Datetime(date) => *value = toml::Value::String(date.to_string()),
+        toml::Value::Array(items) => items.iter_mut().for_each(dates_as_text),
+        toml::Value::Table(table) => table.iter_mut().for_each(|(_, item)| dates_as_text(item)),
+        _ => {}
+    }
 }
 
 #[test]
@@ -175,6 +195,11 @@ fn the_project_schema_and_the_loader_agree() {
         (format!("[test]\nbudget = \"1s1s\"\n{TARGET}"), false),
         (format!("[test]\nbudgte = \"5s\"\n{TARGET}"), false),
         (format!("{TARGET}owns = []\n"), false),
+        (skip("until = 2099-01-01"), true),
+        (skip("until = \"2099-01-01\""), true),
+        (skip("until = \"soon\""), false),
+        (skip("until = 2099-01-01T00:00:00Z"), false),
+        (skip(""), false),
     ];
     for (text, ok) in cases {
         assert_eq!(valid(&project, &text), ok, "schema on:\n{text}");

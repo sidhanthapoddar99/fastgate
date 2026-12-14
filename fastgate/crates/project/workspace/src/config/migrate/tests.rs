@@ -48,6 +48,7 @@ command = [\"true\"]
     let dry = migrate_project(
         &Find::Upward(dir.path().into()),
         None,
+        None,
         MigrateOptions {
             dry_run: true,
             check: false,
@@ -66,6 +67,7 @@ command = [\"true\"]
     // Real migration rewrites the three TOML files and leaves extra.json untouched.
     let applied = migrate_project(
         &Find::Upward(dir.path().into()),
+        None,
         None,
         MigrateOptions::default(),
     )
@@ -86,6 +88,7 @@ command = [\"true\"]
     // Second run changes nothing.
     let second = migrate_project(
         &Find::Upward(dir.path().into()),
+        None,
         None,
         MigrateOptions::default(),
     )
@@ -189,6 +192,7 @@ fn collision_stops_with_fg2034_and_writes_nothing() {
     fs::write(dir.path().join("fastgate.toml"), orig).unwrap();
     let err = migrate_project(
         &Find::Upward(dir.path().into()),
+        None,
         None,
         MigrateOptions::default(),
     )

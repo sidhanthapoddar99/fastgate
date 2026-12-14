@@ -140,13 +140,13 @@ pub fn global(loaded: &LoadedGlobal) -> Result<Vec<Row>, String> {
     Ok(rows)
 }
 
-/// The same key in lower layers. Rules are entries, not settings: one layer's rule `[2]` is not
+/// The same key in lower layers. Rules and skipped cases are entries, not settings: one layer's rule `[2]` is not
 /// another's, so they have no shadows.
 fn shadows(loaded: &Loaded, path: &[Step], winner: &Source) -> Vec<Shadow> {
     let Some(Step::Key(section)) = path.first() else {
         return Vec::new();
     };
-    if section == "rule" {
+    if section == "rule" || section == "skip" {
         return Vec::new();
     }
     let shared = SHARED_SECTIONS.contains(&section.as_str());

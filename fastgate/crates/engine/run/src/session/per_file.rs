@@ -11,6 +11,7 @@ use crate::driver::{self, Event};
 use crate::judge::{evidence::Evidence, mask};
 use crate::machine::LoadWatch;
 use crate::process::busy;
+use crate::skips::SkipList;
 use crate::verdict::{self, CaseStatus, TargetStatus, Verdict};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
@@ -45,7 +46,9 @@ pub(super) fn execute(
         },
         target.part,
     ));
-    let selection = selection(target, plan);
+    let left_out = crate::skips::left_out(target.run, target.filter);
+    let (selection, skipped) = leave_out(selection(target, plan), &left_out);
+    let (list, _) = SkipList::read(target.run, &left_out, &skipped);
     watch.begin_window();
     let reading = group.reader();
     let read = || busy::Sample::from(reading());
@@ -59,7 +62,11 @@ pub(super) fn execute(
     {
         batch.faults.push(Diagnostic::error(&code::NOT_RUN, why));
     }
+    batch.rows.extend(skipped);
     let mut verdict = batch.verdict(target, selection, watch);
+    if target.filter.is_none() {
+        verdict.diagnostics.extend(list.warnings(target.name));
+    }
     stop(req, target, &mut verdict, &batch, phase);
     let outcome = match verdict.status {
         _ if verdict.filter_missed => target::Outcome::Filtered,
@@ -72,7 +79,7 @@ pub(super) fn execute(
         busy: measured,
         wall: started.elapsed(),
     };
-    let report = report(req, target, verdict, batch, samples, log);
+    let report = report(req, target, (verdict, list), batch, samples, log);
     target::Leaf { report, outcome }
 }
 
@@ -98,6 +105,16 @@ fn selection(target: &target::In<'_>, plan: &Plan) -> Listing {
         },
         None => Listing::Cases(files),
     }
+}
+
+/// `selection` without the files `left_out`, and a row for each of those it held.
+fn leave_out(selection: Listing, left_out: &[CaseId]) -> (Listing, Vec<CaseResult>) {
+    let Listing::Cases(files) = selection else {
+        return (selection, Vec::new());
+    };
+    let (out, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|id| left_out.contains(id));
+    let row = |id| CaseResult::new(id, Reported::Skipped, None);
+    (Listing::Cases(files), out.into_iter().map(row).collect())
 }
 
 #[derive(Default)]
@@ -252,7 +269,7 @@ struct Samples {
 fn report(
     req: &Request<'_>,
     target: &target::In<'_>,
-    verdict: Verdict,
+    (verdict, list): (Verdict, SkipList),
     batch: Batch,
     samples: Samples,
     log: PathBuf,
@@ -269,6 +286,7 @@ fn report(
         status: verdict.status,
         cases: verdict.cases,
         skipped: verdict.skipped,
+        skip_list: list.map(&|text| redactor.apply(text)),
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,
         tool: None,

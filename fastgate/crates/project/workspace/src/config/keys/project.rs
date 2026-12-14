@@ -6,6 +6,7 @@ use crate::config::de::Sourced;
 use crate::config::keys::beta::BetaSection;
 use crate::config::keys::reuse::Reuse;
 use crate::config::keys::share_builds::ShareBuilds;
+use crate::config::keys::skip::SkipDef;
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
@@ -92,6 +93,10 @@ pub struct ProjectFile {
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN})))]
     pub step: BTreeMap<String, Sourced<StepDef>>,
+    /// Single cases that do not run until a day the project names. Every run that would have run
+    /// one says so.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skip: Vec<Sourced<SkipDef>>,
 }
 
 /// The form of a target or group name: ASCII letters, digits, `-` and `_`, starting with a letter
@@ -121,6 +126,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "target",
     "database",
     "step",
+    "skip",
 ];
 
 /// `[cache]`: settings for reuse, input walks and the inherited run environment.

@@ -9,5 +9,6 @@ pub mod project;
 pub mod reuse;
 pub(crate) mod set;
 pub mod share_builds;
+pub mod skip;
 pub mod target;
 pub mod test_profile;

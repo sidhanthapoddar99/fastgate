@@ -13,6 +13,7 @@ use crate::judge::said::{self, Folders, Reached};
 use crate::language::Languages;
 use crate::machine::{LoadWatch, memory_width};
 use crate::process::Launcher;
+use crate::skips::SkipList;
 use crate::verdict;
 use crate::verdict::{CaseStatus, TargetStatus};
 use fastgate_base::env::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
@@ -178,6 +179,7 @@ pub(super) fn run(
     let priorities = req.priorities.get(t.name).map_or(&[][..], Vec::as_slice);
     let part_order = t.part.map(|part| part_case_order(req, part.parent, t.name));
     let afterwards = crate::contract::Afterwards::default();
+    let left_out = crate::skips::left_out(t.run, t.filter);
     let ctx = RunCtx {
         root: req.root,
         target: t.name,
@@ -185,6 +187,7 @@ pub(super) fn run(
         folder: &folder,
         invocation_folder: req.invocation_folder,
         scratch: req.scratch,
+        left_out: &left_out,
         width,
         case_order: part_order.as_deref().unwrap_or(priorities),
         launcher: &launcher,
@@ -241,6 +244,10 @@ pub(super) fn run(
         None => (req.case_key)(raw),
     };
     let outcome = outcome(&pass);
+    if whole(req, t, &pass.verdict) {
+        let missing = pass.skip_list.warnings(t.name);
+        pass.verdict.diagnostics.extend(missing);
+    }
     let verdict = mask::shown(pass.verdict, &|s| launcher.redact(s), &key);
     let peak_bytes = pass.peak_bytes;
     let report = TargetReport {
@@ -249,6 +256,7 @@ pub(super) fn run(
         cases: verdict.cases,
         reused: None,
         skipped: verdict.skipped,
+        skip_list: pass.skip_list.map(&|s| launcher.redact(s)),
         diagnostics: verdict.diagnostics,
         filter_missed: verdict.filter_missed,
         tool: pass.tool,
@@ -271,6 +279,16 @@ pub(super) fn run(
     // After the report is made, so the target's wall and waiting leave this work out.
     afterwards.run(&|line| launcher.note(line));
     Leaf { report, outcome }
+}
+
+/// Whether the run looked for every case of the target, so one it did not find is in none of it.
+fn whole(req: &Request<'_>, t: &In<'_>, verdict: &verdict::Verdict) -> bool {
+    let stopped = req.fail_fast && verdict.status == TargetStatus::Failed;
+    matches!(verdict.status, TargetStatus::Passed | TargetStatus::Failed)
+        && !stopped
+        && t.filter.is_none()
+        && !req.scoped.contains_key(t.name)
+        && !verdict.cases.iter().any(|case| case.result.rested)
 }
 
 fn part_case_order(
@@ -304,6 +322,7 @@ pub(super) struct Pass {
     binaries: Vec<crate::contract::BuiltBinary>,
     stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     compiled_inputs: Option<crate::contract::CompiledInputs>,
+    skip_list: SkipList,
     pub peak_bytes: Option<u64>,
     pub busy: Option<crate::process::busy::Busy>,
     build: Build,
@@ -372,6 +391,7 @@ pub(super) fn judged(
         binaries: driven.binaries,
         stale_guard: driven.stale_guard,
         compiled_inputs: driven.compiled_inputs,
+        skip_list: driven.skip_list,
         peak_bytes: finished.peak_bytes,
         busy,
         build: match evidence.selection {
@@ -452,6 +472,7 @@ fn drive(
             binaries: Vec::new(),
             stale_guard: None,
             compiled_inputs: None,
+            skip_list: SkipList::default(),
         }
     }
 }

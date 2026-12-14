@@ -69,7 +69,7 @@ pub struct Resolver {
 
 impl Resolver {
     /// Builds logical layers from `Loaded.layers`, merging `Project` and `Include` into a single
-    /// project layer and keeping only shared sections from `Global`.
+    /// project layer, one person's local files into another, and keeping only shared sections from `Global`.
     pub fn new(layers: &[Layer]) -> Self {
         let mut out: Vec<(LayerKind, Node)> = Vec::new();
         for layer in layers {
@@ -78,17 +78,19 @@ impl Resolver {
                 LayerKind::Global => {
                     out.push((LayerKind::Global, shared(&layer.tree)));
                 }
-                LayerKind::Project | LayerKind::Include => {
-                    if let Some((_, proj)) =
-                        out.last_mut().filter(|(k, _)| *k == LayerKind::Project)
-                    {
+                LayerKind::Project | LayerKind::Include | LayerKind::Local => {
+                    let kind = match layer.kind {
+                        LayerKind::Local => LayerKind::Local,
+                        _ => LayerKind::Project,
+                    };
+                    if let Some((_, part)) = out.last_mut().filter(|(k, _)| *k == kind) {
                         let mut ignored = Vec::new();
-                        merge(proj, layer.tree.clone(), Policy::Disjoint, &mut ignored);
+                        merge(part, layer.tree.clone(), Policy::Disjoint, &mut ignored);
                     } else {
-                        out.push((LayerKind::Project, layer.tree.clone()));
+                        out.push((kind, layer.tree.clone()));
                     }
                 }
-                LayerKind::Extra | LayerKind::Local | LayerKind::Env | LayerKind::Flags => {
+                LayerKind::Extra | LayerKind::Env | LayerKind::Flags => {
                     out.push((layer.kind.clone(), layer.tree.clone()));
                 }
             }

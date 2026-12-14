@@ -12,6 +12,7 @@ mod node;
 mod sourced;
 
 pub use error::{DeError, Kind};
+pub(in crate::config) use sourced::DATE;
 pub use sourced::Sourced;
 
 use crate::config::tree::Node;

@@ -28,8 +28,8 @@ The installed program is the authority, because it describes its own version. Wh
 ## Set it up
 
 1. Run `fastgate --version`. If the command is missing, read `references/01_install.md` and ask the user before you install it.
-2. Run `fastgate init` in the repository's top folder. It writes `fastgate.toml` with a test target for each project it finds, and starts none of the project's tools. Read what it left out, because each entry says why.
-3. `git add` the new `fastgate.toml` and every lockfile. `fastgate check` reads only tracked files, and Rust targets build with `--locked`.
+2. Run `fastgate init` in the repository's top folder. It writes `fastgate.toml` with a test target for each project it finds, and a `.fastgate/` folder for suites that run only by name. It starts none of the project's tools. Read what it left out, because each entry says why.
+3. `git add` the new `fastgate.toml`, `.fastgate` and every lockfile. `fastgate check` reads only tracked files, and Rust targets build with `--locked`.
 4. Run `fastgate check`, and fix each warning. The usual ones are files that no rule matches: give a file an `owner`, or `ignore = true` when no test reads it, such as a README. Without a rule, a change to that file runs every default target. That is right for `fastgate.toml` itself, so leave its warning.
 5. Run `fastgate run` twice. The second run must say `reused from the last pass, nothing ran`. If a target ran again, see § A target runs every time.
 6. Add lint, format and type checks if the project uses them, and run `fastgate gate --all`. `references/02_config.md` § Lint, format and typecheck units lists them.

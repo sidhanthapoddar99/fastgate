@@ -4,6 +4,7 @@
 //! into one tree, and the typed config is read from that.
 
 mod discover;
+pub(in crate::config) mod folder;
 pub(in crate::config) mod include;
 mod layers;
 mod lenient;
@@ -14,6 +15,7 @@ pub mod process;
 pub(in crate::config) mod roles;
 
 pub use discover::find;
+pub use folder::{LOCAL_FOLDER, PROJECT_FOLDER, is_home as folder_is_home};
 pub use include::IncludeGlobs;
 use layers::{Found, MachineRole, global_layer, project_layers};
 pub use machine::MachineFolder;
@@ -23,7 +25,7 @@ use crate::config::build::join::Place;
 use crate::config::build::read::read_project;
 use crate::config::build::resolve::{Config, resolve};
 use crate::config::build::settings::TargetSettingsReport;
-use crate::config::de::Sink;
+use crate::config::de::{Sink, Sourced};
 use crate::config::keys::global::{GLOBAL_FILE, GlobalFile, SHARED_SECTIONS};
 use crate::config::keys::options::{FlagValue, env_layer, flag_layer};
 use crate::config::keys::project::ProjectFile;
@@ -130,6 +132,8 @@ pub struct Loaded {
     pub layers: Vec<Layer>,
     /// Every resolved include, even when its file contributes no keys.
     pub includes: Vec<PathBuf>,
+    /// The globs of the project's own folder; none when that folder is fastgate's home.
+    folder_globs: Vec<Sourced<String>>,
     /// Every config path consulted, including empty and missing optional files.
     pub consulted_files: BTreeMap<PathBuf, ConfigFile>,
     /// The directory listings and matches consulted by include globs, if any.
@@ -221,10 +225,22 @@ impl Loaded {
                 .is_none_or(|globs| globs.recheck(until))
     }
 
-    /// Could a changed project-relative path belong to an include, even if it was deleted?
+    /// Could a changed project-relative path belong to an include or to the project's folder, even
+    /// if it was deleted?
     pub fn declares_include(&self, path: &Path) -> fastgate_diag::Result<bool> {
-        for declared in &self.project.general.include {
-            if include::names_path(&self.root, std::env::home_dir().as_deref(), declared, path)? {
+        Ok(self.any_names(&self.project.general.include, path)? || self.folder_declares(path)?)
+    }
+
+    /// Could a project-relative path be a config file of the project's own folder, even if it was
+    /// deleted?
+    pub fn folder_declares(&self, path: &Path) -> fastgate_diag::Result<bool> {
+        self.any_names(&self.folder_globs, path)
+    }
+
+    fn any_names(&self, globs: &[Sourced<String>], path: &Path) -> fastgate_diag::Result<bool> {
+        let user_home = std::env::home_dir();
+        for declared in globs {
+            if include::names_path(&self.root, user_home.as_deref(), declared, path)? {
                 return Ok(true);
             }
         }
@@ -268,12 +284,17 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         layers,
         machine_folder,
         includes,
+        folder_globs,
     } = gather(options, &root, &file, user_home.as_deref(), &mut found)
         .map_err(|d| with_root(vec![*d], &root))?;
-    let warnings = found.warnings;
+    let mut warnings = found.warnings;
     let (tree, project, config, setting_sources) =
         check_and_resolve(&layers, &root, user_home.as_deref(), found.faults)
             .map_err(|faults| with_warnings(with_root(faults, &root), &warnings))?;
+    warnings.extend(with_root(
+        crate::config::build::skips::over(&config.runs),
+        &root,
+    ));
     // The checks that need the whole model: every name, glob and cover. A model that fails them
     // cannot select, so no command gets it.
     let compiled = crate::select::Compiled::new(config.model.clone())
@@ -284,6 +305,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         file,
         layers,
         includes,
+        folder_globs,
         consulted_files: found.files,
         include_globs: found.include_globs,
         contents: found.contents,
@@ -350,6 +372,7 @@ struct Gathered {
     layers: Vec<Layer>,
     machine_folder: Option<MachineFolder>,
     includes: Vec<PathBuf>,
+    folder_globs: Vec<Sourced<String>>,
 }
 
 /// Every layer that sets something, lowest first, and the full include membership.
@@ -385,7 +408,15 @@ fn gather(
         found,
     );
     let mut layers = machine_layers(folder.as_ref(), home, found);
-    layers.extend(project_layers(root, file, project, local, user_home, found));
+    let globs = folder::globs(root, home, user_home);
+    let direct = (project, local);
+    layers.extend(project_layers(
+        (root, file),
+        direct,
+        globs.clone(),
+        user_home,
+        found,
+    ));
     let includes = layers
         .iter()
         .filter(|layer| layer.kind == LayerKind::Include)
@@ -405,6 +436,7 @@ fn gather(
         layers,
         machine_folder: folder,
         includes,
+        folder_globs: globs,
     })
 }
 
@@ -480,8 +512,8 @@ fn check_and_resolve(
 }
 
 /// Whether `d` is about a value that, or whose parent, already has a fault. A key names one value
-/// across every file, except a rule's: `rule[0]` is the first rule of its own file, so a rule
-/// key names the same value only in the same file.
+/// across every file, except one of a joined list: `rule[0]` is the first rule of its own file, so
+/// its key names the same value only in the same file.
 fn follows(d: &Diagnostic, faults: &[Diagnostic]) -> bool {
     let Some(at) = &d.location else {
         return false;
@@ -495,7 +527,7 @@ fn follows(d: &Diagnostic, faults: &[Diagnostic]) -> bool {
         };
         let under =
             key == fk || key.starts_with(&format!("{fk}.")) || key.starts_with(&format!("{fk}["));
-        let joined = key.starts_with("rule[");
+        let joined = key.starts_with("rule[") || key.starts_with("skip[");
         under && (!joined || f.file == at.file)
     })
 }
@@ -534,14 +566,18 @@ fn with_warnings(mut faults: Vec<Diagnostic>, warnings: &[Diagnostic]) -> Vec<Di
     faults
 }
 
-/// Merges the layers into one tree. The project file and its includes first become one part,
-/// where a key set twice is a fault; the other layers then stack over or under it.
+/// Merges the layers into one tree. The project file and its includes first become one part, and
+/// one person's local files another, where a key set twice is a fault; the other layers then stack
+/// over or under them.
 fn stack(layers: &[Layer], faults: &mut Vec<Diagnostic>) -> Node {
-    let mut project = Node::empty_table();
+    let (mut project, mut local) = (Node::empty_table(), Node::empty_table());
     for layer in layers {
-        if matches!(layer.kind, LayerKind::Project | LayerKind::Include) {
-            merge(&mut project, layer.tree.clone(), Policy::Disjoint, faults);
-        }
+        let part = match layer.kind {
+            LayerKind::Project | LayerKind::Include => &mut project,
+            LayerKind::Local => &mut local,
+            _ => continue,
+        };
+        merge(part, layer.tree.clone(), Policy::Disjoint, faults);
     }
     let mut tree = Node::empty_table();
     let mut over = |top: Node| merge(&mut tree, top, Policy::Over, &mut Vec::new());
@@ -551,9 +587,8 @@ fn stack(layers: &[Layer], faults: &mut Vec<Diagnostic>) -> Node {
             LayerKind::Reserve => {}
             LayerKind::Project => over(project.clone()),
             LayerKind::Include => {}
-            LayerKind::Extra | LayerKind::Local | LayerKind::Env | LayerKind::Flags => {
-                over(layer.tree.clone());
-            }
+            LayerKind::Local => over(std::mem::replace(&mut local, Node::empty_table())),
+            LayerKind::Extra | LayerKind::Env | LayerKind::Flags => over(layer.tree.clone()),
         }
     }
     tree

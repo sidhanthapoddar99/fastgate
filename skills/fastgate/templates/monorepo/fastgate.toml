@@ -3,6 +3,8 @@
 #   apps/web/        TypeScript, tested with bun
 #   services/api/    Python managed with uv, tested with pytest
 #   schema/          data files that both read
+# Suites that run only by name go in `.fastgate/targets/*.toml`, and a test that cannot pass for
+# now goes in `.fastgate/skip.toml` with its last day.
 # Set each `version` to the exact version installed in that project. Each unit checks the changes
 # of the target it `follows`.
 
@@ -54,7 +56,7 @@ paths = ["schema/**"]
 owner = "schema"
 
 [[rule]]
-paths = ["fastgate.toml", ".mise.toml", ".gitignore"]
+paths = ["fastgate.toml", ".fastgate/**", ".mise.toml", ".gitignore"]
 owner = "repo"
 
 # Files no test reads. A change to only these runs nothing and passes.

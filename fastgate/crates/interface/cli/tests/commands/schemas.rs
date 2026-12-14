@@ -230,6 +230,10 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
         "gate" => crate::analysis::gate::fixture(),
         _ => Sample::new(),
     };
+    if path == "init" {
+        // Its failing example is a project where nothing is missing.
+        assert_eq!(code(&sample.run(&["init"])), 0, "init adds its folder");
+    }
     let schema = command_schema(command, path, &sample);
     // The drift command is exercised in its external fixture, outside fastgate's own gate.
     if path == "drift" {

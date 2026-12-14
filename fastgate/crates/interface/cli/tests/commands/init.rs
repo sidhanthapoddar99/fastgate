@@ -59,7 +59,9 @@ fn init_writes_the_smallest_config_and_checks_it_clean() {
         "  go from go.mod",
         "left out: Game: a Unity project; a `command` target can hold its batch-mode line",
         "check: no errors",
-        "next: git add fastgate.toml",
+        "Wrote .fastgate/.gitignore",
+        "Wrote .fastgate/targets/example.toml",
+        "next: git add fastgate.toml .fastgate",
         "next: fastgate run",
     ] {
         assert!(
@@ -93,14 +95,21 @@ fn the_document_holds_what_was_left_out() {
     assert_eq!(doc["left_out"][0]["at"], "Game");
     assert_eq!(doc["config"], WRITTEN);
     assert!(doc["path"].as_str().unwrap().ends_with(PROJECT_FILE));
+    assert_eq!(
+        (&doc["kept"], &doc["folder"]),
+        (&json!(false), &json!(FOLDER))
+    );
 }
 
 #[test]
 fn print_shows_the_same_text_and_writes_no_file() {
     let sample = shop();
     let out = sample.run(&["init", "--print"]);
-    assert_eq!((code(&out), stdout(&out).as_str()), (0, WRITTEN));
+    let more =
+        "\n# `fastgate init` makes .fastgate/.gitignore and .fastgate/targets/example.toml too.\n";
+    assert_eq!((code(&out), stdout(&out)), (0, format!("{WRITTEN}{more}")));
     assert_eq!(config(&sample), None);
+    assert!(!sample.dir.path().join(".fastgate").exists());
     let (doc, _) = sample.json(&["init", "--print"]);
     conforms(&sample, &["init"], &doc);
     assert_eq!(
@@ -109,14 +118,77 @@ fn print_shows_the_same_text_and_writes_no_file() {
     );
 }
 
+const FOLDER: [&str; 2] = [".fastgate/.gitignore", ".fastgate/targets/example.toml"];
+
+/// A project from before the folder gets it, and one that has everything is refused as ever.
 #[test]
-fn init_will_not_clobber_an_existing_destination() {
+fn init_adds_the_folder_to_a_project_and_never_replaces_a_file() {
     let sample = Sample::new();
     let before = config(&sample);
+    let out = sample.run(&["init", "--print"]);
+    let print = stdout(&out);
+    assert!(
+        print.is_empty() || print.contains("exists and stays as it is"),
+        "{print}"
+    );
+    assert!(!sample.dir.path().join(".fastgate").exists());
+
+    sample.write(".fastgate/.gitignore", "mine\n");
+    let (doc, out) = sample.json(&["init"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    conforms(&sample, &["init"], &doc);
+    assert_eq!((&doc["path"], &doc["kept"]), (&Value::Null, &json!(true)));
+    assert_eq!(doc["folder"], json!([FOLDER[1]]));
+    assert_eq!(config(&sample), before);
+    let ignore = sample.dir.path().join(FOLDER[0]);
+    assert_eq!(fs::read_to_string(&ignore).unwrap(), "mine\n");
+
     let out = sample.run(&["init"]);
     assert_eq!(code(&out), 2);
     assert!(stderr(&out).contains("already exists"));
     assert_eq!(config(&sample), before);
+
+    fs::remove_file(ignore).unwrap();
+    let out = sample.run(&["init"]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let said = stdout(&out);
+    assert!(
+        said.contains("fastgate.toml is there already and stays as it was"),
+        "{said}"
+    );
+    assert!(said.contains("Wrote .fastgate/.gitignore"), "{said}");
+}
+
+/// The folder that `init` makes keeps one person's files out of Git, and `check` is silent.
+#[test]
+fn what_init_makes_ignores_the_private_folder() {
+    let sample = shop();
+    assert_eq!(code(&sample.run(&["init"])), 0);
+    sample.write(".fastgate/local/me.toml", "[test]\nbudget = '9s'\n");
+    git(sample.dir.path(), &["add", "-A"]);
+    let warned = |doc: &Value| doc["diagnostics"].to_string().contains("FG2026");
+    let (doc, out) = sample.json(&["check"]);
+    assert_eq!(
+        (code(&out), &doc["diagnostics"]),
+        (0, &json!([])),
+        "{doc:#}"
+    );
+
+    fs::remove_file(sample.dir.path().join(FOLDER[0])).unwrap();
+    let (doc, _) = sample.json(&["check"]);
+    assert!(
+        warned(&doc) && doc.to_string().contains("does not ignore"),
+        "{doc:#}"
+    );
+    git(sample.dir.path(), &["add", "-A"]);
+    let (doc, _) = sample.json(&["check"]);
+    assert!(
+        warned(&doc)
+            && doc
+                .to_string()
+                .contains("Git tracks .fastgate/local/me.toml"),
+        "{doc:#}"
+    );
 }
 
 #[test]

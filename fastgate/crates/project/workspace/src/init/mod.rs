@@ -8,6 +8,7 @@ mod dotnet;
 mod go;
 mod javascript;
 mod links;
+pub mod project_folder;
 mod python;
 mod render;
 mod rust;

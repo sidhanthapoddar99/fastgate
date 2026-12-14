@@ -269,3 +269,10 @@ exclude = [".scratch"]
 strip-session-env = ["MY_TERMINAL_INSTANCE"]
 env-mode = "inherit"
 pass-env = ["MY_PASSTHROUGH_VAR"]
+
+[[skip]]
+case = "agent-gateway::proxy retry::gives_up"
+target = "gateway-crates"
+reason = "the sandbox relay is down"
+until = 2999-01-01
+owner = "platform"

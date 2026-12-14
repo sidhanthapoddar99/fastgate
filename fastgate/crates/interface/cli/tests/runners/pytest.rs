@@ -12,6 +12,7 @@ mod groups;
 mod order;
 mod reuse;
 mod settings;
+mod skips;
 
 const NEEDS: &str = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist";
 

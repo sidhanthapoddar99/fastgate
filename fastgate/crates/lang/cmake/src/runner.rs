@@ -10,13 +10,14 @@ use crate::project::{COMPILERS, Project, compiler, environment, read_env};
 use call::{Ended, Place};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
-    Capabilities, Executed, Filter, Grain, Listing, ResultSink, RunCtx, Runner, ToolObservation,
+    Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx, Runner,
+    ToolObservation,
 };
 use fastgate_run::session::Phase;
 use fastgate_run::{CaseId, CaseResult, Reported};
 use fastgate_workspace::config::Suite;
 use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 mod apart;
@@ -143,7 +144,7 @@ impl CmakeRunner<'_> {
     ) -> fastgate_diag::Result<Executed> {
         let tests = self.list(ctx, built)?;
         let ids = tests.ids();
-        let chosen = tests.chosen(filter);
+        let mut chosen = tests.chosen(filter);
         if filter.is_some() && chosen.is_empty() {
             return Ok(Executed::new(Listing::Cases(ids), None, Vec::new()));
         }
@@ -155,19 +156,49 @@ impl CmakeRunner<'_> {
                 vec![no_tests(ctx, &built.dir)],
             ));
         }
+        let left_out = left_out(ctx, &tests, &mut chosen)?;
         let place = Place {
             ctx,
             built,
             tests: &tests,
             width,
         };
-        let (end, warnings) = self.run(&place, &chosen, sink)?;
+        // CTest reads a choice of no test as a choice of every test.
+        let (mut end, warnings) = match chosen.is_empty() {
+            true => (Ended::of_nothing().end, Vec::new()),
+            false => self.run(&place, &chosen, sink)?,
+        };
+        if let Report::Read(rows) = &mut end.report {
+            rows.extend(left_out);
+        }
         let rows = end.report.rows().unwrap_or_default();
         let cases = Listing::Cases(selected(ids, rows, filter));
         let mut executed = Executed::new(cases, Some(end), Vec::new());
         executed.warnings = warnings;
         Ok(executed)
     }
+}
+
+/// Takes the tests that the project's skip list names out of `chosen`, and gives each a row that
+/// says it was skipped. CTest's report tells two tests of one name apart by their order alone, so
+/// one of them can stay out of no run.
+fn left_out(
+    ctx: &RunCtx<'_>,
+    tests: &Tests,
+    chosen: &mut BTreeSet<&CaseId>,
+) -> fastgate_diag::Result<Vec<CaseResult>> {
+    let mut rows = Vec::new();
+    for id in ctx.left_out.iter().filter(|id| chosen.contains(id)) {
+        if !tests.named_once(id) {
+            let why = format!(
+                "`{id}` cannot be skipped alone, because the project has another test of its name"
+            );
+            return Err(fault(ctx, &why));
+        }
+        rows.push(CaseResult::new(id.clone(), Reported::Skipped, None));
+    }
+    chosen.retain(|id| !ctx.left_out.contains(id));
+    Ok(rows)
 }
 
 fn failed(row: &CaseResult) -> bool {

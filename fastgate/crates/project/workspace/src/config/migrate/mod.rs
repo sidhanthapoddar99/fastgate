@@ -10,8 +10,9 @@ mod rules;
 mod scan;
 mod verify;
 
-use crate::config::de::{Sink, Sourced, read};
+use crate::config::de::{Sink, read};
 use crate::config::keys::global::GLOBAL_FILE;
+use crate::config::load::include::Patterns;
 use crate::config::load::migrate::{RENAMES, normalize_standalone, parts};
 use crate::config::load::{EXTRA_FILE, Find, LOCAL_FILE, find};
 use crate::config::tree::{json_doc, toml_doc};
@@ -69,15 +70,17 @@ impl MigrateReport {
     }
 }
 
-/// Migrates the project file, its includes, and `fastgate.local.toml`, reporting any old keys
-/// found in `fastgate.extra.json` without rewriting that JSON file.
+/// Migrates the project file, its includes, the files of its `.fastgate/` folder and
+/// `fastgate.local.toml`, reporting any old keys found in `fastgate.extra.json` without rewriting
+/// that JSON file. `home` is fastgate's own home, which is never a project's folder.
 pub fn migrate_project(
     which: &Find,
+    home: Option<&Path>,
     user_home: Option<&Path>,
     opts: MigrateOptions,
 ) -> Result<MigrateReport, Vec<Diagnostic>> {
     let (root, project_file) = find(which).map_err(|d| vec![*d])?;
-    let targets = collect_project_files(&root, &project_file, user_home)?;
+    let targets = collect_project_files(&root, &project_file, (home, user_home))?;
     let extra_json_old_keys = inspect_extra_json(&root, &project_file.with_file_name(EXTRA_FILE))?;
     let (files, warnings) = run_migration(&targets, &root, false, opts, |_| {})?;
     Ok(MigrateReport {
@@ -113,7 +116,7 @@ pub fn migrate_global(dir: &Path, opts: MigrateOptions) -> Result<MigrateReport,
 fn collect_project_files(
     root: &Path,
     project_file: &Path,
-    user_home: Option<&Path>,
+    (home, user_home): (Option<&Path>, Option<&Path>),
 ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
     let main_target = resolve_editable_path(project_file)?;
     let raw = read_regular_file(&main_target)?;
@@ -123,10 +126,13 @@ fn collect_project_files(
         return Err(parse_faults);
     }
     let _ = normalize_standalone(&mut tree, false);
-    let globs: Vec<Sourced<String>> = tree
-        .at(&["general", "include"])
-        .and_then(|n| read(n, "general.include", &Sink::default()))
-        .unwrap_or_default();
+    let globs = Patterns {
+        named: tree
+            .at(&["general", "include"])
+            .and_then(|n| read(n, "general.include", &Sink::default()))
+            .unwrap_or_default(),
+        folder: crate::config::load::folder::globs(root, home, user_home),
+    };
     let (includes, diags, _) =
         crate::config::load::include::resolve(root, project_file, &globs, user_home);
     let errors: Vec<_> = diags

@@ -19,6 +19,7 @@ pub mod pieces;
 pub mod placement;
 pub mod process;
 pub mod session;
+pub mod skips;
 pub mod verdict_cache;
 pub mod width;
 

@@ -18,6 +18,7 @@ use crate::config::keys::project::{
     RuleDef, RustClippySection, RustFormatSection, RustSection, RustTestSection, SelectionSection,
     ShareSection, StepDef, TargetDef, TestSection, TypeScriptSection,
 };
+use crate::config::keys::skip::SkipDef;
 use crate::config::keys::test_profile::{PackageProfile, ProfileSection};
 use crate::config::tree::{Node, Value, join_index, join_key};
 use fastgate_base::amount::Unit;
@@ -56,6 +57,7 @@ pub fn project_layer(tree: &Node) -> Vec<Diagnostic> {
             }
             "rust" => rust_section(node, false, &sink, &mut faults),
             "rule" => each_element::<RuleDef>(node, name, &sink),
+            "skip" => each_element::<SkipDef>(node, name, &sink),
             "group" => each_entry::<GroupDef>(node, name, &sink),
             "target" => {
                 each_entry::<TargetDef>(node, name, &sink);

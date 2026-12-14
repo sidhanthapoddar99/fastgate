@@ -62,6 +62,9 @@ pub struct RunCtx<'a> {
     /// here.
     pub invocation_folder: &'a fastgate_base::fs::claimed::Claimed,
     pub scratch: &'a fastgate_exec::scratch::Scratch,
+    /// The cases to leave out. A runner starts none of them, whatever the filter takes, and reports
+    /// each one it found and the filter takes as skipped.
+    pub left_out: &'a [CaseId],
     /// How many test processes may run at once, from the run's share of the machine.
     pub width: u32,
     /// The histories of cases in their runner's case IDs.

@@ -38,7 +38,7 @@ It picks the file for your system, checks its SHA-256 and puts one program in `~
 Then, in your project:
 
 ```sh
-fastgate init     # finds your tests and writes fastgate.toml
+fastgate init     # finds your tests and writes fastgate.toml and .fastgate/
 fastgate run      # runs them
 fastgate run      # nothing changed, so it answers at once
 ```
@@ -150,7 +150,7 @@ The commands you need most:
 
 | Command | What it does |
 |---|---|
-| `fastgate init` | Writes `fastgate.toml` from your project |
+| `fastgate init` | Writes `fastgate.toml` from your project, and a `.fastgate/` folder for suites that run by name |
 | `fastgate run` | Runs every test that has no valid pass |
 | `fastgate run --changed main` | Runs only what your branch can affect |
 | `fastgate gate` | Lint, type checks and tests for your uncommitted changes |

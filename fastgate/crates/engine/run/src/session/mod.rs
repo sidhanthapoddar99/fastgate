@@ -19,12 +19,14 @@ mod target;
 mod watchers;
 
 pub use fail_fast::{CaseOutcome, Move, NativeStop, Phase, Stopped, TargetCompletion};
+pub(crate) use parts::case_name;
 pub use parts::{PartReport, StopReason};
 pub use reuse::{keyed_environment, may_reuse, reused_report};
 
 use crate::contract::{BuilderCompiler, CasePriority, Filter};
 use crate::driver::Event;
 use crate::machine::{LoadWatch, Machine, Seen, Share};
+use crate::skips::SkipList;
 use crate::verdict::{Judged, TargetStatus};
 use crate::verdict_cache;
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -87,6 +89,9 @@ pub struct TargetReport {
     pub reused: Option<ReusedPass>,
     /// Cases the runner reported as skipped.
     pub skipped: usize,
+    /// What the project's skip list did in a target that ran. A reused pass left out every case
+    /// that the list leaves out today, because its key names them.
+    pub skip_list: SkipList,
     pub diagnostics: Vec<Diagnostic>,
     /// The filter matched none of the target's cases and nothing else went wrong.
     pub filter_missed: bool,
@@ -139,6 +144,7 @@ impl TargetReport {
             cases: Vec::new(),
             reused: None,
             skipped: 0,
+            skip_list: SkipList::default(),
             diagnostics: Vec::new(),
             filter_missed: false,
             tool: None,
@@ -165,6 +171,7 @@ impl TargetReport {
         Self {
             cases: self.cases.clone(),
             skipped: self.skipped,
+            skip_list: self.skip_list.clone(),
             diagnostics: self.diagnostics.clone(),
             build_mode: self.build_mode,
             shared_build: self.shared_build.clone(),

@@ -8,6 +8,7 @@ use crate::contract::{Filter, Grain, Listing, ResultSink, RunCtx, RunEnd, Runner
 use crate::judge::evidence::{Evidence, Pressure};
 use crate::judge::said::Folders;
 use crate::process::Launcher;
+use crate::skips::SkipList;
 use fastgate_diag::{Diagnostic, codes::run as code};
 
 /// Something the run reports as it happens.
@@ -56,6 +57,8 @@ pub struct Driven {
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     /// First-party compiled and build-script inputs observed during this target's build.
     pub compiled_inputs: Option<crate::contract::CompiledInputs>,
+    /// What the project's skip list did.
+    pub skip_list: SkipList,
 }
 
 /// The sink that keeps streamed results as the runner gave them, for the judge, and passes each
@@ -110,7 +113,10 @@ pub fn drive<R: Runner + ?Sized>(
         filterable: caps.filter,
         folders: Folders::of(ctx.root, ctx.run),
     };
-    let executed = runner.execute(ctx, filter, phase, &mut sink);
+    let mut executed = runner.execute(ctx, filter, phase, &mut sink);
+    let rows = executed.end.as_ref().and_then(|end| end.report.rows());
+    let (skip_list, ran) = SkipList::read(ctx.run, ctx.left_out, rows.unwrap_or(&sink.results));
+    executed.faults.extend(ran);
     let selection = selected(
         ctx.target,
         caps.grain,
@@ -142,6 +148,7 @@ pub fn drive<R: Runner + ?Sized>(
         binaries: executed.binaries,
         stale_guard: executed.stale_guard,
         compiled_inputs: executed.compiled_inputs,
+        skip_list,
     }
 }
 

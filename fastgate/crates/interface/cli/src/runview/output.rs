@@ -253,6 +253,9 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
     if let Some(reused) = &t.reused {
         doc["reused"] = json!(reused);
     }
+    if let Some(skipped) = super::skip_list::document(t, shown.runs) {
+        doc["skip_list"] = skipped;
+    }
     if let Some(cached) = super::cached::document(&t.cases) {
         doc["cached_by_go"] = cached;
     }

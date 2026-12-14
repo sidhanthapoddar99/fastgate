@@ -88,6 +88,19 @@
             ]
           }
         },
+        "opt_in": {
+          "type": "array",
+          "description": "The targets of this rung that the plan leaves out because they run only by name. Absent with --explain.",
+          "items": {
+            "type": "object",
+            "required": ["name", "description"],
+            "properties": {
+              "name": {"type": "string"},
+              "description": {"type": ["string", "null"]}
+            },
+            "additionalProperties": false
+          }
+        },
         "paths": {
           "type": "array",
           "items": {

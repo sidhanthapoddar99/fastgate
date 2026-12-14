@@ -1,0 +1,18 @@
+# Every .toml file in this folder adds to the project's fastgate.toml, and Git keeps it.
+# A target written here runs only when someone names it, unless it sets `selection`. An example:
+#
+# [target.browser]
+# description = "The slow browser suite"
+# runner = "command"
+# command = ["npm", "run", "test:browser"]
+#
+# `fastgate run browser` then runs it. A file .fastgate/skip.toml leaves out one case of a target
+# until a day, and every run says so:
+#
+# [[skip]]
+# target = "py"
+# case = "tests/test_pay.py test_refund"
+# reason = "the bank's sandbox is down"
+# until = 2027-03-01
+#
+# The files in .fastgate/local/ are yours alone, and Git ignores them.

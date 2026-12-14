@@ -341,3 +341,36 @@ ignore = true
         "at the root"
     );
 }
+
+/// The project's folder has a fixed place, so its tracked files keep a changed plan narrow until
+/// one of them changes, is deleted, or belongs to one person.
+#[test]
+fn the_projects_folder_widens_a_changed_plan_only_when_it_changes() {
+    let s = Sample::new();
+    let root = s.dir.path();
+    let target = |name: &str| {
+        format!(
+            "[target.{name}]\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"affected\"\n"
+        )
+    };
+    let default = "[target.d]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+    write(root, "fastgate.toml", &(target("t") + default));
+    write(root, ".fastgate/.gitignore", "local/\n");
+    write(root, ".fastgate/targets/a.toml", &target("a"));
+    git(root, &["add", "-A"]);
+    git(root, &["commit", "-qm", "a folder"]);
+    let plan = |what: &str, want: &[&str]| {
+        let (doc, out) = s.json(&["plan", "--changed", "HEAD"]);
+        assert_eq!(code(&out), 0, "{what}: {doc}");
+        assert_eq!(names(&doc), want, "{what}");
+    };
+    plan("nothing changed", &[]);
+    write(root, ".fastgate/local/me.toml", "[test]\nbudget = \"2s\"\n");
+    plan("one person's file", &["a", "d", "t"]);
+    std::fs::remove_file(root.join(".fastgate/local/me.toml")).expect("removed");
+    write(root, ".fastgate/skip.toml", "# an untracked list\n");
+    plan("an untracked file", &["a", "d", "t"]);
+    std::fs::remove_file(root.join(".fastgate/skip.toml")).expect("removed");
+    std::fs::remove_file(root.join(".fastgate/targets/a.toml")).expect("removed");
+    plan("a deleted file", &["d", "t"]);
+}

@@ -1,4 +1,5 @@
 mod extra_json;
+mod folder;
 mod graph;
 mod includes;
 mod join_rule;

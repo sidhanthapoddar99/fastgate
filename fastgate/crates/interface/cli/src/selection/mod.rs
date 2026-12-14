@@ -4,6 +4,8 @@
 pub(crate) mod inputs;
 pub(crate) mod json;
 pub(crate) mod missing;
+pub(crate) mod opt_in;
+mod private;
 pub(crate) mod text;
 
 /// Each target's run times from the history, by name; a target with none is missing.
@@ -12,8 +14,8 @@ pub(crate) type Times = std::collections::BTreeMap<String, fastgate_analytics::t
 use crate::commands::load_args::load_options;
 use crate::frame::spec::Failure;
 use clap::ArgMatches;
-use fastgate_diag::{Diagnostic, Location, codes};
-use fastgate_workspace::config::{Config, LOCAL_FILE, Loaded, Reuse};
+use fastgate_diag::Diagnostic;
+use fastgate_workspace::config::{Config, Loaded, Reuse};
 use fastgate_workspace::select::{Compiled, check_tree};
 
 /// Loads the project's config with every warning, the environment's first, or the diagnostics that
@@ -50,9 +52,18 @@ pub(crate) fn reuses_nothing(m: &ArgMatches, config: &Config) -> bool {
 /// tree the measure cannot run, which is an error, because a check that could not run never
 /// passes. The tracked inventory is also used for project advice.
 pub(crate) fn tree(loaded: &Loaded, compiled: &Compiled) -> (Vec<Diagnostic>, Vec<String>) {
-    let tracked = fastgate_workspace::git::Repo::open(&loaded.root).and_then(|r| r.tracked());
-    match tracked {
-        Ok(files) => (tree_with_tracked(loaded, compiled, &files), files),
+    let read = || -> fastgate_diag::Result<_> {
+        let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
+        let files = repo.tracked()?;
+        let unignored = private::unignored(loaded, &repo, &files)?;
+        Ok((files, unignored))
+    };
+    match read() {
+        Ok((files, unignored)) => {
+            let mut diagnostics = tree_with_tracked(loaded, compiled, &files);
+            diagnostics.extend(unignored);
+            (diagnostics, files)
+        }
         Err(d) => (
             vec![(*d).note(
                 "the tree checks need the files git tracks: a rule that matches none, a rule that \
@@ -69,14 +80,6 @@ pub(crate) fn tree_with_tracked(
     files: &[String],
 ) -> Vec<Diagnostic> {
     let mut diagnostics = check_tree(compiled, files);
-    if files.iter().any(|path| path == LOCAL_FILE) {
-        diagnostics.push(
-            Diagnostic::warning(
-                &codes::config::TRACKED_LOCAL,
-                format!("Git tracks {LOCAL_FILE}; keep it out of the index"),
-            )
-            .at(Location::file(loaded.root.join(LOCAL_FILE))),
-        );
-    }
+    diagnostics.extend(private::tracked(loaded, files));
     diagnostics
 }

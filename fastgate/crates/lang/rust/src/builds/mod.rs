@@ -197,6 +197,7 @@ mod tests {
 
     fn runner() -> Run {
         Run {
+            skips: Vec::new(),
             kind: RunKind::Rust(RustTest {
                 build: RustBuild {
                     manifest: "Cargo.toml".into(),

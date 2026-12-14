@@ -147,8 +147,9 @@ fn show_command() -> Command {
         .long_about(
             "Every value some layer set, with the file, line and column, the variable or \
              the flag it came from, and the lower layers it overrides. Layers, lowest \
-             first: built-in defaults, the global config, fastgate.toml and its includes, \
-             fastgate.extra.json, fastgate.local.toml, FASTGATE_* variables, flags.",
+             first: built-in defaults, the global config, fastgate.toml with its includes \
+             and the .fastgate/ folder, fastgate.extra.json, fastgate.local.toml with \
+             .fastgate/local/*.toml, FASTGATE_* variables, flags.",
         )
         .arg(
             Arg::new("effective")

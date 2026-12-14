@@ -32,6 +32,7 @@ pub use build::settings::{
     BuildSettings, EffectiveSettings, KeyParticipation, RunSettings, SETTINGS_SCHEMA,
     TargetSetting, TargetSettingsReport, stores_verdict_pass,
 };
+pub use build::skips::{Skip, SkipEntry};
 pub use keys::database;
 pub use keys::options::{CONFIG_DIR, FlagValue, OPTIONS, OptionDef};
 pub use keys::project::CacheSection;
@@ -44,8 +45,9 @@ pub use keys::test_profile::{
 pub use keys::{global, options, project};
 pub use load::process::env_vars;
 pub use load::{
-    ConfigFile, EXTRA_FILE, Find, IncludeGlobs, LOCAL_FILE, Layer, LayerKind, LoadOptions, Loaded,
-    LoadedGlobal, MachineFolder, PROJECT_FILE, find, load, load_global,
+    ConfigFile, EXTRA_FILE, Find, IncludeGlobs, LOCAL_FILE, LOCAL_FOLDER, Layer, LayerKind,
+    LoadOptions, Loaded, LoadedGlobal, MachineFolder, PROJECT_FILE, PROJECT_FOLDER, find,
+    folder_is_home, load, load_global,
 };
 pub use tree::source::Source;
 pub use view::show;

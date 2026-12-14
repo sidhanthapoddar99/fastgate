@@ -32,6 +32,7 @@ class Plugin:
         self.mine = None if job.get("mine") is None else set(job["mine"])
         self.others = set(job.get("others") or ())
         self.cases, self.worker = job.get("cases"), job.get("worker")
+        self.skip = set(job.get("skip") or ())
         self.holds, self.until, self.cap = job.get("holds"), set(job.get("until") or ()), job.get("cap")
         self.ends, self.told = job.get("ends"), None
         self.stderr = os.dup(2)  # pytest puts a file in the place of the first one.
@@ -74,8 +75,9 @@ class Plugin:
             self.send("alone", why=why)
             if self.worker:
                 raise pytest.UsageError("fastgate runs these tests in one process: " + why)
-        if self.controller and (self.mine is not None or self.others or self.cases is not None):
-            raise pytest.UsageError("fastgate cannot choose files or cases under pytest-xdist")
+        chosen = self.mine is not None or self.others or self.cases is not None or self.skip
+        if self.controller and chosen:
+            raise pytest.UsageError("fastgate cannot choose files or leave out cases under pytest-xdist")
         # Code that asks for its worker finds it here, as under xdist. Not before: a plugin that
         # looks while pytest is configured would also expect entries that only xdist can give.
         if self.worker:
@@ -135,6 +137,12 @@ class Plugin:
         if self.holds is not None:
             # The name a filter reads is all after the first space of an ID.
             mine = [pair for pair in mine if self.holds in ("%s %s" % pair[0]).partition(" ")[2]]
+        if self.skip:
+            out = [(key, item) for key, item in mine if "%s %s" % key in self.skip]
+            config.hook.pytest_deselected(items=[item for _, item in out])
+            mine = [(key, item) for key, item in mine if "%s %s" % key not in self.skip]
+            for file, name in (key for key, _ in out):
+                self.send("case", file=file, name=name, outcome="skipped", ms=0.0, attempts=1)
         if self.until:
             mine = mine[: max((n for n, (key, _) in enumerate(mine, 1) if key[0] in self.until), default=0)]
         items[:] = [item for _, item in mine]

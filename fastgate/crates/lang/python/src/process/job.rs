@@ -1,5 +1,6 @@
 //! The job file of one pytest process, as `run.py` and its plugin read it.
 
+use fastgate_run::CaseId;
 use serde_json::json;
 use std::path::Path;
 use std::time::Duration;
@@ -33,13 +34,13 @@ impl Job {
     }
 
     /// `cap` is how long one case may take before its process ends itself. `ends` is the file that
-    /// will tell it where to end.
+    /// will tell it where to end, and `left_out` names the cases that it only reports.
     pub(super) fn text(
         &self,
         root: &Path,
         cap: Option<Duration>,
         run: &str,
-        ends: Option<&Path>,
+        (ends, left_out): (Option<&Path>, &[CaseId]),
     ) -> String {
         let worker = self.worker.map(|(index, count)| {
             json!({"workerid": format!("gw{index}"), "workercount": count, "testrunuid": run})
@@ -48,6 +49,7 @@ impl Job {
             "root": root, "cap": cap.map(|cap| cap.as_secs_f64()), "worker": worker,
             "mine": self.mine, "others": self.others, "until": self.until,
             "ends": ends,
+            "skip": left_out.iter().map(|id| &id.0).collect::<Vec<_>>(),
             "cases": self.case.as_ref().map(|case| [case]), "holds": self.holds,
         })
         .to_string()

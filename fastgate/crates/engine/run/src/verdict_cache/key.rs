@@ -242,11 +242,14 @@ mod tests {
     }
 
     fn key_parts(cfg: &str) -> (Vec<String>, Vec<u8>) {
-        let loaded = load_fixture(cfg);
+        parts_of(&load_fixture(cfg))
+    }
+
+    fn parts_of(loaded: &fastgate_workspace::config::Loaded) -> (Vec<String>, Vec<u8>) {
         let root = loaded.root.to_string_lossy().into_owned();
         let run = &loaded.config.runs["t"];
         let steps = around::steps(&loaded.config, &[], run);
-        let act = action(&loaded, ("t", run), &steps, super::Built::Alone)
+        let act = action(loaded, ("t", run), &steps, super::Built::Alone)
             .unwrap()
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
@@ -257,6 +260,17 @@ mod tests {
     #[test]
     fn an_unchanged_rust_target_has_the_same_action_and_settings() {
         assert_eq!(key_parts(BASE), key_parts(BASE));
+    }
+
+    /// The day of an entry passes with no edit to any file, so the key must tell it.
+    #[test]
+    fn a_skip_is_in_the_action_until_its_day() {
+        let skip = "[[skip]]\ncase = \"a tests::slow\"\nreason = \"r\"\nuntil = 9999-12-31\n";
+        let mut loaded = load_fixture(&format!("{skip}{BASE}"));
+        let skipped = parts_of(&loaded);
+        assert_ne!(skipped, key_parts(BASE));
+        loaded.config.runs.get_mut("t").unwrap().skips[0].over = true;
+        assert_eq!(parts_of(&loaded), key_parts(BASE));
     }
 
     #[test]

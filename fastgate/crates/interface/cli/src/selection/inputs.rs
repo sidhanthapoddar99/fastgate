@@ -72,7 +72,13 @@ fn config_unknown(loaded: &Loaded, tracked: Option<&[String]>, changes: &Changes
         repo_path(&loaded.root, &file)
             .is_some_and(|name| changes.paths.iter().any(|path| path == name))
     });
+    // One that was deleted is no include any more, so only the change still names it.
+    let folder_changed = || {
+        let names = |path: &String| loaded.folder_declares(Path::new(path)).unwrap_or(true);
+        changes.paths.iter().any(names)
+    };
     optional_changed
+        || folder_changed()
         || member_unknown(&loaded.file)
         || loaded.includes.iter().any(|file| member_unknown(file))
         || loaded.layers.iter().any(|layer| match layer.kind {

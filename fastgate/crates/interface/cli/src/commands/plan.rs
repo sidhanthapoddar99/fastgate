@@ -5,7 +5,7 @@ use super::load_args::{CONFIG_VARS, load_args, set_arg};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::frame::usage_error::quote;
 use crate::runview;
-use crate::selection::{self, Times, json, text};
+use crate::selection::{self, Times, json, opt_in, text};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code, codes::lint as lint_code};
 use fastgate_workspace::config::Loaded;
@@ -161,7 +161,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     if let Some(word) = m.get_one::<String>("rung").filter(|r| *r != "test") {
         made.header = format!("{}, {word} units only", made.header);
     }
-    let mut o = outcome(&loaded, &made)
+    let mut o = outcome(&loaded, &made, rung(m))
         .field("root", &loaded.root)
         .field("rung", m.get_one::<String>("rung"))
         .field("base", made.base)
@@ -369,7 +369,7 @@ fn times_of(loaded: &Loaded, plan: &Plan) -> (Times, Vec<Diagnostic>) {
     runview::last_times(loaded, names.map(|p| p.name.as_str()))
 }
 
-fn outcome(loaded: &Loaded, made: &Made) -> Outcome {
+fn outcome(loaded: &Loaded, made: &Made, rung: Rung) -> Outcome {
     let compiled = &loaded.compiled;
     let (times, warnings) = times_of(loaded, &made.plan);
     let mut body = text::plan(compiled, &times, &made.plan, &made.header);
@@ -378,11 +378,14 @@ fn outcome(loaded: &Loaded, made: &Made) -> Outcome {
             "\n{n} untracked path(s) left out, because `selection.ignore-untracked` matches them\n"
         ));
     }
+    let left_out = opt_in::left_out(loaded, &made.plan, rung);
+    body.push_str(&opt_in::text(&left_out));
     let mut o = Outcome::new().text(body).diagnostics(warnings);
     for (key, value) in json::plan(compiled, &times, &made.plan) {
         o = o.field(key, value);
     }
     o.field("skipped_untracked", made.skipped_untracked)
+        .field("opt_in", opt_in::json(&left_out))
 }
 
 #[cfg(test)]

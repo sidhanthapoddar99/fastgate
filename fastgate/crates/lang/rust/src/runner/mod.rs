@@ -280,7 +280,11 @@ impl RustRunner<'_> {
     }
 
     /// Which listed cases the target runs and which it reports as skipped.
-    fn choice<'f>(&'f self, filter: Option<&'f Filter>) -> harness::Choice<'f> {
+    fn choice<'f>(
+        &'f self,
+        filter: Option<&'f Filter>,
+        left_out: &'f [CaseId],
+    ) -> harness::Choice<'f> {
         let configured_filter = if filter.is_none() && !matches!(self.schedule, Schedule::Around(_))
         {
             self.settings.filter.as_deref()
@@ -291,6 +295,7 @@ impl RustRunner<'_> {
             mode: self.settings.run_ignored,
             configured_filter,
             filter,
+            left_out,
         }
     }
 

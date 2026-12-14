@@ -14,11 +14,11 @@ use crate::process::{Bench, Job, Outcome, Ran, variable};
 use crate::records::Records;
 use early::{Early, Found};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_run::CaseResult;
 use fastgate_run::contract::{Capabilities, Executed, Filter, Grain, ResultSink, RunCtx, Runner};
 use fastgate_run::language::ToolQuery;
 use fastgate_run::session::Phase;
 use fastgate_run::width::test_width;
+use fastgate_run::{CaseId, CaseResult};
 use fastgate_workspace::config::Suite;
 
 /// How often processes that died are followed by others for the files they left.
@@ -39,13 +39,19 @@ struct Tally<'s> {
     warnings: Vec<Diagnostic>,
     version: Option<String>,
     killed: bool,
+    /// The cases that the project's skip list leaves out.
+    left_out: &'s [CaseId],
 }
 
 /// One process that ended, with the job it had.
 type Done = (Job, Ran);
 
 impl Tally<'_> {
+    /// Every process names the cases it leaves out, also one that runs files again.
     fn row(&mut self, row: CaseResult) {
+        if self.left_out.contains(&row.id) && self.rows.iter().any(|known| known.id == row.id) {
+            return;
+        }
         self.sink.case(row.clone());
         self.rows.push(row);
     }
@@ -79,6 +85,7 @@ impl Runner for PytestRunner<'_> {
             warnings: Vec::new(),
             version: None,
             killed: false,
+            left_out: ctx.left_out,
         };
         match self.run(ctx, filter, &mut tally) {
             Err(fault) if tally.rows.is_empty() => return Executed::stopped(*fault),

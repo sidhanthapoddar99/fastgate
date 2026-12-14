@@ -214,6 +214,7 @@ fn read_only_and_hard_linked_files_refuse_and_write_nothing() {
     let err = migrate_project(
         &Find::Upward(ro_dir.path().into()),
         None,
+        None,
         MigrateOptions::default(),
     )
     .expect_err("read-only must fail");
@@ -228,6 +229,7 @@ fn read_only_and_hard_linked_files_refuse_and_write_nothing() {
     fs::hard_link(&hl_cfg, &other).unwrap();
     let err = migrate_project(
         &Find::Upward(hl_dir.path().into()),
+        None,
         None,
         MigrateOptions::default(),
     )
@@ -257,6 +259,7 @@ fn symlinked_project_and_include_files_edit_target_and_name_target_path() {
 
     let report = migrate_project(
         &Find::Upward(dir.path().into()),
+        None,
         None,
         MigrateOptions::default(),
     )
@@ -385,5 +388,32 @@ fn empty_old_table_with_leading_comment_and_existing_general_migrates_cleanly() 
             !out.contains("[defaults]") && !out.contains("[project]"),
             "{out}"
         );
+    }
+}
+
+#[test]
+fn the_projects_folder_migrates_and_fastgates_own_home_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old = "[defaults]\nbudget = \"12s\"\n";
+    for folder in [".git", ".fastgate/targets", ".fastgate/local"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    fs::write(root.join("fastgate.toml"), "").unwrap();
+    let files = [".fastgate/targets/a.toml", ".fastgate/local/me.toml"];
+    for file in files {
+        fs::write(root.join(file), old).unwrap();
+    }
+    let which = Find::Upward(root.into());
+    let migrate = |home: Option<&Path>| {
+        let options = MigrateOptions::default();
+        migrate_project(&which, home, None, options).unwrap().files
+    };
+    assert!(migrate(Some(&root.join(".fastgate"))).is_empty());
+    let written = migrate(None);
+    assert_eq!(written.len(), 2, "{written:#?}");
+    for file in files {
+        let text = fs::read_to_string(root.join(file)).unwrap();
+        assert!(text.contains("[test]"), "{file}: {text}");
     }
 }

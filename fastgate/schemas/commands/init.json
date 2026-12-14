@@ -9,8 +9,18 @@
       "properties": {
         "command": {"const": "init"},
         "path": {
-          "description": "The file that was written, or null with --print.",
+          "description": "The config that was written, or null when none was: with --print, and when the project has one.",
           "type": ["string", "null"]
+        },
+        "kept": {
+          "description": "Whether the project has a fastgate.toml already, which stays as it is.",
+          "type": "boolean"
+        },
+        "folder": {
+          "description": "The files of the project's .fastgate/ folder that were missing and are written now, or would be with --print.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string"}
         },
         "targets": {
           "type": "array",
@@ -39,8 +49,14 @@
       },
       "if": {"properties": {"ok": {"const": true}}},
       "then": {
-        "required": ["path", "targets", "left_out", "config"],
-        "properties": {"targets": {"minItems": 1}}
+        "required": ["path", "kept", "folder"],
+        "anyOf": [
+          {"properties": {"kept": {"const": true}, "folder": {"minItems": 1}}},
+          {
+            "required": ["targets", "left_out", "config"],
+            "properties": {"targets": {"minItems": 1}}
+          }
+        ]
       }
     }
   ],

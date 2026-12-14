@@ -140,7 +140,7 @@ impl Tests {
     pub(crate) fn may_clash(&self, id: &CaseId) -> bool {
         self.find(id).is_some_and(|(test, _)| {
             let serial = test.property("RUN_SERIAL") == Some(&Value::Bool(true));
-            !serial && self.only(&test.name).is_some()
+            !serial && self.named_once(id)
         })
     }
 
@@ -153,6 +153,12 @@ impl Tests {
             text = text.replace(&place.to_string_lossy().replace('\\', "/"), "");
         }
         Some(fastgate_base::hex::encode(&Sha256::digest(text)[..12]))
+    }
+
+    /// Whether no other test has the name of the test `id`.
+    pub(crate) fn named_once(&self, id: &CaseId) -> bool {
+        self.find(id)
+            .is_some_and(|(test, _)| self.only(&test.name).is_some())
     }
 
     fn find(&self, id: &CaseId) -> Option<&(Test, CaseId)> {

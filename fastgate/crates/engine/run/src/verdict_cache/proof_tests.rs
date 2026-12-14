@@ -93,6 +93,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
         DEFAULT_TIMEOUT, Run, RunKind, RustBuild, RustGroup, RustTargets, RustTest,
     };
     Run {
+        skips: Vec::new(),
         kind: RunKind::Rust(RustTest {
             build: RustBuild {
                 manifest: "Cargo.toml".into(),

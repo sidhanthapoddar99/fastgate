@@ -182,9 +182,10 @@ warning.",
 pub const TRACKED_LOCAL: Code = Code {
     id: "FG2026",
     exit: ExitClass::Usage,
-    title: "Git tracks the checkout-local config",
-    explain: "The checkout-local file holds settings for one machine. Git should ignore it. \
-Remove it from the index and keep the file in the checkout.",
+    title: "Git tracks or does not ignore a checkout-local config file",
+    explain: "fastgate.local.toml and the files in .fastgate/local/ hold one person's settings for one \
+checkout. Git should ignore them. Remove a tracked one from the index and keep the file in the \
+checkout, and name the folder in .fastgate/.gitignore with the line `local/`.",
     next: Some("fastgate help config-files"),
 };
 
@@ -262,6 +263,8 @@ pub const ALL: &[&Code] = &[
     &BAD_SET,
     &UNKNOWN_PROFILE_CRATE,
     &RUNNER_NOT_BUILT,
+    &SKIP_NOT_EXACT,
+    &SKIP_OVER,
 ];
 
 pub const IGNORED_CACHE_EXCLUDES: Code = Code {
@@ -326,4 +329,20 @@ pub const RUNNER_NOT_BUILT: Code = Code {
     title: "this version cannot run the target's runner yet",
     explain: "The target names a runner that fastgate knows but does not run yet in this version. No command loads a config with such a target, because a target that starts no test must never look green. Until a newer version runs it, use `runner = \"command\"` with the tool's own command, and `junit = true` when it writes a JUnit report.",
     next: Some("fastgate --version"),
+};
+
+pub const SKIP_NOT_EXACT: Code = Code {
+    id: "FG2041",
+    exit: ExitClass::Usage,
+    title: "the target's runner cannot leave out exactly one case",
+    explain: "A `[[skip]]` entry leaves out the one case it names and no other. The Rust, pytest and CMake runners can do that, and so can a command with `per-file`. The other tools choose cases by a pattern that may match another case too, or start the whole suite, so fastgate refuses the entry. Skip the case in the test's own code, or move it to a target with `selection = \"opt-in\"`.",
+    next: Some("fastgate help config-files"),
+};
+
+pub const SKIP_OVER: Code = Code {
+    id: "FG2042",
+    exit: ExitClass::Usage,
+    title: "a skipped case runs again, because its entry is over",
+    explain: "The day in the entry's `until` has come. Days begin at 00:00 UTC. The case runs in every run again. Remove the entry, or give it a later day and say why.",
+    next: Some("fastgate help config-files"),
 };

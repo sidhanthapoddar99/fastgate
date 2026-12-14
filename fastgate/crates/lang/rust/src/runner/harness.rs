@@ -46,6 +46,8 @@ pub(super) struct Choice<'f> {
     pub mode: RunIgnored,
     pub configured_filter: Option<&'f str>,
     pub filter: Option<&'f Filter>,
+    /// The cases the project's skip list leaves out.
+    pub left_out: &'f [CaseId],
 }
 
 pub(super) fn discover(
@@ -115,16 +117,20 @@ fn choose(
         }
         let id = CaseId(format!("{} {name}", binary.id));
         let ignored = ignored.contains(&name);
-        match (ignored, &choice.mode) {
-            (true, RunIgnored::Default) => {
+        let skip = match (ignored, &choice.mode) {
+            (false, RunIgnored::Only) => continue,
+            (true, RunIgnored::Default) => true,
+            _ => choice.left_out.contains(&id),
+        };
+        match skip {
+            true => {
                 if choice.filter.is_none_or(|filter| filter.matches(&id)) {
                     inventory
                         .skipped
                         .push(CaseResult::new(id, Reported::Skipped, None));
                 }
             }
-            (false, RunIgnored::Only) => {}
-            _ => inventory.cases.push(Arc::new(Case {
+            false => inventory.cases.push(Arc::new(Case {
                 id,
                 binary: Arc::clone(binary),
                 name,

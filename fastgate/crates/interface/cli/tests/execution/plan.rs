@@ -273,3 +273,53 @@ fn a_check_rung_with_no_follows_to_load_could_not_be_planned() {
     }
     assert_eq!(code(&s.run(&["plan", "--rung", "test"])), 0);
 }
+
+/// A suite that runs only by name is named, so nobody takes the plan for all there is.
+#[test]
+fn a_plan_names_the_targets_that_run_only_by_name() {
+    let sample = Sample::new();
+    let target = |name: &str, more: &str| {
+        format!("[target.{name}]\nrunner = 'command'\ncommand = ['true']\n{more}")
+    };
+    let parts = "[target.all]\nrunner = 'parts'\nparts = ['piece']\n";
+    let main = target("unit", "") + &target("piece", "selection = 'opt-in'\n") + parts;
+    sample.write("fastgate.toml", &main);
+    let suites: String = (0..10)
+        .map(|n| {
+            target(
+                &format!("suite-{n}"),
+                &format!("description = 'Suite {n}'\n"),
+            )
+        })
+        .collect();
+    sample.write(".fastgate/targets/suites.toml", &suites);
+    let (doc, out) = sample.json(&["plan"]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    common::conforms(&sample, &["plan"], &doc);
+    let planned = doc["targets"].as_array().unwrap().iter();
+    let planned: Vec<_> = planned
+        .map(|target| target["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(planned, ["all", "unit"]);
+    let left = doc["opt_in"].as_array().unwrap();
+    assert_eq!(
+        left.len(),
+        10,
+        "a part that its parent runs is not left out"
+    );
+    assert_eq!(left[0]["name"], "suite-0");
+    assert_eq!(left[0]["description"], "Suite 0");
+    let said = stdout(&sample.run(&["plan"]));
+    assert!(
+        said.contains("\n10 opt-in, run only by name:\n  suite-0 "),
+        "{said}"
+    );
+    assert!(
+        said.contains("Suite 7\n  and 2 more (--json lists every one)\n"),
+        "{said}"
+    );
+
+    let out = sample.run(&["plan", "--json", "--explain", "README.md"]);
+    let doc: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(doc["opt_in"].is_null(), "{doc:#}");
+}

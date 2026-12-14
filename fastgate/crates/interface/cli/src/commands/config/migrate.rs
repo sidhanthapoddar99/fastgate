@@ -80,7 +80,9 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
                 )])
             })?),
         };
-        migrate_project(&find, std::env::home_dir().as_deref(), opts).map_err(Failure)?
+        let home = fastgate_store::locate().ok().map(|home| home.path);
+        let user_home = std::env::home_dir();
+        migrate_project(&find, home.as_deref(), user_home.as_deref(), opts).map_err(Failure)?
     };
     let (exit, mut diagnostics) = if opts.check && report.has_changes() {
         (

@@ -2,7 +2,7 @@
 //! it, skips and records unknown struct keys, and hands [`super::Sourced`] its source.
 
 use super::error::{DeError, Kind};
-use super::sourced::{SOURCED, SOURCED_FIELDS, hand_over};
+use super::sourced::{DATE, SOURCED, SOURCED_FIELDS, hand_over};
 use super::{Sink, unknown_key};
 use crate::config::tree::source::Source;
 use crate::config::tree::{Entry, Node, Value, join_index, join_key};
@@ -68,9 +68,15 @@ impl<'de> Deserializer<'de> for NodeDe<'_> {
 
     fn deserialize_newtype_struct<V: Visitor<'de>>(
         self,
-        _name: &'static str,
+        name: &'static str,
         v: V,
     ) -> Result<V::Value, DeError> {
+        // TOML has a form of its own for a date, and JSON and TOML can both write one as text.
+        if name == DATE
+            && let Value::Datetime(text) | Value::String(text) = &self.node.value
+        {
+            return v.visit_str(text).map_err(|e| self.locate(e));
+        }
         v.visit_newtype_struct(self)
     }
 

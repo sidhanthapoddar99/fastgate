@@ -276,6 +276,17 @@ pass while nothing else changes.",
     next: Some("fastgate help config-files"),
 };
 
+pub const SKIP_MATCHES_NOTHING: Code = Code {
+    id: "FG6039",
+    exit: ExitClass::Usage,
+    title: "an entry of the skip list matches no case",
+    explain: "The run looked at every case of the target, and none has the ID that the `[[skip]]` \
+entry names. The test was renamed or removed, or the ID is not written as fastgate prints it. A test \
+with a new name runs, so nothing is left out. Correct the entry or remove it. Until then the target's \
+pass is not stored.",
+    next: Some("fastgate help config-files"),
+};
+
 pub const ALL: &[&Code] = &[
     &SERIAL_PARTS,
     &UNKNOWN_STEP,
@@ -304,4 +315,5 @@ pub const ALL: &[&Code] = &[
     &REUSED_PASS_MOVED,
     &STORED_PASS_WRONG,
     &RUN_WRITES_INPUT,
+    &SKIP_MATCHES_NOTHING,
 ];

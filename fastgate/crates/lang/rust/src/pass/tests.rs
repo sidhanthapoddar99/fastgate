@@ -122,6 +122,7 @@ impl Workspace {
 
 fn rust(packages: &[&str]) -> Run {
     Run {
+        skips: Vec::new(),
         kind: RunKind::Rust(RustTest {
             build: RustBuild {
                 manifest: "Cargo.toml".into(),

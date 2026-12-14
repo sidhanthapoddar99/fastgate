@@ -34,10 +34,12 @@ A code that is not here has its whole fix in `fastgate explain`.
 
 | Code | Meaning | Do this |
 |---|---|---|
-| FG2026 | Git tracks `fastgate.local.toml` | `git rm --cached fastgate.local.toml`, and let Git ignore it |
+| FG2026 | Git tracks `fastgate.local.toml` or a file in `.fastgate/local/`, or does not ignore that folder | `git rm --cached` the file, and let Git ignore it: `.fastgate/.gitignore` with the line `local/` |
+| FG2042 | a `[[skip]]` entry is over, so its case runs again | Remove the entry, or ask the user for a later day |
 | FG4010 to FG4014 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
 | FG6016 | on a `pytest` or `cmake` target, a test passed only alone or in the project's order. On any other target this is an error, exit 1 | `07_flaky-and-slow.md` |
 | FG6035 | `share-builds = true`, but the run built in its own folder | Nothing. The result is right |
+| FG6039 | a `[[skip]]` entry names no case of its target | The test was renamed or removed. Correct the entry or remove it |
 | FG6037, FG6038 | a stored pass did not hold, or cannot be kept | `04_reuse.md` § How fastgate checks itself |
 | FG8035 | the run filled its memory limit with files | Nothing. The result is right, but its pass is not stored. If a test skips itself after an error, read the log |
 | FG9014 | the config has no unit at all for the lint or typecheck rung | Add a unit, or name the rung as unchecked when you report |

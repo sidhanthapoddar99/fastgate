@@ -12,9 +12,9 @@ pub fn project() -> Value {
 }
 
 /// The schema of an included file and of `fastgate.extra.json`: parts that merge into the
-/// project file, so a key another layer may supply is never required here. A rule is whole in
-/// the file that writes it, because rules join and never merge, so it keeps every rule of
-/// [`project`]. `project` is the project file's own, and the extra JSON may name its `$schema`.
+/// project file, so a key another layer may supply is never required here. A rule and a
+/// skipped case are whole in the file that writes them, because they join and never merge, so each
+/// keeps every rule of [`project`]. `project` is the project file's own, and the extra JSON may name its `$schema`.
 pub fn fragment() -> Value {
     let mut v = project();
     if let Some(top) = v.as_object_mut() {
@@ -41,6 +41,7 @@ pub fn fragment() -> Value {
         }
         for (name, def) in defs.iter_mut() {
             if name != "RuleDef"
+                && name != "SkipDef"
                 && let Some(def) = def.as_object_mut()
             {
                 def.remove("required");

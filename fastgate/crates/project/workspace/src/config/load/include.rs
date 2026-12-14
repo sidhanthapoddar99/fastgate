@@ -20,6 +20,15 @@ use std::path::{Component, Path, PathBuf};
 use std::time::Instant;
 use walk::Walk;
 
+/// The globs of one search.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(in crate::config) struct Patterns {
+    /// Those the project's `include` names. One that matches no file is a warning.
+    pub named: Vec<Sourced<String>>,
+    /// Those of the project's own folder, which a project need not have.
+    pub folder: Vec<Sourced<String>>,
+}
+
 struct Resolved {
     files: Vec<PathBuf>,
     diags: Vec<Diagnostic>,
@@ -29,7 +38,7 @@ struct Resolved {
 fn resolve_until(
     root: &Path,
     project_file: &Path,
-    globs: &[Sourced<String>],
+    globs: &Patterns,
     home: Option<&Path>,
     deadline: Option<Instant>,
 ) -> Resolved {
@@ -47,13 +56,14 @@ fn resolve_until(
     let mut found = BTreeMap::new();
     let mut walks = Vec::new();
     let (mut errors, mut warnings) = (Vec::new(), Vec::new());
-    for g in globs {
-        match matches(root, &real_root, g, home, deadline) {
+    let named = globs.named.iter().map(|g| (g, false));
+    for (g, optional) in named.chain(globs.folder.iter().map(|g| (g, true))) {
+        match matches(root, &real_root, (g, optional), home, deadline) {
             Ok(matched) => {
                 if let Some(walk) = matched.walk {
                     walks.push(walk);
                 }
-                if matched.paths.is_empty() && matched.links.is_empty() {
+                if !optional && matched.paths.is_empty() && matched.links.is_empty() {
                     empty_warning(g, &mut warnings);
                 }
                 warnings.extend(matched.links.iter().map(|link| skipped_link(root, g, link)));
@@ -159,11 +169,12 @@ struct Matches {
     walk: Option<Walk>,
 }
 
-/// One include's paths. The fixed folder before its first wildcard bounds an external walk.
+/// One include's paths. The fixed folder before its first wildcard bounds an external walk. The
+/// file of an `optional` one with no wildcard is looked for in its folder, so it may be absent.
 fn matches(
     root: &Path,
     real_root: &Path,
-    g: &Sourced<String>,
+    (g, optional): (&Sourced<String>, bool),
     home: Option<&Path>,
     deadline: Option<Instant>,
 ) -> fastgate_diag::Result<Matches> {
@@ -179,7 +190,10 @@ fn matches(
         ));
     }
     let parts: Vec<_> = g.value.split('/').collect();
-    let literal = parts.iter().take_while(|p| !path::is_glob(p)).count();
+    let mut literal = parts.iter().take_while(|p| !path::is_glob(p)).count();
+    if optional {
+        literal = literal.min(parts.len() - 1);
+    }
     if literal == parts.len() {
         match expanded.metadata() {
             Ok(metadata) if metadata.is_file() => {}

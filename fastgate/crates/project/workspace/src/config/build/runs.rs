@@ -56,6 +56,9 @@ pub struct Run {
     /// Manifest paths of every Rust target in the project, used to validate
     /// `strict_profile_packages` across multi-workspace projects without false `FG2039`.
     pub rust_manifests: Vec<PathBuf>,
+    /// The entries of the project's skip list for this target. Those that leave a case out today
+    /// enter the pass key.
+    pub skips: Vec<super::skips::Skip>,
 }
 
 /// The time limit of a process when its target or step sets none.
@@ -323,6 +326,7 @@ pub(super) fn run_of(
         strict_profile_packages: BTreeMap::new(),
         explicit_profile_debug: false,
         rust_manifests: Vec::new(),
+        skips: Vec::new(),
     };
     (faults.len() == before).then_some(run)
 }

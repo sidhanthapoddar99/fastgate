@@ -1,7 +1,7 @@
 //! Merges one config tree into another, keeping the source of every value.
 //!
 //! Tables merge key by key at every depth. An array or a plain value is one leaf: it is never
-//! merged element by element. Top-level rules and gate coverage exemptions join across layers.
+//! merged element by element. Top-level rules and skipped cases join across layers.
 
 use crate::config::tree::{Node, Value, join_key};
 use fastgate_diag::{Diagnostic, codes};
@@ -18,7 +18,7 @@ pub enum Policy {
 }
 
 /// Top-level keys whose lists join instead of being replaced.
-const JOINED: &[&str] = &["rule"];
+const JOINED: &[&str] = &["rule", "skip"];
 
 /// Merges `top` into `base`. Faults (only under [`Policy::Disjoint`]) are pushed to `faults`.
 pub fn merge(base: &mut Node, top: Node, policy: Policy, faults: &mut Vec<Diagnostic>) {

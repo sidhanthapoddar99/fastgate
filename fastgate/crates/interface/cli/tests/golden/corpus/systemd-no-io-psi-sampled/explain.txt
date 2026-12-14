@@ -103,7 +103,7 @@ Every error code, its exit code and its title:
   FG2021  2  an include glob matches no file
   FG2023  2  a FASTGATE_ variable fastgate does not read
   FG2025  2  an include glob did not enter a linked folder
-  FG2026  2  Git tracks the checkout-local config
+  FG2026  2  Git tracks or does not ignore a checkout-local config file
   FG2027  2  the machine settings directory is invalid
   FG2028  2  a project file chooses the machine settings folder
   FG2029  2  the moved machine settings contain a reserve
@@ -117,6 +117,8 @@ Every error code, its exit code and its title:
   FG2038  2  invalid --set override or disallowed key
   FG2039  2  a profile package override names no crate in this project
   FG2040  2  this version cannot run the target's runner yet
+  FG2041  2  the target's runner cannot leave out exactly one case
+  FG2042  2  a skipped case runs again, because its entry is over
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD
@@ -189,6 +191,7 @@ Every error code, its exit code and its title:
   FG6036  3  the files of a reused pass changed during the run
   FG6037  3  a stored pass did not hold
   FG6038  3  a run writes a file that its pass depends on
+  FG6039  2  an entry of the skip list matches no case
   FG7001  3  Docker is not available
   FG7002  3  a Docker command failed
   FG7003  3  the test server did not accept connections in time

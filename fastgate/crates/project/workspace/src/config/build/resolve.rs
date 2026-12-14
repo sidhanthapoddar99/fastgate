@@ -14,6 +14,7 @@ use crate::config::de::Sourced;
 use crate::config::keys::project::{self, ProjectFile, Runner, TargetDef};
 use crate::config::keys::reuse::Reuse;
 use crate::config::keys::share_builds::ShareBuilds;
+use crate::config::keys::skip::EndDate;
 use crate::config::load::Layer;
 use crate::select::model::{Group, Name};
 use crate::select::{GroupEdges, Model, Rung, Target, Tier};
@@ -221,6 +222,8 @@ pub fn resolve(
     }
     super::runs::check_parts(&file.target, &mut faults);
     super::runs::check_databases(file, &mut faults);
+    let today = EndDate::at(std::time::SystemTime::now());
+    super::skips::apply(file, today, &mut runs, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
     if !faults.is_empty() {
         return Err(faults);

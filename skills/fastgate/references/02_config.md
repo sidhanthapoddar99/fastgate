@@ -8,6 +8,8 @@
 
 - Time limits
 - Where the config lives
+- The project's `.fastgate/` folder
+- Skip one case until a day
 - Targets
 - Selection: from changed paths to targets
 - Lint, format and typecheck units
@@ -40,9 +42,9 @@ Values come in layers. A later one wins:
 
 1. built-in defaults;
 2. the global config, `fastgate.toml` in fastgate's home, for one machine;
-3. the project file and the files that `[general] include` merges into it;
+3. the project file, the files that `[general] include` merges into it, and `.fastgate/targets/*.toml` and `.fastgate/skip.toml`;
 4. `fastgate.extra.json` beside it, for options a tool writes;
-5. `fastgate.local.toml` beside it, for one person's settings in one checkout. Let Git ignore it, else FG2026 warns;
+5. `fastgate.local.toml` beside it and `.fastgate/local/*.toml`, for one person's settings in one checkout. Let Git ignore them, else FG2026 warns. Two of these files that set one key are an error (FG2019);
 6. `FASTGATE_*` variables, such as `FASTGATE_BUDGET`;
 7. flags, such as `--budget 5s` and `--set <key>=<value>`. `--set` takes the tier, budgets, thread counts and Rust build settings, and `budget`, `threads` and `timeout` of an existing target, as in `--set target.api.budget=5s`. It refuses any other key with FG2038.
 
@@ -59,6 +61,50 @@ When several tables set the same option, such as `threads` or `budget`:
 | the JSON Schema of the file | `fastgate config schema` |
 
 Set `[general] min-version = "0.2.1"` when the config needs a newer fastgate. An older program then stops with FG2035 and exit 2, instead of failing on a key it does not know.
+
+## The project's `.fastgate/` folder
+
+The folder is optional. `fastgate init` makes it, also in a project that has a `fastgate.toml`. Its files join without an `include`.
+
+| Path | Holds | Git |
+|---|---|---|
+| `.fastgate/targets/*.toml` | more targets, groups, rules and steps | keeps it |
+| `.fastgate/skip.toml` | the skip list and nothing else (FG2018) | keeps it |
+| `.fastgate/local/*.toml` | one person's own targets and settings | ignores it, by the line `local/` in `.fastgate/.gitignore` |
+| `.fastgate/scripts/` | the project's own scripts; fastgate does nothing with them | keeps it |
+
+- A target that only this folder defines is `opt-in`, so it runs when someone names it: `fastgate run browser`. Set `selection` to change that. Put slow suites here, so that a plain run stays short. `fastgate plan` names the opt-in targets it leaves out.
+- fastgate's results, builds and logs never go here. They go to its home, `~/.fastgate`. A `.fastgate` folder that is that home is never read as a project's folder.
+
+```toml
+# .fastgate/targets/browser.toml
+[target.browser]
+description = "The slow browser suite"
+runner = "command"
+command = ["npm", "run", "test:browser"]
+```
+
+## Skip one case until a day
+
+Use `[[skip]]` when one test cannot pass for now and the rest must stay useful. Ask the user first, because a skipped case proves nothing.
+
+```toml
+# .fastgate/skip.toml
+[[skip]]
+case = "tests/test_pay.py test_refund"   # the whole ID, as fastgate prints it
+target = "py"                            # optional when the project has one test target
+reason = "the bank's sandbox is down"
+until = 2027-03-01                       # it runs again from this day
+owner = "payments"                       # optional
+```
+
+- The case does not start. Each run of the target says `skip list: py left out …` with the reason and the day, and counts it as skipped. In JSON it is in the target's `skip_list`.
+- The day begins at 00:00 UTC on every machine. From then on the case runs, and FG2042 warns until you remove the entry.
+- `--case` with its ID runs the case, because someone asked for it.
+- A pass stored with a skip answers no run after the entry is gone or over.
+- FG6039 warns when a full run finds no case of that ID, such as after a rename. The target stores no pass until you fix the entry.
+- `rust`, `pytest`, `cmake` and `command` with `per-file` can leave out exactly one case. With any other runner, and for a Rust doctest, the entry is an error (FG2041), because their patterns could hide another test too. Skip the case in the test's own code there. Under pytest-xdist the run stops.
+- In CMake, a test that sets up a fixture for others, or that shares its name with another, cannot be skipped. The run then stops with exit 3.
 
 ## Targets
 
@@ -85,7 +131,7 @@ Keys every test target can take:
 | `reaches` | targets or groups this target's own changes reach too |
 | `reads` | globs that select this target whatever their owner, even an ignored path |
 | `covered-by` | targets that run this one's work too; when one is selected, this one is skipped |
-| `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes only), `opt-in` (by name only) |
+| `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes only), `opt-in` (by name only). A target in `.fastgate/` starts as `opt-in`, any other as `default` |
 | `tier`, `budget`, `timeout` | § Time limits |
 | `needs` | steps that run before this target, once per run |
 | `env` | variables for every child of the target. `{root}` in a value becomes the checkout's absolute path, as in `env = { TZDIR = "{root}/testdata/zoneinfo" }`, so one config serves every worktree. Other words in braces stay as written |
@@ -291,7 +337,7 @@ Its hints are advice and no fault, such as a project with tests that no target c
 
 ## `fastgate init`
 
-`fastgate init` writes the smallest `fastgate.toml` that runs the project's tests, in the current folder. It starts no project tool and never replaces a file (exit 2). `fastgate init --print` prints the text and writes nothing.
+`fastgate init` writes the smallest `fastgate.toml` that runs the project's tests, in the current folder, and the `.fastgate/` folder: `targets/example.toml`, a comment that defines nothing, and a `.gitignore` for `local/`. It starts no project tool and never replaces a file. In a project that has a `fastgate.toml` it adds only what the folder lacks, and exits 2 when nothing is missing. `fastgate init --print` prints the text, names the other files and writes nothing.
 
 - It writes no rule, no lint or typecheck unit and no budget. Add them yourself.
 - It names what it left out, with the reason, in its output and in the file's comments. It skips manifests below folders such as `fixtures`, `testdata` and `vendor` without naming them.

@@ -7,7 +7,8 @@ use fastgate_workspace::config::{
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, ffi::OsString, path::Path};
+use std::collections::{BTreeMap, BTreeSet};
+use std::{ffi::OsString, path::Path};
 
 /// What the target runs, as its key holds it: the runner's kind, its folder, what stands around it,
 /// and its own words or typed settings. It is never a `Debug` print, and the effective settings
@@ -60,6 +61,10 @@ struct AroundAction<'a> {
     /// The checkout that alone reuses the pass, as a digest, because a key writes the checkout's
     /// own path as one word that is the same in every worktree.
     checkout: Option<String>,
+    /// The cases that the skip list leaves out today, by name. One whose day has come is none of
+    /// them, so a pass made without the case answers no run that has it.
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    left_out: BTreeSet<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -81,13 +86,18 @@ impl<'a> AroundAction<'a> {
             let root = loaded.root.as_os_str().as_encoded_bytes();
             fastgate_base::hex::encode(Sha256::digest(root))
         };
-        (!wrap.is_empty() || !steps.is_empty() || own).then(|| Self {
+        let left_out: BTreeSet<_> = loaded.config.runs[target]
+            .left_out()
+            .map(|entry| entry.case.as_str())
+            .collect();
+        (!wrap.is_empty() || !steps.is_empty() || own || !left_out.is_empty()).then(|| Self {
             wrap,
             steps: steps
                 .iter()
                 .map(|(name, step)| StepAction::of(loaded, name, step))
                 .collect(),
             checkout: own.then(checkout),
+            left_out,
         })
     }
 }
@@ -195,7 +205,6 @@ impl<'a> SuiteAction<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::BTreeSet;
 
     #[test]
     fn a_suite_is_keyed_by_its_tool_and_by_each_of_its_words() {

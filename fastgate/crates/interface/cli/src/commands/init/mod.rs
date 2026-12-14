@@ -1,4 +1,5 @@
-//! Write a project's first config from its manifests, and check it.
+//! Write a project's first config from its manifests, with the project's `.fastgate/` folder
+//! beside it, and check it.
 
 #[cfg(test)]
 mod tests;
@@ -9,8 +10,9 @@ use crate::selection;
 use clap::{Arg, ArgAction, ArgMatches, Command};
 use fastgate_base::fs::atomic::{self, Written};
 use fastgate_diag::{Diagnostic, Location, codes};
-use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE};
+use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, PROJECT_FOLDER};
 use fastgate_workspace::git::Repo;
+use fastgate_workspace::init::project_folder::{self, NewFile};
 use fastgate_workspace::init::{self, Found};
 use serde_json::{Value, json};
 use std::io;
@@ -26,23 +28,23 @@ pub(crate) const SPEC: Spec = Spec {
         examples: &[
             Example {
                 run: "fastgate init",
-                does: "Write fastgate.toml in the current folder, the project's root, and check it",
+                does: "Write fastgate.toml and the .fastgate/ folder in the current folder, the project's root, and check them",
             },
             Example {
                 run: "fastgate init --print",
-                does: "Print the config and write no file",
+                does: "Print the config, name the other files, and write nothing",
             },
         ],
         failing: &[Example {
             run: "fastgate init",
-            does: "Exit 2: fastgate.toml already exists",
+            does: "Exit 2: fastgate.toml and the .fastgate/ folder already exist",
         }],
         related: &["check", "plan", "run"],
         exit_codes: &[
-            (0, "a new config was written, or printed"),
+            (0, "something new was written, or the config was printed"),
             (
                 2,
-                "the file exists, the folder is in no git work tree, or no manifest proves a test",
+                "everything exists already, the folder is in no git work tree, or no manifest proves a test",
             ),
             (3, "the file could not be written, or git failed"),
         ],
@@ -59,14 +61,17 @@ fn command() -> Command {
             "Write the smallest fastgate.toml that runs the project's tests. Run it at the \
              project's root. It reads the files git lists and their manifests, for Rust, Go, \
              pytest, Vitest, Jest, Bun, CMake and .NET, and starts none of their tools. What the \
-             manifests do not prove is left out and named. An existing file is never replaced. To \
-             change an answer, edit the file.",
+             manifests do not prove is left out and named. It also makes the project's .fastgate/ \
+             folder: targets/ for target files that Git keeps, and a .gitignore for local/, which \
+             holds one person's own. An existing file is never replaced, so in a project that has \
+             a fastgate.toml it adds what the folder lacks and nothing else. To change an answer, \
+             edit the file.",
         )
         .arg(
             Arg::new("print")
                 .long("print")
                 .action(ArgAction::SetTrue)
-                .help("Print the config to the terminal and write no file"),
+                .help("Print the config to the terminal, name the other files, and write nothing"),
         )
 }
 
@@ -79,8 +84,10 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
     })?;
     let path = root.join(PROJECT_FILE);
     let print = matches.get_flag("print");
-    if !print {
-        verify_absent(&path)?;
+    let kept = present(&path)?;
+    let folder = missing_folder(&root)?;
+    if kept && !print {
+        return add_folder(&root, &path, &folder);
     }
     let mut files = Repo::open(&root)?.files()?;
     let found = init::scan(&root, &files);
@@ -95,30 +102,88 @@ fn run(_ctx: &Ctx, matches: &ArgMatches) -> Result<Outcome, Failure> {
     }
     let text = found.config();
     if print {
-        return Ok(outcome.text(text).field("path", Value::Null));
+        let text = format!("{text}{}", also(kept, &folder));
+        return Ok(with_folder(outcome, kept, &folder)
+            .text(text)
+            .field("path", Value::Null));
     }
     let Some(shown) = path.to_str() else {
         let why = "the project path cannot be written as UTF-8";
         let refused = Diagnostic::error(&codes::config::UNREADABLE, why);
         return Err(refused.at(Location::file(&path)).into());
     };
-    let written = publish(&path, &text)?;
-    // The file counts as listed from here on, as it will once it is added.
+    // The config comes last, so of two runs at the same time only the one that writes it passes.
+    let mut unflushed = project_folder::make(&root, &folder)?;
+    unflushed.extend(project_folder::unflushed(publish(&path, &text)?, &path));
+    // The files count as listed from here on, as they will once they are added.
     files.push(PROJECT_FILE.to_owned());
+    files.extend(folder.iter().map(|file| file.path.to_owned()));
     files.sort_unstable();
     files.dedup();
     let loaded =
         fastgate_workspace::config::load(&LoadOptions::files_only(Find::File(path.clone())))
             .map_err(Failure)?;
     let tree = selection::tree_with_tracked(&loaded, &loaded.compiled, &files);
-    let (diagnostics, hints) = check::findings(&loaded, unflushed(written, &path), tree, &files);
-    Ok(outcome
-        .text(summary(&found, shown, &diagnostics, &hints))
+    let (diagnostics, hints) = check::findings(&loaded, unflushed, tree, &files);
+    let add = match folder.is_empty() {
+        true => format!("git add {PROJECT_FILE}"),
+        false => format!("git add {PROJECT_FILE} {PROJECT_FOLDER}"),
+    };
+    Ok(with_folder(outcome, kept, &folder)
+        .text(summary(&found, (shown, &folder), &diagnostics, &hints))
         .field("path", shown)
         .field("hints", hints)
         .diagnostics(diagnostics)
-        .next("git add fastgate.toml")
+        .next(add)
         .next("fastgate run"))
+}
+
+/// The files that the project's folder lacks, which none does where it is fastgate's own home.
+fn missing_folder(root: &Path) -> Result<Vec<NewFile>, Failure> {
+    let home = fastgate_store::locate().ok().map(|home| home.path);
+    let user_home = std::env::home_dir();
+    Ok(project_folder::missing(
+        root,
+        home.as_deref(),
+        user_home.as_deref(),
+    )?)
+}
+
+/// Gives a project that has its config what its folder lacks, and leaves the config alone.
+fn add_folder(root: &Path, config: &Path, folder: &[NewFile]) -> Result<Outcome, Failure> {
+    if folder.is_empty() {
+        return Err(exists(config));
+    }
+    let unflushed = project_folder::make(root, folder)?;
+    let mut text = format!("{PROJECT_FILE} is there already and stays as it was\n");
+    for file in folder {
+        text.push_str(&format!("Wrote {}\n", file.path));
+    }
+    Ok(with_folder(Outcome::new(), true, folder)
+        .text(text)
+        .field("path", Value::Null)
+        .diagnostics(unflushed)
+        .next(format!("git add {PROJECT_FOLDER}"))
+        .next("fastgate check"))
+}
+
+fn with_folder(outcome: Outcome, kept: bool, folder: &[NewFile]) -> Outcome {
+    let paths: Vec<_> = folder.iter().map(|file| file.path).collect();
+    outcome.field("kept", kept).field("folder", paths)
+}
+
+/// What `--print` says of the files it does not print: a comment, so its output stays a config.
+fn also(kept: bool, folder: &[NewFile]) -> String {
+    let paths: Vec<_> = folder.iter().map(|file| file.path).collect();
+    let (paths, none) = (paths.join(" and "), paths.is_empty());
+    match (kept, none) {
+        (false, true) => String::new(),
+        (false, false) => format!("\n# `fastgate init` makes {paths} too.\n"),
+        (true, true) => format!("\n# {PROJECT_FILE} exists, so `fastgate init` writes nothing.\n"),
+        (true, false) => format!(
+            "\n# {PROJECT_FILE} exists and stays as it is. `fastgate init` makes {paths}.\n"
+        ),
+    }
 }
 
 /// What was found, as the document's fields.
@@ -138,11 +203,17 @@ With `--changed`, an edit that a target `owns` runs that target and what it `rea
 Give a target that reads those files a `reads`. No lint or typecheck unit is written, so
 `fastgate gate` proves the tests alone.";
 
-fn summary(found: &Found, path: &str, diagnostics: &[Diagnostic], hints: &[String]) -> String {
+fn summary(
+    found: &Found,
+    (path, folder): (&str, &[NewFile]),
+    diagnostics: &[Diagnostic],
+    hints: &[String],
+) -> String {
     let mut lines = vec![format!("Wrote {path}")];
     for target in &found.targets {
         lines.push(format!("  {} from {}", target.name, target.source));
     }
+    lines.extend(folder.iter().map(|file| format!("Wrote {}", file.path)));
     for left in &found.left_out {
         lines.push(format!("left out: {}", left.line()));
     }
@@ -155,10 +226,10 @@ fn summary(found: &Found, path: &str, diagnostics: &[Diagnostic], hints: &[Strin
     lines.join("\n")
 }
 
-fn verify_absent(path: &Path) -> Result<(), Failure> {
+fn present(path: &Path) -> Result<bool, Failure> {
     match std::fs::symlink_metadata(path) {
-        Ok(_) => Err(exists(path)),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(e) => Err(Diagnostic::io(&codes::config::UNREADABLE, path, "read", &e).into()),
     }
 }
@@ -180,12 +251,4 @@ fn publish(path: &Path, text: &str) -> Result<Written, Failure> {
         Err(_) if std::fs::symlink_metadata(path).is_ok() => Err(exists(path)),
         Err(d) => Err(d.into()),
     }
-}
-
-fn unflushed(written: Written, path: &Path) -> Vec<Diagnostic> {
-    let Written::DurabilityUnknown(e) = written else {
-        return Vec::new();
-    };
-    let why = format!("the config was written, but its directory could not be flushed: {e}");
-    vec![Diagnostic::warning(&codes::home::HOME_IO, why).at(Location::file(path))]
 }

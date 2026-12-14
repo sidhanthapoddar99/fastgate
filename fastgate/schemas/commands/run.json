@@ -626,6 +626,22 @@
         "cache": { "$ref": "#/$defs/verdict_cache" },
         "shadow": { "$ref": "#/$defs/shadow" },
         "reused": { "$ref": "#/$defs/reused_pass" },
+        "skip_list": {
+          "type": "array",
+          "description": "The cases that the project's `[[skip]]` entries left out of this target. None of them ran, and `cases.skipped` counts them. A case of a part is named `<part>::<case>`. Absent when none was left out.",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["case", "reason", "until"],
+            "additionalProperties": false,
+            "properties": {
+              "case": { "type": "string" },
+              "reason": { "type": "string" },
+              "until": { "type": "string", "format": "date", "description": "The day from which the case runs again. It begins at 00:00 UTC." },
+              "owner": { "type": "string" }
+            }
+          }
+        },
         "cached_by_go": {
           "type": "object",
           "description": "The packages whose result Go gave from a saved result of an earlier run, because nothing their tests read has changed, and their cases. Each case keeps the time of the run that Go saved. Absent when every case ran.",

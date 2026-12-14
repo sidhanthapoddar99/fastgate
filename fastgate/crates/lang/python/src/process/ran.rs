@@ -121,7 +121,10 @@ impl Ran {
             }
             (Some(Ok(_)), Some(0)) if failed == 0 => return Outcome::Whole,
             (Some(Ok(_)), Some(FAILED)) if failed > 0 => return Outcome::Whole,
-            (Some(Ok(_)), Some(NO_CASES)) if all == 0 => return Outcome::Whole,
+            // pytest calls it no case when every one it found is left out.
+            (Some(Ok(_)), Some(NO_CASES)) if all == 0 || self.only_skipped() => {
+                return Outcome::Whole;
+            }
             (_, Some(BAD_USAGE)) => "did not take its arguments or settings".to_owned(),
             (Some(Err(fault)), _) => format!("{}: {fault}", how(exit)),
             _ => format!("{}, and {failed} of its cases failed", how(exit)),
@@ -133,6 +136,11 @@ impl Ran {
             .map(|line| format!("\n  {line}"))
             .collect();
         Outcome::Broken(format!("pytest {why}{last}"))
+    }
+
+    fn only_skipped(&self) -> bool {
+        let mut good = self.good.iter();
+        self.failed.is_empty() && good.all(|row| row.reported == Reported::Skipped)
     }
 
     /// The row of a case that was running when the process died.

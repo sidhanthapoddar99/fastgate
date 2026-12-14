@@ -52,7 +52,7 @@ impl RustRunner<'_> {
                 .as_ref()
                 .map(|own| (own, &self.settings.build.targets)),
             threads: planned.width.to_string(),
-            choice: self.choice(filter),
+            choice: self.choice(filter, ctx.left_out),
             allowed: &allowed,
             member,
             deadline,

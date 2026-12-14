@@ -74,6 +74,8 @@ pub(super) fn hand_over(source: Source) {
 
 /// The struct name [`NodeDe`] recognises to hand over a source. No real struct has it.
 pub(super) const SOURCED: &str = "$fastgate_workspace::config::Sourced";
+/// The name of a type that reads a date, in TOML's own form or as text.
+pub(in crate::config) const DATE: &str = "$fastgate_workspace::config::Date";
 pub(super) const SOURCED_FIELDS: &[&str] = &["value", "key", "source"];
 
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for Sourced<T> {

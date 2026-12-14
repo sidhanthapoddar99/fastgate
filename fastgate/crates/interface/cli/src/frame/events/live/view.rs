@@ -179,7 +179,11 @@ pub(super) fn summary(doc: &Value, log: Option<&str>) -> Summary {
             ended.push(not_run(name, "not run"));
         }
     }
-    let mut tail = Vec::new();
+    let mut tail: Vec<(String, String)> = crate::runview::skip_list::lines(doc)
+        .iter()
+        .filter_map(|line| line.split_once(": "))
+        .map(|(label, text)| (label.to_owned(), text.to_owned()))
+        .collect();
     if doc["next_action"].is_object() {
         let next = agent::next_line(doc);
         let text = next.strip_prefix("next: ").unwrap_or(&next);

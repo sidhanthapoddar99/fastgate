@@ -154,7 +154,12 @@ impl<'a> Bench<'a> {
         // Without a budget the target's own limit is the only one.
         let cap = ctx.run.budget.and(ctx.case_cap());
         let ends = job.stops.then(|| file("ends"));
-        let text = job.text(ctx.root, cap, ctx.invocation, ends.as_deref());
+        let text = job.text(
+            ctx.root,
+            cap,
+            ctx.invocation,
+            (ends.as_deref(), ctx.left_out),
+        );
         std::fs::write(file("job"), text).map_err(|why| cannot(&why))?;
         let mut argv = vec![
             word(self.python.program.clone()),

@@ -2,16 +2,12 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "step": {
-      "type": "object",
-      "additionalProperties": {
-        "$ref": "#/$defs/StepDef"
+    "skip": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SkipDef"
       },
-      "description": "Steps several targets share, by name, such as staging a build that their tests read. A\ntarget that `needs` a step runs after it, and a step runs at most once per run.",
-      "default": {},
-      "propertyNames": {
-        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
-      }
+      "description": "Single cases that do not run until a day the project names. Every run that would have run\none says so."
     },
     "general": {
       "$ref": "#/$defs/GeneralSection",
@@ -92,12 +88,12 @@
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
       }
     },
-    "database": {
+    "step": {
       "type": "object",
       "additionalProperties": {
-        "$ref": "#/$defs/DatabaseDef"
+        "$ref": "#/$defs/StepDef"
       },
-      "description": "Test databases, by name: a shared server, a template per migration set, and a fresh copy\nfor each test case.",
+      "description": "Steps several targets share, by name, such as staging a build that their tests read. A\ntarget that `needs` a step runs after it, and a step runs at most once per run.",
       "default": {},
       "propertyNames": {
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
@@ -173,6 +169,17 @@
         "$ref": "#/$defs/TargetDef"
       },
       "description": "The checks fastgate can run, by name.",
+      "default": {},
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      }
+    },
+    "database": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/DatabaseDef"
+      },
+      "description": "Test databases, by name: a shared server, a template per migration set, and a fresh copy\nfor each test case.",
       "default": {},
       "propertyNames": {
         "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
@@ -1694,6 +1701,45 @@
         }
       },
       "description": "A step several targets share, such as staging a build their tests read. It runs from the\nproject root, at most once per run, before the first target that needs it."
+    },
+    "SkipDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "case": {
+          "type": "string",
+          "description": "The case's whole ID, exactly as fastgate prints it. No part of a name and no pattern.",
+          "minLength": 1
+        },
+        "target": {
+          "type": "string",
+          "description": "The target the case is in. It may be left out when the project has one test target."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Why the case does not run. Every run prints it.",
+          "minLength": 1
+        },
+        "until": {
+          "$ref": "#/$defs/EndDate",
+          "description": "The day from which the case runs again, such as `2027-03-01`. The day begins at 00:00 UTC\non every machine."
+        },
+        "owner": {
+          "type": "string",
+          "description": "Who brings the case back."
+        }
+      },
+      "required": [
+        "case",
+        "reason",
+        "until"
+      ],
+      "description": "One case the project leaves out until a day it names. Every run that would have run the case\nsays so, with the reason and the day."
+    },
+    "EndDate": {
+      "type": "string",
+      "format": "date",
+      "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
     }
   }
 }

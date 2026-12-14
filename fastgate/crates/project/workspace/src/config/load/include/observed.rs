@@ -1,7 +1,6 @@
 //! Repeat a config include search under the cache credit deadline.
 
-use super::{Resolved, resolve_until, walk::Walk};
-use crate::config::de::Sourced;
+use super::{Patterns, Resolved, resolve_until, walk::Walk};
 use fastgate_diag::{Diagnostic, Severity};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -12,7 +11,7 @@ pub struct IncludeGlobs {
     root: PathBuf,
     project_file: PathBuf,
     home: Option<PathBuf>,
-    patterns: Vec<Sourced<String>>,
+    patterns: Patterns,
     walks: Vec<Walk>,
     files: Vec<PathBuf>,
 }
@@ -41,7 +40,7 @@ impl IncludeGlobs {
 pub(in crate::config) fn resolve(
     root: &Path,
     project_file: &Path,
-    globs: &[Sourced<String>],
+    globs: &Patterns,
     home: Option<&Path>,
 ) -> (Vec<PathBuf>, Vec<Diagnostic>, Option<IncludeGlobs>) {
     let Resolved {
@@ -53,7 +52,7 @@ pub(in crate::config) fn resolve(
         root: root.to_owned(),
         project_file: project_file.to_owned(),
         home: home.map(Path::to_owned),
-        patterns: globs.to_vec(),
+        patterns: globs.clone(),
         walks,
         files: files.clone(),
     });
