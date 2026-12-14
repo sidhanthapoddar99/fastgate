@@ -8,7 +8,7 @@
 <h1 align="center">fastgate</h1>
 
 <p align="center">
-  <em>Tests that already passed don't run again.</em>
+  <em>The testing layer for coding agents.</em>
 </p>
 
 <p align="center">
@@ -18,6 +18,14 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-257de0?style=flat-square" alt="MIT license"></a>
 </p>
 
+Today's test tools were built for one person in one checkout. You ran a few tests, read the output, and let a CI server run the rest later.
+
+Now coding agents write the code. Many work at once, each in its own worktree, and each one tests after every edit. Changes arrive by the dozen. The tests run where the agents work, and no person watches each run.
+
+Old test tools break under that. The same tests run again and again in every checkout, runs fight over one machine's cores and memory, and the output is written for human eyes. Worst of all, a green that is not true sends an agent straight down the wrong path.
+
+fastgate is the testing layer for this way of working. It runs your project's tests, linters and type checks with the tools you already use, across Rust, Go, Python, JavaScript, TypeScript, C, C++ and C#. It keeps a green only when it can show why, writes short output for agents, shares passes and machine limits across worktrees, and gives you one live screen over all of them. It works just as well for one person.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/ruff-dark.svg">
@@ -25,7 +33,75 @@
   </picture>
 </p>
 
-fastgate runs your project's tests, linters and type checks with the tools you already use, and skips what your change cannot affect. One command covers Rust, Go, Python, JavaScript, TypeScript, C, C++ and C#. It is built for coding agents that work in many worktrees on one machine, and it works just as well for one person.
+## An agent believes every green
+
+A person may doubt a pass that looks odd and run it again. An agent takes the green and builds its next change on it, even when the code is broken. So fastgate reuses a pass only when it can show that nothing the tests read has changed:
+
+- **Everything counts:** your files, the tools and their versions, the settings and the environment.
+- **It looks twice.** The inputs are checked again after the run. If a file changed meanwhile, no pass is kept.
+- **It checks itself.** About one run in a hundred runs a skipped test anyway and compares.
+- **Unsure means run.** Tests that use Docker, SSH or something outside the project always run.
+- **"Could not run" is never green.** It has its own exit code, 3.
+
+`fastgate why <target>` says why something ran or was skipped, and `--no-cache` runs everything.
+
+### When a test misbehaves
+
+A lucky green is worse when an agent acts on it and a tool remembers it. So fastgate starts every Rust test in a process of its own, while `cargo test` runs all tests of a program in one. This is what each of them does with the same badly behaved test:
+
+| The test | `cargo test` | fastgate |
+|---|---|---|
+| passes only because another test ran first | green | **red**, and names the test |
+| crashes the whole process | red, and the program's other tests give no result | **only that test** has no result, and the run is not green |
+| never ends | waits until you stop it | **red**, and stopped at its time limit, 90 seconds by default |
+| leaves a program running behind it | green, and the program keeps running | **red**, and the program is stopped |
+| is misspelled on the command line | green, with 0 tests run | **an error**: no test matches |
+
+The price is small: about 2 seconds for ruff's 10,000 tests. Two tests that use the same file, port or database can still disturb each other, as with `cargo test`. Doctests run as Cargo runs them. The other languages keep their own tool's way of running tests.
+
+## Output written for agents, not eyes
+
+When no person sits at the terminal, tens of thousands of characters of passing lines only crowd the agent's context. When fastgate's output goes through a pipe, which is how coding agents read a command, it turns short by itself. You can ask for the same format by name with `--agent`, or get one document with `--json` on any command. The full log is always written to a file, so nothing is lost.
+
+Here is the real output for one broken test in [ruff](https://github.com/astral-sh/ruff):
+
+```text
+fastgate run: 1 target · about 853 cases · about 1.2s
+fastgate run: red · 1 of 1 target failed · 853 cases, 1 failed · 2.7s · width 1.5 of 24 · waiting 6%
+✗ source ruff_source_file line_index::tests::ascii_index crates/ruff_source_file/src/line_index.rs:754:9 assertion `left != right` failed
+  left: [0]
+  right: [0]
+  rerun: fastgate run --no-fail-fast source --case 'ruff_source_file line_index::tests::ascii_index'
+next: fix crates/ruff_source_file/src/line_index.rs:754:9
+log: ~/.fastgate/logs/ruff-92baf5516513-8c61474c9a1a/logs/1797274407740-1319992/run.log
+```
+
+Every failure tells the agent what to do next: where it broke (file and line), the values, the exact command that runs only that test again, the next step and the log's path. For fastgate's own errors, it prints an error code that `fastgate explain <code>` explains. On the next run in that checkout, the test that failed last starts first.
+
+With many failures, fastgate shows the first six and counts the rest. Across two packages of ruff (853 tests, the same broken test in each tool, 2026-12-15):
+
+| What the agent has to read | `cargo test` | fastgate |
+|---|---|---|
+| everything passes | 68,267 characters | 252 |
+| one test fails | 69,149 characters | 597 |
+| nine tests fail | 71,587 characters | 2,199 |
+
+In that run `cargo test -q` still printed 50,921 characters for one failure, because ruff's own test harness ignores `-q`.
+
+The exit code says what happened, so an agent never takes "nothing ran" for green: `0` means all ran and passed, `1` means something failed, `2` means wrong usage or config, and `3` means it could not run or could not be judged.
+
+## Many agents, one machine
+
+An agent does not work alone in one checkout anymore. Several share one machine, each editing its own branch and running tests after every change:
+
+- **Reruns that cost almost nothing, even in a new worktree.** Passes travel across checkouts, branches and reverted changes, so every new worktree starts from what already passed. In ruff, that means 0.25 s instead of 46.1 s when nothing changed, 2.1 s instead of 46.2 s after a small edit, and 10.0 s instead of 298 s in a new worktree.
+- **One queue for every agent.** Ten agents can start tests at the same time. One queue shares the machine's cores and memory between all runs, so none of them crashes the others. `fastgate queue why` says what a waiting run waits for.
+- **Suites by name and dated skips.** Slow suites that agents should run only when asked, such as an end-to-end suite, live in `.fastgate/targets/`. `.fastgate/skip.toml` leaves one test out until a date, with a reason, and every run says so (Rust, pytest, CMake and per-file commands).
+- **Tests, lint, type checks and clean databases.** fastgate runs each language with your project's own tool. `fastgate gate` runs lint (rustfmt, Clippy, Ruff, Oxlint), type checks (tsc, mypy and more) and tests for your uncommitted changes in one go. One shared PostgreSQL server gives every test case a clean copy.
+
+## One screen for the person watching over them
+
+When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It only reads. Its pages (Now, Runs, Errors, Speed, Disk, Improve and Setup) show what every agent runs now, what failed and why, and what is slow.
 
 ## Supported languages
 
@@ -58,9 +134,16 @@ fastgate run      # runs them
 fastgate run      # nothing changed, so it answers at once
 ```
 
+The second run looks like this:
+
+```console
+$ fastgate run
+fastgate run: green · 3 targets · 3 cases · reused from the last pass, nothing ran, `--no-cache` runs fresh · 85ms
+```
+
 ### Teach your coding agent
 
-The fastgate skill tells an agent how to set up fastgate, prove a change and read a failure.
+The fastgate skill tells an agent how to set up fastgate, prove a change and read a failure. `fastgate --skill` prints a short guide it can read at any time.
 
 Claude Code, in a session:
 
@@ -78,7 +161,7 @@ That adds it to the current project. `-g` adds it for all your projects, and `np
 
 ## Numbers
 
-fastgate against each language's own test command, on real open source projects.
+Reusing proven passes across checkouts also makes every loop shorter. Here is fastgate against each language's own test command, on real open source projects.
 
 | Project | Language | Against | Nothing changed | Small edit | Shared code edited | New worktree | Four worktrees at once | First run |
 |---|---|---|---|---|---|---|---|---|
@@ -116,59 +199,9 @@ One EC2 m7a.2xlarge (8 cores, 32 GB), December 2026, with fastgate's default set
 - **After an edit, only Rust and Go run just what the edit can reach.** The other languages run the whole target again. pytest and Bun still finish sooner, because fastgate spreads their files over the cores. If your tool can pick the related tests itself, as `vitest --changed` does, that is faster there today.
 - **Four worktrees at once** run one after another, which keeps the machine inside its memory. Some tools finish sooner side by side.
 
-## Why you can trust a skip
+## Commands and config
 
-A fast wrong answer is worse than a slow one. So fastgate reuses a pass only when it can show that nothing the tests read has changed:
-
-- **Everything counts:** your files, the tools and their versions, the settings and the environment.
-- **It looks twice.** The inputs are checked again after the run. If a file changed meanwhile, no pass is kept.
-- **It checks itself.** About one run in a hundred runs a skipped test anyway and compares.
-- **Unsure means run.** Tests that use Docker, SSH or something outside the project always run.
-- **"Could not run" is never green.** It has its own exit code, 3.
-
-`fastgate why <target>` says why a test ran or was skipped, and `--no-cache` runs everything.
-
-### When a test misbehaves
-
-A lucky green is worse when a tool remembers it. So fastgate starts every Rust test in a process of its own, while `cargo test` runs all tests of a program in one. This is what each of them does with the same badly behaved test:
-
-| The test | `cargo test` | fastgate |
-|---|---|---|
-| passes only because another test ran first | green | **red**, and names the test |
-| crashes the whole process | red, and the program's other tests give no result | **only that test** has no result, and the run is not green |
-| never ends | waits until you stop it | **red**, and stopped at its time limit, 90 seconds by default |
-| leaves a program running behind it | green, and the program keeps running | **red**, and the program is stopped |
-| is misspelled on the command line | green, with 0 tests run | **an error**: no test matches |
-
-The price is small: about 2 seconds for ruff's 10,000 tests. Two tests that use the same file, port or database can still disturb each other, as with `cargo test`. Doctests run as Cargo runs them. The other languages keep their own tool's way of running tests.
-
-## What you get
-
-| | |
-|---|---|
-| **One command for every language** | `cargo test`, `go test`, pytest, Vitest, Jest, Bun, CTest and `dotnet test`, each run with your project's own tool. Anything else runs as a plain command. |
-| **Passes that travel** | A new worktree, another branch or a reverted change reuses the passes you already have. |
-| **One queue for the machine** | Ten agents can start tests at the same time. fastgate shares out the cores and memory, so none of them crashes the others. |
-| **Lint and type checks** | rustfmt, Clippy, Ruff, Oxlint, tsc, mypy and more. `fastgate gate` runs lint, type checks and tests in one go. |
-| **A fresh database for each test** | One shared PostgreSQL server, and a clean copy for every test case. |
-| **Made for coding agents** | `--json` on every command, an error code with a next step for every failure, and `fastgate --skill`, a guide the agent can read. |
-| **A live view** | `fastgate tui` shows what runs, what failed and why, and what is slow. |
-
-## A run
-
-```console
-$ fastgate run
-fastgate run: green · 3 targets · 3 cases · 5.0s
-
-$ fastgate run
-fastgate run: green · 3 targets · 3 cases · reused from the last pass, nothing ran, `--no-cache` runs fresh · 85ms
-
-$ fastgate run --changed HEAD          # after breaking one Go function
-fastgate run: red · 1 of 1 target failed · 1 case, 1 failed · 597ms
-✗ go-svc example.com/svc TestAdd svc/svc_test.go:7 svc_test.go:7: bad
-```
-
-The commands you need most:
+The commands you and your agents use most:
 
 | Command | What it does |
 |---|---|
@@ -176,10 +209,11 @@ The commands you need most:
 | `fastgate run` | Runs every test that has no valid pass |
 | `fastgate run --changed main` | Runs only what your branch can affect |
 | `fastgate gate` | Lint, type checks and tests for your uncommitted changes |
-| `fastgate why <target>` | Says why a target ran or was skipped |
-| `fastgate tui` | Shows the machine live |
+| `fastgate why <target>` | Says why something ran or was skipped |
+| `fastgate queue why` | Says what a waiting run waits for |
+| `fastgate tui` | Opens the live view |
 
-A `fastgate.toml` is short. `init` writes it, and you can edit it:
+`fastgate.toml` is short. `init` writes it, and you can edit it:
 
 ```toml
 [target.core]
@@ -219,7 +253,7 @@ fastgate also needs Git, and your project's own tools on `PATH`. It sends nothin
 ## Documentation
 
 - `fastgate help` explains every command, and `fastgate explain <code>` every error.
-- [The guide](skills/fastgate/SKILL.md) covers setup, caching, the queue and CI. `fastgate --skill` prints a one-page version for your agent.
+- [The guide](skills/fastgate/SKILL.md) covers setup, caching, the queue and CI. `fastgate --skill` prints a short guide for your agent.
 - [An example config](skills/fastgate/templates/monorepo/fastgate.toml) for a monorepo.
 
 fastgate is young. Expect changes before 1.0, and please [report](https://github.com/sidhanthapoddar99/fastgate/issues) what breaks.
