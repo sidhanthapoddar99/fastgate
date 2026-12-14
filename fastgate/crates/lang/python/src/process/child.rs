@@ -15,6 +15,8 @@ pub(super) struct Ready {
     pub argv: Vec<String>,
     pub env: Vec<(String, String)>,
     pub events: PathBuf,
+    /// Where the process looks for the files after which it ends.
+    pub ends: Option<PathBuf>,
 }
 
 /// How one process ended.

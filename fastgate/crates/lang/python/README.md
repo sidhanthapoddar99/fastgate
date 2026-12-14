@@ -17,12 +17,16 @@ Holds everything fastgate knows about pytest, behind the run crate's `Language` 
 | `runner/plan`, `groups` | one process, or groups of files over the run's cores: the fewest that end within 5% of the best split. The first group takes every file that no other lists, so a new file still runs |
 | `process` | starts `reporters/pytest/run.py` and reads its private event stream. A process proves something only when its end line, its exit and its cases agree |
 | `runner/order` | looks once more, in the project's own order, at a file that failed in its group, and keeps what that shows |
+| `runner/early` | starts that check in the place of the first group that ends with a file in doubt, while other groups still run. A failure in it counts only in a file that began after the last group had ended. After any other failure the check ends at once, and one that runs alone takes its place |
+| `runner/search` | finds the one earlier file that another needs: the last one, then those in its folder, then the rest. The first part that cures the file ends the others |
 | `records` | the times and the order of the last run. It places files and spares a second look. It never answers for a test |
 | `facts` | the interpreter, the installed packages and the plugins, for the key of a stored pass |
 
 pytest itself says when a project needs one process: its own xdist, a conftest with the hooks of an xdist controller, coverage, or a report in one file. The runner then starts one pytest with the project's own arguments. A run of some cases is always one process, and it teaches the record nothing.
 
-A file that passes only on its second look is green with a warning, and no pass of that run is stored. With the file before it alone it passes too, or the whole target runs in one process from then on.
+A check or a part of a search that is of no more use ends after its present case and runs its teardowns, so it leaves nothing behind that the next process would meet.
+
+A file that passes only on its second look is green with a warning, and no pass of that run is stored. With the file before it alone it passes too, or the whole target runs in one process from then on. A file that failed only because the early check ran it at the same time gets a warning of its own, and nothing is kept.
 
 ## Depends on
 

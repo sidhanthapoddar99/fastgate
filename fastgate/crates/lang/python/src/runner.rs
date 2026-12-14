@@ -2,14 +2,17 @@
 //! that fails in a group and may only miss the files before it is looked at again, in the
 //! project's own order, before it counts as red.
 
+mod early;
 mod order;
 mod plan;
 mod report;
+mod search;
 
 use crate::Folder;
 use crate::env::Search;
 use crate::process::{Bench, Job, Outcome, Ran, variable};
 use crate::records::Records;
+use early::{Early, Found};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::CaseResult;
 use fastgate_run::contract::{Capabilities, Executed, Filter, Grain, ResultSink, RunCtx, Runner};
@@ -108,11 +111,12 @@ impl PytestRunner<'_> {
             None => self.plan(ctx, &records),
         };
         let mut split = jobs.len() > 1;
-        let mut done = processes(&bench, jobs, tally)?;
+        let early = split.then(|| Early::new(&records, jobs.len()));
+        let (mut done, mut found) = processes(&bench, jobs, early, tally)?;
         // Only pytest reads all of a project's settings, so a group says when they need one process.
         if split && done.iter().any(|(_, ran)| ran.alone.is_some()) {
             (split, jobs) = (false, vec![Job::default()]);
-            done = processes(&bench, jobs, tally)?;
+            (done, found) = processes(&bench, jobs, None, tally)?;
         }
         if let Outcome::NoPytest(why) = done[0].1.outcome() {
             let program = bench.python.program.display();
@@ -120,7 +124,7 @@ impl PytestRunner<'_> {
         }
         if split {
             let width = test_width(self.suite.threads, ctx.width);
-            order::settle((&bench, width), &mut records, &done, tally)?;
+            order::settle((&bench, width), &mut records, &done, found, tally)?;
         } else {
             let failed = done.iter().flat_map(|(_, ran)| &ran.failed);
             failed.for_each(|(_, row)| tally.row(row.clone()));
@@ -192,16 +196,27 @@ fn ask(ctx: &RunCtx<'_>, query: &ToolQuery) -> Result<String, String> {
     }
 }
 
-/// Runs the jobs side by side, and after a process that died another for the files it left.
+/// Runs the jobs side by side, and after a process that died another for the files it left. `early`
+/// checks the project's own order beside the first of them.
 fn processes(
     bench: &Bench<'_>,
     mut jobs: Vec<Job>,
+    early: Option<Early<'_>>,
     tally: &mut Tally<'_>,
-) -> fastgate_diag::Result<Vec<Done>> {
-    let mut all = Vec::new();
+) -> fastgate_diag::Result<(Vec<Done>, Found)> {
+    let (mut all, mut found) = (Vec::new(), Found::default());
     let beside = jobs.len() > 1;
+    let mut first = None;
+    if let Some(mut early) = early {
+        let mut ran = bench.watch(&jobs, &mut |row| tally.row(row), &mut early)?;
+        found = early.found(&mut ran);
+        first = Some(ran);
+    }
     for round in 0.. {
-        let ran = bench.run(&jobs, beside, &mut |row| tally.row(row))?;
+        let ran = match first.take() {
+            Some(ran) => ran,
+            None => bench.run(&jobs, beside, &mut |row| tally.row(row))?,
+        };
         let mut next = Vec::new();
         for (job, ran) in jobs.into_iter().zip(ran) {
             next.extend(ended(bench, &job, &ran, round < DEATHS, tally));
@@ -212,7 +227,7 @@ fn processes(
         }
         jobs = next;
     }
-    Ok(all)
+    Ok((all, found))
 }
 
 /// Judges how one process ended. Gives the job for the files it left when a case ended it.

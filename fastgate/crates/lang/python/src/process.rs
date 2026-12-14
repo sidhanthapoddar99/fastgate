@@ -4,24 +4,27 @@
 mod child;
 mod job;
 mod ran;
+mod together;
 
 pub(crate) use child::variable;
 pub(crate) use job::Job;
 pub(crate) use ran::{Outcome, Ran};
+pub(crate) use together::Watch;
 
 use crate::env::Python;
-use child::{Done, Ready};
+use child::Ready;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_run::CaseResult;
 use fastgate_run::contract::RunCtx;
-use fastgate_run::events::{EVENTS_ENV, Events};
+use fastgate_run::events::EVENTS_ENV;
 use fastgate_run::process::finish_case_group;
 use fastgate_workspace::config::Suite;
 use std::cell::Cell;
 use std::path::PathBuf;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use tempfile::TempDir;
+use together::{Start, Wait};
 
 const REPORTER: [(&str, &str); 2] = [
     (
@@ -33,8 +36,6 @@ const REPORTER: [(&str, &str); 2] = [
         include_str!("../../../../reporters/pytest/plugin.py"),
     ),
 ];
-/// How often the results are read while the processes run.
-const LOOK: Duration = Duration::from_millis(20);
 /// A test may bind a Unix socket below its temporary folder, and a socket's path holds 104 bytes
 /// on macOS and 108 on Linux, pytest's and the test's own folders included.
 const LONGEST_TEMP: usize = 30;
@@ -83,8 +84,9 @@ impl<'a> Bench<'a> {
         })
     }
 
-    /// Runs every job, each in its own process at the same time, and hands `live` each case that
-    /// ends well the moment it does. A failure waits, because a second look may explain it.
+    /// Runs every job to its end, each in its own process at the same time, and hands `live` each
+    /// case that ends well the moment it does. A failure waits, because a second look may explain
+    /// it.
     ///
     /// `beside` says that the run starts several processes, now or before. A single job after
     /// others is one of them too: the launcher holds the ended leader of a process that it
@@ -95,23 +97,34 @@ impl<'a> Bench<'a> {
         beside: bool,
         live: &mut dyn FnMut(CaseResult),
     ) -> fastgate_diag::Result<Vec<Ran>> {
+        self.start(jobs, beside, live, &mut Wait)
+    }
+
+    /// Runs every job beside the others, and lets `watch` add one or end one early meanwhile.
+    /// The results of those it added come last.
+    pub(crate) fn watch(
+        &self,
+        jobs: &[Job],
+        live: &mut dyn FnMut(CaseResult),
+        watch: &mut dyn Watch,
+    ) -> fastgate_diag::Result<Vec<Ran>> {
+        self.start(jobs, true, live, watch)
+    }
+
+    fn start(
+        &self,
+        jobs: &[Job],
+        beside: bool,
+        live: &mut dyn FnMut(CaseResult),
+        watch: &mut dyn Watch,
+    ) -> fastgate_diag::Result<Vec<Ran>> {
         if beside {
             self.ctx.launcher.authorize_native_cases(self.until)?;
         }
-        let ready: Vec<_> = jobs
-            .iter()
-            .map(|job| self.ready(job))
-            .collect::<Result<_, _>>()?;
-        let mut ran: Vec<_> = ready
-            .iter()
-            .map(|one| (Events::follow(&one.events), Ran::default()))
-            .collect();
-        let ended = self.children(&ready, beside, &mut || {
-            for (events, ran) in &mut ran {
-                // Every later call gives a fault again, so it is judged at the end.
-                let _ = events.more(&mut |event| ran.take(event, live));
-            }
-        });
+        let ready = jobs.iter().map(|job| self.ready(job));
+        let ready = ready.collect::<Result<Vec<_>, _>>()?;
+        let bench = self;
+        let left = Start { bench, beside }.all(ready, live, watch);
         // Every process has ended and been reaped here, so nothing of it may be left.
         let retired = if beside {
             finish_case_group()
@@ -123,36 +136,14 @@ impl<'a> Bench<'a> {
             return Err(Diagnostic::error(&code::INTERRUPTED, why).boxed());
         }
         let mut all = Vec::new();
-        for ((events, mut ran), ended) in ran.into_iter().zip(ended) {
-            let (ended, output) = ended?;
-            output.lines().for_each(|line| self.ctx.launcher.note(line));
-            ran.finish(events, ended, live);
+        for (ran, printed) in left {
+            let printed = printed?;
+            printed
+                .lines()
+                .for_each(|line| self.ctx.launcher.note(line));
             all.push(ran);
         }
         Ok(all)
-    }
-
-    /// Starts every process and waits for all, with a `look` at their results now and then.
-    fn children(&self, ready: &[Ready], beside: bool, look: &mut dyn FnMut()) -> Vec<Done> {
-        let (launcher, folder) = (self.ctx.launcher, self.ctx.folder);
-        let cwd = self.ctx.run.cwd.as_deref().unwrap_or(self.ctx.root);
-        let left = self.until.saturating_duration_since(Instant::now());
-        std::thread::scope(|scope| {
-            let start = |one| match beside {
-                true => scope.spawn(move || Ready::beside(one, launcher, folder, cwd, left)),
-                false => scope.spawn(move || Ready::alone(one, launcher, left)),
-            };
-            let children: Vec<_> = ready.iter().map(start).collect();
-            while !children.iter().all(|child| child.is_finished()) {
-                std::thread::sleep(LOOK);
-                look();
-            }
-            let stopped = |_| Err(cannot(&"its thread stopped"));
-            children
-                .into_iter()
-                .map(|child| child.join().unwrap_or_else(stopped))
-                .collect()
-        })
     }
 
     fn ready(&self, job: &Job) -> fastgate_diag::Result<Ready> {
@@ -162,8 +153,9 @@ impl<'a> Bench<'a> {
         let ctx = self.ctx;
         // Without a budget the target's own limit is the only one.
         let cap = ctx.run.budget.and(ctx.case_cap());
-        std::fs::write(file("job"), job.text(ctx.root, cap, ctx.invocation))
-            .map_err(|why| cannot(&why))?;
+        let ends = job.stops.then(|| file("ends"));
+        let text = job.text(ctx.root, cap, ctx.invocation, ends.as_deref());
+        std::fs::write(file("job"), text).map_err(|why| cannot(&why))?;
         let mut argv = vec![
             word(self.python.program.clone()),
             word(self.files.path().join("run.py")),
@@ -183,6 +175,7 @@ impl<'a> Bench<'a> {
             argv,
             env,
             events: file("events"),
+            ends,
         })
     }
 

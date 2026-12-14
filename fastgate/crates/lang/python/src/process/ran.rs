@@ -48,10 +48,19 @@ pub(crate) enum Outcome {
 }
 
 impl Ran {
+    /// A process whose end line, exit and cases agree.
+    #[cfg(test)]
+    pub(crate) fn whole(mut self) -> Self {
+        let end = serde_json::from_str(r#"{"lines":0,"left":0}"#);
+        self.end = Some(Ok(end.expect("an end line")));
+        self.ended.exit = Some(i32::from(!self.failed.is_empty()));
+        self
+    }
+
     /// The process has ended, so its whole stream is there to be judged.
     pub(super) fn finish(
         &mut self,
-        mut events: Events,
+        events: &mut Events,
         ended: Ended,
         live: &mut dyn FnMut(CaseResult),
     ) {

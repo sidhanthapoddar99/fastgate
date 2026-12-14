@@ -35,7 +35,7 @@ fn ran(lines: &[&str], whole: bool, exit: Option<i32>) -> Ran {
         said: "the last words\n".to_owned(),
     };
     ran.finish(
-        Events::follow(&dir.path().join("events")),
+        &mut Events::follow(&dir.path().join("events")),
         ended,
         &mut |_| {},
     );

@@ -1,27 +1,36 @@
 //! A file that fails in a group while plain pytest passes: it misses a file that ran before it, or
 //! it and another process want one thing, such as a port. The file runs once more, first with the
-//! files it last passed with and then in the project's own order. What that shows is kept, so the
-//! next run needs no second attempt.
+//! files it last passed with and then in the project's own order, which may have run already beside
+//! the last groups. What that shows is kept, so the next run needs no second attempt.
 
+use super::early::Found;
+use super::search::{cures, needed};
 use super::{Done, Tally};
-use crate::groups::parts;
 use crate::process::{Bench, Job, Outcome, Ran};
-use crate::records::{FileRecord, Records};
+use crate::records::Records;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::{CaseResult, Reported};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 /// More files than this that pass only in one process mean that groups do not suit the suite.
 const MOST: usize = 5;
+
+/// A file that failed in its group and passed in this process, in the project's own order.
+type Cured = (String, Rc<Ran>);
+
+/// The failed cases of each file.
+type Failed<'a> = BTreeMap<&'a String, Vec<&'a CaseResult>>;
 
 /// Decides every failure of a run in groups, and gives its cases to the tally.
 pub(super) fn settle(
     (bench, width): (&Bench<'_>, u32),
     records: &mut Records,
     done: &[Done],
+    found: Found,
     tally: &mut Tally<'_>,
 ) -> fastgate_diag::Result<()> {
-    let mut failed: BTreeMap<&String, Vec<&CaseResult>> = BTreeMap::new();
+    let mut failed = Failed::new();
     let mut unsure = Vec::new();
     for (_, ran) in done {
         for (file, row) in &ran.failed {
@@ -36,30 +45,65 @@ pub(super) fn settle(
     if tally.faults.is_empty() {
         fails_as_before(bench, records, done, &mut unsure)?;
     }
-    if !unsure.is_empty() && tally.faults.is_empty() {
-        bench.ctx.launcher.note(&format!(
-            "{} run once more in one process",
-            unsure.join(", ")
-        ));
-        let job = Job {
-            until: unsure.clone(),
-            ..Job::default()
-        };
-        let again = bench.run(&[job], true, &mut |_| {})?.remove(0);
-        breaks_in_order(bench, records, &again, tally);
-        let sound = again.outcome() == Outcome::Whole;
-        unsure.retain(|file| sound && holds(&again, file, &failed[file]));
-        for file in &unsure {
-            failed.remove(file);
-            second_rows(&again, file, tally);
-        }
-        remember((bench, width), records, &again, &unsure, tally)?;
-    }
+    let mut cured = in_order(bench, records, found.ran, unsure, &mut failed, tally)?;
+    beside_the_check(bench, done, &found.beside, &mut cured, tally)?;
+    remember((bench, width), records, &cured, tally)?;
     for (file, rows) in failed {
         records.files.entry(file.clone()).or_default().own = true;
         rows.into_iter().for_each(|row| tally.row(row.clone()));
     }
     Ok(())
+}
+
+/// Judges the files of `unsure` by the project's own order, and takes those that pass in it out of
+/// `failed`. `early` is the check that ran beside the last groups, when it can be trusted.
+fn in_order(
+    bench: &Bench<'_>,
+    records: &mut Records,
+    mut early: Option<Ran>,
+    mut unsure: Vec<String>,
+    failed: &mut Failed<'_>,
+    tally: &mut Tally<'_>,
+) -> fastgate_diag::Result<Vec<Cured>> {
+    let mut cured = Vec::new();
+    while !unsure.is_empty() && tally.faults.is_empty() {
+        // The early check says nothing of a file it did not reach, so that one needs another.
+        let reached = |file: &str| match &early {
+            Some(ran) => ran.files.contains_key(file),
+            None => true,
+        };
+        let asked: Vec<_> = unsure.extract_if(.., |file| reached(file)).collect();
+        let how = if early.is_some() {
+            ", which began beside the last groups"
+        } else {
+            ""
+        };
+        let files = asked.join(", ");
+        let launcher = bench.ctx.launcher;
+        launcher.note(&format!("{files} run once more in one process{how}"));
+        let again = match early.take() {
+            Some(ran) => ran,
+            None => {
+                let until = asked.clone();
+                let job = Job {
+                    until,
+                    ..Job::default()
+                };
+                bench.run(&[job], true, &mut |_| {})?.remove(0)
+            }
+        };
+        breaks_in_order(bench, records, &again, tally);
+        let sound = again.outcome() == Outcome::Whole;
+        let again = Rc::new(again);
+        for file in asked {
+            if sound && holds(&again, &file, &failed[&file]) {
+                failed.remove(&file);
+                second_rows(&again, &file, tally);
+                cured.push((file, Rc::clone(&again)));
+            }
+        }
+    }
+    Ok(cured)
 }
 
 /// Takes the files out of `unsure` that fail again with the files they last passed with: the failure
@@ -137,85 +181,73 @@ fn second_rows(again: &Ran, file: &str, tally: &mut Tally<'_>) {
     }
 }
 
+fn warn(bench: &Bench<'_>, tally: &mut Tally<'_>, text: &str) {
+    let text = format!("target `{}`: {text}", bench.ctx.target);
+    let warning = Diagnostic::warning(&code::FLAKY_CASE, text);
+    tally.warnings.push(warning);
+}
+
+/// Takes the files out of `cured` that failed only because the early check ran beside their group:
+/// the same groups pass without it. No other file cures them, so there is nothing to keep.
+fn beside_the_check(
+    bench: &Bench<'_>,
+    done: &[Done],
+    beside: &BTreeSet<String>,
+    cured: &mut Vec<Cured>,
+    tally: &mut Tally<'_>,
+) -> fastgate_diag::Result<()> {
+    let asked = |file: &String| beside.contains(file) && cured.iter().any(|(one, _)| one == file);
+    let up_to_last = |(_, ran): &Done| {
+        let last = ran.order.iter().rposition(asked)?;
+        Some(Job::only(ran.order[..=last].to_vec()))
+    };
+    let jobs: Vec<_> = done.iter().filter_map(up_to_last).collect();
+    if jobs.is_empty() {
+        return Ok(());
+    }
+    let again = bench.run(&jobs, true, &mut |_| {})?;
+    let passes = |file: &String| again.iter().any(|ran| cures(ran, file));
+    for (file, _) in cured.extract_if(.., |(file, _)| beside.contains(file) && passes(file)) {
+        let text = format!(
+            "{file} failed beside a process that ran the same file, and passes without it. Both may \
+             want one thing, such as a port"
+        );
+        warn(bench, tally, &text);
+    }
+    Ok(())
+}
+
 /// Keeps why each file of `cured` failed in its group: it passes after one earlier file, so the two
 /// stay together. A file that no single one cures needs the whole suite in one process.
 fn remember(
     (bench, width): (&Bench<'_>, u32),
     records: &mut Records,
-    again: &Ran,
-    cured: &[String],
+    cured: &[Cured],
     tally: &mut Tally<'_>,
 ) -> fastgate_diag::Result<()> {
-    let mut warn = |text: String| {
-        let text = format!("target `{}`: {text}", bench.ctx.target);
-        tally
-            .warnings
-            .push(Diagnostic::warning(&code::FLAKY_CASE, text));
-    };
-    for file in cured {
+    for (file, again) in cured {
         let record = records.files.entry(file.clone()).or_default();
         let need = match record.needs.is_none() && cured.len() <= MOST {
             true => needed(bench, width, again, file)?,
             false => None,
         };
         if let Some(need) = need {
-            warn(format!(
+            let text = format!(
                 "{file} failed in its group and passes after {need}, so the two run together from now on"
-            ));
+            );
+            warn(bench, tally, &text);
             record.needs = Some(need);
         } else {
-            warn(format!(
+            let text = format!(
                 "{file} passes only in one process with the other test files, so the target runs in \
                  one from now on. Set `split = false` to say so in the config"
-            ));
+            );
+            warn(bench, tally, &text);
             records.clash = Some(format!("{file} passes only in one process"));
             break;
         }
     }
     Ok(())
-}
-
-/// The one file that `file` passes after, of those `again` ran before it. The last one is the
-/// likeliest, and alone with it nothing else takes what the file wants. Then all of them run in even
-/// parts side by side, and the part that cures the file is cut again.
-fn needed(
-    bench: &Bench<'_>,
-    width: u32,
-    again: &Ran,
-    file: &String,
-) -> fastgate_diag::Result<Option<String>> {
-    let before = again.before(file);
-    let mut cut: Vec<_> = before
-        .last()
-        .map(|last| vec![last.clone()])
-        .into_iter()
-        .collect();
-    let cost = |name: &String| {
-        let ms = again.files.get(name).copied().unwrap_or_default();
-        (
-            name.clone(),
-            FileRecord {
-                ms,
-                ..FileRecord::default()
-            },
-        )
-    };
-    let mut left: BTreeMap<_, _> = before.iter().rev().skip(1).map(cost).collect();
-    while !cut.is_empty() {
-        let with = |part: &Vec<String>| Job::only(part.iter().chain([file]).cloned().collect());
-        let jobs: Vec<_> = cut.iter().map(with).collect();
-        let ran = bench.run(&jobs, true, &mut |_| {})?;
-        let cures = |ran: &Ran| ran.outcome() == Outcome::Whole && ran.passes(file);
-        match cut.iter().zip(&ran).find(|(_, ran)| cures(ran)) {
-            Some((part, _)) if part.len() == 1 => return Ok(part.first().cloned()),
-            Some((part, _)) => left.retain(|name, _| part.contains(name)),
-            // Only the last file was asked yet.
-            None if cut.len() == 1 && cut[0].first() == before.last() => {}
-            None => break,
-        }
-        cut = parts(&left, width);
-    }
-    Ok(None)
 }
 
 #[cfg(test)]

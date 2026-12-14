@@ -13,6 +13,8 @@ pub(crate) struct Job {
     pub others: Vec<String>,
     /// It stops after the last of these files, when there are any.
     pub until: Vec<String>,
+    /// It may be told while it runs where to end.
+    pub stops: bool,
     /// The one case to run, by its file and the rest of its ID.
     pub case: Option<(String, String)>,
     /// The text that a case's name must hold.
@@ -30,14 +32,22 @@ impl Job {
         }
     }
 
-    /// `cap` is how long one case may take before its process ends itself.
-    pub(super) fn text(&self, root: &Path, cap: Option<Duration>, run: &str) -> String {
+    /// `cap` is how long one case may take before its process ends itself. `ends` is the file that
+    /// will tell it where to end.
+    pub(super) fn text(
+        &self,
+        root: &Path,
+        cap: Option<Duration>,
+        run: &str,
+        ends: Option<&Path>,
+    ) -> String {
         let worker = self.worker.map(|(index, count)| {
             json!({"workerid": format!("gw{index}"), "workercount": count, "testrunuid": run})
         });
         json!({
             "root": root, "cap": cap.map(|cap| cap.as_secs_f64()), "worker": worker,
             "mine": self.mine, "others": self.others, "until": self.until,
+            "ends": ends,
             "cases": self.case.as_ref().map(|case| [case]), "holds": self.holds,
         })
         .to_string()

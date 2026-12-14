@@ -10,6 +10,7 @@ import pytest
 
 # Bound here, because a test may replace them.
 clock, dumps, pid, real, write = perf_counter, json.dumps, os.getpid, os.path.realpath, os.write
+loads, opened = json.loads, open
 MESSAGE, OUTPUT = 8 << 10, 64 << 10
 # Plugins that may end a case and start it over.
 AGAIN = ("flaky", "pytest_retry", "pytest-retry", "rerunfailures")
@@ -32,6 +33,7 @@ class Plugin:
         self.others = set(job.get("others") or ())
         self.cases, self.worker = job.get("cases"), job.get("worker")
         self.holds, self.until, self.cap = job.get("holds"), set(job.get("until") or ()), job.get("cap")
+        self.ends, self.told = job.get("ends"), None
         self.stderr = os.dup(2)  # pytest puts a file in the place of the first one.
         self.numbers, self.keys, self.open, self.origins = {}, {}, {}, set()
         # Per file: planned cases that have not ended, seconds spent, fixture names its cases use.
@@ -175,12 +177,31 @@ class Plugin:
         return self.path(os.path.join(self.base, file)), name
 
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
-    def pytest_runtest_protocol(self, item):
+    def pytest_runtest_protocol(self, item, nextitem):
         self.keys[item.nodeid] = self.key(item)
         counts = self.runs.setdefault(item, [0, 0])
         yield
         if not self.controller:
             self.finish(item.nodeid, max(counts))
+        if self.ends and nextitem is not None:
+            self.end_early(item, nextitem)
+
+    def end_early(self, item, following):
+        """Drops the cases after the last file that fastgate asks for, once it has said which. It
+        asks for none when nothing counts any more, and then the rest of this file goes too."""
+        try:
+            with opened(self.ends, encoding="utf-8") as file:
+                until = set(loads(file.read()))
+        except FileNotFoundError:
+            return
+        if until == self.told or until and self.key(following)[0] == self.key(item)[0]:
+            return
+        self.told, items = until, item.session.items
+        asked = [n for n, other in enumerate(items, 1) if self.key(other)[0] in until]
+        keep = max(asked + [next(n for n, other in enumerate(items) if other is following)])
+        for other in items[keep:]:  # A file that lost a case has no end, so it proves nothing.
+            self.left.pop(self.key(other)[0], None)
+        del items[keep:]  # pytest walks this very list.
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_runtest_setup(self, item):
