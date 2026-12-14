@@ -67,18 +67,18 @@ fastgate against each language's own test command, on real open source projects.
 
 | Project | Language | Against | Nothing changed | Small edit | Shared code edited | New worktree | Four worktrees at once | First run |
 |---|---|---|---|---|---|---|---|---|
-| [ruff](https://github.com/astral-sh/ruff) | Rust | `cargo test` | **184×** | **22×** | +35% | **30×** | – | +11% |
-| a private app, 17 crates | Rust | `cargo test` | **188×** | **23×** | **2.4×** | **23×** | **22×** | **−36%** |
-| [prometheus](https://github.com/prometheus/prometheus) | Go | `go test` | **6.5×** | +25% | ≈ | **−42%** | **−15%** | ≈ |
-| [pydantic](https://github.com/pydantic/pydantic) | Python | `pytest` | **412×** | **3.4×** | **3.3×** | **3.1×** | +32% | **2.3×** |
-| [elysia](https://github.com/elysiajs/elysia) | TypeScript | `bun test` | **37×** | **2.2×** | **2.2×** | **−44%** | – | **2.2×** |
-| [vite](https://github.com/vitejs/vite) | TypeScript | `vitest run` | **16×** | +21% | +24% | +26% | – | +13% |
-| [metro](https://github.com/facebook/metro) | JavaScript | `jest` | **141×** | ≈ | +4% | +5% | +40% | ≈ |
-| [Polly](https://github.com/App-vNext/Polly) | C# | `dotnet test` | **535×** | +4% | +6% | ≈ | +52% | **−4%** |
-| [mbedtls](https://github.com/Mbed-TLS/mbedtls) | C | `ctest` | **124×** | ≈ | **−6%** | ≈ | +51% | ≈ |
-| [abseil](https://github.com/abseil/abseil-cpp) | C++ | `ctest` | **217×** | ≈ | **−7%** | **−10%** | – | **−8%** |
+| [ruff](https://github.com/astral-sh/ruff) | Rust | `cargo test` | **184×** | **22×** | 35% slower | **30×** | – | 11% slower |
+| a private app, 17 crates | Rust | `cargo test` | **188×** | **23×** | **2.4×** | **23×** | **22×** | **36% faster** |
+| [prometheus](https://github.com/prometheus/prometheus) | Go | `go test` | **6.5×** | 25% slower | ≈ | **42% faster** | **15% faster** | ≈ |
+| [pydantic](https://github.com/pydantic/pydantic) | Python | `pytest` | **412×** | **3.4×** | **3.3×** | **3.1×** | 32% slower | **2.3×** |
+| [elysia](https://github.com/elysiajs/elysia) | TypeScript | `bun test` | **37×** | **2.2×** | **2.2×** | **44% faster** | – | **2.2×** |
+| [vite](https://github.com/vitejs/vite) | TypeScript | `vitest run` | **16×** | 21% slower | 24% slower | 26% slower | – | 13% slower |
+| [metro](https://github.com/facebook/metro) | JavaScript | `jest` | **141×** | ≈ | 4% slower | 5% slower | 40% slower | ≈ |
+| [Polly](https://github.com/App-vNext/Polly) | C# | `dotnet test` | **535×** | 4% slower | 6% slower | ≈ | 52% slower | **4% faster** |
+| [mbedtls](https://github.com/Mbed-TLS/mbedtls) | C | `ctest` | **124×** | ≈ | **6% faster** | ≈ | 51% slower | ≈ |
+| [abseil](https://github.com/abseil/abseil-cpp) | C++ | `ctest` | **217×** | ≈ | **7% faster** | **10% faster** | – | **8% faster** |
 
-**×** is how many times faster fastgate is. Under 2×, the table gives the change in time: **−44%** takes 44% less time, **+12%** takes 12% longer. **≈** is within 3%.
+**×** is how many times faster fastgate is. Under 2×, the table gives the time saved or added: **44% faster** takes 44% less time, and 12% slower takes 12% more. **≈** is within 3%.
 
 <details>
 <summary>The seconds behind the table</summary>
