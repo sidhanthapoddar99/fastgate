@@ -11,10 +11,10 @@ SHARED=src/utils.ts
 COMMENT='//'
 CODE_EDIT="export const fastgateBench = '{note}'"
 BREAKS=(library-formats)
-# The type system loads this table of checks. The line gives one of them a pattern that no address has,
-# so tests fail one by one, where an error at import would only stop whole files.
-BREAK_FILE[library-formats]=src/formats.ts
-BREAK_LINE[library-formats]=';(fullFormats as any).email = /^{note}$/'
+# The type system loads this table of checks, and no test file names it. The line replaces one of them by a
+# check that no address passes, so tests fail one by one, where an error at import would only stop whole files.
+BREAK_FILE[library-formats]=src/type-system/format.ts
+BREAK_LINE[library-formats]=";FormatRegistry.Set('email', (value) => value === '{note}')"
 
 repo_setup() {          # $1 = checkout, $2 = tool; CI builds before it tests
   cd "$1" || return
