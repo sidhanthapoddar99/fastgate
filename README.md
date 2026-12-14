@@ -29,7 +29,7 @@ fastgate's answer: run only what a change reaches, give the machine one queue, a
 | **Selection** | Only the targets a Git change reaches. Rust follows Cargo's package graph, so a leaf edit builds one package. Every choice is explained. | `fastgate plan`, `fastgate why` |
 | **One gate** | Lint, typecheck, test and check, in order, under one machine grant: your uncommitted changes by default, `--delta main` for a branch, `--all` for everything. | `fastgate gate` |
 | **One queue per machine** | Every run holds one CPU and memory lease, across all checkouts and projects, and waits its turn instead of crashing the others. Each target runs in its own systemd scope with swap off, so a build cannot take the machine down. | `fastgate queue`, `fastgate status --machine` |
-| **Runners** | A built-in Rust runner: one process per test case, recent failures and the slowest cases first, as fast as nextest on fastgate's own suite. A Go runner, a CMake and CTest runner, and a command runner for any language, which reads JUnit reports. A test that passes only on a retry fails as flaky. | `fastgate run`, `fastgate times` |
+| **Runners** | A built-in Rust runner: one process per test case, recent failures and the slowest cases first, as fast as nextest on fastgate's own suite. Runners for Go, pytest, Vitest, Jest, Bun, CMake with CTest, and .NET, each through the project's own tools. A command runner for everything else, which reads JUnit reports. A test that passes only on a retry fails as flaky. | `fastgate run`, `fastgate times` |
 | **Lint and typecheck** | The best existing tool for each language, on what changed: rustfmt, Clippy, Oxlint, Oxfmt, Ruff, tsc, mypy and ty. | `fastgate lint`, `fastgate typecheck` |
 | **Test databases** | One shared PostgreSQL server, and a fresh database copy for each test case, cleaned up afterwards. Linux only. | `fastgate db`, `fastgate wrap-db` |
 | **Verdict cache** | An unchanged project answers from its last pass, also in another worktree, after a branch switch or a revert, and any edit runs the tests it can reach again. Every input is checked again after the run, a pass that needed a retry is never stored, and about one run in a hundred runs a reused target fresh to check it. | `--no-cache`, `fastgate why` |
@@ -45,12 +45,12 @@ Planned, roughly in this order. None of it is built yet.
 - **Benchmarks on public projects:** Rust and TypeScript repos measured with and without fastgate, with the numbers published here.
 - **Prebuilt releases:** binaries on GitHub Releases, an installer and updates.
 - **macOS and Windows** verified on real machines.
-- **Rust passes reused across worktrees.** Today each worktree runs its own Rust tests, because the test binaries differ by path.
 - **Faster cold builds** in a new worktree, through compiler caches.
 - **A remote cache** shared across machines and CI, and **fast GitHub CI** with fastgate.
 - **Runs on other machines** over SSH.
 - **Checks in milliseconds:** a warm service per machine, and checks that start while the agent is still editing.
-- **Test-level selection:** run only the test cases a change reaches.
+- **Test-level selection:** run only the test cases a change reaches. Today an edit in a Python, TypeScript or JavaScript project runs the whole target again.
+- **A Unity runner.** Today Unity tests run through a command target.
 - **Judging the tests:** find slow, oversized and fragile tests.
 - **An AI review** of every change, beside the gate.
 - **Plugins for coding agents** such as Claude Code, Codex and Grok.
