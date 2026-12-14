@@ -97,7 +97,7 @@ fn a_targets_cases_run_on_the_slot_another_target_lends_up_to_the_runs_width() {
     assert_eq!(narrow["cases"]["selected"], 1, "{doc}");
     let wide_log = log(wide);
     assert!(
-        wide_log.contains("of the cases ran on slots other targets of the run lent"),
+        wide_log.contains("of the cases ran on slots the run lent"),
         "{wide_log}"
     );
 }

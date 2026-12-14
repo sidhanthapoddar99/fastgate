@@ -538,7 +538,7 @@ pub(super) fn guarded_build(
         // strictly `retry.lock -> folder.lock -> .cargo-lock` (no cycle possible).
         if retry_lock.is_none() {
             let path = guard().retry_lock_path();
-            retry_lock = super::shared::wait_for(ctx, &path, member, None, deadline)?;
+            retry_lock = super::shared::hold(ctx, &path, member, None, deadline)?;
         }
         // Bound first, because a lock taken in the statement itself would be held to its end.
         let prepared = guard().prepare_retry(reset_units, deadline);

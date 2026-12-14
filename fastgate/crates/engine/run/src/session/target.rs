@@ -183,7 +183,6 @@ pub(super) fn run(
         target: t.name,
         run: t.run,
         folder: &folder,
-        shared: t.dir,
         invocation_folder: req.invocation_folder,
         scratch: req.scratch,
         width,

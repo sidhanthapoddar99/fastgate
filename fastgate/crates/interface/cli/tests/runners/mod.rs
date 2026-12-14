@@ -21,6 +21,7 @@ mod rust_order;
 mod rust_overrides;
 mod rust_overrides_cases;
 mod rust_pool;
+mod rust_slots;
 mod rust_test_profile;
 mod rust_workspace;
 mod shared_build_pass;

@@ -203,7 +203,7 @@ fn mark_in(
 fn ledger(ctx: &RunCtx<'_>) -> fastgate_diag::Result<Ledger> {
     let found = crate::builds::group::output_folder(ctx.run)
         .ok_or_else(|| "the target writes no output folder".to_owned())
-        .and_then(|key| Ledger::find(ctx.shared, &key));
+        .and_then(|key| Ledger::find(ctx.invocation_folder, &key));
     found.map_err(|why| {
         incomplete(
             ctx,

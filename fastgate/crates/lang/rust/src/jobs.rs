@@ -34,6 +34,13 @@ pub fn funded(width: u32, gate_memory: Option<u64>) -> u32 {
     width.max(1)
 }
 
+/// The test cases `width` threads run at once within a gate's memory limit.
+pub fn cases(width: u32, gate_memory: Option<u64>) -> u32 {
+    gate_memory.map_or(width, |memory| {
+        u32::try_from(memory / CASE_BYTES).map_or(width, |cases| cases.min(width))
+    })
+}
+
 /// How a run funds a target's Cargo builds beyond its own share.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Funding {
@@ -91,8 +98,18 @@ fn asked(value: &str) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Funding, Idle, JOB_BYTES, Ledgered, funded, pooled, variable, within};
+    use super::{
+        CASE_BYTES, Funding, Idle, JOB_BYTES, Ledgered, cases, funded, pooled, variable, within,
+    };
     use std::collections::BTreeMap;
+
+    #[test]
+    fn the_cases_a_width_runs_stay_within_the_gate_memory() {
+        assert_eq!(cases(8, None), 8);
+        assert_eq!(cases(8, Some(3 * CASE_BYTES)), 3);
+        assert_eq!(cases(8, Some(CASE_BYTES - 1)), 0);
+        assert_eq!(cases(8, Some(u64::MAX)), 8);
+    }
 
     #[test]
     fn the_jobs_a_width_funds_stay_within_the_gate_memory() {

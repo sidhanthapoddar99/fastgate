@@ -395,7 +395,7 @@ fn note(pool: &Pool<'_, '_>, run: &Run, counts: &Counts) {
     let lent = counts.lent.load(Ordering::Acquire);
     if lent > 0 {
         ctx.launcher.note(&format!(
-            "native pool: {lent} of the cases ran on slots other targets of the run lent"
+            "native pool: {lent} of the cases ran on slots the run lent"
         ));
     }
 }

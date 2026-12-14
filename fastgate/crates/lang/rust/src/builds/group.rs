@@ -177,10 +177,10 @@ pub enum BuildPool {
 }
 
 /// The pool a Rust target's builds join in a run whose groups that build together are `groups`,
-/// from [`together`]. A target that `meets` the run's other targets in the run's own folder, where
-/// their builds can wait for each other, pools every build by its output folder. A target that
-/// runs apart pools only its group's one build. `None` for a target of another runner, one that
-/// runs documentation tests alone, or one apart from the run and outside every group.
+/// from [`together`]. A target that `meets` the run's other targets in its output folder's ledger
+/// pools every build by that folder. Any other pools only its group's one build. `None` for a
+/// target of another runner, one that runs documentation tests alone, or one outside every group
+/// that joins no ledger.
 pub fn pool(config: &Config, groups: &[Vec<String>], name: &str, meets: bool) -> Option<BuildPool> {
     if meets && let Some(folder) = config.runs.get(name).and_then(output_folder) {
         return Some(BuildPool::Folder(folder));
@@ -192,10 +192,12 @@ pub fn pool(config: &Config, groups: &[Vec<String>], name: &str, meets: bool) ->
 }
 
 /// The Cargo output folder a Rust target writes, as a key two targets share when they agree on
-/// every setting that chooses it: folder, command wrapper, variables, manifest, output folder and
-/// Cargo profile name. This key is for funding builds that write to the same output folder.
-/// `None` for a target of another runner, or one that runs documentation tests alone,
-/// which builds no tests of its own.
+/// every setting that chooses it: folder, command wrapper, manifest, output folder, Cargo profile
+/// name and the variables that can choose it. This key is for funding builds that write to the same
+/// output folder, so it leaves out every other variable: two targets of one folder with a key each
+/// would wait for each other's builds and lend them no thread, while two folders under one key only
+/// build in turn. `None` for a target of another runner, or one that runs documentation tests
+/// alone, which builds no tests of its own.
 pub fn output_folder(run: &Run) -> Option<String> {
     let RunKind::Rust(test) = &run.kind else {
         return None;
@@ -231,12 +233,20 @@ pub fn output_folder(run: &Run) -> Option<String> {
     for word in &run.wrap {
         field(word.as_bytes());
     }
-    field(&(run.env.len() as u64).to_le_bytes());
-    for (name, value) in &run.env {
+    for (name, value) in run.env.iter().filter(|(name, _)| chooses_folder(name)) {
         field(name.as_bytes());
         field(value.as_bytes());
     }
     Some(fastgate_base::hex::encode(&digest.finalize()[..16]))
+}
+
+/// Whether the variable `name` can choose Cargo's output folder: one that Cargo or rustup reads, or
+/// one that names the home folder, where both keep their settings.
+fn chooses_folder(name: &str) -> bool {
+    let name = name.to_ascii_uppercase();
+    name.starts_with("CARGO")
+        || name.starts_with("RUSTUP")
+        || ["HOME", "USERPROFILE"].contains(&name.as_str())
 }
 
 /// `shares` without every share whose features would reach another share's tests, judged against

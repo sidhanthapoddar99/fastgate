@@ -90,6 +90,16 @@ pub(crate) enum BuildFolder {
     Disk(String),
 }
 
+impl BuildFolder {
+    /// What the builds' folder leaves of the grant's `memory`: one in RAM takes its growth.
+    pub(crate) fn leaves(&self, memory: u64) -> u64 {
+        match self {
+            Self::Ram { growth, .. } => memory.saturating_sub(*growth),
+            Self::Lane(_) | Self::Disk(_) => memory,
+        }
+    }
+}
+
 /// Reference to a coordinator's pre-run `cargo metadata` answers in the run's invocation folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -131,22 +141,26 @@ pub(crate) enum LogDirectory {
 }
 
 /// The pool a leaf's Rust builds join in a run whose Rust groups that build together are
-/// `groups`. A whole target that runs after no steps logs to the coordinator's own folder, where
-/// the ledger of its output folder's funded builds sits, so it pools every build by that folder. A
-/// part or a target after steps logs to a folder of its own, so it pools only its group's one
-/// build, which the group's own lock beside Cargo's outputs keeps to one at a time.
+/// `groups`. A leaf that runs after no steps pools every build by its output folder, whose ledger
+/// keeps the threads of a finished target only while another one waits to build. A leaf that runs
+/// its own steps first could wait long before it builds, and would keep those threads idle, so it
+/// pools only its group's one build, which the group's own lock beside Cargo's outputs keeps to one
+/// at a time.
 pub(crate) fn build_pool(
     config: &fastgate_workspace::config::Config,
     groups: &[Vec<String>],
     target: &str,
     part: Option<&str>,
 ) -> Option<fastgate_lang_rust::builds::group::BuildPool> {
-    let meets = part.is_none()
-        && config
+    let run = part.unwrap_or(target);
+    let steps = |name| {
+        config
             .runs
-            .get(target)
-            .is_some_and(|run| run.needs.is_empty());
-    fastgate_lang_rust::builds::group::pool(config, groups, part.unwrap_or(target), meets)
+            .get(name)
+            .is_none_or(|run| !run.needs.is_empty())
+    };
+    let meets = !steps(target) && !steps(run);
+    fastgate_lang_rust::builds::group::pool(config, groups, run, meets)
 }
 
 impl TargetJob {
@@ -275,11 +289,22 @@ impl Recipe {
 mod tests {
     use super::*;
 
-    /// A whole Rust target pools every build by its output folder, because its funded builds wait
-    /// for each other in the run's own folder. A part and a target after steps log to folders of
-    /// their own, where no other target's build waits, so they pool only their group's one build.
     #[test]
-    fn only_a_whole_target_after_no_steps_pools_its_builds_by_output_folder() {
+    fn a_build_folder_in_ram_takes_its_growth_from_the_grant() {
+        let ram = |growth| BuildFolder::Ram {
+            path: "ram".into(),
+            growth,
+        };
+        assert_eq!(ram(3).leaves(10), 7);
+        assert_eq!(ram(11).leaves(10), 0);
+        assert_eq!(BuildFolder::Disk("no RAM".into()).leaves(10), 10);
+    }
+
+    /// A Rust leaf pools every build by its output folder, a part as well as a whole target. One
+    /// that runs steps first pools only its group's one build, so no finished target's threads
+    /// wait for its steps.
+    #[test]
+    fn a_leaf_after_steps_pools_only_its_groups_build_and_any_other_its_output_folder() {
         use fastgate_lang_rust::builds::group::{BuildPool, output_folder, together};
         let dir = tempfile::tempdir().expect("project");
         let path = dir.path().join("fastgate.toml");
@@ -303,6 +328,14 @@ selection = "opt-in"
 runner = "rust"
 packages = ["gamma"]
 needs = ["prep"]
+[target.prepared]
+runner = "parts"
+parts = ["later"]
+[target.later]
+runner = "rust"
+packages = ["delta"]
+needs = ["prep"]
+selection = "opt-in"
 "#,
         )
         .expect("config");
@@ -312,19 +345,20 @@ needs = ["prep"]
         let config = fastgate_workspace::config::load(&opts)
             .expect("loads")
             .config;
-        let groups = together(&config, &["alpha".into(), "beta".into(), "after".into()]);
+        let selected = ["alpha", "beta", "after", "later"].map(String::from);
+        let groups = together(&config, &selected);
         let folder = BuildPool::Folder(output_folder(&config.runs["alpha"]).expect("Rust"));
-        assert_eq!(build_pool(&config, &groups, "alpha", None), Some(folder));
-        assert_eq!(
-            build_pool(&config, &groups, "suite", Some("alpha")),
-            Some(BuildPool::Group(0)),
-            "a part pools only its group's build"
-        );
-        assert_eq!(
-            build_pool(&config, &groups, "after", None),
-            None,
-            "a target after steps is in no group here"
-        );
+        let folder = Some(folder);
+        assert_eq!(build_pool(&config, &groups, "alpha", None), folder);
+        let part = build_pool(&config, &groups, "suite", Some("alpha"));
+        assert_eq!(part, folder);
+        for (target, part) in [("after", None), ("prepared", Some("later"))] {
+            let pool = build_pool(&config, &groups, target, part);
+            assert!(
+                matches!(pool, Some(BuildPool::Group(_))),
+                "{target}: {pool:?}"
+            );
+        }
     }
 
     #[test]

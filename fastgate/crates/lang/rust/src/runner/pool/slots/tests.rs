@@ -169,6 +169,23 @@ fn a_leaving_member_waits_for_its_lent_slots_and_lends_no_more() {
     assert!(b.borrow().is_none());
 }
 
+/// The run lends a thread no target holds until it ends, so a target that joins long after the one
+/// that left it still takes it.
+#[test]
+fn the_runs_spare_slots_are_free_for_a_member_that_joins_later() {
+    let (dir, run) = (pool(), "run");
+    let run = Folder::claim(&dir.path().join(run)).expect("a run folder");
+    let spare = SpareSlots::lend(&run, 2).expect("lent");
+    let late = Member::join(1, &run, Instant::now() + Duration::from_secs(60));
+    let first = late.borrow().expect("a spare slot");
+    let second = late.borrow().expect("the other one");
+    assert!(late.borrow().is_none(), "the run lent two");
+    drop(first);
+    assert!(late.borrow().is_some(), "a slot is free once its case ends");
+    drop(spare);
+    assert!(!second.usable() && late.borrow().is_none(), "the run ended");
+}
+
 #[test]
 fn a_member_that_ended_without_leaving_lends_nothing() {
     let dir = pool();
@@ -177,6 +194,26 @@ fn a_member_that_ended_without_leaving_lends_nothing() {
     // As when its process ends: the member lock goes, and no `left` mark is made.
     *lock(&a.member) = None;
     assert!(b.borrow().is_none());
+}
+
+/// A case on the slot of a killed worker runs on, so the run counts that slot as used until it
+/// ends.
+#[test]
+fn a_killed_members_slot_is_orphaned_while_a_borrowers_case_runs_on_it() {
+    let dir = pool();
+    let run = Folder::claim(&dir.path().join("run")).expect("a run folder");
+    assert_eq!(SpareSlots::orphaned(&run), 0, "no pool yet");
+    let join = |width| Member::join(width, &run, Instant::now() + Duration::from_secs(60));
+    let (a, b) = (join(3), join(1));
+    a.give_all();
+    let (one, two) = (b.borrow().expect("lent"), b.borrow().expect("lent"));
+    assert_eq!(SpareSlots::orphaned(&run), 0, "a is still there");
+    *lock(&a.member) = None;
+    assert_eq!(SpareSlots::orphaned(&run), 2);
+    drop(one);
+    assert_eq!(SpareSlots::orphaned(&run), 1);
+    drop(two);
+    assert_eq!(SpareSlots::orphaned(&run), 0);
 }
 
 #[test]

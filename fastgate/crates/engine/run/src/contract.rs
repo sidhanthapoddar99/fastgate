@@ -57,11 +57,9 @@ pub struct RunCtx<'a> {
     pub run: &'a Run,
     /// This target's folder for this run, made by this run alone: its report and any tool config.
     pub folder: &'a fastgate_base::fs::claimed::Claimed,
-    /// The folder every target of this run shares: the run's own folder, or a part's or a graph
-    /// job's own when it runs apart. Work that one target does with the run's other targets, such
-    /// as sharing their test slots, meets here.
-    pub shared: &'a fastgate_base::fs::claimed::Claimed,
-    /// The coordinator's verified folder, shared even by parts and graph jobs.
+    /// The run's own folder, which its coordinator made and every worker of the run verified. Work
+    /// that one target does with the run's other targets, such as sharing their test slots, meets
+    /// here.
     pub invocation_folder: &'a fastgate_base::fs::claimed::Claimed,
     pub scratch: &'a fastgate_exec::scratch::Scratch,
     /// How many test processes may run at once, from the run's share of the machine.

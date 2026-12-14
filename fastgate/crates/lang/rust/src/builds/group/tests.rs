@@ -343,6 +343,33 @@ doc = true
     );
 }
 
+/// A build script may read any variable, so two targets that differ in one never share a build.
+/// Only a variable that can choose the output folder keeps their builds from funding each other.
+#[test]
+fn only_a_variable_that_can_choose_the_output_folder_is_in_its_key() {
+    let with = |name: &str| {
+        config(&format!(
+            "[target.env]\nrunner = \"rust\"\npackages = [\"beta\"]\nenv = {{ {name} = \"other\" }}\n"
+        ))
+    };
+    let alike = |config: &Config| {
+        output_folder(&config.runs["env"]) == output_folder(&config.runs["alpha"])
+    };
+    let unrelated = with("TEST_BIND");
+    assert!(alike(&unrelated));
+    assert!(!agree(&unrelated.runs["env"], &unrelated.runs["alpha"]));
+    for name in [
+        "CARGO_HOME",
+        "CARGO_BUILD_TARGET_DIR",
+        "cargo_target_dir",
+        "RUSTUP_TOOLCHAIN",
+        "HOME",
+        "USERPROFILE",
+    ] {
+        assert!(!alike(&with(name)), "{name}");
+    }
+}
+
 #[test]
 fn a_target_that_meets_the_run_pools_by_folder_and_one_apart_only_by_its_group() {
     let config = config("");

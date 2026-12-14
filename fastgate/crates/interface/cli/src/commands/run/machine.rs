@@ -67,6 +67,12 @@ fn is_gate(lease: &Lease) -> bool {
     lease.record().ticket.who.target == crate::commands::gate::TARGET
 }
 
+/// The memory of a native gate's grant that `builds` leaves, or `None` for a lease that is not a
+/// gate's.
+fn gate_memory(lease: &Lease, builds: &BuildFolder) -> Option<u64> {
+    is_gate(lease).then(|| builds.leaves(lease.memory()))
+}
+
 /// Whether a run's unit holds a kernel memory cap, from what its backend declares. Only a Job can
 /// hold one that its probe could not show, so an unread Job cap counts as held.
 fn kernel_cap(declared: &fastgate_exec::capabilities::Declared) -> bool {
@@ -113,13 +119,14 @@ impl Reserved {
                 .into(),
             );
         }
-        let gate_memory = (worker && is_gate(&lease)).then(|| lease.memory());
+        let builds = BuildFolder::Disk("no Cargo build was placed".into());
+        let gate_memory = worker.then(|| gate_memory(&lease, &builds)).flatten();
         let width = width.map_or_else(|| lease.threads(), |width| width.min(lease.threads()));
         Ok(Self {
             lease,
             slice,
             uncounted_cap,
-            builds: BuildFolder::Disk("no Cargo build was placed".into()),
+            builds,
             claimed: None,
             width,
             gate_memory,
@@ -161,8 +168,8 @@ impl Reserved {
                 folder
             }
         };
-        if let BuildFolder::Ram { growth, .. } = &self.builds {
-            self.gate_memory = self.gate_memory.map(|all| all.saturating_sub(*growth));
+        if self.gate_memory.is_some() {
+            self.gate_memory = gate_memory(&self.lease, &self.builds);
         }
     }
 

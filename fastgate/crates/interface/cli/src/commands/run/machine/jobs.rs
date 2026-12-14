@@ -5,6 +5,7 @@ mod folders;
 mod parallel;
 mod reports;
 mod share;
+mod spare;
 #[cfg(test)]
 mod tests;
 

@@ -1,9 +1,11 @@
 //! The test slots every Rust target of one run shares. Targets run in separate workers, each funded
-//! with its own width, so each joins with one slot per thread of that width. A target runs its
-//! cases on its own slots, and on another target's slot while that target has no case waiting.
-//! The run's cases then fill the run's whole width, and no process runs on a slot nobody funded.
+//! with its own width, so each joins with one slot per thread of that width. The run itself joins
+//! with the threads that no target holds any more, as [`SpareSlots`]. A target runs its cases on
+//! its own slots, on the run's, and on another target's slot while that target has no case waiting.
+//! The run's cases then fill the run's whole width, whichever target ends or asks first, and no
+//! process runs on a slot nobody funded.
 //!
-//! Each slot is a file lock in the run's shared folder, so a slot is free the moment its holder
+//! Each slot is a file lock in the run's own folder, so a slot is free the moment its holder
 //! ends, even when it ends abnormally. For a member `m`, the folder holds:
 //! - `m.member`: locked while `m` is in the pool. A member whose lock is free has gone.
 //! - `m.wants`: locked while `m` has a case waiting that it could start on a lent slot now: it
@@ -23,16 +25,16 @@
 //! borrower, until it reclaims them.
 
 use crate::builds::funded::child;
+use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::fs::flock::{self, FileLock, open_lock_file};
 use fastgate_base::sync::lock;
-use fastgate_run::contract::RunCtx;
 use std::fs::{File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-/// The shared folder's child that holds the slots. A target name cannot start with a dot.
+/// The run folder's child that holds the slots. A target name cannot start with a dot.
 const FOLDER: &str = ".rust-case-slots";
 /// How often a member that waits for a slot, or lends its own, looks again.
 const TICK: Duration = Duration::from_millis(5);
@@ -45,6 +47,39 @@ enum Own {
     Lent(File),
     /// A member with no shared folder runs alone; its slots are only counted.
     Alone,
+}
+
+/// Threads of the run that no target holds, which the run's coordinator lends as test slots until
+/// this is dropped. They are free for a target that asks long after the one that left them ended.
+pub struct SpareSlots {
+    _member: Member,
+}
+
+impl SpareSlots {
+    /// Lends `slots` slots to the Rust targets of the run in folder `run`, or `None` when the pool
+    /// cannot be made, which only costs sharing.
+    pub fn lend(run: &Folder, slots: u32) -> Option<Self> {
+        let dir = child(run, FOLDER).ok()?.path().to_owned();
+        let member = Member::enter(dir, unique_name(), slots as usize, Instant::now())?;
+        member.give_all();
+        Some(Self { _member: member })
+    }
+
+    /// How many slots of targets that are gone still run a case of another target, as when a worker
+    /// was killed while it lent them.
+    pub fn orphaned(run: &Folder) -> u32 {
+        let dir = run.path().join(FOLDER);
+        let entries = std::fs::read_dir(&dir).into_iter().flatten().flatten();
+        let used = entries.filter(|entry| {
+            let name = entry.file_name();
+            let owner = name.to_str().and_then(slot_name).map(|(owner, _)| owner);
+            owner.is_some_and(|owner| {
+                held(&dir, owner, "member") == Some(false)
+                    && flock::held(&entry.path()) != Some(false)
+            })
+        });
+        u32::try_from(used.count()).unwrap_or(u32::MAX)
+    }
 }
 
 /// This target's place in the run's pool.
@@ -86,12 +121,12 @@ impl Flag {
 }
 
 impl Member {
-    /// Joins the run's pool with one slot per thread of the target's width, every one held. A pool
-    /// that cannot be made or read leaves the target alone with its own width, as before there
+    /// Joins the pool in `folder` with one slot per thread of the target's width, every one held. A
+    /// pool that cannot be made or read leaves the target alone with its own width, as before there
     /// was a pool, so a fault here only costs sharing.
-    pub(in crate::runner) fn join(ctx: &RunCtx<'_>, deadline: Instant) -> Self {
-        let width = ctx.width.max(1) as usize;
-        let joined = child(ctx.shared, FOLDER).ok().and_then(|dir| {
+    pub(in crate::runner) fn join(width: u32, folder: &Folder, deadline: Instant) -> Self {
+        let width = width.max(1) as usize;
+        let joined = child(folder, FOLDER).ok().and_then(|dir| {
             let dir = dir.path().to_owned();
             Self::enter(dir, unique_name(), width, deadline)
         });

@@ -595,6 +595,9 @@ mod tests {
             folders: super::super::super::folders::Folders::new(
                 Folder::claim(&root.path().join("run")).unwrap(),
             ),
+            spare: super::super::super::spare::Spare::new(
+                Folder::claim(&root.path().join("pool")).unwrap(),
+            ),
             interrupted: false,
             sampled: Default::default(),
             shared_metadata: None,
@@ -714,6 +717,24 @@ mod tests {
             batch.settle_share(&unretired, None).is_err(),
             "a settled share cannot settle again"
         );
+    }
+
+    /// No target starts on a killed worker's thread while a case of another target runs on it.
+    #[test]
+    fn a_killed_workers_busy_thread_counts_as_held() {
+        use super::super::super::{share::TargetShare, spare::tests::killed};
+        let dir = tempfile::tempdir().unwrap();
+        let run = Folder::claim(&dir.path().join("run")).unwrap();
+        let mut batch = report_batch();
+        batch.spare = super::super::super::spare::Spare::new(run.clone());
+        batch.spare.lend(1, std::iter::empty());
+        assert_eq!(batch.held(), [0; 0], "nothing is held");
+        let share = TargetShare::Started { width: 2 };
+        batch.shares.insert(JobId::Target("t".into()), share);
+        let case = killed(&run);
+        assert_eq!(batch.held(), [2, 1]);
+        drop(case);
+        assert_eq!(batch.held(), [2]);
     }
 
     /// A pool member that ends first, such as one whose pass was reused, keeps funding the group

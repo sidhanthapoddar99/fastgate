@@ -1,3 +1,4 @@
+use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{self, Sample, code, fixture, guard_off};
 use serde_json::Value;
 use std::fs;
@@ -78,6 +79,40 @@ fn a_native_rust_leaf_with_less_than_one_case_of_memory_refuses_to_run() {
         "{doc:#}"
     );
     assert!(!root.join(".git/started-cargo").exists());
+}
+
+/// The grant has four threads, and its memory funds two Rust cases at once. `first` holds three of
+/// the threads and ends at once, so the run lends them to `later`, but only as many as the memory
+/// funds cases for.
+#[test]
+fn a_gate_lends_no_more_slots_than_its_memory_funds_cases() {
+    if guard_off() {
+        return;
+    }
+    const CASE: &str = r#"
+fn case() {
+    let git = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../.git");
+    let seats = ["seat-a", "seat-b"].map(|seat| git.join(seat));
+    let mine = seats.iter().find(|seat| std::fs::File::create_new(seat).is_ok());
+    let mine = mine.expect("more cases ran at once than the memory funds");
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    if seats.iter().all(|seat| seat.exists()) {
+        std::fs::write(git.join("two-at-once"), "").unwrap();
+    }
+    std::fs::remove_file(mine).unwrap();
+}
+"#;
+    let cases = (0..16).map(|n| format!("#[test] fn case_{n}() {{ case(); }}\n"));
+    let later = format!("{CASE}{}", cases.collect::<String>());
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    write_workspace(root, &[("later", "", later.as_str())]);
+    generate_lockfile(root);
+    let config = "[target.first]\nrunner = 'command'\nthreads = 3\ncommand = ['true']\n\
+                  [target.later]\nrunner = 'rust'\npackages = ['later']\n";
+    fs::write(root.join("fastgate.toml"), config).unwrap();
+    gate(&sample, &["--test-all"], "3500MiB");
+    assert!(root.join(".git/two-at-once").exists());
 }
 
 fn suite(sample: &Sample) -> Value {

@@ -12,6 +12,7 @@ pub mod ids;
 mod lock_wait;
 mod native;
 mod pool;
+pub use pool::slots::SpareSlots;
 mod pretty;
 pub(crate) mod shared;
 mod test_profile;
@@ -235,7 +236,13 @@ impl RustRunner<'_> {
         // target never holds two widths of slots.
         ctx.afterwards.run(&|line| ctx.launcher.note(line));
         // Joined before the build, so the slots stay lent while another target builds for this one.
-        let member = pool::slots::Member::join(ctx, deadline);
+        // Threads that fund a group's build until the whole group ends are never lent, so such a
+        // target keeps a pool of its own.
+        let folder = match self.funding {
+            Some(crate::jobs::Funding::Group(_)) => ctx.folder,
+            _ => ctx.invocation_folder,
+        };
+        let member = pool::slots::Member::join(ctx.width, folder, deadline);
         let database = self.settings.database.as_deref();
         let database = database.map(|name| database::Database {
             name,

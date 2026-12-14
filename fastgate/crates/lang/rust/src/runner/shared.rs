@@ -385,11 +385,11 @@ fn fresh(
     })
 }
 
-/// Waits for the record's lock until the target's own deadline; `None` when the lock file cannot
-/// be opened, so the target builds without sharing. While another target holds it, a pool
-/// member's test slots are lent to the run, and they are taken back before it builds or reads the
-/// record.
-fn hold(
+/// Waits for the lock of a record or of a build folder's retries until the target's own deadline;
+/// `None` when the lock file cannot be opened, so the target builds without it. While another
+/// target holds it, a pool member's test slots are lent to the run, and they are taken back before
+/// it goes on, because its cases run on them without another look.
+pub(super) fn hold(
     ctx: &RunCtx<'_>,
     path: &Path,
     member: Option<&Member>,

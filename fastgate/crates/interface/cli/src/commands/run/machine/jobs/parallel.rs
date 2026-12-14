@@ -18,7 +18,7 @@ use fastgate_run::session::{
     StopReason,
     graph::{Completion, Graph, Observation, State},
 };
-use fastgate_workspace::config::JobId;
+use fastgate_workspace::config::{JobId, RunKind};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{
@@ -76,6 +76,8 @@ struct Batch {
     pools: super::build_width::Pools,
     /// The output folders whose builds the targets that write them fund.
     folders: super::folders::Folders,
+    /// The threads no target holds, for its Rust targets.
+    spare: super::spare::Spare,
     results: BTreeMap<JobId, Settled>,
     report_bytes: usize,
     timing_bytes: usize,
@@ -121,6 +123,7 @@ impl Driver<'_, '_> {
             shares: BTreeMap::new(),
             pools: Default::default(),
             folders: super::folders::Folders::new(dir.clone()),
+            spare: super::spare::Spare::new(dir.clone()),
             results: BTreeMap::new(),
             report_bytes: 0,
             timing_bytes: 0,
@@ -213,6 +216,7 @@ impl Driver<'_, '_> {
                             Ok(())
                         })?;
                     }
+                    self.lend_spare(batch);
                     if batch.active.is_empty() {
                         batch.interrupted = interrupted;
                         return Ok(());
@@ -329,13 +333,29 @@ impl Driver<'_, '_> {
         Ok(())
     }
 
+    /// Lends the spare threads to the Rust targets that run, once no target waits to start. A gate
+    /// lends no more slots than the cases its memory funds.
+    fn lend_spare(&self, batch: &mut Batch) {
+        let waits = |id| batch.graph.state(id) == Some(State::Ready);
+        let rust = |id: &JobId| {
+            let kind = &self.work.loaded.config.runs[id.run_name()].kind;
+            matches!(kind, RunKind::Rust(_))
+        };
+        if batch.graph.nodes().any(waits) || !batch.active.keys().any(rust) {
+            return;
+        }
+        let memory = super::super::gate_memory(self.lease, &batch.builds);
+        let cases = fastgate_lang_rust::jobs::cases(self.width, memory);
+        batch.spare.lend(cases, batch.shares.values());
+    }
+
     fn widths(&self, batch: &Batch) -> Result<BTreeMap<JobId, u32>, Failure> {
-        let active: Vec<u32> = batch
-            .shares
-            .values()
-            .filter_map(TargetShare::held)
-            .collect();
-        let ready = order::longest_first(batch).into_iter().map(|id| {
+        let ready = order::longest_first(batch);
+        if ready.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let active = batch.held();
+        let ready = ready.into_iter().map(|id| {
             let name = id.run_name();
             Ok((id.clone(), name, &self.work.loaded.config.runs[name].kind))
         });
@@ -518,6 +538,14 @@ fn share(from: TargetShare, step: ShareMove) -> Result<TargetShare, Failure> {
 }
 
 impl Batch {
+    /// The threads no target may start on: those that targets hold, and those on which a case still
+    /// runs though the worker that held them was killed.
+    fn held(&self) -> Vec<u32> {
+        let orphaned = Some(self.spare.orphaned()).filter(|threads| *threads > 0);
+        let held = self.shares.values().filter_map(TargetShare::held);
+        held.chain(orphaned).collect()
+    }
+
     /// Moves a finished leaf's share to exited, then returns its width when its processes are
     /// shown retired, or keeps it stranded when they are not. A retired member of a group's pool
     /// keeps its width until every member of its pool is retired, then the whole pool's goes back;
