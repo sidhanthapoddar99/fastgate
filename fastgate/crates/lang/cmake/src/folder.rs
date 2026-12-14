@@ -9,7 +9,7 @@
 
 pub mod upkeep;
 
-use crate::changes::{Files, Moment};
+use crate::changes::{Files, Moment, Stamp};
 use fastgate_base::fs::{atomic, file, flock, regular};
 use fastgate_exec::process::owned;
 use serde::{Deserialize, Serialize};
@@ -46,6 +46,9 @@ pub(crate) struct Record {
     pub made_with: Vec<String>,
     /// The last configure call succeeded.
     pub configured: bool,
+    /// What `Folder::generated` gave after that call.
+    #[serde(default)]
+    pub generated: Option<Stamp>,
     /// Every built file must go before the next build.
     pub clean: bool,
     pub build: Build,
@@ -125,6 +128,36 @@ impl Folder {
             fs::remove_file(path)
         })
     }
+
+    /// Removes CMake's lists of the project's tests. CMake writes the list of a folder only while
+    /// testing is on there, so the list of an earlier configure call would go on naming old tests.
+    pub(crate) fn forget_tests(&self) -> Result<(), String> {
+        forget_tests(&self.build()).map_err(|why| format!("{}: {why}", self.build().display()))
+    }
+
+    /// The stamp of a file that CMake writes each time it generates the build, and nothing else
+    /// does.
+    pub(crate) fn generated(&self) -> Option<Stamp> {
+        Stamp::of(&self.build().join("CMakeFiles/cmake.check_cache"))
+    }
+}
+
+fn forget_tests(dir: &Path) -> io::Result<()> {
+    let entries = match fs::read_dir(dir) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries?,
+    };
+    for entry in entries {
+        let entry = entry?;
+        let path = entry.path();
+        if entry.file_name() == "CTestTestfile.cmake" {
+            fs::remove_file(path)?;
+        // A folder with a cache of its own is another project's build, which this one only starts.
+        } else if entry.file_type()?.is_dir() && !path.join("CMakeCache.txt").exists() {
+            forget_tests(&path)?;
+        }
+    }
+    Ok(())
 }
 
 fn remove(path: &Path, remove: impl Fn(&Path) -> io::Result<()>) -> Result<(), String> {

@@ -18,6 +18,9 @@ use tools::{cache, compilers};
 /// The oldest CMake whose CTest writes a JUnit report.
 const OLDEST: (u32, u32) = (3, 21);
 
+/// CMake's cache, by the names of its entries.
+type Cache = BTreeMap<String, String>;
+
 /// A finished build, and the lock that keeps its folder this run's own.
 pub(crate) struct Built {
     pub dir: PathBuf,
@@ -79,13 +82,13 @@ impl Builder<'_> {
             };
         }
         let configure = self.changes(&mut record, &dir)?;
-        self.configure(&folder, &mut record, configure)?;
-        let entries = cache(&dir).map_err(|why| self.fault(why))?;
-        let several = entries
-            .get("CMAKE_CONFIGURATION_TYPES")
-            .is_some_and(|types| !types.is_empty());
-        let config = several.then(|| self.project.build_type.unwrap_or("Debug").to_owned());
-        let compiled = self.compile(&folder, &mut record, &entries, config.as_deref())?;
+        let mut built = self.make(&folder, &mut record, configure)?;
+        // The build tool ran CMake itself, because a file it read changed. That leaves the old
+        // list of tests where the project has none any more, and keeps the old cache.
+        if folder.generated() != record.generated {
+            built = self.make(&folder, &mut record, Configure::FreshCache)?;
+        }
+        let (entries, config, compiled) = built;
         Ok(Built {
             dir,
             config,
@@ -94,6 +97,24 @@ impl Builder<'_> {
             compiled,
             _folder: folder,
         })
+    }
+
+    /// Configures and builds once. Gives CMake's cache, the configuration when the folder holds
+    /// several, and what the compilers read.
+    fn make(
+        &self,
+        folder: &Folder,
+        record: &mut Record,
+        configure: Configure,
+    ) -> Result<(Cache, Option<String>, CompiledInputs), Stop> {
+        self.configure(folder, record, configure)?;
+        let entries = cache(&folder.build()).map_err(|why| self.fault(why))?;
+        let several = entries
+            .get("CMAKE_CONFIGURATION_TYPES")
+            .is_some_and(|types| !types.is_empty());
+        let config = several.then(|| self.project.build_type.unwrap_or("Debug").to_owned());
+        let compiled = self.compile(folder, record, &entries, config.as_deref())?;
+        Ok((entries, config, compiled))
     }
 
     /// Looks at the files, and says what the configure call has to do about what changed. A change
@@ -145,6 +166,7 @@ impl Builder<'_> {
             Configure::Again => {}
             Configure::FreshCache => folder.forget_cache().map_err(|why| self.fault(why))?,
         }
+        folder.forget_tests().map_err(|why| self.fault(why))?;
         let dir = folder.build();
         let mut argv = vec!["cmake".to_owned()];
         let source = self.project.source(self.ctx.root);
@@ -163,6 +185,7 @@ impl Builder<'_> {
         record.compilers = compilers(&entries);
         record.made_with = self.made_with(record)?;
         record.configured = true;
+        record.generated = folder.generated();
         folder.write(record).map_err(|why| self.fault(why))
     }
 
@@ -172,7 +195,7 @@ impl Builder<'_> {
         &self,
         folder: &Folder,
         record: &mut Record,
-        entries: &BTreeMap<String, String>,
+        entries: &Cache,
         config: Option<&str>,
     ) -> Result<CompiledInputs, Stop> {
         let dir = folder.build();

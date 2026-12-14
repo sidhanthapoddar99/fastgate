@@ -137,6 +137,103 @@ endforeach()\n";
     assert_eq!(project.compiled(), ["b_test.cpp"]);
 }
 
+/// CMake leaves the list of tests it wrote before where testing is off now, so old programs would
+/// go on passing for a project that has no test any more.
+#[test]
+fn a_project_whose_tests_are_gone_runs_none_of_the_old_ones() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    passes(&project.run(&["c"]));
+    let lists = "cmake_minimum_required(VERSION 3.15)\nproject(fixture CXX)\nadd_library(limit limit.cpp)\n";
+    project.write("CMakeLists.txt", lists);
+    has_no_test(&project.run(&["c"]));
+    has_no_test(&project.run(&["c", "--no-cache"]));
+    // The tests stay, but the line that turns testing on comes after their folder.
+    project.write("CMakeLists.txt", CXX_LISTS);
+    passes(&project.run(&["c"]));
+    let late =
+        "cmake_minimum_required(VERSION 3.15)\nproject(fixture CXX)\nadd_subdirectory(tests)\n";
+    let tests = "add_executable(limit_test ../limit_test.cpp ../limit.cpp)
+add_test(NAME limit COMMAND limit_test)\n";
+    project.write("tests/CMakeLists.txt", tests);
+    let early = late.replace("add_sub", "enable_testing()\nadd_sub");
+    project.write("CMakeLists.txt", &early);
+    passes(&project.run(&["c"]));
+    project.write("CMakeLists.txt", &format!("{late}enable_testing()\n"));
+    has_no_test(&project.run(&["c"]));
+}
+
+#[test]
+fn tests_that_an_option_turns_off_are_not_run() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    let lists = CXX_LISTS.replace(
+        "enable_testing()",
+        "option(TESTS \"tests\" OFF)\nif(TESTS)\n  enable_testing()\nendif()",
+    );
+    project.write("CMakeLists.txt", &lists);
+    let on = format!("{CONFIG}configure = ['-DTESTS=ON']\n");
+    project.write("fastgate.toml", &on);
+    passes(&project.run(&["c"]));
+    project.write("fastgate.toml", CONFIG);
+    has_no_test(&project.run(&["c"]));
+    project.write("fastgate.toml", &on);
+    passes(&project.run(&["c"]));
+}
+
+/// The build tool runs CMake by itself when a file that the project's text reads has changed.
+#[test]
+fn tests_that_the_build_tool_turns_off_are_not_run() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    let lists = CXX_LISTS.replace("enable_testing()", "include(settings.txt)");
+    project.write("CMakeLists.txt", &lists);
+    let settings = |default: &str| {
+        format!("option(TESTS \"tests\" {default})\nif(TESTS)\n  enable_testing()\nendif()\n")
+    };
+    project.write("settings.txt", &settings("ON"));
+    passes(&project.run(&["c"]));
+    project.write("settings.txt", &settings("OFF"));
+    has_no_test(&project.run(&["c"]));
+    has_no_test(&project.run(&["c", "--no-cache"]));
+}
+
+#[test]
+fn an_unchanged_project_is_not_configured_again() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    passes(&project.run(&["c"]));
+    let build = project.folders().remove(0).join("build");
+    let written = || {
+        ["CTestTestfile.cmake", "CMakeFiles/cmake.check_cache"].map(|name| {
+            let file = fs::metadata(build.join(name)).expect("CMake's file");
+            file.modified().expect("its time")
+        })
+    };
+    let first = written();
+    passes(&project.run(&["c", "--no-cache"]));
+    project.write(
+        "limit.cpp",
+        "#include \"limit.h\"\nint limit() { return LIMIT + 0; }\n",
+    );
+    passes(&project.run(&["c"]));
+    assert_eq!(written(), first);
+}
+
+#[track_caller]
+fn has_no_test((doc, exit): &(Value, i32)) {
+    assert_eq!(
+        (*exit, &doc["cases"]["selected"]),
+        (1, &0.into()),
+        "{doc:#}"
+    );
+    assert_eq!(doc["diagnostics"][0]["code"], "FG6013", "{doc:#}");
+}
+
 /// CMake keeps the value of an `option` from the first configure, so an edited default would
 /// otherwise change nothing here and fail in a fresh checkout.
 #[test]
