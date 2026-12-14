@@ -103,4 +103,24 @@ impl Copied {
         let hint = Line::from(t.span(Role::Dim, hint));
         ends(label(t, name.0, name.1, vec![text]), hint, width)
     }
+
+    /// As [`Self::line`] where the whole command fits. A longer one wraps at its words under
+    /// its name, because a cut command cannot be copied by reading it.
+    pub(crate) fn lines(&self, cx: &Cx<'_>, name: (&str, u16), width: u16) -> Vec<Line<'static>> {
+        let line = self.line(cx, name, width);
+        let Self::Text { text, folder, .. } = self else {
+            return vec![line];
+        };
+        let whole = crate::widgets::plain(&line.spans).contains(text.as_str());
+        if whole && line.width() <= usize::from(width) {
+            return vec![line];
+        }
+        let t = cx.theme;
+        let short = cx.width == Width::Compact;
+        let mut lines = crate::widgets::commands(t, name, text.clone(), width, short);
+        if folder.is_none() {
+            lines.push(label(t, "", name.1, vec![t.span(Role::Dim, "worktree gone")]));
+        }
+        lines
+    }
 }

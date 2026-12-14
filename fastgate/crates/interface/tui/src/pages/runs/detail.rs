@@ -40,7 +40,7 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
             wrapped(t, role, &time, room.width - NAME),
         ));
     }
-    let again = Copied::run(run, None).line(cx, ("Run it again", NAME), room.width);
+    let again = Copied::run(run, None).lines(cx, ("Run it again", NAME), room.width);
     // The list's bars have their signs here, last, so they give way first.
     let signs = match super::row::set(cx, false) {
         Set::Few => Vec::new(),
@@ -54,7 +54,7 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
                 .collect()
         }
     };
-    let lines = lines.into_iter().chain(beside).chain([again]).chain(signs);
+    let lines = lines.into_iter().chain(beside).chain(again).chain(signs);
     Detail {
         title: Line::raw(words::title(cx, run)),
         right: result(cx, run),

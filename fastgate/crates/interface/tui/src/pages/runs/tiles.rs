@@ -70,6 +70,7 @@ fn last(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
         &[
             format!("{took}, {project} {name}"),
             format!("{took}, {name}"),
+            took.clone(),
         ],
         room.saturating_sub(2),
     );

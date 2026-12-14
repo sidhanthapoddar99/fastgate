@@ -142,20 +142,7 @@ pub(super) fn copied(cx: &Cx<'_>, name: &str, command: String, width: u16) -> Ve
 
 /// The run again of a run that ended, or why there is none.
 fn again(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
-    let rerun = Copied::run(r, None);
-    let line = rerun.line(cx, ("Run it again", NAME), width);
-    match &rerun {
-        // Only a whole line keeps the worktree's word, so it stays one line where that fits.
-        Copied::Text { text, .. } if line.width() > usize::from(width) || cut(&line, text) => {
-            copied(cx, "Run it again", text.clone(), width)
-        }
-        _ => vec![line],
-    }
-}
-
-/// Whether the line lost the end of the command.
-fn cut(line: &Line<'_>, command: &str) -> bool {
-    !widgets::plain(&line.spans).contains(command)
+    Copied::run(r, None).lines(cx, ("Run it again", NAME), width)
 }
 
 /// Why nobody knows what runs, and the command that asks the queue itself.
