@@ -71,6 +71,9 @@ against the files the compiler and build scripts actually read:
   so no `reads` entry is needed for compiled files; editing or removing any such
   file prevents reuse. A file outside the checkout binds that pass to the
   checkout that built it, and private paths store only their hash.
+- A CMake target's pass rests on every file its compilers read, the system's
+  headers and the compiler's own too, so an upgrade of one runs the tests again.
+  Those files stand outside the checkout, so each worktree keeps its own passes.
 - A symlink to a folder inside a package brings the files behind it in as inputs
   of that package, also those read only while tests run. Only files that Git
   tracks or would add count, as in the package itself. A symlink that leads
@@ -140,6 +143,10 @@ what is left of a removal that was stopped. The next run fills a new lane. A
 lane heals itself: the next run removes what Cargo
 did not make there, what changed after Cargo made it, and the builds of
 checkouts that are gone.
+
+They show the project's CMake build folders too, with the checkout each was made
+for. A prune removes one when its checkout is gone or when no run used it for 30
+days, and never one that a run holds. Every CMake run does the same by itself.
 
 Set `max-pass-bytes` under `[retention]` in the fastgate home's
 `fastgate.toml`. Limits apply per project and prune older entries first.

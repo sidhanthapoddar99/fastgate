@@ -1,12 +1,17 @@
-//! Inspect results, build lanes and run artifacts, and retain results and lanes.
+//! Inspect results, build lanes, CMake builds and run artifacts, and retain all but the last.
 
 use super::{fault, policy};
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_cache::maintenance;
+use fastgate_lang_cmake::folders;
 use fastgate_lang_rust::builds::lane::{Info, Lanes, Pruned};
 use fastgate_store::{Area, CacheShare, Home, ProjectId};
 use serde_json::{Value, json};
-use std::{fmt::Write, io, path::Path};
+use std::{
+    fmt::Write,
+    io,
+    path::{Path, PathBuf},
+};
 
 pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result<Outcome, Failure> {
     let projects = home
@@ -33,6 +38,12 @@ pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result
         let mut row = json!(result);
         row["lanes"] = json!(lanes);
         row["removed_lane_bytes"] = json!(left);
+        let cmake = home.map(|home| folders::list(&cmake(home, &result.project)));
+        let cmake = cmake.unwrap_or_default();
+        for folder in &cmake {
+            let _ = writeln!(text, "  {}", cmake_line(folder));
+        }
+        row["cmake_builds"] = json!(cmake);
         rows.push(row);
     }
     Ok(Outcome::new()
@@ -41,24 +52,41 @@ pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result
 }
 
 fn lanes(home: &Home, project: &ProjectId) -> Lanes {
+    Lanes::at(share(home, project, CacheShare::Lanes))
+}
+
+fn cmake(home: &Home, project: &ProjectId) -> PathBuf {
+    share(home, project, CacheShare::Cmake)
+}
+
+fn share(home: &Home, project: &ProjectId, share: CacheShare) -> PathBuf {
     let cache = home.path(Area::Cache).join(project.folder_name());
-    Lanes::at(cache.join(CacheShare::Lanes.name()))
+    cache.join(share.name())
 }
 
 /// `build lane 1 — 2147483648 bytes, last used 3h ago, in use`.
 fn line(lane: &Info) -> String {
+    let last = last_use(lane.last_used_unix_ms, lane.busy == Some(true));
+    let Info { lane, bytes, .. } = lane;
+    format!("build lane {lane} — {bytes} bytes, {last}")
+}
+
+/// `CMake build of /home/me/project — 2147483648 bytes, last used 3h ago`.
+fn cmake_line(folder: &folders::Info) -> String {
+    let last = last_use(folder.last_used_unix_ms, folder.busy);
+    let folders::Info {
+        checkout, bytes, ..
+    } = folder;
+    format!("CMake build of {checkout} — {bytes} bytes, {last}")
+}
+
+fn last_use(at: Option<u64>, busy: bool) -> String {
     let now = fastgate_base::time::now_ms();
-    let used = lane.last_used_unix_ms.map_or("never used".into(), |used| {
+    let used = at.map_or("never used".into(), |used| {
         let ago = fastgate_base::format::duration(now.saturating_sub(used));
         format!("last used {ago} ago")
     });
-    let busy = if lane.busy == Some(true) {
-        ", in use"
-    } else {
-        ""
-    };
-    let Info { lane, bytes, .. } = lane;
-    format!("build lane {lane} — {bytes} bytes, {used}{busy}")
+    format!("{used}{}", if busy { ", in use" } else { "" })
 }
 
 pub(super) fn prune(
@@ -93,13 +121,20 @@ pub(super) fn prune(
         for lane in &lanes {
             let _ = writeln!(text, "  {action} {}", line(lane));
         }
-        let faults = failed.into_iter().map(io::Error::other);
+        let cmake = home.map(|home| folders::prune(&cmake(home, &project), apply));
+        let cmake = cmake.unwrap_or_default();
+        for folder in &cmake.folders {
+            let _ = writeln!(text, "  {action} {}", cmake_line(folder));
+        }
+        let faults = failed.into_iter().chain(cmake.failed).map(io::Error::other);
         stayed.extend(faults.map(|why| fault("prune", why)));
         let mut row = json!(old);
         row["lanes"] = json!(lanes);
-        row["busy"] = Value::Bool(old.busy || busy);
+        row["cmake_builds"] = json!(cmake.folders);
+        let busy = old.busy || busy || cmake.busy;
+        row["busy"] = Value::Bool(busy);
         rows.insert(id.clone(), row);
-        if old.busy || busy {
+        if busy {
             text.push_str("  Kept artifacts in use or with unverified retirement.\n");
         }
     }

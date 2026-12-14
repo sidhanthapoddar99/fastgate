@@ -1273,7 +1273,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Variables set for every child of this target.",
+          "description": "Variables set for every child of this target. In a value, `{root}` becomes the absolute path\nof the checkout that runs. Any other word in braces stays as written.",
           "default": {}
         },
         "budget": {
@@ -1680,7 +1680,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}` and\n`{database}`.",
+          "description": "Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}`,\n`{database}` and `{root}`, the checkout's own path.",
           "default": {}
         },
         "shards": {
@@ -1696,7 +1696,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,\nseparated by spaces), `{schema}`, `{schema:N}`, `{base-url}` and `{database}`.",
+          "description": "Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,\nseparated by spaces), `{schema}`, `{schema:N}`, `{base-url}`, `{database}` and `{root}`.",
           "default": {}
         },
         "after-copy": {
@@ -1804,7 +1804,7 @@
           "additionalProperties": {
             "type": "string"
           },
-          "description": "Variables set for the step.",
+          "description": "Variables set for the step, with `{root}` replaced as in a target's `env`.",
           "default": {}
         },
         "description": {

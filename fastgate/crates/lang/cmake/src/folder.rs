@@ -7,6 +7,8 @@
 //! - `record.json`: what the last build in it was made from.
 //! - `build`: CMake's own build folder.
 
+pub mod upkeep;
+
 use crate::changes::{Files, Moment};
 use fastgate_base::fs::{atomic, file, flock, regular};
 use fastgate_exec::process::owned;
@@ -16,8 +18,6 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-/// How long a folder stays after its last run.
-const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 const POLL: Duration = Duration::from_millis(50);
 const LOCK: &str = "lock";
 const RECORD: &str = "record.json";
@@ -150,31 +150,6 @@ fn locked(dir: &Path) -> io::Result<Option<flock::FileLock>> {
     };
     let same = |file: &File| Some(file::id_from_file(file).ok()? == file::id_at(&path).ok()?);
     Ok(same(lock.file()).unwrap_or(false).then_some(lock))
-}
-
-/// Removes each folder below `all` that no run has and whose checkout is gone, or that no run took
-/// for [`KEPT`]. One that cannot be removed stays for the next time.
-pub(crate) fn expire(all: &Path) {
-    for entry in fs::read_dir(all).into_iter().flatten().flatten() {
-        let dir = entry.path();
-        if unused(&dir) == Some(true)
-            && let Ok(Some(_lock)) = locked(&dir)
-            && unused(&dir) == Some(true)
-        {
-            // The lock goes last, so what a removal that stops leaves is found again.
-            let _ = fs::remove_dir_all(dir.join("build"));
-            let _ = fs::remove_dir_all(&dir);
-        }
-    }
-}
-
-fn unused(dir: &Path) -> Option<bool> {
-    let lock = dir.join(LOCK);
-    let root = fs::read_to_string(&lock).ok()?;
-    let age = fs::metadata(&lock).ok()?.modified().ok()?.elapsed();
-    // A folder whose lock holds no path is being made right now.
-    let gone = !root.is_empty() && !Path::new(&root).exists();
-    Some(gone || age.is_ok_and(|age| age > KEPT))
 }
 
 #[cfg(test)]

@@ -11,6 +11,8 @@ mod project;
 mod report;
 mod runner;
 
+pub use folder::upkeep as folders;
+
 use fastgate_run::contract::{Runner, Schedule};
 use fastgate_run::language::{Ask, Language, PassInputs};
 use fastgate_workspace::config::{Run, SuiteTool};

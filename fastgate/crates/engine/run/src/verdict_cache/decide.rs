@@ -10,7 +10,7 @@
 //! every first look has ended: it asks Git and the disk again. Any target whose inputs moved
 //! between looks, or whose snapshot thread panicked, runs fresh.
 
-use super::key::{action, effective_environment, settings};
+use super::key::{action, effective_environment, settings, written_environment};
 use super::snapshot::{Snapshot, until};
 use super::{Pending, Run, around, fresh};
 use crate::session::ReusedPass;
@@ -388,7 +388,7 @@ impl<'a> Run<'a> {
             KeyedRun {
                 action: &action,
                 settings: &settings(run),
-                environment: &environment,
+                environment: &written_environment(self.loaded, &target, &environment),
                 configs: &self.configs,
                 inputs: before.inputs.stamps(),
                 whole: before.inputs.whole(),

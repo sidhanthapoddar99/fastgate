@@ -79,8 +79,7 @@ impl Project {
     /// Runs the target, and forgets the compiler calls noted before.
     pub(super) fn run_env(&self, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
         let _ = fs::remove_file(self.tools.path().join("calls"));
-        let home = self.sample.home.path().join("fastgate");
-        let (mut command, _runtime) = fixture::command(self.sample.dir.path(), &home);
+        let mut command = self.sample.kept_command();
         for read in ["CFLAGS", "CXXFLAGS", "LDFLAGS", "CMAKE_GENERATOR"] {
             command.env_remove(read);
         }

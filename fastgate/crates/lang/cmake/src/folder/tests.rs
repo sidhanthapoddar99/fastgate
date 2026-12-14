@@ -1,3 +1,4 @@
+use super::upkeep::{KEPT, expire, list, prune};
 use super::*;
 
 fn take(all: &Path, root: &Path) -> Result<Folder, String> {
@@ -49,8 +50,30 @@ fn only_a_folder_nobody_uses_goes() {
         .expect("its lock");
     let long_ago = std::time::SystemTime::now() - KEPT - Duration::from_secs(60);
     lock.set_modified(long_ago).expect("an old time");
-    expire(all.path());
+    fs::write(all.path().join("old/object"), "12345").expect("a file");
     let left = |id: &str| all.path().join(id).exists();
+    let shown = list(all.path());
+    let shown: Vec<_> = shown.iter().map(|row| (&*row.id, row.busy)).collect();
+    assert_eq!(shown.len(), 4);
+    assert_eq!(
+        shown[0],
+        ("old", false),
+        "the one used longest ago is first"
+    );
+    assert!(shown.contains(&("held", true)), "{shown:?}");
+    let asked = prune(all.path(), false);
+    let mut ids: Vec<_> = asked.folders.iter().map(|row| &*row.id).collect();
+    ids.sort_unstable();
+    assert_eq!((ids, asked.busy), (vec!["gone", "old"], true));
+    let old = asked.folders.iter().find(|row| row.id == "old");
+    let root = checkout.path().display().to_string();
+    let bytes = u64::try_from(root.len()).expect("a length") + 5;
+    assert_eq!(
+        old.map(|row| (&*row.checkout, row.bytes)),
+        Some((&*root, bytes))
+    );
+    assert!(left("gone") && left("old"), "a preview removes nothing");
+    expire(all.path());
     assert_eq!(
         ["used", "held", "gone", "old"].map(left),
         [true, true, false, false]

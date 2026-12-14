@@ -1,4 +1,4 @@
-use crate::config::common::Setup;
+use crate::config::common::{Setup, TARGET};
 use fastgate_workspace::config::RunKind;
 
 const HEAD: &str = "[target.t]\nrunner = 'command'\n";
@@ -108,4 +108,20 @@ fn an_override_cannot_hide_a_bad_per_file_setting() {
             "expected {key} in {faults:?}"
         );
     }
+}
+
+#[test]
+fn a_value_names_the_checkout_while_the_config_keeps_its_text() {
+    let env = "env = { A = \"{root}/x:{root}\", B = \"{file}\" }\n";
+    let step = format!("[step.s]\ncommand = [\"true\"]\n{env}");
+    let s = Setup::new(&[("fastgate.toml", &format!("{TARGET}{env}{step}"))], &[]);
+    let loaded = s.load(&[], &[]).expect("a config");
+    let root = fastgate_base::path::canonical(s.project.path()).expect("a root");
+    let root = root.to_str().expect("UTF-8");
+    for env in [&loaded.config.runs["t"].env, &loaded.config.steps["s"].env] {
+        assert_eq!(env["A"], format!("{root}/x:{root}"));
+        assert_eq!(env["B"], "{file}", "no other word is replaced");
+    }
+    let written = &loaded.project.target["t"].value.env["A"].value;
+    assert_eq!(written, "{root}/x:{root}");
 }

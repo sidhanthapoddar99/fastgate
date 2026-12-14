@@ -9,7 +9,7 @@ use crate::folder::{Build, Folder, Record};
 use crate::project::Project;
 use errors::Printed;
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_run::contract::{Executed, Listing, RunCtx};
+use fastgate_run::contract::{CompiledInputs, Executed, Listing, RunCtx};
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,6 +27,8 @@ pub(crate) struct Built {
     pub ctest: String,
     /// CMake's version.
     pub version: String,
+    /// Every file the compilers read for this build.
+    pub compiled: CompiledInputs,
     _folder: Folder,
 }
 
@@ -83,12 +85,13 @@ impl Builder<'_> {
             .get("CMAKE_CONFIGURATION_TYPES")
             .is_some_and(|types| !types.is_empty());
         let config = several.then(|| self.project.build_type.unwrap_or("Debug").to_owned());
-        self.compile(&folder, &mut record, &entries, config.as_deref())?;
+        let compiled = self.compile(&folder, &mut record, &entries, config.as_deref())?;
         Ok(Built {
             dir,
             config,
             ctest: self.program(&entries, "CMAKE_CTEST_COMMAND", "ctest"),
             version: record.cmake.1,
+            compiled,
             _folder: folder,
         })
     }
@@ -171,7 +174,7 @@ impl Builder<'_> {
         record: &mut Record,
         entries: &BTreeMap<String, String>,
         config: Option<&str>,
-    ) -> Result<(), Stop> {
+    ) -> Result<CompiledInputs, Stop> {
         let dir = folder.build();
         let mut argv = vec![
             self.program(entries, "CMAKE_COMMAND", "cmake"),
@@ -186,18 +189,19 @@ impl Builder<'_> {
         }
         let started = now();
         let built = self.work(&argv, "the build failed");
-        if matches!(built, Err(Stop::Fault(_))) {
-            return built;
+        if let Err(Stop::Fault(why)) = built {
+            return Err(Stop::Fault(why));
         }
         let read = deps::read(entries, &dir, started, &|argv, line| {
             self.lines(argv, line).map_err(|why| why.cause)
         });
-        record
-            .files
-            .read(read.map_err(|why| self.fault(why))?, started);
+        let read = read.map_err(|why| self.fault(why))?;
+        record.files.read(&read, started);
+        let mut compiled = record.files.compiled(&read);
+        compiled.output_dirs.insert(dir);
         record.build = Build::Ended(now());
         folder.write(record).map_err(|why| self.fault(why))?;
-        built
+        built.map(|()| compiled)
     }
 
     /// Runs one step of the build. A step that ended by itself with an error failed on the project,

@@ -17,7 +17,8 @@
               "pass_bytes",
               "run_bytes",
               "lanes",
-              "removed_lane_bytes"
+              "removed_lane_bytes",
+              "cmake_builds"
             ],
             "properties": {
               "project": {
@@ -40,6 +41,11 @@
                 "type": "integer",
                 "minimum": 0,
                 "description": "What is left of build lanes whose removal did not end. A prune removes it."
+              },
+              "cmake_builds": {
+                "type": "array",
+                "description": "The project's CMake build folders, one for each checkout and set of options.",
+                "items": { "required": ["id", "checkout", "bytes", "last_used_unix_ms", "busy"] }
               }
             }
           }

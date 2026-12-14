@@ -8,7 +8,9 @@ use fastgate_base::env::{
     CASE_LEASE_ENV, JUNIT_ENV, LEASE_ENV, LEASE_ENV_NAMES, RUN_DIR_ENV, TEMP_CONTROL_ENV,
 };
 use fastgate_workspace::config::keys::target::RunIgnored;
-use fastgate_workspace::config::{Run, RustBuild, RustGroup, RustShare, RustTargets, RustTest};
+use fastgate_workspace::config::{
+    Loaded, ROOT_WORD, Run, RustBuild, RustGroup, RustShare, RustTargets, RustTest,
+};
 use serde::Serialize;
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
 
@@ -122,6 +124,31 @@ pub(super) fn effective_environment(
     own: &BTreeMap<String, String>,
 ) -> Vec<(OsString, OsString)> {
     effective_environment_with(environment, own, metered_tmpdir())
+}
+
+/// `environment` as the key of `target` holds it: a variable whose config text names `{root}` keeps
+/// that text, so the path of the checkout, wherever it stands in the value, keeps no other
+/// worktree from the pass. A value that fastgate changed since stays as the target gets it.
+pub(super) fn written_environment(
+    loaded: &Loaded,
+    target: &str,
+    environment: &[(OsString, OsString)],
+) -> Vec<(OsString, OsString)> {
+    let own = &loaded.config.runs[target].env;
+    let written = loaded.project.target.get(target).map(|def| &def.value.env);
+    let text = |name: &OsString, value: &OsString| {
+        let name = name.to_str()?;
+        let text = &written?.get(name)?.value;
+        (text.contains(ROOT_WORD) && value.to_str() == own.get(name).map(String::as_str))
+            .then(|| text.into())
+    };
+    environment
+        .iter()
+        .map(|(name, value)| {
+            let value = text(name, value).unwrap_or_else(|| value.clone());
+            (name.clone(), value)
+        })
+        .collect()
 }
 
 /// Whether `name` is excluded from [`effective_environment`] so a build script watching it with

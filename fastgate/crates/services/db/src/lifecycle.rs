@@ -517,6 +517,7 @@ pub fn urls(rf: &RunFile, lease: &Lease) -> Urls {
         server: lease.copy(rf).server_url(rf.ports[lease.shard]),
         database: lease.name.clone(),
         schemas: lease.schemas.clone(),
+        root: rf.project_root.clone(),
     }
 }
 

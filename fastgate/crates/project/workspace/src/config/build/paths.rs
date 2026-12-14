@@ -4,10 +4,13 @@ use crate::config::de::Sourced;
 use crate::config::keys::project::ProjectFile;
 use crate::config::load::path::{expand, is_glob};
 use fastgate_diag::{Diagnostic, codes, findings::finding::lexical};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 mod glob;
+
+/// The one word that `env` values replace.
+pub const ROOT_WORD: &str = "{root}";
 
 /// One external tree and the checks that read it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +43,19 @@ impl<'a> Paths<'a> {
             home,
             external,
         }
+    }
+
+    /// `env` as a child gets it, with `{root}` replaced by the checkout's own path. Every reader of
+    /// a target's or a step's variables gets them from here, so none can meet the word itself. A
+    /// checkout whose path is not valid text keeps the word, because no other text names it.
+    pub(super) fn rooted(
+        &self,
+        env: &BTreeMap<String, Sourced<String>>,
+    ) -> BTreeMap<String, String> {
+        let root = self.root.to_str().unwrap_or(ROOT_WORD);
+        env.iter()
+            .map(|(name, text)| (name.clone(), text.value.replace(ROOT_WORD, root)))
+            .collect()
     }
 
     /// The expanded spelling, retaining parent components that can follow a link.

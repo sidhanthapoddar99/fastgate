@@ -235,6 +235,7 @@ mod tests {
             server: "postgresql://u:p@h:1".into(),
             database: "d".into(),
             schemas: vec!["test_s".into()],
+            root: "/work/tree".into(),
         }
     }
 

@@ -39,6 +39,7 @@ pub(super) fn migrate(
             server: server_url(server, shard),
             database: build.to_owned(),
             schemas: vec![schema.clone()],
+            root: db.project_root.clone(),
         };
         build_schema(server, db, &urls, &log, &passes)?;
     }

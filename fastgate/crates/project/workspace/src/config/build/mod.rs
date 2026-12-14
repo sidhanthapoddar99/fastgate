@@ -10,7 +10,7 @@ pub mod graph;
 pub mod join;
 mod names;
 mod paths;
-pub use paths::ExternalInput;
+pub use paths::{ExternalInput, ROOT_WORD};
 pub mod read;
 pub mod reserve;
 pub mod resolve;

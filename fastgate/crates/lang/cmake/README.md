@@ -8,14 +8,16 @@ Holds everything fastgate knows about CMake and CTest, behind the run crate's `L
 |---|---|
 | `Cmake` | the run's `Language` for the tests of a C or C++ project. `Cmake::new` takes the project's folder of CMake builds in fastgate's home, made only when a target asks for it. The CLI registers it |
 | `Builds` | the type of that folder's maker |
+| `folders` | the build folders on the disk, for `fastgate cache`: `list` gives each with its checkout, size and last use, and `prune` removes the ones nobody uses, or says which |
 
 ## A run
 
-1. **Folder** (`folder.rs`). Each checkout and each set of options (the source folder, preset, build type, configure words, compilers and the environment CMake reads) has a build folder of its own, so nothing is built in the source tree and two configurations never share an object. A run holds the folder's lock from its configure call to its last test. A folder goes when its checkout is gone, or after 30 days without a run.
+1. **Folder** (`folder.rs`). Each checkout and each set of options (the source folder, preset, build type, configure words, compilers and the environment CMake reads) has a build folder of its own, so nothing is built in the source tree and two configurations never share an object. A run holds the folder's lock from its configure call to its last test. A folder goes when its checkout is gone, or after 30 days without a run, and never while a run has it (`folder/upkeep.rs`).
 2. **Configure** (`build.rs`). It runs only when something it read changed. Another CMake, compiler or settings file empties the folder. A changed `CMakeLists.txt` or `*.cmake` file drops CMake's cache alone, because the cache keeps the old defaults of `option()` and `set(... CACHE)`. Files that came or went only configure again, for `file(GLOB)`. The generator is Ninja when it is installed, unless the words, the environment or a preset name one.
 3. **Changes that file times do not show** (`changes.rs`). Make and Ninja compare times. A file with new contents and an old time, or a new header that hides another one, would stay built from the old text. Such a file makes the next build a clean one, and the log names it.
 4. **Build**. It runs on the run's thread grant. A failed configure or build is a failed target with the first error of CMake, the compiler or the linker, and no test runs. A build that was cut off can leave a file written in part, which Make takes for a finished one, so the next build removes every file made since the cut-off one started. Ninja keeps a log of what it finished, so there the finished files stay.
 5. **List, run, report** (`listing.rs`, `runner.rs`, `report.rs`). One `ctest` call runs the tests, so `RUN_SERIAL`, `PROCESSORS`, fixtures, locks, `DEPENDS` and `WILL_FAIL` keep their meaning. CTest's JUnit report is what is judged.
+6. **What a pass rests on** (`inputs.rs`, `changes.rs`). `inputs.rs` gives what can be asked before a build. After it, the run hands over every file that the compilers read, as Ninja's and Make's dependency files name them: the system's headers and the compiler's own too, each with the hash of its bytes. When one of them changed or cannot be read, or the build tool names none, no pass is kept.
 
 ## How CTest's results are read
 
@@ -33,6 +35,7 @@ A test without a `TIMEOUT` of its own is stopped at three times the target's bud
 
 - A file that a new file hides through `__has_include`, when nothing of that name was compiled before.
 - A settings file outside the checkout that a toolchain file includes.
+- For a kept pass: a library or a CMake package outside the checkout whose file changed while every header stayed, unless the linker's own dependency file names it.
 
 ## Depends on
 

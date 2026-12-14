@@ -166,6 +166,7 @@ mod tests {
             server: c.server_url(5555),
             database: c.name.clone(),
             schemas: c.schemas.clone(),
+            root: "/work/tree".into(),
         };
         (c, urls)
     }

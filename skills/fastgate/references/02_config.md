@@ -80,7 +80,7 @@ Keys every test target can take:
 | `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes only), `opt-in` (by name only) |
 | `tier`, `budget`, `timeout` | see Budgets and tiers |
 | `needs` | steps that run before this target, once per run |
-| `env` | variables set for every child of the target |
+| `env` | variables set for every child of the target. In a value, `{root}` becomes the absolute path of the checkout that runs, so one config serves every worktree: `env = { TZDIR = "{root}/testdata/zoneinfo" }`. Only `{root}` is replaced, and any other word in braces stays as written. A step's `env` does the same. The pass key keeps the written text, so worktrees with the same files share a pass |
 | `cache-inputs` | `"auto"`, the default: the whole checkout decides, and the target reuses a pass only with `--cache` or a written `[cache] reuse = true`. `"never"`: the target always runs, whatever a later version reuses by default. `"declared"`: a promise that the rules name every checkout input, so an edit elsewhere keeps the pass. A Rust target's packages then count as named too (`03_commands.md`). See `04_cache.md` |
 | `path-independent` | Whether a pass made in one checkout serves the other worktrees of the repository. Default `true`. Set `false` when the checkout's own path can change the result; the target then reuses only passes of its own checkout |
 

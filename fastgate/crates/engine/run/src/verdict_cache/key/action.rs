@@ -2,7 +2,9 @@
 //! around them.
 
 use super::rust_action_json;
-use fastgate_workspace::config::{GoTest, Loaded, PerFile, RunKind, Step, Suite, SuiteTool};
+use fastgate_workspace::config::{
+    GoTest, Loaded, PerFile, RunKind, Step, Suite, SuiteTool, de::Sourced,
+};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, ffi::OsString, path::Path};
@@ -65,7 +67,8 @@ struct StepAction<'a> {
     name: &'a str,
     argv: &'a [String],
     wrap: &'a [String],
-    env: &'a BTreeMap<String, String>,
+    /// The config's own text, where `{root}` stands for the checkout's path in every worktree.
+    env: Option<&'a BTreeMap<String, Sourced<String>>>,
     inputs: Vec<&'a str>,
     outputs: Vec<&'a str>,
 }
@@ -82,7 +85,7 @@ impl<'a> AroundAction<'a> {
             wrap,
             steps: steps
                 .iter()
-                .map(|(name, step)| StepAction::of(name, step))
+                .map(|(name, step)| StepAction::of(loaded, name, step))
                 .collect(),
             checkout: own.then(checkout),
         })
@@ -90,13 +93,13 @@ impl<'a> AroundAction<'a> {
 }
 
 impl<'a> StepAction<'a> {
-    fn of(name: &'a str, step: &'a Step) -> Self {
+    fn of(loaded: &'a Loaded, name: &'a str, step: &'a Step) -> Self {
         let Step {
             argv,
             inputs,
             outputs,
             wrap,
-            env,
+            env: _,
             // A step that ran past its limit failed, so no pass follows it.
             timeout: _,
         } = step;
@@ -104,7 +107,7 @@ impl<'a> StepAction<'a> {
             name,
             argv,
             wrap,
-            env,
+            env: loaded.project.step.get(name).map(|def| &def.value.env),
             inputs: inputs.iter().map(|path| path.glob.as_str()).collect(),
             outputs: outputs.iter().map(|path| path.glob.as_str()).collect(),
         }

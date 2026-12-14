@@ -7,6 +7,7 @@ fn file(time: i64, compiled: bool) -> Known {
         stamp: Some(Stamp(1, (time, 0), None)),
         listed: true,
         compiled,
+        bytes: None,
     }
 }
 
@@ -27,6 +28,7 @@ fn the_configure_call_follows_what_changed() {
         stamp: None,
         listed: false,
         compiled: true,
+        bytes: None,
     };
     let with = |more: &[(&str, Known)]| {
         let mut all = files(&old);
@@ -102,14 +104,14 @@ fn a_file_that_changed_while_the_build_ran_is_not_known() {
     std::fs::write(&system, "1").expect("a header");
     let system = system.to_str().expect("UTF-8").to_owned();
     put("changed.h", "22");
-    let read = [kept.clone(), changed.clone(), system.clone()];
-    files.read(read, now());
+    let read = [kept.clone(), changed.clone(), system.clone()].into();
+    files.read(&read, now());
     assert!(files.0[&kept].stamp.is_some() && files.0[&kept].compiled);
     assert_eq!(files.0[&changed].stamp, None);
     // It was written a moment before the build, so whether the build read this text is not sure.
     assert_eq!(files.0[&system].stamp, None);
     let mut later = Files::default();
-    later.read([system.clone()], (now().0 + 60, 0));
+    later.read(&[system.clone()].into(), (now().0 + 60, 0));
     assert!(later.0[&system].stamp.is_some());
 }
 
@@ -124,4 +126,63 @@ fn a_checkout_gives_its_own_files_and_a_plain_folder_every_file() {
     files.sort();
     let expected = ["a.c", "sub/b.c"].map(|name| dir.path().join(name).display().to_string());
     assert_eq!(files, expected);
+}
+
+/// What a build that read `paths` gives a pass, when none of them changed while it ran.
+fn after(files: &mut Files, paths: &[&str]) -> CompiledInputs {
+    let paths = paths.iter().map(|path| (*path).to_owned()).collect();
+    files.read(&paths, (now().0 + 60, 0));
+    files.compiled(&paths)
+}
+
+#[test]
+fn a_pass_names_each_file_a_compiler_read_and_its_bytes() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let system = dir.path().join("system.h");
+    let put = |text: &str| std::fs::write(&system, text).expect("a header");
+    let digest = |text: &str| CompiledDigest::File(Sha256::digest(text).into());
+    let path = system.to_str().expect("UTF-8");
+    put("one");
+    let mut files = Files::default();
+    let first = after(&mut files, &[path]);
+    assert_eq!(first.files, [(system.clone(), digest("one"))].into());
+    assert_eq!(first.refusal, None);
+    // A later build that compiles nothing rests on it still, with the bytes it has by then.
+    put("three");
+    let checkout = tempfile::tempdir().expect("a checkout");
+    let mut files = files.look(checkout.path()).expect("a look");
+    let later = after(&mut files, &[]);
+    assert_eq!(later.files, [(system.clone(), digest("three"))].into());
+    // One that went before the build matters to no object it left.
+    let other = dir.path().join("other.h");
+    std::fs::write(&other, "").expect("a header");
+    std::fs::remove_file(&system).expect("no header");
+    let mut files = files.look(checkout.path()).expect("a look");
+    let last = after(&mut files, &[other.to_str().expect("UTF-8")]);
+    assert_eq!((last.files.len(), last.refusal), (1, None));
+}
+
+#[test]
+fn a_pass_is_refused_when_a_file_the_compilers_read_is_not_known() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let header = dir.path().join("a.h");
+    let path = header.to_str().expect("UTF-8");
+    let refused = |inputs: CompiledInputs, part: &str| {
+        let why = inputs.refusal.expect("a reason");
+        assert!(why.contains(part), "{why}");
+    };
+    refused(after(&mut Files::default(), &[]), "does not name");
+    // The compiler named it, and it went while the build ran.
+    refused(after(&mut Files::default(), &[path]), path);
+    // A folder in its place gives no bytes.
+    std::fs::create_dir(&header).expect("a folder");
+    refused(after(&mut Files::default(), &[path]), path);
+    std::fs::remove_dir(&header).expect("no folder");
+    // It changed between the build's end and the look at its bytes.
+    std::fs::write(&header, "1").expect("a header");
+    let paths = [path.to_owned()].into();
+    let mut files = Files::default();
+    files.read(&paths, (now().0 + 60, 0));
+    std::fs::write(&header, "22").expect("a header");
+    refused(files.compiled(&paths), path);
 }

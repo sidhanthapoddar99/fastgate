@@ -1,0 +1,125 @@
+//! Which build folders stay, what they take on disk, and the removal of the others.
+
+use super::{LOCK, locked};
+use crate::changes::walk;
+use fastgate_base::fs::flock;
+use serde::Serialize;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, UNIX_EPOCH};
+
+/// How long a folder stays after its last run.
+pub(super) const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+
+/// One build folder, as a person who looks at the disk needs it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Info {
+    pub id: String,
+    /// The checkout it was built for.
+    pub checkout: String,
+    pub bytes: u64,
+    pub last_used_unix_ms: Option<u64>,
+    /// Whether a run has it.
+    pub busy: bool,
+}
+
+/// What a prune removed, or would remove.
+#[derive(Debug, Default)]
+pub struct Pruned {
+    pub folders: Vec<Info>,
+    /// Whether a folder that had to go stayed because a run has it.
+    pub busy: bool,
+    /// What could not be removed, and why.
+    pub failed: Vec<String>,
+}
+
+/// What became of one folder.
+enum Fate {
+    Stays,
+    Busy,
+    Goes,
+}
+
+/// Every build folder below `all`, the one used longest ago first.
+pub fn list(all: &Path) -> Vec<Info> {
+    let mut folders: Vec<Info> = folders(all).iter().map(|dir| info(dir)).collect();
+    folders.sort_by_key(|folder| folder.last_used_unix_ms);
+    folders
+}
+
+/// Removes each folder below `all` that no run has and whose checkout is gone, or that no run took
+/// for [`KEPT`]. Without `apply` it only says which. It goes on after a failure.
+pub fn prune(all: &Path, apply: bool) -> Pruned {
+    let mut pruned = Pruned::default();
+    for dir in folders(all) {
+        let folder = info(&dir);
+        match settle(&dir, apply) {
+            Ok(Fate::Stays) => {}
+            Ok(Fate::Busy) => pruned.busy = true,
+            Ok(Fate::Goes) => pruned.folders.push(folder),
+            Err(why) => pruned.failed.push(why),
+        }
+    }
+    pruned
+}
+
+/// Does what [`prune`] does, and measures nothing, because every run starts with it. A folder that
+/// cannot be removed stays for the next time.
+pub(crate) fn expire(all: &Path) {
+    for dir in folders(all) {
+        let _ = settle(&dir, true);
+    }
+}
+
+/// Removes the folder at `dir` under its lock when nobody uses it, and only says so without
+/// `apply`.
+fn settle(dir: &Path, apply: bool) -> Result<Fate, String> {
+    let failed = |why: std::io::Error| format!("{}: {why}", dir.display());
+    if unused(dir) != Some(true) {
+        return Ok(Fate::Stays);
+    }
+    let Some(_lock) = locked(dir).map_err(failed)? else {
+        return Ok(Fate::Busy);
+    };
+    // A run may have taken it and ended since the first look.
+    if unused(dir) != Some(true) {
+        return Ok(Fate::Stays);
+    }
+    if apply {
+        // The lock goes last, so what a removal that stops leaves is found again.
+        super::remove(&dir.join("build"), |path| fs::remove_dir_all(path))?;
+        fs::remove_dir_all(dir).map_err(failed)?;
+    }
+    Ok(Fate::Goes)
+}
+
+fn unused(dir: &Path) -> Option<bool> {
+    let lock = dir.join(LOCK);
+    let root = fs::read_to_string(&lock).ok()?;
+    let age = fs::metadata(&lock).ok()?.modified().ok()?.elapsed();
+    // A folder whose lock holds no path is being made right now.
+    let gone = !root.is_empty() && !Path::new(&root).exists();
+    Some(gone || age.is_ok_and(|age| age > KEPT))
+}
+
+fn folders(all: &Path) -> Vec<PathBuf> {
+    let entries = fs::read_dir(all).into_iter().flatten().flatten();
+    let dirs = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()));
+    dirs.map(|entry| entry.path()).collect()
+}
+
+fn info(dir: &Path) -> Info {
+    let lock = dir.join(LOCK);
+    let used = fs::metadata(&lock).and_then(|meta| meta.modified()).ok();
+    let used = used.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+    let mut bytes = 0;
+    // A file that goes while a build runs is no fault of this look.
+    let _ = walk(dir, &mut |_, meta| bytes += meta.len());
+    Info {
+        id: dir.file_name().unwrap_or_default().to_string_lossy().into(),
+        checkout: fs::read_to_string(&lock).unwrap_or_default(),
+        bytes,
+        last_used_unix_ms: used.and_then(|age| u64::try_from(age.as_millis()).ok()),
+        busy: flock::held(&lock) != Some(false),
+    }
+}

@@ -19,7 +19,8 @@
               "passes",
               "bytes",
               "busy",
-              "lanes"
+              "lanes",
+              "cmake_builds"
             ],
             "properties": {
               "passes": {
@@ -37,6 +38,11 @@
                 "type": "array",
                 "description": "The build lanes that no run holds.",
                 "items": { "required": ["lane", "bytes", "last_used_unix_ms"] }
+              },
+              "cmake_builds": {
+                "type": "array",
+                "description": "The CMake build folders that no run holds, whose checkout is gone or that no run used for 30 days.",
+                "items": { "required": ["id", "checkout", "bytes", "last_used_unix_ms", "busy"] }
               }
             }
           }

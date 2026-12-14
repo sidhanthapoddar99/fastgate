@@ -104,3 +104,50 @@ fn cache_prune_defaults_to_preview_and_removes_only_eligible_files() {
         .map_or(0, |m| m.len());
     assert_eq!(status["projects"][0]["run_bytes"], 4 + kept);
 }
+
+#[test]
+fn a_cmake_build_is_shown_and_goes_with_its_checkout_but_never_under_a_run() {
+    let f = Fixture::new();
+    let all = f.home.cache_dir(CacheShare::Cmake, &f.project).unwrap().0;
+    let here = f.sample.dir.path().to_str().unwrap();
+    let build = |id: &str, checkout: &str| {
+        fs::create_dir_all(all.join(id).join("build")).unwrap();
+        fs::write(all.join(id).join("build/object"), "12345").unwrap();
+        let lock = all.join(id).join("lock");
+        fs::write(&lock, checkout).unwrap();
+        File::options().append(true).open(lock).unwrap()
+    };
+    build("used", here);
+    build("gone", "/nonexistent/one");
+    let old = SystemTime::now() - Duration::from_secs(31 * 86_400);
+    build("old", here).set_modified(old).unwrap();
+    let held = build("held", "/nonexistent/two");
+    held.lock().unwrap();
+
+    let ids = |builds: &serde_json::Value| {
+        let builds = builds.as_array().unwrap().iter();
+        let mut ids: Vec<_> = builds.map(|row| row["id"].to_string()).collect();
+        ids.sort();
+        ids.join(" ")
+    };
+    let (status, _) = f.sample.json(&["cache", "status"]);
+    crate::common::conforms(&f.sample, &["cache", "status"], &status);
+    let builds = &status["projects"][0]["cmake_builds"];
+    assert_eq!(ids(builds), r#""gone" "held" "old" "used""#);
+    let builds = builds.as_array().unwrap();
+    let held_row = builds.iter().find(|row| row["id"] == "held").unwrap();
+    assert_eq!(held_row["busy"], true);
+    assert_eq!(held_row["checkout"], "/nonexistent/two");
+    assert_eq!(held_row["bytes"], 5 + "/nonexistent/two".len());
+    for words in [&["cache", "prune"][..], &["cache", "prune", "--apply"]] {
+        assert!(all.join("gone").exists() && all.join("old").exists());
+        let (pruned, out) = f.sample.json(words);
+        assert_eq!(code(&out), 0, "{}", stdout(&out));
+        crate::common::conforms(&f.sample, &["cache", "prune"], &pruned);
+        let project = &pruned["projects"]["retention"];
+        assert_eq!(ids(&project["cmake_builds"]), r#""gone" "old""#);
+        assert_eq!(project["busy"], true);
+    }
+    let left = ["gone", "held", "old", "used"].map(|id| all.join(id).join("build/object").exists());
+    assert_eq!(left, [false, true, false, true]);
+}

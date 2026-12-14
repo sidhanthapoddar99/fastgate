@@ -4,8 +4,10 @@
 //! that a `file(GLOB)` would take.
 
 use fastgate_base::fs::file;
+use fastgate_run::contract::{CompiledDigest, CompiledInputs};
 use fastgate_workspace::git::{Repo, in_a_checkout};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
@@ -48,6 +50,35 @@ pub(crate) struct Known {
     listed: bool,
     /// A compiler read it.
     compiled: bool,
+    /// The hash of a compiled file's bytes while it keeps `stamp`, so each is read once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    bytes: Option<CompiledDigest>,
+}
+
+impl Known {
+    /// The file at `path` as a look finds it now, with what is still true of `before`.
+    fn look(path: &str, listed: bool, before: Option<&Self>) -> Self {
+        let stamp = Stamp::of(Path::new(path));
+        let same = before.filter(|known| known.stamp == stamp);
+        Self {
+            stamp,
+            listed,
+            compiled: before.is_some_and(|known| known.compiled),
+            bytes: same.and_then(|known| known.bytes.clone()),
+        }
+    }
+
+    /// The hash of the bytes the build read, or `None` when the file at `path` no longer is the
+    /// one it read, or cannot be read.
+    fn bytes(&mut self, path: &Path) -> Option<CompiledDigest> {
+        let stamp = self.stamp?;
+        if self.bytes.is_none() {
+            let hash = Sha256::digest(fs::read(path).ok()?).into();
+            let same = Stamp::of(path) == Some(stamp);
+            self.bytes = same.then_some(CompiledDigest::File(hash));
+        }
+        self.bytes.clone()
+    }
 }
 
 /// Every file that mattered to a build in the folder, by its path.
@@ -72,21 +103,12 @@ impl Files {
     pub(crate) fn look(&self, root: &Path) -> Result<Self, String> {
         let mut now: BTreeMap<String, Known> = BTreeMap::new();
         for path in listed(root)? {
-            let compiled = self.0.get(&path).is_some_and(|known| known.compiled);
-            let stamp = Stamp::of(Path::new(&path));
-            let known = Known {
-                stamp,
-                listed: true,
-                compiled,
-            };
+            let known = Known::look(&path, true, self.0.get(&path));
             now.insert(path, known);
         }
         for (path, known) in &self.0 {
-            now.entry(path.clone()).or_insert_with(|| Known {
-                stamp: Stamp::of(Path::new(path)),
-                listed: false,
-                compiled: known.compiled,
-            });
+            now.entry(path.clone())
+                .or_insert_with(|| Known::look(path, false, Some(known)));
         }
         Ok(Self(now))
     }
@@ -139,17 +161,44 @@ impl Files {
 
     /// Adds the files `paths` that compilers read in a build that started at `started`, after the
     /// look that made these ones.
-    pub(crate) fn read(&mut self, paths: impl IntoIterator<Item = String>, started: Moment) {
+    pub(crate) fn read(&mut self, paths: &BTreeSet<String>, started: Moment) {
         for path in paths {
-            let now = Stamp::of(Path::new(&path));
-            let known = self.0.entry(path).or_insert_with(|| Known {
+            let now = Stamp::of(Path::new(path));
+            let known = self.0.entry(path.clone()).or_insert_with(|| Known {
                 stamp: now.filter(|stamp| !stamp.touched_since(started)),
                 listed: false,
                 compiled: true,
+                bytes: None,
             });
             known.compiled = true;
             known.stamp = known.stamp.filter(|stamp| Some(*stamp) == now);
         }
+    }
+
+    /// Every file that the compilers read for what stands in the folder after a build that read
+    /// `paths` itself: the project's own, the system's headers and the compilers'. A pass rests on
+    /// all of them, so one whose bytes are not known refuses the pass.
+    pub(crate) fn compiled(&mut self, paths: &BTreeSet<String>) -> CompiledInputs {
+        let mut inputs = CompiledInputs::default();
+        for (path, known) in self.0.iter_mut().filter(|(_, known)| known.compiled) {
+            let file = Path::new(path);
+            // Gone before this build, and nothing in it read the file, so no object needs it now.
+            if known.stamp.is_none() && !paths.contains(path) && !file.exists() {
+                continue;
+            }
+            match known.bytes(file) {
+                Some(bytes) => drop(inputs.files.insert(file.to_owned(), bytes)),
+                None => {
+                    let why = format!("{path}, which a compiler read, changed or cannot be read");
+                    inputs.refusal = Some(why);
+                }
+            }
+        }
+        if inputs.files.is_empty() && inputs.refusal.is_none() {
+            let why = "the build tool does not name the files that its compilers read";
+            inputs.refusal = Some(why.to_owned());
+        }
+        inputs
     }
 }
 

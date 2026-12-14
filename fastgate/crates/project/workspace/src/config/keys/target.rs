@@ -194,7 +194,8 @@ pub struct TargetDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub case_wrap: Option<Sourced<Vec<String>>>,
-    /// Variables set for every child of this target.
+    /// Variables set for every child of this target. In a value, `{root}` becomes the absolute path
+    /// of the checkout that runs. Any other word in braces stays as written.
     #[serde(default)]
     pub env: BTreeMap<String, Sourced<String>>,
     /// The time budget of one test case. Defaults to `test.budget` in the fast tier; a
@@ -276,7 +277,7 @@ pub struct StepDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub wrap: Option<Sourced<Vec<String>>>,
-    /// Variables set for the step.
+    /// Variables set for the step, with `{root}` replaced as in a target's `env`.
     #[serde(default)]
     pub env: BTreeMap<String, Sourced<String>>,
     /// What the step does.

@@ -4,7 +4,7 @@
 
 use crate::Builds;
 use crate::build::{Builder, Built, Stop};
-use crate::folder::{self, Folder};
+use crate::folder::{Folder, upkeep};
 use crate::listing::Tests;
 use crate::project::{COMPILERS, Project, compiler, environment, read_env};
 use crate::report;
@@ -54,6 +54,7 @@ impl Runner for CmakeRunner<'_> {
             Ok(executed) => executed,
             Err(fault) => Executed::stopped(*fault),
         };
+        executed.compiled_inputs = Some(built.compiled);
         executed.tool = ToolObservation::Read(format!("cmake {}", built.version));
         executed
     }
@@ -62,7 +63,7 @@ impl Runner for CmakeRunner<'_> {
 impl CmakeRunner<'_> {
     fn build(&self, ctx: &RunCtx<'_>, width: &str) -> Result<Built, Stop> {
         let all = (self.builds)()?;
-        folder::expire(&all);
+        upkeep::expire(&all);
         let env = environment(&ctx.run.env);
         let limit = Instant::now() + ctx.run.timeout;
         let waits = || {

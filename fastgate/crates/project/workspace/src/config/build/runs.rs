@@ -311,7 +311,7 @@ pub(super) fn run_of(
         kind: kind?,
         cwd,
         wrap,
-        env: values(&def.env),
+        env: paths.rooted(&def.env),
         budget,
         needs: def.needs.iter().map(|n| n.value.clone()).collect(),
         timeout: timeout_of(def.timeout.as_ref(), faults),
@@ -352,7 +352,7 @@ pub(super) fn step_of(
         inputs,
         outputs,
         wrap,
-        env: values(&def.env),
+        env: paths.rooted(&def.env),
         timeout: timeout_of(def.timeout.as_ref(), faults),
     };
     (faults.len() == before).then_some(made)
@@ -378,12 +378,6 @@ pub(super) fn check_needs(
             ));
         }
     }
-}
-
-fn values(env: &BTreeMap<String, Sourced<String>>) -> BTreeMap<String, String> {
-    env.iter()
-        .map(|(k, v)| (k.clone(), v.value.clone()))
-        .collect()
 }
 
 fn wrap_of(wrap: Option<&Sourced<Vec<String>>>, faults: &mut Vec<Diagnostic>) -> Vec<String> {

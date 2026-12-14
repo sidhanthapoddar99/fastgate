@@ -38,8 +38,8 @@ pub struct DatabaseDef {
     /// root once per schema, with `FASTGATE_DB_URL` naming that schema.
     #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
     pub build_template: Sourced<Vec<String>>,
-    /// Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}` and
-    /// `{database}`.
+    /// Variables for `build-template`. Values take `{url}`, `{schema}`, `{base-url}`,
+    /// `{database}` and `{root}`, the checkout's own path.
     #[serde(default)]
     pub build_env: BTreeMap<String, String>,
     /// Servers to spread copies over. More than one only where one published port runs out of
@@ -48,7 +48,7 @@ pub struct DatabaseDef {
     #[cfg_attr(feature = "schema", schemars(range(min = 1, max = 16)))]
     pub shards: Sourced<u16>,
     /// Variables each test gets. Values take `{url}`, `{url:N}`, `{urls}` (every schema's URL,
-    /// separated by spaces), `{schema}`, `{schema:N}`, `{base-url}` and `{database}`.
+    /// separated by spaces), `{schema}`, `{schema:N}`, `{base-url}`, `{database}` and `{root}`.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
     /// A command run after a copy is made, before the test starts.

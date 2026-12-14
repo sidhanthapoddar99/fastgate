@@ -86,6 +86,8 @@ pub struct Urls {
     pub server: String,
     pub database: String,
     pub schemas: Vec<String>,
+    /// The checkout whose tests or template this database serves.
+    pub root: PathBuf,
 }
 
 impl Urls {
@@ -102,7 +104,7 @@ impl Urls {
     }
 
     /// `text` with each placeholder replaced: `{url}`, `{url:N}`, `{urls}`, `{schema}`, `{schema:N}`,
-    /// `{base-url}`, `{database}`; `{{` is a literal brace. An unknown placeholder is an error.
+    /// `{base-url}`, `{database}`, `{root}`; `{{` is a literal brace. An unknown placeholder is an error.
     pub fn expand(&self, text: &str) -> Result<String, String> {
         let mut out = String::new();
         let mut rest = text;
@@ -147,8 +149,13 @@ impl Urls {
                 .join(" ")),
             "base-url" if !name.contains(':') => Ok(self.base()),
             "database" if !name.contains(':') => Ok(self.database.clone()),
+            "root" if !name.contains(':') => Ok(self
+                .root
+                .to_str()
+                .ok_or("`{root}` is a path that is not valid text")?
+                .to_owned()),
             _ => Err(format!(
-                "`{{{name}}}` is not a placeholder; use url, url:N, urls, schema, schema:N, base-url or database"
+                "`{{{name}}}` is not a placeholder; use url, url:N, urls, schema, schema:N, base-url, database or root"
             )),
         }
     }
@@ -172,6 +179,7 @@ mod tests {
             server: "postgresql://u:p@127.0.0.1:5".into(),
             database: "d".into(),
             schemas: vec!["test_a".into(), "test_b".into()],
+            root: "/work/tree".into(),
         }
     }
 
@@ -192,6 +200,7 @@ mod tests {
             u.expand("{base-url} {database}").unwrap(),
             "postgresql://u:p@127.0.0.1:5/d d"
         );
+        assert_eq!(u.expand("{root}/seed").unwrap(), "/work/tree/seed");
         for bad in ["{url:2}", "{nope}", "{url", "{url:x}", "{urls:1}"] {
             assert!(u.expand(bad).is_err(), "{bad}");
         }

@@ -18,6 +18,7 @@ pub mod session_environment;
 pub mod tree;
 pub mod view;
 
+pub use build::ROOT_WORD;
 pub use build::checks::Check;
 pub use build::graph::{JobId, RunGraph};
 pub use build::join::Place;
