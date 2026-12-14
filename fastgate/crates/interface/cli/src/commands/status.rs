@@ -10,6 +10,7 @@ use fastgate_status::{Disk, Gatherer, Part, Setup, Status};
 use fastgate_workspace::config::Find;
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+pub(super) use worktree::age;
 
 pub(crate) const SPEC: Spec = Spec {
     name: "status",

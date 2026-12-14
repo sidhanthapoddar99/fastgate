@@ -97,7 +97,7 @@ Both exit 0 when every selected check passed or no change needed one, 1 for find
 
 | Command | Shows |
 |---|---|
-| `fastgate last` | the latest retained `run` or `gate` in this worktree, its failures and its log path; `--failed` finds the latest failed run. It exits 0 even when the run failed |
+| `fastgate last` | the latest retained `run` or `gate` in this worktree, its failures and its log path; `--failed` finds the latest failed run. It exits 0 even when the run failed. When a newer run or gate was killed, ended before its log opened or still runs, the first line and `newer` in `--json` say so, the report below it is older, and the exit is 3 |
 | `fastgate status` | each target's last recorded result in this worktree |
 | `fastgate why <target>` | why a target was or was not selected; `--changed <ref>` for a change set, `--run <id>` from a retained run's evidence |
 | `fastgate times` | the slowest test cases and how their time changed |

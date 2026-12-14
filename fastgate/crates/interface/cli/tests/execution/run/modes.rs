@@ -290,6 +290,7 @@ fn out_of_area_log_settings_are_refused_before_work_starts() {
     let allowed = s.home.path().join("fastgate/logs");
     assert!(stderr(&result).contains(allowed.to_str().unwrap()));
     assert!(stderr(&result).contains("must be a plain path beneath"));
+    assert!(stderr(&result).contains("hint: run fastgate run --help"));
     assert!(!outside.exists() && !s.dir.path().join("ran").exists());
 
     std::fs::write(
@@ -301,5 +302,6 @@ fn out_of_area_log_settings_are_refused_before_work_starts() {
     assert_eq!(code(&result), 3, "{}", stderr(&result));
     assert!(stderr(&result).contains(allowed.to_str().unwrap()));
     assert!(stderr(&result).contains("must be a plain path beneath"));
+    assert!(stderr(&result).contains("hint: run fastgate config explain log.dir"));
     assert!(!s.dir.path().join("ran").exists());
 }

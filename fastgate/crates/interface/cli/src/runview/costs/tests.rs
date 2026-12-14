@@ -379,3 +379,19 @@ fn a_target_that_was_stopped_at_work_is_not_one_that_never_started() {
     assert!(kept.parts.is_ok());
     assert_eq!(kept.targets[1].status, "interrupted");
 }
+
+#[test]
+fn the_code_of_a_run_that_ended_early_is_its_first_errors_not_a_warnings() {
+    let dir = tempfile::tempdir().expect("temp");
+    let origin = origin(dir.path());
+    let doc = json!({"diagnostics": [
+        {"severity": "warning", "code": "FG1111"},
+        {"severity": "error", "code": "FG2222"},
+    ]});
+    let whole = Duration::from_millis(200);
+    let costs = of("run", origin, &doc, &[], (&stages(200, &[]), whole, 3));
+    assert_eq!(
+        costs.and_then(|costs| costs.code).as_deref(),
+        Some("FG2222")
+    );
+}

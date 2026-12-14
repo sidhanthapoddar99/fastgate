@@ -149,7 +149,15 @@ impl LogFile {
             serde_json::to_writer_pretty(file, saved.as_ref()).map_err(std::io::Error::other)
         })
         .map_err(|d| d.cause)?;
-        Ok(self.index(doc).err())
+        let unlisted = self.index(doc).err();
+        if unlisted.is_none()
+            && let Some(history) = &self.place.history
+            && let Some(folder) = history.index.as_ref().or(self.place.claim.as_ref())
+            && let Some(directory) = folder.parent()
+        {
+            crate::runview::started::reported(directory, &history.worktree);
+        }
+        Ok(unlisted)
     }
 
     fn index(&self, doc: &Value) -> Result<(), String> {

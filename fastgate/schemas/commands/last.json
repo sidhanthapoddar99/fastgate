@@ -8,6 +8,18 @@
       "properties": {
         "worktree": {"type": "string"},
         "failed": {"type": "boolean"},
+        "newer": {
+          "type": ["null", "object"],
+          "description": "A run or a gate that began after `last` and kept no report. The exit code is then 3.",
+          "required": ["command", "started_ms", "running", "exit_code", "code"],
+          "properties": {
+            "command": {"enum": ["run", "gate", null], "description": "Null when a power cut tore what it left."},
+            "started_ms": {"type": "integer", "description": "Milliseconds since the Unix epoch."},
+            "running": {"type": "boolean"},
+            "exit_code": {"type": ["null", "integer"], "description": "How it ended. Null while it runs and when it was killed."},
+            "code": {"type": ["null", "string"], "description": "The code of its first error, such as `FG6024`."}
+          }
+        },
         "last": {
           "type": ["null", "object"],
           "required": ["report_path", "log_path", "log_available", "report"],
@@ -20,7 +32,7 @@
         }
       },
       "if": {"properties": {"ok": {"const": true}}},
-      "then": {"required": ["worktree", "failed", "last"]}
+      "then": {"required": ["worktree", "failed", "newer", "last"]}
     }
   ]
 }

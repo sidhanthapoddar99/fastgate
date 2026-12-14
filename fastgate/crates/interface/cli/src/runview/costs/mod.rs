@@ -12,12 +12,12 @@ mod tests;
 pub(crate) use asked::own_args;
 pub(crate) use rungs::Rung;
 
-use super::rows;
+use super::{rows, started::Started};
 use fastgate_analytics::commands::{Command, Measured, Span, split};
 use fastgate_base::trace::TracePacket;
 use fastgate_store::{Home, ProjectId};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Where a command ran and how it was asked for, known once its project is.
@@ -62,10 +62,13 @@ impl Origin {
 pub(crate) struct Costs {
     pub origin: Origin,
     pub command: Command,
+    /// The code of its first error.
+    pub code: Option<String>,
 }
 
 impl Costs {
-    /// The command as it ended, under its project's name.
+    /// The command as it ended, under its project's name. `fastgate last` learns how it ended too,
+    /// until its report is kept.
     pub(crate) fn settled(
         mut self,
         store: &mut fastgate_analytics::Store,
@@ -82,6 +85,17 @@ impl Costs {
                     id.as_str().to_owned()
                 }
             };
+        }
+        // An interrupted run has kept its report by now.
+        if exit != STOPPED {
+            let command = &self.command;
+            Started::now(&command.command)
+                .ended(command.started_ms, exit, self.code)
+                .keep(
+                    &self.origin.home,
+                    &ProjectId::explicit(&command.project)?,
+                    Path::new(&command.worktree),
+                );
         }
         Ok(self.command)
     }
@@ -174,6 +188,10 @@ pub(crate) fn of(
         );
     let (wait_reason, wait_kind) = asked::wait(doc);
     Some(Costs {
+        code: rows(doc, "diagnostics")
+            .find(|row| row["severity"] == "error")
+            .and_then(|row| row["code"].as_str())
+            .map(str::to_owned),
         command: Command {
             id,
             project: origin

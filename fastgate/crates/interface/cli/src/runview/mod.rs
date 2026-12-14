@@ -19,6 +19,7 @@ pub(crate) mod phases;
 pub(crate) mod progress;
 pub(crate) mod record;
 pub(crate) mod reused;
+pub(crate) mod started;
 mod stopped;
 pub(crate) mod verdict;
 
@@ -257,18 +258,22 @@ pub(crate) fn managed_logs(
     home: &Home,
     named: Option<&Path>,
 ) -> Result<fastgate_store::logs::Activity, Failure> {
+    use fastgate_store::logs::destination;
     let root = home.path(fastgate_store::Area::Logs);
-    let start = || {
-        if let Some(dir) = loaded.config.log.dir.as_deref() {
-            fastgate_store::logs::destination(&root, dir, true)?;
-        }
-        if let Some(named) = named {
-            fastgate_store::logs::destination(&root, named, false)?;
-            fastgate_store::logs::destination(&root, &named.with_extension("report.json"), false)?;
-        }
-        fastgate_store::logs::Activity::start(&root)
+    let refused = |error: std::io::Error, next| {
+        Diagnostic::error(&code::CANNOT_START, error.to_string()).next(next)
     };
-    start().map_err(|error| Diagnostic::error(&code::CANNOT_START, error.to_string()).into())
+    if let Some(dir) = loaded.config.log.dir.as_deref() {
+        destination(&root, dir, true)
+            .map_err(|error| refused(error, "fastgate config explain log.dir"))?;
+    }
+    if let Some(named) = named {
+        destination(&root, named, false)
+            .and_then(|_| destination(&root, &named.with_extension("report.json"), false))
+            .map_err(|error| refused(error, "fastgate run --help"))?;
+    }
+    fastgate_store::logs::Activity::start(&root)
+        .map_err(|error| refused(error, "fastgate help home-folder").into())
 }
 
 /// A named log, a per-run folder in `[log].dir`, or the project's default log folder.

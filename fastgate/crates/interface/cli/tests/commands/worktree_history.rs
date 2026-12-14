@@ -1,5 +1,6 @@
 mod reused;
 mod timing_history;
+mod unreported;
 
 use crate::common::{Sample, code, conforms, git, stderr, stdout};
 use fastgate_analytics::Store;

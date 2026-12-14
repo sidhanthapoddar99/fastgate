@@ -388,6 +388,10 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let (home, _logs, started, mut run_id) = {
         let _setup = fastgate_base::trace::span("run_setup");
         let home = Home::open(&fastgate_store::locate()?)?;
+        if ctx.run_worker.is_none() {
+            let worktree = runview::canonical_worktree(&loaded.root)?;
+            runview::started::Started::now("run").keep(&home, &project, &worktree);
+        }
         let logs = runview::managed_logs(loaded, &home, log_flag(m))?;
         let started = SystemTime::now();
         let run_id = new_run_id(started);
