@@ -1,5 +1,5 @@
 use super::{CONFIG, Sample, code, fifo, fixture, gate, guard_off};
-use crate::common::{LIGHT_JOBS, conforms};
+use crate::common::{LIGHT_JOBS, conforms, stdout};
 use serde_json::Value;
 use std::{
     fs,
@@ -9,22 +9,93 @@ use std::{
 };
 
 #[test]
-fn gate_followup_human_test_failure_names_the_case_and_log() {
+fn a_failed_gate_shows_its_failure_as_run_does_and_last_knows_it() {
     if guard_off() {
         return;
     }
     let sample = fixture();
+    let last = |args: &[&str]| {
+        let words = [&["last"], args].concat();
+        let (doc, out) = sample.json(&words);
+        assert_eq!(code(&out), 0, "{doc:#}");
+        conforms(&sample, &["last"], &doc);
+        (doc, stdout(&sample.run(&words)))
+    };
+    let out = sample.run_env(&["gate", "--all"], &[LIGHT_JOBS]);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let (doc, text) = last(&[]);
+    assert_eq!(doc["last"]["report"]["command"], "gate", "{doc:#}");
+    assert!(text.ends_with(&stdout(&out)), "{text}");
+    assert!(last(&["--failed"]).0["last"].is_null());
+
+    let command = CONFIG.replace("= pass", "= pass || { echo wrong verdict; exit 1; }");
+    fs::write(sample.dir.path().join("fastgate.toml"), command).unwrap();
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").unwrap();
     let out = sample.run_env(&["gate", "--all"], &[LIGHT_JOBS]);
-    let text = String::from_utf8(out.stdout.clone()).unwrap();
+    let text = stdout(&out);
     assert_eq!(code(&out), 1, "{text}");
-    assert!(text.contains("test: failed"), "{text}");
-    assert!(text.contains("failed case app-tests / app-tests"), "{text}");
-    let log = text
-        .lines()
-        .find_map(|line| line.strip_prefix("  log: "))
-        .unwrap();
-    assert!(Path::new(log).is_file(), "{text}");
+    let run = stdout(&sample.run_env(&["run", "--no-cache"], &[LIGHT_JOBS]));
+    let block = |text: &str| {
+        let lines = text.lines().skip_while(|line| !line.starts_with('✗'));
+        let ends = |line: &&str| !line.starts_with("log: ") && !line.starts_with("check: ");
+        lines
+            .take_while(ends)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        block(&text)
+            .iter()
+            .any(|line| line.contains("wrong verdict")),
+        "{text}"
+    );
+    assert_eq!(block(&text), block(&run), "{text}\n{run}");
+    let log = text.lines().find_map(|line| line.strip_prefix("log: "));
+    let log = fs::read_to_string(log.unwrap()).unwrap();
+    assert!(log.contains("wrong verdict"), "{log}");
+    let (doc, said) = last(&["--failed"]);
+    assert_eq!(doc["last"]["report"]["command"], "run", "{doc:#}");
+    sample.run_env(&["gate", "--all", "--json"], &[LIGHT_JOBS]);
+    let (doc, again) = last(&["--failed"]);
+    assert_eq!(doc["last"]["report"]["command"], "gate", "{doc:#}");
+    assert!(again.contains("wrong verdict"), "{said}\n{again}");
+}
+
+#[test]
+fn a_gate_that_ran_no_test_says_so_and_how_to_run_one() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    let said = || {
+        let out = sample.run_env(&["gate"], &[LIGHT_JOBS]);
+        assert_eq!(code(&out), 0, "{}", stdout(&out));
+        stdout(&out)
+    };
+    let text = said();
+    let last = "fastgate gate passed: nothing changed, so no test ran (exit 0)\nnext: fastgate gate --all ";
+    assert!(text.contains(last), "{text}");
+    fs::write(sample.dir.path().join("verdict.txt"), "pass\n\n").unwrap();
+    let text = said();
+    assert!(text.ends_with("fastgate gate passed (exit 0)\n"), "{text}");
+}
+
+#[test]
+fn a_gate_with_no_commit_says_to_commit_first() {
+    if guard_off() {
+        return;
+    }
+    let sample = fixture();
+    crate::common::git(sample.dir.path(), &["update-ref", "-d", "HEAD"]);
+    let (doc, out) = sample.json_env(&["gate"], &[LIGHT_JOBS]);
+    assert_eq!(code(&out), 3, "{doc:#}");
+    let said = &doc["diagnostics"][0];
+    assert!(
+        said["cause"].as_str().unwrap().contains("Commit first"),
+        "{doc:#}"
+    );
+    assert_eq!(said["next"], "fastgate gate --all");
+    gate(&sample, &["--all"], 0);
 }
 
 #[test]

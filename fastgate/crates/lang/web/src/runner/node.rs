@@ -66,6 +66,8 @@ fn vitest(start: &Start<'_>) -> fastgate_diag::Result<Command> {
         format!("--reporter={}", reporter(start, "vitest.mjs", VITEST)?),
         "--reporter=default".to_owned(),
         format!("--maxWorkers={}", start.width),
+        // Vitest refuses a forgotten `.only` by itself only where it finds `CI`.
+        "--allowOnly=false".to_owned(),
     ];
     Ok((program, ours))
 }

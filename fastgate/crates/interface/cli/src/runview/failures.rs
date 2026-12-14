@@ -165,7 +165,8 @@ fn case_cause(
         false => format!("{message}\n{}", result.output),
     };
     let (panicked, mut lines, mut cut) = cause(&text, why);
-    let location = panicked.or_else(|| {
+    let location = panicked.map(|place| from_root(&place, folders));
+    let location = location.or_else(|| {
         let place = folders.place(&text, result.id.group())?;
         Some(crate::frame::render::location(&place))
     });
@@ -277,6 +278,15 @@ fn cause(text: &str, why: Option<Why>) -> (Option<String>, Vec<String>, bool) {
         );
     }
     (location, cause, cut)
+}
+
+/// A panic's `file:line:column` with the file as a path from the project's root.
+fn from_root(place: &str, folders: Folders<'_>) -> String {
+    let Some((at, _)) = place.match_indices(':').rev().nth(1) else {
+        return place.to_owned();
+    };
+    let file = folders.from_root(std::path::Path::new(&place[..at]));
+    format!("{}{}", file.display(), &place[at..])
 }
 
 /// The first `CAUSE_LINES` lines, each cut at `LINE_CHARS` characters, and whether anything was

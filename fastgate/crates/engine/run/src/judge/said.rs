@@ -2,7 +2,7 @@
 
 use super::tool_error::ToolError;
 use fastgate_diag::{Diagnostic, Location, Severity, codes::run as code};
-use fastgate_workspace::config::Run;
+use fastgate_workspace::config::{Run, RunKind};
 use std::path::{Path, PathBuf};
 
 /// Folders inside a project whose files are another's, so no change there is the fix.
@@ -18,14 +18,29 @@ const LAST: usize = 3;
 #[derive(Debug, Clone, Copy)]
 pub struct Folders<'a> {
     pub root: &'a Path,
-    /// The folder the tool ran in.
+    /// The folder the tool ran in. For Cargo it is the workspace's folder, because the compiler
+    /// names files from there wherever Cargo starts.
     pub cwd: &'a Path,
 }
 
 impl<'a> Folders<'a> {
     pub fn of(root: &'a Path, run: &'a Run) -> Self {
         let cwd = run.cwd.as_deref().unwrap_or(root);
+        let cwd = match &run.kind {
+            RunKind::Rust(test) => workspace(&test.build.manifest_declared, root).unwrap_or(cwd),
+            _ => cwd,
+        };
         Self { root, cwd }
+    }
+
+    /// `file`, which the tool names from its own folder, as a path from the project's root. A name
+    /// that leads to no file there stays as it is.
+    pub fn from_root(self, file: &Path) -> PathBuf {
+        let found = self.cwd.join(file);
+        match found.strip_prefix(self.root) {
+            Ok(own) if found.is_file() => own.to_owned(),
+            _ => file.to_owned(),
+        }
     }
 
     /// The project's own file and line that `text` points at. It must be there, because a wrong
@@ -90,6 +105,12 @@ impl<'a> Folders<'a> {
         };
         Some(folder.join(whole.strip_prefix(&module)?.strip_prefix('/')?))
     }
+}
+
+/// The folder of the workspace that `manifest` belongs to, which holds its lockfile.
+fn workspace<'a>(manifest: &'a Path, root: &Path) -> Option<&'a Path> {
+    let mut above = manifest.ancestors().skip(1);
+    above.find(|folder| folder.starts_with(root) && folder.join("Cargo.lock").is_file())
 }
 
 /// The file, line and column that a line of output names: `file:12:3`, Python's

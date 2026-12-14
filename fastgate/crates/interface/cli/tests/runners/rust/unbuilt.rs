@@ -59,3 +59,60 @@ fn a_package_that_is_not_there_is_named_by_cargo() {
         "{text}"
     );
 }
+
+#[test]
+fn a_lockfile_that_misses_a_crate_is_told_how_to_mend_it() {
+    let sample = project("#[test]\nfn t() {}\n");
+    let root = sample.dir.path();
+    let manifest = fs::read_to_string(root.join("Cargo.toml")).unwrap();
+    let extra = "[package]\nname = 'extra'\nversion = '0.1.0'\nedition = '2024'\n";
+    fs::create_dir_all(root.join("extra/src")).unwrap();
+    fs::write(root.join("extra/Cargo.toml"), extra).unwrap();
+    fs::write(root.join("extra/src/lib.rs"), "").unwrap();
+    let manifest = format!("{manifest}[dependencies]\nextra = {{ path = 'extra' }}\n");
+    fs::write(root.join("Cargo.toml"), manifest).unwrap();
+    let (code, text) = plain(&sample);
+    assert_eq!(code, 3, "{text}");
+    assert!(text.contains("next: cargo update --workspace\n"), "{text}");
+}
+
+/// Cargo and the compiler name files from the workspace's folder.
+#[test]
+fn a_place_in_a_nested_workspace_starts_at_the_projects_root() {
+    let sample = project("#[test]\nfn t() {\n    panic!(\"no\");\n}\n");
+    let root = sample.dir.path();
+    fs::create_dir(root.join("core")).unwrap();
+    for name in ["Cargo.toml", "Cargo.lock", "src"] {
+        fs::rename(root.join(name), root.join("core").join(name)).unwrap();
+    }
+    let config = "[target.rust]\nrunner = 'rust'\nlib = true\nmanifest = 'core/Cargo.toml'\n";
+    fs::write(root.join("fastgate.toml"), config).unwrap();
+    let (code, text) = plain(&sample);
+    assert_eq!(code, 1, "{text}");
+    assert!(text.contains("\nnext: fix core/src/lib.rs:3:5\n"), "{text}");
+    fs::write(root.join("core/src/lib.rs"), "fn a() -> u32 { \"no\" }\n").unwrap();
+    let (code, text) = plain(&sample);
+    assert_eq!(code, 1, "{text}");
+    let place = "\nnext: fix core/src/lib.rs:1:17\n";
+    assert!(text.contains(place), "{text}");
+    // The manifest of a member is no guide to the workspace's folder. The lockfile is.
+    fs::create_dir_all(root.join("core/member/src")).unwrap();
+    fs::rename(
+        root.join("core/src/lib.rs"),
+        root.join("core/member/src/lib.rs"),
+    )
+    .unwrap();
+    fs::rename(
+        root.join("core/Cargo.toml"),
+        root.join("core/member/Cargo.toml"),
+    )
+    .unwrap();
+    let members = "[workspace]\nmembers = ['member']\nresolver = '3'\n";
+    fs::write(root.join("core/Cargo.toml"), members).unwrap();
+    let config = config.replace("core/Cargo", "core/member/Cargo");
+    fs::write(root.join("fastgate.toml"), config).unwrap();
+    let (code, text) = plain(&sample);
+    assert_eq!(code, 1, "{text}");
+    let place = "\nnext: fix core/member/src/lib.rs:1:17\n";
+    assert!(text.contains(place), "{text}");
+}

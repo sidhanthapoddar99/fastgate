@@ -2,7 +2,7 @@
 
 use super::super::{Driver, Failure, Outcome, fault, reports};
 use super::{Batch, Settled};
-use crate::frame::emit::JobPacket;
+use crate::frame::{emit::JobPacket, usage_error::quote};
 use crate::runview::record;
 use fastgate_analytics::timings::{CaseRow, Completion, TargetRow};
 use fastgate_base::fs::claimed::Claimed as Folder;
@@ -133,10 +133,10 @@ fn add_leaf(
                     || (absence == Absence::NotStarted
                         && stop.is_none_or(|(trigger, _)| *trigger == id))
                 {
-                    warnings.push(Diagnostic::error(
-                        &code::CANNOT_START,
-                        format!("`{target}`: {why}"),
-                    ));
+                    warnings.push(
+                        Diagnostic::error(&code::CANNOT_START, format!("`{target}`: {why}"))
+                            .next(format!("fastgate run {}", quote(target))),
+                    );
                 }
             }
         }
@@ -429,10 +429,10 @@ impl Merge {
                 };
                 if absence == Absence::Expired || !sibling {
                     self.exit = 3;
-                    warnings.push(Diagnostic::error(
-                        &code::CANNOT_START,
-                        format!("`{name}`: {why}"),
-                    ));
+                    warnings.push(
+                        Diagnostic::error(&code::CANNOT_START, format!("`{name}`: {why}"))
+                            .next(format!("fastgate run {}", quote(name))),
+                    );
                 }
                 json!({"name": name, "status": status, "reason": reason, "cases": null, "state": absence.state()})
             }

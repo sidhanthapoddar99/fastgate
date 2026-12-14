@@ -3,7 +3,7 @@
 use super::super::{
     capture,
     plan::{Inputs, Mode},
-    report::{Report, Row, Status},
+    report::{Report, Row, Status, TESTS},
     run_selected_tests,
 };
 use super::{fault, io_fault};
@@ -21,9 +21,6 @@ use fastgate_queue::{Lease, Queue, launch::Interrupt};
 use fastgate_run::verdict_cache::Answered;
 use fastgate_store::{Home, ProjectId};
 use std::time::{Duration, Instant};
-
-/// The test step's place among the gate's steps.
-pub(super) const TESTS: usize = 2;
 
 pub(super) struct Work<'a, 'b> {
     pub(super) ctx: &'a Ctx<'a>,

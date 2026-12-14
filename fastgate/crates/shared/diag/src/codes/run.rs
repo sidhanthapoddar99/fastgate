@@ -45,7 +45,7 @@ pub const CASE_FAILED: Code = Code {
     explain: "The case ran and its test reported a failure, or its process ended with a failing status. \
 The output names the case, its first lines of output and the command that reruns it alone; the full \
 output is in the target's log.",
-    next: Some("fastgate run --max-output 100"),
+    next: Some("fastgate last"),
 };
 
 pub const OVER_BUDGET: Code = Code {
@@ -85,7 +85,7 @@ pub const NOT_RUN: Code = Code {
     explain: "The run selected the case from the runner's own list, but the runner's report holds no \
 result for it. A run that covered fewer cases than it selected cannot pass, because a green run that \
 covers the wrong cases looks like any other green run.",
-    next: Some("fastgate run --max-output 100"),
+    next: Some("fastgate last"),
 };
 
 pub const NO_REPORT: Code = Code {
@@ -105,7 +105,7 @@ pub const EXIT_DISAGREES: Code = Code {
     explain: "The runner exited with a failing status while every case in its report passed. Something \
 failed outside the cases, such as a crash after the report or a leaked process, so the run cannot be \
 judged a pass.",
-    next: Some("fastgate run --max-output 100"),
+    next: Some("fastgate last"),
 };
 
 pub const UNJUDGED: Code = Code {
@@ -180,7 +180,7 @@ pub const REPORT_DISAGREES: Code = Code {
     explain: "Each selected case must have exactly one row in the runner's report. A row repeated, or a \
 row for a case the inventory never selected, means two results claim one case or a result belongs to \
 a case fastgate cannot place, so no verdict built on the report can be trusted.",
-    next: Some("fastgate run --max-output 100"),
+    next: Some("fastgate last"),
 };
 
 pub const NO_GUARD: Code = Code {

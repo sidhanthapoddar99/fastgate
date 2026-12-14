@@ -501,12 +501,13 @@ exit: Some(1)
 lint: passed (<secs> s)
 typecheck: passed (<secs> s)
 test: failed (<secs> s)
-  failed case app-tests / app-tests
-  log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app-tests.log
-error[FG6010]: target `app-tests`: 1 case(s) failed
-  hint: run fastgate run --max-output 100
+fastgate run: red · 1 of 1 target failed · 1 case, 1 failed · <dur> · width unknown
+✗ app-tests app-tests the command exited 1
+  rerun: fastgate run app-tests
+next: rerun fastgate run app-tests
 check: not-run
 fastgate gate failed (exit 1)
+log: <home>/fastgate/logs/<project-name>-<hex>-<hex>/logs/<gate-run>/run.log
 --- stderr
 
 $ FG_TEST_COLD_MEMORY_MIB=512 fastgate gate --all --no-cache --json
@@ -738,14 +739,47 @@ exit: Some(1)
             "title": "a test case failed",
             "cause": "target `app-tests`: 1 case(s) failed",
             "location": null,
-            "next": "fastgate run --max-output 100",
+            "next": "fastgate last",
             "notes": [],
-            "rendered": "error[FG6010]: target `app-tests`: 1 case(s) failed\n  hint: run fastgate run --max-output 100\n"
+            "rendered": "error[FG6010]: target `app-tests`: 1 case(s) failed\n  hint: run fastgate last\n"
           }
         ],
         "next": [
           "fastgate run app-tests"
         ],
+        "verdict": {
+          "state": "red",
+          "reason": "app-tests / app-tests — the command exited 1",
+          "targets": {
+            "selected": 1,
+            "passed": 0,
+            "failed": 1,
+            "not_run": 0,
+            "no_tests": 0,
+            "reused": 0
+          },
+          "elapsed_ms": <live>,
+          "first_failure": {
+            "target": "app-tests",
+            "case": "app-tests",
+            "status": "failed",
+            "why": "failed",
+            "duration_ms": <live>,
+            "location": null,
+            "cause": [
+              "the command exited 1"
+            ],
+            "cause_cut": false,
+            "same_cause": [],
+            "same_cause_count": 0,
+            "rerun": "fastgate run app-tests",
+            "log": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>/app-tests.log"
+          }
+        },
+        "next_action": {
+          "kind": "rerun",
+          "command": "fastgate run app-tests"
+        },
         "tmpfs": {
           "tmpdir_peak_bytes": <live>,
           "scratch_peak_bytes": <live>,

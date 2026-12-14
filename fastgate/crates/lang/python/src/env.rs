@@ -109,9 +109,16 @@ impl<'a> Search<'a> {
         })
     }
 
-    /// The command that adds pytest to the environment of `python`.
+    /// The command that adds pytest to the environment of `python`. One that other projects share
+    /// takes no package of this one, so the command makes an environment first.
     pub(crate) fn installs_pytest(&self, python: &Python) -> String {
-        let pip = || format!("{} -m pip install pytest", python.program.display());
+        let pip = || match &python.env {
+            Some(_) => format!("{} -m pip install pytest", python.program.display()),
+            None if cfg!(windows) => {
+                r"python -m venv .venv && .venv\Scripts\python -m pip install pytest".to_owned()
+            }
+            None => "python3 -m venv .venv && .venv/bin/python -m pip install pytest".to_owned(),
+        };
         self.lock().map_or_else(pip, |(.., add)| add.to_owned())
     }
 

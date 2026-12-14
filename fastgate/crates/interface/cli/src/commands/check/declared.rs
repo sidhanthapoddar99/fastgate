@@ -109,9 +109,18 @@ fn environment_hints(loaded: &Loaded, hints: &mut Vec<String>) {
     }
     stripped.sort_unstable();
     if !stripped.is_empty() {
+        // A shell can hold dozens, and a longer list hides the hints beside it.
+        const NAMED: usize = 5;
+        let more = stripped.len().saturating_sub(NAMED);
+        stripped.truncate(NAMED);
+        let names = stripped.join(", ");
+        let more = match more {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
         hints.push(format!(
-            "tests and prepare steps remove these inherited session variables before execution ({})",
-            stripped.join(", ")
+            "tests and prepare steps remove these inherited session variables before execution \
+             ({names}{more})"
         ));
     }
     if unlisted > 0 {

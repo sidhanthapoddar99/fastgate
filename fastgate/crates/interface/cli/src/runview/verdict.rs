@@ -7,6 +7,7 @@ use counts::Counts;
 use fastgate_diag::{Diagnostic, codes::cli as code};
 use serde::Serialize;
 use serde_json::{Value, json};
+use std::borrow::Cow;
 
 mod counts;
 #[cfg(test)]
@@ -15,7 +16,7 @@ mod tests;
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Action<'a> {
-    Fix { location: &'a str },
+    Fix { location: Cow<'a, str> },
     Rerun { command: &'a str },
     Wait { reason: &'a str },
     Setup { reason: &'a str, command: String },
@@ -24,7 +25,9 @@ pub(crate) enum Action<'a> {
 impl<'a> Action<'a> {
     pub(crate) fn failure(failure: &'a Failure) -> Self {
         match &failure.location {
-            Some(location) => Self::Fix { location },
+            Some(location) => Self::Fix {
+                location: location.into(),
+            },
             None => Self::Rerun {
                 command: &failure.rerun,
             },
@@ -184,7 +187,8 @@ fn action<'a>(
             && let Some((target, log)) = first_failed_build(doc)
         {
             let note = target.and_then(|target| super::cap::action_note(doc, target, log));
-            return (Some(Action::Fix { location: log }), note);
+            let place = failed_build_place(doc).unwrap_or_else(|| log.into());
+            return (Some(Action::Fix { location: place }), note);
         }
     }
     (diagnostic_action(diagnostic, reason), None)
@@ -208,6 +212,14 @@ pub(crate) fn first_failed_build(doc: &Value) -> Option<(Option<&str>, &str)> {
         .iter()
         .filter(|target| target["status"] == "failed")
         .find_map(|target| Some((target["name"].as_str(), failed_build_log(target)?)))
+}
+
+/// Where the tool that failed the build put its first error.
+fn failed_build_place(doc: &Value) -> Option<Cow<'_, str>> {
+    rows(doc, "diagnostics")
+        .filter(|said| said["severity"] == "error" && said["tool_error"].is_string())
+        .find_map(|said| super::faults::place(&said["location"]))
+        .map(Cow::Owned)
 }
 
 fn failed_build_log(target: &Value) -> Option<&str> {

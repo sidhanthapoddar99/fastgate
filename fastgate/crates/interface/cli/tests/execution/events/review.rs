@@ -41,7 +41,7 @@ fn a_red_build_points_to_the_failed_targets_build_log() {
     let log = terminal["targets"][0]["log"].as_str().expect("build log");
     assert_eq!(
         terminal["next_action"],
-        serde_json::json!({"kind": "fix", "location": log})
+        serde_json::json!({"kind": "fix", "location": "src/lib.rs:1:1"})
     );
     assert!(
         fs::read_to_string(log)

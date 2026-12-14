@@ -52,15 +52,18 @@ fn untold(doc: &Value) -> impl Iterator<Item = &Value> {
 
 fn text(fault: &Value) -> String {
     let cause = fault["cause"].as_str().unwrap_or_default();
-    let at = &fault["location"];
-    let place = at["file"].as_str().map(|file| {
-        let numbers = ["line", "column"].map(|key| at[key].as_u64());
-        let numbers = numbers
-            .iter()
-            .map_while(|number| number.map(|n| format!(":{n}")));
-        format!(" at {file}{}", numbers.collect::<String>())
-    });
+    let place = place(&fault["location"]).map(|place| format!(" at {place}"));
     single_line(&format!("{cause}{}", place.unwrap_or_default()))
+}
+
+/// `file:line:column`, as far as the location says.
+pub(super) fn place(at: &Value) -> Option<String> {
+    let file = at["file"].as_str()?;
+    let numbers = ["line", "column"].map(|key| at[key].as_u64());
+    let numbers = numbers
+        .iter()
+        .map_while(|number| number.map(|n| format!(":{n}")));
+    Some(format!("{file}{}", numbers.collect::<String>()))
 }
 
 #[cfg(test)]

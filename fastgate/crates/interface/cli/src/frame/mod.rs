@@ -322,7 +322,10 @@ fn dispatch(
     let run_config = (name == "run").then(|| crate::commands::run::prepare(sub));
     if name == "run" && run_worker.is_none() {
         let _setup = fastgate_base::trace::span("run_setup");
-        let max = sub.get_one::<usize>("max-output").copied().unwrap_or(30);
+        let max = sub
+            .get_one::<usize>("max-output")
+            .copied()
+            .unwrap_or(events::MAX_OUTPUT);
         stream.get_or_init(|| Foreground::start(run_mode(sub, json), max));
     }
     let stream = stream.get();

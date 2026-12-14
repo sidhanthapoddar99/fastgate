@@ -161,7 +161,7 @@ impl CmakeRunner<'_> {
             return Ok(Executed::new(
                 Listing::Cases(ids),
                 Some(nothing),
-                Vec::new(),
+                vec![no_tests(ctx, &built.dir)],
             ));
         }
         let takes = |row: &CaseResult| filter.is_none_or(|filter| filter.matches(&row.id));
@@ -259,6 +259,30 @@ fn selected(
         return ids;
     }
     ids.into_iter().filter(|id| !skipped(id)).collect()
+}
+
+/// Why CTest lists no test. A project often builds its tests only when an option is on.
+fn no_tests(ctx: &RunCtx<'_>, dir: &std::path::Path) -> Diagnostic {
+    let cache = std::fs::read_to_string(dir.join("CMakeCache.txt")).unwrap_or_default();
+    let off = cache
+        .lines()
+        .filter_map(|line| line.strip_suffix(":BOOL=OFF"));
+    let option = off
+        .filter(|name| name.contains("TEST") && !name.contains("GTEST"))
+        .max_by_key(|name| name.contains("BUILD"));
+    let why = match option {
+        Some(name) => format!(
+            "the option `{name}` is off. If it holds the tests back, set `configure = \
+             [\"-D{name}=ON\"]` in the target"
+        ),
+        None => "if an option holds the tests back, turn it on with `configure = \
+                 [\"-D<option>=ON\"]` in the target"
+            .to_owned(),
+    };
+    Diagnostic::error(
+        &code::NO_TESTS,
+        format!("target `{}`: CTest lists no test; {why}", ctx.target),
+    )
 }
 
 fn fault(ctx: &RunCtx<'_>, why: &str) -> Box<Diagnostic> {

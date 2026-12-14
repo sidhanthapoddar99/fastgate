@@ -12,6 +12,9 @@ pub(crate) const REPORT: &str = "report.json";
 pub(crate) const LOG: &str = "run.log";
 pub(crate) const LOCATION: &str = "location.json";
 
+/// Reports are pretty-printed at rest, so they need room beyond the wire format.
+pub(crate) const READ_LIMIT: usize = 16 << 20;
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct Location {
     pub report: PathBuf,
@@ -30,15 +33,20 @@ pub(crate) struct Saved {
 impl Saved {
     pub(crate) fn text(&self) -> String {
         let id = self.report["run_id"].as_str().unwrap_or("unknown");
+        let command = self.report["command"].as_str().unwrap_or("run");
         let availability = if self.log_available {
             ""
         } else {
             " (unavailable)"
         };
         format!(
-            "run {id}\nlog: {}{availability}\n{}",
+            "{command} {id}\nlog: {}{availability}\n{}",
             self.log_path.display(),
-            crate::frame::events::report_text(&self.report)
+            // A gate's report holds its own text.
+            self.report["text"].as_str().map_or_else(
+                || crate::frame::events::report_text(&self.report),
+                str::to_owned
+            )
         )
     }
 }
@@ -120,7 +128,7 @@ fn read(entry: &Path) -> io::Result<Option<Saved>> {
         return Ok(None);
     };
     if report["schema_version"] != super::super::frame::emit::SCHEMA_VERSION
-        || report["command"] != "run"
+        || !(report["command"] == "run" || report["command"] == "gate")
         || !report["exit_code"].is_u64()
     {
         return Err(io::Error::other(format!(
@@ -164,12 +172,10 @@ fn log_available(path: &Path) -> io::Result<bool> {
 }
 
 fn read_json(path: &Path) -> io::Result<Option<Value>> {
-    // Reports are pretty-printed at rest, so they need room beyond the wire format.
-    const LIMIT: usize = 16 << 20;
     let Some(file) = open_regular(path)? else {
         return Ok(None);
     };
-    let Some(bytes) = crate::frame::emit::read_at_most(file, LIMIT)? else {
+    let Some(bytes) = crate::frame::emit::read_at_most(file, READ_LIMIT)? else {
         return Err(io::Error::other(format!(
             "{} exceeds the report size limit",
             path.display()

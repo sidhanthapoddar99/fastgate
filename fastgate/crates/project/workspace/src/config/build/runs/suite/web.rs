@@ -35,6 +35,10 @@ pub(super) const VITEST: Rules = Rules {
             why: UPDATE,
         },
         Owned {
+            flags: &["--allowOnly"],
+            why: "a forgotten `.only` would leave the other tests out",
+        },
+        Owned {
             flags: &["--shard"],
             why: SHARD,
         },

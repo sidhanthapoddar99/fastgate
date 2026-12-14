@@ -301,9 +301,9 @@ exit: Some(1)
       "title": "a test case failed",
       "cause": "target `fail`: 1 case(s) failed",
       "location": null,
-      "next": "fastgate run --max-output 100",
+      "next": "fastgate last",
       "notes": [],
-      "rendered": "error[FG6010]: target `fail`: 1 case(s) failed\n  hint: run fastgate run --max-output 100\n"
+      "rendered": "error[FG6010]: target `fail`: 1 case(s) failed\n  hint: run fastgate last\n"
     }
   ],
   "next": [
@@ -541,9 +541,9 @@ exit: Some(1)
       "title": "a test case failed",
       "cause": "target `fail`: 1 case(s) failed",
       "location": null,
-      "next": "fastgate run --max-output 100",
+      "next": "fastgate last",
       "notes": [],
-      "rendered": "error[FG6010]: target `fail`: 1 case(s) failed\n  hint: run fastgate run --max-output 100\n",
+      "rendered": "error[FG6010]: target `fail`: 1 case(s) failed\n  hint: run fastgate last\n",
       "target": "fail"
     }
   ],
@@ -825,6 +825,7 @@ fastgate run: could not run · no target is named `missing` · 0 targets · 0 ca
 next: fastgate plan
 --- stderr
 error[FG6029]: no target is named `missing`
+  = note: the targets are: fail, pass
   hint: run fastgate plan
 
 $ fastgate run missing --json
@@ -844,8 +845,10 @@ exit: Some(2)
       "cause": "no target is named `missing`",
       "location": null,
       "next": "fastgate plan",
-      "notes": [],
-      "rendered": "error[FG6029]: no target is named `missing`\n  hint: run fastgate plan\n"
+      "notes": [
+        "the targets are: fail, pass"
+      ],
+      "rendered": "error[FG6029]: no target is named `missing`\n  = note: the targets are: fail, pass\n  hint: run fastgate plan\n"
     }
   ],
   "next": [],

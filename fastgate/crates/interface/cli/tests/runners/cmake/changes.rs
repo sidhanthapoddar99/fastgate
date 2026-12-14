@@ -178,7 +178,11 @@ fn tests_that_an_option_turns_off_are_not_run() {
     project.write("fastgate.toml", &on);
     passes(&project.run(&["c"]));
     project.write("fastgate.toml", CONFIG);
-    has_no_test(&project.run(&["c"]));
+    let off = project.run(&["c"]);
+    has_no_test(&off);
+    let cause = off.0["diagnostics"][0]["cause"].as_str().expect("a cause");
+    assert!(cause.contains("`TESTS` is off"), "{cause}");
+    assert!(cause.contains("`configure = [\"-DTESTS=ON\"]`"), "{cause}");
     project.write("fastgate.toml", &on);
     passes(&project.run(&["c"]));
 }

@@ -75,7 +75,9 @@ pub(super) fn place(wait: &fastgate_status::wait::QueueWait) -> String {
     if wait.place == 0 {
         "next".to_owned()
     } else {
-        format!("{} of {}", ordinal(wait.place), wait.waiting)
+        // The two are counted a moment apart, and the run itself always waits.
+        let waiting = wait.waiting.max(wait.place);
+        format!("{} of {waiting}", ordinal(wait.place))
     }
 }
 
@@ -205,20 +207,54 @@ pub(super) fn headline(f: &Failure) -> String {
 /// The agent's end: the verdict line, the failures that fit under `max` lines with the start line
 /// counted, `next`, and the log. Diagnostics stay on stderr only when no log keeps them.
 pub(super) fn end(printed: &mut Printed, doc: &Value, max: usize, kept: Option<&str>) {
+    if kept.is_some() {
+        printed.stderr.clear();
+    }
+    printed.stdout = result(doc, max, kept);
+}
+
+/// What `end` prints. `gate` shows the same for its test step.
+pub(crate) fn result(doc: &Value, max: usize, kept: Option<&str>) -> String {
     let mut lines = stale_guard_lines(doc);
     lines.push(verdict_line(doc));
     lines.extend(warning_lines(doc));
     lines.extend(crate::runview::faults::lines(doc));
+    lines.extend(not_run_line(doc));
     let before = lines.len();
     let next = doc["next_action"].as_object().map(|_| next_line(doc));
     let fixed = 1 + before + usize::from(next.is_some()) + usize::from(kept.is_some());
     lines.extend(failure_lines(doc, max.saturating_sub(fixed)));
     lines.extend(next);
-    if let Some(log) = kept {
-        lines.push(format!("log: {log}"));
-        printed.stderr.clear();
+    lines.extend(kept.map(|log| format!("log: {log}")));
+    lines.join("\n") + "\n"
+}
+
+/// The targets that did not run because the run stopped before or in them, and the command that
+/// runs what is left.
+fn not_run_line(doc: &Value) -> Option<String> {
+    const NAMED: usize = 5;
+    let stopped = &doc["stopped"];
+    let unstarted = rows(stopped, "untouched_targets").filter_map(Value::as_str);
+    let mut names: Vec<&str> = rows(doc, "targets")
+        .filter(|target| target["status"] == "not_run" && target["state"].is_string())
+        .filter_map(|target| target["name"].as_str())
+        .chain(unstarted)
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    let more = names.len().saturating_sub(NAMED);
+    names.truncate(NAMED);
+    let mut line = match names.as_slice() {
+        [] => return None,
+        names => format!("not run: {}", names.join(", ")),
+    };
+    if more > 0 {
+        line.push_str(&format!(" and {} more", count(more)));
     }
-    printed.stdout = lines.join("\n") + "\n";
+    if let Some(rerun) = stopped["rerun"].as_str() {
+        line.push_str(&format!(" · {rerun}"));
+    }
+    Some(single_line(&line))
 }
 
 /// Run-level warnings that must appear in the compact plain-text report even when a log is kept.
@@ -311,6 +347,7 @@ fn verdict_line(doc: &Value) -> String {
         0 => cases(selected),
         f => format!("{}, {} failed", cases(selected), count(f)),
     });
+    parts.extend(skipped(tally));
     parts.extend(crate::runview::cached::text(
         doc["targets"].as_array().into_iter().flatten(),
     ));
@@ -325,6 +362,12 @@ fn verdict_line(doc: &Value) -> String {
         parts.push(busy_text(doc, doc["width"].as_u64()));
     }
     format!("fastgate run: {}", parts.join(" · "))
+}
+
+/// `2 skipped`, when the tool skipped a case: a green run does not prove that one.
+pub(crate) fn skipped(tally: &Value) -> Option<String> {
+    let skipped = tally["skipped"].as_u64().filter(|n| *n > 0)?;
+    Some(format!("{} skipped", count(skipped as usize)))
 }
 
 /// `width 1.4 of 32 · waiting 35%`: the cores a run or target kept busy on average against its

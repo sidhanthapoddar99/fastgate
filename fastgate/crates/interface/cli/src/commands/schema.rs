@@ -104,13 +104,21 @@ fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
 
 fn bundle_for(path: &str, schema: &str) -> Result<Value, Failure> {
     let mut schema = bundle(schema)?;
-    if matches!(path, RUN_EVENTS | "last") {
-        let mut run = parse(include_str!("../../../../../schemas/commands/run.json"))?;
-        run.as_object_mut()
-            .ok_or_else(|| internal("the run schema is not an object"))?
+    let run = include_str!("../../../../../schemas/commands/run.json");
+    let gate = include_str!("../../../../../schemas/commands/gate.json");
+    let inside: &[_] = match path {
+        RUN_EVENTS => &[("run", run)],
+        "last" => &[("run", run), ("gate", gate)],
+        _ => &[],
+    };
+    for (name, text) in inside {
+        let mut inner = parse(text)?;
+        inner
+            .as_object_mut()
+            .ok_or_else(|| internal("a command schema is not a JSON object"))?
             .remove("$schema");
-        run["$id"] = Value::from("run.json");
-        schema["$defs"]["run"] = run;
+        inner["$id"] = Value::from(format!("{name}.json"));
+        schema["$defs"][name] = inner;
     }
     Ok(schema)
 }

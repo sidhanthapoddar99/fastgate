@@ -171,6 +171,7 @@ fn missing(ctx: &RunCtx<'_>, why: &str) -> Box<Diagnostic> {
         &code::CANNOT_START,
         format!("target `{}`: {why}", ctx.target),
     )
+    .next_from_cause()
     .boxed()
 }
 

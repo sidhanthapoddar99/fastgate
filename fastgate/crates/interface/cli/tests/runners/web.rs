@@ -132,7 +132,12 @@ fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
     );
     assert_eq!(
         args[4..],
-        ["--reporter=default", "--maxWorkers=2", "--config=c.ts"]
+        [
+            "--reporter=default",
+            "--maxWorkers=2",
+            "--allowOnly=false",
+            "--config=c.ts"
+        ]
     );
     let status = git_command(project.sample.dir.path(), &["status", "--porcelain"]).output();
     assert_eq!(
@@ -301,6 +306,7 @@ fn a_tool_that_is_not_installed_is_named_with_its_install_command() {
     let (doc, exit) = project.run(&[]);
     assert_eq!(exit, 3, "{doc:#}");
     says(&doc, "FG6024", "Run `pnpm install`");
+    assert_eq!(doc["next_action"]["command"], "pnpm install", "{doc:#}");
 }
 
 #[test]

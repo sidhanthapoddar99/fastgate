@@ -130,10 +130,14 @@ impl LogFile {
     }
 
     /// Publish the report after the final log line so a reader sees a settled result.
-    fn finish(mut self, doc: &Value) -> Result<Option<String>, String> {
-        use std::fmt::Write as _;
+    fn finish(self, doc: &Value) -> Result<Option<String>, String> {
         let mut text = report_text(doc);
         crate::runview::failure_output::write_log(&mut text, doc);
+        self.publish(text, doc)
+    }
+
+    fn publish(mut self, mut text: String, doc: &Value) -> Result<Option<String>, String> {
+        use std::fmt::Write as _;
         let _ = writeln!(text, "report: {}", self.place.report.display());
         self.line(&text)
             .map_err(|e| format!("{}: {e}", self.place.log.display()))?;
@@ -170,6 +174,16 @@ impl LogFile {
         fastgate_base::fs::claimed::Claimed::claim(folder)?;
         fastgate_base::fs::atomic::write_unflushed(&folder.join(LOCATION), &bytes)
             .map_err(|d| d.cause)
+    }
+}
+
+/// Keeps the settled `doc` with `text` as its log, for a command that wrote no log while it ran.
+/// Returns the log's path.
+pub(crate) fn save(place: Place, text: String, doc: &Value) -> Result<String, String> {
+    let path = place.log.display().to_string();
+    match LogFile::open(place)?.publish(text, doc)? {
+        None => Ok(path),
+        Some(why) => Err(why),
     }
 }
 

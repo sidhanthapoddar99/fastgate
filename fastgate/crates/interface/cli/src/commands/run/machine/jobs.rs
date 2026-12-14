@@ -160,6 +160,15 @@ impl Driver<'_, '_> {
                 .is_some_and(|trigger| trigger != run)
     }
 
+    /// Why a worker was stopped, when its own target gave no reason.
+    fn stopped_by(&self) -> String {
+        let why = match self.interrupt.requested() {
+            true => "the run was interrupted",
+            false => "another target could not run",
+        };
+        format!("stopped, because {why}")
+    }
+
     fn trigger(&self, run: &RunId) -> bool {
         lock(&self.stop).get_or_insert_with(|| run.clone()) == run
     }

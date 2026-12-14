@@ -178,7 +178,9 @@ fn a_project_without_a_test_is_a_fault() {
     project.write("CMakeLists.txt", &lists);
     let (doc, exit) = project.run(&["c"]);
     assert_eq!(exit, 1, "{doc:#}");
-    assert!(doc.to_string().contains("selected no test case"), "{doc:#}");
+    assert_eq!(doc["targets"][0]["status"], "no_tests", "{doc:#}");
+    let cause = doc["diagnostics"][0]["cause"].as_str().expect("a cause");
+    assert!(cause.contains("-D<option>=ON"), "{cause}");
 }
 
 /// The project's own test file names a test once and then no more, so CTest lists it and leaves it

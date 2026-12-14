@@ -29,6 +29,12 @@ impl Repo {
     /// The error for a ref that names no commit here. In a shallow clone it says the ref may not
     /// have been fetched.
     pub(in crate::git) fn unknown_ref(&self, reference: &str) -> Box<Diagnostic> {
+        if reference == "HEAD" {
+            let why = "the repository has no commit to compare with. Commit first, or run \
+                       `fastgate gate --all`, which needs none";
+            let error = Diagnostic::error(&codes::git::UNKNOWN_REF, why);
+            return error.next("fastgate gate --all").boxed();
+        }
         let error = fail(
             &codes::git::UNKNOWN_REF,
             format!("`{reference}` names no commit here"),

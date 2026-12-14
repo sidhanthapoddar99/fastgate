@@ -397,15 +397,17 @@ pub(super) fn judged(
 }
 
 /// Cargo ended before it started a build, such as over a manifest it cannot read. Its own words say
-/// why. Without a lockfile the next command makes one, because `--locked` never writes it.
+/// why. The next command makes or mends the lockfile, because `--locked` never
+/// writes it.
 fn refused(ctx: &RunCtx<'_>, stderr: &[u8]) -> Box<Diagnostic> {
     let why = compile_error::printed(stderr, &|text| ctx.launcher.redact(text));
     let mut fault = *incomplete(ctx, "Cargo stopped before it built anything");
-    if why
-        .as_ref()
-        .is_some_and(|why| why.text.contains("cannot create the lock file"))
-    {
+    let says = |words: &str| why.as_ref().is_some_and(|why| why.text.contains(words));
+    if says("cannot create the lock file") {
         fault = fault.next("cargo generate-lockfile");
+    } else if says("cannot update the lock file") {
+        // It adds what the manifests ask for and leaves every other version as it is.
+        fault = fault.next("cargo update --workspace");
     }
     ToolError::explain(why, fault).boxed()
 }

@@ -48,10 +48,7 @@ fn a_gate_without_units_runs_the_tests_and_names_the_missing_rungs() {
         said.contains("fastgate gate passed, without lint and typecheck: the config has no unit there (exit 0)"),
         "{said}"
     );
-    assert!(
-        said.contains("warning[FG9014]: the config has no typecheck unit"),
-        "{said}"
-    );
+    assert!(!said.contains("FG9014"), "{said}");
 
     // The tests still decide.
     fs::write(sample.dir.path().join("verdict.txt"), "fail\n").unwrap();

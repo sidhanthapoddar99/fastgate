@@ -1,0 +1,182 @@
+//! What a gate prints, and the log and report it leaves for `fastgate last`.
+
+use super::{RUNGS, Report, Status, TESTS, timing};
+use crate::frame::{
+    emit::{self, Printed},
+    events::{self, LogPlace},
+    render,
+    spec::Outcome,
+};
+use crate::runview::{self, retained::READ_LIMIT};
+use fastgate_base::RunId;
+use fastgate_diag::{Diagnostic, codes::home as code};
+use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::Loaded;
+use serde_json::{Value, json};
+use std::fmt::Write as _;
+
+/// Where a gate's log and report go, and the ID that names them.
+pub(in crate::commands::gate) struct Kept {
+    id: String,
+    place: Result<LogPlace, String>,
+}
+
+impl Kept {
+    /// `None` when the config keeps no logs.
+    pub(in crate::commands::gate) fn of(
+        loaded: &Loaded,
+        home: &Home,
+        project: &ProjectId,
+        id: &RunId,
+    ) -> Option<Self> {
+        let id = id.to_string();
+        let place = runview::log_place(loaded, home, project, &id, None, false)?;
+        Some(Self { id, place })
+    }
+
+    /// `text` holds every failure, which the printed text may cut. `tests` is the test step.
+    fn save(self, mut text: String, mut doc: Value, tests: &Value) -> Result<String, String> {
+        doc["run_id"] = json!(self.id);
+        doc["text"] = json!(text);
+        runview::failure_output::write_log(&mut text, tests);
+        if emit::bounded_json_len(&doc, READ_LIMIT).is_err() {
+            for rung in doc["rungs"].as_array_mut().into_iter().flatten() {
+                rung["details"] = Value::Null;
+            }
+        }
+        events::save(self.place?, text, &doc)
+    }
+}
+
+impl Report {
+    pub(in crate::commands::gate) fn publish(
+        mut self,
+        json: bool,
+        warnings: Vec<Diagnostic>,
+    ) -> Outcome {
+        self.add(warnings);
+        let exit = self.exit();
+        let mut text = self.text(exit, false);
+        let document = self.document(exit);
+        let kept = self.kept.take().map(|kept| {
+            let tests = self.rungs[TESTS].details.as_ref().unwrap_or(&Value::Null);
+            kept.save(self.text(exit, true), document.clone(), tests)
+        });
+        let mut warned = None;
+        match kept {
+            Some(Ok(log)) if exit != 0 => {
+                let _ = writeln!(text, "log: {log}");
+            }
+            Some(Err(why)) => {
+                let why = format!("the gate's log could not be kept: {why}");
+                warned = Some(render::text(&Diagnostic::warning(&code::HOME_IO, why)));
+            }
+            _ => {}
+        }
+        if json {
+            let text = serde_json::to_string_pretty(&document).expect("gate report serializes");
+            let warned = warned.unwrap_or_default();
+            return Outcome::supervised(Printed::new(exit, text + "\n", warned));
+        }
+        let mut errors: String = self
+            .diagnostics
+            .iter()
+            .filter_map(|diag| diag["rendered"].as_str())
+            .collect();
+        errors.extend(warned);
+        Outcome::supervised(Printed::new(exit, text, errors))
+    }
+
+    fn document(&self, exit: u8) -> Value {
+        let rungs: Vec<_> = RUNGS
+            .iter()
+            .zip(&self.rungs)
+            .map(|(name, rung)| {
+                json!({
+                    "name": name, "status": rung.status, "exit_code": rung.status.exit(),
+                    "elapsed_ms": rung.elapsed_ms, "details": rung.details,
+                })
+            })
+            .collect();
+        let mut document = emit::diagnostics_envelope("gate", &[], exit);
+        document["diagnostics"] = json!(self.diagnostics);
+        document["mode"] = json!(self.mode);
+        document["base_ref"] = json!(self.base_ref);
+        document["base"] = json!(self.base);
+        document["root"] = json!(self.root);
+        document["lease"] = json!(self.lease);
+        document["rungs"] = json!(rungs);
+        let without_unit = self.without_unit();
+        if !without_unit.is_empty() {
+            document["rungs_without_unit"] = json!(without_unit);
+        }
+        if let Some(suggestions) = self
+            .insights
+            .as_ref()
+            .and_then(crate::commands::insights::suggestions)
+        {
+            document["insights"] = json!(suggestions);
+        }
+        document
+    }
+
+    /// With `whole`, the test step shows every failure, as the log of a run does.
+    fn text(&self, exit: u8, whole: bool) -> String {
+        let mut text = String::new();
+        for (name, rung) in RUNGS.iter().zip(&self.rungs) {
+            timing::rung(&mut text, name, rung);
+            match &rung.details {
+                Some(tests) if whole && tests["verdict"].is_object() => {
+                    text.push_str(&events::report_text(tests));
+                }
+                _ => text.push_str(&rung.text),
+            }
+        }
+        let verdict = match exit {
+            0 => "passed",
+            1 => "failed",
+            130 => "was interrupted",
+            _ => "could not run in full",
+        };
+        let missing = match self.without_unit().join(" and ") {
+            none if none.is_empty() => none,
+            rungs => format!(", without {rungs}: the config has no unit there"),
+        };
+        let untested = self.untested().filter(|_| exit == 0);
+        let why = untested.map(|why| format!(": {why}, so no test ran"));
+        let why = why.unwrap_or_default();
+        let _ = writeln!(text, "fastgate gate {verdict}{missing}{why} (exit {exit})");
+        if untested.is_some() {
+            text.push_str(
+                "next: fastgate gate --all runs every check, fastgate gate --delta <ref> checks \
+                 what the branch changed\n",
+            );
+        }
+        if self.show_insights
+            && let Some(snapshot) = &self.insights
+        {
+            text.push_str(&crate::commands::insights::text(snapshot));
+        }
+        text
+    }
+
+    /// Why the test step had nothing to do.
+    fn untested(&self) -> Option<&'static str> {
+        let tests = Some(&self.rungs[TESTS]).filter(|row| row.status == Status::NoWork)?;
+        Some(match tests.details.as_ref()?["nothing_changed"].as_bool() {
+            Some(true) => "nothing changed",
+            _ => "no change needs a test",
+        })
+    }
+
+    /// The rungs that checked nothing because the config has no unit for them.
+    fn without_unit(&self) -> Vec<&'static str> {
+        let mut rungs: Vec<_> = RUNGS.into_iter().zip(&self.rungs).collect();
+        rungs.retain(|(_, row)| {
+            row.details
+                .as_ref()
+                .is_some_and(|said| said["no_unit"] == true)
+        });
+        rungs.into_iter().map(|(name, _)| name).collect()
+    }
+}

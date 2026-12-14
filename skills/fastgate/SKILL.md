@@ -36,7 +36,7 @@ The installed program is the authority on every flag, key and code, because it d
 
 `fastgate gate` runs lint, typecheck, test and check in order under one machine grant. When the config has no unit for the lint or the typecheck rung, that rung shows `no-work` with an FG9014 warning, and the verdict line names it, so a green gate without units is proof for the tests alone.
 
-Name the change set every time. With no flag, `fastgate gate` checks only the uncommitted changes. On a clean tree its lint, typecheck and test rungs report `no-work`, only the check rung runs, and the gate exits 0 having checked none of the project's code. `fastgate run --changed <base>` differs: with no change it exits 3 (FG6026).
+Name the change set every time. With no flag, `fastgate gate` checks only the uncommitted changes. On a clean tree its lint, typecheck and test rungs report `no-work`, only the check rung runs, and the gate exits 0 having checked none of the project's code. Its last lines then say that no test ran. `fastgate run --changed <base>` differs: with no change it exits 3 (FG6026).
 
 | What to prove | Proof |
 |---|---|

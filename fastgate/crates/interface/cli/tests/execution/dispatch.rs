@@ -245,6 +245,38 @@ command = ["touch", "untouched.ran"]
     assert!(!root.join("untouched.ran").exists());
 }
 
+/// The target that could not run is the one to mend, so it stays the first to be named.
+#[test]
+fn a_target_stopped_for_another_one_says_so() {
+    let sample = Sample::new();
+    let root = sample.dir.path();
+    let peer = r#"runner = "command"
+command = ["sh", "-c", "sleep 10"]"#;
+    let config = format!(
+        "[share]\ncpu = '2'\n[target.a-peer]\n{peer}\n[target.web]\nrunner = 'vitest'\n\
+         [target.z-peer]\n{peer}\n"
+    );
+    std::fs::write(root.join("fastgate.toml"), config).unwrap();
+    let light = [crate::common::LIGHT_JOBS];
+    let (doc, out) = sample.json_env(&["run"], &light);
+    assert_eq!(code(&out), 3, "{doc:#}");
+    let causes: Vec<_> = doc["diagnostics"].as_array().unwrap().iter().collect();
+    let causes: Vec<_> = causes
+        .iter()
+        .map(|said| said["cause"].as_str().unwrap())
+        .collect();
+    assert!(causes[0].contains("vitest is not installed"), "{causes:#?}");
+    for cause in &causes[1..] {
+        assert!(
+            cause.ends_with("because another target could not run"),
+            "{causes:#?}"
+        );
+    }
+    assert_eq!(doc["next_action"]["command"], "npm install", "{doc:#}");
+    let text = stdout(&sample.run_env(&["run"], &light));
+    assert!(text.contains("\nnot run: a-peer, z-peer"), "{text}");
+}
+
 #[test]
 fn an_interrupt_preserves_the_passed_target_and_the_started_cancellation() {
     let sample = Sample::new();

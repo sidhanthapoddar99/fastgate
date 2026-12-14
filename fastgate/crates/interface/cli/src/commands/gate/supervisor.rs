@@ -3,7 +3,7 @@
 use super::{
     Admission, TARGET, limits,
     plan::{Inputs, Mode, Selection},
-    report::{Report, Row},
+    report::{Kept, Report, Row, TESTS},
 };
 use crate::commands::{queue, run};
 use crate::frame::spec::{Ctx, Failure};
@@ -248,6 +248,7 @@ impl Coordinator<'_, '_> {
         let loaded = &self.inputs.loaded;
         let queue = &self.queue;
         let id = RunId::generate();
+        report.kept = Kept::of(loaded, self.home, self.project, &id);
         let ask = |picked: &Picked| {
             let mut told = Vec::new();
             let (project, admission) = (self.project, self.admission);
@@ -275,7 +276,7 @@ impl Coordinator<'_, '_> {
                 ));
             }
             let outcome = tests.reused(self.ctx, &answered);
-            report.rungs[work::TESTS] = Row::outcome("run", outcome, start.elapsed());
+            report.rungs[TESTS] = Row::outcome("run", outcome, start.elapsed());
             warnings.extend(told);
             return Ok(());
         }

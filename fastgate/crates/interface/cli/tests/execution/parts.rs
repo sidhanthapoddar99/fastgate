@@ -183,7 +183,7 @@ fn a_cargo_build_failure_blocks_later_parts_even_with_the_opt_out() {
     assert_ne!(part["log"], target["log"], "{doc}");
     assert_eq!(
         doc["next_action"],
-        serde_json::json!({"kind": "fix", "location": part_log})
+        serde_json::json!({"kind": "fix", "location": "src/lib.rs:1:1"})
     );
     assert!(
         fs::read_to_string(part_log)

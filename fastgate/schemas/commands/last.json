@@ -15,7 +15,7 @@
             "report_path": {"type": "string"},
             "log_path": {"type": "string"},
             "log_available": {"type": "boolean"},
-            "report": {"$ref": "run.json"}
+            "report": {"anyOf": [{"$ref": "run.json"}, {"$ref": "gate.json"}]}
           }
         }
       },

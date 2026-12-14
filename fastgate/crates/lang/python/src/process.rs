@@ -214,5 +214,6 @@ fn cannot(why: &dyn std::fmt::Display) -> Box<Diagnostic> {
         &code::CANNOT_START,
         format!("pytest could not be started: {why}"),
     )
+    .next_from_cause()
     .boxed()
 }

@@ -155,8 +155,11 @@ fn run_selected_tests(
 ) -> Result<Outcome, Failure> {
     use crate::runview::{EmptyPlan, nothing_to_run};
     match nothing_to_run(picked) {
-        Some(EmptyPlan::IgnoredChanges | EmptyPlan::NothingChanged) => {
-            Ok(Outcome::new().field("outcome", "no-work"))
+        Some(empty @ (EmptyPlan::IgnoredChanges | EmptyPlan::NothingChanged)) => {
+            let nothing_changed = empty == EmptyPlan::NothingChanged;
+            Ok(Outcome::new()
+                .field("outcome", "no-work")
+                .field("nothing_changed", nothing_changed))
         }
         Some(EmptyPlan::NoTargets) => Err(supervisor::fault(
             "the changes selected no runnable test target",

@@ -166,3 +166,43 @@ fn the_start_line_and_heartbeat_say_unknown_rather_than_guess() {
         "… 1m00s · 0 of 1 targets done · 0 cases · unknown left"
     );
 }
+
+#[test]
+fn skipped_cases_are_named_beside_the_count() {
+    let mut doc = doc("green", Vec::new());
+    assert!(!result(&doc, 30, None).contains("skipped"));
+    doc["cases"]["skipped"] = json!(2);
+    let text = result(&doc, 30, None);
+    assert!(text.contains(" · 1,203 cases · 2 skipped · "), "{text}");
+}
+
+#[test]
+fn targets_that_did_not_run_are_named_with_the_command_that_runs_them() {
+    let mut doc = doc("red", vec![failure("a", &["no"])]);
+    doc["targets"] = json!([
+        {"name": "studio-access", "status": "failed"},
+        {"name": "peer", "status": "not_run", "state": "fail_fast_after_exec"},
+        {"name": "own", "status": "not_run"},
+    ]);
+    doc["stopped"] = json!({
+        "untouched_targets": ["e", "d", "c", "b", "a", "peer"],
+        "rerun": "fastgate run --no-fail-fast a b",
+    });
+    let text = result(&doc, 30, None);
+    let want = "\nnot run: a, b, c, d, e and 1 more · fastgate run --no-fail-fast a b\n";
+    assert!(text.contains(want), "{text}");
+}
+
+#[test]
+fn the_runs_own_place_is_never_past_the_last_one() {
+    let wait = fastgate_status::wait::QueueWait {
+        place: 2,
+        waiting: 1,
+        threads: 1,
+        memory: 1,
+        why: String::new(),
+        holders: Vec::new(),
+        start_ms: None,
+    };
+    assert_eq!(place(&wait), "2nd of 2");
+}

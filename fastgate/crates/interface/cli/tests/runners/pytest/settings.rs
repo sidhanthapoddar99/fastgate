@@ -136,6 +136,7 @@ fn no_environment_and_no_pytest_name_the_command_that_helps() {
     let ran = suite.run(&[]);
     assert_eq!(ran.exit, 3, "{:#}", ran.doc);
     ran.says("Run `uv sync`");
+    assert_eq!(ran.doc["next_action"]["command"], "uv sync");
     // A Python that has no module at all.
     let program = "#!/bin/sh\nexit 97\n";
     write(suite.0.dir.path(), ".venv/bin/python", program);

@@ -2,7 +2,7 @@
 //! document at the end. Every number comes from one of the two, so the view shows nothing an
 //! agent cannot read in `--json`, and the texts are the agent mode's own words.
 
-use super::super::agent::{self, busy_text, cases, headline, place, targets};
+use super::super::agent::{self, busy_text, cases, headline, place, skipped, targets};
 use crate::runview::failures::{self, Failure};
 use crate::runview::model::human::{count, millis};
 use crate::runview::model::{QueueSnapshot, Snapshot, State, TargetSnapshot};
@@ -237,11 +237,17 @@ fn target(doc: &Value, t: &Value, fails: &[Failure]) -> Ended {
     }
 }
 
-/// `600 cases`, or `600 cases, 3 failed` in red.
+/// `600 cases`, `600 cases, 2 skipped`, or `600 cases, 3 failed` in red.
 fn case_fact(tally: &Value) -> Option<Fact> {
     let selected = tally["selected"].as_u64()? as usize;
     Some(match tally["failed"].as_u64().unwrap_or(0) as usize {
-        0 => Fact::plain(cases(selected)),
+        0 => Fact::plain(
+            [cases(selected)]
+                .into_iter()
+                .chain(skipped(tally))
+                .collect::<Vec<_>>()
+                .join(", "),
+        ),
         f => Fact::new(
             format!("{}, {} failed", cases(selected), count(f)),
             Tone::Bad,

@@ -19,7 +19,7 @@ use fastgate_base::env::{THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
-use fastgate_workspace::config::Run;
+use fastgate_workspace::config::{Run, RunKind};
 use std::{collections::BTreeMap, time::Instant};
 
 /// One target as the run hands it over.
@@ -337,6 +337,14 @@ pub(super) fn judged(
     let verdict = {
         let _judge = fastgate_base::trace::agg_target_span("judging", ctx.target);
         let mut verdict = verdict::decide(&evidence);
+        let folders = Folders::of(ctx.root, ctx.run);
+        // The other tools' places start at the project's root already.
+        if matches!(ctx.run.kind, RunKind::Rust(_)) {
+            let places = verdict.diagnostics.iter_mut();
+            for place in places.filter_map(|said| said.location.as_mut()) {
+                place.file = folders.from_root(&place.file);
+            }
+        }
         // A failed case explains the end of its tool by itself.
         if verdict.status == TargetStatus::NotRun
             && !verdict
@@ -349,7 +357,6 @@ pub(super) fn judged(
                 _ if verdict.cases.is_empty() => Reached::Tests,
                 _ => Reached::Cases,
             };
-            let folders = Folders::of(ctx.root, ctx.run);
             let log = ctx.launcher.log_path();
             said::explain(&mut verdict.diagnostics, log, reached, folders);
         }

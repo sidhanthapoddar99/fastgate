@@ -1067,7 +1067,7 @@ fn timing_row(
 fn max_output(m: &ArgMatches) -> usize {
     // `gate` has no such flag.
     let asked = m.try_get_one::<usize>("max-output").ok().flatten();
-    asked.copied().unwrap_or(30)
+    asked.copied().unwrap_or(crate::frame::events::MAX_OUTPUT)
 }
 
 fn targets_use_cargo(config: &fastgate_workspace::config::Config, names: &[String]) -> bool {

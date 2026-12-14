@@ -192,6 +192,17 @@ fn vitest_gives_each_kind() {
     gives_each_kind_of_result("vitest", "FG_WEB_VITEST", import, &flaky);
 }
 
+/// Jest has no such switch, so there the count of the skipped cases is all that tells.
+#[test]
+#[ignore = "requires node and FG_WEB_VITEST, a node_modules folder with Vitest 3 or newer"]
+fn vitest_refuses_a_forgotten_only() {
+    let text = "import { test } from 'vitest';\ntest.only('a', () => {});\ntest('b', () => {});\n";
+    let sample = project("vitest", "FG_WEB_VITEST", &[("a.test.js", text)]);
+    let (exit, .., doc) = run(&sample, &[]);
+    assert_eq!(exit, 1, "{doc:#}");
+    assert!(doc.to_string().contains(".only"), "{doc:#}");
+}
+
 #[test]
 #[ignore = "requires node and FG_WEB_JEST, a node_modules folder with Jest 29 or 30"]
 fn jest_gives_each_kind() {

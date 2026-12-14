@@ -165,6 +165,16 @@ impl Diagnostic {
         self
     }
 
+    /// The next command is the one the cause itself tells to run, as in "Run `uv sync`".
+    pub fn next_from_cause(self) -> Self {
+        let told = self.cause.rsplit_once("Run `");
+        let told = told.and_then(|(_, rest)| Some(rest.split_once('`')?.0.to_owned()));
+        match told {
+            Some(command) => self.next(command),
+            None => self,
+        }
+    }
+
     pub fn note(mut self, note: impl Into<String>) -> Self {
         self.notes.push(note.into());
         self

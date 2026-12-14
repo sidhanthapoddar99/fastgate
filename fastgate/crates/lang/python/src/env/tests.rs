@@ -171,3 +171,29 @@ fn the_systems_python_is_the_last_choice() {
         .push(("PATH", world.at("bin").display().to_string()));
     assert_eq!(world.find(), Ok(None));
 }
+
+/// Other projects use the system's Python too, so pytest goes into one of the project's own.
+#[test]
+#[cfg(unix)]
+fn pytest_is_never_put_into_a_python_that_others_share() {
+    let world = World::new(&[]);
+    let search = Search {
+        root: world.dir.path(),
+        cwd: world.dir.path(),
+        executable: None,
+        var: &|_| None,
+        ask: &|_| Err(String::new()),
+    };
+    let python = |env: Option<&str>| Python {
+        program: "/p/bin/python".into(),
+        env: env.map(Into::into),
+    };
+    assert_eq!(
+        search.installs_pytest(&python(None)),
+        "python3 -m venv .venv && .venv/bin/python -m pip install pytest"
+    );
+    assert_eq!(
+        search.installs_pytest(&python(Some("/p"))),
+        "/p/bin/python -m pip install pytest"
+    );
+}

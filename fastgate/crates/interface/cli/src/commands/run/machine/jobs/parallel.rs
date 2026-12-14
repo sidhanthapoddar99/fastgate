@@ -479,14 +479,10 @@ impl Driver<'_, '_> {
                 .packet(job, report, u8::try_from(exit).map_err(output_fault)?)
                 .map(|packet| Settled::Judged(Box::new(packet))),
             Ok(ObservedExit::Exited(None)) if self.stop_for(&job.run) => {
-                Ok(Settled::Stopped("cancelled after payload exec".into()))
+                Ok(Settled::Stopped(self.stopped_by()))
             }
-            Ok(ObservedExit::Stopped) if verified_exec => {
-                Ok(Settled::Stopped("cancelled after payload exec".into()))
-            }
-            Ok(ObservedExit::Stopped) => {
-                Ok(Settled::NotRun("cancelled before verified exec".into()))
-            }
+            Ok(ObservedExit::Stopped) if verified_exec => Ok(Settled::Stopped(self.stopped_by())),
+            Ok(ObservedExit::Stopped) => Ok(Settled::NotRun(self.stopped_by())),
             Err(Failed::Refused(diag)) if diag.code.id == code::CANCELLED.id => {
                 Ok(Settled::NotRun(diag.cause))
             }
@@ -646,10 +642,10 @@ impl Batch {
         match self.graph.state(id) {
             None => Ok(None),
             Some(State::NotRun(_)) => Ok(Some(Settled::NotRun(
-                "the graph stopped before submission".into(),
+                "not started, because another target could not run".into(),
             ))),
             Some(State::Ready) if self.interrupted => Ok(Some(Settled::NotRun(
-                "interrupted before submission".into(),
+                "not started, because the run was interrupted".into(),
             ))),
             Some(State::Ready) if let Some(why) = self.stranded() => {
                 Ok(Some(Settled::NotRun(format!(

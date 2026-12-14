@@ -4,6 +4,7 @@ use super::{plan::Mode, supervisor::fault};
 use crate::frame::render;
 use crate::frame::{
     emit::{self, Printed},
+    events,
     spec::{Failure, Outcome},
 };
 use crate::runview::{rows, verdict};
@@ -14,12 +15,17 @@ use std::{path::PathBuf, time::Duration};
 
 mod costs;
 mod insights;
+mod publish;
 mod timing;
+
+pub(super) use publish::Kept;
 
 #[cfg(test)]
 mod tests;
 
 pub(super) const REPORT_LIMIT: usize = 4 * emit::JOB_REPORT_LIMIT;
+/// The test step's place among the gate's steps.
+pub(super) const TESTS: usize = 2;
 pub(super) const RUNGS: [&str; 4] = ["lint", "typecheck", "test", "check"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +81,9 @@ pub(super) struct Report {
     lost_stages: Option<&'static str>,
     #[serde(skip)]
     pub(super) origin: Option<crate::runview::costs::Origin>,
+    /// Where the gate's log and report are kept, once it has an ID.
+    #[serde(skip)]
+    pub(super) kept: Option<Kept>,
     #[serde(skip)]
     show_insights: bool,
     #[serde(skip)]
@@ -115,7 +124,7 @@ impl Row {
         } else {
             String::new()
         };
-        let (exit, details) = details(name, result);
+        let (exit, mut details) = details(name, result);
         let status = match exit {
             0 if details["outcome"] == "no-work" => Status::NoWork,
             0 => Status::Passed,
@@ -147,12 +156,14 @@ impl Row {
                 }
             }
         }
-        if name == "run" && status == Status::Failed {
-            test_failure(&details, &mut text);
+        let stopped = matches!(status, Status::Failed | Status::CouldNotRun);
+        if name == "run" && stopped && details["targets"].is_array() {
+            text = test_result(&mut details, exit, elapsed);
+        } else if details["no_unit"] != true {
+            // The last line names the steps that the config has no unit for.
+            let said = rows(&details, "diagnostics");
+            text.extend(said.filter_map(|diagnostic| diagnostic["rendered"].as_str()));
         }
-        text.extend(
-            rows(&details, "diagnostics").filter_map(|diagnostic| diagnostic["rendered"].as_str()),
-        );
         Self::new(status, elapsed, Some(details), text)
     }
 
@@ -181,28 +192,12 @@ impl Row {
     }
 }
 
-fn test_failure(details: &Value, text: &mut String) {
-    use crate::runview::failures;
-    use std::fmt::Write as _;
-
-    if let Some(failure) = failures::first_reported(details) {
-        let label = format!("{} / {}", failure.target, failure.case);
-        let _ = writeln!(text, "  failed case {}", verdict::single_line(&label));
-        if !failure.log.is_empty() {
-            let _ = writeln!(text, "  log: {}", verdict::single_line(&failure.log));
-        }
-    } else if let Some(log) = verdict::first_failed_build(details)
-        .map(|(_, log)| log)
-        .or_else(|| {
-            details["steps"].as_array()?.iter().find_map(|step| {
-                (step["passed"] == false)
-                    .then(|| step["log"].as_str())
-                    .flatten()
-            })
-        })
-    {
-        let _ = writeln!(text, "  log: {}", verdict::single_line(log));
-    }
+/// The test step's result as `run` prints it.
+fn test_result(details: &mut Value, exit: u8, elapsed: Duration) -> String {
+    let mut printed = Printed::new(exit, String::new(), String::new());
+    let elapsed_ms = fastgate_base::time::millis(elapsed);
+    verdict::add(&mut printed, details, elapsed_ms, None, events::Mode::Agent);
+    events::agent_result(details, events::MAX_OUTPUT, None)
 }
 
 fn details(name: &str, outcome: Result<Outcome, Failure>) -> (u8, Value) {
@@ -242,6 +237,7 @@ impl Report {
             trace: None,
             lost_stages: None,
             origin: None,
+            kept: None,
             show_insights: false,
             measured_insight_work: false,
         }
@@ -251,17 +247,6 @@ impl Report {
         self.failure = Some(3);
         self.add(error.0);
         self
-    }
-
-    /// The rungs that checked nothing because the config has no unit for them.
-    fn without_unit(&self) -> Vec<&'static str> {
-        let mut rungs: Vec<_> = RUNGS.into_iter().zip(&self.rungs).collect();
-        rungs.retain(|(_, row)| {
-            row.details
-                .as_ref()
-                .is_some_and(|said| said["no_unit"] == true)
-        });
-        rungs.into_iter().map(|(name, _)| name).collect()
     }
 
     pub(super) fn interrupted(&mut self) {
@@ -404,71 +389,5 @@ impl Report {
             return true;
         }
         self.pending_timings.take().is_some()
-    }
-
-    pub(super) fn publish(mut self, json: bool, warnings: Vec<Diagnostic>) -> Outcome {
-        self.add(warnings);
-        let exit = self.exit();
-        let without_unit = self.without_unit();
-        if json {
-            let rungs: Vec<_> = RUNGS
-                .iter()
-                .zip(&self.rungs)
-                .map(|(name, rung)| {
-                    json!({
-                        "name": name, "status": rung.status, "exit_code": rung.status.exit(),
-                        "elapsed_ms": rung.elapsed_ms, "details": rung.details,
-                    })
-                })
-                .collect();
-            let mut document = emit::diagnostics_envelope("gate", &[], exit);
-            document["diagnostics"] = json!(self.diagnostics);
-            document["mode"] = json!(self.mode);
-            document["base_ref"] = json!(self.base_ref);
-            document["base"] = json!(self.base);
-            document["root"] = json!(self.root);
-            document["lease"] = json!(self.lease);
-            document["rungs"] = json!(rungs);
-            if !without_unit.is_empty() {
-                document["rungs_without_unit"] = json!(without_unit);
-            }
-            if let Some(suggestions) = self
-                .insights
-                .as_ref()
-                .and_then(crate::commands::insights::suggestions)
-            {
-                document["insights"] = json!(suggestions);
-            }
-            let text = serde_json::to_string_pretty(&document).expect("gate report serializes");
-            return Outcome::supervised(Printed::new(exit, text + "\n", String::new()));
-        }
-        let mut text = String::new();
-        use std::fmt::Write;
-        for (name, rung) in RUNGS.iter().zip(&self.rungs) {
-            timing::rung(&mut text, name, rung);
-            text.push_str(&rung.text);
-        }
-        let verdict = match exit {
-            0 => "passed",
-            1 => "failed",
-            130 => "was interrupted",
-            _ => "could not run in full",
-        };
-        let missing = match without_unit.join(" and ") {
-            none if none.is_empty() => none,
-            rungs => format!(", without {rungs}: the config has no unit there"),
-        };
-        let _ = writeln!(text, "fastgate gate {verdict}{missing} (exit {exit})");
-        if self.show_insights
-            && let Some(snapshot) = &self.insights
-        {
-            text.push_str(&crate::commands::insights::text(snapshot));
-        }
-        let errors = self
-            .diagnostics
-            .iter()
-            .filter_map(|diag| diag["rendered"].as_str())
-            .collect();
-        Outcome::supervised(Printed::new(exit, text, errors))
     }
 }

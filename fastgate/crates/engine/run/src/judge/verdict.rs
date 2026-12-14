@@ -303,12 +303,19 @@ fn status(e: &Evidence, cases: &[Judged], diags: &mut Vec<Diagnostic>) -> Target
             ));
             TargetStatus::NotRun
         }
+        // The runner itself said why there is no case.
+        1 if cases.is_empty() && only(diags, &code::NO_TESTS) => TargetStatus::NoTests,
         1 => TargetStatus::Failed,
         2 if matches!(e.selection, Listing::Missed(_)) && errors(diags) == 1 => {
             TargetStatus::NoTests
         }
         _ => TargetStatus::NotRun,
     }
+}
+
+fn only(diags: &[Diagnostic], wanted: &fastgate_diag::Code) -> bool {
+    let mut errors = diags.iter().filter(|d| d.severity == Severity::Error);
+    errors.all(|d| d.code.id == wanted.id)
 }
 
 fn errors(diags: &[Diagnostic]) -> usize {

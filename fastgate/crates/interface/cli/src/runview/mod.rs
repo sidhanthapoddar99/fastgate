@@ -62,6 +62,9 @@ pub(crate) fn automatic_tests(loaded: &Loaded) -> impl Iterator<Item = &String> 
         })
 }
 
+/// The most targets an unknown name is answered with. `fastgate plan` lists them all.
+const MOST_NAMED: usize = 10;
+
 /// The targets named on the command line, each checked against the config.
 pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure> {
     let known: Vec<String> = loaded.config.runs.keys().cloned().collect();
@@ -70,6 +73,8 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
         let mut d = Diagnostic::error(&code::UNKNOWN_TARGET, format!("no target is named `{n}`"));
         if let Some(close) = crate::frame::suggest::closest(n, &known) {
             d = d.note(format!("closest: {close}"));
+        } else if known.len() <= MOST_NAMED {
+            d = d.note(format!("the targets are: {}", known.join(", ")));
         }
         faults.push(d);
     }

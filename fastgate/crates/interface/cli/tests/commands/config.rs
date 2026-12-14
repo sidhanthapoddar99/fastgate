@@ -108,6 +108,31 @@ fn check_exits_0_on_a_clean_config_and_2_on_errors() {
 }
 
 #[test]
+fn a_long_list_of_session_variables_is_cut() {
+    let p = Project::new(&[("fastgate.toml", TARGET)]);
+    let names: Vec<_> = (0..9).map(|n| format!("CLAUDE_CODE_X{n}")).collect();
+    let env: Vec<_> = names.iter().map(|name| (name.as_str(), "1")).collect();
+    let out = p.run(&["check"], &env);
+    let text = String::from_utf8_lossy(&out.stdout);
+    let hint = text.lines().find(|line| line.contains("session variables"));
+    let hint = hint.unwrap_or_else(|| panic!("{text}"));
+    assert_eq!(hint.matches(", ").count(), 4, "{hint}");
+    assert!(hint.contains(" more)"), "{hint}");
+}
+
+#[test]
+fn an_unknown_target_is_answered_with_the_ones_there_are() {
+    let p = Project::new(&[("fastgate.toml", TARGET)]);
+    let out = p.run(&["run", "something-else"], &[]);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(
+        stderr(&out).contains("the targets are: t"),
+        "{}",
+        stderr(&out)
+    );
+}
+
+#[test]
 fn check_with_no_project_file_exits_2() {
     let p = Project::new(&[]);
     let out = p.run(&["check"], &[]);
