@@ -9,7 +9,7 @@ curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/ins
 curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh -s -- --version 0.2.1 --to ~/bin
 ```
 
-The script checks the file against the release's `SHA256SUMS`, starts it once and only then puts it in `~/.local/bin`, or in the folder after `--to`. A failed install leaves the old program as it was. On Windows, run it in Git Bash. There is no file for a Linux with musl, such as Alpine.
+The script checks the file against the release's `SHA256SUMS`, starts it once and only then puts it in `~/.local/bin`, or in the folder after `--to`. A failed install leaves the old program as it was. On Windows, run it in Git Bash. On Linux it needs glibc 2.28 or newer, so there is no file for a Linux with musl, such as Alpine.
 
 ## Build it from a checkout
 
@@ -24,7 +24,9 @@ Put `target/release/fastgate` on `PATH`, or call it by its full path. Then run `
 
 ## Pin the version a project expects
 
-fastgate keeps no version key in `fastgate.toml`. Pin it where the project pins its other tools, and make the project's gate script refuse any other version, because a newer fastgate can select or judge differently:
+`[general] min-version = "0.2.1"` in `fastgate.toml` refuses an older fastgate (FG2035, exit 2). It sets no upper limit.
+
+To hold one exact version, let the project's gate script check it, because a newer fastgate can select or judge differently:
 
 ```sh
 want=<the version the project accepts>
@@ -46,4 +48,4 @@ have=$(fastgate --version --json | jq -r .version)
 
 ## The home
 
-fastgate keeps its state in one folder per machine, `~/.fastgate`, created on first use and readable by its owner only. `FASTGATE_HOME` moves it and must be an absolute path. Every fastgate run on the machine must use the same home on a local disk, because one home is one queue: it holds the peaks and output the queue plans with. `fastgate help home-folder` lists what it holds, and `fastgate home status` shows its state.
+fastgate keeps its state in one folder per machine, `~/.fastgate`, created on first use and readable by its owner only. `FASTGATE_HOME` moves it and must be an absolute path. Use one home on a local disk for all runs, because it holds the stored passes, the timings and the memory peaks that the queue plans with. The queue itself is one per account, so runs with two homes still share it. `fastgate help home-folder` lists what it holds, and `fastgate home status` shows its state.

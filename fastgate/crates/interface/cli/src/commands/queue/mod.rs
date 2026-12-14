@@ -31,8 +31,7 @@ fn command() -> Command {
             "Every fastgate run on the machine, from every project and worktree, takes a lease \
              on threads and memory before it builds or tests, and waits its turn while the \
              machine is full. New work is refused while a known output disk is below its floor. \
-             One home is one \
-             queue: every run on the machine must use the same home, on a local disk. Alone, \
+             Each user account has one queue, whatever home its runs use. Alone, \
              `queue` lists what runs and what waits. Reads only.",
         )
         .subcommand(

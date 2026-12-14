@@ -7,10 +7,8 @@
 # of the target it `follows`.
 
 [target.web]
-runner = "command"
+runner = "bun"
 cwd = "apps/web"
-command = ["bun", "test", "--reporter=junit", "--reporter-outfile={junit}"]
-junit = true
 owns = ["apps/web/**"]
 
 # `root` is the unit's working folder, and `executable` is relative to it.

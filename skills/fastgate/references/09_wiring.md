@@ -1,6 +1,6 @@
 # Call fastgate from a project's own gate script or CI
 
-fastgate needs no wrapper. A project that already has a gate command, such as `make check`, a `scripts/gate.sh`, or a `ctl gate` verb, calls fastgate from it and keeps three rules:
+fastgate needs no wrapper. A project that already has a gate command, such as `make check` or `scripts/gate.sh`, calls fastgate from it and keeps three rules:
 
 1. Run `fastgate check` first, because a config error makes every later answer wrong.
 2. Keep exit 3 apart from 0 and 1 all the way out, because 3 means a check did not run.
@@ -44,7 +44,7 @@ exit "$worst"
 
 ## Reading the result in a script
 
-Use the exit code for the verdict. Use `--json` when the script must say more, and read `ok`, `exit_code` and `diagnostics[].code`, `cause` and `next` (`08_json-and-exit-codes.md`). Keep the run's log: `--agent` and `--json` both name it, and `fastgate last` finds it later.
+Use the exit code for the verdict. Use `--json` when the script must say more, and read it as `08_json-and-exit-codes.md` says. Keep the run's log: `--agent` and `--json` both name it, and `fastgate last` finds it later.
 
 ## In CI
 
@@ -52,7 +52,3 @@ Use the exit code for the verdict. Use `--json` when the script must say more, a
 - `FASTGATE_HOME` must be an absolute path when you set it.
 - A fresh CI machine has an empty home, so nothing is reused and every selected target runs.
 - `--headless` prints nothing and leaves the verdict to the exit code; the log is still written.
-
-## `ctl` as one caller
-
-A repository with a `ctl` command can run fastgate from its gate verb like any other script, such as the one above. Nothing in fastgate needs `ctl`.

@@ -1,57 +1,53 @@
 # `--json` output, the event stream, and exit codes
 
-Parse fastgate's documents instead of its text, because the text is for people and may change. `fastgate help json` and `fastgate help exit-codes` are the program's own pages.
+Parse `--json` instead of the text, because the text is for people and may change.
 
-## The document every command prints
+## Use the result in a script
 
-With `--json`, every command prints one JSON document on stdout and nothing else. Every diagnostic is inside it, so stdout and stderr merged still parse. Without `--json` the output is text, piped or not; fastgate never switches format by itself.
+Branch on the exit code, or on `exit_code` in the document. They are always the same number, and the table in `SKILL.md` § Exit codes says what each means.
 
-Every document starts with the same envelope:
+- Keep 3 apart from 0 and 1. If you map 3 to 0, you report a pass that nobody proved. If you map it to 1, you send people to fix a test that never ran.
+- Do not branch on `verdict.state`, because it is `could_not_run` for exit 2 and for exit 3.
+- Do not count `failures` to find out whether a run failed. A build that fails has exit 1 and an empty `failures` list, and its cause is in `verdict.reason`.
+- Warnings never change the exit code.
 
-| Field | Meaning |
+```sh
+fastgate run --changed main --json > "$out"; code=$?      # $out: a file outside the project
+jq -r '.verdict.reason' "$out"                              # why it is not green
+jq -r '.diagnostics[] | "\(.code) \(.cause)"' "$out"        # each error and warning
+```
+
+## The document
+
+With `--json`, every command prints one JSON document on stdout. An error is a document too, with `ok: false`. `fastgate help json` lists the fields that every document has. `fastgate schema <command>` prints the full schema of one, such as `fastgate schema run`.
+
+A run that ends before any test starts leaves out fields such as `failures` and `targets`. So read `exit_code` and `diagnostics` first, because they are always there.
+
+| Command | Fields an agent reads |
 |---|---|
-| `schema_version` | the document shape's version |
-| `command` | the command path, such as `"config show"` |
-| `ok` | true only when `exit_code` is 0 |
-| `exit_code` | the process exit code |
-| `diagnostics` | each error and warning: `code`, `severity`, `exit_class`, `title`, `cause`, `location`, `next`, `notes`, and `rendered`, the text form |
-| `next` | commands that usually follow |
-
-The command's own fields sit beside the envelope. An error is the document itself, with `ok: false`. Fields are only ever added, so ignore fields and enum values you do not know. A removed or renamed field raises `schema_version`.
-
-`fastgate schema` lists the commands that have a JSON Schema, and `fastgate schema <command>` prints one, such as `fastgate schema run`. `fastgate help --json` prints every command, flag, default and example.
-
-## The fields an agent reads most
-
-| Command | Fields |
-|---|---|
-| `run` | `verdict.state` (`green`, `red`, `could_not_run`, `no_work`), `verdict.targets` (counts: `selected`, `passed`, `failed`, `cached`, `not_run`, `no_tests`), `verdict.first_failure`, `next_action`, `failures`, `log`. `effective_width`, `waiting_share` and `phases` are null when a target was stopped at work, as fail-fast does after the first failure, because nobody knows what it used |
-| `gate` | `rungs` holds each rung's `name`, `status`, `exit_code`, `elapsed_ms` and `details`. The gate runs selected checks fresh. A test rung that did not pass has the `verdict` and `next_action` of `run` in its `details`. Its `phases` and `lease` fields describe the work it admitted. |
-| `lint`, `typecheck` | `units`: each with `name`, `tool`, `status`, `version`, `findings` |
+| every command | `ok`, `exit_code`, `diagnostics` (each with `code`, `severity`, `cause`, `location`, `next`), `next` |
+| `run` | `verdict`, `next_action`, `failures`, `targets`, `log` |
+| `gate` | `rungs`, each with `name`, `status`, `exit_code`, `elapsed_ms` and `details`; `rungs_without_unit`; `lease` |
+| `lint`, `typecheck` | `units`, each with `name`, `tool`, `status`, `version` and `findings` |
+| `plan` | `run_exit`: 3 when nothing changed, 0 when every changed path is ignored, null when targets would run |
+| `why` | `explanation.selection`, and `explanation.cache` with `state` and `why` |
 | `--version` | `program` and `version` |
 
-`next_action` is the run's next move when it has one. Its `kind` is `fix` (with a `location`), `rerun`, `wait` or `setup`. A failed case has a `location` when its output names a file of the project.
+The fields of `run` in detail:
+
+| Field | Holds |
+|---|---|
+| `verdict.state` | `green`, `red`, `could_not_run` or `no_work` |
+| `verdict.reason` | why the run is not green, in one line |
+| `verdict.targets` | the counts `selected`, `passed`, `failed`, `not_run`, `no_tests` and `reused` |
+| `failures[]` | `target`, `case`, `why`, `cause`, `location`, `rerun` and `log` of each failed case |
+| `next_action` | the next move, when there is one. `kind` is `fix` (with `location`), `rerun` (with `command`), `wait` or `setup` |
+| `targets[]` | each target's `name`, `status`, `cases`, `log`, and `cache.why` for why it was reused or ran |
+
+In a gate, the `details` of the test rung hold the fields of `run`. `verdict` and `next_action` are there only when the rung did not pass. Measurements such as `phases` and `effective_width` can be null.
 
 ## The event stream
 
-`fastgate run --events` streams JSON Lines on stdout while the run goes, one record per line with `event` and `seq`:
+`fastgate run --events` prints JSON Lines while the run goes. Each line has an `event`: `start`, `wait`, `first_failure` or `summary`.
 
-| `event` | Carries |
-|---|---|
-| `start` | the run has begun |
-| `wait` | why the queue blocks the run |
-| `first_failure` | the earliest reported failure, with a location or a rerun command |
-| `summary` | the final run document in `report`, with the exit code |
-
-`wait` and `first_failure` are provisional. Only `summary` holds the verdict. A stream that ends without `summary` has no verdict, for example after an interrupt; treat it as not run. `fastgate schema run-events` prints the record schema.
-
-## Exit codes
-
-The six exit codes and their meanings are the table in `SKILL.md` § Exit codes. Two rules sit on top of them:
-
-- Any part that did not run makes the exit 3, even when the rest passed, because a check that could not run is never reported as passed.
-- Warnings never change the exit code.
-
-Each command's `--help` lists its own reasons for each code.
-
-A caller must keep 3 apart from 0 and 1. Mapping 3 to 0 reports a pass nobody proved; mapping it to 1 sends people to fix a test that never ran.
+Only `summary` holds the verdict: its `report` is the final run document. A stream that ends without a `summary` has no verdict, for example after an interrupt, so treat it as not run. `fastgate schema run-events` prints the schema.

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.2.0
+## 0.2.1
 
 The first public release.
 
@@ -10,3 +10,4 @@ The first public release.
 - One queue shares the cores and memory between every run on the machine.
 - `fastgate gate` runs lint, type checks and tests in one go.
 - Files for Linux, macOS and Windows on x86_64 and arm64, and `install.sh`.
+- An agent skill, as a Claude Code plugin and for other agents.
