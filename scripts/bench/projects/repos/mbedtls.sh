@@ -65,10 +65,18 @@ make_cold() {           # $1 = tool, $2 = checkout, $3 = cache home
   configure "$2" "$1"
 }
 
+# Five programs keep their keys in files of one name in build/tests, so they fail beside each other, and the
+# project does not tell CTest. By hand they run one after another once the rest is done.
+KEEP_APART='^psa_(its|crypto_slot_management|crypto_storage_format)'
+ctests() {
+  ctest --test-dir build -j8 -E "$KEEP_APART" || return
+  ctest --test-dir build -j1 -R "$KEEP_APART"
+}
+
 run_tool() {            # $1 = tool, $2 = checkout
   cd "$2" || return
   case $1 in
-    ctest|ccache) phase build cmake --build build -j8 && phase test ctest --test-dir build -j8 ;;
+    ctest|ccache) phase build cmake --build build -j8 && phase test ctests ;;
     fastgate*)    fastgate_run "$1" ;;
     *)            no_tool "$1" ;;
   esac

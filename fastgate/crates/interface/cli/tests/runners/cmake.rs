@@ -6,6 +6,7 @@ use project::{CONFIG, CXX_LISTS, Project, passes};
 use std::fs;
 
 mod changes;
+mod clashes;
 mod passes;
 mod project;
 

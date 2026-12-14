@@ -27,6 +27,7 @@ A case that failed once and then passed fails the run with FG6016 (exit 1), and 
 
 - Fastgate gives each built-in Rust test case one attempt.
 - For a `pytest` target, a file that fails beside other processes may run once more in the project's own order. When it passes there, the case passes with a warning, and that pass is not stored. A retry by a plugin of the project counts as a retry.
+- For a `cmake` target, a CTest test that fails beside others runs once more alone. When it passes there, the same holds, and later runs keep it apart.
 - For a command target with `junit = true`, fastgate reads retries from the JUnit report. A case counts as retried when it carries a `fastgate.retries` property above zero, or a `flakyFailure`, `flakyError`, `rerunFailure` or `rerunError` element.
 - A JUnit report can prove zero retries by recording `fastgate.retries = 0` for each passing case.
 

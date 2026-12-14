@@ -128,6 +128,7 @@ impl Project {
         projects
             .filter_map(|project| fs::read_dir(project.path().join("cmake")).ok())
             .flat_map(|folders| folders.flatten().map(|folder| folder.path()))
+            .filter(|path| path.is_dir())
             .collect()
     }
 }

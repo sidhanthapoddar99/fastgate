@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 
 /// How long a folder stays after its last run.
-pub(super) const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
+pub(crate) const KEPT: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
 /// One build folder, as a person who looks at the disk needs it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

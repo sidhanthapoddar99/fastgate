@@ -2,8 +2,10 @@
 
 use fastgate_run::CaseId;
 use fastgate_run::contract::Filter;
-use serde::Deserialize;
-use std::collections::BTreeMap;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// The group of a test whose command is not a program the project builds, such as a script.
@@ -15,18 +17,40 @@ struct Document {
     tests: Vec<Test>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 struct Test {
     name: String,
     /// Absent when CTest cannot find the program.
     #[serde(default)]
     command: Vec<String>,
+    #[serde(default)]
+    properties: Vec<Property>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Property {
+    name: String,
+    value: Value,
+}
+
+impl Test {
+    fn property(&self, name: &str) -> Option<&Value> {
+        let mut all = self.properties.iter();
+        all.find(|property| property.name == name)
+            .map(|property| &property.value)
+    }
+
+    /// Whether the test runs after `first`. CTest lists the set-up of its fixtures as such too.
+    fn after(&self, first: &Test) -> bool {
+        let before = self.property("DEPENDS").and_then(Value::as_array);
+        let mut names = before.into_iter().flatten();
+        names.any(|name| name == first.name.as_str())
+    }
 }
 
 /// CTest's tests in its own order, which is the order of its report too.
 pub(crate) struct Tests {
-    /// Each test's own name and its case ID.
-    tests: Vec<(String, CaseId)>,
+    tests: Vec<(Test, CaseId)>,
 }
 
 impl Tests {
@@ -52,7 +76,7 @@ impl Tests {
             if *count > 1 {
                 id = format!("{id} [#{count}]");
             }
-            (test.name, CaseId(id))
+            (test, CaseId(id))
         });
         Ok(Self {
             tests: tests.collect(),
@@ -63,19 +87,81 @@ impl Tests {
         self.tests.iter().map(|(_, id)| id.clone()).collect()
     }
 
-    /// The words that make CTest run only the tests `filter` takes, with the tests that set up
-    /// what those need, or `None` when it takes none. CTest counts the tests it listed.
-    pub(crate) fn selection(&self, filter: &Filter) -> Option<[String; 2]> {
-        let taken = self.tests.iter().enumerate();
-        let taken = taken.filter(|(_, (_, id))| filter.matches(id));
+    /// The tests `filter` takes.
+    pub(crate) fn chosen(&self, filter: Option<&Filter>) -> BTreeSet<&CaseId> {
+        let ids = self.tests.iter().map(|(_, id)| id);
+        ids.filter(|id| filter.is_none_or(|filter| filter.matches(id)))
+            .collect()
+    }
+
+    /// What CTest's `-I` reads to run only the tests `taken`, with the tests that set up what those
+    /// need. CTest counts the tests it listed, and drops a last line that does not end.
+    pub(crate) fn numbers(&self, taken: &BTreeSet<&CaseId>) -> String {
+        let tests = self.tests.iter().enumerate();
+        let taken = tests.filter(|(_, (_, id))| taken.contains(id));
         let numbers: Vec<String> = taken.map(|(at, _)| (at + 1).to_string()).collect();
-        let only = format!("0,0,0,{}", numbers.join(","));
-        (!numbers.is_empty()).then(|| ["-I".to_owned(), only])
+        format!("0,0,0,{}\n", numbers.join(","))
+    }
+
+    /// The tests `apart` with every test that has to run in the same call of CTest:
+    /// - one that the project runs after one of them, because it may read what that one left;
+    /// - one that sets up a fixture for them alone, because a second call would set it up again
+    ///   with no clean-up between;
+    /// - one of the same name, because the report tells those apart by their order alone.
+    pub(crate) fn with_bound<'t>(
+        &'t self,
+        mut apart: BTreeSet<&'t CaseId>,
+    ) -> BTreeSet<&'t CaseId> {
+        loop {
+            let known = apart.len();
+            let (here, others): (Vec<_>, Vec<_>) =
+                self.tests.iter().partition(|(_, id)| apart.contains(id));
+            let here: Vec<&Test> = here.into_iter().map(|(test, _)| test).collect();
+            let bound = |test: &Test| {
+                let sets_up = test.property("FIXTURES_SETUP").is_some();
+                let mut others = others.iter();
+                here.iter()
+                    .any(|known| known.name == test.name || test.after(known))
+                    || sets_up
+                        && here.iter().any(|known| known.after(test))
+                        && !others.any(|(other, _)| other.after(test))
+            };
+            let more = others.iter().filter(|(test, _)| bound(test));
+            apart.extend(more.map(|(_, id)| id));
+            if apart.len() == known {
+                return apart;
+            }
+        }
+    }
+
+    /// Whether a failure of the test may come from one beside it. The project itself may keep every
+    /// other test away, and the report of a second attempt could not tell two tests of one name
+    /// apart.
+    pub(crate) fn may_clash(&self, id: &CaseId) -> bool {
+        self.find(id).is_some_and(|(test, _)| {
+            let serial = test.property("RUN_SERIAL") == Some(&Value::Bool(true));
+            !serial && self.only(&test.name).is_some()
+        })
+    }
+
+    /// A digest of the test's command and properties, the same in each of `places`: the folders
+    /// that another checkout has elsewhere. `None` for a test that CTest does not list.
+    pub(crate) fn definition(&self, id: &CaseId, places: [&Path; 2]) -> Option<String> {
+        let mut text = serde_json::to_string(&self.find(id)?.0).ok()?;
+        for place in places {
+            // CMake writes every path with `/`.
+            text = text.replace(&place.to_string_lossy().replace('\\', "/"), "");
+        }
+        Some(fastgate_base::hex::encode(&Sha256::digest(text)[..12]))
+    }
+
+    fn find(&self, id: &CaseId) -> Option<&(Test, CaseId)> {
+        self.tests.iter().find(|(_, known)| known == id)
     }
 
     /// The case of the test that `name` alone names.
     pub(crate) fn only(&self, name: &str) -> Option<&CaseId> {
-        let mut named = self.tests.iter().filter(|(own, _)| own == name);
+        let mut named = self.tests.iter().filter(|(test, _)| test.name == name);
         let (_, id) = named.next()?;
         named.next().is_none().then_some(id)
     }
@@ -83,8 +169,8 @@ impl Tests {
     /// The case IDs of the tests of one name, in CTest's order.
     pub(crate) fn of_name(&self) -> BTreeMap<&str, Vec<&CaseId>> {
         let mut names: BTreeMap<&str, Vec<&CaseId>> = BTreeMap::new();
-        for (name, id) in &self.tests {
-            names.entry(name).or_default().push(id);
+        for (test, id) in &self.tests {
+            names.entry(&test.name).or_default().push(id);
         }
         names
     }

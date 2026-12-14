@@ -7,22 +7,20 @@ use crate::build::{Builder, Built, Stop};
 use crate::folder::{Folder, upkeep};
 use crate::listing::Tests;
 use crate::project::{COMPILERS, Project, compiler, environment, read_env};
-use crate::report;
-use fastgate_base::fs::claimed::Claimed;
+use call::{Ended, Place};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
-    Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx, RunEnd, Runner,
-    ToolObservation,
+    Capabilities, Executed, Filter, Grain, Listing, ResultSink, RunCtx, Runner, ToolObservation,
 };
 use fastgate_run::session::Phase;
-use fastgate_run::{CaseResult, Reported};
+use fastgate_run::{CaseId, CaseResult, Reported};
 use fastgate_workspace::config::Suite;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::time::Instant;
 
-/// The report's name in the folder CTest writes it to.
-const REPORT: &str = "ctest.xml";
+mod apart;
+mod call;
 
 pub(crate) struct CmakeRunner<'a> {
     pub suite: &'a Suite,
@@ -45,12 +43,12 @@ impl Runner for CmakeRunner<'_> {
         _phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed {
-        let width = fastgate_run::width::test_width(self.suite.threads, ctx.width).to_string();
-        let built = match self.build(ctx, &width) {
+        let width = fastgate_run::width::test_width(self.suite.threads, ctx.width);
+        let built = match self.build(ctx, width) {
             Ok(built) => built,
             Err(stop) => return stop.into(),
         };
-        let mut executed = match self.test(ctx, &built, &width, filter, sink) {
+        let mut executed = match self.test(ctx, &built, width, filter, sink) {
             Ok(executed) => executed,
             Err(fault) => Executed::stopped(*fault),
         };
@@ -61,7 +59,7 @@ impl Runner for CmakeRunner<'_> {
 }
 
 impl CmakeRunner<'_> {
-    fn build(&self, ctx: &RunCtx<'_>, width: &str) -> Result<Built, Stop> {
+    fn build(&self, ctx: &RunCtx<'_>, width: u32) -> Result<Built, Stop> {
         let all = (self.builds)()?;
         upkeep::expire(&all);
         let env = environment(&ctx.run.env);
@@ -76,7 +74,7 @@ impl CmakeRunner<'_> {
             ctx,
             project: &self.project,
             env: &env,
-            width: width.to_owned(),
+            width: width.to_string(),
         };
         let _build = fastgate_base::trace::target_span("cmake_build", ctx.target);
         builder.build(folder)
@@ -139,122 +137,52 @@ impl CmakeRunner<'_> {
         &self,
         ctx: &RunCtx<'_>,
         built: &Built,
-        width: &str,
+        width: u32,
         filter: Option<&Filter>,
         sink: &mut dyn ResultSink,
     ) -> fastgate_diag::Result<Executed> {
         let tests = self.list(ctx, built)?;
         let ids = tests.ids();
-        let only = match filter.map(|filter| tests.selection(filter)) {
-            Some(None) => return Ok(Executed::new(Listing::Cases(ids), None, Vec::new())),
-            Some(Some(only)) => only.to_vec(),
-            None => Vec::new(),
-        };
+        let chosen = tests.chosen(filter);
+        if filter.is_some() && chosen.is_empty() {
+            return Ok(Executed::new(Listing::Cases(ids), None, Vec::new()));
+        }
         if ids.is_empty() {
-            let nothing = RunEnd {
-                exit: Some(0),
-                killed: false,
-                report: Report::Read(Vec::new()),
-                crashed: false,
-                no_cases: true,
-            };
+            let nothing = Ended::of_nothing().end;
             return Ok(Executed::new(
                 Listing::Cases(ids),
                 Some(nothing),
                 vec![no_tests(ctx, &built.dir)],
             ));
         }
-        let takes = |row: &CaseResult| filter.is_none_or(|filter| filter.matches(&row.id));
-        let end = self.run(ctx, built, (&tests, width, &only), &takes, sink)?;
+        let place = Place {
+            ctx,
+            built,
+            tests: &tests,
+            width,
+        };
+        let (end, warnings) = self.run(&place, &chosen, sink)?;
         let rows = end.report.rows().unwrap_or_default();
-        Ok(Executed::new(
-            Listing::Cases(selected(ids, rows, filter)),
-            Some(end),
-            Vec::new(),
-        ))
-    }
-
-    /// Runs the tests, and keeps the rows `takes` takes. CTest adds the tests that set up what a
-    /// chosen one needs.
-    fn run(
-        &self,
-        ctx: &RunCtx<'_>,
-        built: &Built,
-        (tests, width, only): (&Tests, &str, &[String]),
-        takes: &dyn Fn(&CaseResult) -> bool,
-        sink: &mut dyn ResultSink,
-    ) -> fastgate_diag::Result<RunEnd> {
-        let scratch = ctx.scratch.producer();
-        let scratch = scratch.map_err(|why| fault(ctx, &why.to_string()))?;
-        let folder = Claimed::claim(&scratch.path().join("work"));
-        let folder = folder.map_err(|why| fault(ctx, &why))?;
-        let mut words: Vec<String> = vec![
-            format!("-j{width}"),
-            "--no-tests=error".into(),
-            "--output-junit".into(),
-            folder.path().join(REPORT).display().to_string(),
-        ];
-        if let Some(cap) = ctx.case_cap() {
-            words.extend(["--timeout".into(), format!("{:.3}", cap.as_secs_f64())]);
-        }
-        words.extend_from_slice(only);
-        // What a failed test printed is in the report, so it must not mix with CTest's own lines.
-        let quiet = [("CTEST_OUTPUT_ON_FAILURE".to_owned(), "0".to_owned())];
-        let _run = fastgate_base::trace::target_span("ctest", ctx.target);
-        let argv = self.ctest(built, &words);
-        let ended = ctx
-            .launcher
-            .run(&argv, &quiet, ctx.target_cap(), &mut |line| {
-                if let Some(row) = report::line(line, tests).filter(takes) {
-                    sink.case(row);
-                }
-                true
-            })?;
-        ctx.launcher.freeze()?;
-        let report = read(&folder, tests, takes);
-        for row in report.rows().unwrap_or_default() {
-            if matches!(row.reported, Reported::Failed | Reported::TimedOut) {
-                ctx.launcher.note(&row.log_block());
-            }
-        }
-        Ok(RunEnd {
-            exit: ended.exit,
-            killed: ended.killed,
-            report,
-            crashed: ended.exit.is_none() && !ended.killed,
-            no_cases: false,
-        })
+        let cases = Listing::Cases(selected(ids, rows, filter));
+        let mut executed = Executed::new(cases, Some(end), Vec::new());
+        executed.warnings = warnings;
+        Ok(executed)
     }
 }
 
-fn read(folder: &Claimed, tests: &Tests, takes: &dyn Fn(&CaseResult) -> bool) -> Report {
-    let text = match folder.read(REPORT) {
-        Ok(Some(bytes)) => String::from_utf8(bytes).map_err(|why| why.to_string()),
-        Ok(None) => return Report::Missing,
-        Err(why) => Err(why),
-    };
-    match text.and_then(|text| report::rows(&text, tests)) {
-        Ok(mut rows) => {
-            rows.retain(takes);
-            Report::Read(rows)
-        }
-        Err(why) => Report::Unreadable(why),
-    }
+fn failed(row: &CaseResult) -> bool {
+    matches!(row.reported, Reported::Failed | Reported::TimedOut)
 }
 
 /// The cases to judge. A disabled test, or one that asked to be skipped, is no failure to CTest, so
 /// it is counted as skipped beside the others. When nothing else was chosen it stays, and has no
 /// result, because then nothing ran.
-fn selected(
-    ids: Vec<fastgate_run::CaseId>,
-    rows: &[CaseResult],
-    filter: Option<&Filter>,
-) -> Vec<fastgate_run::CaseId> {
-    let skipped = |id: &fastgate_run::CaseId| {
+fn selected(ids: Vec<CaseId>, rows: &[CaseResult], filter: Option<&Filter>) -> Vec<CaseId> {
+    let skipped = |id: &CaseId| {
         let mut rows = rows.iter();
         rows.any(|row| row.id == *id && row.reported == Reported::Skipped)
     };
-    let chosen = |id: &&fastgate_run::CaseId| filter.is_none_or(|filter| filter.matches(id));
+    let chosen = |id: &&CaseId| filter.is_none_or(|filter| filter.matches(id));
     if ids.iter().filter(chosen).all(skipped) {
         return ids;
     }

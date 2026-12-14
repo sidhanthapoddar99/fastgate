@@ -1,0 +1,219 @@
+//! Tests that cannot run beside each other, in a project that plain `ctest` passes.
+
+use super::project::{CONFIG, Project, passes};
+use crate::common::assert_reused;
+use serde_json::Value;
+use std::fs;
+
+/// `one` and `two` want one file, and `reader` reads what both left.
+const LISTS: &str = "
+cmake_minimum_required(VERSION 3.15)
+project(fixture C)
+enable_testing()
+add_executable(share share.c)
+foreach(test one two calm reader)
+  add_test(NAME ${test} COMMAND share ${test})
+endforeach()
+set_tests_properties(reader PROPERTIES DEPENDS \"one;two\")
+";
+
+/// Notes the start and the end of each test, and fails in the ways that its name asks for.
+const SHARE: &str = r#"
+#include <fcntl.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+static void note(const char *name, const char *what) {
+    FILE *journal = fopen("journal", "a");
+    fprintf(journal, "%s %s\n", name, what);
+    fclose(journal);
+}
+static int test(const char *name) {
+    if (!strncmp(name, "fail", 4)) return 1;
+    if (!strcmp(name, "slow")) sleep(20);
+    if (!strcmp(name, "reader")) return access("one", R_OK) || access("two", R_OK);
+    if (strcmp(name, "one") && strcmp(name, "two") && strcmp(name, "three")) return 0;
+    int shared = open("shared", O_CREAT | O_EXCL, 0600);
+    if (shared < 0) {
+        creat("beaten", 0600);
+        return 1;
+    }
+    /* Long enough for the other one to start, also on a busy machine. */
+    for (int waited = 0; waited < 20 && access("beaten", F_OK); waited++) usleep(100000);
+    close(shared);
+    unlink("beaten");
+    unlink("shared");
+    return close(creat(name, 0600));
+}
+int main(int count, char **words) {
+    note(words[1], "starts");
+    int failed = test(words[1]);
+    note(words[1], "ends");
+    return failed;
+}
+"#;
+
+fn project(lists: &str) -> Option<Project> {
+    Project::new(&[("CMakeLists.txt", lists), ("share.c", SHARE)])
+}
+
+/// A project with the tests `tests` beside one that passes. `properties` is said for each.
+fn lists(tests: &str, properties: &str) -> String {
+    let more = format!(
+        "foreach(test {tests})\n  add_test(NAME ${{test}} COMMAND share ${{test}})\n  \
+         {properties}\nendforeach()\n"
+    );
+    format!(
+        "{}{more}",
+        LISTS.replace("one two calm reader", "calm").replace(
+            "set_tests_properties(reader PROPERTIES DEPENDS \"one;two\")\n",
+            "",
+        )
+    )
+}
+
+fn log(doc: &Value) -> String {
+    let path = doc["targets"][0]["log"].as_str().expect("a log");
+    fs::read_to_string(path).expect("the log")
+}
+
+/// What the tests of the last run noted, in order.
+fn journal(project: &Project) -> Vec<String> {
+    let path = project.folders()[0].join("build/journal");
+    let text = fs::read_to_string(&path).expect("a journal");
+    fs::remove_file(path).expect("an old journal");
+    text.lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn tests_that_share_a_file_pass_with_a_warning_and_then_run_apart() {
+    let Some(project) = project(LISTS) else {
+        return;
+    };
+    let run = || project.run(&["--cache", "c"]);
+    let first = run();
+    passes(&first);
+    let said = first.0["diagnostics"].to_string();
+    assert!(said.contains("FG6016"), "{said}");
+    assert!(said.contains("failed beside other tests"), "{said}");
+    assert!(said.contains("`RESOURCE_LOCK` or `RUN_SERIAL`"), "{said}");
+    assert!(log(&first.0).contains("once more, alone"));
+    let lost = match said.contains("`share one`") {
+        true => "one",
+        false => "two",
+    };
+    journal(&project);
+
+    // The first run gave no pass to reuse, and the second looks at no test twice.
+    let second = run();
+    passes(&second);
+    assert!(!second.0["diagnostics"].to_string().contains("FG6016"));
+    let noted = journal(&project);
+    assert_eq!(noted.len(), 8, "{noted:?}");
+    let apart = [
+        format!("{lost} starts"),
+        format!("{lost} ends"),
+        "reader starts".into(),
+        "reader ends".into(),
+    ];
+    assert_eq!(noted[4..], apart, "{noted:?}");
+    assert_reused(&run().0, &["c"]);
+}
+
+#[test]
+fn a_project_that_keeps_its_tests_apart_gets_one_call_again() {
+    // Two of the three fail, and each would meet the other again in a wide second call.
+    let lists = lists("one two three", "");
+    let Some(project) = project(&lists) else {
+        return;
+    };
+    let calls = || {
+        let run = project.run(&["c"]);
+        passes(&run);
+        let calls = log(&run.0).matches("Total Test time").count();
+        (calls, run.0["diagnostics"].to_string().contains("FG6016"))
+    };
+    assert_eq!(calls(), (2, true));
+    assert_eq!(calls(), (2, false));
+    let lock = "set_tests_properties(one two three PROPERTIES RESOURCE_LOCK shared)\n";
+    project.write("CMakeLists.txt", &format!("{lists}{lock}"));
+    assert_eq!(calls(), (1, false));
+}
+
+#[test]
+fn a_test_that_fails_alone_too_is_red_and_gets_one_second_attempt() {
+    let Some(project) = project(&lists("failing", "")) else {
+        return;
+    };
+    let red = |args: &[&str], again: bool| {
+        let (doc, exit) = project.run(args);
+        assert_eq!((exit, &doc["cases"]["failed"]), (1, &1.into()), "{doc:#}");
+        let log = log(&doc);
+        assert_eq!(log.contains("once more"), again, "{log}");
+        assert!(!doc.to_string().contains("FG6016"), "{doc:#}");
+    };
+    // Alone it has nothing to clash with.
+    red(&["c", "--case", "share failing"], false);
+    red(&["c"], true);
+    red(&["c"], false);
+    project.write(
+        "share.c",
+        &SHARE.replace(
+            "return 1;\n    if (!strcmp(name, \"slow",
+            "return 0;\n    if (!strcmp(name, \"slow",
+        ),
+    );
+    passes(&project.run(&["c"]));
+    project.write("share.c", SHARE);
+    red(&["c"], true);
+}
+
+#[test]
+fn some_failures_get_no_second_attempt() {
+    let many: Vec<String> = (0..21).map(|at| format!("fail{at}")).collect();
+    for (tests, properties, failed) in [
+        // A second one could take as long again.
+        (
+            "slow",
+            "set_tests_properties(slow PROPERTIES TIMEOUT 0.3)",
+            1,
+        ),
+        // Nothing ran beside it.
+        (
+            "fail",
+            "set_tests_properties(fail PROPERTIES RUN_SERIAL ON)",
+            1,
+        ),
+        // So many would take too long one after another.
+        (many.join(" ").as_str(), "", 21),
+    ] {
+        let Some(project) = project(&lists(tests, properties)) else {
+            return;
+        };
+        let (doc, exit) = project.run(&["c"]);
+        assert_eq!(
+            (exit, &doc["cases"]["failed"]),
+            (1, &failed.into()),
+            "{doc:#}"
+        );
+        let log = log(&doc);
+        assert!(!log.contains("once more, alone"), "{log}");
+        assert_eq!(log.contains("too many"), failed > 20, "{log}");
+    }
+}
+
+/// So a failure there is the test's own.
+#[test]
+fn one_thread_is_the_projects_own_order() {
+    let Some(project) = project(LISTS) else {
+        return;
+    };
+    project.write("fastgate.toml", &format!("{CONFIG}threads = 1\n"));
+    let run = project.run(&["c"]);
+    passes(&run);
+    assert!(!run.0.to_string().contains("FG6016"), "{:#}", run.0);
+    project.write("CMakeLists.txt", &lists("failing", ""));
+    let (doc, exit) = project.run(&["c"]);
+    assert_eq!(exit, 1, "{doc:#}");
+    assert!(!log(&doc).contains("once more"), "{}", log(&doc));
+}

@@ -4,6 +4,7 @@
 
 mod build;
 mod changes;
+mod clashes;
 mod folder;
 mod inputs;
 mod listing;
