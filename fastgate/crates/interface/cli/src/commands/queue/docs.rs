@@ -28,12 +28,19 @@ const LEASE: EnvVar = EnvVar {
 
 const HOME_ONLY: &[EnvVar] = &[HOME, RUNTIME, PRIVATE];
 
+const RAM: EnvVar = EnvVar {
+    name: fastgate_base::env::TMPFS_DIR_ENV,
+    meaning: "on Linux, the folder in RAM for the temporary files and the live logs of a run",
+    default: Some("/tmp, or /dev/shm where /tmp is on disk, and the logs go to the home"),
+};
+
 /// Every variable the queue reads, and those it sets in a run, so a run's own variables never draw
 /// the unknown-variable warning.
 pub(super) const ENV: &[EnvVar] = &[
     HOME,
     RUNTIME,
     PRIVATE,
+    RAM,
     LEASE,
     EnvVar {
         name: fastgate_base::env::THREADS_ENV,

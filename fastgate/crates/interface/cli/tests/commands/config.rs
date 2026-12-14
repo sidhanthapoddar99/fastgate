@@ -263,6 +263,8 @@ fn an_unknown_fastgate_variable_is_a_warning() {
     let out = p.run(&["config", "show"], &[("FASTGATE_TEIR", "heavy")]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
     assert!(stderr(&out).contains("warning[FG2023]"), "{}", stderr(&out));
+    let out = p.run(&["config", "show"], &[("FASTGATE_TMPFS_DIR", "/dev/shm")]);
+    assert!(!stderr(&out).contains("FG2023"), "{}", stderr(&out));
 }
 
 #[test]

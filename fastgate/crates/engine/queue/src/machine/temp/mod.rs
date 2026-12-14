@@ -19,7 +19,7 @@ use fastgate_schedule::model::{FORMAT, Registration, TempLimits};
 use rustix::fd::OwnedFd;
 use rustix::fs::{self, Dir, FileType, Mode, OFlags};
 use serde::{Deserialize, Serialize};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::unix::ffi::OsStrExt;
@@ -30,6 +30,9 @@ const DATA: &str = "data";
 const SCRATCH: &str = "scratch";
 const LOGS: &str = "logs";
 const PREFIX: &str = "run-";
+/// Where a run's temporary folders go. Some systems keep `/tmp` on disk, and every Linux has
+/// `/dev/shm` in RAM.
+const USUAL: [&str; 2] = ["/tmp", "/dev/shm"];
 #[cfg(test)]
 const MIB: u64 = 1 << 20;
 
@@ -142,11 +145,25 @@ impl TempRun {
     }
 }
 
+/// The folder that holds every run's temporary folders: the one the user names, or the first of
+/// `usual` that lies in RAM.
+fn base(named: Option<OsString>, usual: &[&str]) -> PathBuf {
+    if let Some(named) = named {
+        return named.into();
+    }
+    let in_ram = |folder: &&&str| {
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
+        let folder = fs::open(**folder, flags, Mode::empty());
+        folder.is_ok_and(|folder| is_tmpfs(&folder).unwrap_or(false))
+    };
+    PathBuf::from(usual.iter().find(in_ram).unwrap_or(&usual[0]))
+}
+
 fn open_root(create: bool) -> io::Result<(PathBuf, OwnedFd)> {
-    let base = std::env::var_os(TMPFS_DIR_ENV).map_or_else(|| PathBuf::from("/tmp"), PathBuf::from);
+    let base = base(std::env::var_os(TMPFS_DIR_ENV), &USUAL);
     let invalid = || {
         io::Error::other(format!(
-            "{} must be a private or sticky tmpfs directory",
+            "{} must be a private or sticky tmpfs directory. Set {TMPFS_DIR_ENV} to one",
             base.display()
         ))
     };

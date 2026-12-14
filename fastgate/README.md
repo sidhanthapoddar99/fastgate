@@ -110,9 +110,10 @@ fastgate checks the filesystems that hold the checkout, its known outputs,
 and fastgate's files. If free space is still below the floor after any
 configured reclamation, the run exits 3 and names the blocked filesystem.
 
-On Linux, set `FASTGATE_TMPFS_DIR` to an absolute path to an existing
-private or sticky directory on tmpfs. Fastgate uses it for the lease's
-`TMPDIR` and to stage target and preparation logs. It charges this space
+On Linux, a run's `TMPDIR` lies in RAM: in `/tmp`, or in `/dev/shm` where `/tmp`
+is on disk. Set `FASTGATE_TMPFS_DIR` to an absolute path to an existing
+private or sticky directory on tmpfs to choose another one. Fastgate then also
+stages target and preparation logs there. It charges this space
 to the same run grant and publishes the bounded logs under
 `FASTGATE_HOME/logs` as work finishes. The coordinator's progress log
 continues to stream to the home. Fastgate makes no mounts.
