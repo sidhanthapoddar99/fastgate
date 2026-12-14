@@ -1,5 +1,6 @@
 //! The selected work a supervised worker may replay.
 
+use super::spec::Ctx;
 use fastgate_link::{Link, report::Report};
 use fastgate_run::verdict_cache::Answered;
 use fastgate_schedule::model::Limits;
@@ -209,6 +210,17 @@ pub(crate) struct JobEvidence {
     pub stale_shared_build: Option<fastgate_run::verdict_cache::StaleSharedBuild>,
 }
 
+/// In a worker, before it checks a seal or writes: takes over what Cargo said to the command so
+/// far, which its stdout holds from the offset `start` on.
+pub(crate) fn receive_known(ctx: &Ctx, start: usize) {
+    if ctx.run_worker.is_some()
+        && let Some(handed) = fastgate_link::report::handed()
+        && let Some(known) = handed.get(start..)
+    {
+        fastgate_lang_rust::cargo::receive(known);
+    }
+}
+
 /// The effective recipe used for admission. It travels only in the worker's anonymous
 /// report file, before the worker clears that file to write the result. Nothing derived
 /// from credentials goes to argv, the environment or the durable job record.
@@ -245,10 +257,12 @@ impl Recipe {
         Ok(Self(digest.finalize().into()))
     }
 
-    /// A report sealed with this recipe, for a worker to take as its stdout. `name` tells the
-    /// reports apart where the link names them.
+    /// A report sealed with this recipe, for a worker to take as its stdout. It also hands the
+    /// worker what Cargo said to this command so far. `name` tells the reports apart where the link
+    /// names them.
     pub(crate) fn report(&self, name: &std::ffi::CStr) -> io::Result<Report> {
-        Report::create(Link::host(), name, &self.0)
+        let known = fastgate_lang_rust::cargo::answers();
+        Report::create(Link::host(), name, &self.0, &known)
     }
 
     /// In the worker: checks that its stdout holds this recipe's seal, then empties it.

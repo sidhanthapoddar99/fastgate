@@ -16,12 +16,11 @@
 //! [`funding`] says.
 
 pub(super) mod funding;
-mod globs;
 
 use super::cargo::{GuardedBuild, Stream, capture_streamed, guarded_build};
 use super::pool::slots::Member;
 use crate::jobs::Funding;
-use crate::metadata::runner::Metadata;
+use crate::metadata::{proof, runner::Metadata};
 use crate::stale_guard::ObservedInputs;
 use fastgate_base::fs::flock::FileLock;
 use fastgate_diag::StaleBuildGuard;
@@ -30,7 +29,7 @@ use fastgate_exec::process::drain::Watch;
 use fastgate_run::contract::{BuilderCompiler, RunCtx, SharedBuild};
 use fastgate_run::process::{Captured, Ended};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
@@ -444,7 +443,7 @@ pub(super) fn wait_for(
 
 /// A record's name: what it belongs to, such as one run, and everything that makes Cargo build
 /// something else.
-pub(super) fn key(
+pub(crate) fn key(
     owner: &str,
     cwd: &Path,
     argv: &[String],
@@ -497,7 +496,7 @@ pub(super) fn process_variables(
 /// The variables Cargo, rustc and rustup read, with the value Cargo gets: the target's own when it
 /// sets one, else the process's. The width variables are left out, because they change how many
 /// jobs Cargo runs and never what it builds, and each worker of a run has its own.
-fn cargo_variables<'a>(
+pub(crate) fn cargo_variables<'a>(
     process: impl Iterator<Item = (OsString, OsString)>,
     own: impl Fn(&str) -> Option<&'a str>,
 ) -> BTreeMap<OsString, OsString> {
@@ -639,44 +638,9 @@ fn executables(stdout: &str) -> Option<BTreeMap<PathBuf, Value>> {
     Some(files)
 }
 
-/// The identity of the workspace manifest, the folders its member globs could pick, the lockfile
-/// and every package manifest Cargo's metadata names, or `None` when one of them cannot be read or
-/// a glob reaches too far to list.
+/// What the metadata answer `stdout` rests on, as [`proof::workspace`] says.
 fn manifests(stdout: &str) -> Option<BTreeMap<PathBuf, Value>> {
-    #[derive(Deserialize)]
-    struct Answer {
-        workspace_root: PathBuf,
-        packages: Vec<Package>,
-    }
-    #[derive(Deserialize)]
-    struct Package {
-        manifest_path: PathBuf,
-    }
-    let answer: Answer = serde_json::from_str(stdout).ok()?;
-    let root_manifest = answer.workspace_root.join("Cargo.toml");
-    let folders = globs::member_folders(&answer.workspace_root, &root_manifest)?;
-    let mut files = BTreeMap::new();
-    for package in answer.packages {
-        let id = identity(&package.manifest_path)?;
-        files.insert(package.manifest_path, id);
-    }
-    let lockfile = answer.workspace_root.join("Cargo.lock");
-    files.insert(lockfile.clone(), identity_or_absent(&lockfile)?);
-    // Last, because the root may be a package too, and its plain identity would drop the folders.
-    let workspace = json!({ "file": identity(&root_manifest)?, "members": folders });
-    files.insert(root_manifest, workspace);
-    Some(files)
-}
-
-fn identity_or_absent(path: &Path) -> Option<Value> {
-    match std::fs::symlink_metadata(path) {
-        Ok(meta) => {
-            let id = fastgate_base::fs::inspect::Identity::from_path(path, &meta).ok()?;
-            serde_json::to_value(id).ok()
-        }
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(Value::Null),
-        Err(_) => None,
-    }
+    proof::workspace(&serde_json::from_str(stdout).ok()?, None)
 }
 
 fn identity(path: &Path) -> Option<Value> {
@@ -727,28 +691,6 @@ mod tests {
             &BTreeMap::new(),
             process,
         )
-    }
-
-    #[test]
-    fn a_root_that_is_a_package_still_shows_a_new_member_folder() {
-        let dir = tempfile::tempdir().unwrap();
-        let root = dir.path();
-        let package = "[package]\nname = 'root'\n";
-        std::fs::create_dir_all(root.join("crates/a")).unwrap();
-        std::fs::write(root.join("crates/a/Cargo.toml"), package).unwrap();
-        let manifest = root.join("Cargo.toml");
-        let workspace = format!("{package}[workspace]\nmembers = ['crates/*']\n");
-        std::fs::write(&manifest, workspace).unwrap();
-        let answer = json!({
-            "workspace_root": root,
-            "packages": [{ "manifest_path": manifest }],
-        })
-        .to_string();
-        let before = manifests(&answer).unwrap();
-        assert_eq!(manifests(&answer).unwrap(), before);
-        std::fs::create_dir_all(root.join("crates/b")).unwrap();
-        std::fs::write(root.join("crates/b/Cargo.toml"), package).unwrap();
-        assert_ne!(manifests(&answer).unwrap(), before);
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use super::report::{Capture, Report, SEAL, Taken, echo_seal, verify_portable};
+use super::report::{Capture, Report, SEAL, Taken, echo_seal, handed_in, verify_portable};
 use super::{Link, birth_of, is_parent, same_process, this_process};
 use std::fs::File;
 use std::io::{Read, Seek, Write};
@@ -25,7 +25,7 @@ fn contents(report: &mut File) -> Vec<u8> {
 #[test]
 fn a_sealed_report_is_verified_then_empty_so_the_worker_writes_from_the_start() {
     for &link in Link::every() {
-        let report = Report::create(link, c"fastgate-test-report", &SEALED).unwrap();
+        let report = Report::create(link, c"fastgate-test-report", &SEALED, b"").unwrap();
         let mut writer = report.try_clone().unwrap();
         verify(link, &writer).unwrap_or_else(|e| panic!("{link:?}: {e}"));
         writer.write_all(b"result").unwrap();
@@ -35,9 +35,33 @@ fn a_sealed_report_is_verified_then_empty_so_the_worker_writes_from_the_start() 
 }
 
 #[test]
+fn what_a_report_hands_over_is_read_before_the_seal_is_checked_and_never_reported() {
+    for &link in Link::every() {
+        let report = Report::create(link, c"fastgate-test-report", &SEALED, b"known").unwrap();
+        let mut writer = report.try_clone().unwrap();
+        let handed = handed_in(writer.try_clone().unwrap());
+        assert_eq!(&handed.unwrap()[SEAL..], b"known", "{link:?}");
+        verify(link, &writer).unwrap_or_else(|e| panic!("{link:?}: {e}"));
+        writer.write_all(b"result").unwrap();
+        let mut file = report.into_file();
+        assert_eq!(contents(&mut file), b"result", "{link:?}");
+    }
+}
+
+#[test]
+fn a_worker_writes_after_what_it_was_handed_without_a_seal() {
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(b"known").unwrap();
+    let handed = handed_in(file.try_clone().unwrap());
+    assert_eq!(handed.as_deref(), Some(&b"known"[..]));
+    file.write_all(b" result").unwrap();
+    assert_eq!(contents(&mut file), b"known result");
+}
+
+#[test]
 fn a_report_with_another_seal_is_refused_and_nothing_of_it_survives() {
     for &link in Link::every() {
-        let report = Report::create(link, c"fastgate-test-report", &[9; SEAL]).unwrap();
+        let report = Report::create(link, c"fastgate-test-report", &[9; SEAL], b"old").unwrap();
         let mut file = report.into_file();
         let error = verify(link, &file).expect_err("a foreign seal");
         assert_eq!(

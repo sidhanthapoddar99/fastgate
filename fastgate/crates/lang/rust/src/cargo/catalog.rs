@@ -1,6 +1,6 @@
 //! One bounded Cargo inventory per consulted workspace.
 
-use super::{ChangedPath, graph::Graph};
+use super::{ChangedPath, graph::Graph, known::Question};
 use crate::metadata::{Query, graph::Metadata};
 use fastgate_exec::process::capture::Session;
 use std::cell::OnceCell;
@@ -109,8 +109,24 @@ impl<'a> Catalog<'a> {
         let deadline = *self
             .deadline
             .get_or_insert_with(|| Instant::now() + TIMEOUT);
-        if Instant::now() >= deadline {
-            return Err(Starved);
+        let remaining = deadline
+            .checked_duration_since(Instant::now())
+            .filter(|left| !left.is_zero())
+            .ok_or(Starved)?;
+        let query = Query {
+            offline: true,
+            resolve,
+        };
+        let Some(name) = manifest.to_str() else {
+            return Ok(None);
+        };
+        let words = query.args(name);
+        // Only the full answer takes longer than its proof.
+        let question = resolve
+            .then(|| Question::new(self.root, &words, remaining))
+            .flatten();
+        if let Some(inventory) = question.as_ref().and_then(Question::known) {
+            return Ok(Graph::new(inventory, manifest, &self.changes));
         }
         let session = self
             .session
@@ -118,14 +134,7 @@ impl<'a> Catalog<'a> {
             .as_ref()
             .ok_or(Starved)?;
         let mut command = Command::new("cargo");
-        let query = Query {
-            offline: true,
-            resolve,
-        };
-        command
-            .current_dir(self.root)
-            .args(query.words())
-            .arg(manifest);
+        command.current_dir(self.root).args(&words);
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .ok_or(Starved)?;
@@ -141,6 +150,9 @@ impl<'a> Catalog<'a> {
         };
         if resolve && inventory.resolve.is_none() {
             return Ok(None);
+        }
+        if let Some(question) = question {
+            question.keep(&inventory);
         }
         Ok(Graph::new(inventory, manifest, &self.changes))
     }

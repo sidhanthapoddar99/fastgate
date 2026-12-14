@@ -3,6 +3,8 @@
 //! toolchain or a run's launcher, and reads the answer through its own view here, which requires
 //! only the fields that caller uses.
 
+pub(crate) mod proof;
+
 /// What to ask Cargo for.
 #[derive(Clone, Copy)]
 pub struct Query {
@@ -41,12 +43,12 @@ impl Query {
 /// and targets, and the resolved graph when it was asked for. Output missing any other field is
 /// still read, so a Cargo that leaves out a field this reader does not use still answers.
 pub mod graph {
-    use serde::Deserialize;
+    use serde::{Deserialize, Serialize};
     use std::collections::BTreeSet;
     use std::path::PathBuf;
 
     /// A Cargo workspace as the crate graph reads it.
-    #[derive(Deserialize)]
+    #[derive(Clone, Serialize, Deserialize)]
     pub struct Metadata {
         pub workspace_root: PathBuf,
         pub workspace_members: BTreeSet<String>,
@@ -57,7 +59,7 @@ pub mod graph {
     }
 
     /// One package of the workspace or of its dependency graph.
-    #[derive(Deserialize)]
+    #[derive(Clone, Serialize, Deserialize)]
     pub struct Package {
         pub id: String,
         pub name: String,
@@ -70,14 +72,14 @@ pub mod graph {
     }
 
     /// A package's declared dependency.
-    #[derive(Deserialize)]
+    #[derive(Clone, Serialize, Deserialize)]
     pub struct Dependency {
         pub name: String,
         pub path: Option<PathBuf>,
     }
 
     /// One build target of a package.
-    #[derive(Deserialize)]
+    #[derive(Clone, Serialize, Deserialize)]
     pub struct Target {
         pub src_path: PathBuf,
         pub name: String,
@@ -87,13 +89,13 @@ pub mod graph {
     }
 
     /// The resolved dependency graph.
-    #[derive(Deserialize)]
+    #[derive(Clone, Serialize, Deserialize)]
     pub struct Resolve {
         pub nodes: Vec<Node>,
     }
 
     /// One package's resolved dependencies, by package ID.
-    #[derive(Deserialize)]
+    #[derive(Clone, Serialize, Deserialize)]
     pub struct Node {
         pub id: String,
         pub dependencies: Vec<String>,

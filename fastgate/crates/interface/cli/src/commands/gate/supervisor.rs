@@ -20,6 +20,7 @@ use fastgate_queue::{
 use fastgate_schedule::{Cap, Class, Wait};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::git::Repo;
+use std::io::Write;
 use std::time::{Duration, Instant};
 
 mod settle;
@@ -36,6 +37,7 @@ pub(super) fn run(
     let loaded = run::session_environment::load(args)?;
     let repo = Repo::open(&loaded.root)?;
     if let Some(worker) = &ctx.run_worker {
+        crate::frame::worker::receive_known(ctx, 0);
         // The supervisor holds the checkout lock for its worker.
         let selection = Selection::make(loaded, repo, mode)?;
         return work(ctx, args, mode, worker, selection, report);
@@ -320,8 +322,11 @@ fn launch_worker(
     interrupt: &Interrupt,
     report: &mut Report,
 ) -> Result<(), Failure> {
-    // Only the inherited stdout handle reaches the worker.
-    let capture = tempfile::tempfile().map_err(io_fault)?;
+    // Only the inherited stdout handle reaches the worker. It first holds what Cargo said to this
+    // gate so far, and the worker's report goes on after it.
+    let mut capture = tempfile::tempfile().map_err(io_fault)?;
+    let known = fastgate_lang_rust::cargo::answers();
+    capture.write_all(&known).map_err(io_fault)?;
     let writer = capture.try_clone().map_err(io_fault)?;
     let mut argv = crate::frame::worker_args(plan).map_err(io_fault)?;
     argv.splice(1..1, super::git_target::handoff_args());
@@ -335,6 +340,7 @@ fn launch_worker(
         |_| |_: &std::path::Path| {},
     );
     report.await_stages();
+    let capture = (capture, known.len() as u64);
     settle::settle(report, capture, launched, interrupt, lease.memory())
 }
 

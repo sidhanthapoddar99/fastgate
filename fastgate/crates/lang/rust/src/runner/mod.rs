@@ -12,7 +12,7 @@ mod lock_wait;
 mod native;
 mod pool;
 mod pretty;
-mod shared;
+pub(crate) mod shared;
 mod test_profile;
 
 use fastgate_base::fs::inspect::Identity;

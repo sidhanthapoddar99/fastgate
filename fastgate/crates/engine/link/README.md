@@ -7,7 +7,7 @@ The link between a coordinator and the worker it starts: the worker's sealed rep
 | Module | What it gives |
 |---|---|
 | crate root | `Link` (`Native` on Linux: a memfd report and an abstract socket checked by its peer's credentials; `Portable` everywhere: a temporary-file report and an append-only event file per worker in a private folder; `host`, `every`), and the parent proof: `this_process`, `birth_of`, `same_process` and `is_parent` |
-| `report` | `Report`, a report sealed with the run's recipe, and `verify_stdout`, the worker's check of that seal; `Capture`, a report of fixed capacity, and `Taken` |
+| `report` | `Report`, a report sealed with the run's recipe, `handed`, what the coordinator put in it for the worker, and `verify_stdout`, the worker's check of that seal; `Capture`, a report of fixed capacity, and `Taken` |
 | `events` | `EventTail`, `EventSink`, `Endpoint`, `Drained` and `LINE_LIMIT`: live event lines from a worker |
 
 The `test-link` feature lets `FG_TEST_LINK=portable` pick the portable link on Linux in `Link::host`, so the portable report and event file run there too, and adds `events::write_raw` for tests. Only test builds turn it on, and a test in `fastgate-exec` fails any shipped build that turns on a `test-…` feature.

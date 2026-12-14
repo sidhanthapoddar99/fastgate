@@ -5,6 +5,7 @@
 
 mod busy;
 mod gates;
+mod metadata;
 
 use super::super::Fixture;
 use super::{NAMES, assert_only_ran, counted, executions, run_all, workspace};

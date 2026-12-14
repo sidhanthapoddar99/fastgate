@@ -22,7 +22,7 @@ pub use answered::{Answer, Answered, Asked, Moved};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
-pub use tools::SharedMetadata;
+pub use tools::{SharedMetadata, run as ask_tool};
 
 use crate::language::Languages;
 use crate::session::{Report, TargetReport, run_redactor};

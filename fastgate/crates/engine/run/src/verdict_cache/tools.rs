@@ -127,7 +127,7 @@ impl Answers {
                     std::thread::sleep(self.run_delay);
                 }
             }
-            let result = run(query, env);
+            let result = run(query, env, LIMIT);
             if let Ok(answer) = &result {
                 let mut recorded = self.recorded.lock().unwrap_or_else(PoisonError::into_inner);
                 recorded.record(&self.keys, query, effective, env, answer);
@@ -138,7 +138,12 @@ impl Answers {
     }
 }
 
-fn run(query: &ToolQuery, env: &BTreeMap<String, String>) -> Result<String, String> {
+/// What the tool of `query` prints in the environment `env` alone, within `limit`.
+pub fn run(
+    query: &ToolQuery,
+    env: &BTreeMap<String, String>,
+    limit: Duration,
+) -> Result<String, String> {
     let _tools = fastgate_base::trace::span("cache_tool_probe");
     let failed = |why: &str| format!("`{} {}` {why}", query.program, query.args.join(" "));
     let mut command = Command::new(&query.program);
@@ -163,7 +168,7 @@ fn run(query: &ToolQuery, env: &BTreeMap<String, String>) -> Result<String, Stri
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
-    let end = Instant::now() + LIMIT;
+    let end = Instant::now() + limit;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),

@@ -6,14 +6,15 @@ use crate::frame::spec::Failure;
 use fastgate_queue::{Ended, launch::Interrupt};
 use std::fs::File;
 
+/// Settles `report` from the `capture` file, where the worker's own output starts at the offset.
 pub(super) fn settle(
     report: &mut Report,
-    capture: File,
+    capture: (File, u64),
     launched: fastgate_diag::Result<Option<fastgate_queue::Finished>>,
     interrupt: &Interrupt,
     grant: u64,
 ) -> Result<(), Failure> {
-    let captured = Captured::read(capture);
+    let captured = Captured::read(capture.0, capture.1);
     if interrupt.requested() {
         if let Ok(captured) = captured {
             captured.recover(report);

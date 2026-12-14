@@ -51,8 +51,9 @@ pub(super) struct Captured {
 }
 
 impl Captured {
-    pub(super) fn read(mut file: File) -> Result<Self, Failure> {
-        file.rewind().map_err(io_fault)?;
+    /// Reads what the worker wrote to `file` from offset `start` on.
+    pub(super) fn read(mut file: File, start: u64) -> Result<Self, Failure> {
+        file.seek(io::SeekFrom::Start(start)).map_err(io_fault)?;
         // One copy in the checkpoints and another in the final report.
         let limit = 2 * REPORT_LIMIT + 4096;
         let Some(bytes) = read_at_most(file, limit).map_err(io_fault)? else {

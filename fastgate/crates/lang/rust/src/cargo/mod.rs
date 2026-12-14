@@ -4,6 +4,9 @@
 mod catalog;
 mod graph;
 pub mod hints;
+mod known;
+
+pub use known::{answers, receive};
 
 use catalog::Catalog;
 use fastgate_workspace::config::{Loaded, Run, RunKind, RustBuild, RustScope};

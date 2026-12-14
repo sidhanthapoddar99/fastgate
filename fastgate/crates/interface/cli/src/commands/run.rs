@@ -365,6 +365,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     if write_cap.is_some() {
         refuse_write_cap(guard)?;
     }
+    crate::frame::worker::receive_known(ctx, fastgate_link::report::SEAL);
     let mut picked = runview::pick(loaded, m)?;
     let filter = filter_of(m);
     if filter.is_some() {

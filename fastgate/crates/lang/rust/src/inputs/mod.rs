@@ -57,15 +57,23 @@ pub(crate) fn shared_configs(unit: &Unit, root: &Path) -> Result<BTreeSet<PathBu
     Ok(watched)
 }
 
-/// Every Cargo config Cargo would read from `cwd` when it runs with `env`, in its folders up and
-/// in the home `env` gives it, with the files they include, absent ones included. A home `env`
-/// does not place is an error, because Cargo would read a config this cannot name.
+/// [`cargo_configs_from`] for the environment `env`.
 pub(crate) fn cargo_configs(
     cwd: &Path,
     env: &BTreeMap<String, String>,
 ) -> Result<BTreeSet<PathBuf>, String> {
-    let mut configs = BTreeSet::new();
     let given = |name: &str| crate::toolchain::configured(env, name).map(std::ffi::OsString::from);
+    cargo_configs_from(cwd, given)
+}
+
+/// Every Cargo config Cargo would read from `cwd` when it runs with the variables `given`, in its
+/// folders up and in the home they give it, with the files they include, absent ones included. A
+/// home that they do not place is an error, because Cargo would read a config this cannot name.
+pub(crate) fn cargo_configs_from(
+    cwd: &Path,
+    given: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Result<BTreeSet<PathBuf>, String> {
+    let mut configs = BTreeSet::new();
     cargo::watch_from(cwd, given, &mut configs)?
         .ok_or("the target's environment places no Cargo home")?;
     Ok(configs)

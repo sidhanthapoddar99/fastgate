@@ -2,8 +2,9 @@
 //! stdout, so nothing derived from the run's recipe goes to argv, the environment or a file anyone
 //! else can name.
 //!
-//! [`Report`] starts with a 32-byte seal. The worker checks the seal before it writes, then empties
-//! the file, so a worker started for an older recipe cannot report for a newer one. [`Capture`] has
+//! [`Report`] starts with a 32-byte seal, and what the coordinator hands the worker may follow it.
+//! The worker checks the seal before it writes, then empties the file, so a worker started for an
+//! older recipe cannot report for a newer one. [`Capture`] has
 //! a fixed capacity, and a report that reaches it is refused.
 
 use super::Link;
@@ -15,6 +16,9 @@ use std::process::Stdio;
 /// The length of a report's seal.
 pub const SEAL: usize = 32;
 
+/// The most that a coordinator hands a worker in its report.
+const HANDED: u64 = 32 << 20;
+
 const CHANGED: &str = "the execution recipe changed while the job waited";
 
 /// A report that starts with a seal the worker must find there.
@@ -24,9 +28,10 @@ pub struct Report {
 }
 
 impl Report {
-    /// A new report holding `seal` at offset 0, with the shared offset left at 0. `name` names the
-    /// native link's memfd, so a reader of `/proc/<pid>/fd` can tell the reports apart.
-    pub fn create(link: Link, name: &CStr, seal: &[u8; SEAL]) -> io::Result<Report> {
+    /// A new report holding `seal` at offset 0 and `handed` after it, with the shared offset left
+    /// at 0. `name` names the native link's memfd, so a reader of `/proc/<pid>/fd` can tell the
+    /// reports apart.
+    pub fn create(link: Link, name: &CStr, seal: &[u8; SEAL], handed: &[u8]) -> io::Result<Report> {
         let file = match link {
             #[cfg(target_os = "linux")]
             Link::Native => {
@@ -36,6 +41,7 @@ impl Report {
                     rustix::fs::MemfdFlags::CLOEXEC,
                 )?);
                 file.write_all_at(seal, 0)?;
+                file.write_all_at(handed, SEAL as u64)?;
                 file
             }
             Link::Portable => {
@@ -43,6 +49,7 @@ impl Report {
                 use std::io::Write;
                 let mut file = tempfile::tempfile()?;
                 file.write_all(seal)?;
+                file.write_all(handed)?;
                 file.rewind()?;
                 file
             }
@@ -64,6 +71,23 @@ impl Report {
     pub fn into_file(self) -> File {
         self.file
     }
+}
+
+/// In the worker, before it checks a seal or writes: all that its coordinator put in its report, a
+/// seal included. `None` when that is too much, and for a stdout that cannot be read back.
+pub fn handed() -> Option<Vec<u8>> {
+    let report = stdout_file().ok()?;
+    reads_back(&report).ok()?.then(|| handed_in(report))?
+}
+
+/// Reads all of `report` and leaves the shared offset where it was.
+pub(super) fn handed_in(mut report: File) -> Option<Vec<u8>> {
+    let offset = report.stream_position().ok()?;
+    report.rewind().ok()?;
+    let mut bytes = Vec::new();
+    let read = (&mut report).take(HANDED + 1).read_to_end(&mut bytes);
+    report.seek(io::SeekFrom::Start(offset)).ok()?;
+    (read.ok()? as u64 <= HANDED).then_some(bytes)
 }
 
 /// In the worker: checks that its stdout starts with `seal`, then empties it so the worker's own
