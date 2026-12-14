@@ -3,10 +3,11 @@
 //! two say that something decides the result that no key holds.
 
 use super::verdict::purge;
-use super::{Attempt, Results, unavailable};
+use super::{Attempt, Results, read, unavailable, write_ordinary};
 use crate::Unkeyable;
 use crate::maintenance::{LockMode, record_disable_locked, with_ordinary};
 use fastgate_base::fs::atomic;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
@@ -40,6 +41,22 @@ impl Results {
     /// Whether the files of `target` moved during a run of the last month.
     pub fn files_move(&self, target: &str) -> bool {
         beside(&self.disabled(target), "moved-").is_ok_and(|mark| remembered(&mark))
+    }
+
+    /// The files that the last run of `target` wrote again with the content that they had. Once can
+    /// be a person who undid an edit while the tests ran. Twice in a row is the suite itself.
+    pub fn rewrites(&self, target: &str) -> BTreeSet<PathBuf> {
+        let kept = beside(&self.disabled(target), "rewrites-").ok();
+        kept.and_then(|path| read(&path)).unwrap_or_default()
+    }
+
+    /// Keeps `files` in the place of what the run before wrote. Without them the next run stores no
+    /// pass, so a failure to write them costs that alone.
+    pub fn keep_rewrites(&self, target: &str, files: &BTreeSet<PathBuf>) {
+        let path = beside(&self.disabled(target), "rewrites-").ok();
+        if let Some((path, bytes)) = path.zip(serde_json::to_vec(files).ok()) {
+            let _ = write_ordinary(&path, &bytes);
+        }
     }
 
     /// Deletes every stored pass of the attempt's target, because a fresh run of one of them, over

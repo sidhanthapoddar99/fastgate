@@ -188,6 +188,7 @@ Every error code, its exit code and its title:
   FG6035  3  the run built outside the project's build lanes
   FG6036  3  the files of a reused pass changed during the run
   FG6037  3  a stored pass did not hold
+  FG6038  3  a run writes a file that its pass depends on
   FG7001  3  Docker is not available
   FG7002  3  a Docker command failed
   FG7003  3  the test server did not accept connections in time

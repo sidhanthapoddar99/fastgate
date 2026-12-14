@@ -136,9 +136,23 @@ impl RunInputs {
         self.stamps.dedup();
     }
 
-    pub fn verify_verdict_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
+    /// The files of the checkout that a command wrote again, until the later look `after`, with the
+    /// content that they had.
+    pub fn rewritten(&self, after: &Self) -> BTreeSet<PathBuf> {
+        let both = self.whole.as_ref().zip(after.whole.as_ref());
+        both.map(|(whole, after)| whole.rewritten(after))
+            .unwrap_or_default()
+    }
+
+    /// Nothing moved until the later look `after`. The target may write the files of `own` again
+    /// with the content that they had.
+    pub fn verify_verdict_unchanged(
+        &self,
+        after: &Self,
+        own: &BTreeSet<PathBuf>,
+    ) -> Result<(), Unkeyable> {
         match (&self.whole, &after.whole) {
-            (Some(whole), Some(after)) => whole.verify_unchanged(after)?,
+            (Some(whole), Some(after)) => whole.verify_unchanged(after, own)?,
             (None, None) => {}
             _ => {
                 return Err(refusal(

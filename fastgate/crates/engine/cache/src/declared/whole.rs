@@ -14,6 +14,7 @@ use fastgate_workspace::select::Pattern;
 use kept::{Kept, kept, reads};
 use made::Made;
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
@@ -85,15 +86,25 @@ impl Whole {
     }
 
     /// Nothing that the key holds moved until the later look `after`, also no edit that was undone.
-    pub(super) fn verify_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
+    /// A step before the target, or the target itself for the files of `own`, may write a file again
+    /// with the content that it had.
+    pub(super) fn verify_unchanged(
+        &self,
+        after: &Self,
+        own: &BTreeSet<PathBuf>,
+    ) -> Result<(), Unkeyable> {
+        let again = self.rewritten(after);
         let counts = |path: &&PathBuf| {
-            (self.kept.holds(path) || after.kept.holds(path)) && !self.rewritten(after, path)
+            !again.contains(*path) || !self.made.holds(path) && !own.contains(*path)
         };
         let head = Path::new(HEAD_LOG);
-        let mut moved = after.moved.iter().filter(|path| *path != head);
-        if let Some(path) = moved.find(counts) {
+        if let Some(path) = self.moved(after).find(counts) {
             let shown = path.display();
             return Err(refusal(&match self.kept.files.file(path) {
+                Some(_) if again.contains(path) => format!(
+                    "`{shown}` was written during the command and holds what it held before. If \
+                     the next run writes it too, its pass is stored"
+                ),
                 Some(_) => format!("`{shown}` changed during the command"),
                 None => format!(
                     "`{shown}` appeared during the command. If a run writes it, add it to \
@@ -101,12 +112,11 @@ impl Whole {
                 ),
             }));
         }
-        if let Some(path) = self.ignored.moved(&after.ignored).first() {
+        if let Some((path, name)) = self.ignored_moved(after) {
             return Err(refusal(&format!(
-                "the ignored `{}` changed during the command. If no test reads it, add `{}` to \
+                "the ignored `{}` changed during the command. If no test reads it, add `{name}` to \
                  `[cache] exclude`",
-                path.display(),
-                after.ignored.line(path)
+                path.display()
             )));
         }
         if after.moved.iter().any(|path| path == head) {
@@ -120,10 +130,19 @@ impl Whole {
         Ok(())
     }
 
-    /// A step before the target wrote the file again with the content that it had.
-    fn rewritten(&self, after: &Self, path: &Path) -> bool {
-        let file = |whole: &Self| whole.kept.files.file(path);
-        self.made.holds(path) && file(self) == file(after)
+    /// The files of the key that moved until the later look `after`.
+    fn moved<'a>(&'a self, after: &'a Self) -> impl Iterator<Item = &'a PathBuf> {
+        let held = |path: &&PathBuf| self.kept.holds(path) || after.kept.holds(path);
+        let moved = after.moved.iter();
+        moved
+            .filter(|path| *path != Path::new(HEAD_LOG))
+            .filter(held)
+    }
+
+    /// Those of them that something wrote again with the content that they had.
+    pub(super) fn rewritten(&self, after: &Self) -> BTreeSet<PathBuf> {
+        let same = |path: &&PathBuf| self.kept.files.file(path) == after.kept.files.file(path);
+        self.moved(after).filter(same).cloned().collect()
     }
 
     /// Feeds what [`Whole::verify_unchanged`] compares into `hash`.
@@ -139,6 +158,14 @@ impl Whole {
                 self.kept.files.revisions(&keep)
             }
         });
+    }
+
+    /// The first path that Git ignores and that moved until the later look `after`, with the name
+    /// that `[cache] exclude` takes to leave it out.
+    pub fn ignored_moved(&self, after: &Self) -> Option<(PathBuf, String)> {
+        let path = self.ignored.moved(&after.ignored).first()?.clone();
+        let name = after.ignored.line(&path);
+        Some((path, name))
     }
 
     /// A path that Git ignores and that changed at or after the time `since`, with the name that

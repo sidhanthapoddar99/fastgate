@@ -23,6 +23,14 @@ deleted, so the next run runs it fresh. When each run writes such a file, the ta
 keeps no pass from then on and runs each time, until `[cache] exclude` names the
 file or its folder. Exclude only what no test reads.
 
+A target whose own tests write such a file keeps no pass either:
+
+- an ignored file or folder, such as a database that grows with each run. FG6038
+  names it, and the name that `[cache] exclude` takes;
+- a file that Git tracks and that the tests write back as it was. The first run keeps
+  no pass, because a person may have undone an edit. When the next run writes the
+  same file back too, its pass is kept.
+
 ## Nothing declared (`cache-inputs = "auto"`, the default)
 
 The key holds the whole checkout, also what lies above the project's own folder:

@@ -93,7 +93,7 @@ pub struct Run<'a> {
     shadow: Option<shadow::Ledger>,
     /// Which matching passes are run fresh to verify them.
     checks: Checks,
-    /// What to tell a person about the stored passes that did not hold.
+    /// What to tell a person about the passes that did not hold or cannot be stored.
     wrong: Vec<Diagnostic>,
     /// The targets whose matching pass is always run fresh to verify it.
     drawn: BTreeSet<String>,
@@ -142,7 +142,8 @@ pub type Notes = BTreeMap<String, VerdictNote>;
 /// target's shadow record.
 #[derive(Default)]
 pub struct Finished {
-    /// What the run tells a person about a stored pass that a fresh run did not repeat.
+    /// What the run tells a person about a stored pass that a fresh run did not repeat, or one
+    /// that each run keeps from being stored.
     pub wrong: Vec<Diagnostic>,
     pub notes: Notes,
     pub shadow: BTreeMap<String, Shadow>,
@@ -420,7 +421,12 @@ impl<'a> Run<'a> {
             );
         }
         let pass = self.proved_pass(target);
-        let unchanged = pending.before.verify_unchanged(&after);
+        let known = self.store.rewrites(&target.name);
+        let unchanged = pending.before.verify_unchanged(&after, &known);
+        let again = pending.before.inputs.rewritten(&after.inputs);
+        if again != known {
+            self.store.keep_rewrites(&target.name, &again);
+        }
         let proved = pass.as_ref().map(|(pass, _)| pass);
         // A red check deletes the pass although the run moved a file, because the files as they
         // were still have the key of that pass.
@@ -428,6 +434,9 @@ impl<'a> Run<'a> {
             && let Some(why) = self.check(target, &pending, (proved, unchanged.is_ok()))
         {
             return Ok(why);
+        }
+        if unchanged.is_err() && pass.is_some() {
+            self.tell_what_it_writes(&target.name, &pending.before, &after);
         }
         unchanged?;
         if let Some(why) = self.moves_each_run(&target.name, &pending.before) {
@@ -487,6 +496,25 @@ impl<'a> Run<'a> {
             return Ok("the pass could not be stored");
         }
         Ok("the report did not prove a complete zero-retry pass")
+    }
+
+    /// Says which ignored file keeps `target` from ever reusing a pass. A person has to decide
+    /// whether a test reads it, so it is told where they read the verdict.
+    fn tell_what_it_writes(&mut self, target: &str, before: &Snapshot, after: &Snapshot) {
+        let both = before.inputs.whole().zip(after.inputs.whole());
+        let Some((path, name)) = both.and_then(|(before, after)| before.ignored_moved(after))
+        else {
+            return;
+        };
+        let shown = run_redactor(&self.loaded.config, None).apply(&path.display().to_string());
+        self.wrong.push(Diagnostic::warning(
+            &fastgate_diag::codes::run::RUN_WRITES_INPUT,
+            format!(
+                "`{shown}` changed while `{target}` ran, and Git ignores it, so the pass is not \
+                 kept and the next run starts `{target}` again. If no test reads what an earlier \
+                 run left there, add `{name}` to `[cache] exclude`"
+            ),
+        ));
     }
 
     /// Up to three of the target's files that changed after the run began.

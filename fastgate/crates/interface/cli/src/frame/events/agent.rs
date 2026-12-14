@@ -252,11 +252,14 @@ fn stale_guard_lines(doc: &Value) -> Vec<String> {
 
 /// Run-level warnings that must appear in the compact plain-text report even when a log is kept.
 fn warning_lines(doc: &Value) -> Vec<String> {
-    use fastgate_diag::codes::run::{BUILDS_NOT_SHARED, SHARED_BUILD_CHANGED, STORED_PASS_WRONG};
-    const SHOWN: [&str; 3] = [
+    use fastgate_diag::codes::run::{
+        BUILDS_NOT_SHARED, RUN_WRITES_INPUT, SHARED_BUILD_CHANGED, STORED_PASS_WRONG,
+    };
+    const SHOWN: [&str; 4] = [
         SHARED_BUILD_CHANGED.id,
         BUILDS_NOT_SHARED.id,
         STORED_PASS_WRONG.id,
+        RUN_WRITES_INPUT.id,
     ];
     doc["diagnostics"]
         .as_array()

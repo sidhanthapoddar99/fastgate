@@ -12,7 +12,7 @@ use fastgate_cache::{
 use fastgate_workspace::config::{Loaded, RunKind, Step, keys::target::CacheInputs};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     path::PathBuf,
     sync::Arc,
@@ -37,8 +37,13 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
-    pub(super) fn verify_unchanged(&self, after: &Self) -> Result<(), Unkeyable> {
-        self.inputs.verify_verdict_unchanged(&after.inputs)?;
+    /// `own` are the files that the target may write again with the content that they had.
+    pub(super) fn verify_unchanged(
+        &self,
+        after: &Self,
+        own: &BTreeSet<PathBuf>,
+    ) -> Result<(), Unkeyable> {
+        self.inputs.verify_verdict_unchanged(&after.inputs, own)?;
         if self.toolchain_digest() != after.toolchain_digest() {
             return Err(Unkeyable("the toolchain changed during the command".into()));
         }

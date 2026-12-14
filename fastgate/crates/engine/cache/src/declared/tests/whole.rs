@@ -69,7 +69,7 @@ impl Checkout {
         let before = collect(&listing);
         change(self);
         let after = collect(&listing.next(deadline()).unwrap());
-        let checked = before.verify_verdict_unchanged(&after);
+        let checked = before.verify_verdict_unchanged(&after, &BTreeSet::new());
         checked.err().map(|why| why.0)
     }
 }
@@ -171,7 +171,7 @@ fn a_change_during_the_run_names_its_file_also_when_it_was_undone() {
         now.write("beside.txt", "two");
         now.write("beside.txt", "one");
     };
-    says(&undone, "`beside.txt` changed");
+    says(&undone, "`beside.txt` was written during the command");
     says(&|now| now.write("new.txt", ""), "`new.txt` appeared");
     says(&|now| now.remove("new.txt"), "`new.txt` changed");
     says(
