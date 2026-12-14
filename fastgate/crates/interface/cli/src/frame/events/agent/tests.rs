@@ -13,7 +13,7 @@ fn printed() -> Printed {
 
 fn failure(case: &str, cause: &[&str]) -> Value {
     json!({
-        "target": "studio-access",
+        "target": "portal-access",
         "case": case,
         "status": "failed",
         "why": "failed",
@@ -23,8 +23,8 @@ fn failure(case: &str, cause: &[&str]) -> Value {
         "cause_cut": false,
         "same_cause": [],
         "same_cause_count": 0,
-        "rerun": format!("fastgate run studio-access --case '{case}'"),
-        "log": "/runs/r/studio-access.log",
+        "rerun": format!("fastgate run portal-access --case '{case}'"),
+        "log": "/runs/r/portal-access.log",
     })
 }
 
@@ -42,7 +42,7 @@ fn doc(state: &str, failures: Vec<Value>) -> Value {
         "next_action": if failed > 0 { json!({"kind": "fix", "location": "src/grants.rs:88"}) } else { Value::Null },
         "cases": {"selected": 1203, "passed": 1203 - failed, "failed": failed},
         "failures": failures,
-        "targets": [{"name": "studio-access"}],
+        "targets": [{"name": "portal-access"}],
         "effective_width": 3.8,
         "waiting_share": 0.35,
         "width": 32,
@@ -91,11 +91,11 @@ fn a_red_run_shows_each_failure_in_at_most_six_lines_under_the_cap() {
     );
     assert_eq!(
         lines[1],
-        "✗ studio-access grants::case_0 src/grants.rs:88 left 3, right 4"
+        "✗ portal-access grants::case_0 src/grants.rs:88 left 3, right 4"
     );
     assert_eq!(
         lines[4],
-        "  rerun: fastgate run studio-access --case 'grants::case_0'"
+        "  rerun: fastgate run portal-access --case 'grants::case_0'"
     );
     assert!(
         lines
@@ -180,7 +180,7 @@ fn skipped_cases_are_named_beside_the_count() {
 fn targets_that_did_not_run_are_named_with_the_command_that_runs_them() {
     let mut doc = doc("red", vec![failure("a", &["no"])]);
     doc["targets"] = json!([
-        {"name": "studio-access", "status": "failed"},
+        {"name": "portal-access", "status": "failed"},
         {"name": "peer", "status": "not_run", "state": "fail_fast_after_exec"},
         {"name": "own", "status": "not_run"},
     ]);

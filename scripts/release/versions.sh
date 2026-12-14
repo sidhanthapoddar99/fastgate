@@ -23,8 +23,8 @@
 # trigger, such as an engine's input hash, extends this step and records it in AGENTS.md § Exceptions.
 #
 # --current prints the part's version as the checkout holds it, and --tag the name of its release tag:
-# <part>/v<x.y.z>, or <prefix><x.y.z> for a tag: part. The name never depends on how many parts the repo
-# has, so adding a part never renames a released version's tag. --newest prints the highest version
+# v<x.y.z>, or <prefix><x.y.z> for a tag: part. This repo has one part, so the tag does not name it, and a
+# second part takes a tag: prefix of its own. --newest prints the highest version
 # any of the part's tags holds, on any commit, or nothing before its first. They write nothing. The
 # release workflows call them, so a workflow and ctl merge read a version in one way (the
 # project-release skill). --parts prints each part's name, one per line.
@@ -173,7 +173,7 @@ if [[ -n $show ]]; then
     [[ $name == "$show_part" ]] || continue
     [[ -n ${where:-} ]] || die "VERSION_PARTS: '$line' names no place for its version"
     if [[ $where == tag:* ]]; then prefix=${where#tag:}
-    else prefix="$name/v"; fi
+    else prefix=v; fi
     if [[ $show == newest ]]; then
       git tag --list "$prefix*" | sed "s|^$prefix||" | grep -xE "$SEMVER" | sort -V | tail -1 || true
       exit 0

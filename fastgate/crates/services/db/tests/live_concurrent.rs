@@ -488,7 +488,7 @@ fn createdb_is_exact_and_unmarked_extra_databases_are_kept(root: &Path) {
     let mut ordinary = connect(&regular.urls[0]);
     ordinary
         .execute("SET deadlock_timeout = '100ms'; SET track_functions = 'all'")
-        .expect("ordinary case can set the session parameters Studio checks");
+        .expect("ordinary case can set the session parameters a project checks");
     assert!(ordinary.execute("CREATE DATABASE forbidden_extra").is_err());
     let mut raw = connect(&privileged.urls[0]);
     raw.execute("CREATE DATABASE owned_extra")

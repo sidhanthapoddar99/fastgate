@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# release/try-binary.sh — try a built fastgate as a new user would, on the system it is for.
+#
+#   bash scripts/release/try-binary.sh <folder with the release's files> <version>
+#
+# It installs the file for this system with install.sh, then uses it on a new Rust project: a first run
+# passes, an unchanged one answers from its last pass, and a broken test fails. It exits 1 at the first
+# step that does not. Needs git, curl and cargo.
+set -euo pipefail
+(( $# == 2 )) || { echo "usage: try-binary.sh <folder> <version>" >&2; exit 2; }
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
+files=$(cd "$1" && pwd) version=$2
+die() { printf '✗ %s\n' "$*" >&2; exit 1; }
+
+# curl on Windows wants a drive letter in a file URL.
+url=file://$files
+! command -v cygpath >/dev/null || url=file:///$(cygpath -m "$files")
+
+work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+export PATH="$work/bin:$PATH"
+sh "$root/install.sh" --from "$url" --version "$version" --to "$work/bin"
+[[ $(fastgate --version) == "fastgate $version" ]] || die "the installed program is not fastgate $version"
+
+mkdir -p "$work/project/src"; cd "$work/project"
+printf '[package]\nname = "sample"\nversion = "0.1.0"\nedition = "2021"\n' > Cargo.toml
+write_lib() { # <the sum the test expects>
+  printf 'pub fn add(a: i32, b: i32) -> i32 { a + b }\n#[test]\nfn adds() { assert_eq!(add(1, 2), %s); }\n' "$1" > src/lib.rs
+}
+write_lib 3
+printf 'target/\n' > .gitignore
+git init -q; cargo generate-lockfile --offline
+git add -A; git -c user.name=sample -c user.email=sample@localhost commit -qm sample
+
+run() { # <expected exit code> <text the output holds> <arguments…>
+  local want=$1 text=$2 said code=0; shift 2
+  echo "· fastgate $*"
+  said=$(fastgate "$@" 2>&1) || code=$?
+  printf '%s\n' "$said" | sed 's/^/    /'
+  [[ $code == "$want" ]] || die "fastgate $* ended with $code, not $want"
+  [[ $said == *"$text"* ]] || die "fastgate $* did not say: $text"
+}
+run 0 '' init
+git add -A; git -c user.name=sample -c user.email=sample@localhost commit -qm config
+run 0 'green' run
+# About one run in a hundred starts a target to check its stored pass, so one run alone proves nothing.
+for try in 1 2 3; do
+  said=$(fastgate run 2>&1) || die "an unchanged run failed: $said"
+  [[ $said != *reused* ]] || break
+  (( try < 3 )) || die "an unchanged run never answered from its last pass: $said"
+done
+echo "· an unchanged run answers from its last pass"
+write_lib 4
+run 1 'red' run
+write_lib 3
+run 0 'green' run
+echo "✓ fastgate $version works on $(uname -sm)"

@@ -37,7 +37,7 @@ changed_owner() {
     apps/packages/*)         echo "everything|a shared package; every app that imports it"; return ;;
   esac
   case "$1" in
-    AGENTS.md|CLAUDE.md|README.md|*/AGENTS.md|*/CLAUDE.md|*/README.md|LICENSE|fastgate/VERSION)
+    AGENTS.md|CLAUDE.md|README.md|*/AGENTS.md|*/CLAUDE.md|*/README.md|LICENSE|fastgate/VERSION|install.sh|.github/*|assets/*)
                              echo "check|documentation; only the check rung reads it"; return ;;
   esac
   case "$1" in

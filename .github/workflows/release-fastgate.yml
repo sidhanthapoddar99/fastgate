@@ -1,0 +1,184 @@
+# Builds fastgate for six systems, tries each file on a machine of its own kind, and publishes them as
+# one GitHub Release. Only a version tag starts it:
+#   v0.2.0       builds, tries and publishes; fastgate/VERSION must say 0.2.0
+#   v0.2.0-rc.1  builds and tries the same way, and publishes nothing
+name: release fastgate
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+", "v[0-9]+.[0-9]+.[0-9]+-*"]
+
+env:
+  PART: fastgate
+  RELEASE: files
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-fastgate
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      version: ${{ steps.plan.outputs.version }}
+      state: ${{ steps.plan.outputs.state }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$(bash scripts/release/versions.sh --tag "$PART")
+          [[ ${GITHUB_REF_NAME%%-*} == "$tag" ]] || { echo "the tag $GITHUB_REF_NAME does not match fastgate/VERSION, which makes $tag" >&2; exit 1; }
+          bash scripts/release/plan.sh "$PART" github-release > plan.txt
+          # The tag that started this run is the commit to build.
+          sed -i "s/^sha=.*/sha=$GITHUB_SHA/" plan.txt
+          tee -a "$GITHUB_OUTPUT" < plan.txt
+
+  build:
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The Linux files link against glibc 2.28, so they start on every distribution since 2018.
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+            container: quay.io/pypa/manylinux_2_28_x86_64@sha256:a68affc83eb85ea2d53c3ae9a72166148da53633b0a0e78b09b4ada08d958f5e
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+            container: quay.io/pypa/manylinux_2_28_aarch64@sha256:daedec8eee37001857cff8e048a301ccb6b70ac8e3c7200b6c431a8748028e96
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-pc-windows-msvc
+            runner: windows-2025
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+    name: build ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      TARGET: ${{ matrix.target }}
+      # The checkout's own linker script wants the development linker, which a release does not use.
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: cc
+      MACOSX_DEPLOYMENT_TARGET: "13.0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Rust
+        working-directory: fastgate
+        run: |
+          if ! command -v rustup; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup target add "$TARGET"
+          rustc --version
+      - name: Build
+        working-directory: fastgate
+        run: cargo build --release --locked -p fastgate --target "$TARGET"
+      - name: Pack
+        run: |
+          mkdir dist
+          cp LICENSE "fastgate/target/$TARGET/release/"
+          cd "fastgate/target/$TARGET/release"
+          case $TARGET in
+            *windows*) 7z a -tzip "$GITHUB_WORKSPACE/dist/fastgate-$TARGET.zip" fastgate.exe LICENSE ;;
+            *) tar -czf "$GITHUB_WORKSPACE/dist/fastgate-$TARGET.tar.gz" fastgate LICENSE ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fastgate-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  sums:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fastgate-*
+          path: dist
+          merge-multiple: true
+      - run: cd dist && test "$(ls | wc -l)" = 6 && sha256sum fastgate-* > SHA256SUMS && cat SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  try:
+    needs: [plan, sums]
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-22.04, ubuntu-24.04-arm, macos-15-intel, macos-15, windows-2025, windows-11-arm]
+    name: try on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: dist
+      - name: A user systemd manager, as on a normal login
+        if: runner.os == 'Linux'
+        run: &linger |
+          sudo loginctl enable-linger "$(id -un)"
+          echo "XDG_RUNTIME_DIR=/run/user/$(id -u)" >> "$GITHUB_ENV"
+          echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
+      - env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: bash scripts/release/try-binary.sh dist "$VERSION"
+
+  publish:
+    needs: [plan, try]
+    if: ${{ !contains(github.ref_name, '-') && needs.plan.outputs.state == 'new' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+      - run: *linger
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+          path: ${{ runner.temp }}/dist
+      # It runs the whole gate on this commit first, so a red commit is never published.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.plan.outputs.sha }}
+        run: bash scripts/release/github-release.sh "$PART" "$RUNNER_TEMP"/dist/*

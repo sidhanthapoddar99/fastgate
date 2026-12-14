@@ -1,5 +1,5 @@
 //! One rung's plan: the test rung keeps its test targets, and a check rung keeps the units that
-//! follow what the changes selected or reached, as Studio maps test targets to check targets.
+//! follow what the changes selected or reached, as a project can map test targets to check targets.
 
 use crate::selection::common::{M, plan};
 use fastgate_workspace::select::{Outcome, Rung, SelectionKind, Why, for_rung, full};

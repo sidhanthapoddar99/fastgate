@@ -7,21 +7,21 @@ Selected 4 targets in 0.1s · for the changes since HEAD~1
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 Waited 35s for the queue
 ⠋ Running 1/4 targets · 812/1,203 cases · 1 failed · 1m02s · ~40s left
-  studio-access ━━━━━━━━━━━───── 412/600 · 1 failed · 41s · ~12s left
+  portal-access ━━━━━━━━━━━───── 412/600 · 1 failed · 41s · ~12s left
   web           ━━━━━─────────── 120/400 · 20s · ~38s left
   parity        ──────────────── building · 8s · ~1m10s left
 === A failure, 80 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 Waited 35s for the queue
 ⠋ Running 1/4 targets · 812/1,203 cases · 1 failed · 1m02s · ~40s left
-  studio-access ━━━━━━━━━━━───── 412/600 · 1 failed · 41s · ~12s left
+  portal-access ━━━━━━━━━━━───── 412/600 · 1 failed · 41s · ~12s left
   web           ━━━━━─────────── 120/400 · 20s · ~38s left
   parity        ──────────────── building · 8s · ~1m10s left
-✗ studio-access access::grants::denies_expired src/grants.rs:88 left 3, right 4
+✗ portal-access access::grants::denies_expired src/grants.rs:88 left 3, right 4
 === Green, 80 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 Waited 35s for the queue
- ✓ studio-access 600 cases · 1m02s
+ ✓ portal-access 600 cases · 1m02s
  ✓ web           400 cases · 41s
  ↺ docs          cached
  ✓ parity        203 cases · 1m10s
@@ -30,7 +30,7 @@ log: /home/u/.fastgate/runs/studio-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.lo
 === Red, 80 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 Waited 35s for the queue
- ✗ studio-access 600 cases, 3 failed · 1m02s
+ ✗ portal-access 600 cases, 3 failed · 1m02s
      access::grants::denies_expired src/grants.rs:88 left 3, right 4
  ✓ web           400 cases · 41s
  ↺ docs          cached
@@ -52,21 +52,21 @@ Selected 4 targets in 0.1s · for the changes since HEAD~1
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 Waited 35s for the queue
 ⠋ Running 1/4 targets · 812/1,203 cases · 1 failed · 1m02s · ~40s left
-  studio-access ━━━━━━━━━━━━━━━━━━━━━───────── 412/600 · 1 failed · 41s · ~12s left
+  portal-access ━━━━━━━━━━━━━━━━━━━━━───────── 412/600 · 1 failed · 41s · ~12s left
   web           ━━━━━━━━━───────────────────── 120/400 · 20s · ~38s left
   parity        ────────────────────────────── building · 8s · ~1m10s left
 === A failure, 120 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 Waited 35s for the queue
 ⠋ Running 1/4 targets · 812/1,203 cases · 1 failed · 1m02s · ~40s left
-  studio-access ━━━━━━━━━━━━━━━━━━━━━───────── 412/600 · 1 failed · 41s · ~12s left
+  portal-access ━━━━━━━━━━━━━━━━━━━━━───────── 412/600 · 1 failed · 41s · ~12s left
   web           ━━━━━━━━━───────────────────── 120/400 · 20s · ~38s left
   parity        ────────────────────────────── building · 8s · ~1m10s left
-✗ studio-access access::grants::denies_expired src/grants.rs:88 left 3, right 4
+✗ portal-access access::grants::denies_expired src/grants.rs:88 left 3, right 4
 === Green, 120 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 Waited 35s for the queue
- ✓ studio-access 600 cases · 1m02s
+ ✓ portal-access 600 cases · 1m02s
  ✓ web           400 cases · 41s
  ↺ docs          cached
  ✓ parity        203 cases · 1m10s
@@ -75,7 +75,7 @@ log: /home/u/.fastgate/runs/studio-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.lo
 === Red, 120 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 Waited 35s for the queue
- ✗ studio-access 600 cases, 3 failed · 1m02s
+ ✗ portal-access 600 cases, 3 failed · 1m02s
      access::grants::denies_expired src/grants.rs:88 left 3, right 4
  ✓ web           400 cases · 41s
  ↺ docs          cached
@@ -90,6 +90,6 @@ Selected 4 targets in 0.1s · for the changes since HEAD~1
   lint ────────────────────────────── building · 12s · left unknown
 === A short terminal folds the bars, 80 by 5 ===
 ⠋ Running 1/4 targets · 812/1,203 cases · 1 failed · 1m02s · ~40s left
-  studio-access ━━━━━━━━━━━───── 412/600 · 1 failed · 41s · ~12s left
+  portal-access ━━━━━━━━━━━───── 412/600 · 1 failed · 41s · ~12s left
   +2 more
-✗ studio-access access::grants::denies_expired src/grants.rs:88 left 3, right 4
+✗ portal-access access::grants::denies_expired src/grants.rs:88 left 3, right 4

@@ -5,7 +5,7 @@ use fastgate_workspace::select::{
     Changes, Fate, Outcome, Place, SelectionKind, Why, explain, full, select,
 };
 
-/// The shape of Studio's map in small: docs ignored first, ordered owners, a group that reaches,
+/// The shape of a large monorepo's map in small: docs ignored first, ordered owners, a group that reaches,
 /// a group that selects, a covered target and an opt-in one.
 fn studio_like() -> M {
     M::new()

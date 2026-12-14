@@ -1,5 +1,5 @@
 //! `fastgate wrap-db <test program> [arguments]…`: the wrapper a test runner puts around each
-//! database case. It runs about 650 times in one Studio run, so it reads only the run file. It is a
+//! database case. It runs about 650 times in one run of a large project, so it reads only the run file. It is a
 //! pass-through wrapper: the test's output and exit status are the caller's, so it prints nothing of
 //! its own on stdout and takes no `--json`.
 

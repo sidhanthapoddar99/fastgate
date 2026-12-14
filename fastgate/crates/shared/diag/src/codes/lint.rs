@@ -83,7 +83,7 @@ pub const CHECK_UNIT_SHAPE: Code = Code {
     exit: ExitClass::Usage,
     title: "a check unit is shaped so selection could take it for a test, or a test target follows one",
     explain: "A lint, format or typecheck unit is selected by `follows`: it runs when the changes \
-reach a target or group it names, as Studio maps each selected test target to its check target, or \
+reach a target or group it names, as a project can map each selected test target to its check target, or \
 when its own `reads` match a changed path. The test plan is made without check units, so adding one \
 never changes which tests run. A rule that gives a check unit a path, or a `reaches` or `selects` that \
 names one, would put it in the test plan, so each is refused; a default unit with no `follows` and no \

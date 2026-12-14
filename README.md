@@ -1,92 +1,123 @@
-# fastgate
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo-light.svg" width="96" alt="">
+  </picture>
+</p>
 
-**One gate for coding agents that share a machine.**
+<h1 align="center">fastgate</h1>
 
-fastgate picks the checks a change needs, runs them with each language's own tools, and shares one machine fairly between every agent, worktree and project on it. A check that could not run is never reported as a pass.
+<p align="center">
+  <em>Tests that already passed don't run again.</em>
+</p>
 
-> **Status: early, Linux first.** fastgate runs today on Linux with systemd. There is no prebuilt release yet, so you build it from source. The macOS and Windows builds compile, but nobody has run them on a real machine yet. Expect breaking changes before 1.0.
+<p align="center">
+  <a href="https://github.com/sidhanthapoddar99/fastgate/releases"><img src="https://img.shields.io/github/v/release/sidhanthapoddar99/fastgate?style=flat-square&color=257de0&label=release" alt="Release"></a>
+  <img src="https://img.shields.io/badge/runs%20on-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-257de0?style=flat-square" alt="Linux, macOS and Windows">
+  <img src="https://img.shields.io/badge/x86__64%20%C2%B7%20arm64-257de0?style=flat-square" alt="x86_64 and arm64">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-257de0?style=flat-square" alt="MIT license"></a>
+</p>
 
-## Why
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/ruff-dark.svg">
+    <img src="assets/ruff-light.svg" width="880" alt="Seconds to test ruff, cargo test against fastgate. Nothing changed: 46 s against 0.25 s. One small edit: 46 s against 2.1 s. New worktree: 298 s against 10 s. First run with nothing built: 292 s against 324 s.">
+  </picture>
+</p>
 
-Coding agents now work in parallel: several projects, several worktrees each, all on one machine. The test tools they call were built for one person running one suite at a time.
-
-This is what that cost on NeuraSutra Studio, a large Rust, TypeScript and Python repo, measured in November 2026:
-
-| Problem | Measured |
-|---|---|
-| Waiting on tests, per branch | 50 to 75 minutes |
-| Runs of the database suite per branch, mostly repeating checks that had already passed | 8 to 28 |
-| Build files across six worktrees | 357 GB |
-
-And nothing was in charge of the machine: 3 projects with 5 worktrees each could start 15 test runs at once.
-
-fastgate's answer: run only what a change reaches, give the machine one queue, and never let a check that did not run look green.
-
-## What it does today
-
-| Feature | What you get | Command |
-|---|---|---|
-| **Selection** | Only the targets a Git change reaches. Rust follows Cargo's package graph, so a leaf edit builds one package. Every choice is explained. | `fastgate plan`, `fastgate why` |
-| **One gate** | Lint, typecheck, test and check, in order, under one machine grant: your uncommitted changes by default, `--delta main` for a branch, `--all` for everything. | `fastgate gate` |
-| **One queue per machine** | Every run holds one CPU and memory lease, across all checkouts and projects, and waits its turn instead of crashing the others. Each target runs in its own systemd scope with swap off, so a build cannot take the machine down. | `fastgate queue`, `fastgate status --machine` |
-| **Runners** | A built-in Rust runner: one process per test case, recent failures and the slowest cases first, as fast as nextest on fastgate's own suite. Runners for Go, pytest, Vitest, Jest, Bun, CMake with CTest, and .NET, each through the project's own tools. A command runner for everything else, which reads JUnit reports. A test that passes only on a retry fails as flaky. | `fastgate run`, `fastgate times` |
-| **Lint and typecheck** | The best existing tool for each language, on what changed: rustfmt, Clippy, Oxlint, Oxfmt, Ruff, tsc, mypy and ty. | `fastgate lint`, `fastgate typecheck` |
-| **Test databases** | One shared PostgreSQL server, and a fresh database copy for each test case, cleaned up afterwards. A Rust target asks for it with one line, `database = "<name>"`. Linux only. | `fastgate db`, `fastgate wrap-db` |
-| **Verdict cache** | An unchanged project answers from its last pass, also in another worktree, after a branch switch or a revert, and any edit runs the tests it can reach again. tsc, mypy and ty run again only when a file they can read changed. Every input is checked again after the run, a pass that needed a retry is never stored, and about one run in a hundred runs a reused target fresh to check it. | `--no-cache`, `fastgate why` |
-| **Never a false pass** | A check that could not run exits 3 and never counts as green. A lint or typecheck whose files change mid-check is refused, and a run whose inputs changed never stores a cached pass. A test case that was listed but never reported does not count as passed. | exit codes |
-| **Built for agents** | Every command prints one JSON document with `--json`, backed by a published schema. Every error has a code, and `fastgate explain` says what to do next. `fastgate --skill` prints a guide for the agent. `fastgate drift` flags weakened tests and code that agents keep rewriting. | `--json`, `fastgate explain`, `fastgate drift` |
-| **Disk guards** | A free-space floor, a per-run write cap, scratch space in RAM, and capped logs. | `fastgate run --write-cap` |
-| **Live view** | The machine in your terminal: what runs, what failed and why, what is slow, what the disk takes and what to improve, in six colour themes. | `fastgate tui` |
-
-## Roadmap
-
-Planned, roughly in this order. None of it is built yet.
-
-- **Benchmarks on public projects:** Rust and TypeScript repos measured with and without fastgate, with the numbers published here.
-- **Prebuilt releases:** binaries on GitHub Releases, an installer and updates.
-- **macOS and Windows** verified on real machines.
-- **Faster cold builds** in a new worktree, through compiler caches.
-- **A remote cache** shared across machines and CI, and **fast GitHub CI** with fastgate.
-- **Runs on other machines** over SSH.
-- **Checks in milliseconds:** a warm service per machine, and checks that start while the agent is still editing.
-- **Test-level selection:** run only the test cases a change reaches. Today an edit in a Python, TypeScript or JavaScript project runs the whole target again.
-- **A Unity runner.** Today Unity tests run through a command target.
-- **Judging the tests:** find slow, oversized and fragile tests.
-- **An AI review** of every change, beside the gate.
-- **Plugins for coding agents** such as Claude Code, Codex and Grok.
+fastgate runs your project's tests, linters and type checks with the tools you already use, and skips what your change cannot affect. One command covers Rust, Go, Python, JavaScript, TypeScript, C, C++ and C#. It is built for coding agents that work in many worktrees on one machine, and it works just as well for one person.
 
 ## Install
 
-There is no prebuilt release yet. Build fastgate from a checkout:
-
 ```sh
-git clone https://github.com/sidhanthapoddar99/fastgate.git
-cd fastgate/fastgate
-cargo build --release --locked     # rustup installs the pinned Rust on first use
-./target/release/fastgate --version
+curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh
 ```
 
-Put `target/release/fastgate` on your `PATH`.
+It picks the file for your system, checks its SHA-256 and puts one program in `~/.local/bin`. Run it again to update. On Windows, run it in Git Bash. [More ways to install](#other-ways-to-install).
 
-fastgate needs:
-
-- Linux with a user systemd manager, so that `systemd-run --user --scope` works, because every target runs in its own scope with swap off;
-- Git, because selection reads the changes from it;
-- your project's own tools on `PATH`, such as cargo, go, bun, uv and the linters.
-
-## Quick start
+Then, in your project:
 
 ```sh
-cd your-project
-fastgate init                    # write fastgate.toml from the project's manifests, and check it
-git add fastgate.toml
-fastgate run                     # run every test target
-fastgate plan --changed main     # what your branch's changes would run, and why
-fastgate gate                    # lint, typecheck, test and check your uncommitted changes
-fastgate tui                     # watch the machine
+fastgate init     # finds your tests and writes fastgate.toml
+fastgate run      # runs them
+fastgate run      # nothing changed, so it answers at once
 ```
 
-A small `fastgate.toml` with a Rust target, a Bun target and a command of your own:
+## Numbers
+
+fastgate against each language's own test command, on real open source projects.
+
+@@TABLE@@
+
+**×** is how many times faster fastgate is. Under 2×, the table gives the change in time: **−44%** takes 44% less time, **+12%** takes 12% longer. **≈** is within 3%.
+
+<details>
+<summary>The seconds behind the table</summary>
+
+Each cell is the project's own command, then fastgate, in seconds.
+
+@@SECONDS@@
+
+</details>
+
+**How it was measured.** One EC2 m7a.2xlarge (8 cores, 32 GB), December 2026, with fastgate's default settings. Most cells are the middle of two to six runs. The first run, the new worktree and the four worktrees are often one run each, so read a difference of a few percent there as no difference. The versions were 0.1.284 to 0.2.0. The scripts are in [`scripts/bench/`](scripts/bench/).
+
+**Where it does not help:**
+
+- **The first run** builds and tests everything, so it takes about as long as your own command.
+- **After an edit, only Rust and Go run just what the edit can reach.** The other languages run the whole target again. pytest and Bun still finish sooner, because fastgate spreads their files over the cores. If your tool can pick the related tests itself, as `vitest --changed` does, that is faster there today.
+- **Four worktrees at once** run one after another, which keeps the machine inside its memory. Some tools finish sooner side by side.
+
+## Why you can trust a skip
+
+A fast wrong answer is worse than a slow one. So fastgate reuses a pass only when it can show that nothing the tests read has changed:
+
+- **Everything counts:** your files, the tools and their versions, the settings and the environment.
+- **It looks twice.** The inputs are checked again after the run. If a file changed meanwhile, no pass is kept.
+- **It checks itself.** About one run in a hundred runs a skipped test anyway and compares.
+- **Unsure means run.** Tests that use Docker, SSH or something outside the project always run.
+- **"Could not run" is never green.** It has its own exit code, 3.
+
+`fastgate why <target>` says why a test ran or was skipped, and `--no-cache` runs everything.
+
+## What you get
+
+| | |
+|---|---|
+| **One command for every language** | `cargo test`, `go test`, pytest, Vitest, Jest, Bun, CTest and `dotnet test`, each run with your project's own tool. Anything else runs as a plain command. |
+| **Passes that travel** | A new worktree, another branch or a reverted change reuses the passes you already have. |
+| **One queue for the machine** | Ten agents can start tests at the same time. fastgate shares out the cores and memory, so none of them crashes the others. |
+| **Lint and type checks** | rustfmt, Clippy, Ruff, Oxlint, tsc, mypy and more. `fastgate gate` runs lint, type checks and tests in one go. |
+| **A fresh database for each test** | One shared PostgreSQL server, and a clean copy for every test case. |
+| **Made for coding agents** | `--json` on every command, an error code with a next step for every failure, and `fastgate --skill`, a guide the agent can read. |
+| **A live view** | `fastgate tui` shows what runs, what failed and why, and what is slow. |
+
+## A run
+
+```console
+$ fastgate run
+fastgate run: green · 3 targets · 3 cases · 5.0s
+
+$ fastgate run
+fastgate run: green · 3 targets · 3 cases · reused from the last pass, nothing ran, `--no-cache` runs fresh · 85ms
+
+$ fastgate run --changed HEAD          # after breaking one Go function
+fastgate run: red · 1 of 1 target failed · 1 case, 1 failed · 597ms
+✗ go-svc example.com/svc TestAdd svc/svc_test.go:7 svc_test.go:7: bad
+```
+
+The commands you need most:
+
+| Command | What it does |
+|---|---|
+| `fastgate init` | Writes `fastgate.toml` from your project |
+| `fastgate run` | Runs every test that has no valid pass |
+| `fastgate run --changed main` | Runs only what your branch can affect |
+| `fastgate gate` | Lint, type checks and tests for your uncommitted changes |
+| `fastgate why <target>` | Says why a target ran or was skipped |
+| `fastgate tui` | Shows the machine live |
+
+A `fastgate.toml` is short. `init` writes it, and you can edit it:
 
 ```toml
 [target.core]
@@ -102,38 +133,46 @@ runner = "command"
 command = ["sh", "scripts/check-docs.sh"]
 ```
 
-[`skills/fastgate/templates/monorepo/`](skills/fastgate/templates/monorepo/fastgate.toml) shows what `init` does not write: lint and typecheck units, shared folders and ignored files.
+## Other ways to install
+
+```sh
+# a certain version, or another folder
+curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh -s -- --version 0.2.0 --to ~/bin
+
+# from source
+git clone https://github.com/sidhanthapoddar99/fastgate.git
+cd fastgate/fastgate && cargo build --release --locked
+```
+
+You can also take a file from the [releases](https://github.com/sidhanthapoddar99/fastgate/releases) and check it against `SHA256SUMS`.
+
+| System | x86_64 | arm64 | State |
+|---|---|---|---|
+| Linux, glibc 2.28 or newer | ✓ | ✓ | Used every day. Needs a systemd user session, as a normal login has |
+| macOS 13 or newer | ✓ | ✓ | New. Each release is tried on a real Mac |
+| Windows 10 or newer | ✓ | ✓ | New. Each release is tried on a real Windows |
+
+fastgate also needs Git, and your project's own tools on `PATH`. It sends nothing anywhere: passes and logs stay in `~/.fastgate`.
 
 ## Documentation
 
-- `fastgate help`, and `fastgate help <topic>`, explain every command and concept. `fastgate explain <code>` explains an error code.
-- `fastgate --skill` prints the guide for coding agents. The same guide, with its references and templates, is in [`skills/fastgate/`](skills/fastgate/SKILL.md).
-- [`fastgate/README.md`](fastgate/README.md) says how to build and test the program, and holds what the guide leaves out: platform support, disk and write limits, log limits and the crates it uses.
-- `fastgate schema` prints the JSON Schema of every command's output.
+- `fastgate help` explains every command, and `fastgate explain <code>` every error.
+- [The guide](skills/fastgate/SKILL.md) covers setup, caching, the queue and CI. `fastgate --skill` prints it for your agent.
+- [An example config](skills/fastgate/templates/monorepo/fastgate.toml) for a monorepo.
 
-## Develop fastgate
+fastgate is young. Expect changes before 1.0, and please [report](https://github.com/sidhanthapoddar99/fastgate/issues) what breaks.
 
-This repo runs every task through `ctl`, its project script. `ctl` runs on Linux or WSL, with Bash, util-linux, GNU coreutils, jq and git 2.38 or later.
+## Next
 
-```sh
-mise trust && mise install          # the pinned tools
-./ctl setup                         # .env from .env.template, storage folders, dependencies
-./ctl worktree create <branch>      # a warm slot in .worktrees/; it prints the path to work in
-./ctl test fastgate                 # the workspace's tests
-./ctl gate                          # lint, typecheck, test and check over your change
-./ctl merge <branch>                # set the version, gate the merged tree once, fast-forward main
-```
+- Rerun only the related tests with Vitest, and only the affected programs with CTest.
+- Several runs side by side when the machine has room.
+- A cache shared between machines and CI.
+- Unity tests.
 
-`ctl --help` lists every verb. [`AGENTS.md`](AGENTS.md) is the brief for coding agents working on this repo.
+## Contributing
 
-```
-fastgate/          the program: one Cargo workspace, one crate per job
-skills/fastgate/   the agent guide, its references and config templates
-scripts/           the workers behind ctl
-```
+Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build and test. Please report a security problem [in private](SECURITY.md).
 
-fastgate keeps its state in `~/.fastgate`, in an embedded SQLite database.
+## License
 
-## Licence
-
-MIT. See [LICENSE](LICENSE).
+[MIT](LICENSE)

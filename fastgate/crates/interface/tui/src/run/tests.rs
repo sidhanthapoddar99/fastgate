@@ -86,7 +86,7 @@ fn running(failure: Option<&str>) -> Board {
         ),
         bars: vec![
             bar(
-                "studio-access",
+                "portal-access",
                 Some(0.69),
                 &[
                     Fact::plain("412/600"),
@@ -157,7 +157,7 @@ fn no_history() -> Board {
 }
 
 const FAILURE: &str =
-    "✗ studio-access access::grants::denies_expired src/grants.rs:88 left 3, right 4";
+    "✗ portal-access access::grants::denies_expired src/grants.rs:88 left 3, right 4";
 
 fn ended(mark: Mark, name: &str, details: &[Fact], failure: Option<&str>) -> Ended {
     Ended {
@@ -173,7 +173,7 @@ fn green() -> Summary {
         targets: vec![
             ended(
                 Mark::Passed,
-                "studio-access",
+                "portal-access",
                 &[Fact::plain("600 cases"), Fact::dim("1m02s")],
                 None,
             ),
@@ -215,7 +215,7 @@ fn red() -> Summary {
         targets: vec![
             ended(
                 Mark::Failed,
-                "studio-access",
+                "portal-access",
                 &[
                     Fact::new("600 cases, 3 failed", Tone::Bad),
                     Fact::dim("1m02s"),

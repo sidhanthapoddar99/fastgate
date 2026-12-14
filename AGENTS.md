@@ -1,6 +1,6 @@
 # fastgate — agent brief
 
-fastgate is one Rust command-line program that selects, builds, tests, lints and caches for every major language, for coding agents working across many worktrees and projects. Its first user is NeuraSutra Studio. The repo holds one app, the program at `fastgate/`. It is open source under the MIT licence and ships as prebuilt binaries on GitHub Releases.
+fastgate is one Rust command-line program that selects, builds, tests, lints and caches for every major language, for coding agents working across many worktrees and projects. The repo holds one app, the program at `fastgate/`. It is open source under the MIT licence and ships as prebuilt binaries on GitHub Releases.
 
 This brief is a contract: audits compare the repo against the tables below, not against a general standard. Keep it matching reality. Update it in the same change that re-decides a choice, because a brief that lags the code is read as drift at the next audit.
 
@@ -8,15 +8,14 @@ This brief is a contract: audits compare the repo against the tables below, not 
 
 - The work is tracked in `../fastgate-docs/`, a separate repo beside this one that is not published: an agent-knowledge-system project. The umbrella issue is `../fastgate-docs/data/issues/<date>-fast-gate/`: read its `issue.md`, then `plans/01_build-fast-gate/overview.md`. Load the `agent-ks:agent-ks-issues` and `agent-ks:agent-ks-cli` skills before you edit the tracker, and run `agent-ks --config-dir ../fastgate-docs/config check issues` after.
 - Edit the tracker only in `../fastgate-docs/`, never a copy, and commit there on its `main`, because every session reads it from that one checkout. It is its own repo, so a tracker edit never blocks a merge here, and nothing in it ships with fastgate.
-- Test repos live in `../fg-test-repo/`: disposable copies of other projects, such as NeuraSutra Studio, for testing and benchmarking fastgate on code that is not its own. Read its `README.md` before you run anything there, because the Studio copy shares real Studio's Compose name and ports until its `.env` is isolated. Never push from a copy.
+- Test repos live in `../fg-test-repo/`: disposable copies of other projects, for testing and benchmarking fastgate on code that is not its own. Read its `README.md` before you run anything there, because a copy can share its original's Compose name and ports until its `.env` is isolated. Never push from a copy.
 
 ## Hard limits
 
-- No push, no public repo and no release without Sid's yes, because they publish.
-- Never push or merge anything into Studio, and never touch a Studio development or production database, stored object or bucket, because they hold real data.
-- In Studio, run Cargo only through `ctl`, `scripts/common/memory-scope.sh --`, or `fastgate run`, whose own guard runs each target in a user systemd scope with swap off, because an unguarded build can exhaust the machine. Never run bare Cargo there.
-- Never read a `.env` file, or anything under `~/.cswap`, because they hold credentials.
-- Only Sid marks an issue or a subtask `done` or `dropped`.
+- No push, no version tag and no release without the maintainer's yes, because this repo is public and a version tag publishes a release.
+- Never push or merge anything into another project, and never touch its databases, stored objects or buckets, because they hold real data.
+- Never read a `.env` file, because it can hold credentials.
+- Only the maintainer marks an issue or a subtask `done` or `dropped`.
 
 ## Working rules
 
@@ -31,7 +30,7 @@ These bind every agent on every change.
 - Every git worktree lives in a slot, `.worktrees/slot-<n>` in this repo, and nowhere else, because a slot reuses its warm builds and git ignores it. Pull the default branch in the main tree first, because `ctl worktree create <branch>` starts the branch from the main tree's HEAD. Create one with `ctl worktree create <branch>`, which prints the slot's path, not `git worktree add`, because only `ctl` puts a branch on a slot with its own ports. Free it with `ctl worktree remove <branch>` once the main tree has merged the branch, so the next worktree can take the slot. A free slot has no branch checked out, so never park a placeholder branch in one. Never move or delete a slot, because its fixed path keeps its builds valid. `ctl test` and `gate` refuse in the main checkout, because its builds are cold; `WORKTREE_ONLY=0` lifts that only for a checkout with no slots, such as CI.
 - Load the `project-testing` skill before you write or fix a test, run or debug `ctl gate`, change the ladder, or offer a review pass, because the rules for those live there and this brief holds only this repo's choices. Load the `project-setup` skill for where things go and how they connect. Load the `project-release` skill before you add CI or a GitHub workflow, publish anything, or make or check a tag or a release, because what counts as a release and the registries' setup live there.
 - Run focused tests for what you change. Run the full ladder when the lead asks for it.
-- Leave `fastgate/VERSION` alone on a working branch. `ctl merge <branch>` raises versions and checks the merged tree before it fast-forwards. Merge only when Sid authorizes the merge.
+- Leave `fastgate/VERSION` alone on a working branch. `ctl merge <branch>` raises versions and checks the merged tree before it fast-forwards. Merge only when the maintainer authorizes the merge.
 - Keep this file to current facts: what to do, with its reason. Git holds the history, and the tracker holds plans and deferrals. `ctl check` fails a brief over 200 lines, all briefs over 32 KiB together, or a date in a brief.
 
 ## Recorded choices
@@ -47,14 +46,14 @@ These bind every agent on every change.
 | Gate ladder | `lint typecheck test check` |
 | Optional pieces added | none |
 | Package stage | published program: prebuilt binaries on GitHub Releases; `publish = false` for crates.io |
-| CI and releases | none yet; the `project-release` skill adds them |
+| CI and releases | `.github/workflows/release-fastgate.yml`, part `fastgate`: a version tag `v<x.y.z>` builds six systems, tries each file on its own kind of machine and publishes a GitHub Release; `v<x.y.z>-<name>` does the same and publishes nothing. Nothing else starts a build. `install.sh` at the root installs a release. `scripts/release/try-binary.sh` is the try |
 | Versioned parts | `fastgate` from `fastgate/VERSION`. The CLI and libraries keep Cargo version `0.0.0`. Release builds embed the product version. Dev and test binaries look it up at runtime. A version raise keeps their bytes. |
 | Licence | MIT: `LICENSE` at the root, `license` in the workspace |
 | Docs home | `../fastgate-docs/`, its own unpublished repo beside this one: the agent-ks tracker, committed on its `main` |
-| Sibling repos | none; NeuraSutra Studio is a user, not a dependency |
+| Sibling repos | none |
 | Test runner | `ctl test` runs `cargo test --workspace --locked --no-fail-fast` under the template memory lid, including doctests. |
 | Benchmarks | `ctl aws` runs `scripts/bench/` on one AWS server tagged `project=fastgate`. Projects that are not public stay in the folder `BENCH_PRIVATE_DIR` names, never in this repo, because it may be published. |
-| State machines | the explicit form is an enum with one move function; every allowed move goes through it, with a test for each move (Sid, D8) |
+| State machines | the explicit form is an enum with one move function; every allowed move goes through it, with a test for each move |
 | Gate selection | The app owns its Cargo workspace and Rust suites. Licences, `fastgate/VERSION` and skill prose reach only the check rung. Skill templates reach the app because its tests read them. Paths with no owner run the full ladder. |
 
 ## Skeletons
@@ -156,7 +155,7 @@ Use `./ctl test fastgate -- <filter>` for a named test and `./ctl gate` for the 
 
 The TESTING section of `.env` sets the cores, the compiler jobs and the memory budget of every gate and test run. The RUST section sets the debug info of the dev and test builds `ctl` starts. Keep it empty, so a cargo you run yourself builds the same way. Leave incremental compilation on for workspace crates so small edits build quickly. The workspace disables it for dependencies because their inputs rarely change and their incremental state adds writes to a fresh build. Never export one `CARGO_TARGET_DIR` for every checkout, because the checkouts then wait on one build lock and rebuild each other's crates.
 
-The rungs the gate runs are the `Gate ladder` row above and `RUNGS` in `scripts/gate/all.sh`. `ctl check` fails when the two differ, because the audit reads the row and the gate runs the list. Get Sid's approval before enabling another rung. `clones` runs by name and is never listed. A project verb is a `scripts/<group>/<name>.sh` worker plus a `run` line and a help row in `ctl`, so `ctl --help` shows it.
+The rungs the gate runs are the `Gate ladder` row above and `RUNGS` in `scripts/gate/all.sh`. `ctl check` fails when the two differ, because the audit reads the row and the gate runs the list. Get the maintainer's approval before enabling another rung. `clones` runs by name and is never listed. A project verb is a `scripts/<group>/<name>.sh` worker plus a `run` line and a help row in `ctl`, so `ctl --help` shows it.
 
 ## Review passes
 
@@ -173,7 +172,7 @@ A review pass is a check by a second party, a person or another model, on a froz
 
 - Decide and keep going: names, crate layout, wording, test names, the order of steps.
 - Decide and record in the subtask that owns it: a structural or default choice, with its reason. A choice about the repo's shape also goes here, under its section, because an unrecorded choice reads as drift at the next audit.
-- Ask Sid: anything that publishes, a change to how Studio or another project works outside the testbed, a change of scope, and a change to a recorded choice above.
+- Ask the maintainer: anything that publishes, a change to how another project works outside the testbed, a change of scope, and a change to a recorded choice above.
 
 ## Escalation
 
