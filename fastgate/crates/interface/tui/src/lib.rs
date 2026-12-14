@@ -12,6 +12,7 @@ mod copy;
 mod cx;
 mod events;
 mod fmt;
+pub mod logo;
 mod model;
 mod pages;
 pub mod run;

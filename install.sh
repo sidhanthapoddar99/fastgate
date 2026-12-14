@@ -119,6 +119,8 @@ main() {
   mv -f "$new" "$to/$program" || die "could not replace $to/$program; end the fastgate that is running, then try again"
   new=''
   say "installed $said in $to"
+  # The program is in place, so a home that cannot be made now is a note: the first run makes it.
+  "$to/$program" home init || say "Run \`fastgate home init\` once the message above is solved."
 
   found=$(command -v fastgate 2>/dev/null || true)
   case $found in

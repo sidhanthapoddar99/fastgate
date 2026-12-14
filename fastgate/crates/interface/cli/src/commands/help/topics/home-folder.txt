@@ -2,7 +2,9 @@ The home: ~/.fastgate
 
 One folder per machine that every fastgate process shares. FASTGATE_HOME moves it, and must be an
 absolute path: an empty value, a relative one and one starting with an unexpanded `~` are errors,
-because each would split the shared state. It is created on first use, readable by its owner only.
+because each would split the shared state. The installer creates it with `fastgate home init`, and so
+does the first command that needs it. Only its owner can read it. This machine's settings are in its
+fastgate.toml.
 
 VERSION holds two numbers: the format the home was written in, and the oldest format that can still
 use it. A newer fastgate raises the first when it opens the home. The second stays 1: a breaking
@@ -27,4 +29,5 @@ home other users can reach is closed with chmod -R go-rwx. A project folder reco
 .project-id; two projects that claim one folder need their own general.id.
 
 Related:
+  fastgate home init      create what is missing of it
   fastgate home status    where the home is and what it holds

@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate home init --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "home": {
+          "type": "object",
+          "required": [
+            "path",
+            "source",
+            "created",
+            "settings",
+            "settings_created"
+          ],
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "source": {
+              "enum": [
+                "variable",
+                "default"
+              ],
+              "description": "What chose the path: FASTGATE_HOME, or the default."
+            },
+            "created": {
+              "type": "boolean",
+              "description": "Whether this command made the home; false when it was there."
+            },
+            "settings": {
+              "type": "string",
+              "description": "This machine's settings file."
+            },
+            "settings_created": {
+              "type": "boolean",
+              "description": "Whether this command wrote the settings file; false when it was there, which leaves it as it was."
+            }
+          }
+        }
+      }
+    }
+  ]
+}

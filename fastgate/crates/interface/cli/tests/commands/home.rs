@@ -1,4 +1,4 @@
-//! `fastgate home status` on a missing, a relative and a newer home.
+//! `fastgate home status` on a missing, a relative and a newer home, and `fastgate home init`.
 
 use crate::common::{Sample, code, stderr};
 
@@ -170,4 +170,48 @@ fn db_gc_warns_about_a_key_it_does_not_know_and_still_runs() {
     std::fs::write(&config, "[db]\nidle-stop-minutes = 0\n").expect("write");
     let (doc, out) = s.json(&["db", "gc"]);
     assert_eq!(code(&out), 2, "a value it cannot use still stops it: {doc}");
+}
+
+#[test]
+fn init_creates_the_home_once_and_replaces_nothing() {
+    let s = Sample::without_home();
+    let root = s.home.path().join("fastgate");
+    let (doc, out) = s.json(&["home", "init"]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(doc["home"]["created"], true);
+    assert_eq!(doc["home"]["settings_created"], true);
+    assert!(root.join("VERSION").is_file());
+
+    let settings = root.join("fastgate.toml");
+    std::fs::write(&settings, "[reserve]\ncpu = \"2\"\n").expect("write");
+    let (doc, out) = s.json(&["home", "init"]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    assert_eq!(doc["home"]["created"], false);
+    assert_eq!(doc["home"]["settings_created"], false);
+    let kept = std::fs::read_to_string(&settings).expect("read");
+    assert_eq!(kept, "[reserve]\ncpu = \"2\"\n");
+
+    let text = String::from_utf8(s.run(&["home", "init"]).stdout).expect("UTF-8");
+    assert!(text.starts_with("fastgate "), "no logo in a pipe: {text}");
+}
+
+#[test]
+fn every_setting_the_new_settings_file_offers_loads() {
+    let s = Sample::without_home();
+    assert_eq!(code(&s.run(&["home", "init"])), 0);
+    let settings = s.home.path().join("fastgate/fastgate.toml");
+    let offered = std::fs::read_to_string(&settings).expect("read");
+    let used: String = offered
+        .lines()
+        .filter_map(|line| line.strip_prefix("# "))
+        .filter(|line| line.starts_with('[') || line.contains(" = "))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    assert_eq!(used.lines().count(), 6, "{used}");
+    for text in [offered, used] {
+        std::fs::write(&settings, &text).expect("write");
+        let (doc, out) = s.json(&["config", "show"]);
+        assert_eq!(code(&out), 0, "{text}{}", stderr(&out));
+        assert_eq!(doc["diagnostics"], serde_json::json!([]), "{text}");
+    }
 }

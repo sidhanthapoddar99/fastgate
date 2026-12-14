@@ -1,4 +1,7 @@
 //! `fastgate home status`: where the home is, its state format, and each entry with its owner.
+//! `fastgate home init` creates it.
+
+mod init;
 
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{ArgMatches, Command};
@@ -20,11 +23,37 @@ pub(crate) const SPEC: Spec = Spec {
                     does: "Show where the home is and what each entry holds",
                 },
                 Example {
+                    run: "fastgate home init",
+                    does: "Create the home with a settings file to fill in",
+                },
+                Example {
                     run: "fastgate home --help",
                     does: "List the home's subcommands",
                 },
             ],
             related: &["help home-folder"],
+            ..Doc::EMPTY
+        },
+        Doc {
+            path: "home init",
+            examples: &[
+                Example {
+                    run: "fastgate home init",
+                    does: "Create what is missing of the home; nothing there is replaced",
+                },
+                Example {
+                    run: "fastgate home init --json",
+                    does: "The same, with what was made as one JSON document",
+                },
+            ],
+            failing: &[Example {
+                run: "FASTGATE_HOME= fastgate home init",
+                does: "Exit 2: FASTGATE_HOME is set but empty",
+            }],
+            related: &["home status", "help home-folder"],
+            schema: Some(include_str!(
+                "../../../../../schemas/commands/home-init.json"
+            )),
             ..Doc::EMPTY
         },
         Doc {
@@ -62,6 +91,16 @@ fn command() -> Command {
         .about("The home folder every fastgate process shares")
         .subcommand_required(true)
         .subcommand(
+            Command::new("init")
+                .about("Create the home with a settings file to fill in")
+                .long_about(
+                    "Create the home that FASTGATE_HOME names, or ~/.fastgate, with its folders and \
+                     a `fastgate.toml` for this machine's settings, in which every setting is a \
+                     comment. What is already there stays as it is, so it is safe to run again. The \
+                     installer runs it. On a terminal it also draws the logo, as large as fits.",
+                ),
+        )
+        .subcommand(
             Command::new("status")
                 .about("Show where the home is, its state format and what each entry holds")
                 .long_about(
@@ -72,8 +111,9 @@ fn command() -> Command {
         )
 }
 
-fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     match m.subcommand() {
+        Some(("init", _)) => init::run(ctx.json),
         Some(("status", _)) => status(),
         _ => Err(Diagnostic::error(
             &cli_code::MISSING_COMMAND,

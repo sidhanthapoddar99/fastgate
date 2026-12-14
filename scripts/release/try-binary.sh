@@ -17,9 +17,11 @@ url=file://$files
 ! command -v cygpath >/dev/null || url=file:///$(cygpath -m "$files")
 
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-export PATH="$work/bin:$PATH"
+export PATH="$work/bin:$PATH" FASTGATE_HOME="$work/home"
+! command -v cygpath >/dev/null || FASTGATE_HOME=$(cygpath -m "$work/home")
 sh "$root/install.sh" --from "$url" --version "$version" --to "$work/bin"
 [[ $(fastgate --version) == "fastgate $version" ]] || die "the installed program is not fastgate $version"
+[[ -f $work/home/VERSION && -f $work/home/fastgate.toml ]] || die "install.sh did not create the home"
 
 mkdir -p "$work/project/src"; cd "$work/project"
 printf '[package]\nname = "sample"\nversion = "0.1.0"\nedition = "2021"\n' > Cargo.toml
