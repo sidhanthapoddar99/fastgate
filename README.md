@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo-light.svg" width="96" alt="">
+    <img src="assets/logo-light.svg" width="200" alt="A falcon in flight, the fastgate logo">
   </picture>
 </p>
 
@@ -137,7 +137,7 @@ command = ["sh", "scripts/check-docs.sh"]
 
 ```sh
 # a certain version, or another folder
-curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh -s -- --version 0.2.0 --to ~/bin
+curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh -s -- --version 0.2.1 --to ~/bin
 
 # from source
 git clone https://github.com/sidhanthapoddar99/fastgate.git
