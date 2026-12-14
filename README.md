@@ -102,25 +102,36 @@ An agent does not work alone in one checkout anymore. Several share one machine,
 
 ## One screen for the person watching over them
 
-When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It only reads. Its pages (Now, Runs, Errors, Speed, Disk, Improve and Setup) show what every agent runs now, what failed and why, and what is slow.
+When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It only reads. Its pages (Now, Runs, Errors, Speed, Disk, Analytics, Improve and Setup) show what every agent runs now, what failed and why, what is slow, and how much each agent tests.
 
 **Now** shows every run on the machine, how far it is, and why one waits:
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/tui-now-dark.svg">
-    <img src="assets/tui-now-light.svg" width="880" alt="fastgate's live view, page Now: four runs from three projects work side by side in their own worktrees, a fifth waits for a free thread, and the last finished runs stand below, one of them failed.">
+    <img src="assets/tui-now-light.svg" width="880" alt="fastgate's live view, page Now: three runs from three projects work side by side, one of them past its usual time, two more wait in line, and the detail says what holds the first one up. The last finished runs and a ten-minute chart of the processor and memory stand below.">
   </picture>
 </p>
 
-**Open a run** to see where its time went, what failed and how to run only that test again:
+**Runs** lists every run with its result and time, and shows where the selected one's time went:
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-run-dark.svg">
-    <img src="assets/tui-run-light.svg" width="880" alt="fastgate's live view of one failed run of ruff: a time line of its three checks, the three failed tests with file and line, and the command that runs only the first failed test again.">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-runs-dark.svg">
+    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run shows where its time went, what it wrote and the command that runs it again.">
   </picture>
 </p>
+
+**Analytics** adds up the runs kept, by day and by who started them:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-analytics-dark.svg">
+    <img src="assets/tui-analytics-light.svg" width="880" alt="fastgate's live view, page Analytics: a bar for each of the last seven days, split by the agent or person that started its runs, the week's runs, tests and time against the week before, and the numbers of the selected day.">
+  </picture>
+</p>
+
+The pictures show sample data.
 
 ## Supported languages
 
