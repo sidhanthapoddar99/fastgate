@@ -1,29 +1,32 @@
 #!/usr/bin/env bash
-# aws/up.sh — `ctl aws up`: start the one benchmark server, prove that it will end by itself, and leave it
+# aws/up.sh — `ctl aws up`: start one benchmark server, prove that it will end by itself, and leave it
 # running for push and run. A server that fails a proof is ended at once.
 set -euo pipefail
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; cd "$CTL_ROOT"
 source "$CTL_ROOT/scripts/aws/_server.sh"
 
-usage() { print_help "aws up" "start the benchmark server" 'aws up [--hours N] [--dry-run] [-h]' \
+usage() { print_help "aws up" "start the benchmark server" 'aws up [--name NAME] [--hours N] [--dry-run] [-h]' \
 "Starts one $INSTANCE_TYPE tagged project=$TAG. It costs about \$$HOURLY_USD an hour while it runs, and it ends
 by itself after the hours given.
 
 Options
+  --name NAME   start it beside other servers, under this name
   --hours N     1 to $MAX_HOURS   (default: BENCH_AWS_HOURS in .env, else $MAX_HOURS)
   --dry-run     print every command and run none
   -h, --help    show this help
 
-It refuses when a tagged server is already pending or running. After the launch it checks that a
+Without --name it refuses when any tagged server is pending or running, and with it when one of that name
+is. After the launch it checks that a
 shutdown terminates the server, that its disk goes with it, and that the shutdown timer is set; when
 one is wrong, it terminates the server at once." \
 "Next: ctl aws push, then ctl aws run <plan>. ctl aws down ends the server early."; }
 
-hours=''
+hours='' name=''
 while (( $# )); do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --hours) hours="${2:-}"; shift 2 || die "--hours needs a number" ;;
+    --name) name="${2:-}"; shift 2 || die "--name needs a name"; check_name "$name" ;;
     --dry-run) DRY=1; shift ;;
     *) die "unknown argument $1; run ctl aws up -h" ;;
   esac
@@ -34,12 +37,15 @@ disk="${BENCH_AWS_DISK_GB:-300}"
 [[ $hours =~ ^[1-9][0-9]?$ ]] && (( hours <= MAX_HOURS )) || die "the hours must be 1 to $MAX_HOURS, not $hours"
 [[ $disk =~ ^[1-9][0-9]{0,4}$ ]] || die "BENCH_AWS_DISK_GB must be a whole number of GB, not $disk"
 
-running=$(servers pending,running) || die "refused: AWS did not say whether a server runs already"
-[[ -z $running ]] || die "refused: a server tagged project=$TAG is up already: $(cut -f1,2 <<< "$running" | tr '\t\n' '  ')"
+running=$(servers pending,running "$name") || die "refused: AWS did not say whether a server runs already"
+if [[ -n $running ]]; then
+  err "refused: a server${name:+ named $name} is up already:"; name_servers "$running" >&2
+  die "end it with ctl aws down, or start another beside it with a --name of its own"
+fi
 
 step "launching"
 mkdir -p "$LOGS_DIR/aws"
-boot="$LOGS_DIR/aws/user-data.sh"
+boot="$LOGS_DIR/aws/user-data${name:+-$name}.sh"    # its own file, because several may start at once
 { head -n 1 "$CTL_ROOT/scripts/aws/_boot.sh"; echo "HOURS=$hours"; tail -n +2 "$CTL_ROOT/scripts/aws/_boot.sh"; } > "$boot"
 image=$(value ami-dryrun "${AWS[@]}" ssm get-parameter --name "$IMAGE" --query Parameter.Value --output text)
 group=$(value sg-dryrun "${AWS[@]}" ec2 describe-security-groups --filters "Name=tag:project,Values=$TAG" \
@@ -51,7 +57,7 @@ INSTANCE=$(value i-dryrun "${AWS[@]}" ec2 run-instances --image-id "$image" --in
   --key-name "$BENCH_AWS_KEY_NAME" --security-group-ids "$group" --instance-initiated-shutdown-behavior terminate \
   --block-device-mappings "[{\"DeviceName\":\"/dev/sda1\",\"Ebs\":{\"VolumeSize\":$disk,\"VolumeType\":\"gp3\",\"DeleteOnTermination\":true}}]" \
   --user-data "file://$boot" --metadata-options HttpTokens=required \
-  --tag-specifications "ResourceType=instance,Tags=[{Key=project,Value=$TAG},{Key=Name,Value=$HOST},{Key=hours,Value=$hours}]" \
+  --tag-specifications "ResourceType=instance,Tags=[{Key=project,Value=$TAG},{Key=Name,Value=$HOST},{Key=hours,Value=$hours}${name:+,{Key=server,Value=$name\}}]" \
                        "ResourceType=volume,Tags=[{Key=project,Value=$TAG}]" \
   --query 'Instances[0].InstanceId' --output text)
 [[ $INSTANCE == i-* ]] || die "run-instances gave no instance id: $INSTANCE"
@@ -86,6 +92,6 @@ ok "its timer is set: ${timer%%,*}"
 trap - EXIT INT TERM HUP
 
 hr
-say "server    $id ($INSTANCE_TYPE)"
+say "server    ${name:+$name, }$id ($INSTANCE_TYPE)"
 say "ends      by itself at $(date -u -d "$LAUNCHED + $hours hours" '+%F %H:%M UTC')"
 say "cost      about \$$HOURLY_USD an hour in us-east-1, at most \$$(awk -v h="$hours" -v r="$HOURLY_USD" 'BEGIN { printf "%.2f", h * r }'), and the disk"

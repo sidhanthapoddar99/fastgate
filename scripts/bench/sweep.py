@@ -6,8 +6,9 @@ Usage: python3 -I sweep.py list [--lab DIR]     one line per unit or process tha
 
 Ending a sample's own scope is not enough. fastgate starts its work in units of its own beside that scope,
 and a compiler server outlives the command that started it. So a process counts as the benchmark's when its
-working folder or its FASTGATE_HOME lies in the lab's tools/, wt/, src/ or home/ folder. The unit that holds
-such a process ends whole, because a test may have moved elsewhere and cleared its environment.
+working folder or its FASTGATE_HOME lies in the lab's tools/, wt/, src/ or home/ folder, or in bench/runs/,
+where a script keeps its own checkouts. The unit that holds such a process ends whole, because a test may
+have moved elsewhere and cleared its environment.
 Login sessions and the caller's own unit are never ended: a person may have a shell in a checkout.
 """
 
@@ -20,7 +21,7 @@ import sys
 import time
 
 CGROUPS = Path("/sys/fs/cgroup")
-WORK_FOLDERS = ("tools", "wt", "src", "home")
+WORK_FOLDERS = ("tools", "wt", "src", "home", "bench/runs")
 SAMPLE = "fastgate-bench-sample-"   # how the name of every scope that runner.py makes begins
 GRACE = 10          # seconds between the polite signal and the kill
 

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # The half of `ctl aws` that runs on the server, from ~/inputs, which holds what `ctl aws push` sent.
-# Usage: lab.sh idle | has <repo> <commit> | push <label> | start <run id> | stop | state
+# Usage: lab.sh idle | has <repo> <commit> | push <label> [built] | start <run id> |
+#        script <label> <file> [args] | stop | state
 # FG_LAB, FG_UNIT and FG_INPUTS move the lab folder, the plan's unit and the inputs, for a trial elsewhere.
 set -euo pipefail
 export PATH="$HOME/.local/bin:$HOME/.cargo/bin:$PATH" XDG_RUNTIME_DIR=/run/user/$(id -u)
@@ -39,8 +40,8 @@ stop() {
 # has <repo> <commit> — whether the project's source is here already, so push need not send it again.
 has() { git -C "$LAB/src/$1" cat-file -e "$2^{commit}" 2>/dev/null; }
 
-push() {
-  local label=$1 workspace archive repo
+push() {                # $1 = the label; `built`: the inputs hold the program, as another server built it
+  local built=${2:-} label=$1 workspace archive repo
   idle
   mkdir -p "$LAB/bench/runs" "$LAB/src"
   cd "$LAB"
@@ -58,9 +59,17 @@ push() {
   zstd -dc "$INPUTS/fastgate.tar.zst" | tar -x
   source bench/scripts/workspace.sh
   workspace=$(fastgate_workspace fastgate)
-  # One target folder for every push, so the second build is short.
-  (cd "$workspace" && CARGO_TARGET_DIR=$LAB/build-target cargo build --release --locked)
-  install -m755 build-target/release/fastgate ~/.local/bin/fastgate
+  if [[ $built == built ]]; then
+    [[ $(head -n 1 "$INPUTS/build.txt") == "$label" ]] || { echo "the program sent is not $label" >&2; return 1; }
+    install -m755 "$INPUTS/fastgate" ~/.local/bin/fastgate
+    # The checksum proves that these are the other server's bytes, and the version that they start here.
+    [[ $(sha256sum < ~/.local/bin/fastgate | cut -d ' ' -f 1) == "$(sed -n 3p "$INPUTS/build.txt" | cut -d ' ' -f 1)" ]] \
+      || { echo "the program did not arrive whole" >&2; return 1; }
+  else
+    # One target folder for every push, so the second build is short.
+    (cd "$workspace" && CARGO_TARGET_DIR=$LAB/build-target cargo build --release --locked)
+    install -m755 build-target/release/fastgate ~/.local/bin/fastgate
+  fi
   # Written last: without it `start` refuses, so a failed build never runs under an older binary.
   { echo "$label"; fastgate --version; sha256sum ~/.local/bin/fastgate; } > bench/build.txt
   cat bench/build.txt
@@ -84,6 +93,25 @@ start() {               # $1 = the run's id, safe in a path and in Bash; the pla
     --setenv=FG_RESULTS="$out/results" --setenv=PATH="$PATH" "${private[@]}" --working-directory="$LAB" \
     bash -lc "python3 bench/scripts/runner.py $out/plan.json > $out/runner.log 2>&1"
   echo "$1" > bench/current
+}
+
+# script <label> <file> [args…] — run one Python script of the private projects as the plan's unit. Its first
+# argument is its work folder. The run's folder keeps its name, so a script that can go on from its own
+# results does so when it is started again.
+script() {
+  local out=$LAB/bench/runs/script-$1 file=$LAB/bench/private/$2
+  shift 2
+  idle
+  [[ -f $LAB/bench/build.txt ]] || { echo "refused: no finished push on this server" >&2; return 1; }
+  [[ -f $file ]] || { echo "refused: the push brought no ${file##*/}" >&2; return 1; }
+  mkdir -p "$out/results" "$out/work"
+  cp "$LAB/bench/build.txt" "$out/"
+  echo '{"event": "start"}' >> "$out/results/progress.jsonl"
+  { printf '%q ' python3 "$file" "$out/work" "$@"; echo; } > "$out/command"
+  systemd-run --user --unit "$UNIT" --collect --setenv=PATH="$PATH" -p MemoryAccounting=yes -p TimeoutStopSec=180 \
+    -p "ExecStopPost=/usr/bin/python3 -I $SWEEP end --lab $LAB" --working-directory="$out" \
+    bash -lc "bash $out/command >> $out/script.log 2>&1 && echo '{\"event\": \"done\"}' >> $out/results/progress.jsonl"
+  echo "${out##*/}" > "$LAB/bench/current"
 }
 
 state() {               # one line: running | done | stopped | none, the last run, and its last event

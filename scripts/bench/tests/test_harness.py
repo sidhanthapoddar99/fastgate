@@ -290,6 +290,56 @@ class Stop(Lab):
         self.assertIn("the adapter names no tool ghost", refused.stderr)
         self.assertFalse((self.lab / "bench/runs/two").exists())
 
+    def test_a_script_keeps_its_work_folder_and_ends_with_everything_it_started(self):
+        script = self.lab / "bench/private/job.py"
+        script.write_text("import os, sys, time\nopen(sys.argv[1] + '/seen', 'a').write(' '.join(sys.argv[2:]) + chr(10))\n"
+                          "if not os.path.exists(sys.argv[1] + '/go-on'): time.sleep(600)\n")
+        run = self.lab / "bench/runs/script-job-1"
+        self.assertNotEqual(self.lab_sh("script", "job-1", "none.py").returncode, 0)
+        started = self.lab_sh("script", "job-1", "job.py", "fresh", "a b $HOME")
+        self.assertEqual(started.returncode, 0, started.stderr)
+        until((run / "work/seen").exists, 20, "the script runs")
+        self.assertTrue(self.lab_sh("state").stdout.startswith("running script-job-1"))
+        self.assertNotEqual(self.lab_sh("script", "job-2", "job.py").returncode, 0)
+        self.assertEqual(self.lab_sh("stop").returncode, 0)
+        self.assertEqual(sweep.find(self.lab), {})
+        self.assertTrue(self.lab_sh("state").stdout.startswith("stopped script-job-1"))
+        (run / "work/go-on").write_text("")
+        self.assertEqual(self.lab_sh("script", "job-1", "job.py", "fresh", "a b $HOME").returncode, 0)
+        until(lambda: self.lab_sh("state").stdout.startswith("done script-job-1"), 20, "the script ends")
+        self.assertEqual((run / "work/seen").read_text(), "fresh a b $HOME\n" * 2)
+
+    def test_a_failed_script_is_not_done(self):
+        (self.lab / "bench/private/bad.py").write_text("raise SystemExit(3)\n")
+        self.assertEqual(self.lab_sh("script", "bad", "bad.py").returncode, 0)
+        until(lambda: not self.lab_sh("state").stdout.startswith("running"), 20, "the script ends")
+        self.assertTrue(self.lab_sh("state").stdout.startswith("stopped script-bad"))
+
+    def test_push_takes_a_program_that_another_server_built_only_whole_and_of_the_same_commit(self):
+        home = self.lab / "home"
+        self.env["HOME"] = str(home)
+        (home / ".local/bin").mkdir(parents=True)
+        source, inputs = self.lab / "fastgate-source/fastgate", self.lab / "inputs"
+        source.mkdir(parents=True)
+        inputs.mkdir()
+        for name in ("VERSION", "Cargo.lock"):
+            (source / name).write_text("1\n")
+        subprocess.run(["tar", "--zstd", "-cf", inputs / "fastgate.tar.zst", "-C", source.parent, "fastgate"], check=True)
+        subprocess.run(["tar", "--zstd", "-cf", inputs / "bench.tar.zst", "-C", self.lab / "bench", "scripts", "private"], check=True)
+        program = inputs / "fastgate"
+        program.write_text("#!/bin/sh\necho fastgate 1\n")
+        digest = subprocess.run(["sha256sum", program], text=True, capture_output=True, check=True).stdout.split()[0]
+        (inputs / "build.txt").write_text(f"1-abc\nfastgate 1\n{digest}  /elsewhere/fastgate\n")
+        self.env["FG_INPUTS"] = str(inputs)
+        pushed = self.lab_sh("push", "1-abc", "built")
+        self.assertEqual(pushed.returncode, 0, pushed.stderr)
+        self.assertIn(digest, (self.lab / "bench/build.txt").read_text())
+        self.assertNotEqual(self.lab_sh("push", "1-def", "built").returncode, 0)
+        program.write_text("#!/bin/sh\necho fastgate 1 # cut\n")
+        broken = self.lab_sh("push", "1-abc", "built")
+        self.assertIn("did not arrive whole", broken.stderr)
+        self.assertFalse((self.lab / "bench/build.txt").exists())      # so no plan starts
+
 
 if __name__ == "__main__":
     unittest.main()

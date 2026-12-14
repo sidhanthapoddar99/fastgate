@@ -6,13 +6,17 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/aws/_server.sh"
 source "$CTL_ROOT/scripts/worktree/_git.sh"
 
-usage() { print_help "aws push" "send and build the fastgate to measure" 'aws push --commit REF | --slot NAME [--dry-run] [-h]' \
+usage() { print_help "aws push" "send and build the fastgate to measure" 'aws push --commit REF | --slot NAME [--name NAME] [--program DIR] [--sources LIST] [--dry-run] [-h]' \
 "What to measure, one of
   --commit REF  a commit of this repo
   --slot NAME   a worktree's files as they are now: a name under .worktrees/, or a path. Files Git
                 ignores, env files, target/ and .worktrees/ stay here
 
 Options
+$NAME_HELP
+  --program DIR install the fastgate in this folder instead of building one: its fastgate and build.txt,
+                as another server built them from the same commit
+  --sources LIST  only these projects of sources.txt, with commas between them, or none  (default: all)
   --dry-run     print every command and run none
   -h, --help    show this help
 
@@ -21,18 +25,22 @@ and plans, and the pinned source of each project in its sources.txt. It refuses 
 runs on the server." \
 "Next: ctl aws run <plan>."; }
 
-commit='' slot=''
+commit='' slot='' name='' program='' wanted=all
 while (( $# )); do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --commit) commit="${2:-}"; shift 2 || die "--commit needs a commit" ;;
     --slot) slot="${2:-}"; shift 2 || die "--slot needs a worktree" ;;
+    --program) program="${2:-}"; shift 2 || die "--program needs a folder" ;;
+    --sources) wanted="${2:-}"; shift 2 || die "--sources needs a list" ;;
+    --name) name="${2:-}"; shift 2 || die "--name needs a server" ;;
     --dry-run) DRY=1; shift ;;
     *) die "unknown argument $1; run ctl aws push -h" ;;
   esac
 done
 if [[ -n $commit ]]; then [[ -z $slot ]] || die "--commit or --slot, not both"
 else [[ -n $slot ]] || die "what to measure: --commit REF or --slot NAME"; fi
+[[ -z $program || -n $commit ]] || die "--program goes with --commit, because a worktree's files have no name to compare"
 
 # slot_files <folder> <list> — the worktree's tracked files and the new ones Git does not ignore.
 slot_files() {
@@ -46,10 +54,13 @@ slot_files() {
 }
 
 aws_setup
-find_server
+find_server "$name"
 if [[ -n $commit ]]; then
   sha=$(git rev-parse --verify --quiet "$commit^{commit}") || die "no commit $commit"
-  label="$(fastgate_version_at . "$sha" | tr -d '[:space:]')-${sha:0:8}"
+  label=$(commit_label "$sha") || exit 1
+  if [[ -n $program ]] && (( ! DRY )); then
+    [[ -f $program/fastgate && $(head -n 1 "$program/build.txt" 2>/dev/null) == "$label" ]] || die "$program does not hold fastgate $label"
+  fi
 else
   [[ -d $slot ]] || slot="$(wt_main_tree "$CTL_ROOT")/.worktrees/$slot"
   slot=$(cd "$slot" 2>/dev/null && pwd -P) || die "no such worktree"
@@ -67,7 +78,7 @@ for _ in {1..160}; do
   sleep "$POLL"
 done
 [[ $ready == ready ]] || die "the server's setup did not finish (${ready:-no answer}); its log is /var/log/fastgate-setup.log there"
-try "${SSH[@]}" "mkdir -p inputs && rm -f inputs/source-*.tar.zst && echo 'EC2 $INSTANCE_TYPE' > inputs/instance"
+try "${SSH[@]}" "mkdir -p inputs && rm -f inputs/source-*.tar.zst inputs/fastgate inputs/build.txt && echo 'EC2 $INSTANCE_TYPE' > inputs/instance"
 send "$BENCH_DIR/lab.sh"
 lab idle
 
@@ -96,15 +107,16 @@ sh_try "tar -C '$work/bench' -c . | $pack '$work/bench.tar.zst'"
 archives=("$work/fastgate.tar.zst" "$work/bench.tar.zst")
 sources=$(private_sources)
 while IFS=$'\t' read -r repo pinned checkout; do
-  [[ -n $repo ]] || continue
+  [[ -n $repo && ( $wanted == all || ,$wanted, == *,"$repo",* ) ]] || continue
   if (( ! DRY )) && "${SSH[@]}" "bash inputs/lab.sh has $repo $pinned"; then continue; fi
   try bash "$BENCH_DIR/clone-source.sh" "$checkout" "$pinned" "$work/$repo"
   sh_try "tar -C '$work' -c '$repo' | $pack '$work/source-$repo.tar.zst'"
   archives+=("$work/source-$repo.tar.zst")
 done <<< "$sources"
 
-step "sending and building"
+[[ -z $program ]] || archives+=("$program/fastgate" "$program/build.txt")
+step "sending, then $([[ -n $program ]] && echo installing || echo building)"
 send "${archives[@]}"
-lab push "$label"
+lab push "$label" ${program:+built}
 try rm -rf "$work"
 ok "pushed $label"

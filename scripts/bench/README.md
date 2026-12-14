@@ -1,6 +1,6 @@
 # The benchmark scripts
 
-`runner.py` runs a plan's cells in order and knows nothing about any one project. Each project has one Bash adapter, which says how to set the project up, how to make each tool cold, which files to edit and how to run each tool. `ctl aws` runs all of this on one AWS server; `local.sh` runs a plan here, for a diagnostic.
+`runner.py` runs a plan's cells in order and knows nothing about any one project. Each project has one Bash adapter, which says how to set the project up, how to make each tool cold, which files to edit and how to run each tool. `ctl aws` runs all of this on an AWS server, and `ctl aws fleet` on several at once; `local.sh` runs a plan here, for a diagnostic.
 
 ## Where things are
 
@@ -24,6 +24,7 @@ Projects that are not public stay out of this repo. `BENCH_PRIVATE_DIR` in `.env
 ~/fastgate-lab/
   bench/scripts/            this folder
   bench/private/            the files from BENCH_PRIVATE_DIR
+  bench/runs/script-<job>/  a private script's log and its work folder, with its checkouts and its results
   bench/runs/<run id>/      the plan, the build's identity, runner.log and results/<repo>/<scenario>/<tool>/<NN>/
   src/<repo>/               the pristine checkout, at the pinned commit
   tools/<repo>/<tool>/      one checkout per tool (a git worktree of src/<repo>), so no tool reuses another's build

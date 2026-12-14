@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # scripts/aws/_server.sh — what every `ctl aws` worker shares. SOURCE it after _lib.sh.
 #
-# The server is found by its tag, never from a saved file, so every checkout sees the same one and a
-# command can never reach a machine that is not tagged project=fastgate. DRY=1 prints each command and
-# runs none: no call to AWS and no ssh.
+# A server is found by its tags, never from a saved file, so every checkout sees the same ones and a
+# command can never reach a machine that is not tagged project=fastgate. Several may run at once: each then
+# has a name in its `server` tag, and a command that does not say which one it means refuses. DRY=1 prints
+# each command and runs none: no call to AWS and no ssh.
 BENCH_DIR="$CTL_ROOT/scripts/bench"
 source "$BENCH_DIR/workspace.sh"
 source "$BENCH_DIR/_projects.sh"
@@ -16,7 +17,8 @@ IMAGE=/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp
 HOST=fastgate-bench             # the ssh alias
 POLL="${AWS_POLL_SECONDS:-15}"  # between two looks at something that takes a while
 DRY=0
-INSTANCE='' ADDRESS='' VOLUMES='' LAUNCHED='' LIMIT='' STATE=''
+INSTANCE='' ADDRESS='' VOLUMES='' LAUNCHED='' LIMIT='' STATE='' NAME=''
+NAME_HELP="  --name NAME   which server, by its name or its id; needed only when several run"
 
 # ── dry runs ──
 show()   { printf '+'; printf ' %q' "$@"; printf '\n'; }
@@ -44,33 +46,56 @@ aws_setup() {
 }
 
 # ── the server ──
-# servers <state,…> [<instance id>] — one line per tagged server: id, state, launch time, hours limit,
-# address, volumes. The tag is checked twice, by AWS's filter and on what came back.
+# check_name <name> — die unless it can name a server. An id never can, so one word is never both.
+check_name() { [[ $1 =~ ^[a-z][a-z0-9-]{0,30}$ && $1 != i-* ]] || die "a server's name is small letters, digits and dashes, not '$1'"; }
+
+# servers <state,…> [<name or id>] — one line per tagged server: id, state, launch time, hours limit,
+# address, volumes, name. The tag is checked twice, by AWS's filter and on what came back.
 servers() {
   local filters=("Name=tag:project,Values=$TAG" "Name=instance-state-name,Values=$1") found
-  [[ -z ${2:-} ]] || filters+=("Name=instance-id,Values=$2")
+  case "${2:-}" in '') ;; i-*) filters+=("Name=instance-id,Values=$2") ;; *) filters+=("Name=tag:server,Values=$2") ;; esac
   found=$(value '' "${AWS[@]}" ec2 describe-instances --filters "${filters[@]}" --output json) || return 1
   [[ -n $found ]] || return 0
   jq -r --arg tag "$TAG" '.Reservations[].Instances[]
     | (reduce (.Tags // [])[] as $t ({}; .[$t.Key] = $t.Value)) as $tags
     | if $tags.project != $tag then error("\(.InstanceId) does not carry the tag project=\($tag)") else . end
     | [.InstanceId, .State.Name, .LaunchTime, $tags.hours // "-", .PublicIpAddress // "-",
-       ([.BlockDeviceMappings[]?.Ebs.VolumeId] | join(",") | if . == "" then "-" else . end)] | @tsv' <<< "$found"
+       ([.BlockDeviceMappings[]?.Ebs.VolumeId] | join(",") | if . == "" then "-" else . end), $tags.server // "-"] | @tsv' <<< "$found"
 }
 
-# find_server [<instance id>] — load the one running server, and write its ssh config in the log folder.
+# name_servers <lines of servers> — the same servers for a person: id, name and state.
+name_servers() { awk -F '\t' '{ printf "  %s  %s  %s\n", $1, ($7 == "-" ? "(no name)" : $7), $2 }' <<< "$1"; }
+
+# find_server [<name or id>] — load the one server that is meant, and write its ssh config in the log folder.
 find_server() {
-  local rows
+  local rows which="${1:-}"
   if (( DRY )); then
     show "${AWS[@]}" ec2 describe-instances --filters "Name=tag:project,Values=$TAG" 'Name=instance-state-name,Values=pending,running'
-    rows=$(printf '%s\t' "${1:-i-dryrun}" running "$(date -u +%FT%TZ)" "$MAX_HOURS" 192.0.2.10; echo vol-dryrun)
+    rows=$(printf '%s\t' i-dryrun running "$(date -u +%FT%TZ)" "$MAX_HOURS" 192.0.2.10 vol-dryrun; echo "${which:--}")
   else
-    rows=$(servers pending,running "${1:-}") || die "refused: AWS did not name one server tagged project=$TAG"
+    rows=$(servers pending,running "$which") || die "refused: AWS did not name one server tagged project=$TAG"
   fi
-  [[ -n $rows ]] || die "no ${1:+$1 among the }running server${1:+s} tagged project=$TAG"
-  [[ $rows != *$'\n'* ]] || { printf '%s\n' "$rows" >&2; die "more than one server is tagged project=$TAG; name one to ctl aws down"; }
-  IFS=$'\t' read -r INSTANCE STATE LAUNCHED LIMIT ADDRESS VOLUMES <<< "$rows"
+  [[ -n $rows ]] || die "no running server tagged project=$TAG${which:+ is $which}"
+  [[ $rows != *$'\n'* ]] || { err "several servers run; say which one with --name:"; name_servers "$rows" >&2; exit 1; }
+  load_server "$rows"
+}
+
+load_server() {         # $1 = one line of servers
+  IFS=$'\t' read -r INSTANCE STATE LAUNCHED LIMIT ADDRESS VOLUMES NAME <<< "$1"
+  [[ $NAME != - ]] || NAME=''
   write_ssh_config
+}
+
+age()       { echo $(( $(date +%s) - $(date -d "$LAUNCHED" +%s) )); }     # the loaded server's, in seconds
+clock()     { printf '%dh %02dm' $(( $1 / 3600 )) $(( $1 % 3600 / 60 )); }
+cost_of()   { awk -v s="$1" -v r="$HOURLY_USD" 'BEGIN { printf "%.2f", s / 3600 * r }'; }       # of so many seconds
+# Two servers may give a run the same name, so a named server's results have a folder of their own.
+results_dir() { echo "${1:-$LOGS_DIR/aws/results${NAME:+/$NAME}}"; }      # $1 = the folder asked for, or empty
+
+commit_label() {        # $1 = a full commit id; what the server's build.txt calls that fastgate
+  local version
+  version=$(fastgate_version_at . "$1") || return 1
+  echo "${version//[[:space:]]/}-${1:0:8}"
 }
 
 write_ssh_config() {
@@ -85,15 +110,17 @@ write_ssh_config() {
 # lab <command…> — scripts/bench/lab.sh on the server.
 lab()  { try "${SSH[@]}" "bash inputs/lab.sh $*"; }
 send() { try scp -q -F "$SERVER_DIR/ssh-config" "$@" "$HOST:inputs/"; }
+fetch() { try scp -q -F "$SERVER_DIR/ssh-config" "$HOST:$1" "$2"; }
 
 # ── results ──
 # pull_results <folder> — copy every run's results here. It returns 1 instead of exiting, so a caller
-# that ends the server can decide what a failed copy means.
+# that ends the server can decide what a failed copy means. Of a script's work folder it takes the files at
+# the top and one folder down, which are its results; what lies deeper is its checkouts and their builds.
 pull_results() {
   local names name missing=0 count=0
   mkdir -p "$1"
-  try rsync -a --exclude '.env*' -e "ssh -F $SERVER_DIR/ssh-config" "$HOST:fastgate-lab/bench/runs/" "$1/" || return 1
-  names=$(value '' "${SSH[@]}" 'cd fastgate-lab/bench/runs && find . -name metrics.json') || return 1
+  try rsync -a --exclude '.env*' --exclude '/script-*/work/*/*/' -e "ssh -F $SERVER_DIR/ssh-config" "$HOST:fastgate-lab/bench/runs/" "$1/" || return 1
+  names=$(value '' "${SSH[@]}" 'cd fastgate-lab/bench/runs && find . -path "./script-*" -prune -o -name metrics.json -print') || return 1
   while IFS= read -r name; do
     [[ -n $name ]] || continue
     count=$(( count + 1 ))
