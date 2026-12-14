@@ -3,7 +3,7 @@
 use crate::common::{Sample, code, commit, fixture, stdout, write};
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 pub(super) const CONFIG: &str = "
@@ -78,12 +78,18 @@ impl Project {
 
     /// Runs the target, and forgets the compiler calls noted before.
     pub(super) fn run_env(&self, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
+        self.run_in(self.sample.dir.path(), args, env)
+    }
+
+    /// A run in another worktree, with the same home.
+    pub(super) fn run_in(&self, root: &Path, args: &[&str], env: &[(&str, &str)]) -> (Value, i32) {
         let _ = fs::remove_file(self.tools.path().join("calls"));
         let mut command = self.sample.kept_command();
         for read in ["CFLAGS", "CXXFLAGS", "LDFLAGS", "CMAKE_GENERATOR"] {
             command.env_remove(read);
         }
         let out = command
+            .current_dir(root)
             .args(["run", "--json", "--no-fail-fast"])
             .args(args)
             .env("CC", self.tools.path().join("bin/cc"))

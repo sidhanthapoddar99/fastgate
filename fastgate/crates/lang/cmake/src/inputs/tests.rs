@@ -70,7 +70,7 @@ fn everything_the_build_rests_on_changes_the_facts() {
     let mut machine = Machine::new();
     let first = machine.inputs(&plain).expect("the inputs");
     assert_eq!(first.folders, [machine.root.path()]);
-    assert_eq!(first.ignored, Ignored::Everything);
+    assert_eq!(first.ignored, fastgate_run::language::Ignored::Everything);
     assert_eq!(first, machine.inputs(&plain).expect("the same inputs"));
     let mut seen = vec![first.facts];
     let mut differs = |what: &str, inputs: Result<PassInputs, String>| {

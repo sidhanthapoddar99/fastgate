@@ -23,6 +23,20 @@ use std::{
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
 // regardless of the product version on disk.
 const FORMAT: &str = "declared-verdict-v7";
+/// Where a system and its package managers keep headers and libraries, under one path for every
+/// checkout of the machine.
+const SYSTEM: [&str; 10] = [
+    "/usr",
+    "/lib",
+    "/lib64",
+    "/opt",
+    "/nix/store",
+    "/Library",
+    "/System",
+    "/Applications",
+    r"C:\Program Files",
+    r"C:\Program Files (x86)",
+];
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct VerdictKey {
@@ -113,7 +127,7 @@ impl Results {
             .iter()
             .any(|stamp| {
                 let (path, kind) = stamp.key();
-                kind.is_compiled() && path.is_absolute()
+                kind.is_compiled() && path.is_absolute() && !of_the_system(path, &physical)
             })
             .then(|| checkout_id(&physical));
         with_ordinary(&self.entry(&key.selector), LockMode::Shared, |path| {
@@ -322,4 +336,24 @@ fn category(
     } else {
         "declared inputs"
     }
+}
+
+/// Whether a build in any other checkout finds `path` in the same place. Near the checkout it may
+/// have been found by the way from there, which leads elsewhere from another one.
+fn of_the_system(path: &Path, checkout: &Path) -> bool {
+    let mut folders = SYSTEM.iter().map(Path::new);
+    folders.any(|folder| path.starts_with(folder) && !checkout.starts_with(folder))
+}
+
+#[test]
+fn only_a_systems_own_folders_are_the_same_for_every_checkout() {
+    let system = |path, checkout| of_the_system(Path::new(path), Path::new(checkout));
+    assert!(system("/usr/include/stdio.h", "/home/me/one"));
+    assert!(!system("/home/me/shared/x.h", "/home/me/one"));
+    assert!(
+        !system("/opt/shared/x.h", "/opt/one"),
+        "beside the checkout"
+    );
+    assert!(system("/usr/include/stdio.h", "/opt/one"));
+    assert!(!system("/usrlocal/x.h", "/home/me/one"));
 }

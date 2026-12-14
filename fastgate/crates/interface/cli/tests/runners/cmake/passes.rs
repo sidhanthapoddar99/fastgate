@@ -1,7 +1,7 @@
 //! What a test finds through its variables, and what a kept pass rests on.
 
 use super::project::{CONFIG, Project, passes};
-use crate::common::assert_reused;
+use crate::common::{assert_reused, commit, git};
 use std::fs;
 
 #[test]
@@ -54,4 +54,37 @@ fn a_pass_rests_on_each_header_that_a_compiler_read() {
     assert_eq!(exit, 1, "{doc:#}");
     fs::write(&header, "#define SYSTEM 10\n").expect("the first header");
     assert_reused(&run().0, &["c"]);
+}
+
+/// A system's header lies in one place for every worktree. One that lies elsewhere may have been
+/// found by the way from this checkout.
+#[cfg(unix)]
+#[test]
+fn another_worktree_uses_a_pass_that_rests_on_the_systems_headers() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    let test =
+        "#include <cstdio>\n#include \"limit.h\"\nint main() { return limit() == 10 ? 0 : 1; }\n";
+    project.write("limit_test.cpp", test);
+    let root = project.sample.dir.path();
+    // The sample's own folder, which no other worktree has.
+    fs::remove_dir_all(root.join(".fastgate-settings")).expect("removed");
+    commit(root, "A system header");
+    let beside = tempfile::tempdir().expect("a folder");
+    let tree = beside.path().join("linked");
+    let path = tree.to_str().expect("a plain path");
+    git(root, &["worktree", "add", "-q", "--detach", path]);
+    passes(&project.run(&["c"]));
+    assert_reused(&project.run_in(&tree, &["c"], &[]).0, &["c"]);
+
+    let system = tempfile::tempdir().expect("a folder of headers");
+    fs::write(system.path().join("system.h"), "").expect("a header");
+    let flags = format!("-isystem {} -include system.h", system.path().display());
+    let env = [("CXXFLAGS", flags.as_str())];
+    passes(&project.run_env(&["c"], &env));
+    assert_reused(&project.run_env(&["c"], &env).0, &["c"]);
+    let there = project.run_in(&tree, &["c"], &env);
+    passes(&there);
+    assert!(there.0["targets"][0]["reused"].is_null(), "{:#}", there.0);
 }
