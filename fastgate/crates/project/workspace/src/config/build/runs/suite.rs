@@ -144,7 +144,15 @@ struct Owned {
 }
 
 /// The target keys every suite reads.
-const SHARED: &[&str] = &["wrap", "env", "budget", "timeout", "threads", "needs"];
+const SHARED: &[&str] = &[
+    "wrap",
+    "env",
+    "container-images",
+    "budget",
+    "timeout",
+    "threads",
+    "needs",
+];
 
 fn rules(runner: Runner) -> Option<&'static Rules> {
     Some(match runner {

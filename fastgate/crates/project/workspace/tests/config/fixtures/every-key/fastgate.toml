@@ -141,6 +141,7 @@ rung = "test"
 runner = "command"
 cache-inputs = "declared"
 path-independent = true
+container-images = ["postgres:17", "registry.example/db@sha256:0f"]
 command = ["./ctl", "test", "platform-api"]
 selection = "default"
 tier = "heavy"

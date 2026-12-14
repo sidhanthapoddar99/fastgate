@@ -25,6 +25,11 @@ fn checkout(files: &[(&str, &str)]) -> tempfile::TempDir {
 
 /// What `argv` reaches, started in the folder `cwd` of `dir`.
 fn from(dir: &Path, cwd: &str, argv: &[&str]) -> Result<Reach, String> {
+    with_images(dir, cwd, argv, false)
+}
+
+/// The same for a target that names the images of its containers, when `images` says so.
+fn with_images(dir: &Path, cwd: &str, argv: &[&str], images: bool) -> Result<Reach, String> {
     let repo = Repo::open(dir).expect("a checkout");
     let until = Instant::now() + Duration::from_secs(60);
     let files = Files::look(
@@ -36,7 +41,7 @@ fn from(dir: &Path, cwd: &str, argv: &[&str]) -> Result<Reach, String> {
     let files = files.expect("a look");
     let env = [("TOOLS".to_owned(), "tools".to_owned())].into();
     let argv = argv.iter().map(|&word| word.to_owned()).collect();
-    reach(&files, &env, [(files.root().join(cwd), argv)]).map_err(|why| why.0)
+    reach(&files, &env, images, [(files.root().join(cwd), argv)]).map_err(|why| why.0)
 }
 
 #[test]
@@ -124,6 +129,59 @@ fn a_program_with_a_state_of_its_own_is_found_where_it_is_started() {
     assert!(from(dir.path(), "", &["/usr/bin/podman", "run", "x"]).is_err());
     assert!(from(dir.path(), "", &["make", "lint"]).is_ok());
     assert!(from(dir.path(), "", &["vale", "README.md"]).is_ok());
+}
+
+#[test]
+fn a_target_that_names_its_images_may_start_containers_but_nothing_else_elsewhere() {
+    let dir = checkout(&[
+        (
+            "up.sh",
+            "docker compose up -d --wait\npytest\ndocker compose down -v\n",
+        ),
+        ("far.sh", "docker --context build-box compose up -d\n"),
+        ("set.sh", "export DOCKER_HOST=ssh://box\npodman run x\n"),
+        ("pods.sh", "docker build .\nkubectl apply -f x\n"),
+    ]);
+    let named = |argv: &[&str]| with_images(dir.path(), "", argv, true);
+    for (argv, engines) in [
+        (&["sh", "up.sh"][..], &["docker"][..]),
+        (
+            &["docker", "run", "--rm", "-c", "2", "postgres:17"],
+            &["docker"],
+        ),
+        (&["docker", "exec", "db", "psql"], &["docker"]),
+        (&["podman-compose", "up"], &["podman"]),
+        (
+            &["sh", "-c", "docker build . && podman run x"],
+            &["docker", "podman"],
+        ),
+        (&["pytest"], &[]),
+    ] {
+        let found = named(argv).expect("its images are named");
+        assert_eq!(found.engines, engines.iter().copied().collect(), "{argv:?}");
+    }
+    for (argv, why) in [
+        (
+            &["sh", "far.sh"][..],
+            "`--context` in `far.sh` sends `docker`",
+        ),
+        (
+            &["sh", "set.sh"],
+            "`DOCKER_HOST=ssh://box` in `set.sh` sends `podman`",
+        ),
+        (&["docker", "-H", "ssh://box", "ps"], "`-H` sends `docker`"),
+        (
+            &["docker", "-l", "debug", "--host=x", "ps"],
+            "`--host=x` sends",
+        ),
+        (&["sh", "pods.sh"], "`kubectl` in `pods.sh` has a state"),
+        (&["ssh", "box", "docker", "ps"], "`ssh` has a state"),
+    ] {
+        let found = named(argv).expect_err("another place");
+        assert!(found.contains(why), "{argv:?}: {found}");
+    }
+    let unnamed = from(dir.path(), "", &["sh", "up.sh"]).expect_err("no promise");
+    assert!(unnamed.contains("`container-images` can name"), "{unnamed}");
 }
 
 #[test]

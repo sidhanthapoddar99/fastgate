@@ -107,6 +107,17 @@ impl Answers {
         effective: &[(OsString, OsString)],
         env: &BTreeMap<String, String>,
     ) -> Result<String, String> {
+        self.ask_within(query, effective, env, LIMIT)
+    }
+
+    /// Like [`Self::ask`], for a tool that gets `limit` to answer.
+    pub(super) fn ask_within(
+        &self,
+        query: &ToolQuery,
+        effective: &[(OsString, OsString)],
+        env: &BTreeMap<String, String>,
+        limit: Duration,
+    ) -> Result<String, String> {
         let asked = (query.clone(), effective.to_vec());
         let cell = {
             let mut local = self.local.lock().unwrap_or_else(PoisonError::into_inner);
@@ -127,7 +138,7 @@ impl Answers {
                     std::thread::sleep(self.run_delay);
                 }
             }
-            let result = run(query, env, LIMIT);
+            let result = run(query, env, limit);
             if let Ok(answer) = &result {
                 let mut recorded = self.recorded.lock().unwrap_or_else(PoisonError::into_inner);
                 recorded.record(&self.keys, query, effective, env, answer);

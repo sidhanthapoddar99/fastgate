@@ -5,6 +5,7 @@
 mod follow;
 mod recipes;
 
+use super::containers;
 use super::self_selecting::{self, base};
 use fastgate_base::env::{DB_CONTROL_SOCKET_ENV, DB_RUN_FILE_ENV, DB_WORKER_URLS_ENV};
 use fastgate_cache::Unkeyable;
@@ -19,17 +20,8 @@ pub(super) const SESSION_NAMES: [&str; 3] =
 /// How many scripts may lie between a command and a word.
 const DEEPEST: u8 = 4;
 
-/// Programs whose state is in no file of the checkout, such as a container's.
-const ELSEWHERE: [&str; 8] = [
-    "docker",
-    "docker-compose",
-    "kubectl",
-    "nerdctl",
-    "podman",
-    "podman-compose",
-    "scp",
-    "ssh",
-];
+/// Programs whose state is in no file of the checkout, beside those that start containers.
+const ELSEWHERE: [&str; 3] = ["kubectl", "scp", "ssh"];
 
 /// What `fastgate db` does with a session and its copies.
 const SESSION: [&str; 3] = ["copy", "drop", "session"];
@@ -43,6 +35,8 @@ pub(super) struct Reach {
     pub(super) words: BTreeSet<String>,
     /// A command may ask Git something, so the state of the repository is an input.
     pub(super) git: bool,
+    /// The container engines that a command starts, when the target names its images.
+    pub(super) engines: BTreeSet<&'static str>,
 }
 
 /// One command, one recipe or one script's text.
@@ -60,6 +54,8 @@ struct Line {
 struct Reader<'a> {
     files: &'a Files,
     env: &'a BTreeMap<String, String>,
+    /// The target names the images of its containers, so a command may start them.
+    containers: bool,
     queue: Vec<Line>,
     /// What was followed: a file, with the recipes taken from it.
     seen: BTreeSet<String>,
@@ -68,15 +64,18 @@ struct Reader<'a> {
 
 /// What `commands`, each with the folder it runs in, reach in the checkout of `files`. `Err` for a
 /// command whose pass says nothing about the files: one that chooses its own tests, or one that
-/// asks a program with a state of its own.
+/// asks a program with a state of its own. One that starts containers is such a program, unless
+/// `containers` says that the target names their images.
 pub(super) fn reach(
     files: &Files,
     env: &BTreeMap<String, String>,
+    containers: bool,
     commands: impl IntoIterator<Item = (PathBuf, Vec<String>)>,
 ) -> Result<Reach, Unkeyable> {
     let mut reader = Reader {
         files,
         env,
+        containers,
         queue: Vec::new(),
         seen: BTreeSet::new(),
         found: Reach::default(),
@@ -120,6 +119,7 @@ impl Reader<'_> {
                 base(program)
             )));
         }
+        self.containers(&words, &place)?;
         if let Some(word) = session(&words) {
             return Err(Unkeyable(format!(
                 "the target always runs, because `{word}`{place} reaches a database session that \
@@ -129,6 +129,29 @@ impl Reader<'_> {
         self.found.git |= words
             .iter()
             .any(|word| matches!(base(word), "eval" | "git"));
+        Ok(())
+    }
+
+    /// Notes the engines that `words` start, or says why a pass cannot rest on their images.
+    fn containers(&mut self, words: &[&str], place: &str) -> Result<(), Unkeyable> {
+        let starts = |word: &&&str| containers::engine(word).is_some();
+        let Some(program) = words.iter().find(starts).map(|word| base(word)) else {
+            return Ok(());
+        };
+        if !self.containers {
+            return Err(Unkeyable(format!(
+                "the target always runs, because `{program}`{place} has a state that no file \
+                 shows. `container-images` can name what its containers start from"
+            )));
+        }
+        if let Some(word) = containers::elsewhere(words) {
+            return Err(Unkeyable(format!(
+                "the target always runs, because `{word}`{place} sends `{program}` to another \
+                 engine, whose images are not asked for"
+            )));
+        }
+        let engines = words.iter().filter_map(|word| containers::engine(word));
+        self.found.engines.extend(engines);
         Ok(())
     }
 }

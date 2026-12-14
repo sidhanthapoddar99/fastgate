@@ -290,6 +290,11 @@ pub(super) fn run_of(
     let def = &target.value;
     let before = faults.len();
     foreign_keys(target, faults);
+    let images = def.container_images.iter();
+    for image in images.filter(|image| !names_an_image(&image.value)) {
+        let why = "name one image as Docker or Podman knows it, such as `postgres:17`";
+        faults.push(image.diagnostic(&codes::config::BAD_VALUE, why));
+    }
     if let Some(setting) = def.env.get(RETIRED_SEED_ENV) {
         faults.push(setting.diagnostic(
             &codes::config::BAD_VALUE,
@@ -474,6 +479,14 @@ pub(super) fn check_parts(
             ));
         }
     }
+}
+
+/// Whether `image` can be the name or the ID of one image, and no option or pattern.
+fn names_an_image(image: &str) -> bool {
+    image.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && image
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "._-/:@".contains(c))
 }
 
 /// Every `database` names a table of the project, and nothing else in its target opens a session or
@@ -663,7 +676,7 @@ fn budget_of(
 
 /// The order a tool's unread keys are reported in. A test runner's go in the order of the list.
 const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features filter \
-    run-ignored target-dir wrap case-wrap database env budget needs parts threads lib bins tests test doc \
+    run-ignored target-dir wrap case-wrap database env container-images budget needs parts threads lib bins tests test doc \
     profile split isolate source preset configure mode";
 
 /// An error for each key set on a target whose runner does not read it.
@@ -688,6 +701,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("wrap", def.wrap.is_some(), tests),
         ("cwd", def.cwd.is_some(), tests || tool),
         ("env", !def.env.is_empty(), tests),
+        ("container-images", !def.container_images.is_empty(), tests),
         ("budget", def.budget.is_some(), tests),
         ("timeout", def.timeout.is_some(), tests || tool),
         ("threads", def.threads.is_some(), tests),

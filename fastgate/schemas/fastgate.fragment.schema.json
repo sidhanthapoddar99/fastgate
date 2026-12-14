@@ -1011,6 +1011,14 @@
           "type": "boolean",
           "description": "Whether a pass made in one checkout serves the others of the repository. Set `false` when\nthe checkout's own path can change the result. Default `true`."
         },
+        "container-images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The images that this target's containers start from, such as `postgres:17`, by the names that\nDocker or Podman knows them by. Naming them promises that the containers keep nothing that\nchanges a result, so the target can reuse a pass until an image has another ID. Without\nit, a target whose command or script starts containers always runs.",
+          "default": []
+        },
         "git-ignore": {
           "type": "boolean",
           "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."

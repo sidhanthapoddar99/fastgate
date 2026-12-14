@@ -54,6 +54,12 @@ pub struct TargetDef {
     /// the checkout's own path can change the result. Default `true`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub path_independent: Option<Sourced<bool>>,
+    /// The images that this target's containers start from, such as `postgres:17`, by the names that
+    /// Docker or Podman knows them by. Naming them promises that the containers keep nothing that
+    /// changes a result, so the target can reuse a pass until an image has another ID. Without
+    /// it, a target whose command or script starts containers always runs.
+    #[serde(default)]
+    pub container_images: Vec<Sourced<String>>,
     /// Override the project's Git-ignore policy for this target's declared inputs. It has no effect
     /// on a target that declares none.
     #[serde(default, skip_serializing_if = "Option::is_none")]

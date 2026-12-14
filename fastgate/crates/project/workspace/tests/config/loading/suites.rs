@@ -59,6 +59,25 @@ fn cache_inputs_takes_three_words_and_is_auto_when_no_file_sets_it() {
 }
 
 #[test]
+fn container_images_are_names_and_no_options_patterns_or_variables() {
+    let load = |text: &str, images: &str| {
+        let config = format!("{text}container-images = [{images}]\n");
+        Setup::new(&[("fastgate.toml", &config)], &[]).load(&[], &[])
+    };
+    let names = "'postgres:17', 'r.example:5000/a_b/c.d@sha256:0f', '0f3a'";
+    let loaded = load(TARGET, names).expect("loads");
+    assert_eq!(loaded.project.target["t"].value.container_images.len(), 3);
+    for image in ["", "--all", "db:${TAG}", "postgres 17", "db:*"] {
+        let faults = load(TARGET, &format!("'{image}'")).expect_err("refused");
+        assert_eq!(faults.len(), 1, "{image}: {faults:#?}");
+        assert_eq!(faults[0].code.id, "FG2013", "{image}: {faults:#?}");
+    }
+    let tool = "[target.t]\nrunner = 'ruff'\nversion = '0.14.9'\nrung = 'lint'\n";
+    let faults = load(tool, "'postgres:17'").expect_err("a tool starts no container");
+    assert!(faults.iter().any(|d| d.code.id == "FG6002"), "{faults:#?}");
+}
+
+#[test]
 fn reuse_takes_a_word_or_a_flag_and_a_project_wins_over_the_machine() {
     use fastgate_workspace::config::Reuse::{Nothing, Parts, Whole};
     let load = |project: &str, machine: &str| {

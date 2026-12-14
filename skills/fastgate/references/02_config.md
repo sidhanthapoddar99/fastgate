@@ -136,6 +136,7 @@ Keys every test target can take:
 | `needs` | steps that run before this target, once per run |
 | `env` | variables for every child of the target. `{root}` in a value becomes the checkout's absolute path, as in `env = { TZDIR = "{root}/testdata/zoneinfo" }`, so one config serves every worktree. Other words in braces stay as written |
 | `cache-inputs` | which files decide whether a pass still holds: `"auto"` (default), `"declared"` or `"never"` (`04_reuse.md`) |
+| `container-images` | the images its containers start from, as in `["postgres:17"]`. A target that starts containers can then reuse a pass (`04_reuse.md` § Containers) |
 | `path-independent` | default `true`. Set `false` when the checkout's own path can change the result, because a pass then stays in its worktree |
 
 `fastgate check` refuses a key the target's runner does not read (FG6002).

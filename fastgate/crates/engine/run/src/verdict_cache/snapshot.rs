@@ -2,7 +2,7 @@
 
 use super::around::{self, Beside};
 use super::reach::reach;
-use super::{Check, Run, outside, python, tools};
+use super::{Check, Run, containers, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, ToolQuery};
 use fastgate_cache::{
     Unkeyable,
@@ -19,6 +19,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Each fact's name and its value.
+type Facts = Vec<(String, String)>;
+/// Container engines, by the program that names their images.
+type Engines = BTreeSet<&'static str>;
 type AskTool<'a> = dyn Fn(&ToolQuery) -> Result<String, String> + 'a;
 
 /// How long one look at the inputs may take. The first one of a large checkout reads every file.
@@ -60,6 +64,11 @@ impl Snapshot {
         self.inputs.verify_verdict_unchanged(&after.inputs, own)?;
         if self.toolchain_digest() != after.toolchain_digest() {
             return Err(Unkeyable("the toolchain changed during the command".into()));
+        }
+        if let Some(image) = containers::changed(&self.facts, &after.facts) {
+            return Err(Unkeyable(format!(
+                "the image `{image}` changed during the command"
+            )));
         }
         if self.facts != after.facts {
             return Err(Unkeyable(
@@ -207,6 +216,9 @@ impl Reader<'_> {
         let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
         let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
         beside_it.extend(hooks(loaded, run));
+        let images = definition.map_or(&[][..], |target| &target.value.container_images);
+        let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
+        let mut engines = Engines::new();
         // Their own runners start no script, but a step, a wrapper or a database's hook does.
         let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
         if !compiles || !beside_it.is_empty() || !run.wrap.is_empty() {
@@ -225,9 +237,16 @@ impl Reader<'_> {
             );
             if check.is_none() {
                 let reached = (&place, &beside.required[..], &ask as &AskTool<'_>);
-                facts.extend(self.reached(run, beside_it, reached, listing)?);
+                let reach = (beside_it, !images.is_empty());
+                let (more, started) = self.reached(run, reach, reached, listing)?;
+                facts.extend(more);
+                engines = started;
             }
         }
+        facts.extend(containers::images(&images, &engines, cwd, &|query| {
+            let limit = containers::LIMIT;
+            self.answers.ask_within(query, environment, launched, limit)
+        })?);
         let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         Ok(Snapshot {
             files: Arc::clone(listing.files()),
@@ -237,14 +256,15 @@ impl Reader<'_> {
     }
 
     /// What the words of the target's commands add to its inputs: the packages of each Python they
-    /// run from, and what Git would answer them.
+    /// run from, and what Git would answer them. With it, the container engines that they start,
+    /// which they may when the target names the `images`.
     fn reached(
         &self,
         run: &fastgate_workspace::config::Run,
-        beside_it: Vec<Vec<String>>,
+        (beside_it, images): (Vec<Vec<String>>, bool),
         (place, required, ask): (&python::Place<'_>, &[String], &AskTool<'_>),
         listing: &Listing<'_>,
-    ) -> Result<Vec<(String, String)>, Unkeyable> {
+    ) -> Result<(Facts, Engines), Unkeyable> {
         let files = listing.files();
         outside::modules(place)?;
         let mut own = run.wrap.clone();
@@ -265,7 +285,8 @@ impl Reader<'_> {
         let cwd = fastgate_base::path::canonical(place.cwd).unwrap_or_else(|_| place.cwd.into());
         let root = listing.root();
         let beside_it = beside_it.into_iter().map(|words| (root.to_owned(), words));
-        let reach = reach(files, place.env, beside_it.chain([(cwd, own)]))?;
+        let commands = beside_it.chain([(cwd, own)]);
+        let reach = reach(files, place.env, images, commands)?;
         let mut facts = match run.kind {
             RunKind::Suite(_) => Vec::new(),
             _ => python::facts(place, (required, &reach), ask, until())?,
@@ -275,7 +296,7 @@ impl Reader<'_> {
             let state = listing.git_state(reach.asks_branch())?;
             facts.push(("git".into(), fastgate_base::hex::encode(state)));
         }
-        Ok(facts)
+        Ok((facts, reach.engines))
     }
 
     /// What the target's language adds to its inputs, `None` for a command, which has none. A

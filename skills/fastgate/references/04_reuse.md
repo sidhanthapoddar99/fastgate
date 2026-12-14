@@ -27,7 +27,9 @@ fastgate stores each pass with everything that can decide it. While none of that
    | `x` appeared during the command, or changed during the command | Write `x` to a temporary folder. Or, if no test reads `x`, add it to `.gitignore` and to `[cache] exclude` |
    | the ignored `x` changed during the command | Add the name the message gives to `[cache] exclude`, if no test reads it |
    | `x` was written during the command and holds what it held before | Run once more. When the next run writes `x` too, its pass is stored |
-   | the target always runs, because `docker` has a state that no file shows | Leave it. fastgate cannot see that state, so it runs the target each time |
+   | the target always runs, because `docker` has a state that no file shows | Name the images in `container-images`, if § Containers allows it |
+   | the images in `container-images` are not all known | The message ends with the command that failed. Start Docker, or pull the image. A first run that pulls it stores no pass, the next one does |
+   | the target always runs, because `ssh` or `kubectl` has a state that no file shows | Leave it. fastgate cannot see that state, so it runs the target each time |
    | the target sets `cache-inputs = "never"` | Remove the key, if files alone decide the result |
 
 3. Run the target twice. The second run must say `reused from the last pass, nothing ran`.
@@ -98,7 +100,8 @@ fastgate never opens a `.env` file. A tracked, unchanged one counts by Git's ID 
 
 `fastgate why <target>` gives the reason. A target runs each time when:
 
-- its command, or a script it starts, names `docker`, `podman`, `kubectl` or `ssh`;
+- its command, or a script it starts, names `kubectl`, `ssh` or `scp`;
+- its command, or a script it starts, names `docker`, `podman` or `nerdctl`, and the target has no `container-images` (§ Containers);
 - its command chooses its own tests, such as `--lf`, `--changed`, `jest -o` or a script with `git diff --name-only`;
 - its command, wrapper, step or script names `fastgate db`, `wrap-db` or the variable of a database session. A Rust target with `database` keeps its pass instead;
 - it has a `case-wrap`, or an `[external]` tree feeds it;
@@ -109,6 +112,30 @@ fastgate never opens a `.env` file. A tracked, unchanged one counts by Git's ID 
 - the checkout holds another Git repository that is no submodule. Let Git ignore it, or name it in `exclude`;
 - a file that counts cannot be read, or is a link to a folder outside the checkout;
 - the ignored folders hold more than 50,000 entries, or take too long to look through. The reason names the largest one and the line that leaves it out.
+
+## Containers
+
+A database in Docker gives the same result each time when it starts empty from the same image. fastgate cannot tell from a script whether that is so. You say it, by naming the images:
+
+```toml
+[target.api]
+runner = "pytest"
+wrap = ["scripts/with-stack.sh"]
+container-images = ["postgres:17", "redis:8"]
+```
+
+The target then keeps its pass until one of the images has another ID, or anything else in its key changes. Compose files and Dockerfiles are files of the checkout, so they count already. With `cache-inputs = "declared"`, name them in `reads`.
+
+Set it only when each of these holds:
+
+- Every run starts the containers fresh, as `docker run --rm` or `docker compose down -v` after the tests does. Or the tests set up all the data they read, so what an earlier run left changes nothing.
+- The containers mount nothing from outside the checkout that a test depends on, because fastgate does not look there.
+- The list is complete. When a Compose file moves to another tag, change the list too, because fastgate does not compare the two.
+- An image that the checkout builds has a fixed name, through `image:` in the Compose file or `docker build -t`. Compose's own name holds the folder's name, which differs between worktrees.
+
+Also name the images when the tests start containers from their own code, as Testcontainers does. fastgate does not see those containers, so without the list it keeps the pass although the image changed.
+
+fastgate asks `docker image inspect`, or the same of `podman` or `nerdctl` when the command names that one. It starts no container and pulls nothing. The target runs, and `cache.why` says why, when the engine does not answer within 5 seconds or has no such image. It also runs when the command picks another engine, with `--context`, `-H` or `DOCKER_HOST=` in its own words.
 
 ## Typecheck units
 
@@ -129,7 +156,7 @@ For a unit, `cache-inputs = "declared"` acts like `"auto"`, and a rule with `ign
 
 A reused pass can be wrong when one of these decides the result. Give such a target `cache-inputs = "never"`, or use `--no-cache` after such a change:
 
-- a running service, or a database that the target's `database` does not name. This includes a test that skips itself when the service is down;
+- a running service, such as a container that a test starts or uses from its own code (§ Containers), or a database that the target's `database` does not name. This includes a test that skips itself when the service is down;
 - the network, the date or the time;
 - a file outside the checkout, such as `../sibling/data.json` or one in the home;
 - another branch, a deleted one too, and the settings in the repository's `.git/config`;

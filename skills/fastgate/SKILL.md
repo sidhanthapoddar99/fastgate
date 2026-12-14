@@ -109,7 +109,8 @@ Run `fastgate why <target>`. Its `cache:` line names the cause, most often a fil
 | `x` appeared, or changed, during the command | If no test reads `x`, git-ignore it and add it to `[cache] exclude`. Better still, write it to a temporary folder |
 | the ignored `x` changed during the command | Add `x` to `[cache] exclude`, if no test reads it. A common `x` is the build folder that another target fills at the same time, such as Cargo's `target` |
 | `x` was written and holds what it held before | Run once more, and the pass is kept |
-| the target uses Docker, SSH or something outside the project | Nothing: fastgate cannot see that input, so it runs the target each time |
+| the target's command starts Docker or Podman | Name its images in `container-images`, if its containers start fresh or their data changes no result (`references/04_reuse.md` § Containers) |
+| the target's command uses SSH or `kubectl` | Nothing: fastgate cannot see that input, so it runs the target each time |
 
 Then run twice to confirm. One target that writes a file into a shared folder can make other targets run again too, so fix the writer. Never exclude a file that a test reads, because a change to it would then be reused as a pass.
 
