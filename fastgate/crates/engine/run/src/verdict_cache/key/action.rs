@@ -3,7 +3,7 @@
 
 use super::{Built, rust_action_json};
 use fastgate_workspace::config::{
-    GoTest, Loaded, PerFile, RunKind, Step, Suite, SuiteTool, de::Sourced,
+    GoTest, Loaded, PerFile, Run, RunKind, Step, Suite, SuiteTool, de::Sourced,
 };
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -14,11 +14,10 @@ use std::{collections::BTreeMap, ffi::OsString, path::Path};
 /// enter the key's `settings` part instead. `None` for a `parts` target, which runs nothing itself.
 pub(in crate::verdict_cache) fn action(
     loaded: &Loaded,
-    target: &str,
+    (target, run): (&str, &Run),
     steps: &[(&str, &Step)],
     built: Built,
 ) -> Option<Vec<OsString>> {
-    let run = &loaded.config.runs[target];
     let (kind, words) = match &run.kind {
         RunKind::Command { argv, junit, .. } => {
             let kind = if *junit {

@@ -1,5 +1,10 @@
 # fastgate.toml for prometheus 2498042078: the main module, as `go test ./...` runs it. The two other modules
 # with tests, compliance/ and documentation/examples/remote_storage/, are not part of that command.
+
+# TestAgentSuccessfulStartup leaves a log in cmd/prometheus/data-agent on each run, and no test checks what an earlier run left.
+[cache]
+exclude = ["data-agent"]
+
 [target.go]
 runner = "go"
 budget = "2m"

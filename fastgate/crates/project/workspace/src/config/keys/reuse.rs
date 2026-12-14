@@ -63,8 +63,8 @@ impl JsonSchema for Reuse {
     fn json_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         schemars::json_schema!({
             "oneOf": [
-                { "const": true, "description": "The pass of a whole target, and of a part of one \
-        that changed. This version keeps no parts yet, so it does the same as \"whole\"." },
+                { "const": true, "description": "The pass of a whole target, and of the packages \
+        of a Rust target that a change reaches." },
                 { "const": "whole", "description": "The pass of a whole target only." },
                 { "const": false, "description": "None. Every run behaves as with `--no-cache`." }
             ]

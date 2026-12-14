@@ -88,8 +88,11 @@ impl Work<'_> {
         // selection too, so a pass built with a group and one built alone never share a key.
         let planned =
             fastgate_lang_rust::builds::group::loaded_for_run(self.loaded, self.selection);
+        let scopes = &self.picked.rust_scopes;
+        let scoped = fastgate_lang_rust::cargo::scoped_runs(&planned.config.runs, scopes);
         let scope = verdict_cache::Scope {
             loaded: &planned,
+            scoped: &scoped,
             home,
             project: self.project,
             run_id: self.run_id,
@@ -168,7 +171,7 @@ impl Driver<'_, '_> {
 }
 
 impl Work<'_> {
-    /// Each whole target among `names` of the planned `config` that may reuse a pass, with
+    /// Each target among `names` of the planned `config` that may reuse a pass, with
     /// the environment its worker would key it by: the lease's variables and the target's own over
     /// fastgate's.
     pub(in crate::commands::run::machine) fn asked<'n>(
@@ -182,7 +185,6 @@ impl Work<'_> {
             return Vec::new();
         }
         names
-            .filter(|name| !self.picked.rust_scopes.contains_key(*name))
             .filter_map(|name| {
                 let run = config.runs.get(name)?;
                 if !session::may_reuse(name, run, verdicts) {

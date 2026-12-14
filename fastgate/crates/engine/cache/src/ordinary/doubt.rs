@@ -51,6 +51,29 @@ impl Results {
             .map_err(unavailable)
     }
 
+    /// Remembers that the run `id` failed over the files of `key`, beside the passes and for as
+    /// long. A store that cannot be written to stores no pass either.
+    pub fn remember_failure(&self, key: &VerdictKey, id: &str) {
+        if let Ok(id) = serde_json::to_vec(id) {
+            let _ = write_ordinary(&self.failure(key), &id);
+        }
+    }
+
+    /// Makes `part`, the key of a part of the target that `whole` is for, one that finds no pass
+    /// from before the last failure over the same files: what failed can lie in this part too.
+    pub fn since_failure(&self, part: &mut VerdictKey, whole: &VerdictKey) {
+        let path = self.failure(whole);
+        let there = fs::symlink_metadata(&path);
+        if !there.is_err_and(|why| why.kind() == io::ErrorKind::NotFound) {
+            let id: String = read(&path).unwrap_or_default();
+            part.selector.push_str(&format!(" since {id}"));
+        }
+    }
+
+    fn failure(&self, key: &VerdictKey) -> PathBuf {
+        self.entry(&format!("{} failed", key.selector))
+    }
+
     /// Whether the files of `target` moved during a run of the last month.
     pub fn files_move(&self, target: &str) -> bool {
         beside(&self.disabled(target), "moved-").is_ok_and(|mark| remembered(&mark))

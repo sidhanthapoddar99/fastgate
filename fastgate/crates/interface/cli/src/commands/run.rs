@@ -957,6 +957,7 @@ fn targets(
         let args = look.then_some(run.args)?;
         let scope = fastgate_run::verdict_cache::Scope {
             loaded: &planned,
+            scoped: &scoped,
             home: run.home,
             project: run.project,
             run_id: run.run_id,
@@ -1031,9 +1032,8 @@ fn targets(
         machine::again::check(config, (&mut report, &mut finished.notes), look);
     }
     let place = (run.loaded.root.as_path(), config, &languages);
-    let asked =
-        |name: &str| run.verdicts.is_some() && filter.is_none() && !scoped.contains_key(name);
-    machine::again::failed(&report, place, asked, || decisions(true));
+    let asked = run.verdicts.is_some() && filter.is_none();
+    machine::again::failed(&report, place, |_| asked, || decisions(true));
 
     let timing = if part.is_some() || keys.is_none() {
         None

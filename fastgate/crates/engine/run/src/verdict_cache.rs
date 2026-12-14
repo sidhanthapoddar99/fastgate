@@ -6,6 +6,7 @@ mod check;
 mod compiled;
 mod decide;
 mod key;
+mod narrowed;
 mod outside;
 mod permit;
 mod proof;
@@ -37,7 +38,7 @@ use fastgate_cache::{
 use fastgate_diag::Diagnostic;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
-    config::{LoadOptions, Loaded},
+    config::{LoadOptions, Loaded, Run as TargetRun},
     git::Repo,
 };
 use snapshot::Snapshot;
@@ -58,6 +59,8 @@ pub type Reload<'a> = Box<dyn Fn() -> Option<LoadOptions> + 'a>;
 /// languages that derive a target's own inputs.
 pub struct Scope<'a> {
     pub loaded: &'a Loaded,
+    /// The runs of the Rust targets that the run narrows, in place of the config's.
+    pub scoped: &'a BTreeMap<String, TargetRun>,
     pub home: &'a Home,
     pub project: &'a ProjectId,
     pub run_id: &'a str,
@@ -69,6 +72,7 @@ pub struct Scope<'a> {
 
 pub struct Run<'a> {
     loaded: &'a Loaded,
+    scoped: &'a BTreeMap<String, TargetRun>,
     languages: &'a Languages<'a>,
     answers: tools::Answers,
     reload: Reload<'a>,
@@ -157,6 +161,10 @@ struct Pending {
     /// The key of the same target built with its group, when the build folder decides which of the
     /// two the run makes.
     grouped: Option<VerdictKey>,
+    /// Whether `key` is the whole target's while the run makes only a part.
+    whole: bool,
+    /// The key that a failure is remembered under.
+    failure: Option<VerdictKey>,
     before: Snapshot,
     environment: Vec<(OsString, OsString)>,
     /// The environment the target runs with, which a language's own tools run in too.
@@ -179,12 +187,13 @@ impl<'a> Run<'a> {
         };
         Some(Self {
             loaded: run.loaded,
+            scoped: run.scoped,
             languages: run.languages,
             answers: tools::Answers::new(keys),
             reload,
             run_id: run.run_id,
             dir: run.dir,
-            configs: run.loaded.consulted_files.keys().cloned().collect(),
+            configs: run.loaded.keyed_configs().cloned().collect(),
             store,
             common_git_dir: place.repo.common_dir().ok()?,
             place: Arc::new(place),
@@ -309,6 +318,11 @@ impl<'a> Run<'a> {
             let Some(pending) = self.pending.remove(&target.name) else {
                 continue;
             };
+            if target.status == TargetStatus::Failed
+                && let Some(key) = &pending.failure
+            {
+                self.store.remember_failure(key, self.run_id);
+            }
             if !retired {
                 skipped.insert(index, Cow::Borrowed("the run did not retire cleanly"));
             } else if let Err(why) = &cap {
@@ -492,7 +506,10 @@ impl<'a> Run<'a> {
                 artifacts,
             );
             if saved.is_ok() {
-                return Ok("a verified pass was stored");
+                return Ok(match self.scoped.contains_key(&target.name) {
+                    true => "a verified pass of that part alone was stored",
+                    false => "a verified pass was stored",
+                });
             }
             return Ok("the pass could not be stored");
         }
@@ -542,8 +559,7 @@ impl<'a> Run<'a> {
 
 /// Why a target the run never looked up reuses nothing.
 fn unpermitted_reason_for(loaded: &Loaded, target: &str) -> Cow<'static, str> {
-    permit::refusal(loaded, target)
-        .unwrap_or_else(|| "a run of chosen cases or packages reuses no whole pass".into())
+    permit::refusal(loaded, target).unwrap_or_else(|| "a run of chosen cases reuses no pass".into())
 }
 
 impl Run<'_> {

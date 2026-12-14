@@ -181,6 +181,23 @@ impl Loaded {
             .is_some_and(|setting| !setting.value)
     }
 
+    /// Each consulted config path that a pass of the project is keyed by: all of them, except the
+    /// project files that the walk up from the caller's folder found absent below the root. They
+    /// depend on the folder alone, and one that appears makes its folder a project of its own.
+    pub fn keyed_configs(&self) -> impl Iterator<Item = &PathBuf> {
+        let passed = |path: &Path| {
+            let below = path.parent().is_some_and(|dir| dir != self.root);
+            let name = path.file_name().and_then(|name| name.to_str());
+            below
+                && path.starts_with(&self.root)
+                && matches!(name, Some(PROJECT_FILE | discover::LEGACY_PROJECT_FILE))
+                && self.contents.get(path) == Some(&None)
+        };
+        self.consulted_files
+            .keys()
+            .filter(move |path| !passed(path))
+    }
+
     /// Whether loading again with the same options would read the same thing: every consulted file
     /// holds the bytes it held, every absent one is still absent, every checkout boundary the
     /// upward walk passed is still absent, and each include glob sees the same listings. `false`

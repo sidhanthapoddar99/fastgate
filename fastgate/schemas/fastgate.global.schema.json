@@ -680,7 +680,7 @@
       "oneOf": [
         {
           "const": true,
-          "description": "The pass of a whole target, and of a part of one that changed. This version keeps no parts yet, so it does the same as \"whole\"."
+          "description": "The pass of a whole target, and of the packages of a Rust target that a change reaches."
         },
         {
           "const": "whole",

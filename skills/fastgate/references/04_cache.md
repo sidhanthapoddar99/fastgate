@@ -8,8 +8,14 @@ and typecheck units always run. mypy alone can keep a cache of its own, when
 
 `cache-inputs = "never"` makes one target run every time. `[cache] reuse = false`
 does that for the whole project, as `--no-cache` does for one run, and `--cache`
-does not override it. `reuse = true`, the default, and `"whole"` act alike today:
-both reuse only the pass of a whole target.
+does not override it.
+
+`gate` and `run --changed` run only the packages of a Rust target that an edit
+reaches, when the target names no `packages`. A pass of the whole target answers such
+a run first. Without one, a pass of exactly those packages does, so the same edit a
+second time starts nothing. That pass rests on the files of the whole target, never
+answers a whole run or other packages, and `fastgate why <target>` names the packages
+it is for. `[cache] reuse = "whole"` keeps no such pass.
 
 About one run in a hundred checks reuse itself: it starts one of the targets that
 match and compares the two. When the fresh run gives another result, that result

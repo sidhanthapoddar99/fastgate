@@ -1,0 +1,102 @@
+//! A Rust target that the run narrows to what a change reaches.
+//!
+//! A pass of the whole target answers it, because that pass covers more than the run asks. Without
+//! one, a pass of exactly this part does. The key of such a pass names the part's packages, which
+//! the whole target leaves to Cargo, so it answers neither the whole target nor another part. It
+//! names no build, because the part's own build and the whole target's each judge the part.
+//!
+//! Both rest on the files of the whole target. A test can read a file of a package that its own one
+//! does not depend on, and what the config says the target reads is said of the whole target.
+
+use super::Run;
+use fastgate_cache::declared::Stamps;
+use fastgate_cache::ordinary::{Attempt, Lookup, SampleRate, VerdictKey, VerdictPass};
+use fastgate_workspace::config::{Reuse, Run as TargetRun, RunKind};
+
+/// The most packages that a note names.
+const NAMED: usize = 8;
+
+/// What a target's passes are stored under, for the files as they are at one moment.
+pub(super) struct Keys {
+    /// For what the run makes: the whole target, or a part of it.
+    pub(super) own: VerdictKey,
+    /// For a build that the target shares with its group.
+    pub(super) grouped: Option<VerdictKey>,
+    /// For the whole target, when the run makes only a part.
+    pub(super) whole: Option<VerdictKey>,
+}
+
+impl Keys {
+    /// The key that a failure of the target, whole or in part, is remembered under. No part has a
+    /// pass of its own in another language.
+    pub(super) fn failure(&self, run: &TargetRun) -> Option<&VerdictKey> {
+        let rust = matches!(run.kind, RunKind::Rust(_));
+        rust.then(|| self.whole.as_ref().unwrap_or(&self.own))
+    }
+}
+
+/// The first look at a target's stored passes.
+pub(super) struct Found {
+    pub(super) key: VerdictKey,
+    pub(super) attempt: Attempt,
+    pub(super) decision: Lookup<VerdictPass>,
+    /// Whether `key` is the whole target's while the run makes only a part.
+    pub(super) whole: bool,
+}
+
+impl Run<'_> {
+    /// Looks for a pass of `target`: that of the whole target, which may answer a part, and then
+    /// that of what the run makes. A pass drawn for a check is one of the latter, because a part
+    /// cannot repeat what the whole target proved.
+    pub(super) fn find(
+        &self,
+        target: &str,
+        keys: Keys,
+        stamps: &Stamps,
+        sample: SampleRate,
+    ) -> Result<Found, String> {
+        let look = |key: &VerdictKey| {
+            let root = &self.loaded.root;
+            let found = self.store.lookup_verdict(root, target, key, stamps, sample);
+            found
+                .into_attempt()
+                .map_err(|_| "the cache is disabled or its generation could not be read".to_owned())
+        };
+        if let Some(whole) = keys.whole.filter(|_| self.shadow.is_none())
+            && let (attempt, decision @ Lookup::Hit(_)) = look(&whole)?
+        {
+            return Ok(Found {
+                key: whole,
+                attempt,
+                decision,
+                whole: true,
+            });
+        }
+        if self.scoped.contains_key(target) && self.loaded.config.reuse == Reuse::Whole {
+            return Err("`[cache] reuse` is \"whole\", so no part keeps a pass".into());
+        }
+        let (attempt, decision) = look(&keys.own)?;
+        Ok(Found {
+            key: keys.own,
+            attempt,
+            decision,
+            whole: false,
+        })
+    }
+
+    /// What the run narrows `target` to, as a note says it. `None` for a whole target.
+    pub(super) fn part(&self, target: &str) -> Option<String> {
+        let RunKind::Rust(rust) = &self.scoped.get(target)?.kind else {
+            return None;
+        };
+        let packages = &rust.build.packages;
+        let mut named = packages[..packages.len().min(NAMED)].join(", ");
+        if packages.len() > NAMED {
+            named.push_str(&format!(" and {} more", packages.len() - NAMED));
+        }
+        Some(match rust.build.targets.named.as_slice() {
+            [] => format!("the packages that the change reaches ({named})"),
+            tests => format!("the test `{}` of {named}", tests.join("`, `")),
+        })
+    }
+}

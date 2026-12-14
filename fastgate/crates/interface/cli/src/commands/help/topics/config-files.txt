@@ -80,5 +80,5 @@ checkout. "declared" promises that the rules name every file the target reads, s
 elsewhere keeps its pass. "never" always runs the target.
 
 [cache] reuse sets it for the whole project or machine. false reuses nothing, as --no-cache
-does, and --cache does not override it. true, the default, and "whole" reuse the pass of a
-whole target.
+does, and --cache does not override it. true, the default, reuses the pass of a whole target,
+and that of the packages of a Rust target that a change reaches. "whole" reuses only the first.

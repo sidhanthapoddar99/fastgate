@@ -42,17 +42,18 @@ pub(super) fn look_up<'t>(
     cache.look_up(asked, above)
 }
 
-/// Whether the run asks for all of the target, and the config permits reusing its pass.
+/// Whether the run keeps every case of the target or of the packages it narrows the target to, and
+/// the config permits reusing its pass.
 pub(super) fn eligible(
     req: &Request<'_>,
     t: &target::In<'_>,
     cache: &verdict_cache::Run<'_>,
 ) -> bool {
-    req.filter.is_none() && !req.scoped.contains_key(t.name) && may_reuse(t.name, t.run, cache)
+    req.filter.is_none() && may_reuse(t.name, t.run, cache)
 }
 
-/// Whether the whole target `name` may reuse a verified pass. A run that keeps only some of its
-/// cases, or a narrowed Rust scope, reuses nothing, whatever this says.
+/// Whether the target `name` may reuse a verified pass. A run that a filter keeps to some of its
+/// cases reuses nothing, whatever this says.
 pub fn may_reuse(name: &str, run: &Run, cache: &verdict_cache::Run<'_>) -> bool {
     !matches!(run.kind, RunKind::Parts(_)) && cache.permits(name)
 }

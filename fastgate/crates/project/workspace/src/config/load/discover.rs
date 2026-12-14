@@ -5,7 +5,7 @@ use super::{Find, PROJECT_FILE};
 use fastgate_diag::{Diagnostic, codes};
 use std::path::{Path, PathBuf};
 
-const LEGACY_PROJECT_FILE: &str = "fast-gate.toml";
+pub(super) const LEGACY_PROJECT_FILE: &str = "fast-gate.toml";
 
 /// The project file and its root.
 pub fn find(how: &Find) -> fastgate_diag::Result<(PathBuf, PathBuf)> {

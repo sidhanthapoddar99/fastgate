@@ -115,6 +115,9 @@ fn note_tuple(
     )
 }
 
+/// What a run that narrows nothing narrows.
+static NONE: BTreeMap<String, TargetConfig> = BTreeMap::new();
+
 /// A checkout of Rust targets, each over the package folder of its own name, with a home for their
 /// passes and a stub `cargo` on the search path they run with.
 struct Checkout {
@@ -174,10 +177,22 @@ impl Checkout {
     }
 
     fn run<'a>(&'a self, home: &'a Home, dir: &'a Folder, languages: &'a Languages<'a>) -> Run<'a> {
+        self.run_of(&NONE, home, dir, languages)
+    }
+
+    /// A run that narrows the targets in `scoped`.
+    fn run_of<'a>(
+        &'a self,
+        scoped: &'a BTreeMap<String, TargetConfig>,
+        home: &'a Home,
+        dir: &'a Folder,
+        languages: &'a Languages<'a>,
+    ) -> Run<'a> {
         let options = self.loaded.options.clone();
         let mut run = Run::new(
             Scope {
                 loaded: &self.loaded,
+                scoped,
                 home,
                 project: &self.project,
                 run_id: "test-run",
@@ -273,6 +288,30 @@ impl Language for StubRust {
             ..PassInputs::default()
         }))
     }
+}
+
+/// The run of the target `t` of `checkout`, narrowed to the package `u`.
+fn narrowed(checkout: &Checkout) -> BTreeMap<String, TargetConfig> {
+    let mut run = checkout.loaded.config.runs["t"].clone();
+    let RunKind::Rust(rust) = &mut run.kind else {
+        panic!("a Rust target");
+    };
+    rust.build.packages = vec!["u".into()];
+    BTreeMap::from([("t".into(), run)])
+}
+
+#[test]
+fn a_pass_of_the_whole_target_answers_a_part_and_is_not_drawn_for_a_check() {
+    let names = ["t", "u"].map(str::to_owned).to_vec();
+    let checkout = Checkout::new(names.clone(), |_| "read.txt");
+    checkout.prime(&names[..1]);
+    let scoped = narrowed(&checkout);
+    let (lang, dir) = (StubRust::default(), checkout.claim("part"));
+    let languages = Languages::new().with(&lang);
+    let mut run = checkout.run_of(&scoped, &checkout.home, &dir, &languages);
+    run.checks = super::check::Checks::One(SampleRate::ALWAYS);
+    let decided = run.decide_all(&checkout.asked(&names[..1]));
+    assert!(decided.reused.contains_key("t") && decided.sampled.is_empty());
 }
 
 /// `count` target names that start with `prefix`.

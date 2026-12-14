@@ -235,7 +235,7 @@ mod tests {
         let root = loaded.root.to_string_lossy().into_owned();
         let run = &loaded.config.runs["t"];
         let steps = around::steps(&loaded.config, &[], run);
-        let act = action(&loaded, "t", &steps, super::Built::Alone)
+        let act = action(&loaded, ("t", run), &steps, super::Built::Alone)
             .unwrap()
             .iter()
             .map(|word| word.to_string_lossy().replace(&root, "<root>"))
@@ -430,7 +430,15 @@ mod tests {
         let parts = load_fixture(
             "[target.t]\nrunner = \"parts\"\nparts = [\"u\"]\n[target.u]\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"opt-in\"\n",
         );
-        assert!(action(&parts, "t", &[], super::Built::Alone).is_none());
+        assert!(
+            action(
+                &parts,
+                ("t", &parts.config.runs["t"]),
+                &[],
+                super::Built::Alone
+            )
+            .is_none()
+        );
         let parts_def = &parts.project.target["t"].value;
         for &setting in TargetSetting::all() {
             assert!(!setting.participation(parts_def).in_pass_key);

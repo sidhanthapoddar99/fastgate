@@ -11,13 +11,14 @@
 //! between looks, or whose snapshot thread panicked, runs fresh.
 
 use super::key::{Built, action, effective_environment, settings, written_environment};
+use super::narrowed::{Found, Keys};
 use super::snapshot::{Snapshot, until};
 use super::{Pending, Run, around, fresh};
 use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::{Listing, Whole};
 use fastgate_cache::ordinary::{
-    KeyedRun, Lookup, SampleRate, VerdictKey, VerdictNote, VerdictPass, VerdictScope, VerdictState,
+    KeyedRun, Lookup, SampleRate, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -180,6 +181,9 @@ impl<'a> Run<'a> {
             }
         };
         let mut matched = self.look_up_all(asked, &lookups, &mut decided.snapshots);
+        // A run of a part cannot check a pass of the whole target, so no such pass is drawn.
+        let whole = matched.extract_if(.., |found| found.looked.pending.whole);
+        let whole: Vec<_> = whole.collect();
         if self.shadow.is_none()
             && let Some(place) = self.checks.draw(matched.len())
         {
@@ -195,6 +199,7 @@ impl<'a> Run<'a> {
                 decided.sampled.insert(target.clone());
             }
         }
+        matched.extend(whole);
         if !matched.is_empty() {
             between_looks();
             self.confirm_all(matched, lookups, &mut decided);
@@ -362,19 +367,19 @@ impl<'a> Run<'a> {
         }
     }
 
-    /// The key of `target` as `before` finds it, and that of a build it shares with its group.
-    /// `None` for a target whose parts each keep their own.
+    /// The keys of `target` as `before` finds it. `None` for a target whose parts each keep their
+    /// own.
     pub(super) fn keys(
         &self,
         target: &str,
         environment: &[(OsString, OsString)],
         before: &Snapshot,
-    ) -> Option<(VerdictKey, Option<VerdictKey>)> {
+    ) -> Option<Keys> {
         let run = &self.loaded.config.runs[target];
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&self.loaded.config, above, run);
-        let keyed = |built| {
-            let action = action(self.loaded, target, &steps, built)?;
+        let keyed = |run, built| {
+            let action = action(self.loaded, (target, run), &steps, built)?;
             let scope = VerdictScope {
                 root: &self.loaded.root,
                 common_git_dir: &self.common_git_dir,
@@ -391,8 +396,18 @@ impl<'a> Run<'a> {
             };
             Some(self.store.verdict_key(scope, target, keyed))
         };
-        let grouped = Built::either(run).then(|| keyed(Built::Group)).flatten();
-        Some((keyed(Built::Alone)?, grouped))
+        let part = self.scoped.get(target);
+        let grouped = Built::either(run).then(|| keyed(run, Built::Group));
+        let mut own = keyed(part.unwrap_or(run), Built::Alone)?;
+        let whole = part.and_then(|_| keyed(run, Built::Alone));
+        if let Some(whole) = &whole {
+            self.store.since_failure(&mut own, whole);
+        }
+        Some(Keys {
+            own,
+            grouped: grouped.flatten(),
+            whole,
+        })
     }
 
     /// Keys one target's first snapshot and queries the store on the calling thread. A miss, or a
@@ -414,25 +429,26 @@ impl<'a> Run<'a> {
             Ok(before) => before,
             Err(why) => return Err((target, why.0)),
         };
-        let Some((key, grouped)) = self.keys(&target, &environment, &before) else {
+        let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
+        let failure = keys.failure(&self.loaded.config.runs[&target]).cloned();
+        let grouped = keys.grouped.clone();
         snapshots.insert(target.clone(), before.digest());
         let sample = self.checks.rate(self.drawn.contains(&target));
-        let (attempt, decision) = match self
-            .store
-            .lookup_verdict(&self.loaded.root, &target, &key, listing.stamps(), sample)
-            .into_attempt()
-        {
+        let Found {
+            key,
+            attempt,
+            decision,
+            whole,
+        } = match self.find(&target, keys, listing.stamps(), sample) {
             Ok(found) => found,
-            Err(_) => {
-                return Err((
-                    target,
-                    "the cache is disabled or its generation could not be read".into(),
-                ));
-            }
+            Err(why) => return Err((target, why)),
         };
         let mut note = fresh("there is no matching verified pass");
+        if let Some(part) = self.part(&target) {
+            note.why = format!("{} of {part}", note.why);
+        }
         let diff = self.store.verdict_changes(&self.loaded.root, &target, &key);
         note.changed = diff.parts;
         let unwatched = before.inputs.whole().map_or(&[][..], Whole::unwatched);
@@ -450,6 +466,8 @@ impl<'a> Run<'a> {
                 attempt,
                 key,
                 grouped,
+                whole,
+                failure,
                 before,
                 environment,
                 launched,
@@ -520,6 +538,12 @@ impl<'a> Run<'a> {
         } = looked;
         note.state = VerdictState::Reused;
         note.why = "the action, tools, environment and inputs match a verified pass".into();
+        if let Some(part) = self.part(&target) {
+            note.why.push_str(&match pending.whole {
+                true => format!(" of the whole target, which covers {part}"),
+                false => format!(" of {part} alone, not of the whole target"),
+            });
+        }
         self.decisions.insert(target, (Some(pending.key), note));
         let reused = ReusedPass {
             origin: pass.origin,

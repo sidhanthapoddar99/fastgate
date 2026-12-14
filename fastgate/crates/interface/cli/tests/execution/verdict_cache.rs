@@ -7,6 +7,7 @@ mod git_calls;
 mod holes;
 mod memory_cap;
 mod moved;
+mod narrowed;
 mod rooted;
 mod runners;
 mod rust;
