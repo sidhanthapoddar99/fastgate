@@ -68,7 +68,7 @@ fn a_stopped_run_says_how_long_it_ran_and_what_is_not_recorded() {
             says(
                 &screen,
                 &[
-                    "studio long in",
+                    "harbor long in",
                     "– stopped after 9m 26s",
                     "It ran 9m 13s, then was stopped",
                     "It was stopped, so its",
@@ -112,7 +112,8 @@ fn several_targets_stopped_at_work_are_not_called_idle() {
     }
     let screen = opened(doc, FULL, None).screen(120, 40);
     let result = |name: &str| {
-        let mut rows = screen.lines().map(|l| l.trim_start_matches([' ', '▌']));
+        let inside = screen.lines().filter_map(super::inside);
+        let mut rows = inside.map(|l| l.trim_start_matches([' ', '▌']));
         rows.find(|l| l.starts_with(name)).unwrap_or_default()
     };
     for name in ["one ", "two "] {
@@ -143,14 +144,19 @@ fn a_target_that_passed_before_the_stop_keeps_its_numbers_and_no_sum_is_whole() 
             "✓ 183 passed",
             "– stopped",
             "1 not counted",
-            "at least 1.7 GB",
             "1 not measured",
             "unknown: it was stopped before",
         ],
     );
     let memory = screen.lines().find(|l| l.contains("183 passed   "));
     let memory = memory.unwrap_or_else(|| panic!("no key numbers\n{screen}"));
-    assert_eq!(memory.matches("at least").count(), 2, "{screen}");
+    // Both sums are floors, in words or with the short sign where the key number is narrow.
+    let floors = memory.matches("at least").count() + memory.matches("+ ").count();
+    assert_eq!(floors, 2, "{screen}");
+    assert!(
+        memory.contains("at least 1.7 GB") || memory.contains("1.7 GB+"),
+        "{screen}"
+    );
     never(&screen, &["finished up", "all of them", "0ms"]);
     stage.press("tab");
     says(

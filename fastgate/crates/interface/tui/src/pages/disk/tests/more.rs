@@ -1,6 +1,6 @@
 //! Build folders, gaps, keys and the first days.
 
-use super::{at, builds, disk, disks, line, numbers};
+use super::{WIDE, at, builds, disk, disks, line, numbers};
 use crate::pages::Page;
 use crate::testing::{Stage, sample, story};
 use fastgate_status::{Part, Status, WorktreeBuild};
@@ -9,15 +9,15 @@ use fastgate_status::{Part, Status, WorktreeBuild};
 fn a_folder_without_a_known_size_makes_the_sum_a_floor() {
     let mut doc = story();
     let slot = builds(&mut doc).worktrees.iter_mut();
-    let slot = slot.filter(|w| w.worktree.ends_with("studio/.worktrees/slot-1"));
+    let slot = slot.filter(|w| w.worktree.ends_with("harbor/.worktrees/slot-1"));
     slot.for_each(|w| w.bytes = None);
     builds(&mut doc)
         .unknown
         .push("slot-1/target: no right to read it".into());
-    let screen = at(&doc, "5", (120, 40));
-    assert_eq!(numbers(&screen, "studio").last().unwrap(), "117 GB+");
+    let screen = at(&doc, "5", WIDE);
+    assert_eq!(numbers(&screen, "harbor").last().unwrap(), "117 GB+");
     assert!(
-        line(&screen, "   Folders ").contains("slot-1 unknown"),
+        line(&screen, "│ Folders ").contains("slot-1 unknown"),
         "{screen}"
     );
     assert!(screen.contains("213 GB+"));
@@ -36,7 +36,7 @@ fn a_folder_is_unused_only_when_nothing_runs_or_waits_there() {
     let Part::Read(queue) = &mut doc.queue else {
         panic!("the story has a queue");
     };
-    queue.waiting[0].worktree = "/home/dev/projects/studio/.worktrees/slot-4".into();
+    queue.waiting[0].worktree = "/home/dev/projects/harbor/.worktrees/slot-4".into();
     let screen = at(&doc, "5", (120, 40));
     assert!(!screen.contains("unused"), "{screen}");
     // Without the queue nobody knows what runs there.
@@ -55,7 +55,7 @@ fn a_folder_of_no_known_project_has_a_row_of_its_own() {
         worktree: "/home/dev/old/thing".into(),
         bytes: Some(12_000_000_000),
     });
-    let screen = at(&doc, "5 / known enter", (120, 40));
+    let screen = at(&doc, "5 / known enter", WIDE);
     let row = numbers(&screen, "no project known");
     assert_eq!(
         (row[0].as_str(), row.last().unwrap().as_str()),
@@ -88,10 +88,22 @@ fn each_key_number_says_what_is_missing() {
         (fastgate_status::NOT_READ, false, "reading"),
     ] {
         let (runs, disk, folders) = gap(why, none);
-        for (doc, tile) in [(&runs, 0), (&disk, 29), (&folders, 99)] {
+        let tiles = [
+            (&runs, "fastgate today"),
+            (&disk, "whole disk today"),
+            (&folders, "build folders"),
+        ];
+        for (doc, tile) in tiles {
             let screen = at(doc, "5", (120, 40));
-            let values = screen.lines().nth(5).expect("the key numbers");
-            let cell: String = values.chars().skip(tile).take(20).collect();
+            let mut lines = screen.lines();
+            let top = lines.find(|l| l.contains(tile)).expect("the key numbers");
+            let from = top
+                .split(&format!("╭ {tile}"))
+                .next()
+                .map(|l| l.chars().count());
+            let from = from.expect("the tile's edge");
+            let values = lines.next().expect("the tile's number");
+            let cell: String = values.chars().skip(from).take(20).collect();
             assert!(cell.contains(value), "{why}: {cell:?}\n{screen}");
         }
     }
@@ -116,10 +128,14 @@ fn help_gives_the_reason_of_every_unknown_of_the_row() {
 
 #[test]
 fn in_the_first_days_no_column_repeats_another() {
-    let screen = at(&sample(), "5", (120, 40));
-    assert_eq!(line(&screen, "Who wrote").matches("2 days").count(), 2);
+    let screen = at(&sample(), "5", WIDE);
+    assert_eq!(
+        line(&screen, "WHO WROTE").matches("2 DAYS").count(),
+        2,
+        "{screen}"
+    );
     // Nothing was counted before the first day, and that is not nothing written.
-    assert!(line(&screen, "   Tue ").contains('—'));
+    assert!(super::honest::day(&screen, "Tue").contains('—'), "{screen}");
 }
 
 #[test]
@@ -137,8 +153,8 @@ fn enter_opens_the_runs_of_a_project_and_copy_gives_the_command() {
 
 #[test]
 fn a_filter_keeps_the_machine_whole() {
-    let screen = at(&story(), "5 p studio enter", (120, 40));
-    assert_eq!(numbers(&screen, "studio")[..2], ["121 GB", "902 GB+"]);
+    let screen = at(&story(), "5 p harbor enter", WIDE);
+    assert_eq!(numbers(&screen, "harbor")[..2], ["121 GB", "902 GB+"]);
     assert_eq!(numbers(&screen, "other projects")[..2], ["61 GB", "500 GB"]);
     assert_eq!(
         numbers(&screen, "everything else")[..2],
@@ -148,7 +164,7 @@ fn a_filter_keeps_the_machine_whole() {
         numbers(&screen, "the whole disk")[..2],
         ["611 GB", "4,870 GB"]
     );
-    assert!(!screen.contains("agent-ks"), "{screen}");
+    assert!(!screen.contains("notebook"), "{screen}");
 }
 
 #[test]

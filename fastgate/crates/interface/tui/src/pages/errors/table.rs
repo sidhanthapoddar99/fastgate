@@ -7,24 +7,47 @@ use crate::model::causes::{file, state};
 use crate::pages::{Column, Section};
 use crate::say;
 use crate::theme::Role;
-use crate::widgets::dash;
+use crate::widgets::{dash, dotted};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 /// They are counted since the cause was first met, whatever the time range.
 pub(super) const RUNS: &str = "Runs ever";
 
-pub(super) fn sections(cx: &Cx<'_>) -> Vec<Section> {
+pub(super) fn sections(cx: &Cx<'_>, rows: &[Row]) -> Vec<Section> {
+    vec![Section::new(Some("Causes".into()), true, columns(cx, rows))]
+}
+
+/// The longest name after its dot, so no project is cut, and not more than a third of the list.
+fn project(cx: &Cx<'_>, rows: &[Row]) -> u16 {
+    let longest = rows.iter().map(|row| fmt::cells(&row.project(cx))).max();
+    let project = u16::try_from(longest.unwrap_or(7) + 2).unwrap_or(u16::MAX);
+    project.clamp(9, (cx.list / 3).max(9))
+}
+
+fn columns(cx: &Cx<'_>, rows: &[Row]) -> Vec<Column> {
+    let project = project(cx, rows);
+    if cx.narrow() {
+        // Beside the detail, which says the state in words, where it lies and how often.
+        return vec![
+            Column::left("", 1),
+            Column::left("Since", 9),
+            Column::rest("Cause"),
+            Column::left("Project", project),
+            Column::right("Last", 6),
+        ];
+    }
     let mut columns = vec![
         Column::left("Now", 12),
         Column::left("Since", 9),
         Column::rest("Cause"),
     ];
     let (place, file) = match cx.width {
-        Width::Wide => (24, 20),
-        _ => (19, 16),
+        Width::Wide => (26, 20),
+        _ => (21, 16),
     };
     match cx.width {
-        Width::Compact => columns.push(Column::left("Project", 9)),
+        Width::Compact => columns.push(Column::left("Project", project)),
         _ => columns.extend([
             Column::left("Where", place),
             Column::left("File", file),
@@ -32,7 +55,7 @@ pub(super) fn sections(cx: &Cx<'_>) -> Vec<Section> {
         ]),
     }
     columns.push(Column::right("Last", 6));
-    vec![Section::list(columns)]
+    columns
 }
 
 pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16]) -> Vec<Line<'static>> {
@@ -43,33 +66,54 @@ pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16]) -> Vec<Line<'static>
         Some(text) => Span::raw(text),
         None => t.span(Role::Dim, "no reason was kept"),
     };
+    let project = row.project(cx);
+    let dot = Some(t.project(&newest.project));
+    let last = Line::raw(cx.facts.time.short(newest.last_ms));
+    if cx.narrow() {
+        return vec![
+            Line::from(t.span(role, sign)),
+            since(cx, row),
+            Line::from(cause),
+            dotted(dot, project),
+            last,
+        ];
+    }
     let mut cells = vec![
         Line::from(t.span(role, format!("{sign} {word}"))),
         since(cx, row),
         Line::from(cause),
     ];
-    let project = row.project(cx);
     if cx.width == Width::Compact {
-        cells.push(Line::raw(project));
+        cells.push(dotted(dot, project));
     } else {
-        let room = |at: usize| usize::from(widths.get(at).copied().unwrap_or_default());
-        let targets = row.cause.parts.len();
-        let places = [
-            format!("{project} · {}", row.target()),
-            format!("{project} · {targets} targets"),
-        ];
-        cells.push(Line::raw(say::fitting(&places, room(3))));
-        cells.push(match short(row, room(4)) {
-            Some(file) => Line::raw(file),
-            None => Line::from(dash(t)),
-        });
-        let (runs, exact) = row.cause.runs();
-        let more = if exact { "" } else { "+" };
-        let runs = fmt::number(u64::from(runs));
-        cells.push(Line::raw(format!("{runs}{more}")));
+        cells.extend(placed(cx, row, (project, dot), widths));
     }
-    cells.push(Line::raw(cx.facts.time.short(newest.last_ms)));
+    cells.push(last);
     cells
+}
+
+/// Where it lies, its file and how often it was met, for a list with room for them.
+fn placed(
+    cx: &Cx<'_>,
+    row: &Row,
+    (project, dot): (String, Option<Style>),
+    widths: &[u16],
+) -> [Line<'static>; 3] {
+    let room = |at: usize| usize::from(widths.get(at).copied().unwrap_or_default());
+    let targets = row.cause.parts.len();
+    let places = [
+        format!("{project} · {}", row.target()),
+        format!("{project} · {targets} targets"),
+    ];
+    let place = say::fitting(&places, room(3).saturating_sub(2));
+    let file = match short(row, room(4)) {
+        Some(file) => Line::raw(file),
+        None => Line::from(dash(cx.theme)),
+    };
+    let (runs, exact) = row.cause.runs();
+    let more = if exact { "" } else { "+" };
+    let runs = fmt::number(u64::from(runs));
+    [dotted(dot, place), file, Line::raw(format!("{runs}{more}"))]
 }
 
 /// When it was first met: the time of today, else the day.

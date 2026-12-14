@@ -15,7 +15,10 @@ mod write;
 pub use cause::{Cause, cause_key};
 pub use disk::{DiskReading, Last, so_far};
 pub use parts::{Parts, Span, extent, split};
-pub use read::{DayRow, DiskDay, Passed, Place, Read, Seen, Today, WholeRow, read};
+pub use read::{
+    Activity, Bucket, DayRow, DiskDay, MOST_BUCKETS, Passed, Place, Read, Seen, StarterSums, Sums,
+    Today, WholeRow, activity, read,
+};
 pub use write::{Ended, project_of, record_ended};
 
 use fastgate_base::starter::Starter;

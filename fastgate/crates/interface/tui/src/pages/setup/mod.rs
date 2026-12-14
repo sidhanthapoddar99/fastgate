@@ -60,7 +60,8 @@ struct Setup {
 pub(crate) fn model(cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
     let abilities = ability::all(cx);
     let on = abilities.iter().filter(|a| a.state == Switch::On).count();
-    let fold = cx.width == Width::Compact && on > 1;
+    // A small screen folds what is on into one row. A narrow list beside the detail has rows.
+    let fold = cx.page == Width::Compact && on > 1;
     let shown = if fold {
         abilities.len() - on
     } else {

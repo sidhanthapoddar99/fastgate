@@ -14,7 +14,7 @@ pub(crate) mod trail;
 
 use crate::clean;
 use crate::copy::Takes;
-use crate::cx::{Cx, Facts, Width};
+use crate::cx::{Cx, Facts};
 use crate::model::totals::{Range, Scope};
 use crate::pages::Page;
 use crate::shell::layout;
@@ -64,7 +64,7 @@ pub(crate) struct App {
     pub(crate) mode: Mode,
     pub(crate) page: Page,
     pub(crate) scope: Scope,
-    pages: [PageState; 7],
+    pages: [PageState; Page::ALL.len()],
     pub(crate) trail: Vec<Place>,
     pub(crate) notice: Option<Notice>,
     pub(crate) theme: Theme,
@@ -90,6 +90,7 @@ impl App {
             scope: Scope {
                 project: None,
                 range: Range::Week,
+                look: Default::default(),
             },
             pages: Default::default(),
             trail: Vec::new(),
@@ -130,7 +131,8 @@ impl App {
     }
 
     fn resize(&mut self, size: (u16, u16)) {
-        if Width::of(size.0) != Width::of(self.size.0) {
+        let page = self.page.split();
+        if layout::widths_of(size, page) != layout::widths_of(self.size, page) {
             self.need = Need::Person;
         }
         self.size = size;
@@ -214,6 +216,7 @@ impl App {
     pub(crate) fn cx(&self) -> Option<Cx<'_>> {
         let held = self.held.as_ref()?;
         let at_ms = held.doc.at_ms;
+        let (width, list, page, wide) = layout::widths_of(self.size, self.page.split());
         Some(Cx {
             doc: &held.doc,
             facts: &held.facts,
@@ -223,7 +226,10 @@ impl App {
                 None => self.clock.wall_ms.max(at_ms),
             },
             theme: &self.theme,
-            width: Width::of(self.size.0),
+            width,
+            list,
+            page,
+            wide,
         })
     }
 

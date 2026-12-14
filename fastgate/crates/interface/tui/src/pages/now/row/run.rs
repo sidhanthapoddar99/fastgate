@@ -10,7 +10,7 @@ use crate::pages::{Detail, Room};
 use crate::say::{fitting, list, starter};
 use crate::theme::Role;
 use crate::widgets::bar::bar;
-use crate::widgets::{label, wrapped};
+use crate::widgets::{label, told, wrapped};
 use fastgate_status::{CommandRun, Commands, QueueView, Running, TargetCost};
 use ratatui::text::{Line, Span};
 
@@ -26,18 +26,29 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &Running, room: Room) -> Det
         lines = block(cx, q, room);
         lines.extend(trouble(cx, r, room));
         lines.extend(uses(cx, r, room.width));
-        lines.extend(waited_for(cx, q, r));
-        lines.extend(inside(cx, r));
-        lines.extend(last_runs(cx, r));
-        lines.extend(kind(cx, r));
+        let width = room.width;
+        let said = [
+            waited_for(cx, q, r),
+            inside(cx, r),
+            last_runs(cx, r),
+            kind(cx, r),
+        ];
+        for (name, text) in said.into_iter().flatten() {
+            lines.extend(told(cx.theme, name, &text, width, NAME));
+        }
     }
+    let left = usize::from(room.rows).saturating_sub(lines.len());
+    let of = super::history::target(&r.project, &r.target);
+    lines.extend(super::history::lines(cx, &r.target, &of, room.width, left));
     lines.truncate(usize::from(room.rows));
     Detail::new(cx, title, started(cx, r), lines)
 }
 
+/// A line's name and its words, which wrap under it in a narrow detail.
+type Said = Option<(&'static str, String)>;
+
 /// What sets it apart from a full run, which needs no word.
-fn kind(cx: &Cx<'_>, r: &Running) -> Option<Line<'static>> {
-    let t = cx.theme;
+fn kind(_: &Cx<'_>, r: &Running) -> Said {
     let mut said = Vec::new();
     if r.class == "edit" {
         said.push("a quick run of a few tests, which goes ahead of full runs".to_owned());
@@ -45,8 +56,7 @@ fn kind(cx: &Cx<'_>, r: &Running) -> Option<Line<'static>> {
     if r.priority != "normal" {
         said.push(format!("{} priority", r.priority));
     }
-    let text = t.span(Role::Text, said.join(", "));
-    (!said.is_empty()).then(|| label(t, "Kind", NAME, vec![text]))
+    (!said.is_empty()).then(|| ("Kind", said.join(", ")))
 }
 
 fn started(cx: &Cx<'_>, r: &Running) -> String {
@@ -70,9 +80,17 @@ fn trouble(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
         let long = "! The command that started it is gone, but it still holds its room. \
                     fastgate queue says what is left of it.";
         let short = "! The command that started it is gone. It still holds its room.";
-        let room = usize::from(room.width);
-        let text = fitting(&[long.to_owned(), short.to_owned()], room);
-        lines.push(Line::from(t.span(Role::Warn, text)));
+        // A detail with rows to spare has the whole of it; a short one keeps a line for the rest.
+        match room.rows >= 8 {
+            true => lines.extend(wrapped(t, Role::Warn, long, room.width)),
+            false => {
+                let text = fitting(
+                    &[long.to_owned(), short.to_owned()],
+                    usize::from(room.width),
+                );
+                lines.push(Line::from(t.span(Role::Warn, text)));
+            }
+        }
     }
     if let Some(note) = &r.note {
         let text = format!("! {note}");
@@ -85,8 +103,9 @@ fn trouble(cx: &Cx<'_>, r: &Running, room: Room) -> Vec<Line<'static>> {
     lines
 }
 
-/// What it uses of the threads and the memory that it was given, as two bars of one length.
-fn uses(cx: &Cx<'_>, r: &Running, width: u16) -> [Line<'static>; 2] {
+/// What it uses of the threads and the memory that it was given, as two bars of one length. In a
+/// narrow detail the words wrap and each bar stands under them.
+fn uses(cx: &Cx<'_>, r: &Running, width: u16) -> Vec<Line<'static>> {
     let t = cx.theme;
     let given = f64::from(r.threads);
     let threads = r.cpu_threads.map(|n| {
@@ -107,26 +126,37 @@ fn uses(cx: &Cx<'_>, r: &Running, width: u16) -> [Line<'static>; 2] {
     let taken = usize::from(NAME) + 2 + longest[0].max(longest[1]);
     let free = usize::from(width).saturating_sub(taken);
     let cells = u16::try_from(free).unwrap_or(BAR).min(BAR);
-    [("Threads", threads), ("Memory", memory)].map(|(name, used)| {
+    let under = cells < SHORTEST;
+    let mut lines = Vec::new();
+    for (name, used) in [("Threads", threads), ("Memory", memory)] {
         let role = if used.is_some() {
             Role::Text
         } else {
             Role::Dim
         };
-        let mut value = bar(t, used.as_ref().map(|(share, _)| *share), cells);
+        let share = used.as_ref().map(|(share, _)| *share);
+        if under {
+            let cells = width.saturating_sub(NAME).min(BAR);
+            lines.extend(told(t, name, &text(&used), width, NAME));
+            lines.push(label(t, "", NAME, bar(t, share, cells)));
+            continue;
+        }
+        let mut value = bar(t, share, cells);
         value.push(Span::raw("  "));
         value.push(t.span(role, text(&used)));
-        label(t, name, NAME, value)
-    })
+        lines.push(label(t, name, NAME, value));
+    }
+    lines
 }
 
+/// A bar shorter than this says too little beside its words, so it goes under them.
+const SHORTEST: u16 = 8;
+
 /// The waiting runs that could start if this one gave back what it holds.
-fn waited_for(cx: &Cx<'_>, q: &QueueView, r: &Running) -> Option<Line<'static>> {
-    let t = cx.theme;
+fn waited_for(cx: &Cx<'_>, q: &QueueView, r: &Running) -> Said {
     let waits = q.waiting.iter().filter(|w| w.holding.contains(&r.run));
     let names: Vec<String> = waits.map(|w| say::waiting(cx, w)).collect();
-    let text = t.span(Role::Text, list(&names));
-    (!names.is_empty()).then(|| label(t, "Holds up", NAME, vec![text]))
+    (!names.is_empty()).then(|| ("Holds up", list(&names)))
 }
 
 /// The same target's last runs that passed: when each began and what it took after its wait in
@@ -150,8 +180,7 @@ fn before(c: &Commands, r: &Running) -> Vec<(i64, u64)> {
 }
 
 /// What is normal for it, in one line.
-fn last_runs(cx: &Cx<'_>, r: &Running) -> Option<Line<'static>> {
-    let t = cx.theme;
+fn last_runs(cx: &Cx<'_>, r: &Running) -> Said {
     let runs = before(cx.commands().ok()?, r);
     let (newest, _) = runs.first()?;
     let when = cx.facts.time.when(*newest);
@@ -163,14 +192,13 @@ fn last_runs(cx: &Cx<'_>, r: &Running) -> Option<Line<'static>> {
         n if low == high => format!("{n} passed, each in {low}, the newest at {when}"),
         n => format!("{n} passed, in {low} to {high}, the newest at {when}"),
     };
-    Some(label(t, "Last runs", NAME, vec![t.span(Role::Text, text)]))
+    Some(("Last runs", text))
 }
 
 /// A run inside another run's room takes none of its own.
-fn inside(cx: &Cx<'_>, r: &Running) -> Option<Line<'static>> {
-    let t = cx.theme;
+fn inside(cx: &Cx<'_>, r: &Running) -> Said {
     let parent = r.parent_project.as_ref().filter(|_| !r.charged)?;
     let name = cx.facts.names.project(parent);
     let text = format!("a run of {name}, so it takes no room of its own");
-    Some(label(t, "Part of", NAME, vec![t.span(Role::Text, text)]))
+    Some(("Part of", text))
 }

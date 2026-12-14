@@ -44,12 +44,10 @@ pub(in crate::pages::now) fn cells(
         widths.get(row.len()).copied().unwrap_or(0),
     ));
     row.push(Line::from(left(t, r, gone, cells(row.len()))));
-    let wide = cx.width == Width::Wide;
-    if cx.width > Width::Compact {
+    let wide = cx.page == Width::Wide;
+    if wide {
         row.push(threads(t, r, wide));
         row.push(memory(t, r, wide));
-    }
-    if wide {
         row.push(clock(cx, q.clock.read_at_ms.saturating_sub(r.running_ms)));
     }
     row
@@ -61,10 +59,8 @@ fn state(t: &Theme, q: &QueueView, r: &Running) -> Line<'static> {
     }
     let turn = q.clock.read_at_ms / q.clock.every_ms.max(1) % TURNS.len() as u64;
     let sign = TURNS[usize::try_from(turn).unwrap_or(0)];
-    Line::from(vec![
-        t.span(Role::Accent, sign),
-        t.span(Role::Text, " running"),
-    ])
+    // The box says that these run, so the sign alone is enough.
+    Line::from(t.span(Role::Info, sign))
 }
 
 /// The bar, and the time so far of the usual time. Every bar of the table has the same length.
@@ -111,6 +107,12 @@ fn no_usual(t: &Theme, ran: u64, bar: usize, between: usize, width: usize) -> Li
         width.saturating_sub(ran.len()),
     );
     Line::from(vec![t.span(Role::Text, ran), t.span(Role::Dim, said)])
+}
+
+/// The cells the time left of a run takes at most, so a small screen gives the rest to progress.
+pub(in crate::pages::now) fn left_cells(cx: &Cx<'_>, r: &Running) -> usize {
+    let gone = cx.queue().map_or(0, |q| live::gone(q, cx.now_ms));
+    left(cx.theme, r, gone, usize::MAX).width()
 }
 
 fn left(t: &Theme, r: &Running, gone: u64, room: usize) -> Span<'static> {

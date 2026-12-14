@@ -4,8 +4,8 @@ use super::ability::Ability;
 use super::{Place, Setup, detail, look, setting, warning};
 use crate::cx::{Cx, Gap, Width};
 use crate::pages::{Column, Section};
-use crate::say;
 use crate::theme::Role;
+use crate::{fmt, say};
 use fastgate_status::{ConfigRow, ConfigView, Switch};
 use ratatui::text::Line;
 
@@ -15,32 +15,46 @@ fn section(title: Option<&str>, head: bool, columns: Vec<Column>) -> Section {
 
 /// The abilities, the theme, what is wrong with the settings, and the settings.
 pub(super) fn sections(setup: &Setup, cx: &Cx<'_>) -> Vec<Section> {
-    let [abilities, theme, settings] = columns(cx.width);
+    let [abilities, theme, settings] = columns(setup, cx);
     let problem = setup.gap.as_ref().map(|gap| detail::missing(gap).0);
     let problem = problem.unwrap_or("The settings have a problem");
-    // A small screen has no row to spare for a title that the heads can say.
-    let full = |title: &'static str| (cx.width > Width::Compact).then_some(title);
+    // Each box has its title on its edge, which costs no row.
     vec![
-        section(full("What this machine can do"), false, abilities),
-        section(full("Look"), false, theme),
+        section(Some("Abilities"), false, abilities),
+        section(Some("Theme"), false, theme),
         section(Some(problem), false, vec![Column::rest("")]),
-        section(
-            full("Settings in force, changed ones first"),
-            true,
-            settings,
-        ),
+        section(Some("Config"), true, settings),
     ]
 }
 
-fn columns(width: Width) -> [Vec<Column>; 3] {
+fn columns(setup: &Setup, cx: &Cx<'_>) -> [Vec<Column>; 3] {
+    let width = cx.width;
     let (state, name) = (Column::left("State", 9), Column::left("", 9));
     let place = Column::rest("Set in");
-    if width == Width::Compact {
-        let first = Column::left("Setting, changed ones first", 30);
-        let settings = vec![first, Column::left("Value", 15), place];
+    if cx.narrow() {
+        // Where a setting is set, and how an ability works, the detail says.
+        let settings = vec![
+            Column::rest("Setting, changed ones first"),
+            Column::left("Value", value_room(setup, cx)),
+        ];
+        // The box's title names the theme, so its row is the value and the sample alone.
         return [
             vec![state, Column::rest("What")],
-            vec![name, Column::rest("")],
+            vec![Column::rest("")],
+            settings,
+        ];
+    }
+    if width == Width::Compact {
+        // The names and the values as wide as they are, so where it is set gets what is left.
+        let (key, value) = (
+            widest(setup, Key).min(38),
+            widest(setup, Value).clamp(5, 15),
+        );
+        let first = Column::left("Setting, changed ones first", key.max(27));
+        let settings = vec![first, Column::left("Value", value), place];
+        return [
+            vec![state, Column::rest("What")],
+            vec![Column::rest("")],
             settings,
         ];
     }
@@ -55,6 +69,32 @@ fn columns(width: Width) -> [Vec<Column>; 3] {
             place,
         ],
     ]
+}
+
+/// The value column beside a narrow list: as wide as the longest value, unless the names need
+/// the room, and never under a short value's width. The detail shows a value in full.
+fn value_room(setup: &Setup, cx: &Cx<'_>) -> u16 {
+    const LEAST: u16 = 8;
+    let value = widest(setup, Value);
+    let left = cx.list.saturating_sub(widest(setup, Key) + 1);
+    value.min(left.max(LEAST)).max(5)
+}
+
+#[derive(Clone, Copy)]
+enum Part {
+    Key,
+    Value,
+}
+use Part::{Key, Value};
+
+/// The cells of the widest name or value among the settings.
+fn widest(setup: &Setup, part: Part) -> u16 {
+    let cells = |row: &ConfigRow| match part {
+        Key => fmt::cells(&row.key),
+        Value => fmt::cells(&setting::value(row)),
+    };
+    let most = setup.settings.iter().map(cells).max().unwrap_or(0);
+    u16::try_from(most).unwrap_or(u16::MAX)
 }
 
 pub(super) fn cells(
@@ -73,8 +113,17 @@ pub(super) fn cells(
             }
             row
         }
-        Place::Folded => vec![state(cx, Switch::On), Line::raw(names_of(&setup.abilities))],
-        Place::Theme => look::cells(cx, widths.len()),
+        Place::Folded => {
+            let room = usize::from(widths.get(1).copied().unwrap_or(u16::MAX));
+            vec![
+                state(cx, Switch::On),
+                Line::raw(names_of(&setup.abilities, room)),
+            ]
+        }
+        Place::Theme => {
+            let room = usize::from(widths.last().copied().unwrap_or(0));
+            look::cells(cx, widths.len(), room)
+        }
         Place::Warning(at) => {
             let text = format!("! {}", warning(cx, at).unwrap_or_default());
             vec![Line::from(t.span(Role::Warn, text))]
@@ -95,8 +144,8 @@ pub(super) fn cells(
     }
 }
 
-/// `3 more: …` after a row, `5: …` alone.
-fn names_of(abilities: &[Ability]) -> String {
+/// `3 more: …` after a row, `5: …` alone, or `3 more are on` where the names have no room.
+fn names_of(abilities: &[Ability], room: usize) -> String {
     let on: Vec<&str> = abilities
         .iter()
         .filter(|a| a.state == Switch::On)
@@ -107,7 +156,11 @@ fn names_of(abilities: &[Ability]) -> String {
     } else {
         ""
     };
-    format!("{}{more}: {}", on.len(), on.join(", "))
+    let texts = [
+        format!("{}{more}: {}", on.len(), on.join(", ")),
+        format!("{}{more} are on", on.len()),
+    ];
+    say::fitting(&texts, room)
 }
 
 fn state(cx: &Cx<'_>, state: Switch) -> Line<'static> {
@@ -142,8 +195,10 @@ fn setting_cells(
     if value.len() > room(1) && value.starts_with("hidden") {
         value = "hidden".into();
     }
+    let line = |text: String| Line::from(cx.theme.span(role, text));
+    if widths.len() < 3 {
+        return vec![line(row.key.clone()), line(value)];
+    }
     let place = say::tail(&setting::place(cx, config, row), room(2));
-    [row.key.clone(), value, place]
-        .map(|text| Line::from(cx.theme.span(role, text)))
-        .into()
+    vec![line(row.key.clone()), line(value), line(place)]
 }

@@ -45,7 +45,7 @@ fn the_terminal_theme_uses_only_the_terminals_own_colours() {
         .chain([Role::Bad, Role::Measure])
         .map(|r| t.style(r));
     let phases = Phase::ALL.into_iter().map(|p| t.phase(p));
-    let others = [t.base(), t.rail(), t.past(), t.pill(), t.selected()];
+    let others = [t.base(), t.rail(), t.past(), t.selected()];
     for style in roles.chain(phases).chain(others) {
         for c in [style.fg, style.bg].into_iter().flatten() {
             assert!(!matches!(c, Color::Rgb(..) | Color::Indexed(_)), "{c:?}");
@@ -75,7 +75,7 @@ fn without_colour_nothing_has_a_colour() {
     let roles = [Role::Dim, Role::Accent, Role::Ok, Role::Warn, Role::Bad].map(|r| t.style(r));
     for style in roles
         .into_iter()
-        .chain([t.base(), t.past(), t.pill(), t.selected(), t.rail()])
+        .chain([t.base(), t.past(), t.selected(), t.rail()])
     {
         for c in [style.fg, style.bg].into_iter().flatten() {
             assert_eq!(c, Color::Reset);
@@ -84,15 +84,11 @@ fn without_colour_nothing_has_a_colour() {
 }
 
 #[test]
-fn the_open_page_the_selected_row_and_a_late_bar_stand_out_in_every_theme() {
+fn the_selected_row_and_a_late_bar_stand_out_in_every_theme() {
     for t in every() {
         let name = t.scheme.name();
-        let (pill, past, selected) = (t.pill(), t.past(), t.selected());
-        assert!(pill.add_modifier.contains(Modifier::BOLD), "{name}");
-        assert_ne!(pill.bg, t.base().bg, "{name}");
-        assert_ne!(pill.bg, pill.fg, "{name}");
+        let (past, selected) = (t.past(), t.selected());
         assert_ne!(past.bg, t.base().bg, "{name}");
-        assert_ne!(past.bg, pill.bg, "{name}: late is not open");
         assert!(
             selected.add_modifier.contains(Modifier::BOLD)
                 || (selected.bg != t.base().bg && selected.bg.is_some()),

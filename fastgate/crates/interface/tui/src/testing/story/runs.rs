@@ -185,7 +185,7 @@ fn today() -> Vec<CommandRun> {
 
 fn before() -> Vec<CommandRun> {
     let test = "test";
-    let studio = |id: &str, clock, parts: [u64; 5], tested| {
+    let harbor = |id: &str, clock, parts: [u64; 5], tested| {
         let start = parts[0] + parts[1];
         let api = Ran(
             test,
@@ -231,7 +231,7 @@ fn before() -> Vec<CommandRun> {
         super::causes::failure("rename"),
     );
     edited.edited = Some("2 files changed while it ran, so this result is for older code.".into());
-    let mut older = studio("1a237d02b19-32a7f", "15:20", [0, 8, 88, 60, 4], 33);
+    let mut older = harbor("1a237d02b19-32a7f", "15:20", [0, 8, 88, 60, 4], 33);
     older.fastgate = "0.1.229".into();
     vec![
         run(
@@ -254,8 +254,8 @@ fn before() -> Vec<CommandRun> {
             ),
             super::causes::failure("grant"),
         ),
-        studio("1a2381f4c06-33b12", "17:05", [4, 8, 92, 62, 4], 35),
-        studio("1a23809b3e8-33984", "16:40", [0, 8, 90, 62, 4], 34),
+        harbor("1a2381f4c06-33b12", "17:05", [4, 8, 92, 62, 4], 35),
+        harbor("1a23809b3e8-33984", "16:40", [0, 8, 90, 62, 4], 34),
         older,
     ]
 }

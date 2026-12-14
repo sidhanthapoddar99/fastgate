@@ -1,25 +1,25 @@
 //! Keys, gaps, and what is never said.
 
-use super::{STUDIO, at, reusing, rows, stored};
+use super::{ROOMY, STUDIO, at, reusing, rows, said, stored};
 use crate::pages::Page;
 use crate::testing::{Stage, story};
 use fastgate_status::Part;
 
 #[test]
 fn a_rank_stays_with_its_row_under_a_sort_and_a_find() {
-    let screen = at(&story(), "6 / api enter", (120, 40));
+    let screen = at(&story(), "7 / api enter", ROOMY);
     assert!(rows(&screen)[0].starts_with("2  "), "{screen}");
-    let screen = at(&story(), "6 s s s", (120, 40));
+    let screen = at(&story(), "7 s s s", ROOMY);
     assert!(rows(&screen)[0].starts_with("3  "), "{screen}");
 }
 
 #[test]
 fn enter_opens_the_target_on_speed_and_nothing_for_a_folder() {
     let mut s = Stage::new(story());
-    s.press("6 down enter");
+    s.press("7 down enter");
     assert_eq!(s.app().page, Page::Speed);
     let mut s = Stage::new(story());
-    s.press("6 down down enter");
+    s.press("7 down down enter");
     assert_eq!(s.app().page, Page::Improve);
 }
 
@@ -31,24 +31,24 @@ fn copied(keys: &str) -> String {
 
 #[test]
 fn a_command_is_copied_with_the_folder_it_must_run_in() {
-    let studio = copied("6 down c");
-    assert!(studio.contains("cd /home/dev/projects/studio/"), "{studio}");
+    let harbor = copied("7 down c");
+    assert!(harbor.contains("cd /home/dev/projects/harbor/"), "{harbor}");
     assert!(
-        studio.contains("&& fastgate times --slowest 20 -- api"),
-        "{studio}"
+        harbor.contains("&& fastgate times --slowest 20 -- api"),
+        "{harbor}"
     );
     // The folder in view is already fastgate's.
-    let here = copied("6 c");
+    let here = copied("7 c");
     assert!(!here.contains("cd /home"), "{here}");
     let mut s = Stage::new(reusing());
-    s.press("6 c");
+    s.press("7 c");
     let screen = s.screen(120, 40);
     assert!(
         screen.contains("First add cache-inputs = \"declared\" under [target.fastgate]"),
         "{screen}"
     );
-    let folder = copied("6 down down c");
-    assert!(folder.contains("/home/dev/projects/studio/.worktrees/slot-4"));
+    let folder = copied("7 down down c");
+    assert!(folder.contains("/home/dev/projects/harbor/.worktrees/slot-4"));
     assert!(
         !folder.contains("rm "),
         "a path, not a command that deletes it"
@@ -58,9 +58,9 @@ fn a_command_is_copied_with_the_folder_it_must_run_in() {
 #[test]
 fn the_danger_stands_at_every_size() {
     for size in [(80, 24), (100, 30), (120, 40)] {
-        let screen = at(&reusing(), "6", size);
+        let screen = at(&reusing(), "7", size);
         assert!(screen.contains("! Careful"), "{size:?}\n{screen}");
-        let folder = at(&story(), "6 down down", size);
+        let folder = said(&at(&story(), "7 down down", size));
         assert!(folder.contains("not the worktree"), "{size:?}\n{folder}");
     }
 }
@@ -69,9 +69,9 @@ fn the_danger_stands_at_every_size() {
 fn projects_that_were_not_analysed_are_named() {
     let mut doc = story();
     stored(&mut doc).projects.retain(|p| p.project != STUDIO);
-    let says = at(&doc, "6 ?", (120, 40));
+    let says = at(&doc, "7 ?", ROOMY);
     assert!(says.contains("Not analysed"), "{says}");
-    assert!(says.contains("studio"), "{says}");
+    assert!(says.contains("harbor"), "{says}");
 }
 
 #[test]
@@ -80,10 +80,38 @@ fn without_stored_suggestions_the_others_still_stand() {
     doc.insights = Some(Part::Unknown {
         why: "the store is locked".into(),
     });
-    let screen = at(&doc, "6", (120, 40));
+    let screen = at(&doc, "7", ROOMY);
     assert!(screen.contains("41s slower"), "{screen}");
     assert!(screen.contains("the stored ones unread"), "{screen}");
-    assert!(screen.lines().nth(5).unwrap().contains("3+"), "{screen}");
-    let says = at(&doc, "6 ?", (120, 40));
+    line(&screen, "│ 3+ ");
+    let says = at(&doc, "7 ?", ROOMY);
     assert!(says.contains("the store is locked"), "{says}");
+}
+
+#[test]
+fn beside_the_detail_the_list_keeps_one_saving_and_the_detail_the_rest() {
+    let screen = at(&reusing(), "7 down", (120, 40));
+    line(&screen, "╭ Suggestions");
+    let detail = said(&screen);
+    let rows = rows(&screen);
+    assert!(
+        rows[1].starts_with("2 Find what made it 41s slower"),
+        "{screen}"
+    );
+    assert!(rows[1].ends_with("~5m 16s"), "{screen}");
+    assert!(rows[3].ends_with("31 GB once"), "{screen}");
+    // The words that stood above the table, then the time and the disk a day, and how sure.
+    let intro = "~ marks an estimate. Savings overlap, so they do not add up.";
+    assert!(detail.contains(intro), "{screen}");
+    assert!(
+        line(&screen, "│ Saves").contains("~5m 16s a day"),
+        "{screen}"
+    );
+    assert!(line(&screen, "Evidence").contains("strong"), "{screen}");
+    line(&screen, "fastgate · fastgate");
+}
+
+fn line<'a>(screen: &'a str, with: &str) -> &'a str {
+    let found = screen.lines().find(|l| l.contains(with));
+    found.unwrap_or_else(|| panic!("no line has {with:?}:\n{screen}"))
 }

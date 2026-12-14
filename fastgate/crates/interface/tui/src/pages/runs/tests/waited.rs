@@ -8,10 +8,7 @@ const SIZES: [(u16, u16); 6] = [(80, 20), SMALL, (100, 30), FULL, WIDE, (200, 60
 
 /// The row of the newest run.
 fn newest(screen: &str) -> String {
-    let found = screen.lines().find(|l| l.starts_with(" ▌"));
-    // The detail of the widest window stands beside the list.
-    let found = found.unwrap_or_else(|| panic!("no row\n{screen}"));
-    found.chars().take(118).collect()
+    super::selected(screen).to_owned()
 }
 
 #[test]

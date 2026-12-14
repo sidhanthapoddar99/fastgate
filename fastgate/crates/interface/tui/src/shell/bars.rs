@@ -1,115 +1,77 @@
-//! The rows at the top of every page: the pages, the warning of a late document, the question
-//! with the range and the project, and the key numbers.
+//! The rows at the top: the head with the name, how old the numbers are and the clock, the
+//! warning of a late document, the page's title with the range and the project, and the key
+//! numbers in their boxes.
 
 use crate::app::App;
-use crate::cx::{Cx, Gap, Width};
+use crate::cx::Cx;
 use crate::fmt;
-use crate::model::causes;
 use crate::model::totals::Range;
-use crate::pages::Page;
+use crate::pages::{Page, Tile};
 use crate::shell::{lines_at, put};
 use crate::theme::Role;
 use crate::widgets::ends;
-use fastgate_status::{Capability, Running, Switch};
+use crate::widgets::panel::{self, Head, SIDES};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
-use ratatui::style::{Modifier, Style};
+use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-pub(super) fn page_bar(app: &App, buf: &mut Buffer, row: Rect) {
+/// `◆ fastgate 0.4.2` at the left; how old the numbers are, the machine and the clock at the right.
+pub(super) fn head(app: &App, buf: &mut Buffer, row: Rect) {
     let t = &app.theme;
-    let compact = Width::of(app.size.0) == Width::Compact;
-    let mut line = Line::default();
-    if !compact {
-        line.push_span(Span::raw(" "));
-        line.push_span(Span::styled("fastgate", t.bold()));
-        line.push_span(Span::raw(" "));
+    let mut left = Line::from(vec![
+        t.span(Role::Accent, "◆ "),
+        Span::styled("fastgate", t.bold()),
+    ]);
+    if let Some(cx) = app.cx() {
+        left.push_span(t.span(Role::Dim, format!("  {}", cx.doc.fastgate)));
     }
-    for page in Page::ALL {
-        line.spans.extend(tab(app, page));
-    }
-    let used = u16::try_from(line.width()).unwrap_or(row.width);
-    put(buf, row.x, row.y, row.width, line);
-    let left = row.width.saturating_sub(used + 1);
-    if let Some(right) = clock(app, compact) {
-        // A clock without its last digits would be another time.
-        let width = u16::try_from(right.width()).unwrap_or(u16::MAX);
-        if width <= left {
-            put(buf, row.right() - 1 - width, row.y, width, right);
-        }
-    }
+    let right = app.cx().map(|cx| clock(app, &cx)).unwrap_or_default();
+    let inner = Rect::new(row.x + 2, row.y, row.width.saturating_sub(4), 1);
+    put(
+        buf,
+        inner.x,
+        inner.y,
+        inner.width,
+        ends(left, right, inner.width),
+    );
 }
 
-/// One page's name with its count, and a cell of its own on each side.
-fn tab(app: &App, page: Page) -> Vec<Span<'static>> {
+/// `read just now · dev-desktop · Sat 12 Dec  14:32:07`. Without its local time there is no
+/// clock, because another zone's time would mislead.
+fn clock(app: &App, cx: &Cx<'_>) -> Line<'static> {
     let t = &app.theme;
-    let open = page == app.page;
-    let (left, right) = if open && t.is_plain() {
-        ("[", "]")
-    } else {
-        (" ", " ")
+    let mut spans = Vec::new();
+    let old = cx.now_ms.saturating_sub(cx.doc.at_ms) / 1000 * 1000;
+    let read = match old {
+        0..2_000 => "read just now".to_owned(),
+        _ => format!("read {} ago", fmt::took(old)),
     };
-    let pill = |style: Style| if open { t.pill() } else { style };
-    let name = format!("{} {}", page.place() + 1, page.title());
-    let mut spans = vec![
-        Span::styled(left, pill(Style::new())),
-        Span::styled(name, pill(t.style(Role::Dim))),
-    ];
-    let count = app.cx().and_then(|cx| count(&cx, page));
-    spans.extend(count.map(|(count, role)| Span::styled(count, pill(t.style(role)))));
-    spans.push(Span::styled(right, pill(Style::new())));
-    spans
-}
-
-/// The count beside a page's name, of the project that everything on the page follows. `None`:
-/// nothing to say, because it is zero or still being read.
-fn count(cx: &Cx<'_>, page: Page) -> Option<(String, Role)> {
-    let (sign, count, role) = match page {
-        Page::Now if cx.width == Width::Compact => return None,
-        Page::Now => {
-            let mine = |r: &&Running| !r.claim && cx.shows(&r.project);
-            let count = cx.queue().map(|q| q.running.iter().filter(mine).count());
-            ("●", count, Role::Accent)
-        }
-        Page::Errors => {
-            let mine = cx.commands().map(|c| {
-                let mine = c.causes.iter().filter(|cause| cx.shows(&cause.project));
-                causes::failing(&causes::cause_rows(mine))
-            });
-            ("✗", mine, Role::Bad)
-        }
-        Page::Setup => {
-            let off = |c: &&Capability| c.state == Switch::Off;
-            let count = cx.doc.capabilities.iter().filter(off).count();
-            ("!", Ok(count), Role::Warn)
-        }
-        _ => return None,
-    };
-    match count {
-        Ok(0) | Err(Gap::Reading | Gap::Nothing(_)) => None,
-        Ok(n @ ..=9) => Some((format!(" {sign}{n}"), role)),
-        Ok(_) => Some((format!(" {sign}9+"), role)),
-        Err(Gap::Unknown(_)) => Some((" ?".into(), Role::Dim)),
+    spans.push(t.span(
+        if app.late_for().is_some() {
+            Role::Warn
+        } else {
+            Role::Dim
+        },
+        read,
+    ));
+    if let Some(host) = &cx.doc.host {
+        spans.push(t.span(Role::Dim, format!("  ·  {}", fmt::fit(host, 24))));
     }
-}
-
-/// The machine's name and its clock. Without its local time there is no clock, because another
-/// zone's time would mislead.
-fn clock(app: &App, compact: bool) -> Option<Line<'static>> {
-    let t = &app.theme;
-    let cx = app.cx()?;
-    let ms = i64::try_from(cx.now_ms).ok()?;
-    let clock = cx.facts.time.seconds(ms);
-    let host = cx.doc.host.clone().filter(|_| !compact);
-    let text = match (host, clock) {
-        (Some(host), Some(clock)) => {
-            let room = 28 - fmt::cells(&clock) - 3;
-            format!("{} · {clock}", fmt::fit(&host, room))
-        }
-        (Some(one), None) | (None, Some(one)) => one,
-        (None, None) => return None,
-    };
-    Some(Line::from(t.span(Role::Dim, text)))
+    let ms = i64::try_from(cx.now_ms).ok();
+    let time = &cx.facts.time;
+    if let Some(clock) = ms.and_then(|ms| time.seconds(ms)) {
+        let day = ms.and_then(|ms| {
+            let name = time.weekday(time.age(ms)?)?;
+            Some(format!("{name} {}  ", time.date(ms)?))
+        });
+        spans.push(Span::raw("     "));
+        spans.push(Span::styled(
+            format!("{}{clock}", day.unwrap_or_default()),
+            t.style(Role::Text),
+        ));
+    }
+    Line::from(spans)
 }
 
 /// Says that the numbers are old, in the row that is empty otherwise.
@@ -128,14 +90,53 @@ pub(super) fn late(app: &App, buf: &mut Buffer, row: Rect) {
     }
     text.push('.');
     let style = t.style(Role::Warn).add_modifier(Modifier::BOLD);
-    lines_at(buf, row, 1, [Line::from(Span::styled(text, style))]);
+    lines_at(buf, row, 2, [Line::from(Span::styled(text, style))]);
 }
 
-pub(super) fn question(app: &App, buf: &mut Buffer, row: Rect) {
+/// The page's name, its question dim beside it, and the range and project at the right.
+pub(super) fn title(app: &App, buf: &mut Buffer, row: Rect, name: &str) {
     let t = &app.theme;
-    let left = Line::from(Span::styled(app.page.question(), t.bold()));
+    let mut left = Line::from(Span::styled(name.to_owned(), t.bold()));
+    match app.page {
+        // Where the tabs and the range leave no room for the page's name, the menu says it.
+        Page::Analytics if row.width < 100 => left = Line::from(tabs(app, " ")),
+        Page::Analytics => left.spans.extend(tabs(app, "  ")),
+        _ => left.push_span(t.span(Role::Dim, format!("   {}", app.page.question()))),
+    }
     let right = app.cx().map_or_else(Line::default, |cx| scope(app, &cx));
-    lines_at(buf, row, 1, [ends(left, right, row.width - 2)]);
+    let inner = Rect::new(row.x + 1, row.y, row.width.saturating_sub(2), 1);
+    put(
+        buf,
+        inner.x,
+        inner.y,
+        inner.width,
+        ends(left, right, inner.width),
+    );
+}
+
+/// The width of the title row, from the frame of this size.
+fn row_width(app: &App) -> u16 {
+    super::layout::Frame::of(app.size).title.width
+}
+
+/// The tabs of Analytics. The open one is underlined as well as bright, so it shows without
+/// colour.
+fn tabs(app: &App, between: &'static str) -> Vec<Span<'static>> {
+    let t = &app.theme;
+    let open = app.scope.look.tab;
+    let mut spans = Vec::new();
+    for tab in crate::model::look::Tab::ALL {
+        spans.push(Span::raw(between));
+        spans.push(match tab == open {
+            true => Span::styled(
+                tab.name(),
+                t.style(Role::Accent)
+                    .add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
+            ),
+            false => t.span(Role::Dim, tab.name()),
+        });
+    }
+    spans
 }
 
 /// The range and the project that the page follows, or the folder on Setup.
@@ -146,13 +147,20 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
         return Line::from(t.span(Role::Dim, fmt::fit(&folder, 60)));
     }
     let mut line = Line::default();
-    if let Some((head, _)) = app.sorted().filter(|(head, _)| !has_head(app, head)) {
-        line.push_span(t.span(Role::Dim, format!("sorted by {} · ", head.to_lowercase())));
+    // A sort by a column the list has no room for is said here, with the same sign as a head.
+    if let Some((head, largest)) = app.sorted().filter(|(head, _)| !has_head(app, head)) {
+        let sign = if largest { "▾" } else { "▴" };
+        let words = format!("sorted by {}{sign} · ", head.to_lowercase());
+        line.push_span(t.span(Role::Dim, words));
     }
     line.push_span(match (app.page, stale(cx)) {
         (Page::Now, Some(old)) => t.span(Role::Warn, format!("read {} ago", fmt::took(old))),
         (Page::Now, None) => t.span(Role::Dim, "Right now"),
         (Page::Improve, _) => t.span(Role::Dim, since(cx, Range::Week)),
+        (Page::Analytics, _) if row_width(app) < 100 => {
+            t.span(Role::Dim, cx.scope.look.days.short())
+        }
+        (Page::Analytics, _) => t.span(Role::Dim, cx.scope.look.days.name()),
         _ => t.span(Role::Dim, since(cx, cx.scope.range)),
     });
     line.push_span(t.span(Role::Dim, " · "));
@@ -167,7 +175,7 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
     line
 }
 
-/// Whether the table shows this head, with its mark.
+/// Whether the list shows this head, with its mark.
 fn has_head(app: &App, head: &str) -> bool {
     app.shown.as_ref().is_some_and(|shown| {
         let mut headed = shown.sections.iter().filter(|s| s.head);
@@ -200,24 +208,90 @@ fn stale(cx: &Cx<'_>) -> Option<u64> {
     (old > 2_000 && old > 2 * queue.clock.every_ms).then_some(old)
 }
 
-/// The key numbers, each a label, a value and what to hold it against.
-pub(super) fn tiles(app: &App, cx: &Cx<'_>, buf: &mut Buffer, area: Rect) {
-    let Some(shown) = &app.shown else {
-        return;
-    };
+/// The key numbers, each in a small box of the same width: the label on its edge, the value,
+/// and what to hold it against.
+pub(super) fn tiles(cx: &Cx<'_>, tiles: Vec<Tile>, buf: &mut Buffer, area: Rect) {
     let t = cx.theme;
-    let mut x = area.x + 1;
-    for tile in shown.model.tiles(cx) {
-        let left = (area.right() - 1).saturating_sub(x);
-        let width = tile.width.saturating_sub(2).min(left);
-        let label = Line::from(t.span(Role::Dim, tile.label.to_uppercase()));
+    let widths = tile_widths(&tiles, area.width);
+    let mut x = area.x;
+    for (tile, width) in tiles.into_iter().zip(widths) {
+        let rect = Rect::new(x, area.y, width, area.height);
+        let inner = panel::draw(t, buf, rect, &Head::new(tile.label.clone()));
         let mut value = tile.value;
         value.style = t.bold().patch(value.style);
         let mut context = tile.context;
         context.style = t.style(Role::Dim).patch(context.style);
-        for (y, line) in (area.y..area.bottom()).zip([label, value, context]) {
-            put(buf, x, y, width, line);
-        }
-        x = x.saturating_add(tile.width);
+        panel::fill(buf, inner, [value, context]);
+        x = x.saturating_add(width + 1);
     }
+}
+
+/// The width of each box of key numbers, a gap between two. Each gets what its words need and
+/// the rest is shared out evenly; without room for that, every box is as wide as the others,
+/// which is the room the page fitted its words to.
+pub(crate) fn tile_widths(tiles: &[Tile], width: u16) -> Vec<u16> {
+    let count = u16::try_from(tiles.len()).unwrap_or(1).max(1);
+    let room = width.saturating_sub(count - 1);
+    let need: Vec<u16> = tiles
+        .iter()
+        .map(|tile| {
+            // The title stands two cells in with a space after it, as the words inside do.
+            let words = [
+                fmt::cells(&tile.label) + 1,
+                tile.value.width(),
+                tile.context.width(),
+            ];
+            let most = words.into_iter().max().unwrap_or(0);
+            u16::try_from(most)
+                .unwrap_or(u16::MAX)
+                .saturating_add(SIDES)
+        })
+        .collect();
+    let needed: u16 = need.iter().fold(0, |a, n| a.saturating_add(*n));
+    let mut widths: Vec<u16> = match needed <= room {
+        true => {
+            let spare = (room - needed) / count;
+            need.iter().map(|n| n + spare).collect()
+        }
+        false => short(&need, tiles, room),
+    };
+    // What rounding leaves goes to the last, so the row ends at the page's edge.
+    let used: u16 = widths.iter().sum();
+    if let Some(last) = widths.last_mut() {
+        *last += room.saturating_sub(used);
+    }
+    widths
+}
+
+/// Tiles that do not all fit: each first gets the words inside it whole, because a cut number
+/// says something wrong, then the rest of the row goes to the titles that are cut most. Where even
+/// the words do not fit, an even share, which is the room each page fits its words to.
+fn short(need: &[u16], tiles: &[Tile], room: u16) -> Vec<u16> {
+    let count = u16::try_from(tiles.len()).unwrap_or(1).max(1);
+    let words: Vec<u16> = tiles
+        .iter()
+        .map(|tile| {
+            let most = tile.value.width().max(tile.context.width());
+            u16::try_from(most)
+                .unwrap_or(u16::MAX)
+                .saturating_add(SIDES)
+        })
+        .collect();
+    let least: u16 = words.iter().fold(0, |a, n| a.saturating_add(*n));
+    if least > room {
+        return vec![room / count; tiles.len()];
+    }
+    let mut widths = words;
+    let mut left = room - least;
+    // A cell at a time to the tile that is shortest of what it needs, so none is cut more than
+    // it must be.
+    while left > 0 {
+        let wanting = (0..widths.len())
+            .filter(|i| widths[*i] < need[*i])
+            .max_by_key(|i| need[*i] - widths[*i]);
+        let Some(at) = wanting else { break };
+        widths[at] += 1;
+        left -= 1;
+    }
+    widths
 }

@@ -123,8 +123,9 @@ fn a_screen_down_leaves_one_row_to_read_on_from() {
     s.styled(120, 40);
     s.press("2");
     let last_shown = |s: &mut Stage| {
+        let at = s.app().position();
         let body = crate::shell::layout::Body::of(s.app()).expect("a page");
-        (body.plan.top, body.plan.rows())
+        (body.top(), body.screen(at))
     };
     let (top, rows) = last_shown(&mut s);
     assert_eq!(top, 0);

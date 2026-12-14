@@ -1,14 +1,18 @@
 use super::*;
 
-fn gatherer() -> Gatherer {
-    Gatherer::new(Setup {
+fn setup() -> Setup {
+    Setup {
         home: Err("no home in this test".into()),
         folder: PathBuf::from("/"),
         config: None,
         version: "0.0.0".into(),
         disk: Disk::Background,
         cases: false,
-    })
+    }
+}
+
+fn gatherer() -> Gatherer {
+    Gatherer::new(setup())
 }
 
 #[test]
@@ -21,6 +25,48 @@ fn the_case_lists_say_why_they_were_not_read_until_a_view_wants_them() {
     assert!(why(&g).contains("only while it shows them"), "{}", why(&g));
     g.want_cases(true);
     assert_eq!(why(&g), "not read yet");
+}
+
+#[test]
+fn the_activity_is_read_only_while_a_view_wants_it_and_then_stays() {
+    let home = tempfile::tempdir().expect("temp");
+    let path = fastgate_store::Area::Store.path(home.path());
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("the store's folder");
+    let mut store =
+        fastgate_analytics::Store::open_at(&path, fastgate_analytics::store::MIGRATIONS)
+            .expect("a store");
+    let started = i64::try_from(now_ms()).expect("now") - 60_000;
+    store
+        .batch(|tx| {
+            tx.execute(
+                "INSERT INTO command_run (id, project, started_ms, command, worktree, fastgate,
+                   exit, whole_ns)
+                 VALUES ('a', 'p', ?1, 'run', '/w', '0', 0, 4000000000)",
+                [started],
+            )
+        })
+        .expect("a command");
+    drop(store);
+    let mut g = Gatherer::new(Setup {
+        home: Ok(home.path().to_owned()),
+        ..setup()
+    });
+    g.capabilities = Some(Vec::new());
+    let why = |status: &Status| status.activity.why().map(str::to_owned);
+    assert_eq!(
+        why(&g.first()).as_deref(),
+        Some(crate::doc::ACTIVITY_NOT_ASKED)
+    );
+    g.want_activity(true);
+    let read = g.first().activity;
+    let read = read.read().expect("read while wanted");
+    assert_eq!(
+        (read.keep_days, read.days.len(), read.days[0].runs),
+        (92, 1, 1)
+    );
+    assert_eq!(read.oldest_ms, Some(started));
+    g.want_activity(false);
+    assert!(g.first().activity.read().is_some(), "the last read stays");
 }
 
 #[test]

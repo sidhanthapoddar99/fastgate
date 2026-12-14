@@ -1,7 +1,7 @@
 //! What the page must name although it is small, and what it must not claim: a change of speed
 //! from a change of what ran, a build that nobody told of, and a time of runs that were stopped.
 
-use super::{FULL, SMALL, changed, fastgate, line, page};
+use super::{FULL, SMALL, changed, fastgate, line, page, selected};
 use crate::testing::{Stage, busy, story};
 use fastgate_status::{CaseTimes, Part, TargetDay};
 
@@ -14,12 +14,18 @@ fn a_small_change_is_named_without_a_mark() {
             d.full_ms.iter_mut().for_each(|t| *t = ms);
         }
     });
-    for size in [SMALL, FULL] {
-        let screen = page(doc.clone(), size, "");
-        let row = line(&screen, "▌ cswap");
-        assert!(row.contains("+0.5s, 28%") && !row.contains('▲'), "{row}");
-        line(&screen, "✓ none by 1s or more");
-    }
+    // A small screen's row names it without its share, and the detail beside a list says both.
+    let screen = page(doc.clone(), SMALL, "");
+    let row = selected(&screen, "lumen");
+    assert!(row.contains("+0.5s") && !row.contains('▲'), "{row}");
+    line(&screen, "✓ none");
+    let screen = page(doc.clone(), (120, 40), "");
+    let said = line(&screen, "Against   ");
+    assert!(said.contains("+0.5s, 28%") && !said.contains('▲'), "{said}");
+    let screen = page(doc.clone(), FULL, "");
+    let row = selected(&screen, "lumen");
+    assert!(row.contains("+0.5s, 28%") && !row.contains('▲'), "{row}");
+    line(&screen, "✓ none by 1s or more");
     line(
         &page(doc, FULL, "?"),
         "named and gets no mark, because two runs",
@@ -54,9 +60,9 @@ fn a_plain_command_is_not_said_to_build_nothing() {
         let plain = |d: &mut TargetDay| (d.build_ms, d.test_ms, d.phases_unknown) = (0, 0, 0);
         c.targets.iter_mut().for_each(plain);
     });
-    for size in [SMALL, FULL] {
+    for (size, words) in [(SMALL, "no build"), (FULL, "no build named")] {
         let screen = page(none.clone(), size, "");
-        line(&screen, "no build named");
+        line(&screen, words);
         assert!(!screen.contains(" 0%"), "{screen}");
         assert!(!screen.contains('╌'), "its time is known:\n{screen}");
     }
@@ -73,7 +79,7 @@ fn a_command_that_never_passed_is_not_said_to_have_tested() {
     });
     for size in [SMALL, FULL] {
         let screen = page(doc.clone(), size, "");
-        let row = line(&screen, "▌ cswap");
+        let row = selected(&screen, "lumen");
         assert!(row.contains("unknown") && !row.contains('█'), "{row}");
     }
 }
@@ -91,9 +97,19 @@ fn a_target_that_takes_many_times_as_long_has_no_share() {
 
 #[test]
 fn the_usual_run_has_no_mark_and_tells_too_few_from_none() {
+    // The words under the value of the first tile.
     let tile = |doc, range: &str| {
         let screen = page(doc, FULL, range);
-        screen.lines().nth(6).expect("the third line of the tiles")[..24]
+        let lines: Vec<&str> = screen.lines().collect();
+        let at = lines.iter().position(|l| l.contains("╭ Usual run"));
+        let head = lines[at.expect("the tile of the usual run")];
+        let column = head[..head.find("╭ Usual run").unwrap_or(0)]
+            .chars()
+            .count();
+        let below = lines[at.unwrap_or(0) + 2].chars().skip(column + 1);
+        below
+            .take_while(|c| *c != '│')
+            .collect::<String>()
             .trim()
             .to_owned()
     };
@@ -121,7 +137,7 @@ fn the_usual_run_has_no_mark_and_tells_too_few_from_none() {
 #[test]
 fn a_target_without_a_counted_time_before_is_not_said_to_have_had_no_runs() {
     let screen = page(story(), FULL, "t");
-    assert!(line(&screen, "▌ fastgate").contains("  not counted  "));
+    assert!(selected(&screen, "fastgate").contains("  not counted  "));
     assert!(!screen.contains("no runs before"), "{screen}");
     line(
         &page(story(), FULL, "t ?"),
@@ -138,8 +154,9 @@ fn threads_are_unknown_with_a_reason_when_both_sums_miss_a_run() {
         c.targets[0].cpu_unknown += 1;
     });
     let screen = page(doc, FULL, "");
-    assert!(line(&screen, "% building").contains("  unknown  "));
-    line(&screen, "  1 run not measured  ");
+    let tiles = line(&screen, "% building");
+    assert!(tiles.contains("│ unknown  "), "{tiles}");
+    line(&screen, "│ 1 run not measured  ");
 }
 
 #[test]
@@ -224,7 +241,7 @@ fn a_saving_that_misses_some_is_told_in_minutes_below_one_hour() {
         let mut left = ms;
         let doc = fastgate(|d| (d.saved_ms, d.saved_unknown) = (std::mem::take(&mut left), 1));
         let screen = page(doc, FULL, "");
-        line(&screen, "▌ fastgate").trim_end().to_owned()
+        selected(&screen, "fastgate").trim_end().to_owned()
     };
     let cell = |ms| saved(ms).rsplit(' ').next().unwrap_or_default().to_owned();
     assert_eq!(cell(633_600), "10m+", "never 0h+");
@@ -236,9 +253,9 @@ fn a_saving_that_misses_some_is_told_in_minutes_below_one_hour() {
 fn the_time_of_reused_passes_is_not_called_a_shorter_run() {
     for size in [SMALL, FULL] {
         let screen = page(story(), size, "");
-        line(&screen, "TESTS NOT REPEATED");
-        line(&screen, "from 507 passes");
-        assert!(!screen.contains("BY REUSE"), "{screen}");
+        line(&screen, "Tests not re");
+        line(&screen, "507 passes");
+        assert!(!screen.to_lowercase().contains("by reuse"), "{screen}");
     }
     let why = super::super::explain::WORDS.iter();
     let why = why.copied().find(|w| w.0 == "Tests not repeated");

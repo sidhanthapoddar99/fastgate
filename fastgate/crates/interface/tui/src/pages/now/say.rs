@@ -39,7 +39,7 @@ pub(super) fn over(ms: u64, room: usize) -> String {
     )
 }
 
-/// `studio · api in slot-3`.
+/// `harbor · api in slot-3`.
 pub(super) fn full_name(cx: &Cx<'_>, project: &str, target: &str, worktree: &str) -> String {
     let names = &cx.facts.names;
     format!(

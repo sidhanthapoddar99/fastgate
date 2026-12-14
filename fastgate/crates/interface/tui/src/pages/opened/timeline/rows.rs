@@ -107,12 +107,14 @@ impl Columns {
     pub(super) fn of(width: u16, targets: &[OpenTarget<'_>]) -> Self {
         let longest = targets.iter().map(|t| fmt::cells(t.name)).max();
         let longest = longest.and_then(|n| u16::try_from(n).ok()).unwrap_or(0);
-        let (most, written, result) = match width {
-            150.. => (30, Some(9), 18),
-            118.. => (22, Some(9), 18),
-            _ => (14, None, 16),
+        // The least holds the longest word of a part, "finished up"; a narrow window gives the
+        // cells it saves to the bars, so the usual end keeps its mark beside the run's end.
+        let (least, most, written, result) = match width {
+            150.. => (14, 30, Some(9), 18),
+            118.. => (14, 22, Some(9), 18),
+            _ => (12, 14, None, 16),
         };
-        let name = longest.clamp(14, most);
+        let name = longest.clamp(least, most);
         let columns = 2 + name + TOOK + result + written.unwrap_or(0);
         let between = if written.is_some() { 8 } else { 6 };
         Self {

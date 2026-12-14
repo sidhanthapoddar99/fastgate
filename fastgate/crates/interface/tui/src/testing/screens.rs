@@ -97,38 +97,32 @@ fn readable(buffer: &Buffer, theme: &Theme, at: &str) {
 
 /// What a page gives must fit what it was offered, because the rest would be lost unseen.
 fn room(stage: &mut Stage, at: &str) {
-    use crate::cx::Width;
-    use crate::shell::layout::{Body, opened_room};
+    use crate::shell::layout::{Body, widths};
+    use crate::shell::opened::Plan;
+    use crate::widgets::panel::SIDES;
     let app = stage.app();
     let (Some(cx), Some(shown)) = (app.cx(), &app.shown) else {
         return;
     };
     if let Some(run) = app.mode.opened() {
-        let room = opened_room(app.size);
-        let lines = crate::pages::opened::lines(&cx, run, room);
-        assert!(
-            lines.len() <= usize::from(room.rows),
-            "{at}: the opened run"
-        );
+        let room = Plan::of(&cx, run, app.size).log_room();
+        let log = crate::pages::opened::log(&cx, run, room);
+        assert!(log.lines.len() <= usize::from(room.rows), "{at}: the log");
         return;
     }
     let tiles = shown.model.tiles(&cx);
-    let most = if cx.width == Width::Compact { 4 } else { 5 };
-    assert!(tiles.len() <= most, "{at}: {} key numbers", tiles.len());
-    let whole: u16 = tiles.iter().map(|t| t.width).sum();
-    assert!(
-        whole <= app.size.0,
-        "{at}: the key numbers are {whole} wide"
-    );
-    for tile in &tiles {
-        let room = usize::from(tile.width.saturating_sub(2));
-        for text in [&tile.value, &tile.context] {
-            assert!(text.width() <= room, "{at}: {} is cut: {text}", tile.label);
-        }
-    }
+    assert!(tiles.len() <= 5, "{at}: {} key numbers", tiles.len());
     let Some(body) = Body::of(app) else {
         return;
     };
+    let sizes = crate::shell::bars::tile_widths(&tiles, body.tiles.width);
+    for (tile, width) in tiles.iter().zip(sizes) {
+        let each = usize::from(width.saturating_sub(SIDES));
+        for text in [&tile.value, &tile.context] {
+            assert!(text.width() <= each, "{at}: {} is cut: {text}", tile.label);
+        }
+    }
+    graph_fits(&cx, shown, &body, app.selected(), at);
     if let Some(row) = app.selected()
         && body.detail.height > 0
     {
@@ -139,19 +133,47 @@ fn room(stage: &mut Stage, at: &str) {
             "{at}: the detail"
         );
     }
-    for row in 0..shown.rows.len().min(200) {
-        let columns = &shown.sections[shown.group_of(row)].columns;
-        let inner = body.table.width.saturating_sub(4);
-        let widths = crate::shell::layout::widths(columns, inner);
-        let cells = shown.model.row(&cx, shown.rows[row], &widths);
-        assert_eq!(
-            cells.len(),
-            columns.len(),
-            "{at}: a row needs one cell per column"
-        );
+    for boxed in &body.boxes {
+        let columns = &shown.sections[boxed.group].columns;
+        let widths = widths(columns, boxed.area.width.saturating_sub(SIDES));
+        for row in boxed.rows.iter().take(200) {
+            let cells = shown.model.row(&cx, shown.rows[*row], &widths);
+            assert_eq!(
+                cells.len(),
+                columns.len(),
+                "{at}: a row needs one cell per column"
+            );
+            assert!(
+                !widths.contains(&0),
+                "{at}: a column has no room: {widths:?}"
+            );
+        }
+    }
+}
+
+/// The graph over the list gives no more lines than its box has, and none wider.
+fn graph_fits(
+    cx: &crate::cx::Cx<'_>,
+    shown: &crate::app::Shown,
+    body: &crate::shell::layout::Body,
+    selected: Option<usize>,
+    at: &str,
+) {
+    let room = crate::shell::layout::inner_room(body.graph);
+    if body.graph.height == 0 {
+        return;
+    }
+    let Some(graph) = shown.model.graph(cx, room, selected) else {
+        return;
+    };
+    assert!(
+        graph.lines.len() <= usize::from(room.rows),
+        "{at}: the graph's rows"
+    );
+    for line in &graph.lines {
         assert!(
-            !widths.contains(&0),
-            "{at}: a column has no room: {widths:?}"
+            line.width() <= usize::from(room.width),
+            "{at}: a graph line is cut: {line}"
         );
     }
 }

@@ -47,6 +47,7 @@ pub(crate) enum Effect {
     Refresh,
     /// The case lists are read only while a page shows them.
     ReadCases(bool),
+    ReadActivity(bool),
     Quit,
     /// The shell gets the terminal until it lets the view go on.
     Stop,

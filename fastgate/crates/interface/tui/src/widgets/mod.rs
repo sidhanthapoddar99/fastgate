@@ -3,12 +3,16 @@
 //! it. `width` is always a count of columns.
 
 pub(crate) mod bar;
+pub(crate) mod chart;
+pub(crate) mod panel;
+pub(crate) mod stacks;
 pub(crate) mod strip;
 
 use crate::cx::Gap;
 use crate::fmt::{self, UNKNOWN};
 use crate::pages::Side;
 use crate::theme::{Role, Theme};
+use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
 /// At least this many columns between two texts on one line.
@@ -69,6 +73,40 @@ pub(crate) fn command(
     let hint = if short { "c copies" } else { COPIES };
     let left = label(t, name, names, vec![Span::styled(command, t.bold())]);
     ends(left, Line::from(t.span(Role::Dim, hint)), width)
+}
+
+/// A command and the key that copies it, on one line where it fits. A longer one wraps at its
+/// words under its name, so no part of it is cut, and the key follows its end.
+pub(crate) fn commands(
+    t: &Theme,
+    (name, names): (&str, u16),
+    command: String,
+    width: u16,
+    short: bool,
+) -> Vec<Line<'static>> {
+    let hint = if short { "c copies" } else { COPIES };
+    let whole = usize::from(names) + crate::fmt::cells(&command) + APART + crate::fmt::cells(hint);
+    if whole <= usize::from(width) {
+        return vec![self::command(t, (name, names), command, width, short)];
+    }
+    let mut lines: Vec<Line<'static>> = told(t, name, &command, width, names)
+        .into_iter()
+        .map(|mut line| {
+            // The name keeps its look; the command's words are bold.
+            for span in line.spans.iter_mut().skip(2) {
+                span.style = t.bold().patch(span.style);
+            }
+            line
+        })
+        .collect();
+    match lines.last_mut() {
+        Some(last) if last.width() + APART + crate::fmt::cells(hint) <= usize::from(width) => {
+            last.push_span(Span::raw(" ".repeat(APART)));
+            last.push_span(t.span(Role::Dim, hint));
+        }
+        _ => lines.push(label(t, "", names, vec![t.span(Role::Dim, hint)])),
+    }
+    lines
 }
 
 /// `left`, and `right` so that it ends at `width`. `left` is cut first.
@@ -216,9 +254,20 @@ pub(crate) fn broken(text: &str, width: u16) -> Vec<String> {
 }
 
 /// The text of spans, for tests that read a line as a person does.
-#[cfg(test)]
 pub(crate) fn plain(spans: &[Span<'_>]) -> String {
     spans.iter().map(|s| s.content.as_ref()).collect()
+}
+
+/// The sign before a name that has its own colour: a project or an agent.
+pub(crate) const DOT: &str = "●";
+
+/// `● harbor`: the name after a dot in its own colour, which is the same on every page.
+pub(crate) fn dotted(dot: Option<Style>, name: impl Into<String>) -> Line<'static> {
+    let dot = match dot {
+        Some(style) => Span::styled(DOT, style),
+        None => Span::raw(" "),
+    };
+    Line::from(vec![dot, Span::raw(" "), Span::raw(name.into())])
 }
 
 #[cfg(test)]

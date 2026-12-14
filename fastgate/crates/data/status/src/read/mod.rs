@@ -1,5 +1,6 @@
 //! One reader per part of the document. Each returns its part, or why it is unknown.
 
+pub(crate) mod activity;
 pub(crate) mod capabilities;
 pub(crate) mod commands;
 pub(crate) mod config;

@@ -1,51 +1,99 @@
-//! How busy the machine was over the last minutes, and how much of it was fastgate.
+//! How busy the machine was over the last minutes, and how much of it was fastgate: one box with
+//! the processor and the memory, each an area whose floor is fastgate's part.
 
 use crate::cx::Cx;
 use crate::fmt;
-use crate::pages::Room;
-use crate::say::fitting;
+use crate::pages::{Detail, Room};
 use crate::theme::Role;
-use crate::widgets::strip::columns;
-use crate::widgets::{ends, halves, label};
+use crate::widgets::chart::{Axes, Layers, Stack, framed, time_axis};
 use fastgate_status::{Machine, Point};
 use ratatui::text::{Line, Span};
 
-/// The title, two strips of two rows and the time under them.
-const LEAST: u16 = 6;
-/// With three rows for a strip.
-const TALL: u16 = 8;
-/// Fewer columns than this show no course, so then the table keeps its rows.
+/// Fewer columns than this show no course, so then there is no box.
 const ENOUGH: usize = 10;
-/// The cells of a strip on a screen of 120, where the rows are scarce.
-const USUAL: u16 = 37;
-const NAME: u16 = 12;
-/// The newest value at the right end of a strip.
-const VALUE: u16 = 7;
-const APART: u16 = 3;
+/// A row of each area and the time under them.
+const LEAST: u16 = 3;
+/// The column of the names at the left: `Processor`, and under it `72% now`.
+const NAMES: u16 = 10;
 
-/// The rows that the charts ask of the table, with the blank one above them.
-pub(super) fn wanted(cx: &Cx<'_>) -> u16 {
+/// The rows of the box, its edges included, or 0 with nothing to draw yet.
+pub(super) fn rows(cx: &Cx<'_>) -> u16 {
     let points = &cx.doc.recent;
     if cx.machine().is_err() || points.len() < ENOUGH {
         return 0;
     }
-    let drawn = Stretch::of(points, USUAL).columns();
-    if drawn < ENOUGH { 0 } else { LEAST + 1 }
+    // Two areas, the time under them and the edges.
+    match cx.page {
+        crate::cx::Width::Wide => 2 * 5 + 1 + 2,
+        _ => 2 * 2 + 1 + 2,
+    }
 }
 
-/// A title, two strips on one scale, and the time under them, twice side by side. Nothing when
-/// there is no room, or nothing to draw yet.
-pub(super) fn lines(cx: &Cx<'_>, room: Room) -> Vec<Line<'static>> {
+/// The box: the time it covers in its title, what the colours are at the right, and the two
+/// areas one under the other. `None` when there is no room or nothing to draw yet.
+pub(super) fn boxed(cx: &Cx<'_>, room: Room) -> Option<Detail> {
     let points = &cx.doc.recent;
-    let (Ok(machine), true) = (cx.machine(), room.rows >= LEAST && points.len() > 1) else {
-        return Vec::new();
+    let machine = cx.machine().ok()?;
+    if room.rows < LEAST || points.len() < ENOUGH {
+        return None;
+    }
+    let t = cx.theme;
+    let mut charts = charts(machine);
+    let gutter = charts.iter().map(|c| c.axes.gutter()).max().unwrap_or(1);
+    let cells = room.width.saturating_sub(gutter + NAMES);
+    let span = Stretch::of(points, cells);
+    let each = (room.rows - 1) / 2;
+    // The columns stand at the right, so the oldest time stands under the first one that has one.
+    let before = usize::from(span.cells).saturating_sub(span.columns());
+    let before = u16::try_from(before).unwrap_or(0);
+    let mut lines = Vec::new();
+    for chart in &mut charts {
+        chart.axes.names = vec![
+            Line::from(Span::styled(chart.name, t.bold())),
+            Line::from(t.span(Role::Dim, chart.now(points.last()))),
+        ];
+        chart.axes.names_width = NAMES;
+        let columns = span.stacks(points, chart);
+        let layers = Layers {
+            part: t.own(),
+            rest: t.style(Role::Measure),
+        };
+        let empty = usize::from(before);
+        lines.extend(framed(
+            t,
+            (&columns, empty),
+            (chart.top, each),
+            &layers,
+            &chart.axes,
+        ));
+    }
+    let axes = Axes {
+        from: format!("{} ago", length(span.whole_ms)),
+        to: "now".into(),
+        names_width: NAMES + before,
+        ..Axes::default()
     };
-    let half = (room.width.saturating_sub(APART)) / 2;
-    let rows = if room.rows >= TALL { 3 } else { 2 };
-    let span = Stretch::of(points, half.saturating_sub(NAME + VALUE));
-    let side = |chart: &Chart| chart.lines(cx, points, &span, half, rows);
-    let [left, right] = charts(machine);
-    halves(side(&left), side(&right), half + APART)
+    lines.push(time_axis(t, &axes, cells - before));
+    let legend = Line::from(vec![
+        t.span(Role::Accent, "█ fastgate"),
+        t.span(Role::Dim, "  "),
+        t.span(Role::Measure, "█ others"),
+    ]);
+    // The key to the colours stays on the edge; the title gives way first.
+    let last = format!("last {}", length(span.whole_ms));
+    let titles = [
+        format!("Machine, {last}"),
+        format!("Machine, {}", length(span.whole_ms)),
+        format!("Last {}", length(span.whole_ms)),
+    ];
+    // The top edge holds the title, the key and a space around each.
+    let room_left = usize::from(room.width).saturating_sub(legend.width() + 5);
+    let title = crate::say::fitting(&titles, room_left);
+    Some(Detail {
+        title: Line::raw(title),
+        right: legend,
+        lines,
+    })
 }
 
 /// The time that the strips cover, cut into equal steps of whole seconds. A step begins at a
@@ -117,101 +165,66 @@ type Value = Box<dyn Fn(&Point) -> Option<f64>>;
 
 struct Chart {
     name: &'static str,
-    /// What a full column is, in the unit of the values and in words.
+    /// What a full column is, in the unit of the values.
     top: f64,
-    full: String,
+    axes: Axes,
     all: Value,
     own: Value,
-    say: fn(f64) -> String,
+    /// The value now, in words.
+    say: fn(f64, f64) -> String,
+}
+
+impl Chart {
+    /// `72% now`, from the newest reading, or nothing when it has none.
+    fn now(&self, point: Option<&Point>) -> String {
+        let Some(all) = point.and_then(|p| (self.all)(p)) else {
+            return String::new();
+        };
+        format!("{} now", (self.say)(all, self.top))
+    }
 }
 
 fn charts(m: &Machine) -> [Chart; 2] {
     let total = m.memory_total;
-    let gib = |n: f64| fmt::threads(n / f64::from(1u32 << 30));
+    let threads = f64::from(m.threads);
+    let percent = |all: f64, top: f64| format!("{:.0}%", 100.0 * all / top.max(1.0));
     [
         Chart {
             name: "Processor",
-            top: f64::from(m.threads),
-            full: fmt::count(u64::from(m.threads), "thread", "threads"),
+            top: threads,
+            axes: Axes::scale(
+                fmt::count(u64::from(m.threads), "thread", "threads"),
+                fmt::count(u64::from(m.threads / 2), "thread", "threads"),
+            ),
             all: Box::new(|p| p.busy_threads),
             own: Box::new(|p| p.fastgate_cpu),
-            say: fmt::threads,
+            say: percent,
         },
         Chart {
             name: "Memory",
             top: total as f64,
-            full: fmt::gib(total),
+            axes: Axes::scale(fmt::gib(total), fmt::gib(total / 2)),
             all: Box::new(move |p| Some(total.saturating_sub(p.memory_available?) as f64)),
             own: Box::new(|p| p.fastgate_memory.map(|n| n as f64)),
-            say: gib,
+            say: percent,
         },
     ]
 }
 
-impl Chart {
-    fn lines(
-        &self,
-        cx: &Cx<'_>,
-        points: &[Point],
-        span: &Stretch,
-        width: u16,
-        rows: u16,
-    ) -> Vec<Line<'static>> {
-        let t = cx.theme;
-        let title = format!("{}, last {}", self.name, length(span.whole_ms));
-        let full = format!("a full column is {}", self.full);
-        let mut head = Line::from(Span::styled(title.clone(), t.bold()));
-        if fmt::cells(&title) + fmt::cells(&full) + 2 <= usize::from(width) {
-            head = ends(head, Line::from(t.span(Role::Dim, full)), width);
-        }
-        let mut lines = vec![head];
-        lines.extend(self.strip(cx, "everything", &self.all, points, span, rows));
-        lines.extend(self.strip(cx, "fastgate", &self.own, points, span, rows));
-        // The title says how long, so a short strip needs no number under it.
-        let texts = [format!("{} ago", length(span.whole_ms)), "earlier".into()];
-        let ago = fitting(
-            &texts,
-            usize::from(span.cells).saturating_sub(2 + "now".len()),
-        );
-        // Under the first column, as far as `now` leaves room.
-        let most = usize::from(span.cells).saturating_sub(fmt::cells(&ago) + 2 + "now".len());
-        let before = (usize::from(span.cells) - span.columns()).min(most);
-        let ago = format!("{}{ago}", " ".repeat(before));
-        let left = label(t, "", NAME, vec![t.span(Role::Dim, ago)]);
-        let now = Line::from(t.span(Role::Dim, "now"));
-        lines.push(ends(left, now, NAME + span.cells));
-        lines
-    }
-
-    fn strip(
-        &self,
-        cx: &Cx<'_>,
-        name: &str,
-        value: &Value,
-        points: &[Point],
-        span: &Stretch,
-        rows: u16,
-    ) -> Vec<Line<'static>> {
-        let t = cx.theme;
-        let averages = span.averages(points, value);
-        // What was before the first reading is blank, not a gap.
-        let before = usize::from(span.cells).saturating_sub(averages.len());
-        let newest = points.last().and_then(value);
-        let drawn = columns(t, &averages, self.top, rows)
-            .into_iter()
-            .enumerate();
-        drawn
-            .map(|(row, strip)| {
-                let foot = row + 1 == usize::from(rows);
-                let mut value = vec![Span::raw(" ".repeat(before))];
-                value.extend(strip.spans);
-                if foot {
-                    value.push(match newest {
-                        Some(n) => Span::styled(format!(" {}", (self.say)(n)), t.bold()),
-                        None => t.span(Role::Dim, " ?"),
-                    });
-                }
-                label(t, if foot { name } else { "" }, NAME, value)
+impl Stretch {
+    /// Each step's average of everything with fastgate's part under it. A step without a
+    /// reading of everything is missing; without one of fastgate, its part is 0.
+    fn stacks(&self, points: &[Point], chart: &Chart) -> Vec<Option<Stack>> {
+        let all = self.averages(points, &chart.all);
+        let own = self.averages(points, &chart.own);
+        all.into_iter()
+            .zip(own)
+            .map(|(all, own)| {
+                let all = all?;
+                Some(Stack {
+                    all,
+                    part: own.unwrap_or(0.0).min(all),
+                })
             })
             .collect()
     }

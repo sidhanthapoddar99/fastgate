@@ -3,7 +3,7 @@
 
 use super::columns::head;
 use super::life;
-use crate::cx::{Cx, Gap, Width};
+use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::model::sum::Sum;
 use crate::model::totals::{Range, Window, covered, days, total};
@@ -34,30 +34,54 @@ pub(super) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
         None => "build folders",
         Some(_) => "all folders",
     };
-    let widths = match cx.width {
-        Width::Compact => [28, 18, 0, 18, 16],
-        _ => [28, 20, 29, 25, 18],
-    };
-    let room = widths.map(|width: u16| usize::from(width.saturating_sub(2)));
+    let widths = widths(cx);
+    let room = widths.map(|width: u16| usize::from(width.saturating_sub(4)));
     let parts = [
         (label(cx, " today", room[0]), ours_today(cx, room[0])),
         (disk, whole_today(cx, room[1])),
         (label(cx, &before, room[2]), ours_in(cx, range, room[2])),
         ("disk wear".into(), wear(cx, room[3])),
-        (held.into(), build_folders(cx)),
+        (held.into(), build_folders(cx, room[4])),
     ];
     let shown = parts
         .into_iter()
         .zip(widths)
         .filter(|(_, width)| *width > 0);
     shown
-        .map(|((label, (value, context)), width)| Tile {
+        .map(|((label, (value, context)), _)| Tile {
             label,
             value,
             context,
-            width,
         })
         .collect()
+}
+
+/// Five tiles where the row holds them at their own widths, else four without the range's own,
+/// which the list's columns also give. Four that the row does not hold each take an even share.
+fn widths(cx: &Cx<'_>) -> [u16; 5] {
+    const WIDE: [u16; 5] = [28, 20, 29, 25, 18];
+    const SMALL: [u16; 4] = [28, 18, 20, 18];
+    // These are whole tiles, and the check takes `Tile` widths, two cells more than their words.
+    let holds = |widths: &[u16]| cx.tiles_hold(&widths.iter().map(|w| w - 2).collect::<Vec<_>>());
+    // What the row has beyond these widths goes to each tile alike, as the frame gives it.
+    let spread = |widths: &[u16]| {
+        let count = u16::try_from(widths.len()).unwrap_or(1);
+        let row = (cx.wide + 2).saturating_sub(count - 1);
+        let extra = row.saturating_sub(widths.iter().sum()) / count;
+        widths.iter().map(|w| w + extra).collect::<Vec<_>>()
+    };
+    if holds(&WIDE) {
+        let w = spread(&WIDE);
+        return [w[0], w[1], w[2], w[3], w[4]];
+    }
+    let [a, b, c, d] = match holds(&SMALL) {
+        true => {
+            let w = spread(&SMALL);
+            [w[0], w[1], w[2], w[3]]
+        }
+        false => [u16::try_from(cx.tile_room(4)).unwrap_or(u16::MAX) + 4; 4],
+    };
+    [a, b, 0, c, d]
 }
 
 /// Not known, with the reason when that fits.
@@ -80,10 +104,10 @@ fn written(cx: &Cx<'_>, w: Window, room: usize, context: impl FnOnce(u64) -> Str
     let all = total(days(c, cx.scope.project.as_deref(), w));
     if all.written.of == 0 {
         let why = match all.reused {
-            0 => "no run in this time",
-            _ => "every pass was reused",
+            0 => ["no run in this time", "no run"],
+            _ => ["every pass was reused", "all reused"],
         };
-        return (Line::raw(fmt::disk(0)), Line::raw(why));
+        return (Line::raw(fmt::disk(0)), Line::raw(say::fitting(&why, room)));
     }
     let known = all.written.known;
     say::sum(cx.theme, &all.written, fmt::disk, room, || context(known))
@@ -103,14 +127,23 @@ fn ours_today(cx: &Cx<'_>, room: usize) -> Told {
             let (ours, whole) = life::part(&Sum::exactly(known), Ok(took.bytes))?;
             Ok((took, fmt::percent(ours, whole).unwrap_or_default()))
         });
-        match share {
-            Ok((took, share)) if took.earlier(w) == 0 => format!("{share} of the whole disk"),
+        let texts = match share {
+            Ok((took, share)) if took.earlier(w) == 0 => {
+                let short = [format!("{share} of the disk"), format!("{share} of disk")];
+                vec![
+                    format!("{share} of the whole disk"),
+                    short[0].clone(),
+                    short[1].clone(),
+                ]
+            }
             Ok((took, share)) => {
                 let since = cx.facts.time.short(took.since_ms);
-                format!("{share} of the disk since {since}")
+                let long = format!("{share} of the disk since {since}");
+                vec![long, format!("{share} since {since}"), ELSEWHERE.into()]
             }
-            Err((few, _)) => format!("share unknown: {few}"),
-        }
+            Err((few, _)) => vec![format!("share unknown: {few}"), "share unknown".into()],
+        };
+        say::fitting(&texts, room)
     })
 }
 
@@ -128,11 +161,14 @@ fn ours_in(cx: &Cx<'_>, range: Range, room: usize) -> Told {
         return unknown(cx, "not counted yet", room);
     }
     let days = c.map_or(1, |c| covered(c, time, w));
-    written(cx, w, room, |known| match (days, began) {
-        // The first day that was counted, from the moment the counting began.
-        (1, Some((ms, age))) if w.holds(age) => format!("counted {}", life::since(time, ms)),
-        (1, _) => "the whole day".into(),
-        (n, _) => format!("{} a day", fmt::disk(known / u64::from(n))),
+    written(cx, w, room, |known| {
+        let text = match (days, began) {
+            // The first day that was counted, from the moment the counting began.
+            (1, Some((ms, age))) if w.holds(age) => format!("counted {}", life::since(time, ms)),
+            (1, _) => "the whole day".into(),
+            (n, _) => format!("{} a day", fmt::disk(known / u64::from(n))),
+        };
+        say::fitting(&[text.as_str(), ELSEWHERE], room)
     })
 }
 
@@ -178,11 +214,15 @@ fn wear(cx: &Cx<'_>, room: usize) -> Told {
     };
     let written = format!("{} written", fmt::disk(wear.written));
     let ever = format!("{written}, ever");
-    (value, Line::raw(say::fitting(&[ever, written], room)))
+    let short = format!("{} ever", fmt::disk(wear.written));
+    (
+        value,
+        Line::raw(say::fitting(&[ever, written, short], room)),
+    )
 }
 
-fn build_folders(cx: &Cx<'_>) -> Told {
-    let free = free(cx);
+fn build_folders(cx: &Cx<'_>, room: usize) -> Told {
+    let free = free(cx, room);
     match cx.builds() {
         Ok(builds) => {
             let more = if builds.unknown.is_empty() { "" } else { "+" };
@@ -197,7 +237,7 @@ fn build_folders(cx: &Cx<'_>) -> Told {
 }
 
 /// The room left on the disk of the folder in view, with a warning when it is little.
-fn free(cx: &Cx<'_>) -> Line<'static> {
+fn free(cx: &Cx<'_>, room: usize) -> Line<'static> {
     let disks = cx.disks().ok();
     let Some((free, total)) = disks.and_then(|d| life::room(d, "folder")) else {
         return Line::raw("room unknown");
@@ -205,6 +245,9 @@ fn free(cx: &Cx<'_>) -> Line<'static> {
     let bytes = fmt::disk(free);
     match total.is_some_and(|total| (free as f64) < total as f64 * LITTLE) {
         true => Line::from(cx.theme.span(Role::Warn, format!("! {bytes} free"))),
-        false => Line::raw(format!("{bytes} is free")),
+        false => Line::raw(say::fitting(
+            &[format!("{bytes} is free"), format!("{bytes} free")],
+            room,
+        )),
     }
 }

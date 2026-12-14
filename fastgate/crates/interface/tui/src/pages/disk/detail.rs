@@ -24,6 +24,9 @@ pub(super) fn of(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
         What::Project(_) | What::Nobody => facts(cx, row, room.width),
         _ => about_disk(cx, row, room.width),
     };
+    if super::columns::few(cx) {
+        lines.splice(0..0, ranges(cx, row, room.width));
+    }
     let days = each_day(cx, row, room.width.min(120));
     if lines.len() + 1 + days.len() <= room.rows.into() {
         lines.push(Line::default());
@@ -31,6 +34,21 @@ pub(super) fn of(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     }
     lines.truncate(room.rows.into());
     Detail::new(cx, title(cx, row), "", lines)
+}
+
+/// What a table with few columns leaves out: the ranges that have none.
+fn ranges(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
+    let shown = super::columns::shown(cx);
+    let others = super::columns::ranges(cx)
+        .into_iter()
+        .filter(|r| !shown.contains(r));
+    let said: Vec<String> = others
+        .map(|range| format!("{} {}", head(cx, range), row.wrote[place(range)].show()))
+        .collect();
+    match said.is_empty() {
+        true => Vec::new(),
+        false => told(cx.theme, "Other days", &said.join(", "), width, NAMES),
+    }
 }
 
 /// By target, by worktree, and the build folders.
@@ -42,7 +60,18 @@ fn facts(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
         let by: Vec<(String, Sum)> = by.iter().map(text).collect();
         listed(&by, room)
     };
-    let mut lines = Vec::new();
+    let held = match &row.folders {
+        Amount::Unknown(why) => format!("{}: {why}", fmt::UNKNOWN),
+        _ if row.held.is_empty() => "none".into(),
+        _ => listed(&row.held.iter().map(folder).collect::<Vec<_>>(), room),
+    };
+    let folders = told(t, "Folders", &held, width, NAMES);
+    // A folder that nobody uses is a warning, so it stands first.
+    let warns = row.held.iter().any(|(_, f)| f.idle.is_some());
+    let mut lines = match warns {
+        true => folders.clone(),
+        false => Vec::new(),
+    };
     if !row.targets.is_empty() {
         lines.extend(told(t, "By target", &wrote(&row.targets), width, NAMES));
         lines.extend(told(t, "By worktree", &wrote(&row.trees), width, NAMES));
@@ -53,12 +82,9 @@ fn facts(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
         };
         lines.push(label(t, "By target", NAMES, vec![t.span(Role::Dim, why)]));
     }
-    let held = match &row.folders {
-        Amount::Unknown(why) => format!("{}: {why}", fmt::UNKNOWN),
-        _ if row.held.is_empty() => "none".into(),
-        _ => listed(&row.held.iter().map(folder).collect::<Vec<_>>(), room),
-    };
-    lines.extend(told(t, "Folders", &held, width, NAMES));
+    if !warns {
+        lines.extend(folders);
+    }
     lines
 }
 
@@ -73,21 +99,28 @@ fn folder((name, folder): &(String, Folder)) -> (String, Sum) {
     (text, size)
 }
 
-/// As many as fit on one line, and how much the others are together.
+/// As many as fit on one line, and how much the others are together. The first warning, which
+/// starts with `!`, is always named, and the others are counted.
 fn listed(parts: &[(String, Sum)], room: usize) -> String {
     const MOST: usize = 20;
+    let warns = |of: &[(String, Sum)]| of.iter().filter(|(text, _)| text.starts_with('!')).count();
     let text = |shown: usize| {
         let (shown, rest) = parts.split_at(shown);
         let mut said: Vec<String> = shown.iter().map(|(text, _)| text.clone()).collect();
         if !rest.is_empty() {
             let all = together(rest.iter().map(|(_, sum)| *sum)).show(fmt::disk);
-            said.push(format!("{} more, {all} together", rest.len()));
+            let unused = match warns(rest) {
+                0 => String::new(),
+                n => format!(" ({n} unused)"),
+            };
+            said.push(format!("{} more{unused}, {all} together", rest.len()));
         }
         said.join(", ")
     };
-    let most = (0..=parts.len().min(MOST)).rev().map(text);
+    let least = usize::from(warns(&parts[..parts.len().min(1)]) > 0);
+    let most = (least..=parts.len().min(MOST)).rev().map(text);
     let fits = most.into_iter().find(|text| fmt::cells(text) <= room);
-    fits.unwrap_or_else(|| text(0))
+    fits.unwrap_or_else(|| text(least))
 }
 
 /// What the row is, and for the whole disk which one it is.

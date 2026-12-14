@@ -20,7 +20,7 @@ fn sent(s: &Stage) -> Vec<&str> {
 fn a_command_for_another_worktree_goes_there_first() {
     let mut s = Stage::new(story());
     s.press("2 down c");
-    let text = "cd /home/dev/projects/studio/.worktrees/slot-3 && fastgate run web";
+    let text = "cd /home/dev/projects/harbor/.worktrees/slot-3 && fastgate run web";
     assert_eq!(sent(&s), [text]);
     let screen = s.screen(120, 40);
     assert!(screen.contains("Sent to the clipboard. If paste gives nothing, select it here:"));
@@ -81,7 +81,7 @@ fn a_long_command_is_shown_with_its_end_marked() {
 #[test]
 fn a_saved_theme_shows_at_once_and_without_colour_it_says_why_not() {
     let mut s = Stage::new(story());
-    s.press("7 / theme enter enter");
+    s.press("8 / theme enter enter");
     assert!(s.did.contains(&Effect::SaveTheme(Scheme::Blue)));
     assert_eq!(
         said(s.app()),
@@ -89,7 +89,7 @@ fn a_saved_theme_shows_at_once_and_without_colour_it_says_why_not() {
     );
     let exact = Theme::exact(Scheme::Violet);
     let mut s = Stage::new(story()).theme(exact);
-    s.press("7 / theme enter enter");
+    s.press("8 / theme enter enter");
     assert_eq!(said(s.app()), "blue is saved in ~/.fastgate/tui.toml.");
     assert_eq!(s.app().theme.scheme, Scheme::Blue);
 }

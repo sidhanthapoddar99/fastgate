@@ -38,6 +38,7 @@ type Slot = Arc<Mutex<Option<(Box<Status>, bool)>>>;
 enum Ask {
     Refresh,
     Cases(bool),
+    Activity(bool),
 }
 
 enum Work {
@@ -94,6 +95,7 @@ impl Links {
             Effect::Copy(text) => screen.send(&osc52(&text))?,
             Effect::Refresh => drop(self.asks.send(Ask::Refresh)),
             Effect::ReadCases(wanted) => drop(self.asks.send(Ask::Cases(wanted))),
+            Effect::ReadActivity(wanted) => drop(self.asks.send(Ask::Activity(wanted))),
             Effect::About(key) => drop(self.work.send(Work::About(key))),
             Effect::SaveTheme(scheme) => {
                 self.saving += 1;

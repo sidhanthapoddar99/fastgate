@@ -2,6 +2,7 @@
 //! gets what it needs, reads no clock, and says when something is not known.
 
 pub(crate) mod causes;
+pub(crate) mod look;
 pub(crate) mod names;
 pub(crate) mod runs;
 pub(crate) mod speed;

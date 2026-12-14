@@ -1,6 +1,7 @@
 //! What the tests share: documents, and a stage that plays the whole view without a terminal.
 
 mod documents;
+mod picture;
 mod screens;
 mod stage;
 mod story;

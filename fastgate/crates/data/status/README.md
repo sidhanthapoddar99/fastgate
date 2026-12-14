@@ -7,7 +7,7 @@ Gathers the machine status document that `fastgate status --machine` prints and 
 | Module or type | What it gives |
 |---|---|
 | `doc` (also at the crate root) | `Status`, the whole document, and `FORMAT`. `Part<T>` holds each part as read, none or unknown, each with why, so a value that could not be read never shows as 0. The parts: `Machine`, `LocalTime`, `Share`, `Pressure`, `Point`, `Capability`, `Remote`; `QueueView`, `Running`, `Waiting`, `Budget`, `Damaged`; `History`, `Timings`, `CaseLists`; `Analytics`, `Builds`, `ConfigView`; `ProjectInsights`, `Insight` |
-| `Gatherer`, `Setup`, `Disk` | reads every part on its own clock and assembles the document: `new`, `first` (only what needs no wait, with the rest marked as not read yet), `gather`, `refresh_all`, `want_cases`. The build folders are skipped, measured before returning, or measured on a thread |
+| `Gatherer`, `Setup`, `Disk` | reads every part on its own clock and assembles the document: `new`, `first` (only what needs no wait, with the rest marked as not read yet), `gather`, `refresh_all`, `want_cases`, `want_activity`. The build folders are skipped, measured before returning, or measured on a thread |
 | `wait` | `of`, `QueueWait`, `Holder`, `WaitReader`: where one run stands in the queue, for its own progress view while it waits |
 | `builds` | `worktrees`, `build_folders`, `allocated`, `measure`: the disk a checkout's build folders hold |
 | `HISTORY_RUNS` | how many of the newest runs the history and the per-project numbers count |

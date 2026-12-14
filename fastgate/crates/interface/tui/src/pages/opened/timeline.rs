@@ -68,7 +68,7 @@ impl Timeline<'_> {
         let dim = |text: &str| self.cx.theme.span(Role::Dim, text.to_owned());
         let mut line = self.line(
             Span::raw("  "),
-            dim("Time line"),
+            dim(""),
             Cells {
                 bar: vec![dim(&text)],
                 took: "Took".into(),

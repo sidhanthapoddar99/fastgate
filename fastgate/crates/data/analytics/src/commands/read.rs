@@ -1,8 +1,11 @@
 //! Reading the kept commands, causes, day totals and disk days, for a status document.
 
+mod activity;
 mod causes;
 mod days;
 mod recent;
+
+pub use activity::{Activity, Bucket, MOST_BUCKETS, StarterSums, Sums, activity};
 
 use super::disk::Last;
 use super::{Cause, Command, Measured, Parts};

@@ -2,6 +2,7 @@
 //! two weeks of history. Every number agrees with the others, so a page can be checked by hand:
 //! the projects add up to the totals, and the parts of a run to its whole time.
 
+mod activity;
 mod causes;
 mod days;
 mod live;
@@ -22,10 +23,10 @@ const MINUTE: u64 = 60 * SECOND;
 const GIB: u64 = 1 << 30;
 const GB: u64 = 1_000_000_000;
 
-pub(crate) const STUDIO: &str = "studio-3c1d2e4f5a6b";
+pub(crate) const STUDIO: &str = "harbor-3c1d2e4f5a6b";
 pub(crate) const FASTGATE: &str = "fastgate-77ab01cd23ef";
-pub(crate) const AGENT_KS: &str = "agent-ks-5e6f7a8b9c0d";
-pub(crate) const CSWAP: &str = "cswap-1f2e3d4c5b6a";
+pub(crate) const AGENT_KS: &str = "notebook-5e6f7a8b9c0d";
+pub(crate) const CSWAP: &str = "lumen-1f2e3d4c5b6a";
 pub(crate) const DOCS: &str = "docs-site-9a8b7c6d5e4f";
 
 /// The home folder of the person in the story.
@@ -33,10 +34,10 @@ pub(crate) const HOME: &str = "/home/dev";
 
 fn project(name: &str) -> &'static str {
     match name {
-        "studio" => STUDIO,
+        "harbor" => STUDIO,
         "fastgate" => FASTGATE,
-        "agent-ks" => AGENT_KS,
-        "cswap" => CSWAP,
+        "notebook" => AGENT_KS,
+        "lumen" => CSWAP,
         "docs-site" => DOCS,
         _ => panic!("no project {name} in the story"),
     }
@@ -112,6 +113,7 @@ pub(super) fn status() -> Status {
         capabilities: settings::abilities(),
         remote: fastgate_status::Remote::none_configured(),
         recent: live::recent(),
+        activity: Part::Read(activity::activity()),
     }
 }
 

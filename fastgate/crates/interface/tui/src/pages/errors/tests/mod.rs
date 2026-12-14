@@ -7,6 +7,10 @@ const DAY: i64 = 86_400_000;
 const SMALL: (u16, u16) = (80, 24);
 const FULL: (u16, u16) = (120, 40);
 const WIDE: (u16, u16) = (160, 48);
+/// Wide enough that the list beside the detail has its Where, File and Runs ever columns.
+const ROOMY: (u16, u16) = (220, 48);
+/// Wide enough for the list's widest set.
+const WIDEST: (u16, u16) = (270, 48);
 
 /// The story with its kept commands changed.
 fn changed(change: impl FnOnce(&mut Commands)) -> Status {
@@ -81,6 +85,39 @@ fn line<'a>(screen: &'a str, with: &str) -> &'a str {
     found.unwrap_or_else(|| panic!("no line has {with:?}:\n{screen}"))
 }
 
+/// Text that a narrow detail may wrap: each part on its own line, one after the other.
+fn told(screen: &str, parts: &[&str]) {
+    let mut lines = screen.lines();
+    for part in parts {
+        let found = lines.by_ref().any(|l| l.contains(part));
+        assert!(found, "no line after the last has {part:?}:\n{screen}");
+    }
+}
+
+/// The text of each column of boxes, its lines joined, so words that wrap read as one line.
+fn said(screen: &str) -> String {
+    let mut columns: Vec<Vec<&str>> = Vec::new();
+    for line in screen.lines() {
+        for (at, part) in line.split('│').enumerate() {
+            if columns.len() <= at {
+                columns.push(Vec::new());
+            }
+            columns[at].push(part);
+        }
+    }
+    let joined = columns.iter().map(|parts| {
+        let words = parts.iter().flat_map(|part| part.split_whitespace());
+        words.collect::<Vec<_>>().join(" ")
+    });
+    joined.collect::<Vec<_>>().join("\n")
+}
+
+/// The selected row's sign, and the word beside it in the list or in the detail.
+fn selected(screen: &str, sign: &str, word: &str) {
+    line(screen, &format!("▌{sign}"));
+    line(screen, &format!("{sign} {word}"));
+}
+
 #[test]
 fn the_page_at_each_size() {
     let size = |size: (u16, u16)| format!("{} by {}", size.0, size.1);
@@ -106,7 +143,7 @@ fn on_the_first_day_of_counting_nothing_is_called_new() {
     };
     let first = began(6 * 3_600_000);
     assert!(!first.contains("new 1"), "{first}");
-    assert!(line(&first, "of 338").contains("  —  "), "{first}");
+    assert!(line(&first, "of 338").contains("│ —  "), "{first}");
     let second = began(DAY + 2 * 3_600_000);
     line(&second, "new 14:24");
     line(&second, "3 causes ");
@@ -122,31 +159,40 @@ fn today_still_lists_what_broke_yesterday_and_nothing_passed_since() {
     });
     let screen = page(doc, FULL, "t t");
     line(&screen, "Today · all projects");
-    line(&screen, "unused variable: `grant`");
+    line(&screen, "unused variable:");
     assert!(
         !screen.contains("connection refused"),
         "that one passes again:\n{screen}"
     );
-    line(&screen, "[3 Errors ✗3]");
+    assert!(line(&screen, "▌Errors").contains("✗3 3"), "{screen}");
     line(&screen, "✗ 3 causes");
 }
 
 #[test]
 fn one_broken_file_is_one_row_that_names_the_targets_it_stops() {
-    let screen = page(broken(), FULL, "");
-    line(&screen, "studio · 4 targets");
+    let screen = page(broken(), ROOMY, "");
+    line(&screen, "harbor · 4 targets");
     line(
         &screen,
         "crates/core/src/lib.rs:12:5 · api, web, worker and cli",
     );
-    assert!(line(&screen, "▌ ✗ failing").contains(" 5+ "), "a floor");
+    assert!(line(&screen, "▌✗ failing").contains(" 5+ "), "a floor");
     line(&screen, "met in at least 5 runs");
-    line(&page(broken(), WIDE, ""), "studio · api and 3 more");
-    line(&page(broken(), FULL, "/ worker"), "studio · 4 targets");
+    line(&page(broken(), WIDEST, ""), "harbor · api and 3 more");
+    line(&page(broken(), ROOMY, "/ worker"), "harbor · 4 targets");
+    // Beside the detail the list names the project, and the detail the targets and the floor.
+    let screen = page(broken(), FULL, "");
+    selected(&screen, "✗", "failing");
+    assert!(line(&screen, "▌✗").contains("● harbor"), "{screen}");
+    told(
+        &screen,
+        &["crates/core/src/lib.rs:12:5", "· api, web, worker and cli"],
+    );
+    line(&screen, "met in at least 5 runs");
     // The command of the target that met it last.
     line(
         &page(broken(), FULL, "c"),
-        "cd /home/dev/projects/studio/.worktrees/slot-2 && fastgate run api",
+        "cd /home/dev/projects/harbor/.worktrees/slot-2 && fastgate run api",
     );
 }
 
@@ -162,8 +208,8 @@ fn a_command_whose_worktree_is_gone_gets_no_folder_and_says_so() {
 fn a_cause_without_words_says_so_and_why() {
     let doc = changed(|c| c.causes[0].cause.clear());
     let screen = page(doc.clone(), FULL, "");
-    line(&screen, "no reason was kept");
-    line(&screen, "▌ No reason was kept");
+    line(&page(doc.clone(), ROOMY, ""), "no reason was kept");
+    line(&screen, " No reason was kept ");
     line(&page(doc, FULL, "?"), "The run kept no words for it.");
 }
 
@@ -172,9 +218,9 @@ fn a_long_cause_is_cut_in_the_list_and_whole_under_it() {
     let words: Vec<String> = (0..40).map(|n| format!("word{n}")).collect();
     let doc = changed(|c| c.causes[0].cause = vec![words.join(" ")]);
     let screen = page(doc, FULL, "");
-    let row = line(&screen, "✗ failing     new 14:24");
+    let row = line(&screen, "▌✗ new 14:24");
     assert!(row.contains('…') && !row.contains("word20"), "{row}");
-    let says = &screen[screen.find("  Says").expect("what it says")..];
+    let says = &screen[screen.find("│ Says").expect("what it says")..];
     for word in &words {
         assert!(says.contains(word.as_str()), "{word} is lost:\n{screen}");
     }
@@ -198,21 +244,30 @@ fn it_says_in_which_worktree_it_still_fails() {
     );
     assert!(!small.contains("slot-5"), "{small}");
     let screen = page(doc, FULL, "down");
-    line(
+    told(
         &screen,
-        "slot-2    passed 12:40 at commit 4be19c2, failed 14:02",
+        &[
+            "slot-2    passed 12:40 at commit",
+            "4be19c2, failed 14:02",
+            "slot-5    failed 13:52, passed again",
+            "14:03",
+        ],
     );
-    line(&screen, "slot-5    failed 13:52, passed again 14:03");
 }
 
 #[test]
 fn the_end_of_a_long_list_claims_only_what_is_true() {
-    let more = |doc| line(&page(doc, SMALL, ""), "more").trim().to_owned();
-    assert_eq!(more(story()), "… 9 more, all passing now");
+    // The list's note, on the top of its box.
+    let more = |doc| {
+        let top = line(&page(doc, SMALL, ""), "╭ Causes").to_owned();
+        let note = top.rsplit("── ").next().unwrap_or_default();
+        note.trim_end_matches(['─', '╮', ' ']).to_owned()
+    };
+    assert_eq!(more(story()), "6 of 15, all passing now");
     let one_gone = changed(|c| {
         let last = c.causes.iter_mut().rev().find(|c| c.target == "vector");
         last.expect("an old cause").now = CauseState::Gone;
     });
-    assert_eq!(more(one_gone), "… 9 more");
+    assert_eq!(more(one_gone), "6 of 15");
     assert!(more(busy()).ends_with("the newest 100 causes are listed"));
 }

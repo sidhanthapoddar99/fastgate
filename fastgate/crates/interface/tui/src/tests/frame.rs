@@ -5,7 +5,7 @@ use super::said;
 use crate::app::Msg;
 use crate::app::keys::{TABLE, Where};
 use crate::testing::{HOME, NOW, Stage, blank, busy, committed, fits, fresh, sample, story};
-use crate::theme::{Scheme, Theme};
+use crate::theme::{Role, Scheme, Theme};
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::style::Modifier;
 
@@ -55,7 +55,7 @@ fn every_page_keeps_its_colours() {
         let name = format!("{keys}, {width} by {height}");
         (name, format!("{sum:016x}\n"))
     };
-    let pages = ["1", "2", "3", "4", "5", "6", "7", "2 enter", "2 ?"];
+    let pages = ["1", "2", "3", "4", "5", "7", "8", "2 enter", "2 ?"];
     let sums = pages
         .iter()
         .flat_map(|keys| [sum(keys, (80, 24)), sum(keys, (120, 40))]);
@@ -72,6 +72,7 @@ fn every_page_and_every_layer_fits_at_every_size_in_every_theme() {
         "5",
         "6",
         "7",
+        "8",
         "2 enter",
         "2 enter enter",
         "p",
@@ -81,7 +82,7 @@ fn every_page_and_every_layer_fits_at_every_size_in_every_theme() {
         fits(&story(), keys);
     }
     for doc in [sample(), blank(), fresh()] {
-        for keys in ["1", "2", "3", "4", "5", "6", "7", "1 ?"] {
+        for keys in ["1", "2", "3", "4", "5", "6", "7", "8", "1 ?"] {
             fits(&doc, keys);
         }
     }
@@ -96,7 +97,7 @@ fn every_key_in_the_footer_and_in_the_help_does_something() {
     for (keys, place) in [
         ("2", Where::Page),
         ("1", Where::Page),
-        ("7 down down", Where::Page),
+        ("8 down down", Where::Page),
         ("2 down", Where::Page),
         (
             "2 / slot-3 space failed space gate enter enter",
@@ -147,43 +148,66 @@ fn below_the_least_size_only_quitting_works() {
     assert_eq!(s.did.last(), Some(&crate::app::Effect::Quit));
 }
 
+/// The side menu's entries at this size, each with its words joined by one space.
+fn menu(s: &Stage, width: u16, height: u16) -> Vec<String> {
+    let screen = s.screen(width, height);
+    let entries = screen.lines().skip(3).filter_map(|line| {
+        let inside = line.split('│').nth(1)?;
+        let words: Vec<&str> = inside.split_whitespace().collect();
+        (!words.is_empty()).then(|| words.join(" "))
+    });
+    entries.take_while(|e| !e.starts_with('╰')).collect()
+}
+
 #[test]
-fn the_page_bar_counts_what_needs_a_person_and_stays_whole() {
-    let bar = |s: &Stage, w| s.screen(w, 24).lines().next().expect("a bar").to_owned();
+fn the_menu_counts_what_needs_a_person_and_stays_whole() {
     let mut s = Stage::new(story());
-    let full = bar(&s, 120);
+    let full = menu(&s, 120, 36);
+    for entry in [
+        "▌Now ●3 1",
+        "Errors ✗2 3",
+        "Setup !1 8",
+        "Analytics 6",
+        "Help ?",
+    ] {
+        assert!(full.iter().any(|e| e == entry), "{entry} in {full:?}");
+    }
+    let head = s
+        .screen(120, 36)
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .to_owned();
     assert!(
-        full.contains("[1 Now ●3]") && full.contains("3 Errors ✗2"),
-        "{full}"
+        head.ends_with("dev-desktop     Sat 12 Dec  14:32:07"),
+        "{head}"
     );
-    assert!(
-        full.contains("7 Setup !1") && full.ends_with("dev-desktop · 14:32:07"),
-        "{full}"
-    );
-    let small = bar(&s, 80);
-    assert!(
-        small.contains("[1 Now] 2 Runs  3 Errors ✗2  4 Speed"),
-        "{small}"
-    );
+    let small = menu(&s, 80, 24);
+    for entry in ["▌1 ●3", "2", "3 ✗2", "8 !1", "?"] {
+        assert!(small.iter().any(|e| e == entry), "{entry} in {small:?}");
+    }
     s.press("3");
-    let small = bar(&s, 80);
     assert!(
-        small.contains(" 2 Runs [3 Errors ✗2] 4 Speed  5"),
-        "{small}"
+        menu(&s, 80, 24).iter().any(|e| e == "▌3 ✗2"),
+        "the open page keeps its count"
     );
     s.press("1");
     s.document(fresh());
-    assert!(bar(&s, 120).contains("3 Errors  4 Speed"));
-    assert!(!bar(&s, 120).contains('✗'));
+    let calm = menu(&s, 120, 36);
+    assert!(calm.iter().any(|e| e == "Errors 3"), "{calm:?}");
+    assert!(!calm.concat().contains('✗'));
     s.document(blank());
-    let unread = bar(&s, 120);
+    let unread = menu(&s, 120, 36);
     assert!(
-        unread.contains("1 Now ?") && unread.contains("3 Errors ?"),
-        "{unread}"
+        unread.iter().any(|e| e == "▌Now ? 1") && unread.iter().any(|e| e == "Errors ? 3"),
+        "{unread:?}"
     );
     s.document(story());
-    s.press("3 p cswap enter");
-    assert!(!bar(&s, 120).contains('✗'), "the counts follow the project");
+    s.press("3 p lumen enter");
+    assert!(
+        !menu(&s, 120, 36).concat().contains('✗'),
+        "the counts follow the project"
+    );
 }
 
 #[test]
@@ -192,15 +216,20 @@ fn without_any_colour_everything_can_still_be_told_apart() {
     s.press("2 down");
     let buffer = s.styled(120, 40);
     let bold = |x, y: u16| buffer[(x, y)].modifier.contains(Modifier::BOLD);
-    let row = (0..40)
-        .find(|y| buffer[(1, *y)].symbol() == "▌")
+    // The list's mark, right of the menu's own.
+    let (x, row) = (3..40)
+        .find_map(|y| {
+            (24..120)
+                .find(|x| buffer[(*x, y)].symbol() == "▌")
+                .map(|x| (x, y))
+        })
         .expect("the mark");
     assert!(
-        bold(3, row) && !bold(3, row + 1),
+        bold(x + 1, row) && !bold(x + 1, row + 1),
         "the selected row is bold"
     );
     let text = s.screen(120, 40);
-    assert!(text.contains("[2 Runs]"), "the open page has brackets");
+    assert!(text.contains("│▌Runs"), "the open page has its mark");
     s.press("3 / rename enter enter / panicked enter");
     assert!(
         s.screen(120, 40).contains('▸'),
@@ -215,20 +244,39 @@ fn the_selected_row_and_the_open_page_have_their_colours() {
         let mut s = Stage::new(story()).theme(t);
         s.press("2");
         let buffer = s.styled(120, 40);
-        let row = (9..40)
-            .find(|y| buffer[(1, *y)].symbol() == "▌")
+        let (x, row) = (3..40)
+            .find_map(|y| {
+                (24..120)
+                    .find(|x| buffer[(*x, y)].symbol() == "▌")
+                    .map(|x| (x, y))
+            })
             .expect("the mark");
+        let edge = (x..120)
+            .find(|e| buffer[(*e, row)].symbol() == "│")
+            .expect("the box's edge");
+        let open = (1..40)
+            .find(|y| buffer[(2, *y)].symbol() == "▌")
+            .expect("the open page");
         if let Some(behind) = t.selected().bg {
             assert!(
-                (0..120).all(|x| buffer[(x, row)].bg == behind),
-                "{}",
+                // The box keeps one cell of its own ground inside its edge.
+                (x..edge - 1).all(|x| buffer[(x, row)].bg == behind),
+                "the row to the box's edge in {}",
+                scheme.name()
+            );
+            assert_eq!(
+                buffer[(4, open)].bg,
+                behind,
+                "the open page in {}",
                 scheme.name()
             );
         }
-        let x = (0..120)
-            .find(|x| buffer[(*x, 0)].symbol() == "2")
-            .expect("the page");
-        assert_eq!(Some(buffer[(x, 0)].bg), t.pill().bg, "{}", scheme.name());
+        assert_eq!(
+            Some(buffer[(2, open)].fg),
+            t.style(Role::Accent).fg,
+            "{}",
+            scheme.name()
+        );
     }
 }
 
@@ -256,13 +304,13 @@ fn the_help_gives_the_reason_for_each_part_that_is_unknown() {
     s.press("pgdn pgdn pgdn pgdn");
     assert!(s.screen(80, 20).contains("quit"), "the end can be reached");
     s.press("esc");
-    assert!(!s.screen(120, 40).contains("About this page"));
+    assert!(!s.screen(120, 40).contains("About Now"));
 }
 
 #[test]
 fn paths_show_the_home_folder_short_and_the_story_starts_when_it_says() {
     let mut s = Stage::new(story());
-    s.press("7");
+    s.press("8");
     let screen = s.screen(120, 40);
     assert!(
         screen.contains("~/projects/fastgate/.worktrees/slot-3"),
@@ -286,7 +334,7 @@ fn a_notice_stays_until_the_next_key_and_not_until_the_next_document() {
 #[test]
 fn a_window_that_is_already_smaller_or_larger_is_drawn_without_a_fault() {
     use ratatui::{buffer::Buffer, layout::Rect};
-    for keys in ["1", "2", "3", "4", "5", "6", "7", "2 enter", "p", "2 ?"] {
+    for keys in ["1", "2", "3", "4", "5", "7", "8", "2 enter", "p", "2 ?"] {
         let mut s = Stage::new(story());
         s.styled(120, 40);
         s.press(keys);

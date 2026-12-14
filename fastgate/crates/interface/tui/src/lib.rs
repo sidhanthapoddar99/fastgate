@@ -51,6 +51,9 @@ pub trait Source: Send + 'static {
     /// Whether the case lists are read: only while a page shows them, because one read walks
     /// every case the store keeps.
     fn want_cases(&mut self, wanted: bool);
+    /// Whether the sums behind Analytics are read: only while it shows, because one read adds up
+    /// every command the store keeps.
+    fn want_activity(&mut self, wanted: bool);
 }
 
 /// What the view may ask of the program. `log`, `about` and `save_theme` run on threads of their

@@ -2,84 +2,135 @@
 //! both ask it, so they never disagree.
 
 use crate::app::{App, Shown};
-use crate::cx::{Cx, Width};
+use crate::cx::Width;
 use crate::pages::{Column, Page, Room, Size};
-use crate::shell::table::{self, Plan};
+use crate::widgets::panel::{EDGES, SIDES};
 use ratatui::layout::Rect;
 
 /// Below this the view only asks for more room.
 pub(crate) const LEAST: (u16, u16) = (80, 20);
-/// From this width the detail stands beside the list.
-const BESIDE: u16 = 200;
-/// The list's width then, the same as a screen of 120.
-const LIST: u16 = 120;
 /// The texts of a row start here, because the mark of the selected row stands before them.
 pub(crate) const INDENT: u16 = 3;
 /// A notice covers at most this many rows.
 pub(crate) const NOTICE: u16 = 4;
+/// The side menu with the pages' names, and with their keys and signs alone.
+const MENU: u16 = 22;
+const KEYS: u16 = 9;
+/// From this width the menu has room for the names.
+const NAMES: u16 = 110;
+/// From this width of the page the detail stands beside the list.
+const BESIDE: u16 = 88;
+/// The rows of a key number: its edges, the value and what to hold it against.
+const TILE: u16 = 4;
+/// Under the boxes that span the page, the list and the detail keep at least this many rows.
+const LOWER: u16 = 10;
 
 pub(crate) fn fits((width, height): (u16, u16)) -> bool {
     width >= LEAST.0 && height >= LEAST.1
 }
 
-/// The rows that every page has at the same place.
+/// The parts that every page has at the same place.
 pub(crate) struct Frame {
-    pub(crate) bar: Rect,
-    /// The warning of a late document. Empty otherwise, so nothing moves when it comes.
+    pub(crate) head: Rect,
+    /// The warning of a late document, in the row under the head that is empty otherwise.
     pub(crate) late: Rect,
-    pub(crate) question: Rect,
-    pub(crate) tiles: Rect,
-    /// Under the key numbers, down to the row above the notice.
-    pub(crate) body: Rect,
-    /// From under the question to the row above the notice: the help, the list of projects.
+    pub(crate) menu: Rect,
+    /// The page's name, its question, and the range and project it follows.
+    pub(crate) title: Rect,
+    /// Under the title, down to the row above the notice.
     pub(crate) page: Rect,
-    /// From the question on: an opened run brings its own title.
-    pub(crate) opened: Rect,
     pub(crate) notice: Rect,
     pub(crate) keys: Rect,
 }
 
 impl Frame {
     pub(crate) fn of((width, height): (u16, u16)) -> Self {
-        let row = |y: u16, rows: u16| Rect::new(0, y, width, rows);
-        let last = height.saturating_sub(1);
-        let notice = last.saturating_sub(1);
-        // Short screens leave out the third line of the key numbers.
-        let tiles = if height < 24 { 2 } else { 3 };
-        let body = 4 + tiles + 1;
+        let notice = height.saturating_sub(2);
+        let menu_w = if width >= NAMES { MENU } else { KEYS };
+        let x = 1 + menu_w + 1;
+        let page_w = width.saturating_sub(x + 1);
         Self {
-            bar: row(0, 1),
-            late: row(1, 1),
-            question: row(2, 1),
-            tiles: row(4, tiles),
-            body: row(body, notice.saturating_sub(body)),
-            page: row(4, notice.saturating_sub(4)),
-            opened: Rect::new(1, 2, width.saturating_sub(2), notice.saturating_sub(2)),
-            notice: row(notice, 1),
-            keys: row(last, 1),
+            head: Rect::new(0, 0, width, 1),
+            late: Rect::new(0, 1, width, 1),
+            menu: Rect::new(1, 2, menu_w, notice.saturating_sub(2)),
+            title: Rect::new(x, 2, page_w, 1),
+            page: Rect::new(x, 3, page_w, notice.saturating_sub(3)),
+            notice: Rect::new(0, notice, width, 1),
+            keys: Rect::new(0, height.saturating_sub(1), width, 1),
         }
     }
 
-    /// On a very wide screen the detail stands beside the list, from the key numbers down.
-    fn beside(&self, width: u16) -> Rect {
-        Rect {
-            x: LIST,
-            width: (width - LIST - 1).min(102),
-            height: self.notice.y.saturating_sub(self.tiles.y),
-            ..self.tiles
-        }
+    /// Whether the menu shows the pages' names, or only their keys and signs.
+    pub(crate) fn named(&self) -> bool {
+        self.menu.width >= MENU
     }
 }
 
-/// Where the parts of a page go. A part without room has no rows.
+/// The widths a page lays its rows out for: the class of the list's own boxes, the list's cells
+/// inside a box, and the class of the boxes that span the whole page.
+pub(crate) fn widths_of(size: (u16, u16), split: u16) -> (Width, u16, Width, u16) {
+    let page = Frame::of(size).page.width;
+    let list = match page >= BESIDE {
+        true => list_width(page, split),
+        false => page,
+    };
+    let inner = |w: u16| w.saturating_sub(SIDES);
+    (
+        Width::of(inner(list)),
+        inner(list),
+        Width::of(inner(page)),
+        inner(page),
+    )
+}
+
+fn list_width(page: u16, split: u16) -> u16 {
+    page.saturating_mul(split.min(100)) / 100
+}
+
+/// One box of the list: the section it shows, where it stands, its lines inside, and which of
+/// its rows are in view.
+#[derive(Debug, Clone)]
+pub(crate) struct Boxed {
+    pub(crate) group: usize,
+    pub(crate) area: Rect,
+    pub(crate) lines: Vec<Piece>,
+    /// Its rows as places among the listed rows, all of them.
+    pub(crate) rows: Vec<usize>,
+    /// The first of them in view.
+    pub(crate) top: usize,
+}
+
+impl Boxed {
+    /// How many of its rows are in view.
+    pub(crate) fn shown(&self) -> usize {
+        self.lines
+            .iter()
+            .filter(|p| matches!(p, Piece::Row(_)))
+            .count()
+    }
+}
+
+/// One line inside a box of the list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Piece {
+    Head,
+    /// A place among the listed rows.
+    Row(usize),
+}
+
+/// Where the parts of a page go. A part without room is empty.
 pub(crate) struct Body {
-    pub(crate) intro: Rect,
-    /// The table, or the sentence in its place.
-    pub(crate) table: Rect,
-    pub(crate) plan: Plan,
-    /// The detail with its title's row and the column for its mark.
+    pub(crate) tiles: Rect,
+    /// The sections that have rows, in their order. The last one of the list takes the rows
+    /// that the others leave.
+    pub(crate) boxes: Vec<Boxed>,
+    /// The box that says why there is no row, in place of the list.
+    pub(crate) empty: Rect,
     pub(crate) detail: Rect,
+    /// The box under the detail: Now's charts.
     pub(crate) below: Rect,
+    /// The box across the page over the list: Analytics' graphs.
+    pub(crate) graph: Rect,
 }
 
 impl Body {
@@ -87,67 +138,263 @@ impl Body {
     pub(crate) fn of(app: &App) -> Option<Self> {
         let (cx, shown) = (app.cx()?, app.shown.as_ref()?);
         let frame = Frame::of(app.size);
-        let (width, height) = app.size;
-        let beside = width >= BESIDE;
-        let mut list = frame.body;
-        list.width = if beside { LIST } else { width };
-        let intro = Rect {
-            height: u16::from(cx.width >= Width::Full && shown.model.intro(&cx).is_some()),
-            ..list
-        };
-        let under = down(list, intro.height);
-        let rows = !shown.rows.is_empty();
-        let deep = detail_rows(app.page, height);
-        // A blank row, the title and the detail.
-        let kept = if rows && !beside { deep + 2 } else { 0 };
-        let free = under.height.saturating_sub(kept);
-        let most = free.saturating_sub(shown.model.keeps(&cx, free));
-        let (plan, taken) = table_in(app, &cx, shown, most);
-        let table = Rect {
-            height: taken,
-            ..under
-        };
-        let detail = match (rows, beside) {
-            (false, _) => Rect::default(),
-            (true, true) => frame.beside(width),
-            (true, false) => Rect {
-                height: deep + 1,
-                ..down(under, taken + 1)
+        let page = frame.page;
+        let tiles = match shown.model.tiles(&cx).is_empty() {
+            true => Rect { height: 0, ..page },
+            false => Rect {
+                height: TILE.min(page.height),
+                ..page
             },
         };
-        Some(Self {
-            intro,
-            table,
-            plan,
-            detail,
-            below: down(under, taken + kept + 1),
-        })
+        let rest = down(page, tiles.height);
+        // The graph takes at most half of what the tiles leave, and gives way so that the list
+        // keeps rows to select and, under it, the detail its rows.
+        let under = match page.width >= BESIDE {
+            true => LOWER,
+            false => detail_rows(app.page, app.size.1) + EDGES + LOWER / 2,
+        };
+        let height = shown
+            .model
+            .graph_rows(&cx)
+            .min(rest.height / 2)
+            .min(rest.height.saturating_sub(under));
+        // A box holds at least two lines, or it is left out.
+        let graph = Rect {
+            height: if height < EDGES + 2 { 0 } else { height },
+            ..rest
+        };
+        let rest = down(rest, graph.height);
+        let groups = groups(shown);
+        let beside = page.width >= BESIDE && !groups.is_empty();
+        let mut body = Self {
+            tiles,
+            boxes: Vec::new(),
+            empty: Rect::default(),
+            detail: Rect::default(),
+            below: Rect::default(),
+            graph,
+        };
+        let top = app.state().top;
+        let at = app.position();
+        if !beside {
+            let deep = detail_rows(app.page, app.size.1) + EDGES;
+            let kept = if groups.is_empty() { 0 } else { deep };
+            let list = Rect {
+                height: rest.height.saturating_sub(kept),
+                ..rest
+            };
+            body.boxes = stack(shown, &groups, list, at, top);
+            body.empty = list;
+            let taken: u16 = body.boxes.iter().map(|b| b.area.height).sum();
+            // The detail stands under the list and has the rows a short list leaves.
+            let (start, height) = match kept {
+                0 => (list.height, 0),
+                _ => {
+                    let start = taken.min(list.height);
+                    (start, rest.height.saturating_sub(start))
+                }
+            };
+            body.detail = Rect {
+                height,
+                ..down(rest, start)
+            };
+            return Some(body);
+        }
+        let (wide, narrow): (Vec<_>, Vec<_>) = groups
+            .into_iter()
+            .partition(|(g, _)| shown.sections[*g].wide);
+        let most = rest.height.saturating_sub(LOWER);
+        // The boxes over the whole page keep their order, since the detail beside the list
+        // tells the selected one; the list's own boxes keep the selected row in sight.
+        let mut spanning = stack_all(
+            shown,
+            &wide,
+            Rect {
+                height: most,
+                ..rest
+            },
+            at,
+            top,
+        );
+        fit_exactly(&mut spanning);
+        let used: u16 = spanning.iter().map(|b| b.area.height).sum();
+        let lower = down(rest, used);
+        let list_w = list_width(page.width, app.page.split());
+        // The box below goes under the list, so the detail has the whole height beside them.
+        let below = shown.model.below_rows(&cx).min(lower.height / 2);
+        let list = Rect {
+            width: list_w,
+            height: lower.height - below,
+            ..lower
+        };
+        body.detail = Rect {
+            x: lower.x + list_w + 1,
+            width: lower.width.saturating_sub(list_w + 1),
+            ..lower
+        };
+        body.boxes = spanning;
+        body.boxes.extend(stack(shown, &narrow, list, at, top));
+        body.empty = list;
+        body.below = Rect {
+            height: below,
+            ..down(list, list.height)
+        };
+        Some(body)
     }
 
-    /// The room of the detail's lines, without its title.
+    /// How many rows the box of the selected row shows: the step of one screen.
+    pub(crate) fn screen(&self, at: Option<usize>) -> usize {
+        let held = |b: &&Boxed| at.is_some_and(|at| b.rows.contains(&at));
+        let found = self.boxes.iter().find(held).or(self.boxes.last());
+        found.map_or(1, Boxed::shown)
+    }
+
+    /// Where the last box of the list starts its rows, which is what scrolls.
+    pub(crate) fn top(&self) -> usize {
+        self.boxes.last().map_or(0, |b| b.top)
+    }
+
+    /// The room of the detail's lines inside its box.
+    #[cfg(test)]
     pub(crate) fn detail_room(&self) -> Room {
-        Room {
-            // The mark and a space stand before, and a column stays free at the right edge.
-            width: if self.detail.x == 0 {
-                self.detail.width.saturating_sub(INDENT + 1)
-            } else {
-                self.detail.width.saturating_sub(2)
-            },
-            rows: self.detail.height.saturating_sub(1),
-        }
+        inner_room(self.detail)
     }
 }
 
-/// The table in at most this many rows, and how many it takes.
-fn table_in(app: &App, cx: &Cx<'_>, shown: &Shown, most: u16) -> (Plan, u16) {
-    let (groups, at) = (shown.groups(), app.position());
-    let plan = table::plan(&shown.sections, &groups, most, at, app.state().top);
-    let taken = match shown.rows.is_empty() {
-        true => table::without_rows(app, cx, shown).len(),
-        false => plan.lines.len(),
+/// The room of the lines inside a box of this area.
+pub(crate) fn inner_room(area: Rect) -> Room {
+    Room {
+        width: area.width.saturating_sub(SIDES),
+        rows: area.height.saturating_sub(EDGES),
+    }
+}
+
+/// The sections that have rows, each with its rows as places among the listed ones.
+fn groups(shown: &Shown) -> Vec<(usize, Vec<usize>)> {
+    let mut groups: Vec<(usize, Vec<usize>)> = Vec::new();
+    for row in 0..shown.rows.len() {
+        let group = shown.group_of(row);
+        match groups.last_mut() {
+            Some((g, rows)) if *g == group => rows.push(row),
+            _ => groups.push((group, vec![row])),
+        }
+    }
+    groups
+}
+
+/// Boxes one under the other in `area`. Each takes what its rows need and the last one takes the
+/// rest; when not all fit, each box keeps at least a row and shows the selected one.
+/// The rows a later box keeps whole.
+const FEW: usize = 3;
+
+/// The boxes one above the other. Where the selected row's box has no room, the boxes just
+/// before it give way, so the row a person chose stays in sight.
+fn stack(
+    shown: &Shown,
+    groups: &[(usize, Vec<usize>)],
+    area: Rect,
+    at: Option<usize>,
+    top: usize,
+) -> Vec<Boxed> {
+    let boxes = stack_all(shown, groups, area, at, top);
+    let holds = |boxes: &[Boxed]| at.is_none_or(|at| boxes.iter().any(|b| b.rows.contains(&at)));
+    let chosen = at.and_then(|at| groups.iter().position(|g| g.1.contains(&at)));
+    let Some(chosen) = chosen.filter(|_| !holds(&boxes)) else {
+        return boxes;
     };
-    let taken = u16::try_from(taken).map_or(most, |lines| lines.min(most));
-    (plan, taken)
+    let mut kept = groups.to_vec();
+    for before in (0..chosen).rev() {
+        kept.remove(before);
+        let fewer = stack_all(shown, &kept, area, at, top);
+        if holds(&fewer) {
+            return fewer;
+        }
+    }
+    boxes
+}
+
+fn stack_all(
+    shown: &Shown,
+    groups: &[(usize, Vec<usize>)],
+    area: Rect,
+    at: Option<usize>,
+    top: usize,
+) -> Vec<Boxed> {
+    let head = |g: usize| u16::from(shown.sections.get(g).is_some_and(|s| s.head));
+    let need = |(g, rows): &(usize, Vec<usize>)| {
+        EDGES + head(*g) + u16::try_from(rows.len()).unwrap_or(u16::MAX)
+    };
+    let least = |(g, _): &(usize, Vec<usize>)| EDGES + head(*g) + 1;
+    // A later box of a few rows, such as a total, keeps them all, so the boxes before it give way.
+    let kept = |group: &(usize, Vec<usize>)| match group.1.len() <= FEW {
+        true => need(group),
+        false => least(group),
+    };
+    let mut boxes = Vec::new();
+    let mut y = area.y;
+    for (n, group) in groups.iter().enumerate() {
+        let after: u16 = groups[n + 1..].iter().map(kept).sum();
+        let left = area.bottom().saturating_sub(y);
+        // Without room for every box the first ones stay whole and the later ones give way.
+        let after = if left >= least(group) + after {
+            after
+        } else {
+            0
+        };
+        let last = n + 1 == groups.len();
+        let height = match last {
+            true => left,
+            false => need(group).min(left.saturating_sub(after)),
+        };
+        if height < least(group) {
+            break;
+        }
+        let rect = Rect { y, height, ..area };
+        let room = usize::from(height - EDGES - head(group.0));
+        let selected = at.and_then(|at| group.1.iter().position(|r| *r == at));
+        let first = window(group.1.len(), room, if last { top } else { 0 }, selected);
+        let mut lines = Vec::new();
+        if head(group.0) > 0 {
+            lines.push(Piece::Head);
+        }
+        let end = (first + room).min(group.1.len());
+        lines.extend(group.1[first..end].iter().map(|r| Piece::Row(*r)));
+        boxes.push(Boxed {
+            group: group.0,
+            area: rect,
+            lines,
+            rows: group.1.clone(),
+            top: first,
+        });
+        y += height;
+    }
+    boxes
+}
+
+/// The boxes that span the page take only what their rows need, so the list under them starts
+/// where they end.
+fn fit_exactly(boxes: &mut [Boxed]) {
+    let mut y = boxes.first().map_or(0, |b| b.area.y);
+    for b in boxes.iter_mut() {
+        let height = EDGES + u16::try_from(b.lines.len()).unwrap_or(0);
+        b.area = Rect {
+            y,
+            height: height.min(b.area.height),
+            ..b.area
+        };
+        y += b.area.height;
+    }
+}
+
+/// The first row in view of `count` rows in `room` lines. It moves only as far as the selected
+/// row needs, and back up while the end stays in view.
+fn window(count: usize, room: usize, before: usize, selected: Option<usize>) -> usize {
+    let most = count.saturating_sub(room);
+    let mut top = before.min(most);
+    if let Some(at) = selected {
+        top = top.min(at).max((at + 1).saturating_sub(room));
+    }
+    top.min(most)
 }
 
 /// The rest of the area under its first rows.
@@ -160,34 +407,31 @@ pub(crate) fn down(area: Rect, rows: u16) -> Rect {
     }
 }
 
-/// How many rows the detail has under its title. It depends on the page and the height alone, so
-/// a move of the selection never moves the table.
+/// How many rows the detail has under the list when it does not stand beside it. It depends on
+/// the page and the height alone, so a move of the selection never moves the list.
 pub(crate) fn detail_rows(page: Page, height: u16) -> u16 {
     let (small, large) = match page {
         Page::Now => (3, 6),
-        Page::Runs => (3, 3),
+        Page::Runs => (3, 10),
         Page::Errors => (4, 13),
         Page::Speed => (3, 13),
         Page::Disk => (4, 16),
+        Page::Analytics => (3, 12),
         Page::Improve => (4, 15),
         Page::Setup => (2, 4),
     };
     small + (large - small) * height.clamp(30, 40).saturating_sub(30) / 10
 }
 
-/// The room of an opened run: everything between the late line and the notice.
-pub(crate) fn opened_room(size: (u16, u16)) -> Room {
-    let area = Frame::of(size).opened;
-    Room {
-        width: area.width,
-        rows: area.height,
-    }
+/// The cells between two columns: one in a list beside a detail, where every cell counts.
+pub(crate) fn gap(whole: u16) -> u16 {
+    if whole < 64 { 1 } else { 2 }
 }
 
 /// How many cells each column has: what it asks for, and the rest for the one that takes it.
 /// Two spaces stand between columns.
 pub(crate) fn widths(columns: &[Column], whole: u16) -> Vec<u16> {
-    let between = 2 * u16::try_from(columns.len().saturating_sub(1)).unwrap_or(0);
+    let between = gap(whole) * u16::try_from(columns.len().saturating_sub(1)).unwrap_or(0);
     let cells = |rest: u16| {
         columns.iter().map(move |c| match c.size {
             Size::Cells(n) => n,
@@ -197,3 +441,6 @@ pub(crate) fn widths(columns: &[Column], whole: u16) -> Vec<u16> {
     let asked: u16 = cells(0).sum();
     cells(whole.saturating_sub(asked + between)).collect()
 }
+
+#[cfg(test)]
+mod tests;

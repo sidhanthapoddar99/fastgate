@@ -2,5 +2,6 @@
 //! that ended.
 
 pub(super) mod ended;
+pub(super) mod history;
 pub(super) mod run;
 pub(super) mod wait;

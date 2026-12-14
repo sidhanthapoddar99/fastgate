@@ -9,8 +9,8 @@ pub(super) fn untimed() -> Status {
     with(|q| {
         q.running.truncate(2);
         for (run, slot) in q.running.iter_mut().zip(["slot-1", "slot-2"]) {
-            let tree = format!("/home/dev/projects/studio/.worktrees/{slot}");
-            (run.worktree, run.project) = (tree.into(), "studio-3c1d2e4f5a6b".into());
+            let tree = format!("/home/dev/projects/harbor/.worktrees/{slot}");
+            (run.worktree, run.project) = (tree.into(), "harbor-3c1d2e4f5a6b".into());
             (run.target, run.usual_ms) = ("long".into(), None);
             (run.threads, run.cpu_threads) = (12, Some(1.0));
             (run.memory, run.memory_now) = (4 << 30, Some(12 << 20));
@@ -30,6 +30,11 @@ fn said(name: &str, change: impl Fn(&mut QueueView)) -> String {
     line(&screen, name).trim_start().to_owned()
 }
 
+/// The words of the first waiting run's detail under this name, with the lines they wrap onto.
+fn told_of(name: &str, change: impl Fn(&mut QueueView)) -> String {
+    super::told(&Stage::new(with(change)).screen(120, 40), name)
+}
+
 #[test]
 fn the_largest_holder_of_what_it_waits_for_stands_first() {
     let first = |kind: &str| {
@@ -45,16 +50,17 @@ fn the_largest_holder_of_what_it_waits_for_stands_first() {
 #[test]
 fn a_small_screen_counts_the_holders_that_it_has_no_row_for() {
     let screen = Stage::new(story()).screen(80, 24);
-    let held = line(&screen, "Held by");
+    let held = super::told(&screen, "Held by");
     assert!(
         held.ends_with("24.0 GiB  ~28s left, and 2 more"),
-        "{screen}"
+        "{held}\n{screen}"
     );
+    assert!(held.contains("api in slot-3"), "{screen}");
 }
 
 #[test]
 fn only_the_runs_that_the_queue_names_hold_it_up() {
-    let held = said("Held by", |q| {
+    let held = told_of("Held by", |q| {
         q.waiting[0].kind = Some("lock".into());
         q.waiting[0].holding = vec![q.running[1].run.clone()];
         q.running[1].holder_alive = false;
@@ -67,7 +73,8 @@ fn only_the_runs_that_the_queue_names_hold_it_up() {
 
 #[test]
 fn a_start_is_the_earliest_one_or_nobody_knows_it() {
-    let starts = |estimate: Option<u64>| said("Starts  ", |q| q.waiting[0].estimate_ms = estimate);
+    let starts =
+        |estimate: Option<u64>| told_of("Starts  ", |q| q.waiting[0].estimate_ms = estimate);
     assert!(starts(Some(28_000)).contains("in ~28s at the earliest"));
     let soon = starts(Some(0));
     assert!(soon.contains("at any moment: what"), "{soon}");
@@ -78,7 +85,7 @@ fn a_start_is_the_earliest_one_or_nobody_knows_it() {
     );
     let untimed = Stage::new(untimed()).screen(120, 40);
     assert!(
-        line(&untimed, "Starts  ").contains("a run that holds it has no usual time yet"),
+        super::told(&untimed, "Starts  ").contains("a run that holds it has no usual time yet"),
         "{untimed}"
     );
     assert!(untimed.contains("first waits 48s"), "the tile\n{untimed}");
@@ -90,9 +97,11 @@ fn a_wait_that_the_view_has_no_word_for_shows_the_queues_own() {
         q.waiting[0].kind = Some("a-new-kind".into());
         q.waiting[0].why = "it waits for the moon".into();
     });
+    // A small row starts with the queue's words, and the detail has all of them.
     let screen = Stage::new(doc).screen(80, 24);
+    assert!(line(&screen, "○").contains("it waits for the"), "{screen}");
     assert!(
-        line(&screen, "○").contains("it waits for the moon"),
+        line(&screen, "Why  ").contains("it waits for the moon"),
         "{screen}"
     );
 }
@@ -105,11 +114,11 @@ fn the_words_beside_a_bar_are_whole_and_the_bar_takes_the_rest() {
         stage.press("up up up");
         let screen = stage.screen(width, height);
         assert!(
-            screen.contains("1.0 busy of the 12 threads it holds"),
+            super::told(&screen, "Threads  ").contains("1.0 busy of the 12 threads it holds"),
             "{screen}"
         );
         assert!(
-            screen.contains("12 MiB of the 4.0 GiB it holds"),
+            super::told(&screen, "Memory  ").contains("12 MiB of the 4.0 GiB it holds"),
             "{screen}"
         );
     }
@@ -132,7 +141,7 @@ fn one_thread_is_no_threads() {
     stage.press("up up up");
     let screen = stage.screen(120, 40);
     assert!(
-        screen.contains("0.9 busy of the 1 thread it holds"),
+        super::told(&screen, "Threads  ").contains("0.9 busy of the 1 thread it holds"),
         "{screen}"
     );
 }
@@ -159,7 +168,7 @@ fn the_wait_in_line_is_no_part_of_how_a_run_compares() {
             .collect();
     }
     let screen = Stage::new(doc).screen(120, 40);
-    let said = line(&screen, "It took");
+    let said = super::told(&screen, "It took");
     assert!(said.contains("1m 30s. It waited 1m 00s of that"), "{said}");
     assert!(said.contains("The rest is as long as usual"), "{said}");
 }

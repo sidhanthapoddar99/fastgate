@@ -5,10 +5,11 @@ use super::row::Row;
 use super::table::first;
 use crate::cx::Cx;
 use crate::fmt;
+use crate::model::causes::state;
 use crate::pages::{Copied, Detail, Room};
 use crate::say;
 use crate::theme::{Role, Theme};
-use crate::widgets::{cut, label, wrapped};
+use crate::widgets::{cut, label, told_in, wrapped};
 use fastgate_status::FailureCause;
 use ratatui::text::{Line, Span};
 
@@ -26,8 +27,9 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     let whole = fmt::cells(&right) <= free && say::cause::is_whole(&newest.cause);
     let width = room.width.saturating_sub(NAME);
 
-    let mut lines = named(t, "In", vec![place(row)]);
-    lines.extend(worktrees(cx, row, if rows >= ROOMY { 4 } else { 1 }));
+    let mut lines = now(cx, row);
+    lines.extend(said(cx, ("In", &place(row)), room, 2));
+    lines.extend(worktrees(cx, row, if rows >= ROOMY { 4 } else { 1 }, room));
     let foot = foot(cx, newest, room);
 
     lines.truncate(rows.saturating_sub(foot.len()));
@@ -47,6 +49,36 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     lines.extend(named(t, "Tests", tests));
     lines.extend(foot);
     Detail::new(cx, title, right, lines)
+}
+
+/// A named line, over at most `most` lines where the detail has rows to spare or stands beside a
+/// narrow list. Under the list, with few rows, it keeps to one line so the lines after it show.
+fn said(cx: &Cx<'_>, (name, text): (&str, &str), room: Room, most: usize) -> Vec<Line<'static>> {
+    let spare = cx.narrow() || usize::from(room.rows) >= ROOMY;
+    let (most, width) = (if spare { most } else { 1 }, room.width);
+    match most {
+        1 => vec![label(
+            cx.theme,
+            name,
+            NAME,
+            vec![Span::raw(text.to_owned())],
+        )],
+        most => told_in(cx.theme, (name, text), (width, NAME), most),
+    }
+}
+
+/// How it stands now in words, which a list beside the detail shows only as a sign.
+fn now(cx: &Cx<'_>, row: &Row) -> Vec<Line<'static>> {
+    if !cx.narrow() {
+        return Vec::new();
+    }
+    let (sign, word, role) = state(row.cause.now());
+    vec![label(
+        cx.theme,
+        "Now",
+        NAME,
+        vec![cx.theme.span(role, format!("{sign} {word}"))],
+    )]
 }
 
 /// The log, where there is room for it, and the command.
@@ -113,27 +145,27 @@ fn met(cx: &Cx<'_>, row: &Row, room: usize) -> String {
 }
 
 /// The file and line, and the targets that met it there.
-fn place(row: &Row) -> Line<'static> {
+fn place(row: &Row) -> String {
     let targets = say::list(&row.cause.targets());
-    Line::raw(match &row.cause.newest().location {
+    match &row.cause.newest().location {
         Some(place) => format!("{place} · {targets}"),
         None => targets,
-    })
+    }
 }
 
 /// How it stands in each worktree, and how many more there are.
-fn worktrees(cx: &Cx<'_>, row: &Row, most: usize) -> Vec<Line<'static>> {
+fn worktrees(cx: &Cx<'_>, row: &Row, most: usize, room: Room) -> Vec<Line<'static>> {
     let (t, time) = (cx.theme, &cx.facts.time);
     let mut lines = Vec::new();
     for place in row.places.iter().take(most) {
         let name = cx.facts.names.worktree(&place.at.worktree);
         let name = fmt::fit(&name, usize::from(NAME) - 2);
-        let stood = Span::raw(say::cause::stood(time, &place.at));
-        lines.push(label(t, &name, NAME, vec![stood]));
+        let stood = say::cause::stood(time, &place.at);
+        lines.extend(said(cx, (&name, &stood), room, 3));
         if let Some(ms) = place.some_passed {
             let when = time.when(ms);
             let text = format!("Some tests passed since ({when}), but no full run has.");
-            lines.push(label(t, "", NAME, vec![Span::raw(text)]));
+            lines.extend(said(cx, ("", &text), room, 3));
         }
     }
     let more = row.places.len().saturating_sub(most);

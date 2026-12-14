@@ -1,0 +1,118 @@
+use crate::app::Effect;
+use crate::testing::{Stage, story};
+use fastgate_status::{Activity, Part, Status};
+
+fn with(activity: Part<Activity>) -> Status {
+    let mut doc = story();
+    doc.activity = activity;
+    doc
+}
+
+#[test]
+fn the_tabs_the_measure_and_the_colours_turn_with_their_keys() {
+    let mut s = Stage::new(story());
+    s.press("6");
+    let screen = s.screen(120, 36);
+    assert!(screen.contains("What stands out"), "{screen}");
+    assert!(screen.contains("Who runs tests"), "{screen}");
+    s.press("v");
+    assert!(s.screen(120, 36).contains("Runs a day, by who started it"));
+    s.press("m b");
+    assert!(s.screen(120, 36).contains("Tests run a day, by project"));
+    s.press("v");
+    assert!(s.screen(120, 36).contains("The machine, each day"));
+    s.press("V V");
+    assert!(s.screen(120, 36).contains("What stands out"));
+}
+
+#[test]
+fn every_tab_fits_each_size_and_theme() {
+    for keys in [
+        "6",
+        "6 v",
+        "6 v v",
+        "6 v v v",
+        "6 v v v v",
+        "6 v t t t",
+        "6 v v v v t t t",
+    ] {
+        crate::testing::fits(&story(), keys);
+    }
+}
+
+#[test]
+fn days_without_numbers_are_missing_and_never_zero() {
+    let mut s = Stage::new(story());
+    // The story keeps runs from 13 days ago; 30 days reach further back.
+    s.press("6 v t t");
+    let screen = s.screen(160, 48);
+    let old = screen
+        .lines()
+        .find(|l| l.contains("Sat 28 Nov"))
+        .expect("a day before the store's oldest");
+    assert!(old.contains('·') && !old.contains(" 0 "), "{old}");
+    s.press("G");
+    assert!(s.screen(160, 48).contains("no numbers this far back"));
+}
+
+#[test]
+fn a_count_no_run_kept_is_unknown() {
+    let mut doc = story();
+    if let Part::Read(a) = &mut doc.activity {
+        for b in a
+            .days
+            .iter_mut()
+            .chain(a.hours.iter_mut())
+            .filter(|b| b.age == 0)
+        {
+            b.tests_unknown = b.runs;
+        }
+    }
+    let mut s = Stage::new(doc);
+    s.press("6 v");
+    let screen = s.screen(160, 48);
+    // Today's row is selected, and its detail has the count.
+    let said = screen.lines().any(|l| l.contains("Tests run   unknown"));
+    assert!(said, "{screen}");
+    assert!(
+        screen.contains("Tests run") && !screen.contains("Tests run   0"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn c_copies_the_command_that_prints_the_days_shown() {
+    let mut s = Stage::new(story());
+    s.press("6 t c");
+    let sent: Vec<&str> = s
+        .did
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Copy(text) => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(sent, ["fastgate status --machine --json --activity 30"]);
+}
+
+#[test]
+fn a_sum_not_read_says_why_and_an_empty_store_says_how_to_fill_it() {
+    let reading = Part::None {
+        why: fastgate_status::ACTIVITY_NOT_ASKED.into(),
+    };
+    let mut s = Stage::new(with(reading));
+    s.press("6");
+    assert!(s.screen(120, 36).contains("The sums are being read."));
+    let empty = Activity {
+        keep_days: 92,
+        ..Activity::default()
+    };
+    let mut s = Stage::new(with(Part::Read(empty)));
+    s.press("6");
+    let screen = s.screen(120, 36);
+    assert!(screen.contains("No run is kept yet."), "{screen}");
+    assert!(
+        !screen.contains(" 0 "),
+        "an empty store shows no zeros: {screen}"
+    );
+}

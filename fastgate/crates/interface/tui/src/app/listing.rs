@@ -46,7 +46,7 @@ mod tests {
         Item {
             key: RowKey(format!("run:{name}")),
             group,
-            find: format!("{name} studio failed"),
+            find: format!("{name} harbor failed"),
             vals: vec![val],
         }
     }

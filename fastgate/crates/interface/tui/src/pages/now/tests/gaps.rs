@@ -20,7 +20,7 @@ fn the_first_document_is_being_read_and_not_unknown() {
         assert!(screen.contains("Reading the queue…"), "{screen}");
         assert!(!screen.contains("unknown"), "{screen}");
         assert!(
-            screen.contains("These finished last") && screen.contains("  ended 2 minutes ago"),
+            screen.contains("These finished last") && screen.contains("It took"),
             "the store is read\n{screen}"
         );
     }
@@ -33,25 +33,19 @@ fn one_part_that_is_unknown_leaves_the_others() {
     doc.share = Part::Unknown { why: locked() };
     doc.disks = None;
     let screen = Stage::new(doc).screen(120, 40);
-    let context = line(&screen, "over its time");
-    assert_eq!(context.matches("fastgate unknown").count(), 2, "{screen}");
-    assert!(
-        line(&screen, "of 32 threads").ends_with("unknown"),
-        "{screen}"
-    );
+    // The machine's part of the menu: fastgate's share of the processor and of the memory.
+    assert_eq!(screen.matches("fastgate unknown").count(), 2, "{screen}");
+    assert!(line(&screen, "Writes ").contains("unknown"), "{screen}");
     let mut doc = story();
     doc.queue = Part::Unknown { why: locked() };
     let screen = Stage::new(doc).screen(120, 40);
     assert!(screen.contains("What runs now is unknown"), "{screen}");
     assert!(
-        line(&screen, "▌ ?").contains("the store is locked"),
+        line(&screen, "▌?").contains("the store is locked"),
         "{screen}"
     );
     assert!(screen.contains("Ask it       fastgate queue"), "{screen}");
-    assert!(
-        screen.contains("Last finished, Enter opens one"),
-        "{screen}"
-    );
+    assert!(screen.contains("╭ Last finished "), "{screen}");
     assert!(screen.contains("23.1 of 32 threads"), "{screen}");
 }
 
@@ -62,9 +56,16 @@ fn a_part_that_could_not_be_measured_is_a_floor() {
         (share.cpu_threads, share.memory, share.unmeasured) = (None, None, 1);
     }
     let mut stage = Stage::new(doc);
+    // The machine's part of the menu has room for the short form of a floor.
     let wide = stage.screen(120, 40);
-    assert!(wide.contains("fastgate at least 18.8"), "{wide}");
-    assert!(stage.screen(80, 24).contains("fastgate 18.8+"));
+    assert!(wide.contains("fastgate 18.8+"), "{wide}");
+    assert!(wide.contains("fastgate 18.6+ GiB"), "{wide}");
+    // The small menu has no machine part, and nothing there may show the floor as a whole.
+    let small = stage.screen(80, 24);
+    assert!(
+        !small.contains("fastgate 18.8 ") && !small.contains("fastgate 18.6 GiB"),
+        "{small}"
+    );
     stage.press("?");
     assert!(
         stage
@@ -95,19 +96,26 @@ fn every_unknown_of_the_selected_row_has_its_reason() {
 
 #[test]
 fn the_disk_part_says_where_it_is_turned_on() {
-    let screen = Stage::new(story()).screen(120, 40);
+    let screen = menu(&Stage::new(story()).screen(120, 40));
     assert!(screen.contains("fastgate's part: off in Setup"), "{screen}");
     let mut doc = story();
     for ability in &mut doc.capabilities {
         ability.state = Switch::Unknown;
     }
-    let screen = Stage::new(doc.clone()).screen(120, 40);
+    let screen = menu(&Stage::new(doc.clone()).screen(120, 40));
     assert!(screen.contains("fastgate's part unknown"), "{screen}");
     for ability in &mut doc.capabilities {
         ability.state = Switch::On;
     }
-    let screen = Stage::new(doc).screen(120, 40);
+    let screen = menu(&Stage::new(doc).screen(120, 40));
     assert!(screen.contains("all programs together"), "{screen}");
+}
+
+/// The words of the side menu, where a narrow line wraps onto the next one, joined by spaces.
+fn menu(screen: &str) -> String {
+    let side = screen.lines().filter_map(|l| l.split('│').nth(1));
+    let words: Vec<&str> = side.map(str::trim).filter(|l| !l.is_empty()).collect();
+    words.join(" ")
 }
 
 #[test]

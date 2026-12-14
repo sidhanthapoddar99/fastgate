@@ -11,7 +11,7 @@ use crate::pages::opened::fault;
 use crate::pages::{Copied, Detail, Room};
 use crate::say::{cause, starter};
 use crate::theme::Role;
-use crate::widgets::{self, label, told_in};
+use crate::widgets::{self, told_in};
 use fastgate_status::CommandRun;
 use ratatui::text::{Line, Span};
 
@@ -28,12 +28,22 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> 
         t.span(role, format!("{sign} {word}")),
     ];
     let rows = usize::from(room.rows);
-    let took = took(cx, r);
+    let took = took(cx, r, room.width);
+    let again = again(cx, r, room.width);
     // The time and the command stand under what broke.
-    let under = 1 + usize::from(took.is_some());
+    let under = again.len() + took.len();
     let mut lines = broke(cx, r, room.width, rows.saturating_sub(under));
     lines.extend(took);
-    lines.push(Copied::run(r, None).line(cx, ("Run it again", NAME), room.width));
+    lines.extend(again);
+    let left = rows.saturating_sub(lines.len());
+    let of = super::history::command(r);
+    lines.extend(super::history::lines(
+        cx,
+        &run_name(r),
+        &of,
+        room.width,
+        left,
+    ));
     lines.truncate(rows);
     let (at, ago) = (time.when(run_ended(r)), time.ago(run_ended(r)));
     // Before this machine's clock is read there is only how long ago.
@@ -41,10 +51,19 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> 
         true => format!("ended {ago}"),
         false => format!("ended {at}, {ago}"),
     };
-    let when = match starter::by(&r.started_by) {
+    let by = starter::by(&r.started_by);
+    let whole = match &by {
         Some(by) => format!("{when}, {by}"),
         None => when,
     };
+    // Beside the title where it fits. Else only who started it, as the row has the time, and
+    // where even that does not fit, the row's own columns say both.
+    let beside = usize::from(room.width).saturating_sub(fmt::cells(&name) + fmt::cells(word) + 8);
+    let when = [Some(whole), by]
+        .into_iter()
+        .flatten()
+        .find(|text| fmt::cells(text) <= beside)
+        .unwrap_or_default();
     Detail {
         title: Line::from(title),
         right: Line::from(t.span(Role::Dim, when)),
@@ -77,9 +96,9 @@ fn broke(cx: &Cx<'_>, r: &CommandRun, width: u16, most: usize) -> Vec<Line<'stat
     lines
 }
 
-/// How its time compares, and how much of it was the wait, which no usual time has in it. `None`
-/// when that is only the time, which the row says already.
-fn took(cx: &Cx<'_>, r: &CommandRun) -> Option<Line<'static>> {
+/// How its time compares, and how much of it was the wait, which no usual time has in it, wrapped
+/// in the detail's width. Nothing when that is only the time, which the row says already.
+fn took(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
     let t = cx.theme;
     let usual = run_usual(r, cx.runs()).filter(|_| r.result == "passed");
     let whole = fmt::took(r.whole_ms);
@@ -109,27 +128,41 @@ fn took(cx: &Cx<'_>, r: &CommandRun) -> Option<Line<'static>> {
         }
         None if !against.is_empty() => format!("{whole}, {against}"),
         None if r.result == "passed" => whole,
-        None => return None,
+        None => return Vec::new(),
     };
-    Some(label(t, "It took", NAME, vec![t.span(Role::Text, text)]))
+    widgets::told(t, "It took", &text, width, NAME)
 }
 
-/// A command and the key that copies it.
-pub(super) fn copied(cx: &Cx<'_>, name: &str, command: String, width: u16) -> Line<'static> {
-    widgets::command(
-        cx.theme,
-        (name, NAME),
-        command,
-        width,
-        cx.width == Width::Compact,
-    )
+/// A command and the key that copies it. A command too long for its line wraps at its words
+/// under its name, so no part of it is cut, and the key stands after its end.
+pub(super) fn copied(cx: &Cx<'_>, name: &str, command: String, width: u16) -> Vec<Line<'static>> {
+    let compact = cx.width == Width::Compact;
+    widgets::commands(cx.theme, (name, NAME), command, width, compact)
+}
+
+/// The run again of a run that ended, or why there is none.
+fn again(cx: &Cx<'_>, r: &CommandRun, width: u16) -> Vec<Line<'static>> {
+    let rerun = Copied::run(r, None);
+    let line = rerun.line(cx, ("Run it again", NAME), width);
+    match &rerun {
+        // Only a whole line keeps the worktree's word, so it stays one line where that fits.
+        Copied::Text { text, .. } if line.width() > usize::from(width) || cut(&line, text) => {
+            copied(cx, "Run it again", text.clone(), width)
+        }
+        _ => vec![line],
+    }
+}
+
+/// Whether the line lost the end of the command.
+fn cut(line: &Line<'_>, command: &str) -> bool {
+    !widgets::plain(&line.spans).contains(command)
 }
 
 /// Why nobody knows what runs, and the command that asks the queue itself.
 pub(in crate::pages::now) fn unread(cx: &Cx<'_>, why: &str, room: Room) -> Detail {
     let most = usize::from(room.rows).saturating_sub(1).max(1);
     let mut lines = told_in(cx.theme, ("Why", why), (room.width, NAME), most);
-    lines.push(copied(cx, "Ask it", QUEUE.into(), room.width));
+    lines.extend(copied(cx, "Ask it", QUEUE.into(), room.width));
     lines.truncate(usize::from(room.rows));
     Detail::new(cx, "The queue could not be read", String::new(), lines)
 }

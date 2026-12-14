@@ -7,7 +7,7 @@ use crate::fmt;
 use crate::pages::Side;
 use crate::theme::Role;
 use crate::widgets::bar::bar;
-use crate::widgets::{dash, filled};
+use crate::widgets::{dash, filled, label};
 use ratatui::text::{Line, Span};
 
 /// A number, and a bar on the scale of the largest one in its column.
@@ -54,6 +54,46 @@ impl Improve {
                 measured(cx, text, None, (10, width))
             }
             (None, None) => filled(Line::from(dash(cx.theme)), width.min(10), Side::Right),
+        }
+    }
+}
+
+impl Improve {
+    /// What a narrow list leaves to the detail: the time and the disk it saves, and how sure
+    /// that is.
+    pub(super) fn beside(cx: &Cx<'_>, s: &Suggestion) -> Vec<Line<'static>> {
+        let t = cx.theme;
+        let names = super::detail::NAMES;
+        let time = s
+            .saves
+            .time
+            .map(|ms| format!("~{} a day", rules::about(ms)));
+        let disk = match (s.saves.bytes, s.saves.once) {
+            (Some(bytes), _) => Some(format!("~{} a day", fmt::disk(rules::about_bytes(bytes)))),
+            (None, Some(once)) => Some(format!("{} once", fmt::disk(once))),
+            (None, None) => None,
+        };
+        let mut said: Vec<Span<'static>> = Vec::new();
+        for text in time.into_iter().chain(disk) {
+            if !said.is_empty() {
+                said.push(t.span(Role::Dim, ", "));
+            }
+            said.push(Span::raw(text));
+        }
+        if said.is_empty() {
+            said.push(dash(t));
+        }
+        vec![
+            label(t, "Saves", names, said),
+            label(t, "Evidence", names, evidence(cx, s.evidence).spans),
+        ]
+    }
+
+    /// The one number of a narrow row: the time it saves a day, else the disk.
+    pub(super) fn saves(&self, cx: &Cx<'_>, s: &Suggestion, width: u16) -> Line<'static> {
+        match s.saves.time {
+            Some(_) => self.time(cx, s, width),
+            None => self.written(cx, s, width),
         }
     }
 }

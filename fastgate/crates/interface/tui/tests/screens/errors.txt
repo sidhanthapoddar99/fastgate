@@ -1,247 +1,247 @@
 === 80 by 24 ===
- 1 Now  2 Runs [3 Errors ✗2] 4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- What fails, how often, and since when?              Last 7 days · all projects
+ ╭───────╮  Errors   What fails, how often, and s…  Last 7 days · all projects
+ │ 1 ●3  │ ╭ Failing now ─╮ ╭ New today ───╮ ╭ Failed runs ╮ ╭ Could not run ─╮
+ │ 2     │ │ ✗ 2 causes   │ │ 3 causes     │ │ 41, 12%     │ │ ! 3 runs       │
+ │▌3 ✗2  │ │ in 1 projec… │ │ in 2 projec… │ │ was 9% ▲    │ │ 1 today        │
+ │ 4     │ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯ ╰────────────────╯
+ │ 5     │ ╭ Causes ─────────────────────────────── 6 of 15, all passing now ─╮
+ │ 6     │ │ NOW           SINCE      CAUSE               PROJECT        LAST │
+ │ 7     │ │▌✗ failing     new 14:24  timed out after 3…  ● harbor      14:24 │
+ │ 8 !1  │ │ ✗ failing     new 13:12  create returns 20…  ● harbor      14:02 │
+ │ ?     │ │ ! not run     new 13:48  uv was not found …  ● lumen       13:48 │
+ │       │ │ ~ sometimes   2 Dec      deadline passed w…  ● fastgate    11:08 │
+ │       │ │ ~ sometimes   9 Dec      could not bind 12…  ● lumen         Thu │
+ │       │ │ ✓ passes now  11 Dec     rename returns 20…  ● harbor        Fri │
+ │       │ ╰──────────────────────────────────────────────────────────────────╯
+ │       │ ╭ timed out after 30s waiting for .sidebar ───────────── met once ─╮
+ │       │ │ In        tests/sidebar.spec.ts:31:5 · web                       │
+ │       │ │ slot-3    failed 14:24, and no pass is kept                      │
+ │       │ │ Tests     sidebar: keeps its width                               │
+ │       │ │ Run it    fastgate run --no-fail-fast web --case 'sid…  c copies │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- FAILING NOW         NEW TODAY           FAILED RUNS          COULD NOT RUN
- ✗ 2 causes          3 causes            41 of 338, 12%       ! 3 runs
- both in studio      in 2 projects       was 9% ▲             1 today
-
-   Now           Since      Cause                             Project      Last
- ▌ ✗ failing     new 14:24  timed out after 30s waiting for…  studio      14:24
-   ✗ failing     new 13:12  create returns 201 (left 409, r…  studio      14:02
-   ! not run     new 13:48  uv was not found on PATH          cswap       13:48
-   ~ sometimes   2 Dec      deadline passed while the queue…  fastgate    11:08
-   ~ sometimes   9 Dec      could not bind 127.0.0.1:4100     cswap         Thu
-   ✓ passes now  11 Dec     rename returns 200 (left 404, r…  studio        Fri
-   … 9 more, all passing now
-
- ▌ timed out after 30s waiting for .sidebar                            met once
-   In        tests/sidebar.spec.ts:31:5 · web
-   slot-3    failed 14:24, and no pass is kept
-   Tests     sidebar: keeps its width
-   Run it    fastgate run --no-fail-fast web --case 'sidebar: keeps …  c copies
-
- ↑↓ select  Enter open log  / find  c copy  t range  ? explain  q quit
+ ↑↓ select  Enter open log  / find  c copy  t range           ? explain  q quit
 === 120 by 40 ===
- fastgate  1 Now ●3  2 Runs [3 Errors ✗2] 4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- What fails, how often, and since when?                                                      Last 7 days · all projects
+ ╭────────────────────╮  Errors   What fails, how often, and since when?                    Last 7 days · all projects
+ │ Now           ●3 1 │ ╭ Failing now ────────╮ ╭ New today ─────────╮ ╭ Failed runs ────────╮ ╭ Could not run ───────╮
+ │ Runs             2 │ │ ✗ 2 causes          │ │ 3 causes           │ │ 41 of 338, 12%      │ │ ! 3 runs             │
+ │▌Errors        ✗2 3 │ │ both in harbor      │ │ in 2 projects      │ │ was 9% ▲            │ │ 1 today              │
+ │                    │ ╰─────────────────────╯ ╰────────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯
+ │ Speed            4 │ ╭ Causes ──────────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
+ │ Disk             5 │ │   SINCE     CAUSE             PROJECT       LAST │ │ timed out after 30s waiting for        │
+ │ Analytics        6 │ │▌✗ new 14:24 timed out after … ● harbor     14:24 │ │ .sidebar                               │
+ │                    │ │ ✗ new 13:12 create returns 2… ● harbor     14:02 │ │ met once                               │
+ │ Improve          7 │ │ ! new 13:48 uv was not found… ● lumen      13:48 │ │ Now       ✗ failing                    │
+ │ Setup         !1 8 │ │ ~ 2 Dec     deadline passed … ● fastgate   11:08 │ │ In        tests/sidebar.spec.ts:31:5 · │
+ │ Help             ? │ │ ~ 9 Dec     could not bind 1… ● lumen        Thu │ │           web                          │
+ │                    │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │ slot-3    failed 14:24, and no pass is │
+ │                    │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           kept                         │
+ │                    │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      timed out after 30s waiting  │
+ │                    │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           for .sidebar                 │
+ │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │ Tests     sidebar: keeps its width     │
+ │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │ Log       …b/1a24177b0c5-42d1e/web.log │
+ │                    │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │ Run it    fastgate run --no…  c copies │
+ │                    │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │                                        │
+ │                    │ │ ✓ 8 Dec     row count 12, ex… ● harbor       Tue │ │                                        │
+ │ MACHINE            │ │ ✓ 7 Dec     link target `10_… ● notebook     Mon │ │                                        │
+ │ Processor      72% │ │                                                  │ │                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
+ │ 23.1 of 32 threads │ │                                                  │ │                                        │
+ │ fastgate 18.8      │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Memory         65% │ │                                                  │ │                                        │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
+ │ 41.3 of 64.0 GiB   │ │                                                  │ │                                        │
+ │ fastgate 18.6 GiB  │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │ fastgate's part:   │ │                                                  │ │                                        │
+ │ off in Setup       │ │                                                  │ │                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- FAILING NOW              NEW TODAY                FAILED RUNS               SOMETIMES FAILS         COULD NOT RUN
- ✗ 2 causes               3 causes                 41 of 338, 12%            2 tests                 ! 3 runs
- both in studio           in studio and cswap      a day ▄█▆█▇█▆ was 9% ▲    came back after a pass  1 today
-
-   Now           Since      Cause                              Where                File              Runs ever    Last
- ▌ ✗ failing     new 14:24  timed out after 30s waiting for …  studio · web         sidebar.spec.ts           1   14:24
-   ✗ failing     new 13:12  create returns 201 (left 409, ri…  studio · api         projects.rs:118           4   14:02
-   ! not run     new 13:48  uv was not found on PATH           cswap · gate         —                         1   13:48
-   ~ sometimes   2 Dec      deadline passed while the queue …  fastgate · fastgate  src/lock.rs:204           5   11:08
-   ~ sometimes   9 Dec      could not bind 127.0.0.1:4100      cswap · unit         —                         2     Thu
-   ✓ passes now  11 Dec     rename returns 200 (left 404, ri…  studio · api         projects.rs:161           1     Fri
-   ✓ passes now  11 Dec     unused variable: `grant`           fastgate · lint      src/plan.rs:88            3     Fri
-   ✓ passes now  7 Dec      connection refused (os error 111)  studio · api         —                         9     Fri
-   ✓ passes now  11 Dec     left 3, right 4                    fastgate · fastgate  —                         2     Fri
-   ✓ passes now  10 Dec     expected `u64`, found `u32`        studio · types       —                         2     Thu
-   ✓ passes now  10 Dec     no space left on device            docs-site · build    —                         1     Thu
-   ✓ passes now  9 Dec      snapshot differs: settings page    studio · web         —                         3     Wed
-   ✓ passes now  8 Dec      unresolved import `crate::lease`   fastgate · lint      —                         1     Tue
-   … 2 more, all passing now
-
- ▌ timed out after 30s waiting for .sidebar                                                                    met once
-   In        tests/sidebar.spec.ts:31:5 · web
-   slot-3    failed 14:24, and no pass is kept
-   Tests     sidebar: keeps its width
-   Log       ~/.fastgate/runs/studio-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log
-   Run it    fastgate run --no-fail-fast web --case 'sidebar: keeps its width'                              c copies it
-
-
-
-
-
-
-
-
-
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range  ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                ? explain  q quit
 === 160 by 48 ===
- fastgate  1 Now ●3  2 Runs [3 Errors ✗2] 4 Speed  5 Disk  6 Improve  7 Setup !1                                                         dev-desktop · 14:32:07
+  ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- What fails, how often, and since when?                                                                                              Last 7 days · all projects
+ ╭────────────────────╮  Errors   What fails, how often, and since when?                                                            Last 7 days · all projects
+ │ Now           ●3 1 │ ╭ Failing now ───────╮ ╭ New today ──────────────╮ ╭ Failed runs ───────────────╮ ╭ Sometimes fails ───────────╮ ╭ Could not run ─────╮
+ │ Runs             2 │ │ ✗ 2 causes         │ │ 3 causes                │ │ 41 of 338, 12%             │ │ 2 tests                    │ │ ! 3 runs           │
+ │▌Errors        ✗2 3 │ │ both in harbor     │ │ in harbor and lumen     │ │ a day ▄█▆█▇█▆ was 9% ▲     │ │ came back after a pass     │ │ 1 today            │
+ │                    │ ╰────────────────────╯ ╰─────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────╯
+ │ Speed            4 │ ╭ Causes ────────────────────────────────────────────────────────────────╮ ╭ timed out after 30s waiting for .sidebar ───── met once ─╮
+ │ Disk             5 │ │ NOW           SINCE      CAUSE                     PROJECT        LAST │ │ In        tests/sidebar.spec.ts:31:5 · web               │
+ │ Analytics        6 │ │▌✗ failing     new 14:24  timed out after 30s wai…  ● harbor      14:24 │ │ slot-3    failed 14:24, and no pass is kept              │
+ │                    │ │ ✗ failing     new 13:12  create returns 201 (lef…  ● harbor      14:02 │ │ Tests     sidebar: keeps its width                       │
+ │ Improve          7 │ │ ! not run     new 13:48  uv was not found on PATH  ● lumen       13:48 │ │ Log       …harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
+ │ Setup         !1 8 │ │ ~ sometimes   2 Dec      deadline passed while t…  ● fastgate    11:08 │ │ Run it    fastgate run --no-fail-fast web --c…  c copies │
+ │ Help             ? │ │ ~ sometimes   9 Dec      could not bind 127.0.0.…  ● lumen         Thu │ │                                                          │
+ │                    │ │ ✓ passes now  11 Dec     rename returns 200 (lef…  ● harbor        Fri │ │                                                          │
+ │                    │ │ ✓ passes now  11 Dec     unused variable: `grant`  ● fastgate      Fri │ │                                                          │
+ │                    │ │ ✓ passes now  7 Dec      connection refused (os …  ● harbor        Fri │ │                                                          │
+ │                    │ │ ✓ passes now  11 Dec     left 3, right 4           ● fastgate      Fri │ │                                                          │
+ │                    │ │ ✓ passes now  10 Dec     expected `u64`, found `…  ● harbor        Thu │ │                                                          │
+ │                    │ │ ✓ passes now  10 Dec     no space left on device   ● docs-site     Thu │ │                                                          │
+ │                    │ │ ✓ passes now  9 Dec      snapshot differs: setti…  ● harbor        Wed │ │                                                          │
+ │                    │ │ ✓ passes now  8 Dec      unresolved import `crat…  ● fastgate      Tue │ │                                                          │
+ │                    │ │ ✓ passes now  8 Dec      row count 12, expected …  ● harbor        Tue │ │                                                          │
+ │                    │ │ ✓ passes now  7 Dec      link target `10_setup.m…  ● notebook      Mon │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │ MACHINE            │ │                                                                        │ │                                                          │
+ │ Processor      72% │ │                                                                        │ │                                                          │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
+ │ 23.1 of 32 threads │ │                                                                        │ │                                                          │
+ │ fastgate 18.8      │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │ Memory         65% │ │                                                                        │ │                                                          │
+ │ ━━━━━━━━━━━╸────── │ │                                                                        │ │                                                          │
+ │ 41.3 of 64.0 GiB   │ │                                                                        │ │                                                          │
+ │ fastgate 18.6 GiB  │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │ Writes    212 MB/s │ │                                                                        │ │                                                          │
+ │ fastgate's part:   │ │                                                                        │ │                                                          │
+ │ off in Setup       │ │                                                                        │ │                                                          │
+ ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
- FAILING NOW              NEW TODAY                FAILED RUNS               SOMETIMES FAILS         COULD NOT RUN
- ✗ 2 causes               3 causes                 41 of 338, 12%            2 tests                 ! 3 runs
- both in studio           in studio and cswap      a day ▄█▆█▇█▆ was 9% ▲    came back after a pass  1 today
-
-   Now           Since      Cause                                                             Where                     File                  Runs ever    Last
- ▌ ✗ failing     new 14:24  timed out after 30s waiting for .sidebar                          studio · web              sidebar.spec.ts:31            1   14:24
-   ✗ failing     new 13:12  create returns 201 (left 409, right 201)                          studio · api              projects.rs:118               4   14:02
-   ! not run     new 13:48  uv was not found on PATH                                          cswap · gate              —                             1   13:48
-   ~ sometimes   2 Dec      deadline passed while the queue lock was held                     fastgate · fastgate       src/lock.rs:204               5   11:08
-   ~ sometimes   9 Dec      could not bind 127.0.0.1:4100                                     cswap · unit              —                             2     Thu
-   ✓ passes now  11 Dec     rename returns 200 (left 404, right 200)                          studio · api              projects.rs:161               1     Fri
-   ✓ passes now  11 Dec     unused variable: `grant`                                          fastgate · lint           src/plan.rs:88                3     Fri
-   ✓ passes now  7 Dec      connection refused (os error 111)                                 studio · api              —                             9     Fri
-   ✓ passes now  11 Dec     left 3, right 4                                                   fastgate · fastgate       —                             2     Fri
-   ✓ passes now  10 Dec     expected `u64`, found `u32`                                       studio · types            —                             2     Thu
-   ✓ passes now  10 Dec     no space left on device                                           docs-site · build         —                             1     Thu
-   ✓ passes now  9 Dec      snapshot differs: settings page                                   studio · web              —                             3     Wed
-   ✓ passes now  8 Dec      unresolved import `crate::lease`                                  fastgate · lint           —                             1     Tue
-   ✓ passes now  8 Dec      row count 12, expected 11                                         studio · vector           —                             1     Tue
-   ✓ passes now  7 Dec      link target `10_setup.md` is missing                              agent-ks · rust           —                             1     Mon
-
- ▌ timed out after 30s waiting for .sidebar                                                                                                            met once
-   In        tests/sidebar.spec.ts:31:5 · web
-   slot-3    failed 14:24, and no pass is kept
-   Tests     sidebar: keeps its width
-   Log       ~/.fastgate/runs/studio-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log
-   Run it    fastgate run --no-fail-fast web --case 'sidebar: keeps its width'                                                                      c copies it
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range  ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                                                        ? explain  q quit
 === a broken file, 120 by 40 ===
- fastgate  1 Now ●3  2 Runs [3 Errors ✗3] 4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- What fails, how often, and since when?                                                      Last 7 days · all projects
+ ╭────────────────────╮  Errors   What fails, how often, and since when?                    Last 7 days · all projects
+ │ Now           ●3 1 │ ╭ Failing now ───────╮ ╭ New today ─────────╮ ╭ Failed runs ────────╮ ╭ Could not run ────────╮
+ │ Runs             2 │ │ ✗ 3 causes         │ │ 4 causes           │ │ 41 of 338, 12%      │ │ ! 3 runs              │
+ │▌Errors        ✗3 3 │ │ all in harbor      │ │ in 2 projects      │ │ was 9% ▲            │ │ 1 today               │
+ │                    │ ╰────────────────────╯ ╰────────────────────╯ ╰─────────────────────╯ ╰───────────────────────╯
+ │ Speed            4 │ ╭ Causes ──────────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
+ │ Disk             5 │ │   SINCE     CAUSE             PROJECT       LAST │ │ error[E0425]: cannot find value        │
+ │ Analytics        6 │ │▌✗ new 13:12 error[E0425]: ca… ● harbor     14:27 │ │ `limit` in this scope                  │
+ │                    │ │ ✗ new 14:24 timed out after … ● harbor     14:24 │ │ met in at least 5 runs                 │
+ │ Improve          7 │ │ ✗ new 13:12 create returns 2… ● harbor     14:02 │ │ Now       ✗ failing                    │
+ │ Setup         !1 8 │ │ ! new 13:48 uv was not found… ● lumen      13:48 │ │ In        crates/core/src/lib.rs:12:5  │
+ │ Help             ? │ │ ~ 2 Dec     deadline passed … ● fastgate   11:08 │ │           · api, web, worker and cli   │
+ │                    │ │ ~ 9 Dec     could not bind 1… ● lumen        Thu │ │ slot-2    passed 12:40 at commit       │
+ │                    │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │           4be19c2, failed 14:27, and   │
+ │                    │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           not passed since             │
+ │                    │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      error[E0425]: cannot find    │
+ │                    │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           value `limit` in this scope  │
+ │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │              |                         │
+ │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │           12 |     total.min(limit)    │
+ │                    │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │           | ^^^^^ not found in this    │
+ │                    │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           scope                        │
+ │ MACHINE            │ │ ✓ 8 Dec     row count 12, ex… ● harbor       Tue │ │ Log       …b/1a2416f2a10-41d07/api.log │
+ │ Processor      72% │ │ ✓ 7 Dec     link target `10_… ● notebook     Mon │ │ Run it    fastgate run api    c copies │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
+ │ 23.1 of 32 threads │ │                                                  │ │                                        │
+ │ fastgate 18.8      │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Memory         65% │ │                                                  │ │                                        │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
+ │ 41.3 of 64.0 GiB   │ │                                                  │ │                                        │
+ │ fastgate 18.6 GiB  │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │ fastgate's part:   │ │                                                  │ │                                        │
+ │ off in Setup       │ │                                                  │ │                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- FAILING NOW              NEW TODAY                FAILED RUNS               SOMETIMES FAILS         COULD NOT RUN
- ✗ 3 causes               4 causes                 41 of 338, 12%            2 tests                 ! 3 runs
- all in studio            in studio and cswap      a day ▄█▆█▇█▆ was 9% ▲    came back after a pass  1 today
-
-   Now           Since      Cause                              Where                File              Runs ever    Last
- ▌ ✗ failing     new 13:12  error[E0425]: cannot find value …  studio · 4 targets   core/src/lib.rs          5+   14:27
-   ✗ failing     new 14:24  timed out after 30s waiting for …  studio · web         sidebar.spec.ts           1   14:24
-   ✗ failing     new 13:12  create returns 201 (left 409, ri…  studio · api         projects.rs:118           4   14:02
-   ! not run     new 13:48  uv was not found on PATH           cswap · gate         —                         1   13:48
-   ~ sometimes   2 Dec      deadline passed while the queue …  fastgate · fastgate  src/lock.rs:204           5   11:08
-   ~ sometimes   9 Dec      could not bind 127.0.0.1:4100      cswap · unit         —                         2     Thu
-   ✓ passes now  11 Dec     rename returns 200 (left 404, ri…  studio · api         projects.rs:161           1     Fri
-   ✓ passes now  11 Dec     unused variable: `grant`           fastgate · lint      src/plan.rs:88            3     Fri
-   ✓ passes now  7 Dec      connection refused (os error 111)  studio · api         —                         9     Fri
-   ✓ passes now  11 Dec     left 3, right 4                    fastgate · fastgate  —                         2     Fri
-   ✓ passes now  10 Dec     expected `u64`, found `u32`        studio · types       —                         2     Thu
-   ✓ passes now  10 Dec     no space left on device            docs-site · build    —                         1     Thu
-   ✓ passes now  9 Dec      snapshot differs: settings page    studio · web         —                         3     Wed
-   … 3 more, all passing now
-
- ▌ error[E0425]: cannot find value `limit` in this scope                 met in at least 5 runs, first 13:12 at 90ad7f1
-   In        crates/core/src/lib.rs:12:5 · api, web, worker and cli
-   slot-2    passed 12:40 at commit 4be19c2, failed 14:27, and not passed since
-   Says      error[E0425]: cannot find value `limit` in this scope
-                |
-             12 |     total.min(limit)
-                |               ^^^^^ not found in this scope
-   Log       ~/.fastgate/runs/studio-3c1d2e4f5a6b/1a2416f2a10-41d07/api.log
-   Run it    fastgate run api                                                                               c copies it
-
-
-
-
-
-
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range  ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                ? explain  q quit
 === some tests passed since, 120 by 40 ===
- fastgate  1 Now ●3  2 Runs [3 Errors ✗2] 4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- What fails, how often, and since when?                                                      Last 7 days · all projects
+ ╭────────────────────╮  Errors   What fails, how often, and since when?                    Last 7 days · all projects
+ │ Now           ●3 1 │ ╭ Failing now ────────╮ ╭ New today ─────────╮ ╭ Failed runs ────────╮ ╭ Could not run ───────╮
+ │ Runs             2 │ │ ✗ 2 causes          │ │ 3 causes           │ │ 41 of 338, 12%      │ │ ! 3 runs             │
+ │▌Errors        ✗2 3 │ │ both in harbor      │ │ in 2 projects      │ │ was 9% ▲            │ │ 1 today              │
+ │                    │ ╰─────────────────────╯ ╰────────────────────╯ ╰─────────────────────╯ ╰──────────────────────╯
+ │ Speed            4 │ ╭ Causes ──────────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
+ │ Disk             5 │ │   SINCE     CAUSE             PROJECT       LAST │ │ create returns 201 (left 409, right    │
+ │ Analytics        6 │ │ ✗ new 14:24 timed out after … ● harbor     14:24 │ │ 201)                                   │
+ │                    │ │▌✗ new 13:12 create returns 2… ● harbor     14:02 │ │ met in 4 runs                          │
+ │ Improve          7 │ │ ! new 13:48 uv was not found… ● lumen      13:48 │ │ Now       ✗ failing                    │
+ │ Setup         !1 8 │ │ ~ 2 Dec     deadline passed … ● fastgate   11:08 │ │ In        crates/api/tests/projects.rs │
+ │ Help             ? │ │ ~ 9 Dec     could not bind 1… ● lumen        Thu │ │           :118:9 · api                 │
+ │                    │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │ slot-2    passed 12:40 at commit       │
+ │                    │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           4be19c2, failed 14:02, and   │
+ │                    │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │           not passed since             │
+ │                    │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           Some tests passed since      │
+ │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │           (14:07), but no full run     │
+ │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │           has.                         │
+ │                    │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │ Says      assertion `left == right`    │
+ │                    │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           failed: create returns 201   │
+ │                    │ │ ✓ 8 Dec     row count 12, ex… ● harbor       Tue │ │             left: 409                  │
+ │ MACHINE            │ │ ✓ 7 Dec     link target `10_… ● notebook     Mon │ │            right: 201                  │
+ │ Processor      72% │ │                                                  │ │ Tests     projects::create_returns_201 │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │           projects::create_twice       │
+ │ 23.1 of 32 threads │ │                                                  │ │           projects::rename_keeps_id    │
+ │ fastgate 18.8      │ │                                                  │ │ Log       …b/1a2416f2a10-41d07/api.log │
+ │                    │ │                                                  │ │ Run it    fastgate run --no…  c copies │
+ │ Memory         65% │ │                                                  │ │                                        │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
+ │ 41.3 of 64.0 GiB   │ │                                                  │ │                                        │
+ │ fastgate 18.6 GiB  │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ Writes    212 MB/s │ │                                                  │ │                                        │
+ │ fastgate's part:   │ │                                                  │ │                                        │
+ │ off in Setup       │ │                                                  │ │                                        │
+ ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
- FAILING NOW              NEW TODAY                FAILED RUNS               SOMETIMES FAILS         COULD NOT RUN
- ✗ 2 causes               3 causes                 41 of 338, 12%            2 tests                 ! 3 runs
- both in studio           in studio and cswap      a day ▄█▆█▇█▆ was 9% ▲    came back after a pass  1 today
-
-   Now           Since      Cause                              Where                File              Runs ever    Last
-   ✗ failing     new 14:24  timed out after 30s waiting for …  studio · web         sidebar.spec.ts           1   14:24
- ▌ ✗ failing     new 13:12  create returns 201 (left 409, ri…  studio · api         projects.rs:118           4   14:02
-   ! not run     new 13:48  uv was not found on PATH           cswap · gate         —                         1   13:48
-   ~ sometimes   2 Dec      deadline passed while the queue …  fastgate · fastgate  src/lock.rs:204           5   11:08
-   ~ sometimes   9 Dec      could not bind 127.0.0.1:4100      cswap · unit         —                         2     Thu
-   ✓ passes now  11 Dec     rename returns 200 (left 404, ri…  studio · api         projects.rs:161           1     Fri
-   ✓ passes now  11 Dec     unused variable: `grant`           fastgate · lint      src/plan.rs:88            3     Fri
-   ✓ passes now  7 Dec      connection refused (os error 111)  studio · api         —                         9     Fri
-   ✓ passes now  11 Dec     left 3, right 4                    fastgate · fastgate  —                         2     Fri
-   ✓ passes now  10 Dec     expected `u64`, found `u32`        studio · types       —                         2     Thu
-   ✓ passes now  10 Dec     no space left on device            docs-site · build    —                         1     Thu
-   ✓ passes now  9 Dec      snapshot differs: settings page    studio · web         —                         3     Wed
-   ✓ passes now  8 Dec      unresolved import `crate::lease`   fastgate · lint      —                         1     Tue
-   … 2 more, all passing now
-
- ▌ create returns 201 (left 409, right 201)                                       met in 4 runs, first 13:12 at 90ad7f1
-   In        crates/api/tests/projects.rs:118:9 · api
-   slot-2    passed 12:40 at commit 4be19c2, failed 14:02, and not passed since
-             Some tests passed since (14:07), but no full run has.
-   Tests     projects::create_returns_201
-             projects::create_twice
-             projects::rename_keeps_id
-   Log       ~/.fastgate/runs/studio-3c1d2e4f5a6b/1a2416f2a10-41d07/api.log
-   Run it    fastgate run --no-fail-fast api --case 'projects::create_returns_201'                          c copies it
-
-
-
-
-
-
- ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range  ? explain  q quit
+ ↑↓ select  Enter open log  / find  s sort  c copy  p project  t range                                ? explain  q quit
 === nothing could be read, 80 by 24 ===
- 1 Now  2 Runs [3 Errors ?] 4 Speed  5 Disk  6 Improve  7 Setup
+  ◆ fastgate  0.1.230                                            read just now
 
- What fails, how often, and since when?              Last 7 days · all projects
+ ╭───────╮  Errors   What fails, how often, and s…  Last 7 days · all projects
+ │ 1 ?   │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ─╮ ╭ Could not run ──╮
+ │ 2     │ │ unknown      │ │ unknown    │ │ unknown      │ │ unknown         │
+ │▌3 ?   │ │              │ │            │ │              │ │                 │
+ │ 4     │ ╰──────────────╯ ╰────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 5     │ ╭ Causes ──────────────────────────────────────────────────────────╮
+ │ 6     │ │ The kept runs are unknown: the store is locked.                  │
+ │ 7     │ │                                                                  │
+ │ 8     │ │                                                                  │
+ │ ?     │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- FAILING NOW         NEW TODAY           FAILED RUNS          COULD NOT RUN
- unknown             unknown             unknown              unknown
-
-
-   The kept runs are unknown: the store is locked.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
- t range  ? explain  q quit
+ t range                                                      ? explain  q quit
 === a new machine, 80 by 24 ===
- 1 Now  2 Runs [3 Errors] 4 Speed  5 Disk  6 Improve  7 Setup !1       14:32:07
+  ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
- What fails, how often, and since when?              Last 7 days · all projects
+ ╭───────╮  Errors   What fails, how often, and s…  Last 7 days · all projects
+ │ 1     │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ─╮ ╭ Could not run ──╮
+ │ 2     │ │ —            │ │ —          │ │ —            │ │ —               │
+ │▌3     │ │              │ │            │ │              │ │                 │
+ │ 4     │ ╰──────────────╯ ╰────────────╯ ╰──────────────╯ ╰─────────────────╯
+ │ 5     │ ╭ Causes ──────────────────────────────────────────────────────────╮
+ │ 6     │ │ No run in the last 7 days. Start one with `fastgate run` in a    │
+ │ 7     │ │ project.                                                         │
+ │ 8 !1  │ │                                                                  │
+ │ ?     │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ │       │ │                                                                  │
+ ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- FAILING NOW         NEW TODAY           FAILED RUNS          COULD NOT RUN
- —                   —                   —                    —
-
-
-   No run in the last 7 days. Start one with `fastgate run` in a project.
-
-
-
-
-
-
-
-
-
-
-
-
-
-
- t range  ? explain  q quit
+ t range                                                      ? explain  q quit

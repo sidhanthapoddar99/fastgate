@@ -1,7 +1,9 @@
 //! What the page must not claim: that something passes when nobody saw it, that a run was
 //! counted when it was not, and that a failure is settled by a run of other tests.
 
-use super::{FULL, SMALL, WIDE, broken, changed, line, page, run_again};
+use super::{
+    FULL, ROOMY, SMALL, WIDE, broken, changed, line, page, run_again, said, selected, told,
+};
 use crate::testing::{blank, fresh, story};
 use fastgate_status::{CauseState, Commands};
 
@@ -27,8 +29,11 @@ fn what_lay_in_a_deleted_worktree_is_never_said_to_pass() {
         c.causes[0].places[0].gone = true;
     });
     let screen = page(doc, FULL, "");
-    line(&screen, "– gone");
-    line(&screen, "and the worktree is gone now");
+    selected(&screen, "–", "gone");
+    told(
+        &screen,
+        &["slot-3    failed 14:24, and the", "worktree is gone now"],
+    );
     assert!(!screen.contains("pass"), "{screen}");
 }
 
@@ -36,11 +41,9 @@ fn what_lay_in_a_deleted_worktree_is_never_said_to_pass() {
 fn a_pass_of_some_tests_is_told_and_does_not_settle_the_failure() {
     for size in [SMALL, FULL, WIDE] {
         let screen = page(run_again(|_| ()), size, "down");
-        line(&screen, "▌ ✗ failing");
-        line(
-            &screen,
-            "Some tests passed since (14:07), but no full run has.",
-        );
+        selected(&screen, "✗", "failing");
+        let note = "Some tests passed since (14:07), but no full run has.";
+        assert!(said(&screen).contains(note), "{screen}");
     }
     line(
         &page(run_again(|_| ()), WIDE, "down ?"),
@@ -60,15 +63,15 @@ fn a_pass_of_some_tests_is_told_and_does_not_settle_the_failure() {
 
 #[test]
 fn the_row_names_the_file_with_as_many_folders_as_fit() {
-    let full = page(story(), FULL, "");
-    let row = line(&full, "create returns 201");
+    let full = page(story(), ROOMY, "");
+    let row = line(&full, "create returns 20");
     assert!(row.contains("  projects.rs:118  "), "{row}");
     // Its line gives way before its name.
-    let row = line(&full, "timed out after");
+    let row = line(&full, "● harbor · web");
     assert!(row.contains("  sidebar.spec.ts  "), "{row}");
-    assert!(line(&full, "! not run").contains("cswap · gate         —"));
+    assert!(line(&full, "! not run").contains("lumen · gate         —"));
     // A crate's root file says nothing without its folder.
-    assert!(line(&page(broken(), FULL, ""), "studio · 4").contains("  core/src/lib.rs "));
+    assert!(line(&page(broken(), ROOMY, ""), "harbor · 4").contains("  core/src/lib.rs "));
 }
 
 #[test]
@@ -77,8 +80,8 @@ fn a_commit_finds_its_causes_in_the_form_that_git_prints() {
     let doc = changed(|c| c.causes[1].first_commit = Some(whole.into()));
     for typed in [&whole[..7], &whole[..9], whole] {
         let screen = page(doc.clone(), FULL, &format!("/ {typed} enter"));
-        line(&screen, "▌ ✗ failing");
-        line(&screen, "create returns 201");
+        selected(&screen, "✗", "failing");
+        line(&screen, "│ create returns 201");
     }
 }
 
@@ -115,7 +118,7 @@ fn a_share_of_failed_runs_is_marked_only_when_it_moved() {
             }
         });
         let screen = page(doc, FULL, "");
-        screen.lines().nth(6).unwrap_or_default().to_owned()
+        line(&screen, "│ was ").to_owned()
     };
     let steady = tile(41, 42);
     assert!(steady.contains("was 42% "), "{steady}");
@@ -134,6 +137,7 @@ fn a_time_before_that_fastgate_did_not_count_is_not_called_empty() {
         })
     };
     line(&page(began(9), FULL, ""), "not counted before");
-    line(&page(began(9), SMALL, ""), "not counted before");
+    // A small tile has room for the first words only, which still say it was not counted.
+    line(&page(began(9), SMALL, ""), "not counted");
     line(&page(began(20), FULL, ""), "none before");
 }

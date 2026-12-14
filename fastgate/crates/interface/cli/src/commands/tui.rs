@@ -257,6 +257,9 @@ impl fastgate_tui::Source for Live {
     fn want_cases(&mut self, wanted: bool) {
         self.0.want_cases(wanted);
     }
+    fn want_activity(&mut self, wanted: bool) {
+        self.0.want_activity(wanted);
+    }
 }
 
 #[cfg(all(test, target_os = "linux"))]

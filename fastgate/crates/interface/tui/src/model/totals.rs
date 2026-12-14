@@ -74,6 +74,8 @@ impl Window {
 pub(crate) struct Scope {
     pub(crate) project: Option<String>,
     pub(crate) range: Range,
+    /// How Analytics is looked at.
+    pub(crate) look: super::look::Look,
 }
 
 /// How commands went.

@@ -15,38 +15,40 @@ pub(super) const UNREAD: usize = 2;
 pub(super) const ENDED: usize = 3;
 
 pub(super) fn sections(now: &Now, cx: &Cx<'_>) -> Vec<Section> {
-    let compact = cx.width == Width::Compact;
     let names = Names::of(now, cx);
-    let alone = !now.has(RUNNING);
-    let idle = alone && !now.has(WAITING);
-    // Under rows that go on, a small screen has no row to spare for a title: the words of these
-    // rows say that they ended.
-    let title = (idle || !compact).then(|| title(now, cx, idle));
+    let idle = !now.has(RUNNING) && !now.has(WAITING);
     vec![
-        Section::new(None, true, running(cx.width, &names)),
-        Section::new(
-            None,
-            alone || !compact,
-            waiting(cx.width, &names, alone || compact),
-        ),
+        Section::new(Some("Running".into()), true, running(cx, &names)).wide(),
+        Section::new(Some("Waiting".into()), true, waiting(cx.page, &names)).wide(),
         Section::new(
             Some("What runs now is unknown".into()),
             false,
             vec![Column::rest("")],
-        ),
-        Section::new(title, false, ended(cx.width, &names)),
+        )
+        .wide(),
+        Section::new(Some(title(now, cx, idle)), true, ended(cx, &names)),
     ]
 }
 
 /// What stands over the runs that ended. Without a row above, it is the answer of the page.
 fn title(now: &Now, cx: &Cx<'_>, idle: bool) -> String {
     let nothing = match &now.gap {
-        _ if !idle => return "Last finished, Enter opens one".into(),
+        _ if !idle => return "Last finished".into(),
         Some(Gap::Reading) => "Reading the queue…".into(),
-        Some(_) => return "Last finished, Enter opens one".into(),
+        Some(_) => return "Last finished".into(),
         None => nothing(cx),
     };
-    format!("{nothing} These finished last, Enter opens one:")
+    format!("{nothing} These finished last")
+}
+
+/// The list of runs that ended has no room for more than its names, its time and when.
+pub(super) fn narrow(cx: &Cx<'_>) -> bool {
+    cx.list < 100
+}
+
+/// A narrow list of runs that ended with room for the worktree too.
+pub(super) fn roomy(cx: &Cx<'_>) -> bool {
+    cx.list >= 60
 }
 
 /// `Nothing is running.`
@@ -57,18 +59,31 @@ pub(super) fn nothing(cx: &Cx<'_>) -> String {
     }
 }
 
-/// The cells of the state, of the three names and of who started it, which a small screen leaves to
-/// the detail. A longer name takes more room, up to a limit, and all sections have the same, so
-/// their columns stand under each other.
-struct Names(Vec<u16>);
+/// The cells of the state and of the three names. A longer name takes more room, up to a limit,
+/// and every box has the same, so their columns stand under each other.
+pub(super) struct Names {
+    /// One cell for the sign alone, more when a run is stuck and says so.
+    state: u16,
+    project: u16,
+    target: u16,
+    tree: u16,
+    /// The longest time left of a running row.
+    left: u16,
+}
 
 impl Names {
     fn of(now: &Now, cx: &Cx<'_>) -> Self {
         let mut longest = [0; 3];
+        let mut left = 0;
+        let mut stuck = false;
         let names = &cx.facts.names;
         for row in (0..now.places.len()).filter_map(|at| now.at(cx, at)) {
             let (project, target, tree) = match row {
-                Row::Run(r) => (&r.project, r.target.clone(), r.worktree.to_string_lossy()),
+                Row::Run(r) => {
+                    stuck |= !r.holder_alive;
+                    left = super::cells::run::left_cells(cx, r).max(left);
+                    (&r.project, r.target.clone(), r.worktree.to_string_lossy())
+                }
                 Row::Wait(w) => (&w.project, w.target.clone(), w.worktree.to_string_lossy()),
                 Row::Ended(r) => (&r.project, run_name(r), r.worktree.as_str().into()),
                 Row::Unread(_) => continue,
@@ -79,58 +94,77 @@ impl Names {
             }
         }
         let [project, target, tree] = longest.map(|n| u16::try_from(n).unwrap_or(u16::MAX));
+        // The project's name stands after its dot.
+        let project = project.saturating_add(2);
         // `slot-12` cut to six cells would name another slot.
-        Self(match cx.width {
-            Width::Compact => vec![
-                9,
-                project.clamp(7, 9),
-                target.clamp(8, 10),
-                tree.clamp(6, 8),
-            ],
-            Width::Full => vec![
-                9,
-                project.clamp(9, 12),
-                target.clamp(10, 15),
-                tree.clamp(8, 12),
-                starter::CELLS,
-            ],
-            Width::Wide => vec![
-                9,
-                project.clamp(14, 18),
-                target.clamp(16, 22),
-                tree.clamp(12, 16),
-                starter::CELLS,
-            ],
-        })
+        let (project, target, tree) = match cx.page {
+            Width::Compact => (project.clamp(9, 11), target.clamp(8, 10), tree.clamp(6, 8)),
+            Width::Full => (
+                project.clamp(10, 14),
+                target.clamp(8, 14),
+                tree.clamp(8, 10),
+            ),
+            Width::Wide => (
+                project.clamp(10, 20),
+                target.clamp(8, 22),
+                tree.clamp(8, 16),
+            ),
+        };
+        Self {
+            state: if stuck { 7 } else { 1 },
+            project,
+            target,
+            tree,
+            left: u16::try_from(left).unwrap_or(u16::MAX),
+        }
     }
 
-    fn columns(&self, heads: [&'static str; 5]) -> Vec<Column> {
-        let columns = heads.iter().zip(&self.0);
-        columns.map(|(head, n)| Column::left(head, *n)).collect()
-    }
-
-    fn named(&self, width: Width) -> Vec<Column> {
+    /// The state, the names, and who started it where there is room.
+    fn named(&self, width: Width, heads: bool) -> Vec<Column> {
+        let head = |h: &'static str| if heads { h } else { "" };
         let tree = if width == Width::Compact {
             "Where"
         } else {
             "Worktree"
         };
-        self.columns(["State", "Project", "Target", tree, "By"])
+        let mut columns = vec![
+            Column::left("", self.state),
+            Column::left(head("Project"), self.project),
+            Column::left(head("Target"), self.target),
+            Column::left(head(tree), self.tree),
+        ];
+        if width > Width::Compact {
+            columns.push(Column::left(head("By"), starter::CELLS));
+        }
+        columns
     }
 }
 
-fn running(width: Width, names: &Names) -> Vec<Column> {
-    let mut columns = names.named(width);
+/// The progress's head names what it is measured against where the column has room for it.
+fn running(cx: &Cx<'_>, names: &Names) -> Vec<Column> {
+    let mut columns = running_in(cx.page, names);
+    let widths = crate::shell::layout::widths(&columns, cx.wide);
+    for (column, width) in columns.iter_mut().zip(widths) {
+        if column.head == LONG_PROGRESS && fmt::cells(LONG_PROGRESS) > usize::from(width) {
+            column.head = "Progress".into();
+        }
+    }
+    columns
+}
+
+const LONG_PROGRESS: &str = "Progress of its usual time";
+
+fn running_in(width: Width, names: &Names) -> Vec<Column> {
+    let mut columns = names.named(width, true);
     columns.extend(match width {
-        Width::Compact => vec![Column::rest("Progress"), Column::right("Left", 10)],
-        Width::Full => vec![
-            Column::rest("Progress of its usual time"),
-            Column::right("Left", 13),
-            Column::right("Threads", 7),
-            Column::right("Memory", 9),
+        // A small screen gives the progress what no time left needs.
+        Width::Compact => vec![
+            Column::rest("Progress"),
+            Column::right("Left", names.left.clamp(4, 10)),
         ],
+        Width::Full => vec![Column::rest(LONG_PROGRESS), Column::right("Left", 11)],
         Width::Wide => vec![
-            Column::rest("Progress of its usual time"),
+            Column::rest(LONG_PROGRESS),
             Column::right("Left", 13),
             Column::right("Threads", 10),
             Column::right("Memory", 18),
@@ -140,20 +174,16 @@ fn running(width: Width, names: &Names) -> Vec<Column> {
     columns
 }
 
-/// The names stand over the running rows already, so here they are left out, unless nothing runs.
-fn waiting(width: Width, names: &Names, named: bool) -> Vec<Column> {
-    let mut columns = if named {
-        names.named(width)
-    } else {
-        names.columns([""; 5])
-    };
+/// The names stand over the running rows already, so here their heads are left out.
+fn waiting(width: Width, names: &Names) -> Vec<Column> {
+    let mut columns = names.named(width, false);
     columns.extend([
         Column::rest("Why it waits"),
-        Column::right("Earliest", if width == Width::Compact { 10 } else { 13 }),
+        Column::right("Earliest", if width == Width::Compact { 10 } else { 11 }),
     ]);
     columns.extend(match width {
         Width::Compact => vec![],
-        Width::Full => vec![Column::right("Waited", 18)],
+        Width::Full => vec![Column::right("Waited", 8)],
         Width::Wide => vec![
             Column::right("Waited", 10),
             Column::right("Threads, memory", 18),
@@ -163,11 +193,31 @@ fn waiting(width: Width, names: &Names, named: bool) -> Vec<Column> {
     columns
 }
 
-fn ended(width: Width, names: &Names) -> Vec<Column> {
-    let mut columns = names.columns([""; 5]);
-    columns.extend([Column::rest(""), Column::right("", 7), Column::right("", 6)]);
-    if width > Width::Compact {
-        columns.push(Column::left("", 14));
+/// Beside the detail: how it went, its names, its time and when. Wider: what broke too.
+fn ended(cx: &Cx<'_>, names: &Names) -> Vec<Column> {
+    let state = Column::left("Result", 9);
+    let (took, when) = (Column::right("Took", 6), Column::right("When", 6));
+    if narrow(cx) {
+        // Beside the detail, which tells the result in words, what broke and where. The sign and
+        // its colour say how it went.
+        let mut columns = vec![
+            Column::left("", 1),
+            Column::left("Project", names.project),
+            Column::rest("Target"),
+        ];
+        if roomy(cx) {
+            // A short column has the short word, as the running rows do at that size.
+            let head = if names.tree < 8 { "Where" } else { "Worktree" };
+            columns.push(Column::left(head, names.tree));
+        }
+        columns.extend([Column::left("By", 8), took, when]);
+        return columns;
+    }
+    let mut columns = vec![state];
+    columns.extend(names.named(cx.width, true).into_iter().skip(1));
+    columns.extend([Column::rest("What broke"), took, when]);
+    if cx.width > Width::Compact {
+        columns.push(Column::left("Ago", 14));
     }
     columns
 }

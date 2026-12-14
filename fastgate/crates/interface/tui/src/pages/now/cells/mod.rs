@@ -8,6 +8,7 @@ use crate::fmt;
 use crate::model::runs::{outcome, run_ended, run_name};
 use crate::say::{cause, fitting, starter};
 use crate::theme::Role;
+use crate::widgets::dotted;
 use fastgate_base::starter::Starter;
 use fastgate_status::CommandRun;
 use ratatui::text::Line;
@@ -21,6 +22,7 @@ fn names(
     by: &Starter,
     widths: &[u16],
 ) -> Vec<Line<'static>> {
+    let width = cx.page;
     let names = &cx.facts.names;
     let room = usize::from(widths.get(2).copied().unwrap_or(0));
     let short = match target {
@@ -29,11 +31,11 @@ fn names(
         _ => target,
     };
     let mut named = vec![
-        Line::raw(names.project(project)),
+        dotted(Some(cx.theme.project(project)), names.project(project)),
         Line::raw(fitting(&[target, short], room)),
         Line::raw(names.worktree(&worktree.to_string_lossy())),
     ];
-    if cx.width > Width::Compact {
+    if width > Width::Compact {
         named.push(starter::cell(cx.theme, by));
     }
     named
@@ -54,9 +56,26 @@ pub(super) fn ended(cx: &Cx<'_>, r: &CommandRun) -> Vec<Line<'static>> {
     let names = &cx.facts.names;
     let (sign, word, role) = outcome(&r.result);
     let time = &cx.facts.time;
+    let state = Line::from(t.span(role, format!("{sign} {word}")));
+    if super::columns::narrow(cx) {
+        let mut row = vec![
+            Line::from(t.span(role, sign)),
+            dotted(Some(t.project(&r.project)), names.project(&r.project)),
+            Line::raw(run_name(r)),
+        ];
+        if super::columns::roomy(cx) {
+            row.push(Line::raw(names.worktree(&r.worktree)));
+        }
+        row.extend([
+            starter::cell(t, &r.started_by),
+            Line::from(t.span(Role::Text, fmt::took(r.whole_ms))),
+            Line::raw(time.short(run_ended(r))),
+        ]);
+        return row;
+    }
     let mut row = vec![
-        Line::from(t.span(role, format!("{sign} {word}"))),
-        Line::raw(names.project(&r.project)),
+        state,
+        dotted(Some(t.project(&r.project)), names.project(&r.project)),
         Line::raw(run_name(r)),
         Line::raw(names.worktree(&r.worktree)),
     ];

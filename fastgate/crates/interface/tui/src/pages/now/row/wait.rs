@@ -34,11 +34,23 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, w: &Waiting, room: Room) -> Det
         lines.extend(told_in(t, ("Why", &why), (room.width, NAME), most));
     }
     // The start and the command stand under it.
-    let free = rows.saturating_sub(lines.len() + 2).max(1);
-    lines.extend(holders(cx, q, w, free));
     let starts = starts(q, w, live::gone(q, cx.now_ms));
-    lines.push(label(t, "Starts", NAME, vec![t.span(Role::Text, starts)]));
-    lines.push(ended::copied(cx, "Full reason", command(w), room.width));
+    let most = match rows {
+        0..=8 => 1,
+        9..=10 => 2,
+        _ => 3,
+    };
+    let starts = told_in(t, ("Starts", &starts), (room.width, NAME), most);
+    let copied = ended::copied(cx, "Full reason", command(w), room.width);
+    let free = rows
+        .saturating_sub(lines.len() + starts.len() + copied.len())
+        .max(1);
+    lines.extend(holders(cx, q, w, free, room.width));
+    lines.extend(starts);
+    lines.extend(copied);
+    let left = rows.saturating_sub(lines.len());
+    let of = super::history::target(&w.project, &w.target);
+    lines.extend(super::history::lines(cx, &w.target, &of, room.width, left));
     lines.truncate(rows);
     let title = format!("{} {}", say::waiting(cx, w), standing(w));
     let by = starter::by(&w.started_by).map(|by| format!("started {by}"));
@@ -65,8 +77,14 @@ pub(super) fn block(cx: &Cx<'_>, q: &QueueView, room: Room) -> Vec<Line<'static>
         format!("! No run can start now: {why}"),
         format!("! No start now: {why}"),
     ];
-    let text = fitting(&texts, usize::from(room.width));
-    vec![Line::from(cx.theme.span(Role::Warn, text))]
+    // The short form where it fits a line, else the long one in whole lines, because the reason
+    // is what a person needs to act on.
+    let room_cells = usize::from(room.width);
+    let text = match fmt::cells(&texts[1]) <= room_cells {
+        true => fitting(&texts, room_cells),
+        false => texts[0].clone(),
+    };
+    crate::widgets::wrapped(cx.theme, Role::Warn, &text, room.width)
 }
 
 fn held_by<'a>(q: &'a QueueView, w: &'a Waiting) -> impl Iterator<Item = &'a Running> {
@@ -75,33 +93,88 @@ fn held_by<'a>(q: &'a QueueView, w: &'a Waiting) -> impl Iterator<Item = &'a Run
 
 /// The runs that hold what it needs, the largest first, in at most `most` rows. With one row,
 /// only the amount that it waits for has room.
-fn holders(cx: &Cx<'_>, q: &QueueView, w: &Waiting, most: usize) -> Vec<Line<'static>> {
+/// The runs that hold what this one waits for, each on one line, or on two in a narrow detail:
+/// the name, then what it holds and when it ends.
+fn holders(cx: &Cx<'_>, q: &QueueView, w: &Waiting, free: usize, width: u16) -> Vec<Line<'static>> {
+    let fits = |lines: &[Line<'_>]| lines.iter().all(|line| line.width() <= usize::from(width));
+    let one = holders_in(cx, q, w, free, Form::One);
+    if fits(&one) {
+        return one;
+    }
+    // Without the project the title already names, before a holder takes two rows.
+    let short = holders_in(cx, q, w, free, Form::Short);
+    match fits(&short) || free < 2 {
+        true => short,
+        false => holders_in(cx, q, w, (free / 2).max(1), Form::Two),
+    }
+}
+
+/// How a holder is told.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Form {
+    /// Its whole name and what it holds on one line.
+    One,
+    /// The same, its project left out where it is the waiting run's own.
+    Short,
+    /// Its name on one line and what it holds on the next.
+    Two,
+}
+
+fn holders_in(
+    cx: &Cx<'_>,
+    q: &QueueView,
+    w: &Waiting,
+    most: usize,
+    form: Form,
+) -> Vec<Line<'static>> {
+    let two = form == Form::Two;
     let t = cx.theme;
     let memory = w.kind.as_deref().and_then(wait) == Some("for memory");
     let mut runs: Vec<&Running> = held_by(q, w).collect();
     runs.sort_by_key(|r| Reverse(if memory { r.memory } else { r.threads.into() }));
     let more = runs.len().saturating_sub(most);
     runs.truncate(most);
-    let names: Vec<String> = runs.iter().map(|r| say::running(cx, r)).collect();
+    let name = |r: &Running| match form == Form::Short && r.project == w.project {
+        true => format!(
+            "{}{}",
+            r.target,
+            cx.facts.names.within(&r.worktree.to_string_lossy())
+        ),
+        false => say::running(cx, r),
+    };
+    let names: Vec<String> = runs.iter().map(|r| name(r)).collect();
     let longest = names.iter().map(|n| fmt::cells(n)).max().unwrap_or(0);
     let rows = runs.iter().zip(names).enumerate();
-    rows.map(|(at, (r, name))| {
+    rows.flat_map(|(at, (r, name))| {
         let pad = " ".repeat(longest - fmt::cells(&name));
         let threads = fmt::count(r.threads.into(), "thread", "threads");
-        let holds = match (most, memory) {
-            (1, true) => fmt::gib(r.memory),
-            (1, false) => threads,
+        // One holder, or a narrow detail: only what this run waits for.
+        let holds = match (most == 1 || two, memory) {
+            (true, true) => fmt::gib(r.memory),
+            (true, false) => threads,
             _ => format!("{:<20}", format!("{threads}, {}", fmt::gib(r.memory))),
         };
         let (role, ends) = ends(r, live::gone(q, cx.now_ms));
+        let more = match more > 0 && at + 1 == most {
+            true => Some(t.span(Role::Dim, format!(", and {more} more"))),
+            false => None,
+        };
+        let head = if at == 0 { "Held by" } else { "" };
+        if two {
+            let name = label(t, head, NAME, vec![t.span(Role::Text, name)]);
+            let mut value = vec![
+                t.span(Role::Text, format!("{}  ", holds.trim_end())),
+                t.span(role, ends),
+            ];
+            value.extend(more);
+            return vec![name, label(t, "", NAME, value)];
+        }
         let mut value = vec![
             t.span(Role::Text, format!("{name}{pad}  {holds}  ")),
             t.span(role, ends),
         ];
-        if more > 0 && at + 1 == most {
-            value.push(t.span(Role::Dim, format!(", and {more} more")));
-        }
-        label(t, if at == 0 { "Held by" } else { "" }, NAME, value)
+        value.extend(more);
+        vec![label(t, head, NAME, value)]
     })
     .collect()
 }

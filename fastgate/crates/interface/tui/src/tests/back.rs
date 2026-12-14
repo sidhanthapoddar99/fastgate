@@ -7,7 +7,7 @@ use crate::pages::Page;
 use crate::testing::{Stage, blank, fresh, story};
 use fastgate_status::Part;
 
-const STUDIO: &str = "studio-3c1d2e4f5a6b";
+const STUDIO: &str = "harbor-3c1d2e4f5a6b";
 
 #[test]
 fn esc_after_a_jump_puts_everything_back() {
@@ -63,7 +63,7 @@ fn a_digit_leaves_nothing_to_go_back_to() {
 #[test]
 fn esc_never_quits_and_never_leaves_a_bare_page() {
     for doc in [story(), blank(), fresh()] {
-        for page in ["1", "2", "3", "4", "5", "6", "7"] {
+        for page in ["1", "2", "3", "4", "5", "7", "8"] {
             let mut s = Stage::new(doc.clone());
             s.press(page);
             s.press("esc esc esc");

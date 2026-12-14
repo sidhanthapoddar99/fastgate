@@ -2,6 +2,7 @@
 //! shell puts them on the screen, so every page looks alike and can be read as text in a test.
 
 mod act;
+mod analytics;
 mod disk;
 mod errors;
 pub(crate) mod improve;
@@ -25,17 +26,19 @@ pub enum Page {
     Errors,
     Speed,
     Disk,
+    Analytics,
     Improve,
     Setup,
 }
 
 impl Page {
-    pub const ALL: [Page; 7] = [
+    pub const ALL: [Page; 8] = [
         Page::Now,
         Page::Runs,
         Page::Errors,
         Page::Speed,
         Page::Disk,
+        Page::Analytics,
         Page::Improve,
         Page::Setup,
     ];
@@ -47,6 +50,7 @@ impl Page {
             Self::Errors => "Errors",
             Self::Speed => "Speed",
             Self::Disk => "Disk",
+            Self::Analytics => "Analytics",
             Self::Improve => "Improve",
             Self::Setup => "Setup",
         }
@@ -60,19 +64,45 @@ impl Page {
             Self::Errors => "What fails, how often, and since when?",
             Self::Speed => "What is slow, and is it getting slower?",
             Self::Disk => "What writes to my disk, and how much?",
+            Self::Analytics => "How much is tested, at what cost, and by whom?",
             Self::Improve => "What should I change first?",
             Self::Setup => "What is fastgate using here?",
         }
     }
 
-    /// Whether `t` means something: Runs, Errors, Speed and Disk.
+    /// The part of the page's width that the list takes beside the detail, in percent.
+    pub(crate) fn split(self) -> u16 {
+        match self {
+            Self::Now => 52,
+            _ => 55,
+        }
+    }
+
+    /// Whether `t` means something: Runs, Errors, Speed, Disk and Analytics.
     pub(crate) fn has_range(self) -> bool {
-        matches!(self, Self::Runs | Self::Errors | Self::Speed | Self::Disk)
+        matches!(
+            self,
+            Self::Runs | Self::Errors | Self::Speed | Self::Disk | Self::Analytics
+        )
     }
 
     /// Its place, from 0.
     pub(crate) fn place(self) -> usize {
         Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
+    }
+
+    /// The digit that opens it, in the order of the side menu.
+    pub(crate) fn key(self) -> char {
+        match self {
+            Page::Now => '1',
+            Page::Runs => '2',
+            Page::Errors => '3',
+            Page::Speed => '4',
+            Page::Disk => '5',
+            Page::Analytics => '6',
+            Page::Improve => '7',
+            Page::Setup => '8',
+        }
     }
 
     /// The page this many places on, round the end.
@@ -103,10 +133,6 @@ pub(crate) trait PageModel {
     }
     /// Four at `Width::Compact`, else five. Improve has four at every width.
     fn tiles(&self, cx: &Cx<'_>) -> Vec<Tile>;
-    /// One line above the table, from `Width::Full` up.
-    fn intro(&self, _cx: &Cx<'_>) -> Option<Line<'static>> {
-        None
-    }
     /// One per group, in group order.
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section>;
     /// One line per column of the row's section. Called only for rows on the screen.
@@ -119,14 +145,26 @@ pub(crate) trait PageModel {
     }
     /// At most `room.rows` lines, most important first. The title is not counted.
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail;
-    /// How many of the `free` rows the table leaves to what stands under the detail. Only Now has
-    /// something there.
-    fn keeps(&self, _cx: &Cx<'_>, _free: u16) -> u16 {
+    /// A box in place of a list that could not be read, with why. Only Now has one: its runs that
+    /// ended come from the store, and what runs from the queue.
+    fn instead(&self, _cx: &Cx<'_>) -> Option<Detail> {
+        None
+    }
+    /// The box under the list, when the detail stands beside it. Only Now has one.
+    fn below(&self, _cx: &Cx<'_>, _room: Room) -> Option<Detail> {
+        None
+    }
+    /// How many rows that box takes, its edges included.
+    fn below_rows(&self, _cx: &Cx<'_>) -> u16 {
         0
     }
-    /// What fills the page under the detail. Only Now has it.
-    fn below(&self, _cx: &Cx<'_>, _room: Room) -> Vec<Line<'static>> {
-        Vec::new()
+    /// The box across the page over the list, which marks the selected row: Analytics' graphs.
+    fn graph(&self, _cx: &Cx<'_>, _room: Room, _at: Option<usize>) -> Option<Detail> {
+        None
+    }
+    /// How many rows that box takes, its edges included.
+    fn graph_rows(&self, _cx: &Cx<'_>) -> u16 {
+        0
     }
     fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter;
     fn copy(&self, cx: &Cx<'_>, at: usize) -> Copied;
@@ -198,13 +236,12 @@ pub(crate) enum Val {
     Missing,
 }
 
-/// A key number. `width` is how far the next one starts, and its texts stay 2 columns short.
+/// A key number. The frame gives it its width from its words.
 #[derive(Clone)]
 pub(crate) struct Tile {
     pub(crate) label: String,
     pub(crate) value: Line<'static>,
     pub(crate) context: Line<'static>,
-    pub(crate) width: u16,
 }
 
 /// The value and the context of a tile.
@@ -228,38 +265,42 @@ pub(crate) fn tiles<R, S>(
 }
 
 impl Tile {
-    /// One tile for each label with its width.
+    /// One tile for each label. The widths the words were told in are the page's own.
     pub(crate) fn row(heads: &[(&str, u16)], told: impl IntoIterator<Item = Told>) -> Vec<Self> {
-        let tile = |((label, width), (value, context)): (&(&str, u16), Told)| Self {
+        let tile = |((label, _), (value, context)): (&(&str, u16), Told)| Self {
             label: (*label).to_owned(),
             value,
             context,
-            width: *width,
         };
         heads.iter().zip(told).map(tile).collect()
     }
 }
 
+/// One box of the list.
 pub(crate) struct Section {
+    /// On the box's top edge.
     pub(crate) title: Option<String>,
-    /// Draw the column heads. A section with a title or a head gets a blank row before it.
+    /// Draw the column heads.
     pub(crate) head: bool,
-    /// Its rows stay on the screen, under "… 5 more".
-    pub(crate) pinned: bool,
+    /// It spans the whole page above the list and the detail, as Now's running rows do.
+    pub(crate) wide: bool,
+    /// At the right of the top edge while every row is in view, such as a count.
+    pub(crate) note: Option<Line<'static>>,
     pub(crate) columns: Vec<Column>,
 }
 
 impl Section {
-    /// The page's one list, with its column heads.
-    pub(crate) fn list(columns: Vec<Column>) -> Self {
-        Self::new(None, true, columns)
+    /// Spanning the page.
+    pub(crate) fn wide(self) -> Self {
+        Self { wide: true, ..self }
     }
 
     pub(crate) fn new(title: Option<String>, head: bool, columns: Vec<Column>) -> Self {
         Self {
             title,
             head,
-            pinned: false,
+            wide: false,
+            note: None,
             columns,
         }
     }
@@ -321,7 +362,7 @@ pub(crate) struct Room {
     pub(crate) rows: u16,
 }
 
-/// `title` gets the `▌` from the shell. `right` stands at the right edge of the title's row.
+/// A box of lines: `title` on its top edge, `right` at the right of it.
 #[derive(Default)]
 pub(crate) struct Detail {
     pub(crate) title: Line<'static>,
@@ -353,5 +394,6 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Page::Disk => disk::model(cx),
         Page::Improve => improve::model(cx),
         Page::Setup => setup::model(cx),
+        Page::Analytics => analytics::model(cx),
     }
 }

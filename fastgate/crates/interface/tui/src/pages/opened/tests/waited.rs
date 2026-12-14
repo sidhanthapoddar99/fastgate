@@ -38,8 +38,15 @@ fn the_usual_end_on_the_time_line_comes_after_the_wait() {
     for size in SIZES {
         let screen = opened(after_25s_each(25_000, 50_000), size, None);
         let screen = screen.screen(size.0, size.1);
-        let head = screen.lines().find(|l| l.contains("Time line"));
-        let head: Vec<char> = head.expect("the time line").chars().collect();
+        // The scale stands on the first line inside the time line's box.
+        let lines: Vec<&str> = screen.lines().collect();
+        let edge = lines.iter().position(|l| l.contains("╭ Time line"));
+        // Only the smallest window leaves the time line out, for what failed and the log.
+        let Some(edge) = edge.filter(|_| size != (80, 20)) else {
+            assert!(edge.is_none() && size == (80, 20), "{size:?}\n{screen}");
+            continue;
+        };
+        let head: Vec<char> = lines[edge + 1].chars().collect();
         let at = |of: &str| {
             let of: Vec<char> = of.chars().collect();
             let found = head.windows(of.len()).position(|part| part == of);
@@ -89,7 +96,8 @@ fn a_bar_is_as_long_as_its_time_when_the_target_waited_for_a_shared_build() {
         let width = |line: &str| line.matches(['·', '░', '▓', '█']).count();
         let row = |name: &str| {
             let start = |l: &&str| l.trim_start_matches([' ', '▌']).starts_with(name);
-            screen.lines().find(start).expect("its row").to_owned()
+            let rows = screen.lines().filter_map(super::inside);
+            rows.into_iter().find(start).expect("its row").to_owned()
         };
         let (a, b) = (row("a  "), row("b  "));
         assert!(a.contains("1.2s") && b.contains("1.4s"), "{screen}");

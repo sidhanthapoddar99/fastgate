@@ -75,7 +75,7 @@ impl PageModel for Errors {
     }
 
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
-        table::sections(cx)
+        table::sections(cx, &self.rows)
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
@@ -97,7 +97,7 @@ impl PageModel for Errors {
                 runs(failed)
             ),
         };
-        wrapped(cx.theme, Role::Text, &text, 76)
+        wrapped(cx.theme, Role::Text, &text, cx.wide.clamp(20, 76))
     }
 
     fn more(&self, _: &Cx<'_>, hidden: &[usize]) -> String {

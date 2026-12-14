@@ -2,7 +2,7 @@
 //! were, and what reuse saved.
 
 use super::rows::Row;
-use crate::cx::{Cx, Gap, Width};
+use crate::cx::{Cx, Gap};
 use crate::fmt::{self, count};
 use crate::model::speed::{Change, middle};
 use crate::model::sum::Ratio;
@@ -60,13 +60,20 @@ const WIDE: &[(&str, u16, Tell)] = &[
     (REUSED, 21, saved),
 ];
 
+/// Five tiles where the row holds them at their own widths, else four. Four that it does not
+/// hold each take an even share of the row, and say what fits in it.
 pub(super) fn tiles(cx: &Cx<'_>, rows: &[Row], sums: &Result<Sums, Gap>) -> Vec<Tile> {
-    let parts = if cx.width == Width::Compact {
-        SMALL
-    } else {
-        WIDE
+    let widths = |parts: &[(&str, u16, Tell)]| parts.iter().map(|part| part.1).collect::<Vec<_>>();
+    let parts = match () {
+        () if cx.tiles_hold(&widths(WIDE)) => WIDE.to_vec(),
+        () if cx.tiles_hold(&widths(SMALL)) => SMALL.to_vec(),
+        () => {
+            let room = u16::try_from(cx.tile_room(4)).unwrap_or(u16::MAX) + 2;
+            let even = |&(label, _, tell): &(&'static str, u16, Tell)| (label, room, tell);
+            SMALL.iter().map(even).collect()
+        }
     };
-    pages::tiles(cx, rows, sums, parts)
+    pages::tiles(cx, rows, sums, &parts)
 }
 
 fn usual(cx: &Cx<'_>, _: &[Row], sums: &Sums, room: usize) -> Told {
@@ -115,11 +122,26 @@ fn slower(cx: &Cx<'_>, rows: &[Row], _: &Sums, room: usize) -> Told {
     }
     let compared = |r: &&Row| r.speed.change != Change::Unknown;
     let value = match rows.iter().filter(compared).count() as u64 {
-        0 => return (Line::from(dash(t)), Line::raw("nothing to compare")),
-        n => format!("of {} compared", count(n, "target", "targets")),
+        0 => {
+            return (
+                Line::from(dash(t)),
+                Line::raw(fitting(&["nothing to compare", "none before"], room)),
+            );
+        }
+        n => fitting(
+            &[
+                format!("of {} compared", count(n, "target", "targets")),
+                format!("of {n} compared"),
+            ],
+            room,
+        ),
     };
-    let none = vec![t.span(Role::Ok, "✓ "), Span::raw("none by 1s or more")];
-    (Line::from(none), Line::raw(fmt::fit(&value, room)))
+    let words = fitting(
+        &["none by 1s or more", "none by 1s", "none"],
+        room.saturating_sub(2),
+    );
+    let none = vec![t.span(Role::Ok, "✓ "), Span::raw(words)];
+    (Line::from(none), Line::raw(value))
 }
 
 /// As many names as fit, and how many more there are.
@@ -129,11 +151,14 @@ fn some(names: &[String], room: usize) -> String {
         more => format!("{} and {more} more", names[..shown].join(", ")),
     };
     // More than four can never fit in a tile.
-    let texts: Vec<String> = (1..=names.len().min(4)).rev().map(some).collect();
+    let mut texts: Vec<String> = (1..=names.len().min(4)).rev().map(some).collect();
+    if names.len() > 1 {
+        texts.push(format!("{} +{}", names[0], names.len() - 1));
+    }
     fitting(&texts, room)
 }
 
-/// `studio api`, and one word when both are the same or the page shows one project.
+/// `harbor api`, and one word when both are the same or the page shows one project.
 fn name(row: &Row, one_project: bool) -> String {
     if one_project || row.project == row.speed.target {
         row.speed.target.clone()
@@ -155,7 +180,8 @@ fn split(cx: &Cx<'_>, _: &[Row], sums: &Sums, room: usize) -> Told {
         };
         return (Line::from(word), Line::default());
     }
-    let compact = cx.width == Width::Compact;
+    // The long words need the room of `40% testing, 4% other`.
+    let compact = room < 21;
     // A plain command does not say when it builds, so 0% would claim too much.
     let value = match (built, compact) {
         (0, true) => format!("{tested}% test"),
@@ -169,7 +195,7 @@ fn split(cx: &Cx<'_>, _: &[Row], sums: &Sums, room: usize) -> Told {
     ];
     let context = match (unknown, built, compact) {
         (1.., ..) => fitting(&missing, room),
-        (_, 0, _) => "no build named".into(),
+        (_, 0, _) => fitting(&["no build named", "no build"], room),
         (.., true) => format!("{other}% other"),
         (.., false) => format!("{tested}% testing, {other}% other"),
     };

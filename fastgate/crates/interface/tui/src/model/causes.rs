@@ -122,7 +122,7 @@ mod tests {
 
     fn cause(target: &str, location: Option<&str>, line: &str, last_ms: i64) -> FailureCause {
         FailureCause {
-            project: "studio".into(),
+            project: "harbor".into(),
             key: format!("{target} {location:?} {line}"),
             target: target.into(),
             location: location.map(Into::into),

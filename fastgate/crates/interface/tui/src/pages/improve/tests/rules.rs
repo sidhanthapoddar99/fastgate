@@ -1,6 +1,6 @@
 //! When each rule speaks, and its sums.
 
-use super::{STUDIO, all_stored, at, commands, config, reusing, rows, set};
+use super::{ROOMY, STUDIO, all_stored, at, commands, config, reusing, rows, said, set};
 use crate::model::speed::{Change, speed_rows};
 use crate::model::totals::Range;
 use crate::testing::story;
@@ -9,12 +9,12 @@ use fastgate_status::{Part, Status};
 const REUSE: &str = "Reuse a pass";
 
 fn reuses(doc: &Status) -> bool {
-    at(doc, "6", (120, 40)).contains(REUSE)
+    at(doc, "7", ROOMY).contains(REUSE)
 }
 
 #[test]
 fn the_sums_are_those_of_the_week() {
-    let screen = at(&reusing(), "6", (120, 40));
+    let screen = at(&reusing(), "7", ROOMY);
     let rows = rows(&screen);
     assert!(
         rows[0].contains(REUSE) && rows[0].contains("~8m 36s"),
@@ -27,8 +27,8 @@ fn the_sums_are_those_of_the_week() {
     assert!(rows[3].contains("31 GB once"));
     assert!(rows[4].contains("Split") && !rows[4].contains('~'));
     assert!(screen.contains("25m 24s a day in this target, up to ~8m 36s less"));
-    let says = at(&reusing(), "6 ?", (120, 40));
-    let says = says.split_whitespace().collect::<Vec<_>>().join(" ");
+    let says = at(&reusing(), "7 ?", ROOMY);
+    let says = said(&says);
     let sum = "38% of 54 full runs is 21. At 2m 52s and 5.9 GB each, that is 8m 36s and";
     assert!(says.contains(sum), "{says}");
     // The line comes first, because without it the command says nothing.
@@ -92,9 +92,9 @@ fn only_a_rust_target_is_offered_reuse() {
 #[test]
 fn reuse_is_offered_only_where_the_settings_are_in_view() {
     let mut doc = reusing();
-    doc.folder = "/home/dev/projects/studio/.worktrees/slot-2".into();
+    doc.folder = "/home/dev/projects/harbor/.worktrees/slot-2".into();
     assert!(!reuses(&doc));
-    assert!(!at(&reusing(), "6 p studio enter", (120, 40)).contains(REUSE));
+    assert!(!at(&reusing(), "7 p harbor enter", ROOMY).contains(REUSE));
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn reuse_needs_enough_runs_and_a_target_that_shows_the_way() {
 #[test]
 fn speed_and_this_page_name_the_same_slower_targets() {
     let mut doc = story();
-    let here: Vec<String> = rows(&at(&doc, "6", (160, 48)))
+    let here: Vec<String> = rows(&at(&doc, "7", ROOMY))
         .into_iter()
         .filter(|row| row.contains(" slower"))
         .collect();
@@ -130,7 +130,7 @@ fn speed_and_this_page_name_the_same_slower_targets() {
 #[test]
 fn a_target_is_not_named_twice_for_one_slowdown() {
     let mut doc = story();
-    let count = |doc: &Status| at(doc, "6", (120, 40)).matches("Investigate").count();
+    let count = |doc: &Status| at(doc, "7", ROOMY).matches("Investigate").count();
     assert_eq!(count(&doc), 0);
     // It is no slower than last week, so the project's own analysis still has its say.
     let days = commands(&mut doc).targets.iter_mut();
@@ -143,7 +143,7 @@ fn a_target_is_not_named_twice_for_one_slowdown() {
 fn a_long_test_without_its_two_times_has_no_saving() {
     let mut doc = story();
     all_stored(&mut doc).for_each(|found| found.evidence.clear());
-    let screen = at(&doc, "6", (120, 40));
+    let screen = at(&doc, "7", ROOMY);
     let split = rows(&screen).into_iter().find(|r| r.contains("Split"));
     let split = split.expect("the row");
     assert!(
@@ -154,7 +154,7 @@ fn a_long_test_without_its_two_times_has_no_saving() {
 
 #[test]
 fn a_folder_that_is_small_or_in_use_is_not_offered() {
-    let unused = |doc: &Status| at(doc, "6", (120, 40)).contains("Delete builds unused");
+    let unused = |doc: &Status| at(doc, "7", ROOMY).contains("Delete builds unused");
     assert!(unused(&story()));
     let mut small = story();
     if let Part::Read(analytics) = &mut small.analytics
@@ -169,7 +169,7 @@ fn a_folder_that_is_small_or_in_use_is_not_offered() {
     let mut doc = story();
     let mut run = commands(&mut doc).runs[0].clone();
     run.project = STUDIO.into();
-    run.worktree = "/home/dev/projects/studio/.worktrees/slot-4".into();
+    run.worktree = "/home/dev/projects/harbor/.worktrees/slot-4".into();
     commands(&mut doc).runs.push(run);
     assert!(!unused(&doc));
 }
@@ -185,7 +185,7 @@ fn the_longest_test_of_one_program_promises_no_saving() {
             found.evidence.insert("peer_floor_ms".into(), 0);
         }
     }
-    let screen = at(&doc, "6 end", (120, 40));
+    let screen = at(&doc, "7 end", ROOMY);
     let rows = rows(&screen);
     let last = rows.last().expect("a row");
     assert!(last.contains("Split the longest test of program"), "{last}");
@@ -197,13 +197,13 @@ fn the_longest_test_of_one_program_promises_no_saving() {
 
 #[test]
 fn a_saving_is_time_of_the_target_and_not_of_the_run() {
-    let screen = at(&story(), "6", (120, 40));
-    let line = screen.lines().find(|l| l.contains("   Time  "));
+    let screen = at(&story(), "7", ROOMY);
+    let line = screen.lines().find(|l| l.contains("│ Time  "));
     let line = line.expect("the time of the target");
     assert!(line.contains("up to ~5m 16s less"), "{screen}");
     assert!(!screen.contains("run time"), "{screen}");
-    let says = at(&story(), "6 ?", (120, 40));
-    let says = says.split_whitespace().collect::<Vec<_>>().join(" ");
+    let says = at(&story(), "7 ?", ROOMY);
+    let says = said(&says);
     assert!(
         says.contains("A run of several targets gets shorter by less."),
         "{says}"

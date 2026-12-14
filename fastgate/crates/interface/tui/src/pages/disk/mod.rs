@@ -125,19 +125,14 @@ impl PageModel for Disk {
     }
 
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
-        let section = |head, pinned| Section {
-            title: None,
-            head,
-            pinned,
-            columns: columns::all(cx),
-        };
-        vec![section(true, false), section(false, true)]
+        let section = |title: &str, head| Section::new(Some(title.into()), head, columns::all(cx));
+        vec![section("Who wrote", true), section("This disk", false)]
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
         let row = &self.rows[at];
         let picked = place(cx.scope.range);
-        let ranges = columns::ranges(cx);
+        let ranges = columns::shown(cx);
         // The range looked at stands out from the others, or the one that holds the same days.
         let bright = ranges.iter().rposition(|r| place(*r) <= picked);
         let mut cells = vec![Line::raw(row.name.clone())];

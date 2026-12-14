@@ -9,10 +9,10 @@ use crate::model::runs::{
 use crate::model::sum::Sum;
 use crate::pages::opened::timeline::lane;
 use crate::pages::opened::{facts, fault};
-use crate::pages::{Column, Item, RowKey, Val};
+use crate::pages::{Column, Item, RowKey, Size, Val};
 use crate::say::{self, starter};
 use crate::theme::Role;
-use crate::widgets::{bar, cut, dash, ends};
+use crate::widgets::{bar, cut, dash, dotted, ends, label};
 use fastgate_status::{CommandFailure, CommandRun, Commands};
 use ratatui::text::{Line, Span};
 use std::path::Path;
@@ -87,9 +87,64 @@ fn item(cx: &Cx<'_>, run: &CommandRun, name: &str, written: &Sum) -> Item {
 
 /// `old`: some rows are over a week old, and their date alone would make two of one day look the
 /// same.
-pub(super) fn columns(width: Width, old: bool) -> Vec<Column> {
-    if width == Width::Compact {
-        return vec![
+/// Which columns the list has room for, from the most to the fewest.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Set {
+    Wide,
+    Full,
+    Small,
+    /// The names, the result's sign and a time. What it leaves out, the detail says.
+    Few,
+}
+
+/// The cells a bar needs to say anything, and its head of five signs to be whole.
+const BAR: u16 = 9;
+
+/// The most columns the list holds with `BAR` cells left for the bar. Wide sets wait for a wide
+/// terminal, so a list beside its detail never takes them.
+pub(super) fn set(cx: &Cx<'_>, old: bool) -> Set {
+    if cx.narrow() {
+        return Set::Few;
+    }
+    let fits = |set| needs(&of(set, old), cx.list) <= cx.list;
+    let candidates = [Set::Wide, Set::Full, Set::Small];
+    let allowed = |set: &Set| *set != Set::Wide || cx.width == Width::Wide;
+    candidates
+        .into_iter()
+        .filter(allowed)
+        .find(|s| fits(*s))
+        .unwrap_or(Set::Few)
+}
+
+/// The cells of the fixed columns, the frame's gap between two, and `BAR` for the one that takes
+/// the rest, in a list of `list` cells.
+fn needs(columns: &[Column], list: u16) -> u16 {
+    let fixed: u16 = columns
+        .iter()
+        .map(|c| match c.size {
+            Size::Cells(n) => n,
+            Size::Rest => BAR,
+        })
+        .sum();
+    let gaps = u16::try_from(columns.len().saturating_sub(1)).unwrap_or(u16::MAX);
+    fixed + gaps * crate::shell::layout::gap(list)
+}
+
+pub(super) fn columns(cx: &Cx<'_>, old: bool) -> Vec<Column> {
+    of(set(cx, old), old)
+}
+
+fn of(set: Set, old: bool) -> Vec<Column> {
+    match set {
+        Set::Few => vec![
+            // A run older than a week keeps its date and its time.
+            Column::left("Started", if old { 12 } else { 9 }),
+            Column::left("", 2),
+            Column::left("Project", 10),
+            Column::rest("What ran"),
+            Column::right("Time ", 8),
+        ],
+        Set::Small => vec![
             Column::left("Started", 9),
             Column::left("Result", 10),
             Column::left("Project", 9),
@@ -98,9 +153,12 @@ pub(super) fn columns(width: Width, old: bool) -> Vec<Column> {
             Column::right("Time ", 8),
             Column::rest("· ░ ▓ █ ▒"),
             Column::right("Wrote", 8),
-        ];
+        ],
+        Set::Full | Set::Wide => full(set == Set::Wide, old),
     }
-    let wide = width == Width::Wide;
+}
+
+fn full(wide: bool, old: bool) -> Vec<Column> {
     let name = |cells: u16| if wide { cells + 2 } else { cells };
     let mut columns = vec![
         Column::left("Started", if old { 12 } else { 9 }),
@@ -142,7 +200,26 @@ pub(super) fn cells(
         Some(0..12) | None => brief(cx, run.started_ms),
         _ => say::moment(&cx.facts.time, run.started_ms),
     };
-    let compact = cx.width == Width::Compact;
+    // The widths are those of one set, and each set has its own number of columns.
+    let set = [Set::Wide, Set::Full, Set::Small, Set::Few]
+        .into_iter()
+        .find(|s| of(*s, false).len() == widths.len())
+        .unwrap_or(Set::Few);
+    if set == Set::Few {
+        let (sign, _, role) = outcome(&run.result);
+        let mut state = Line::from(t.span(role, sign));
+        if run.edited.is_some() {
+            state.push_span(t.span(Role::Warn, "!"));
+        }
+        return vec![
+            text(started),
+            state,
+            dotted(Some(t.project(&run.project)), names.project(&run.project)),
+            text(row.name.clone()),
+            whole(cx, row, run, set),
+        ];
+    }
+    let compact = set == Set::Small;
     let mut cells = vec![
         text(started),
         result(cx, run),
@@ -153,7 +230,7 @@ pub(super) fn cells(
         cells.push(text(names.worktree(&run.worktree)));
         cells.push(starter::cell(t, &run.started_by));
     }
-    cells.push(whole(cx, row, run));
+    cells.push(whole(cx, row, run, set));
     let bar_cells = widths.get(cells.len()).copied().unwrap_or(0);
     cells.push(instead(cx, run, bar_cells).unwrap_or_else(|| {
         Line::from(match run.parts.read() {
@@ -165,7 +242,7 @@ pub(super) fn cells(
     if !compact {
         cells.push(reused(cx, run));
     }
-    if cx.width == Width::Wide {
+    if set == Set::Wide {
         cells.extend(wide(cx, row, run));
     }
     cells
@@ -195,9 +272,9 @@ fn result(cx: &Cx<'_>, run: &CommandRun) -> Line<'static> {
 }
 
 /// The time, and a column for the mark of a slow run, so the digits stay under each other.
-fn whole(cx: &Cx<'_>, row: &Row, run: &CommandRun) -> Line<'static> {
+fn whole(cx: &Cx<'_>, row: &Row, run: &CommandRun, set: Set) -> Line<'static> {
     let t = cx.theme;
-    let gap = if cx.width == Width::Wide { " " } else { "" };
+    let gap = if set == Set::Wide { " " } else { "" };
     Line::from(vec![
         Span::raw(format!("{}{gap}", fmt::took(run.whole_ms))),
         match say::usual::marked(run, row.usual_ms) {
@@ -205,6 +282,70 @@ fn whole(cx: &Cx<'_>, row: &Row, run: &CommandRun) -> Line<'static> {
             false => Span::raw(" "),
         },
     ])
+}
+
+/// What a narrow list leaves to the detail: how it ended, where its time went, what it wrote and
+/// what it reused.
+pub(super) fn told_beside(
+    cx: &Cx<'_>,
+    row: &Row,
+    run: &CommandRun,
+    width: u16,
+) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let name = super::detail::NAME;
+    let cells = width.saturating_sub(name);
+    let bar = instead(cx, run, cells).unwrap_or_else(|| {
+        Line::from(match run.parts.read() {
+            Some(parts) => bar::phases(t, parts, cells),
+            None => bar::bar(t, None, cells),
+        })
+    });
+    let mut lines = vec![
+        label(t, "Result", name, result(cx, run).spans),
+        label(t, "Time went", name, bar.spans),
+    ];
+    if run.parts.read().is_some() && silent(run).is_none() {
+        lines.extend(
+            legend(cx, width.saturating_sub(name))
+                .into_iter()
+                .map(|l| label(t, "", name, l.spans)),
+        );
+    }
+    lines.push(label(t, "Wrote", name, written(cx, row, run).spans));
+    lines.extend(told_reused(cx, run));
+    lines
+}
+
+/// What the small set leaves to the detail: how many passes the run reused.
+pub(super) fn told_reused(cx: &Cx<'_>, run: &CommandRun) -> Vec<Line<'static>> {
+    vec![label(
+        cx.theme,
+        "Reused",
+        super::detail::NAME,
+        reused(cx, run).spans,
+    )]
+}
+
+/// The signs of the bar and their words, in as many lines as `width` needs.
+pub(super) fn legend(cx: &Cx<'_>, width: u16) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let mut lines = vec![Line::default()];
+    for phase in crate::theme::Phase::ALL {
+        let words = format!(" {}", phase.words());
+        let wide = fmt::cells(phase.glyph()) + fmt::cells(&words) + 2;
+        let line = lines.last_mut().expect("one line at least");
+        if !line.spans.is_empty() && line.width() + wide > usize::from(width) {
+            lines.push(Line::default());
+        }
+        let line = lines.last_mut().expect("one line at least");
+        if !line.spans.is_empty() {
+            line.push_span(Span::raw("  "));
+        }
+        line.push_span(Span::styled(phase.glyph(), t.phase(phase)));
+        line.push_span(t.span(Role::Dim, words));
+    }
+    lines
 }
 
 /// What it wrote. Nothing that could write makes it `—`, not 0.

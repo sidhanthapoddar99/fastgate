@@ -45,6 +45,28 @@ pub(super) fn head(cx: &Cx<'_>, range: Range) -> String {
     }
 }
 
+/// The fewest cells of a name: `everything else` whole.
+const NAME: u16 = 15;
+
+/// Whether only the range in view has a column, and the detail says the others: beside the
+/// detail, or where a column for every range would cut the names.
+pub(super) fn few(cx: &Cx<'_>) -> bool {
+    let every = of(cx, &ranges(cx));
+    let widths = crate::shell::layout::widths(&every, cx.list);
+    cx.narrow() || widths.first().is_some_and(|name| *name < NAME)
+}
+
+/// The ranges with a column in the table.
+pub(super) fn shown(cx: &Cx<'_>) -> Vec<Range> {
+    let all = ranges(cx);
+    if !few(cx) {
+        return all;
+    }
+    let picked = place(cx.scope.range);
+    let near = all.iter().rposition(|r| place(*r) <= picked).unwrap_or(0);
+    vec![all[near]]
+}
+
 /// The head of a range's column. Today's bytes of the disk go back to the last run before today.
 /// When whole days without a run lie between, the head says so, and is true of every row.
 fn named(cx: &Cx<'_>, range: Range) -> String {
@@ -65,8 +87,13 @@ fn named(cx: &Cx<'_>, range: Range) -> String {
 
 /// Every column of the table. A number has at most nine cells: `~9,999 GB`.
 pub(super) fn all(cx: &Cx<'_>) -> Vec<Column> {
+    of(cx, &shown(cx))
+}
+
+/// The columns with one for each of these ranges.
+fn of(cx: &Cx<'_>, ranges: &[Range]) -> Vec<Column> {
     let mut columns = vec![Column::rest("Who wrote")];
-    for range in ranges(cx) {
+    for &range in ranges {
         let head = named(cx, range);
         let width = fmt::cells(&head).max(9) as u16;
         columns.push(Column::right(NAMES[place(range)], width).headed(head));

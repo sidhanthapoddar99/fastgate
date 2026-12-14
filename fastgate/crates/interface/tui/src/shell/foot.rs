@@ -35,6 +35,21 @@ pub(super) fn keys(app: &App, buf: &mut Buffer, row: Rect) {
         };
         hints.remove(last);
     }
+    // Help and quit stand at the right edge, where they are found on every page.
+    let (right, left): (Vec<Hint>, Vec<Hint>) = hints
+        .into_iter()
+        .partition(|h| matches!(h.word.as_str(), "explain" | "help" | "quit"));
+    let right = hinted(t, right);
+    let room = row.width.saturating_sub(2);
+    lines_at(
+        buf,
+        row,
+        1,
+        [crate::widgets::ends(hinted(t, left), right, room)],
+    );
+}
+
+fn hinted(t: &crate::theme::Theme, hints: Vec<Hint>) -> Line<'static> {
     let mut line = Line::default();
     for hint in hints {
         if !line.spans.is_empty() {
@@ -43,7 +58,7 @@ pub(super) fn keys(app: &App, buf: &mut Buffer, row: Rect) {
         line.push_span(Span::styled(hint.key, t.bold()));
         line.push_span(t.span(Role::Dim, format!(" {}", hint.word)));
     }
-    lines_at(buf, row, 1, [line]);
+    line
 }
 
 fn width(hints: &[Hint]) -> usize {
@@ -136,6 +151,10 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
         if app.page.has_range() {
             hints.push(at(Act::Range, "range", 5));
         }
+        if app.page == Page::Analytics {
+            hints.push(at(Act::Tab(1), "tab", 2));
+            hints.extend(analytics_keys(app, &at));
+        }
         hints.push(at(Act::Explain, "explain", 3));
     }
     if let Some(word) = undoes(app) {
@@ -143,6 +162,16 @@ fn of_page(app: &App, at: impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
     }
     hints.push(at(Act::Quit, "quit", 1));
     hints
+}
+
+/// `m` and `b`, on the tabs whose graphs they change.
+fn analytics_keys(app: &App, at: &impl Fn(Act, &str, u8) -> Hint) -> Vec<Hint> {
+    use crate::model::look::Tab;
+    match app.scope.look.tab {
+        Tab::Runs => vec![at(Act::Measure, "count", 4), at(Act::Colour, "colours", 6)],
+        Tab::Agents | Tab::Activity => vec![at(Act::Measure, "count", 4)],
+        Tab::Summary | Tab::Machine => Vec::new(),
+    }
 }
 
 /// What Esc does on a page, when it does anything.

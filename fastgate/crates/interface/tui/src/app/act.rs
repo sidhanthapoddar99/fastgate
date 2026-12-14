@@ -31,6 +31,10 @@ pub(crate) enum Act {
     Target(i8),
     Failure(i8),
     Match(i8),
+    /// Analytics: the next tab, what its graphs count, what colours their bars.
+    Tab(i8),
+    Measure,
+    Colour,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -99,6 +103,9 @@ impl App {
                 }
             }
             Act::Match(by) => self.show_match(by),
+            Act::Tab(by) => self.look(|look| look.tab = look.tab.turned(by)),
+            Act::Measure => self.look(|look| look.measure = look.measure.next()),
+            Act::Colour => self.look(|look| look.colour = look.colour.next()),
         }
         Vec::new()
     }
@@ -170,8 +177,26 @@ impl App {
         self.need = Need::Person;
     }
 
+    /// A change of how Analytics is looked at. The keys mean nothing on the other pages.
+    fn look(&mut self, change: impl FnOnce(&mut crate::model::look::Look)) {
+        if self.page != Page::Analytics {
+            self.say("Only Analytics has tabs and graphs to switch.");
+            return;
+        }
+        change(&mut self.scope.look);
+        // A new tab starts at its own first row.
+        let state = self.state_mut();
+        (state.choice, state.top) = (Choice::Lead, 0);
+        self.need = Need::Person;
+    }
+
     fn range(&mut self) {
         let why = match self.page {
+            Page::Analytics => {
+                self.scope.look.days = self.scope.look.days.next();
+                self.need = Need::Person;
+                return;
+            }
             Page::Now => "Now shows this moment.",
             Page::Improve => "Improve always looks at 7 days, because one day holds too few runs.",
             Page::Setup => "Setup has no time range.",

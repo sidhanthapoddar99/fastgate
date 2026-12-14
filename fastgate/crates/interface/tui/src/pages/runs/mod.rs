@@ -6,15 +6,15 @@ mod explain;
 mod row;
 mod tiles;
 
-use crate::cx::{Cx, Width};
+use crate::cx::Cx;
 use crate::fmt;
 use crate::model::totals::{Range, outcomes};
 use crate::pages::{Copied, Detail, Enter, Fixed, Item, PageModel, Room, Section, Sort, Tile};
 use crate::say;
-use crate::theme::{Phase, Role};
+use crate::theme::Role;
 use crate::widgets::wrapped;
 use fastgate_status::{CommandRun, Commands};
-use ratatui::text::{Line, Span};
+use ratatui::text::Line;
 use row::Row;
 
 struct Runs {
@@ -95,28 +95,12 @@ impl PageModel for Runs {
         tiles::tiles(cx)
     }
 
-    /// The legend of the bars, and how much of the range the list holds.
-    fn intro(&self, cx: &Cx<'_>) -> Option<Line<'static>> {
-        let t = cx.theme;
-        if cx.width == Width::Compact || self.rows.is_empty() {
-            return None;
-        }
-        let mut line = Line::default();
-        for phase in Phase::ALL {
-            if !line.spans.is_empty() {
-                line.push_span(Span::raw("   "));
-            }
-            line.push_span(Span::styled(phase.glyph(), t.phase(phase)));
-            line.push_span(t.span(Role::Dim, format!(" {}", phase.words())));
-        }
-        if let Some(cut) = self.cut() {
-            line.push_span(t.span(Role::Dim, format!("   {cut}")));
-        }
-        Some(line)
-    }
-
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
-        vec![Section::list(row::columns(cx.width, self.old))]
+        vec![Section::new(
+            Some("Runs".into()),
+            true,
+            row::columns(cx, self.old),
+        )]
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {

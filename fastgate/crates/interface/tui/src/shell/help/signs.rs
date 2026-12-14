@@ -1,6 +1,5 @@
 //! The signs, bars and charts of the pages, each with what it says.
 
-use super::title;
 use crate::theme::{Phase, Role, Theme};
 use crate::widgets::{bar, filled, strip, wrapped};
 use ratatui::text::{Line, Span};
@@ -36,7 +35,6 @@ const SIGNS: [(&str, Role, &str); 10] = [
 
 pub(super) fn signs(t: &Theme, room: u16) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
-    title(t, "Signs", &mut lines);
     for (sign, role, means) in SIGNS {
         lines.extend(sample(t, vec![t.span(role, sign)], means, 9, room));
     }
@@ -46,7 +44,6 @@ pub(super) fn signs(t: &Theme, room: u16) -> Vec<Line<'static>> {
 /// Samples as the pages draw them, each with what it says.
 pub(super) fn bars(t: &Theme, room: u16) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
-    title(t, "Bars and charts", &mut lines);
     let phases = Phase::ALL.map(|p| Span::styled(p.glyph(), t.phase(p)));
     let words = Phase::ALL.map(Phase::words).join(", ");
     let dot = |text: String| vec![t.span(Role::Measure, text)];

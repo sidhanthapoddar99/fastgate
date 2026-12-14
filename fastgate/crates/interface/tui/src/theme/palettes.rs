@@ -11,6 +11,10 @@ pub(super) struct Palette {
     pub(super) bg: Rgb,
     /// Behind the selected row.
     pub(super) raised: Shade,
+    /// Inside a box and the side menu, a step above the ground.
+    pub(super) panel: Shade,
+    /// The edge of a box, and the empty part of a thin bar.
+    pub(super) border: Shade,
     pub(super) text: Rgb,
     pub(super) dim: Rgb,
     pub(super) faint: Rgb,
@@ -28,6 +32,8 @@ pub(super) struct Palette {
 pub(super) const VIOLET: Palette = Palette {
     bg: (14, 16, 22),
     raised: Shade((34, 39, 54), 235),
+    panel: Shade((19, 22, 30), 234),
+    border: Shade((44, 50, 68), 237),
     text: (214, 218, 228),
     dim: (139, 147, 167),
     faint: (84, 92, 112),
@@ -49,6 +55,8 @@ pub(super) const VIOLET: Palette = Palette {
 pub(super) const BLUE: Palette = Palette {
     bg: (10, 15, 26),
     raised: Shade((26, 40, 66), 235),
+    panel: Shade((14, 21, 36), 234),
+    border: Shade((36, 54, 86), 237),
     text: (212, 222, 238),
     dim: (134, 152, 182),
     faint: (78, 96, 128),
@@ -71,6 +79,8 @@ pub(super) const BLUE: Palette = Palette {
 pub(super) const GREEN: Palette = Palette {
     bg: (10, 18, 17),
     raised: Shade((26, 44, 41), 235),
+    panel: Shade((14, 24, 23), 233),
+    border: Shade((38, 60, 56), 236),
     text: (212, 226, 221),
     dim: (134, 160, 152),
     faint: (80, 104, 98),
@@ -92,6 +102,8 @@ pub(super) const GREEN: Palette = Palette {
 pub(super) const DARK: Palette = Palette {
     bg: (0, 0, 0),
     raised: Shade((36, 36, 36), 235),
+    panel: Shade((8, 8, 8), 232),
+    border: Shade((52, 52, 52), 236),
     text: (222, 222, 222),
     dim: (150, 150, 150),
     faint: (96, 96, 96),
@@ -114,6 +126,8 @@ pub(super) const DARK: Palette = Palette {
 pub(super) const GREY: Palette = Palette {
     bg: (16, 16, 16),
     raised: Shade((48, 48, 48), 236),
+    panel: Shade((22, 22, 22), 233),
+    border: Shade((64, 64, 64), 238),
     text: (220, 220, 220),
     dim: (150, 150, 150),
     faint: (98, 98, 98),

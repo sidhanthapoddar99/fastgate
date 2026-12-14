@@ -58,7 +58,7 @@ const ROWS: &[(KeyCode, Act)] = &[
 pub(crate) const TABLE: &[Key] = &[
     key(
         LISTS,
-        "1 to 7",
+        "1 to 8",
         "go to a page",
         &[
             (Char('1'), Act::Page(Page::Now)),
@@ -66,8 +66,9 @@ pub(crate) const TABLE: &[Key] = &[
             (Char('3'), Act::Page(Page::Errors)),
             (Char('4'), Act::Page(Page::Speed)),
             (Char('5'), Act::Page(Page::Disk)),
-            (Char('6'), Act::Page(Page::Improve)),
-            (Char('7'), Act::Page(Page::Setup)),
+            (Char('6'), Act::Page(Page::Analytics)),
+            (Char('7'), Act::Page(Page::Improve)),
+            (Char('8'), Act::Page(Page::Setup)),
         ],
     ),
     key(
@@ -160,8 +161,26 @@ pub(crate) const TABLE: &[Key] = &[
     key(
         PAGE,
         "t",
-        "today, 7 days, 30 days",
+        "today, 7 days, 30 days, and on Analytics 92 days",
         &[(Char('t'), Act::Range)],
+    ),
+    key(
+        PAGE,
+        "v",
+        "Analytics: the next tab, and V the one before",
+        &[(Char('v'), Act::Tab(1)), (Char('V'), Act::Tab(-1))],
+    ),
+    key(
+        PAGE,
+        "m",
+        "Analytics: count runs, tests run, time or processor hours",
+        &[(Char('m'), Act::Measure)],
+    ),
+    key(
+        PAGE,
+        "b",
+        "Analytics: colour the bars by who started them, by project or by result",
+        &[(Char('b'), Act::Colour)],
     ),
     key(BOTH, "c", "copy the command", &[(Char('c'), Act::Copy)]),
     key(

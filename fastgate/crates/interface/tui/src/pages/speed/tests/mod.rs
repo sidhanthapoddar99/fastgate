@@ -4,8 +4,12 @@ use crate::testing::{Stage, blank, committed, fresh, story};
 use fastgate_status::{Commands, Part, Status, TargetDay};
 
 const SMALL: (u16, u16) = (80, 24);
-const FULL: (u16, u16) = (120, 40);
-const WIDE: (u16, u16) = (160, 48);
+/// The list beside the detail is narrow at 120 columns, so it leaves facts to the detail.
+const BESIDE: (u16, u16) = (120, 40);
+/// The list has its full set of columns beside the detail from about 240 columns.
+const FULL: (u16, u16) = (240, 50);
+/// And the threads and what a run wrote from about 300.
+const WIDE: (u16, u16) = (300, 60);
 
 /// The story with its kept commands changed.
 fn changed(change: impl FnOnce(&mut Commands)) -> Status {
@@ -40,15 +44,29 @@ fn line<'a>(screen: &'a str, with: &str) -> &'a str {
     found.unwrap_or_else(|| panic!("no line has {with:?}:\n{screen}"))
 }
 
+/// The selected row of a project, with its project's dot where the list draws one, and
+/// without the menu and the detail that stand on the same line.
+fn selected<'a>(screen: &'a str, project: &str) -> &'a str {
+    let (plain, dotted) = (format!("▌{project} "), format!("▌● {project} "));
+    let row = |l: &'a str| l.contains(&plain) || l.contains(&dotted);
+    let found = screen
+        .lines()
+        .find(|l| row(l))
+        .and_then(|l| l.split('│').find(|c| row(c)));
+    found.unwrap_or_else(|| panic!("no selected row of {project}:\n{screen}"))
+}
+
 /// The first row of the list: the selected one.
 fn first(screen: &str) -> &str {
-    line(screen, "▌ fastgate ")
+    selected(screen, "fastgate")
 }
 
 /// How many cells of Friday's bar are built, tested and neither.
 fn bar(doc: &Status) -> [usize; 3] {
     let screen = page(doc.clone(), FULL, "");
-    let friday = line(&screen, "   Fri  ");
+    // The list's rows stand on the same lines, left of the detail.
+    let friday = line(&screen, " Fri  ");
+    let friday = friday.split(" Fri  ").nth(1).unwrap_or_default();
     ['▓', '█', '─'].map(|c| friday.matches(c).count())
 }
 
@@ -56,11 +74,11 @@ fn bar(doc: &Status) -> [usize; 3] {
 fn the_page_at_each_size() {
     let size = |size: (u16, u16)| format!("{} by {}", size.0, size.1);
     let of = |at| (size(at), page(story(), at, ""));
-    let sizes = [SMALL, FULL, WIDE, (200, 60)];
+    let sizes = [SMALL, BESIDE, (160, 48), (200, 60)];
     let mut screens: Vec<(String, String)> = sizes.map(of).into();
     for (name, doc, at, keys) in [
-        ("30 days", story(), FULL, "t"),
-        ("a check", story(), FULL, "end"),
+        ("30 days", story(), BESIDE, "t"),
+        ("a check", story(), BESIDE, "end"),
         ("nothing could be read", blank(), SMALL, ""),
         ("a new machine", fresh(), SMALL, ""),
     ] {
@@ -98,7 +116,7 @@ fn time_that_nobody_split_is_unknown() {
     });
     let screen = page(doc, FULL, "");
     assert!(first(&screen).contains("unknown"), "{screen}");
-    assert!(line(&screen, "   Fri  ").contains("╌╌"), "{screen}");
+    assert!(line(&screen, " Fri  ").contains("╌╌"), "{screen}");
 }
 
 #[test]
@@ -109,7 +127,7 @@ fn a_target_that_mostly_waits_is_not_said_to_only_test() {
         }))
     };
     let [_, tested, neither] = tests(3);
-    assert!(neither > 2 * tested && tested > 0);
+    assert!(neither > 2 * tested && tested > 0, "{tested} {neither}");
     assert_eq!(tests(10)[2], 0);
 }
 
@@ -155,7 +173,7 @@ fn each_range_names_what_it_compares_with() {
         ("t", "Against 30 days before"),
         ("t t", "Against the day before"),
     ] {
-        line(&page(story(), FULL, keys), head);
+        line(&page(story(), FULL, keys), &head.to_uppercase());
     }
     let month = page(story(), FULL, "t");
     line(&month, "Each week");
@@ -187,7 +205,7 @@ fn too_few_runs_have_no_usual_time_and_say_how_many_there_are() {
 #[test]
 fn enter_shows_the_runs_of_the_selected_target() {
     let screen = page(story(), FULL, "down enter");
-    line(&screen, "[2 Runs]");
+    line(&screen, "▌Runs ");
 }
 
 #[test]
@@ -221,4 +239,28 @@ fn a_check_has_no_tests_to_list() {
     let screen = page(story(), FULL, "end c");
     line(&screen, "A check has no tests to list.");
     assert!(!screen.contains("Slowest tests"), "{screen}");
+}
+
+#[test]
+fn beside_the_detail_the_row_leaves_its_facts_to_the_detail() {
+    let screen = page(story(), BESIDE, "");
+    let row = first(&screen);
+    assert!(row.contains("2m 52s") && row.contains("▲ 41s"), "{row}");
+    assert!(
+        !row.contains("slower"),
+        "the words are the detail's:\n{row}"
+    );
+    for (name, value) in [
+        ("Against   ", "▲ 41s slower, 31%"),
+        ("Slow runs ", "4m 10s"),
+        ("Runs      ", "63"),
+        ("Saved     ", "2h 05m"),
+    ] {
+        line(&screen, &format!("{name}{value}"));
+    }
+    assert!(line(&screen, "Split     ▓").contains("▓ built █ tested"));
+    // A long test name has a line of its own, so no word of it is cut.
+    line(&screen, "queue::admission::a_full_machine_waits");
+    line(&screen, "usual 14s  newest 14s");
+    assert!(!screen.contains('…'), "{screen}");
 }

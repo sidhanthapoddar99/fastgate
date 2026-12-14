@@ -11,15 +11,16 @@ fn a_little_shows_and_almost_all_is_not_all() {
     let t = t();
     let b = |share, cells| plain(&bar(&t, share, cells));
     assert_eq!(b(Some(0.0), 4), "────");
-    assert_eq!(b(Some(0.0001), 4), "▏───");
-    assert_eq!(b(Some(0.5), 4), "██──");
-    assert_eq!(b(Some(0.999), 4), "███▉");
-    assert_eq!(b(Some(1.0), 4), "████");
-    assert_eq!(b(Some(7.0), 4), "████");
+    assert_eq!(b(Some(0.0001), 4), "╸───");
+    assert_eq!(b(Some(0.5), 4), "━━──");
+    assert_eq!(b(Some(0.999), 4), "━━━╸");
+    assert_eq!(b(Some(1.0), 4), "━━━━");
+    assert_eq!(b(Some(7.0), 4), "━━━━");
     assert_eq!(b(None, 9), "unknown╌╌");
     assert_eq!(b(None, 4), "unk…");
     assert_eq!(b(Some(f64::NAN), 9), "unknown╌╌");
-    assert_eq!(b(Some(0.3), 1), "▎");
+    assert_eq!(b(Some(0.3), 1), "╸");
+    assert_eq!(b(Some(0.999), 1), "╸", "one cell of almost all is not all");
     assert_eq!(b(Some(0.3), 0), "");
 }
 
@@ -27,11 +28,19 @@ fn a_little_shows_and_almost_all_is_not_all() {
 fn a_late_run_ends_in_marks_and_one_without_a_usual_time_has_no_bar() {
     let t = t();
     let a = |now, usual, cells| plain(&against(&t, now, usual, cells));
-    assert_eq!(a(41, Some(30), 18), "█████████████!!!!!");
-    assert_eq!(a(30, Some(30), 4), "████", "on time is not late");
+    assert_eq!(a(41, Some(30), 18), "━━━━━━━━━━━━━━━━━!");
+    // The part past the usual time is in the colour of slower, and the `!` says so in words.
+    let late = against(&t, 41, Some(30), 18);
+    let within: usize = late
+        .iter()
+        .filter(|s| s.style == t.style(Role::Info))
+        .map(|s| s.content.chars().count())
+        .sum();
+    assert_eq!(within, 13, "the usual time is 30 of 41");
+    assert_eq!(a(30, Some(30), 4), "━━━━", "on time is not late");
     assert_eq!(
         a(1_000_001, Some(1_000_000), 4),
-        "███!",
+        "━━━!",
         "a little late shows"
     );
     assert_eq!(a(50, None, 4), "    ");

@@ -22,10 +22,6 @@ impl Shown {
         self.item(row).map_or(0, |item| item.group)
     }
 
-    pub(crate) fn groups(&self) -> Vec<usize> {
-        (0..self.rows.len()).map(|r| self.group_of(r)).collect()
-    }
-
     /// The identity of every listed row.
     pub(super) fn keys(&self) -> Vec<&RowKey> {
         self.rows
@@ -84,6 +80,10 @@ impl App {
         let cases = self.page == Page::Speed;
         if cases != (before == Page::Speed) {
             effects.push(Effect::ReadCases(cases));
+        }
+        let activity = self.page == Page::Analytics;
+        if activity != (before == Page::Analytics) {
+            effects.push(Effect::ReadActivity(activity));
         }
         let row = self.position();
         let row = row.and_then(|row| self.shown.as_ref()?.item(row));

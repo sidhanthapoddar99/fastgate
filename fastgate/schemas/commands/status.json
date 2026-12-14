@@ -463,6 +463,79 @@
         {"$ref": "#/$defs/not_read"}
       ]
     },
+    "activity_bucket": {
+      "type": "object",
+      "required": ["age", "day", "hour", "starter", "project", "runs", "passed", "failed", "not_run", "interrupted", "whole_ms", "waited_ms", "built_ms", "tested_ms", "parts_unknown", "tests", "tests_unknown", "reused", "saved_ms", "saved_unknown", "cpu_ms", "cpu_unknown", "reserved_most", "reserved_unknown", "peak_most", "peak_unknown", "waited_memory"],
+      "properties": {
+        "age": {"type": "integer", "minimum": 0},
+        "day": {"type": "string"},
+        "hour": {"oneOf": [{"type": "integer", "minimum": 0, "maximum": 23}, {"type": "null"}]},
+        "starter": {"type": "string"},
+        "project": {"type": "string"},
+        "runs": {"type": "integer", "minimum": 0},
+        "passed": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0},
+        "not_run": {"type": "integer", "minimum": 0},
+        "interrupted": {"type": "integer", "minimum": 0},
+        "whole_ms": {"type": "integer", "minimum": 0},
+        "waited_ms": {"type": "integer", "minimum": 0},
+        "built_ms": {"type": "integer", "minimum": 0},
+        "tested_ms": {"type": "integer", "minimum": 0},
+        "parts_unknown": {"type": "integer", "minimum": 0},
+        "tests": {"type": "integer", "minimum": 0},
+        "tests_unknown": {"type": "integer", "minimum": 0},
+        "reused": {"type": "integer", "minimum": 0},
+        "saved_ms": {"type": "integer", "minimum": 0},
+        "saved_unknown": {"type": "integer", "minimum": 0},
+        "cpu_ms": {"type": "integer", "minimum": 0},
+        "cpu_unknown": {"type": "integer", "minimum": 0},
+        "reserved_most": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "reserved_unknown": {"type": "integer", "minimum": 0},
+        "peak_most": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "peak_unknown": {"type": "integer", "minimum": 0},
+        "waited_memory": {"type": "integer", "minimum": 0}
+      },
+      "description": "One local hour (hour set) or day (hour null) of one starter in one project. A sum leaves out what its _unknown counts; reserved_most and peak_most are the largest single values, null when none was recorded."
+    },
+    "starter_sums": {
+      "type": "object",
+      "required": ["days", "starter", "runs", "failed", "sessions", "runs_in_sessions", "gap_ms", "to_green", "everything", "no_cache", "args_unknown", "same_again"],
+      "properties": {
+        "days": {"enum": [1, 7, 30, 92]},
+        "starter": {"type": "string"},
+        "runs": {"type": "integer", "minimum": 0},
+        "failed": {"type": "integer", "minimum": 0},
+        "sessions": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "runs_in_sessions": {"type": "integer", "minimum": 0},
+        "gap_ms": {"oneOf": [{"type": "integer", "minimum": 0}, {"type": "null"}]},
+        "to_green": {"oneOf": [{"type": "number", "minimum": 0}, {"type": "null"}]},
+        "everything": {"type": "integer", "minimum": 0},
+        "no_cache": {"type": "integer", "minimum": 0},
+        "args_unknown": {"type": "integer", "minimum": 0},
+        "same_again": {"type": "integer", "minimum": 0}
+      },
+      "description": "One starter over the last days, today included. sessions, gap_ms and to_green are null when no run gave them."
+    },
+    "part_activity": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["state", "read_at_ms", "oldest_ms", "keep_days", "hours", "days", "starters", "left_out"],
+          "properties": {
+            "state": {"const": "read"},
+            "read_at_ms": {"type": "integer", "minimum": 0},
+            "oldest_ms": {"oneOf": [{"type": "integer"}, {"type": "null"}]},
+            "keep_days": {"type": "integer", "minimum": 0},
+            "hours": {"type": "array", "items": {"$ref": "#/$defs/activity_bucket"}},
+            "days": {"type": "array", "items": {"$ref": "#/$defs/activity_bucket"}},
+            "starters": {"type": "array", "items": {"$ref": "#/$defs/starter_sums"}},
+            "left_out": {"type": "integer", "minimum": 0}
+          },
+          "description": "The kept commands added up per local hour (today and the 6 days before) and day, starter and project, newest first. left_out counts the oldest buckets the bound left out."
+        },
+        {"$ref": "#/$defs/not_read"}
+      ]
+    },
     "worktree": {
       "type": "object",
       "required": ["root", "project", "targets", "changes_by_commit"],
@@ -598,6 +671,7 @@
         },
         "commands": {"$ref": "#/$defs/part_commands"},
         "disks": {"$ref": "#/$defs/part_disks"},
+        "activity": {"$ref": "#/$defs/part_activity"},
         "config": {
           "$ref": "#/$defs/part_config"
         },

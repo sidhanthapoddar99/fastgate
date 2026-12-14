@@ -30,6 +30,34 @@ fn line<'a>(screen: &'a str, text: &str) -> &'a str {
     found.unwrap_or_else(|| panic!("no {text:?} in\n{screen}"))
 }
 
+/// The words of a named line of a detail with the lines they wrap onto, which stand under the
+/// name's column with nothing in it.
+pub(super) fn told(screen: &str, name: &str) -> String {
+    let lines: Vec<Vec<char>> = screen.lines().map(|l| l.chars().collect()).collect();
+    let found = lines.iter().enumerate().find_map(|(row, l)| {
+        let text: String = l.iter().collect();
+        let at = text.find(name)?;
+        Some((row, text[..at].chars().count()))
+    });
+    let (row, col) = found.unwrap_or_else(|| panic!("no {name:?} in\n{screen}"));
+    let part =
+        |l: &Vec<char>| -> String { l.iter().skip(col).take_while(|c| **c != '│').collect() };
+    let mut said = part(&lines[row]).trim_end().to_owned();
+    for l in &lines[row + 1..] {
+        let next = part(l);
+        let under = next.chars().take(NAME).all(|c| c == ' ');
+        if !under || next.trim().is_empty() {
+            break;
+        }
+        said.push(' ');
+        said.push_str(next.trim());
+    }
+    said
+}
+
+/// The cells of the names of a detail's lines.
+const NAME: usize = 13;
+
 #[test]
 fn every_screen_is_as_committed() {
     let at = |name: &str, doc, keys: &str, w, h| {
@@ -84,7 +112,7 @@ fn a_run_with_no_usual_time_has_no_bar_and_says_so() {
 
 #[test]
 fn a_slot_number_is_never_cut() {
-    let tree = "/home/dev/projects/studio/.worktrees/slot-12";
+    let tree = "/home/dev/projects/harbor/.worktrees/slot-12";
     let doc = with(|q| q.running[0].worktree = tree.into());
     let screen = Stage::new(doc).screen(80, 24);
     assert!(line(&screen, "api").contains("slot-12"), "{screen}");
@@ -101,7 +129,7 @@ fn another_reason_stands_in_the_queues_words_with_runs_by_name() {
     let screen = Stage::new(doc).screen(180, 48);
     let row = line(&screen, "web  ");
     assert!(
-        row.contains("studio · api in slot-3 is reserving room"),
+        row.contains("harbor · api in slot-3 is reserving room"),
         "{screen}"
     );
     assert!(row.contains("unknown"), "{screen}");
@@ -120,13 +148,24 @@ fn what_stops_every_start_stands_over_the_rest() {
     });
     for width in [80, 120] {
         let screen = Stage::new(doc.clone()).screen(width, 24);
+        // The detail's first line, after who started it where the box's edge has no room for that.
         let rows: Vec<&str> = screen.lines().collect();
         let title = rows.iter().position(|l| l.contains("first in line"));
-        let next = rows[title.expect("a title") + 1];
-        assert!(next.contains("! No"), "{screen}");
-        assert!(next.contains("available memory is 3.0 GiB"), "{screen}");
+        let mut next = title.expect("a title") + 1;
+        if rows[next].contains("started by") {
+            next += 1;
+        }
+        assert!(rows[next].contains("! No"), "{screen}");
+        // The whole reason, over as many lines as it takes.
+        let detail = |l: &str| l.rsplit('│').nth(1).unwrap_or_default().trim().to_owned();
+        let said = format!("{} {}", detail(rows[next]), detail(rows[next + 1]));
+        assert!(said.contains("available memory is 3.0 GiB"), "{said}");
+        assert!(said.contains("below the reserve of 16.0 GiB"), "{said}");
+        let tile = line(&screen, "! 1 over");
         assert!(
-            screen.contains("can start"),
+            ["! nothing can start", "! none can start", "! no starts"]
+                .iter()
+                .any(|w| tile.contains(w)),
             "the key number says it too\n{screen}"
         );
     }
@@ -140,7 +179,7 @@ fn a_run_whose_command_is_gone_is_called_stuck() {
     stage.press("up");
     let screen = stage.screen(120, 40);
     assert!(
-        line(&screen, "gate        slot-4").contains("! stuck"),
+        line(&screen, "! stuck  ●").contains("gate      slot-4"),
         "{screen}"
     );
     assert!(screen.contains("! 1 stuck"), "{screen}");
@@ -173,7 +212,7 @@ fn entries_that_cannot_be_read_are_said_and_explained() {
     });
     let mut stage = Stage::new(doc);
     let screen = stage.screen(120, 40);
-    assert!(screen.contains("! 1 unreadable"), "{screen}");
+    assert!(screen.contains("! 1 cannot be read"), "{screen}");
     stage.press("?");
     assert!(stage.screen(120, 40).contains("the file ends too early"));
 }
@@ -191,8 +230,8 @@ fn the_mark_follows_a_run_that_starts() {
         q.running.push(run);
     }));
     let screen = stage.screen(120, 40);
-    let marked = line(&screen, "▌ ⠦");
-    assert!(marked.contains("fastgate   fastgate    slot-1"), "{screen}");
+    let marked = line(&screen, "▌⠦");
+    assert!(marked.contains("● fastgate   fastgate  slot-1"), "{screen}");
 }
 
 #[test]
@@ -214,10 +253,10 @@ fn copy_never_ends_a_run() {
 fn the_project_filter_hides_the_others_and_says_so() {
     let mut stage = Stage::new(story());
     stage.styled(120, 40);
-    stage.press("p cswap enter");
+    stage.press("p lumen enter");
     let screen = stage.screen(120, 40);
-    assert!(screen.contains("Nothing of cswap is running."), "{screen}");
-    assert!(!screen.contains("studio"), "{screen}");
+    assert!(screen.contains("Nothing of lumen is running."), "{screen}");
+    assert!(!screen.contains("harbor"), "{screen}");
 }
 
 #[test]

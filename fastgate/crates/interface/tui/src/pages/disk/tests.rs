@@ -40,15 +40,33 @@ fn line<'a>(screen: &'a str, with: &str) -> &'a str {
     found.unwrap_or_else(|| panic!("no line with {with:?} in\n{screen}"))
 }
 
+/// So wide that the table has a column for every range, and the detail its sentence on its top
+/// edge.
+const WIDE: (u16, u16) = (240, 50);
+
 /// The cells of a row of the table, without its name.
 fn numbers(screen: &str, name: &str) -> Vec<String> {
     let table = screen.lines().skip_while(|l| !l.contains("Who wrote"));
-    let rows = table.map(|l| l.trim_start_matches([' ', '▌']));
-    let mut rests = rows.filter_map(|l| l.strip_prefix(name));
-    let rest = rests.find(|rest| rest.starts_with("  "));
+    let rest = table.flat_map(|l| row_rest(l, name)).next();
     let rest = rest.unwrap_or_else(|| panic!("no row {name:?} in\n{screen}"));
     let cells = rest.split("  ").map(str::trim).filter(|c| !c.is_empty());
     cells.map(str::to_owned).collect()
+}
+
+/// What follows `name` at the start of a row of a box, up to the box's edge.
+fn row_rest<'a>(line: &'a str, name: &str) -> Option<&'a str> {
+    let starts = |at: usize| {
+        ["│ ", "│▌", "● "]
+            .iter()
+            .any(|edge| line[..at].ends_with(edge))
+    };
+    let mut found = line
+        .match_indices(name)
+        .map(|(at, _)| at)
+        .filter(|at| starts(*at));
+    let rest =
+        found.find_map(|at| Some(&line[at + name.len()..]).filter(|r| r.starts_with("  ")))?;
+    rest.split('│').next()
 }
 
 #[test]
@@ -79,7 +97,7 @@ fn the_screens_are_as_committed() {
 
 #[test]
 fn the_projects_and_everything_else_add_up_to_the_whole_disk() {
-    let screen = at(&story(), "5", (120, 40));
+    let screen = at(&story(), "5", WIDE);
     for (column, whole) in [(0, 611.0), (1, 4870.0)] {
         let number = |name: &str| -> f64 {
             let text = &numbers(&screen, name)[column];
@@ -87,19 +105,20 @@ fn the_projects_and_everything_else_add_up_to_the_whole_disk() {
             let text: String = text.chars().filter(digit).collect();
             text.parse().expect("a number")
         };
-        let parts = ["studio", "fastgate", "agent-ks", "cswap", "docs-site"];
+        let parts = ["harbor", "fastgate", "notebook", "lumen", "docs-site"];
         let sum: f64 = parts.into_iter().map(number).sum();
         assert_eq!(number("the whole disk"), whole);
         assert!((sum + number("everything else") - whole).abs() < 1.5);
     }
-    assert!(line(&screen, " everything else ").contains("71%"));
+    assert!(line(&screen, "│ everything else ").contains("71%"));
 }
 
 #[test]
 fn with_two_disks_no_share_is_worked_out() {
-    let screen = at(&sample(), "5 end", (120, 40));
+    let screen = at(&sample(), "5 end", WIDE);
     let else_ = numbers(&screen, "everything else");
     assert!(else_[..2].iter().all(|n| n == "unknown"), "{else_:?}");
+    // The fixture of the status document names its project so.
     assert!(!numbers(&screen, "studio").join(" ").contains('%'));
     assert!(line(&screen, "the whole of nvme0n1").contains("1,313 GB+"));
     let says = at(&sample(), "5 ?", (120, 40));
@@ -113,7 +132,7 @@ fn with_two_disks_no_share_is_worked_out() {
 fn a_day_that_was_counted_in_part_is_at_least_and_gives_no_rest() {
     let mut doc = story();
     disk(&mut doc).days[2].partial = true;
-    let screen = at(&doc, "5", (120, 40));
+    let screen = at(&doc, "5", WIDE);
     assert_eq!(
         numbers(&screen, "the whole disk")[..2],
         ["611 GB", "4,870 GB+"]
@@ -122,12 +141,12 @@ fn a_day_that_was_counted_in_part_is_at_least_and_gives_no_rest() {
         numbers(&screen, "everything else")[..2],
         ["~429 GB", "unknown"]
     );
-    assert!(line(&screen, "   Thu ").contains("655 GB+"), "{screen}");
+    assert!(honest::day(&screen, "Thu").contains("655 GB+"), "{screen}");
 }
 
 #[test]
 fn a_disk_that_is_counted_later_than_the_runs_gives_no_rest() {
-    let screen = at(&story(), "5", (120, 40));
+    let screen = at(&story(), "5", WIDE);
     assert_eq!(numbers(&screen, "everything else")[2], "unknown");
     assert_eq!(numbers(&screen, "the whole disk")[2], "4,870 GB+");
     let says = at(&story(), "5 end up ?", (120, 40));
@@ -154,7 +173,7 @@ fn a_disk_says_its_wear_or_why_it_cannot() {
     disk(&mut doc).wear = Part::Unknown {
         why: "udisks is not running".into(),
     };
-    let screen = at(&doc, "5", (120, 40));
+    let screen = at(&doc, "5", WIDE);
     assert!(screen.contains("udisks is not running"), "{screen}");
     assert!(!screen.contains("% used"), "{screen}");
 }

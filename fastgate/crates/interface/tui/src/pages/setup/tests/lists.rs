@@ -1,6 +1,6 @@
 //! A list is one setting, and the tile that counts the settings.
 
-use super::stage;
+use super::{line, stage};
 use crate::testing::story;
 use fastgate_status::{Part, Status};
 
@@ -32,14 +32,19 @@ fn with_lists() -> Status {
 
 #[test]
 fn a_list_is_one_setting() {
-    let screen = |keys: &str| stage(with_lists(), keys, 160, 48).screen(160, 48);
+    // Wide enough for the whole command on one line of the detail.
+    let screen = |keys: &str| stage(with_lists(), keys, 200, 50).screen(200, 50);
     let all = screen("");
     assert!(all.contains("65  "), "63 and two lists, not 14 more\n{all}");
     assert_eq!(all.matches("target.api.command").count(), 1, "{all}");
     let row = screen("/ target.api.command enter");
     // In the order of the list, where 10 comes after 9.
-    let command = "cargo nextest run --profile ci -E 'not slow' --jobs 4 a b --no-fail-fast";
+    let command = "cargo nextest run --profile ci -E 'not slow' --jobs 4 a b";
     assert!(row.contains(command), "{row}");
+    assert!(
+        line(&row, "--no-fail-fast").contains("              --no-fail-fast"),
+        "{row}"
+    );
     assert!(row.contains("fastgate.toml:40"), "{row}");
     assert!(
         row.contains("fastgate config explain target.api.command"),
@@ -63,7 +68,7 @@ fn the_number_of_changed_settings_is_never_cut() {
                 ..more.clone()
             }));
     }
-    for (width, said) in [(80, "1,263 changed"), (120, "1,263 changed from default")] {
+    for (width, said) in [(80, "1,263 changed"), (160, "1,263 changed from default")] {
         let screen = stage(doc.clone(), "", width, 24).screen(width, 24);
         assert!(screen.contains(said), "{screen}");
     }

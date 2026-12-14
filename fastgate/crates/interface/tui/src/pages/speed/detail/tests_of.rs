@@ -34,6 +34,11 @@ fn listed(row: &Row) -> Result<Vec<&CaseTimes>, String> {
     }
 }
 
+/// Whether it has tests of its own to list.
+pub(super) fn any(row: &Row) -> bool {
+    listed(row).is_ok()
+}
+
 /// The head and the tests, in at most `rows` lines.
 pub(super) fn block(cx: &Cx<'_>, row: &Row, width: u16, rows: usize) -> Vec<Line<'static>> {
     let t = cx.theme;
@@ -48,6 +53,11 @@ pub(super) fn block(cx: &Cx<'_>, row: &Row, width: u16, rows: usize) -> Vec<Line
         }
     };
     let name = width.saturating_sub(NUMBERS);
+    // Where a name would be cut beside its numbers, each test takes two lines instead.
+    let cut = |test: &&CaseTimes| short(&test.case_id, usize::from(name)) != test.case_id;
+    if tests.iter().take(rows.saturating_sub(1)).any(cut) {
+        return stacked(cx, head, &tests, (width, rows));
+    }
     let mut head = filled(head, name, Side::Left);
     head.push_span(t.span(Role::Dim, format!("{:>9}{:>9}", "Usual", "Newest")));
     let lines = tests.into_iter().take(rows.saturating_sub(1)).map(|test| {
@@ -59,6 +69,30 @@ pub(super) fn block(cx: &Cx<'_>, row: &Row, width: u16, rows: usize) -> Vec<Line
         line
     });
     std::iter::once(head).chain(lines).collect()
+}
+
+/// Each name on a line of its own, and its numbers under it.
+fn stacked(
+    cx: &Cx<'_>,
+    head: Line<'static>,
+    tests: &[&CaseTimes],
+    (width, rows): (u16, usize),
+) -> Vec<Line<'static>> {
+    let t = cx.theme;
+    let mut lines = vec![head];
+    for test in tests.iter().take(rows.saturating_sub(1) / 2) {
+        lines.push(Line::raw(short(&test.case_id, usize::from(width))));
+        let mut numbers = Line::from(vec![
+            t.span(Role::Dim, "  usual "),
+            Span::raw(usual(test)),
+            t.span(Role::Dim, "  newest "),
+            Span::raw(fmt::took(test.last_ms)),
+            Span::raw("  "),
+        ]);
+        numbers.push_span(moved(cx, test));
+        lines.push(numbers);
+    }
+    lines
 }
 
 fn usual(test: &CaseTimes) -> String {

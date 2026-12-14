@@ -23,7 +23,8 @@ pub(super) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
         c,
         days: total(of(c)),
     });
-    let small = cx.width == Width::Compact;
+    // The tiles span the page, so they follow its width and not the list's.
+    let small = cx.page == Width::Compact;
     let width = |small_one: u16, wide: u16| if small { small_one } else { wide };
     // The first stands one column from the edge and the last ends one before it.
     let parts: [(&str, u16, Tell<(), Sums<'_>>); 5] = [
@@ -33,13 +34,34 @@ pub(super) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
         ("Written to disk", width(22, 23), written),
         ("Tests not repeated", 20, saved),
     ];
-    pages::tiles(cx, &[], &sums, &parts[..if small { 4 } else { 5 }])
+    let mut parts = parts[..if small { 4 } else { 5 }].to_vec();
+    // Tiles the row does not hold at their own widths each take an even share of it, which is
+    // what the frame then draws.
+    let widths: Vec<u16> = parts.iter().map(|part| part.1).collect();
+    if !cx.tiles_hold(&widths) {
+        // Short titles leave the numbers room; the one that says what reuse gives stays whole.
+        for part in &mut parts {
+            part.0 = match part.0 {
+                "Usual whole time" => "Usual time",
+                "Written to disk" => "Written",
+                other => other,
+            };
+        }
+        let titles: Vec<&str> = parts.iter().map(|part| part.0).collect();
+        let rooms = cx.tile_rooms(&titles);
+        parts
+            .iter_mut()
+            .zip(rooms)
+            .for_each(|(part, room)| part.1 = room);
+    }
+    pages::tiles(cx, &[], &sums, &parts)
 }
 
 /// The newest run of the project, whatever the range is.
 fn last(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
     let Some(run) = sums.c.runs.iter().find(|r| cx.shows(&r.project)) else {
-        return (Line::raw("none"), Line::raw("no run is kept yet"));
+        let words = fitting(&["no run is kept yet", "none kept"], room);
+        return (Line::raw("none"), Line::raw(words));
     };
     let (sign, _, role) = outcome(&run.result);
     let took = fmt::took(run.whole_ms);
@@ -122,7 +144,8 @@ fn usual(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
 
 fn written(cx: &Cx<'_>, _: &[()], Sums { days, .. }: &Sums<'_>, room: usize) -> Told {
     if days.runs == 0 {
-        return (Line::raw("none"), Line::raw("no target ran"));
+        let words = fitting(&["no target ran", "none ran"], room);
+        return (Line::raw("none"), Line::raw(words));
     }
     say::sum(cx.theme, &days.written, fmt::disk, room, || {
         let runs = fmt::count(days.runs, "target run", "target runs");
@@ -130,10 +153,13 @@ fn written(cx: &Cx<'_>, _: &[()], Sums { days, .. }: &Sums<'_>, room: usize) -> 
     })
 }
 
-fn saved(_: &Cx<'_>, _: &[()], Sums { days, .. }: &Sums<'_>, _: usize) -> Told {
+fn saved(_: &Cx<'_>, _: &[()], Sums { days, .. }: &Sums<'_>, room: usize) -> Told {
     let sum = &days.saved_ms;
     let value = match () {
-        () if days.reused == 0 => return (Line::raw("none"), Line::raw("nothing reused")),
+        () if days.reused == 0 => {
+            let words = fitting(&["nothing reused", "none reused"], room);
+            return (Line::raw("none"), Line::raw(words));
+        }
         () if sum.unknown() => UNKNOWN.to_owned(),
         () if sum.exact() => fmt::took(sum.known),
         () => format!("at least {}", fmt::took(sum.known)),

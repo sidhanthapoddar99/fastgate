@@ -1,20 +1,24 @@
 //! Draws one frame from the app's state. It changes nothing and works nothing out: what is
 //! listed was settled when the state changed.
 
-mod bars;
+pub(crate) mod bars;
 mod foot;
 pub(crate) mod help;
 pub(crate) mod layout;
+mod machine;
+pub(crate) mod menu;
+pub(crate) mod opened;
 mod picker;
 pub(crate) mod table;
 
 use crate::app::App;
 use crate::app::mode::Mode;
 use crate::cx::Cx;
-use crate::pages::opened;
+use crate::pages::{Detail, Room};
 use crate::theme::{Role, Theme};
 use crate::widgets;
-use layout::{Body, Frame, INDENT};
+use crate::widgets::panel::{self, Head};
+use layout::{Body, Frame, INDENT, inner_room};
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
@@ -46,29 +50,28 @@ fn frame(app: &App, buf: &mut Buffer) {
         return;
     }
     let frame = Frame::of(app.size);
-    bars::page_bar(app, buf, frame.bar);
+    bars::head(app, buf, frame.head);
     bars::late(app, buf, frame.late);
+    menu::draw(app, buf, frame.menu, frame.named());
+    let title = app.page.title();
     match (&app.mode, app.mode.opened(), app.cx()) {
         (Mode::Explaining { top, .. }, _, Some(_)) => {
-            bars::question(app, buf, frame.question);
-            let lines = help::lines(app).into_iter().skip(*top);
-            lines_at(buf, frame.page, 0, lines);
+            bars::title(app, buf, frame.title, "Help");
+            help::draw(app, buf, frame.page, *top);
         }
-        (_, Some(run), Some(cx)) => {
-            let room = layout::opened_room(app.size);
-            lines_at(buf, frame.opened, 0, opened::lines(&cx, run, room));
-        }
+        (_, Some(run), Some(cx)) => opened::draw(&cx, run, buf, &frame),
         (Mode::Picking(picker), _, Some(_)) => {
-            bars::question(app, buf, frame.question);
-            picker::draw(t, picker, buf, frame.page);
+            bars::title(app, buf, frame.title, title);
+            let head = Head::new("Projects").focused(true);
+            let inner = panel::draw(t, buf, frame.page, &head);
+            picker::draw(t, picker, buf, inner);
         }
         (_, _, Some(cx)) => {
-            bars::question(app, buf, frame.question);
-            bars::tiles(app, &cx, buf, frame.tiles);
+            bars::title(app, buf, frame.title, title);
             body(app, &cx, buf);
         }
         (_, _, None) => {
-            bars::question(app, buf, frame.question);
+            bars::title(app, buf, frame.title, title);
             reading(app, buf, frame.page);
         }
     }
@@ -80,42 +83,80 @@ fn body(app: &App, cx: &Cx<'_>, buf: &mut Buffer) {
     let (Some(body), Some(shown)) = (Body::of(app), &app.shown) else {
         return;
     };
-    if body.intro.height > 0
-        && let Some(intro) = shown.model.intro(cx)
+    if body.tiles.height > 0 {
+        bars::tiles(cx, shown.model.tiles(cx), buf, body.tiles);
+    }
+    if body.graph.height > 0
+        && let Some(graph) = shown
+            .model
+            .graph(cx, inner_room(body.graph), app.selected())
     {
-        lines_at(buf, body.intro, INDENT, [intro]);
+        boxed(cx.theme, buf, body.graph, graph);
     }
     table::draw(app, cx, &body, buf);
     if let Some(at) = app.selected().filter(|_| body.detail.height > 0) {
-        detail(app, cx, &body, at, buf);
+        let make = |room| shown.model.detail(cx, at, room);
+        spilled(cx.theme, buf, body.detail, make);
     }
-    let room = crate::pages::Room {
-        width: body.below.width.saturating_sub(INDENT + 1),
-        rows: body.below.height,
-    };
-    if room.rows > 0 {
-        lines_at(buf, body.below, INDENT, shown.model.below(cx, room));
+    if body.below.height > 0
+        && let Some(below) = shown.model.below(cx, inner_room(body.below))
+    {
+        boxed(cx.theme, buf, body.below, below);
     }
 }
 
-/// `▌`, the title and what it says at the right edge, and the lines under it.
-fn detail(app: &App, cx: &Cx<'_>, body: &Body, at: usize, buf: &mut Buffer) {
-    let Some(shown) = &app.shown else {
-        return;
+/// A detail in its box: the title on the edge, what it says at the right, and its lines.
+pub(crate) fn boxed(t: &Theme, buf: &mut Buffer, area: Rect, detail: Detail) {
+    let head = Head {
+        title: detail.title,
+        note: detail.right,
+        focused: false,
     };
-    let (area, room) = (body.detail, body.detail_room());
-    let indent = area.width - room.width - u16::from(area.x == 0);
-    let detail = shown.model.detail(cx, at, room);
-    let mark = cx.theme.span(Role::Accent, "▌");
-    buf.set_span(area.x + indent - 2, area.y, &mark, 1);
-    let mut title = detail.title;
-    title.style = cx.theme.bold().patch(title.style);
-    let title = widgets::ends(title, detail.right, room.width);
-    put(buf, area.x + indent, area.y, room.width, title);
-    let lines = detail.lines.into_iter().take(usize::from(room.rows));
-    for (y, line) in (area.y + 1..area.bottom()).zip(lines) {
-        put(buf, area.x + indent, y, room.width, line);
+    let inner = panel::draw(t, buf, area, &head);
+    panel::fill(buf, inner, detail.lines);
+}
+
+/// A detail whose head may be longer than the top edge of its box. Then the head stands inside,
+/// as the box's first lines, and the page is asked again for the rows that are left, so that no
+/// word of it is cut. The edge keeps a word that says what the box is.
+pub(crate) fn spilled(t: &Theme, buf: &mut Buffer, area: Rect, make: impl Fn(Room) -> Detail) {
+    let room = inner_room(area);
+    let detail = make(room);
+    let head = Head {
+        title: detail.title.clone(),
+        note: detail.right.clone(),
+        focused: false,
+    };
+    let (title_fits, note_fits) = panel::on_edge(&head, area.width);
+    if note_fits {
+        return boxed(t, buf, area, detail);
     }
+    let mut inside = Vec::new();
+    if !title_fits {
+        let words = crate::widgets::plain(&detail.title.spans);
+        let lines = crate::widgets::wrapped(t, Role::Text, &words, room.width);
+        inside.extend(lines.into_iter().map(|line| line.patch_style(t.bold())));
+    }
+    if detail.right.width() > 0 {
+        let note = crate::widgets::plain(&detail.right.spans);
+        inside.extend(crate::widgets::wrapped(t, Role::Dim, &note, room.width));
+    }
+    let left = room
+        .rows
+        .saturating_sub(u16::try_from(inside.len()).unwrap_or(u16::MAX));
+    let detail = make(Room { rows: left, ..room });
+    let title = match title_fits {
+        true => detail.title,
+        false => Line::raw("Selected"),
+    };
+    let head = Head {
+        title,
+        note: Line::default(),
+        focused: false,
+    };
+    let inner = panel::draw(t, buf, area, &head);
+    inside.extend(detail.lines);
+    panel::fill(buf, inner, inside);
 }
 
 /// Lines from the top of the area, one column free at its right edge when they are moved in.

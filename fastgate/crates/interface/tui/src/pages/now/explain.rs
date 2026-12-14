@@ -3,7 +3,7 @@
 
 use super::live::{self, Left, Starts};
 use super::row::wait::starts;
-use super::{Row, say, tiles};
+use super::{Row, say};
 use crate::cx::Cx;
 use crate::fmt;
 use fastgate_status::{QueueView, Running, Waiting};
@@ -145,7 +145,7 @@ fn machine(cx: &Cx<'_>, said: &mut Said) {
         let text = format!("at least: {runs} could not be measured.");
         said.push(("fastgate's part".into(), text));
     }
-    match tiles::disk_rate(cx) {
+    match cx.disk_rate() {
         Ok(None) => said.push((
             "Writing to disk".into(),
             "unknown: a speed needs two readings.".into(),

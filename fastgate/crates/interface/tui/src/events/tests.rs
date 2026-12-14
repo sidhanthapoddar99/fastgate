@@ -79,10 +79,10 @@ fn a_theme_chosen_just_before_the_end_is_saved() {
     let mut done = false;
     let picks = move |hands: Hands| -> Box<dyn FnMut(&str)> {
         Box::new(move |frame| {
-            if frame.contains("5 Disk") && !frame.contains("Reading") && !done {
+            if frame.contains("Disk") && !frame.contains("Reading") && !done {
                 done = true;
                 let enter = || pressed(KeyCode::Enter);
-                let to_theme = "7/theme".chars().map(key);
+                let to_theme = "8/theme".chars().map(key);
                 for press in to_theme.chain([enter(), enter(), key('q')]) {
                     hands.mail.send(press).expect("the loop listens");
                 }
@@ -131,7 +131,7 @@ fn a_key_acts_on_the_row_that_was_drawn_not_on_one_that_came_with_it() {
                 step = 1;
                 hands.press('2');
             }
-            1 if frame.contains("[2 Runs]") => {
+            1 if frame.contains("How did each run go") => {
                 step = 2;
                 let mut doc = story();
                 if let Some(Part::Read(c)) = &mut doc.commands {
@@ -147,6 +147,6 @@ fn a_key_acts_on_the_row_that_was_drawn_not_on_one_that_came_with_it() {
         })
     };
     let played = play(NEVER, copies, real);
-    let drawn = "cd /home/dev/projects/studio/.worktrees/slot-2 && fastgate gate --all";
+    let drawn = "cd /home/dev/projects/harbor/.worktrees/slot-2 && fastgate gate --all";
     assert_eq!(played.sent, [osc52(drawn)]);
 }

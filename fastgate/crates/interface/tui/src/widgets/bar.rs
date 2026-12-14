@@ -1,4 +1,5 @@
-//! Bars. One value over a rail, past its limit, the parts of a run, and the lane of a time line.
+//! Bars. One value as a thin line over a rail, parts of a whole side by side, a run past its
+//! usual time, the parts of a run, and the lane of a time line.
 
 use crate::fmt::{self, UNKNOWN, share_out};
 use crate::theme::{Phase, Role, Theme};
@@ -6,8 +7,9 @@ use fastgate_status::CommandParts;
 use ratatui::style::Style;
 use ratatui::text::Span;
 
-const EIGHTHS: [&str; 8] = ["", "▏", "▎", "▍", "▌", "▋", "▊", "▉"];
-const FULL: &str = "█";
+const LINE: &str = "━";
+/// Half a cell of a thin line, so a small share still shows.
+const HALF: &str = "╸";
 const RAIL: &str = "─";
 const NOT_KNOWN: &str = "╌";
 const PAST: &str = "!";
@@ -24,11 +26,11 @@ fn shown(spans: Vec<Span<'static>>) -> Vec<Span<'static>> {
         .collect()
 }
 
-/// Eighth blocks over a thin rail. Anything above 0 shows, and only all of it fills the last
-/// eighth. `None` gives `unknown╌╌`.
+/// A thin line over a rail. Anything above 0 shows, and only all of it fills the last cell.
+/// `None` gives `unknown╌╌`.
 pub(crate) fn bar(t: &Theme, share: Option<f64>, cells: u16) -> Vec<Span<'static>> {
-    let cells = usize::from(cells);
     let Some(share) = share.filter(|s| s.is_finite()) else {
+        let cells = usize::from(cells);
         let word = fmt::fit(UNKNOWN, cells);
         let rest = cells - fmt::cells(&word);
         return shown(vec![
@@ -36,18 +38,40 @@ pub(crate) fn bar(t: &Theme, share: Option<f64>, cells: u16) -> Vec<Span<'static
             run(t.rail(), NOT_KNOWN, rest),
         ]);
     };
-    let whole = cells * 8;
-    let filled = (share.clamp(0.0, 1.0) * whole as f64) as usize;
-    let filled = filled.max(usize::from(share > 0.0)).min(whole);
-    let (full, part) = (filled / 8, EIGHTHS[filled % 8]);
-    let rest = cells - full - usize::from(!part.is_empty());
-    let mut text = FULL.repeat(full);
-    text.push_str(part);
-    shown(vec![t.span(Role::Measure, text), run(t.rail(), RAIL, rest)])
+    parts(t, &[(share, t.style(Role::Measure))], cells)
 }
 
-/// Against the usual time, with `!` past it: then the whole bar is the time so far. `None`:
-/// spaces, because there is nothing to measure against.
+/// Shares of one whole side by side, each in its own colour, and the rail for the rest. Each
+/// share above 0 shows at least half a cell.
+pub(crate) fn parts(t: &Theme, shares: &[(f64, Style)], cells: u16) -> Vec<Span<'static>> {
+    let halves = usize::from(cells) * 2;
+    // Almost all is not all: the last half cell stays empty until the shares make the whole.
+    let whole: f64 = shares.iter().map(|(s, _)| s.clamp(0.0, 1.0)).sum();
+    let most = halves.saturating_sub(usize::from(whole < 1.0));
+    let mut spans = Vec::new();
+    let mut used = 0;
+    for (share, style) in shares {
+        let share = share.clamp(0.0, 1.0);
+        let mut n = (share * halves as f64).round() as usize;
+        n = n
+            .max(usize::from(share > 0.0))
+            .min(most.saturating_sub(used));
+        // A half cell is drawn only at the end of the whole line, where nothing follows it.
+        let (full, half) = (n / 2, n % 2);
+        let mut text = LINE.repeat(full);
+        if half == 1 {
+            text.push_str(HALF);
+        }
+        spans.push(Span::styled(text, *style));
+        used += (full + half) * 2;
+    }
+    let rest = (halves.saturating_sub(used)) / 2;
+    spans.push(run(t.track(), RAIL, rest));
+    shown(spans)
+}
+
+/// Against the usual time, in the colour of a run that goes on, with `!` past it: then the whole
+/// bar is the time so far. `None`: spaces, because there is nothing to measure against.
 pub(crate) fn against(
     t: &Theme,
     now_ms: u64,
@@ -58,14 +82,23 @@ pub(crate) fn against(
         return shown(vec![Span::raw(" ".repeat(usize::from(cells)))]);
     };
     if now_ms <= usual {
-        return bar(t, Some(now_ms as f64 / usual as f64), cells);
+        return parts(
+            t,
+            &[(now_ms as f64 / usual as f64, t.style(Role::Info))],
+            cells,
+        );
     }
     let cells = usize::from(cells);
+    if cells == 0 {
+        return Vec::new();
+    }
     let within = (usual as f64 / now_ms as f64 * cells as f64) as usize;
     let within = within.min(cells.saturating_sub(1));
+    // Past its usual time the line goes on in the colour of slower, and one sign says so.
     shown(vec![
-        run(t.style(Role::Measure), FULL, within),
-        run(t.past(), PAST, cells - within),
+        run(t.style(Role::Info), LINE, within),
+        run(t.past(), LINE, cells - within - 1),
+        run(t.past(), PAST, 1),
     ])
 }
 

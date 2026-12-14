@@ -15,9 +15,8 @@ use ratatui::text::{Line, Span};
 const DAYS: usize = 7;
 const THICK: &str = "█";
 const THIN: &str = "━";
-/// The cells of a number, and those of `Whole disk`.
-const NUMBER: u16 = 9;
-const WHOLE: u16 = 10;
+/// Under so many cells the bars say too little to be drawn.
+const FEWEST: u16 = 6;
 
 /// One line per day. The disk is left out when a part of fastgate's writes went to another one.
 pub(super) fn each_day(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>> {
@@ -31,51 +30,113 @@ pub(super) fn each_day(cx: &Cx<'_>, row: &Row, width: u16) -> Vec<Line<'static>>
     let (own, all) = (each(cx, project), each(cx, None));
     let most = (0..DAYS).map(|at| took[at].map_or(0, |t| t.bytes).max(all[at].known));
     let top = most.max().unwrap_or(0);
-    let names: Vec<Line<'static>> = (0..DAYS).map(|at| day(cx, back(at), took[at])).collect();
-    let cells = Cells::of(&names, project.is_some(), disk.is_some(), width);
+    let rows: Vec<[Line<'static>; 4]> = (0..DAYS)
+        .map(|at| {
+            let [own, all] = [own[at], all[at]].map(|sum| ours(cx, &sum, back(at)));
+            [day(cx, back(at), took[at]), own, all, whole(cx, took[at])]
+        })
+        .collect();
+    let heads = |whole: &str| {
+        [
+            dim(cx, "Day"),
+            dim(cx, &row.name),
+            dim(cx, "fastgate"),
+            dim(cx, whole),
+        ]
+    };
+    // The numbers are never cut: the bars give way first, then the long head of the disk's.
+    let wide = Cells::of(
+        &heads("Whole disk"),
+        &rows,
+        project.is_some(),
+        disk.is_some(),
+        width,
+    );
+    let (head, cells) = match wide.fits(width) {
+        true => (heads("Whole disk"), wide),
+        false => {
+            let head = heads("Disk");
+            let cells = Cells::of(&head, &rows, project.is_some(), disk.is_some(), width);
+            (head, cells)
+        }
+    };
+    let [day_head, own_head, all_head, whole_head] = head;
     let mut lines = vec![cells.line([
-        dim(cx, "Day"),
-        dim(cx, &row.name),
-        dim(cx, "fastgate"),
+        day_head,
+        own_head,
+        all_head,
         legend(cx, disk.is_some()),
-        dim(cx, "Whole disk"),
+        whole_head,
     ])];
-    lines.extend(names.into_iter().enumerate().map(|(at, name)| {
-        let bar = stacked(cx, all[at].known, took[at], top, cells.chart);
-        let [own, all] = [own[at], all[at]].map(|sum| ours(cx, &sum, back(at)));
-        cells.line([name, own, all, bar, whole(cx, took[at])])
-    }));
+    lines.extend(
+        rows.into_iter()
+            .enumerate()
+            .map(|(at, [name, own, fastgate, whole])| {
+                let bar = stacked(cx, all[at].known, took[at], top, cells.chart);
+                cells.line([name, own, fastgate, bar, whole])
+            }),
+    );
     lines
 }
 
-/// The cells of each part of a line. A part that says nothing here has none.
+/// The cells of each part of a line, as wide as its widest text. A part that says nothing here
+/// has none.
 struct Cells {
     day: u16,
     own: u16,
+    all: u16,
     chart: u16,
     whole: u16,
 }
 
 impl Cells {
-    fn of(names: &[Line<'static>], project: bool, disk: bool, width: u16) -> Self {
-        let day = names.iter().map(Line::width).max().unwrap_or(0) as u16;
-        let own = if project { NUMBER } else { 0 };
-        let whole = if disk { WHOLE } else { 0 };
-        let apart = 2 * (2 + u16::from(project) + u16::from(disk));
-        let chart = width.saturating_sub(day + own + NUMBER + whole + apart);
+    fn of(
+        head: &[Line<'static>; 4],
+        rows: &[[Line<'static>; 4]],
+        project: bool,
+        disk: bool,
+        width: u16,
+    ) -> Self {
+        let widest = |at: usize| {
+            let all = std::iter::once(&head[at]).chain(rows.iter().map(|row| &row[at]));
+            u16::try_from(all.map(Line::width).max().unwrap_or(0)).unwrap_or(u16::MAX)
+        };
+        // The project's own head gives way to its numbers, as a name may be long.
+        let own = match project {
+            true => rows
+                .iter()
+                .map(|row| row[1].width())
+                .max()
+                .unwrap_or(0)
+                .max(4) as u16,
+            false => 0,
+        };
+        let whole = if disk { widest(3) } else { 0 };
+        let (day, all) = (widest(0), widest(2));
+        let apart = 2 * (1 + u16::from(project) + u16::from(disk));
+        let left = width.saturating_sub(day + own + all + whole + apart + 2);
+        let chart = if left >= FEWEST { left } else { 0 };
         Self {
             day,
             own,
+            all,
             chart,
             whole,
         }
+    }
+
+    /// Whether the numbers and their heads fit in `width`.
+    fn fits(&self, width: u16) -> bool {
+        let parts = [self.own, self.all, self.chart, self.whole];
+        let gaps: u16 = parts.iter().filter(|w| **w > 0).map(|_| 2).sum();
+        self.day + parts.iter().sum::<u16>() + gaps <= width
     }
 
     fn line(&self, [day, own, fastgate, bar, whole]: [Line<'static>; 5]) -> Line<'static> {
         let mut out = filled(day, self.day, Side::Left);
         for (cell, width, side) in [
             (own, self.own, Side::Right),
-            (fastgate, NUMBER, Side::Right),
+            (fastgate, self.all, Side::Right),
             (bar, self.chart, Side::Left),
             (whole, self.whole, Side::Right),
         ] {

@@ -75,7 +75,7 @@ pub(super) struct Suggestion {
     pub(super) key: RowKey,
     /// What to change.
     pub(super) change: String,
-    /// The target, as `studio · api`, or the folder.
+    /// The target, as `harbor · api`, or the folder.
     pub(super) place: String,
     pub(super) unit: Option<Unit>,
     pub(super) saves: Saved,

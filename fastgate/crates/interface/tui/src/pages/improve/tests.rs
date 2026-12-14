@@ -8,7 +8,7 @@ use crate::testing::{Stage, blank, committed, fresh, story};
 use fastgate_status::{Commands, ConfigRow, ConfigView, Insight, Part, ProjectInsights, Status};
 
 const FASTGATE: &str = "fastgate-77ab01cd23ef";
-const STUDIO: &str = "studio-3c1d2e4f5a6b";
+const STUDIO: &str = "harbor-3c1d2e4f5a6b";
 
 fn commands(doc: &mut Status) -> &mut Commands {
     match &mut doc.commands {
@@ -74,20 +74,43 @@ fn at(doc: &Status, keys: &str, (width, height): (u16, u16)) -> String {
     s.screen(width, height)
 }
 
-/// The rows of the table, as their cells.
+/// Wide enough that the list beside the detail has its Where, time, disk and evidence columns.
+const ROOMY: (u16, u16) = (240, 48);
+
+/// The rows of the list, as their cells: the text of its box under the column heads.
 fn rows(screen: &str) -> Vec<String> {
-    let mut lines = screen.lines().skip_while(|l| !l.contains("Where"));
+    let mut lines = screen.lines().skip_while(|l| !l.contains(" CHANGE "));
     lines.next();
-    let rows = lines.take_while(|l| !l.trim().is_empty());
-    rows.map(|l| l.trim_start_matches([' ', '▌']).to_owned())
+    // The menu's box, then the list's.
+    let inside = |l: &str| l.split('│').nth(3).map(str::to_owned);
+    let rows = lines.map_while(inside).take_while(|l| !l.trim().is_empty());
+    rows.map(|l| l.trim().trim_start_matches(['▌', ' ']).to_owned())
         .collect()
+}
+
+/// The text of each column of boxes, its lines joined, so words that wrap read as one line.
+fn said(screen: &str) -> String {
+    let mut columns: Vec<Vec<&str>> = Vec::new();
+    for line in screen.lines() {
+        for (at, part) in line.split('│').enumerate() {
+            if columns.len() <= at {
+                columns.push(Vec::new());
+            }
+            columns[at].push(part);
+        }
+    }
+    let joined = columns.iter().map(|parts| {
+        let words = parts.iter().flat_map(|part| part.split_whitespace());
+        words.collect::<Vec<_>>().join(" ")
+    });
+    joined.collect::<Vec<_>>().join("\n")
 }
 
 #[test]
 fn the_screens_are_as_committed() {
     let one = |doc: &Status, name: &str, size: (u16, u16)| {
         let name = format!("{name} {}x{}", size.0, size.1);
-        (name, at(doc, "6", size))
+        (name, at(doc, "7", size))
     };
     let full = story();
     committed(
@@ -100,7 +123,7 @@ fn the_screens_are_as_committed() {
             one(&reusing(), "a pass to reuse", (120, 40)),
             (
                 "an unused folder 80x24".into(),
-                at(&full, "6 down down", (80, 24)),
+                at(&full, "7 down down", (80, 24)),
             ),
             one(&blank(), "blank", (80, 24)),
             one(&fresh(), "fresh", (80, 24)),

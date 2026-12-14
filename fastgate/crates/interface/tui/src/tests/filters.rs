@@ -8,16 +8,16 @@ use fastgate_status::Part;
 #[test]
 fn every_word_must_match_and_the_count_says_how_many_do() {
     let mut s = Stage::new(story());
-    s.press("2 / FAILED space stu");
+    s.press("2 / FAILED space har");
     let screen = s.screen(120, 40);
     let rows = listed(&mut s).len();
     assert!(rows > 0 && rows < 16);
     assert!(screen.contains(&format!("{rows} of 16 match")), "{screen}");
-    assert!(screen.contains("find: FAILED stu▏"), "{screen}");
+    assert!(screen.contains("find: FAILED har▏"), "{screen}");
     s.press("enter");
     assert!(
         s.screen(120, 40)
-            .contains(&format!("find: FAILED stu   {rows} of 16 match"))
+            .contains(&format!("find: FAILED har   {rows} of 16 match"))
     );
     s.press("/ ctrl+w ctrl+w space space");
     assert_eq!(listed(&mut s).len(), 16, "spaces alone look for nothing");
@@ -73,9 +73,9 @@ fn p_and_enter_give_only_this_folder_and_again_everything() {
     s.press("p");
     let screen = s.screen(120, 40);
     assert!(!screen.contains("this folder"), "{screen}");
-    assert!(screen.contains("▌ all projects"), "{screen}");
-    s.press("cs enter");
-    assert_eq!(place(&mut s).1.as_deref(), Some("cswap-1f2e3d4c5b6a"));
+    assert!(screen.contains("▌  all projects"), "{screen}");
+    s.press("lu enter");
+    assert_eq!(place(&mut s).1.as_deref(), Some("lumen-1f2e3d4c5b6a"));
 }
 
 #[test]
@@ -97,11 +97,11 @@ fn two_projects_of_one_name_show_a_piece_of_their_id() {
             .iter_mut()
             .filter(|r| r.project.starts_with("docs-site"))
         {
-            run.project = "studio-99ff00112233".into();
+            run.project = "harbor-99ff00112233".into();
         }
     }
     let mut s = Stage::new(doc);
-    s.press("2 p studio space 99");
+    s.press("2 p harbor space 99");
     assert_eq!(s.app().place(), crate::app::keys::Where::Typing);
     let screen = s.screen(120, 40);
     assert!(screen.contains("99ff"), "{screen}");
@@ -134,8 +134,8 @@ fn the_list_of_projects_stands_still_while_it_is_open() {
 fn t_says_why_where_it_changes_nothing() {
     for (page, why) in [
         ("1", "Now shows"),
-        ("6", "Improve always"),
-        ("7", "Setup has no"),
+        ("7", "Improve always"),
+        ("8", "Setup has no"),
     ] {
         let mut s = Stage::new(story());
         s.press(page);
@@ -162,14 +162,20 @@ fn a_sort_shows_at_its_head_and_after_the_last_comes_the_pages_own_order() {
     s.press("2");
     let own = listed(&mut s);
     s.press("s");
-    assert!(s.screen(120, 40).contains("Started▾"));
+    assert!(s.screen(120, 40).contains("STARTED▾"));
     s.press("s");
-    assert!(s.screen(120, 40).contains("Project▴"));
+    assert!(s.screen(120, 40).contains("PROJECT▴"));
     s.press("s s s s");
     assert_eq!(listed(&mut s), own);
     s.press("S");
-    assert!(s.screen(120, 40).contains("Wrote▾"), "the other way round");
-    s.press("7 s");
+    let wide = s.screen(240, 40);
+    assert!(wide.contains("WROTE▾"), "the other way round: {wide}");
+    let narrow = s.screen(120, 40);
+    assert!(
+        narrow.contains("sorted by wrote▾"),
+        "a sort the list has no room for: {narrow}"
+    );
+    s.press("8 s");
     assert_eq!(said(s.app()), "This page has one order.");
 }
 

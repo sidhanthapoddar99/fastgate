@@ -5,10 +5,9 @@ use crate::fmt::{self, UNKNOWN};
 use crate::model::runs::{Silent, run_usual, run_written, runs_like, silent};
 use crate::model::speed::middle;
 use crate::model::sum::{Ratio, Sum, ratio};
-use crate::pages::{Side, Told};
+use crate::pages::{Tile, Told};
 use crate::say::{self, fitting};
 use crate::theme::Role;
-use crate::widgets::filled;
 use fastgate_status::{CaseCounts, CommandRun, TargetCost};
 use ratatui::text::{Line, Span};
 
@@ -43,7 +42,15 @@ fn whole(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
     if say::usual::marked(run, usual) {
         value.push_span(cx.theme.span(Role::Warn, " ▲"));
     }
-    (value, Line::raw(say::usual::brief(run, usual, cells)))
+    // A tile too narrow for the whole sentence has a shorter one, never a cut word.
+    let context = match usual {
+        None => crate::say::fitting(
+            &["no usual time yet", "no usual time", "no usual yet"],
+            cells,
+        ),
+        Some(_) => say::usual::brief(run, usual, cells),
+    };
+    (value, Line::raw(context))
 }
 
 fn tests(cx: &Cx<'_>, run: &CommandRun, _: usize) -> Told {
@@ -102,7 +109,7 @@ fn written(cx: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
             .filter(Sum::exact)
             .map(|s| s.known)
             .collect();
-        let usual = middle(&like).map(|usual| format!("usual is {}", fmt::disk(usual)));
+        let usual = middle(&like).map(|usual| format!("usual {}", fmt::disk(usual)));
         usual.unwrap_or_else(|| "to disk".into())
     })
 }
@@ -140,45 +147,34 @@ fn memory(_: &Cx<'_>, run: &CommandRun, cells: usize) -> Told {
     told(fitting(&value, cells), fitting(&by, cells))
 }
 
-/// How wide each number is, the first ones in a narrow window.
-fn widths(width: u16) -> &'static [u16] {
-    match width {
-        118.. => &[26, 26, 22, 22, 22],
-        98.. => &[26, 26, 24, 22],
-        _ => &[19, 23, 18, 18],
-    }
-}
-
 type Tell = fn(&Cx<'_>, &CommandRun, usize) -> Told;
 const FACTS: [(&str, Tell); 5] = [
-    ("WHOLE TIME", whole),
-    ("TESTS", tests),
-    ("WRITTEN", written),
-    ("MOST MEMORY", memory),
-    ("THREADS KEPT BUSY", busy),
+    ("Whole time", whole),
+    ("Tests", tests),
+    ("Written", written),
+    ("Most memory", memory),
+    ("Busy threads", busy),
 ];
 
-/// The key numbers side by side, with what to hold them against.
-pub(super) fn lines(cx: &Cx<'_>, run: &CommandRun, width: u16) -> [Line<'static>; 3] {
-    let t = cx.theme;
-    let mut lines = <[Line<'static>; 3]>::default();
-    for (at, ((label, tell), width)) in FACTS.iter().zip(widths(width)).enumerate() {
-        let (value, context) = match silent(run) {
-            // A run that was stopped too early tells only its time.
-            Some(Silent::BeforeWork) if at > 0 => told("—", "no target ran"),
-            Some(_) if at > 0 => told(UNKNOWN, "not recorded"),
-            _ => tell(cx, run, usize::from(width - 2)),
-        };
-        let dim = t.style(Role::Dim);
-        let texts = [(Line::raw(*label), dim), (value, t.bold()), (context, dim)];
-        for (line, (text, style)) in lines.iter_mut().zip(texts) {
-            let text = filled(text, width - 2, Side::Left);
-            line.extend(text.spans.into_iter().map(|span| {
-                let own = style.patch(span.style);
-                span.style(own)
-            }));
-            line.push_span(Span::raw("  "));
-        }
-    }
-    lines
+/// The key numbers, each with what to hold it against: four in a narrow window, else five.
+pub(super) fn tiles(cx: &Cx<'_>, run: &CommandRun) -> Vec<Tile> {
+    let count = if cx.page == crate::cx::Width::Compact {
+        4
+    } else {
+        5
+    };
+    let room = cx.tile_room(count);
+    let facts = FACTS.iter().take(usize::from(count)).enumerate();
+    let told = facts.map(|(at, (_, tell))| match silent(run) {
+        // A run that was stopped too early tells only its time.
+        Some(Silent::BeforeWork) if at > 0 => told("—", "no target ran"),
+        Some(_) if at > 0 => told(UNKNOWN, "not recorded"),
+        _ => tell(cx, run, room),
+    });
+    let heads: Vec<(&str, u16)> = FACTS
+        .iter()
+        .take(usize::from(count))
+        .map(|(label, _)| (*label, 0))
+        .collect();
+    Tile::row(&heads, told)
 }

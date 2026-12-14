@@ -200,7 +200,7 @@ impl Found {
 
 const SEPARATORS: [char; 2] = ['/', '\\'];
 
-/// The checkout and the slot of a path such as `/work/studio/.worktrees/slot-3`.
+/// The checkout and the slot of a path such as `/work/harbor/.worktrees/slot-3`.
 fn split_slot(path: &str) -> Option<(&str, &str)> {
     let path = path.trim_end_matches(SEPARATORS);
     let (folder, slot) = path.rsplit_once(SEPARATORS)?;
@@ -208,7 +208,7 @@ fn split_slot(path: &str) -> Option<(&str, &str)> {
     Some((main, slot))
 }
 
-/// The name and the ID of `studio-3c1d2e4f5a6b`. A name a person chose has no ID.
+/// The name and the ID of `harbor-3c1d2e4f5a6b`. A name a person chose has no ID.
 fn split_id(project: &str) -> (&str, &str) {
     match project.rsplit_once('-') {
         Some((name, id))

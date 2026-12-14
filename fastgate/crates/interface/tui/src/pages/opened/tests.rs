@@ -76,10 +76,36 @@ fn seen(screen: &str) -> Vec<usize> {
         .collect()
 }
 
+/// What stands inside the right-most box of a line: after its left edge and before its right one.
+fn inside(line: &str) -> Option<&str> {
+    let end = line.rfind('│')?;
+    let start = line[..end].rfind('│')?;
+    Some(&line[start + '│'.len_utf8()..end])
+}
+
+/// Each of the words is on the screen, on one line or wrapped over the lines of one box.
 fn says(screen: &str, words: &[&str]) {
+    let flowing = flowing(screen);
     for word in words {
-        assert!(screen.contains(word), "{word:?} is missing\n{screen}");
+        let found = screen.contains(word) || flowing.contains(word);
+        assert!(found, "{word:?} is missing\n{screen}");
     }
+}
+
+/// The words inside the page's boxes, each line's joined to the next one's by a space.
+fn flowing(screen: &str) -> String {
+    let inside = |l: &str| {
+        let parts: Vec<&str> = l.split('│').collect();
+        // The last part is after the page's right edge; the one before it is inside the box.
+        let at = parts.len().saturating_sub(2);
+        parts.get(at).map_or("", |p| p.trim()).to_owned()
+    };
+    let lines: Vec<String> = screen
+        .lines()
+        .map(inside)
+        .filter(|l| !l.is_empty())
+        .collect();
+    lines.join(" ")
 }
 
 #[test]
@@ -122,8 +148,9 @@ fn a_target_without_a_start_has_a_time_and_no_bar() {
     });
     let screen = opened(doc, FULL, None).screen(120, 40);
     let row = |name: &str| {
+        let rows = screen.lines().filter_map(inside);
         let start = |l: &&str| l.trim_start_matches([' ', '▌']).starts_with(name);
-        screen.lines().find(start).unwrap_or_default().to_owned()
+        rows.into_iter().find(start).unwrap_or_default().to_owned()
     };
     let api = row("api  ");
     assert!(api.contains("2m 56s") && !api.contains(['▓', '█']), "{api}");
@@ -158,9 +185,9 @@ fn the_title_names_the_page_that_the_way_back_leads_to() {
     let mut stage = Stage::new(story());
     stage.styled(120, 40);
     stage.press("3 enter");
-    says(&stage.screen(120, 40), &["Errors › studio"]);
+    says(&stage.screen(120, 40), &["Errors › harbor"]);
     stage.press("esc 2 enter");
-    says(&stage.screen(120, 40), &["Runs › studio"]);
+    says(&stage.screen(120, 40), &["Runs › harbor"]);
 }
 
 #[test]

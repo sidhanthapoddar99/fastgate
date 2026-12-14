@@ -30,24 +30,62 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
         usize::from(width).saturating_sub(fmt::cells(&title) + 2),
     );
     let beside = width >= BESIDE;
+    let foot = command(row).map(|c| command_lines(cx, c, width, !beside));
+    let foot = foot.unwrap_or_default();
+    let left_out = left_out(cx, row, (width, rows), foot.len());
     let days = match rows {
         DAYS.. => days::block(cx, row, if beside { HALF - 4 } else { width.min(76) }),
         _ => Vec::new(),
     };
-    let Some(command) = command(row) else {
-        return Detail::new(cx, title, right, days);
-    };
-    let mut lines = match (days.is_empty(), beside) {
+    if foot.is_empty() {
+        let mut lines = joined(left_out, days);
+        lines.truncate(rows);
+        return Detail::new(cx, title, right, lines);
+    }
+    let mut lines = match (days.is_empty(), beside && left_out.is_empty()) {
         (false, true) => halves(days, tests_of::block(cx, row, width - HALF, 8), HALF),
-        _ => above(cx, row, days, (width, rows)),
+        _ => above(cx, row, joined(left_out, days), (width, rows), foot.len()),
     };
-    lines.truncate(rows.saturating_sub(1));
-    if lines.len() + 1 < rows {
+    lines.truncate(rows.saturating_sub(foot.len()));
+    if lines.len() + foot.len() < rows {
         lines.push(Line::default());
     }
-    let name = ("See all", NAME);
-    lines.push(widgets::command(cx.theme, name, command, width, !beside));
+    lines.extend(foot);
+    // A command that wraps over more rows than the box has keeps its first lines.
+    lines.truncate(rows);
     Detail::new(cx, title, right, lines)
+}
+
+/// What a short row leaves out, first in the detail. Where the detail is small, its slowest
+/// test comes before them, because the row has a sign for the change already.
+fn left_out(
+    cx: &Cx<'_>,
+    row: &Row,
+    (width, rows): (u16, usize),
+    foot: usize,
+) -> Vec<Line<'static>> {
+    if !super::table::short(cx) {
+        return Vec::new();
+    }
+    let mut lines = super::table::told_beside(cx, row, (width, NAME));
+    if foot > 0 && tests_of::any(row) {
+        // The head of the tests and one test.
+        lines.truncate(rows.saturating_sub(foot + 2));
+    }
+    lines
+}
+
+/// The facts, a blank line and the days.
+fn joined(facts: Vec<Line<'static>>, days: Vec<Line<'static>>) -> Vec<Line<'static>> {
+    match (facts.is_empty(), days.is_empty()) {
+        (false, false) => facts
+            .into_iter()
+            .chain([Line::default()])
+            .chain(days)
+            .collect(),
+        (true, _) => days,
+        (false, true) => facts,
+    }
 }
 
 /// The days above the tests, where they cannot stand beside each other.
@@ -56,12 +94,13 @@ fn above(
     row: &Row,
     mut lines: Vec<Line<'static>>,
     (width, rows): (u16, usize),
+    command: usize,
 ) -> Vec<Line<'static>> {
     if !lines.is_empty() {
         lines.push(Line::default());
     }
     // The command and, where the days have room, a blank row before it.
-    let foot = if rows < DAYS { 1 } else { 2 };
+    let foot = command + usize::from(rows >= DAYS);
     let left = rows.saturating_sub(lines.len() + foot);
     // A head without a test under it says nothing.
     if left > 1 {
@@ -90,6 +129,12 @@ fn threads(cx: &Cx<'_>, row: &Row) -> Option<String> {
     }
     let all = cx.machine().ok().map(|m| format!(" of {}", m.threads));
     Some(busy.show(fmt::threads) + &all.unwrap_or_default())
+}
+
+/// The command on the line of its name, or, where it would be cut, wrapped under it with the
+/// key that copies it on a line of its own.
+fn command_lines(cx: &Cx<'_>, command: String, width: u16, short: bool) -> Vec<Line<'static>> {
+    widgets::commands(cx.theme, ("See all", NAME), command, width, short)
 }
 
 pub(super) fn command(row: &Row) -> Option<String> {

@@ -1,0 +1,180 @@
+//! How a person looks at Analytics: its tab, the days, what the graphs count and what colours
+//! their bars. It stays when they leave the page, so coming back shows the same.
+
+/// The tabs of the page, in the order `v` turns them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Tab {
+    Summary,
+    Runs,
+    Machine,
+    Agents,
+    Activity,
+}
+
+impl Tab {
+    pub(crate) const ALL: [Tab; 5] = [
+        Tab::Summary,
+        Tab::Runs,
+        Tab::Machine,
+        Tab::Agents,
+        Tab::Activity,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Summary => "Summary",
+            Self::Runs => "Runs",
+            Self::Machine => "Machine",
+            Self::Agents => "Agents",
+            Self::Activity => "Activity",
+        }
+    }
+
+    /// What the tab answers.
+    pub(crate) fn question(self) -> &'static str {
+        match self {
+            Self::Summary => "How much was tested, at what cost, and by whom?",
+            Self::Runs => "How many runs each day, and who started them?",
+            Self::Machine => "How much of the machine did testing take?",
+            Self::Agents => "How does each agent test?",
+            Self::Activity => "When does testing happen?",
+        }
+    }
+
+    pub(crate) fn turned(self, by: i8) -> Self {
+        let at = Self::ALL.iter().position(|t| *t == self).unwrap_or(0) as i8 + by;
+        Self::ALL[at.rem_euclid(Self::ALL.len() as i8) as usize]
+    }
+}
+
+/// The days the page adds up, today included. The store keeps 92 days that have commands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Days {
+    Today,
+    Week,
+    Month,
+    Kept,
+}
+
+impl Days {
+    pub(crate) fn count(self) -> u32 {
+        match self {
+            Self::Today => 1,
+            Self::Week => 7,
+            Self::Month => 30,
+            Self::Kept => 92,
+        }
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Today => "Today",
+            Self::Week => "Last 7 days",
+            Self::Month => "Last 30 days",
+            Self::Kept => "Last 92 days",
+        }
+    }
+
+    /// `7 days`, where there is little room.
+    pub(crate) fn short(self) -> &'static str {
+        match self {
+            Self::Today => "Today",
+            Self::Week => "7 days",
+            Self::Month => "30 days",
+            Self::Kept => "92 days",
+        }
+    }
+
+    /// The same days before them, in words.
+    pub(crate) fn before_name(self) -> &'static str {
+        match self {
+            Self::Today => "the day before",
+            Self::Week => "the week before",
+            Self::Month => "the 30 days before",
+            Self::Kept => "the days before",
+        }
+    }
+
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Today => Self::Week,
+            Self::Week => Self::Month,
+            Self::Month => Self::Kept,
+            Self::Kept => Self::Today,
+        }
+    }
+}
+
+/// What a graph counts, in the order `m` turns them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Measure {
+    Runs,
+    Tests,
+    Time,
+    Cpu,
+}
+
+impl Measure {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Runs => "runs",
+            Self::Tests => "tests run",
+            Self::Time => "time",
+            Self::Cpu => "processor hours",
+        }
+    }
+
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Runs => Self::Tests,
+            Self::Tests => Self::Time,
+            Self::Time => Self::Cpu,
+            Self::Cpu => Self::Runs,
+        }
+    }
+}
+
+/// What colours the parts of a bar, in the order `b` turns them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Colour {
+    Starter,
+    Project,
+    Result,
+}
+
+impl Colour {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Starter => "by who started it",
+            Self::Project => "by project",
+            Self::Result => "by result",
+        }
+    }
+
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Starter => Self::Project,
+            Self::Project => Self::Result,
+            Self::Result => Self::Starter,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Look {
+    pub(crate) tab: Tab,
+    pub(crate) days: Days,
+    pub(crate) measure: Measure,
+    pub(crate) colour: Colour,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self {
+            tab: Tab::Summary,
+            days: Days::Week,
+            measure: Measure::Runs,
+            colour: Colour::Starter,
+        }
+    }
+}

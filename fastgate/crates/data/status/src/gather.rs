@@ -2,16 +2,19 @@
 //! at every tick; the queue and fastgate's share too, or a second less often for every few entries
 //! the queue holds, with the time they were read. The store's runs and target times are
 //! read again only when its files changed, and at most every few seconds; its case lists, which
-//! walk every case row, only while someone wants them and at most every few minutes; the config
+//! walk every case row, only while someone wants them and at most every few minutes; the kept
+//! commands added up, only while someone wants them and at most every half minute; the config
 //! and the global limits every few seconds; the capabilities once, because one check starts a
 //! process, and again on a refresh; the build folders rarely, on a thread of their own. So a
 //! view that asks once a second costs little, and each slow part carries the time it was read.
 
+mod activity;
 mod commands;
 mod disks;
 mod first;
 mod insights;
 mod local;
+mod roots;
 mod stored_parts;
 
 use crate::doc::{
@@ -25,7 +28,7 @@ use fastgate_base::time::{millis, now_ms};
 use fastgate_queue::CpuWindow;
 use fastgate_schedule::Limits;
 use fastgate_workspace::config::LoadOptions;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -96,6 +99,7 @@ pub struct Gatherer {
     cases_wanted: bool,
     insights: insights::Reader,
     commands: commands::Reader,
+    activity: activity::Reader,
     disks: disks::Reader,
     local: local::Reader,
     builds: Arc<Mutex<Option<Part<Builds>>>>,
@@ -151,6 +155,7 @@ impl Gatherer {
             cases: None,
             insights: insights::Reader::default(),
             commands: commands::Reader::default(),
+            activity: activity::Reader::default(),
             disks: disks::Reader::default(),
             local: local::Reader::default(),
             builds: Arc::new(Mutex::new(None)),
@@ -170,6 +175,7 @@ impl Gatherer {
         self.cases = None;
         self.insights = insights::Reader::default();
         self.commands = commands::Reader::default();
+        self.activity.forget();
         self.disks = disks::Reader::default();
         self.local = local::Reader::default();
         // A walk already running answers this ask too.
@@ -183,6 +189,13 @@ impl Gatherer {
     /// stays in the document, with the time it was read.
     pub fn want_cases(&mut self, wanted: bool) {
         self.cases_wanted = wanted;
+    }
+
+    /// Whether the kept commands are added up for the activity: a view asks while it shows it,
+    /// and a one-shot document asks once. The last read stays in the document, with the time it
+    /// was read.
+    pub fn want_activity(&mut self, wanted: bool) {
+        self.activity.want(wanted);
     }
 
     /// The document now.
@@ -239,6 +252,7 @@ impl Gatherer {
             insights: Some(live.insights),
             commands: Some(self.commands.part()),
             disks: Some(live.disks),
+            activity: self.activity.part(),
             capabilities: self
                 .capabilities
                 .get_or_insert_with(read::capabilities::read)
@@ -382,6 +396,7 @@ impl Gatherer {
             self.store = Some(read);
         }
         self.commands.refresh(home, stamp, (now, at_ms), every);
+        self.activity.refresh(home, stamp, (now, at_ms));
         if self.cases_wanted && !Stored::stands(self.cases.as_ref(), &stamp, now, CASES_EVERY) {
             let read = Stored::read(home, stamp, now, |r| history::read_cases(r, at_ms));
             self.cases = Some(read);
@@ -424,7 +439,7 @@ impl Gatherer {
             .as_ref()
             .and_then(|s| s.read.as_ref().ok())
             .and_then(Option::as_ref);
-        let roots = roots(&self.setup.folder, queue, read);
+        let roots = roots::roots(&self.setup.folder, queue, read);
         match self.setup.disk {
             Disk::Skip => {}
             Disk::Wait => {
@@ -459,34 +474,6 @@ impl Gatherer {
             why: BEING_MEASURED.into(),
         })
     }
-}
-
-/// The worktrees in view, each with the project that named it: the folder itself, every run and
-/// waiting run, and every run the store keeps.
-fn roots(
-    folder: &std::path::Path,
-    queue: &Part<crate::doc::QueueView>,
-    read: Option<&history::Read>,
-) -> BTreeMap<PathBuf, String> {
-    let mut roots = BTreeMap::new();
-    if let Some(read) = read {
-        for run in &read.history.runs {
-            roots.insert(PathBuf::from(&run.worktree), run.project.clone());
-        }
-    }
-    if let Some(q) = queue.read() {
-        for r in &q.running {
-            roots.insert(r.worktree.clone(), r.project.clone());
-        }
-        for w in &q.waiting {
-            roots.insert(w.worktree.clone(), w.project.clone());
-        }
-    }
-    if let Ok(top) = fastgate_workspace::git::Repo::open(folder).map(|r| r.top) {
-        roots.entry(top).or_insert_with(String::new);
-    }
-    roots.retain(|path, _| path.is_absolute());
-    roots
 }
 
 #[cfg(test)]

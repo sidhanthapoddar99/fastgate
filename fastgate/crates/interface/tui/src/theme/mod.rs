@@ -29,6 +29,8 @@ pub(crate) enum Role {
     Bad,
     /// One-value bars and charts.
     Measure,
+    /// What goes on now: a run and its bar.
+    Info,
 }
 
 /// How much colour the terminal takes.
@@ -151,7 +153,7 @@ impl Theme {
         self.pick(|p| p.bad, Color::Red)
     }
     pub fn info(&self) -> Color {
-        self.pick(|p| p.info, Color::Blue)
+        self.pick(|p| p.info, Color::LightBlue)
     }
 
     /// The whole screen: the theme's text on its background.
@@ -174,6 +176,7 @@ impl Theme {
             Role::Bad => self.bad(),
             // Plain blue can hardly be read on black.
             Role::Measure => self.shade(self.palette().measure, Color::Cyan),
+            Role::Info => self.info(),
         })
     }
 
@@ -198,22 +201,9 @@ impl Theme {
         Style::new().fg(self.shade(self.palette().phases[phase.place()], ansi))
     }
 
-    /// The end of a bar past its limit: dark on amber. Without colour the marks alone say it.
+    /// The end of a bar past its limit: bold amber marks, which say it without colour too.
     pub(crate) fn past(&self) -> Style {
-        self.filled(self.warn())
-    }
-
-    /// The open page: dark on the accent, or bold in its brackets without colour.
-    pub(crate) fn pill(&self) -> Style {
-        self.filled(self.accent()).add_modifier(Modifier::BOLD)
-    }
-
-    fn filled(&self, behind: Color) -> Style {
-        match (self.is_plain(), self.is_own()) {
-            (true, _) => Style::new(),
-            (_, true) => Style::new().fg(Color::Black).bg(behind),
-            _ => Style::new().fg(self.bg()).bg(behind),
-        }
+        self.style(Role::Warn).add_modifier(Modifier::BOLD)
     }
 
     /// Behind the selected row. The terminal's own colours have no shade that is safe under
@@ -224,6 +214,79 @@ impl Theme {
         } else {
             Style::new().bg(self.shade(self.palette().raised, Color::Reset))
         }
+    }
+
+    /// Inside a box and the side menu. Without colour, and on the terminal's own colours, the
+    /// terminal's ground, because no shade of it is safe.
+    pub(crate) fn panel(&self) -> Style {
+        match self.is_plain() || self.is_own() {
+            true => Style::new(),
+            false => Style::new().bg(self.shade(self.palette().panel, Color::Reset)),
+        }
+    }
+
+    /// The edge of a box: the accent for the box that has the keys.
+    pub(crate) fn edge(&self, focused: bool) -> Style {
+        let colour = match focused {
+            true => self.accent(),
+            false => self.shade(self.palette().border, Color::DarkGray),
+        };
+        Style::new().fg(colour)
+    }
+
+    /// The empty part of a thin bar: darker than any word, so a bar never reads as text.
+    pub(crate) fn track(&self) -> Style {
+        self.edge(false)
+    }
+
+    /// fastgate's own part of the machine, in charts and bars: the accent, the colour of its name.
+    pub(crate) fn own(&self) -> Style {
+        self.style(Role::Accent)
+    }
+
+    /// The colour an agent has in every program that shows it, so Claude Code is the same orange
+    /// here as elsewhere. `None` for a person, a script, CI and an agent without one.
+    pub(crate) fn agent(&self, name: &str) -> Option<Style> {
+        let (rgb, ansi) = match name {
+            "Claude Code" => ((217, 119, 87), Color::LightRed),
+            "Codex" => ((16, 163, 127), Color::Green),
+            "Antigravity" => ((76, 141, 246), Color::Blue),
+            "Grok" | "Grok Build" => ((176, 184, 201), Color::Gray),
+            _ => return None,
+        };
+        Some(self.fixed(rgb, ansi))
+    }
+
+    /// The colour of a project, the same wherever it shows and on every run. The hues stay
+    /// away from green, red and amber, which say how a run went.
+    pub(crate) fn project(&self, name: &str) -> Style {
+        const HUES: [(Rgb, Color); 6] = [
+            ((187, 154, 247), Color::Magenta),
+            ((94, 196, 182), Color::Cyan),
+            ((240, 140, 200), Color::LightMagenta),
+            ((125, 207, 255), Color::LightCyan),
+            ((205, 180, 140), Color::LightBlue),
+            ((170, 180, 230), Color::Gray),
+        ];
+        // FNV-1a, so a name keeps its colour from one start to the next.
+        let hash = name.bytes().fold(0x811c_9dc5_u32, |h, b| {
+            (h ^ u32::from(b)).wrapping_mul(0x0100_0193)
+        });
+        let (rgb, ansi) = HUES[hash as usize % HUES.len()];
+        self.fixed(rgb, ansi)
+    }
+
+    /// A hue that is the same in every theme. Greyscale keeps its brightness and drops its hue.
+    fn fixed(&self, (r, g, b): Rgb, ansi: Color) -> Style {
+        let rgb = match self.scheme {
+            Scheme::Grey => {
+                let v = (u32::from(r) * 30 + u32::from(g) * 59 + u32::from(b) * 11) / 100;
+                let v = u8::try_from(v.clamp(120, 230)).unwrap_or(200);
+                (v, v, v)
+            }
+            _ => (r, g, b),
+        };
+        Style::new().fg(self.shade(Shade(rgb, cube::nearest(rgb)), ansi))
     }
 
     fn is_own(&self) -> bool {

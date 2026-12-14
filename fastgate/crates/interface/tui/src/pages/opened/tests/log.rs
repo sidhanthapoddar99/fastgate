@@ -5,7 +5,7 @@ use crate::LogText;
 use crate::app::log::{Log, MOST};
 use crate::app::{Effect, Msg};
 use crate::pages::opened;
-use crate::shell::layout::opened_room;
+use crate::shell::opened::Plan;
 
 #[test]
 fn the_count_of_log_lines_is_that_of_the_lines_drawn() {
@@ -19,7 +19,7 @@ fn the_count_of_log_lines_is_that_of_the_lines_drawn() {
             let app = stage.app();
             let cx = app.cx().expect("a document");
             let run = app.mode.opened().expect("an opened run");
-            let rows = opened::log_rows(&cx, run, opened_room(size));
+            let rows = opened::log_rows(&cx, run, Plan::of(&cx, run, size).log_room());
             assert_eq!(seen.len(), rows, "{size:?} {keys}\n{screen}");
             assert!(seen.contains(&2_000), "{size:?} {keys}\n{screen}");
         }
@@ -53,7 +53,9 @@ fn a_log_of_5_mb_says_that_only_its_end_is_shown() {
     let log = cut(rows(900, Some(500)));
     let screen = opened(friday(|_| {}), FULL, Some(log)).screen(120, 40);
     says(&screen, &["the last 4 MB of 5 MB"]);
-    let row = screen.lines().find(|l| l.contains("row 00500"));
+    let row = log_of(&screen)
+        .into_iter()
+        .find(|l| l.contains("row 00500"));
     let row = row.expect("the failure").trim_start();
     assert!(row.starts_with("✗ row"), "a number would be wrong: {row}");
 }
@@ -69,11 +71,11 @@ fn a_failure_before_the_part_that_was_read_is_not_called_missing() {
     says(&stage.screen(160, 48), &["not in the last 4 MB of its log"]);
 }
 
-/// The lines of the screen from the log's head on.
+/// The lines inside the log's box, under its head on the top edge.
 fn log_of(screen: &str) -> Vec<&str> {
     let lines = screen.lines().map(str::trim_end);
-    let from = lines.skip_while(|l| !l.trim_start().starts_with("Log of"));
-    from.skip(1).collect()
+    let from = lines.skip_while(|l| !l.contains("╭ Log of"));
+    from.skip(1).map_while(super::inside).collect()
 }
 
 #[test]

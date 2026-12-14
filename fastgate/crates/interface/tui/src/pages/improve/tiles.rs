@@ -1,7 +1,7 @@
 //! The key numbers: the best single change, how many there are, and what runs cost in a day.
 
 use super::rules::{Evidence, Suggestion, WEEK, Week, about, about_bytes};
-use crate::cx::{Cx, Gap, Width};
+use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::model::sum::Sum;
 use crate::model::totals::parts as parts_of_runs;
@@ -11,9 +11,13 @@ use crate::widgets::dash;
 use ratatui::text::Line;
 
 pub(super) fn parts<'a>(cx: &Cx<'_>) -> [(&'static str, u16, Tell<Suggestion, Week<'a>>); 4] {
-    let ([first, second, third, last], spent) = match cx.width {
-        Width::Compact => ([22, 15, 15, 28], "time on runs"),
-        _ => ([29, 25, 26, 29], "time spent on runs"),
+    // Tiles the row does not hold at their own widths each take an even share of it, which is
+    // what the frame then draws.
+    let even = u16::try_from(cx.tile_room(4)).unwrap_or(u16::MAX) + 2;
+    let ([first, second, third, last], spent) = match () {
+        () if cx.tiles_hold(&WIDE) => (WIDE, "time spent on runs"),
+        () if cx.tiles_hold(&SMALL) => (SMALL, "time on runs"),
+        () => ([even; 4], "time on runs"),
     };
     [
         ("best single change", first, best),
@@ -23,15 +27,33 @@ pub(super) fn parts<'a>(cx: &Cx<'_>) -> [(&'static str, u16, Tell<Suggestion, We
     ]
 }
 
+const WIDE: [u16; 4] = [29, 25, 26, 29];
+const SMALL: [u16; 4] = [22, 15, 15, 28];
+
 fn best(cx: &Cx<'_>, rows: &[Suggestion], _: &Week<'_>, room: usize) -> Told {
     let Some(s) = rows.first() else {
         return (Line::from(dash(cx.theme)), Line::default());
     };
     let saves = &s.saves;
     let gb = |bytes: u64| format!("~{}", fmt::disk(about_bytes(bytes)));
+    // Where the words do not fit, `a day` goes first and then `saves`.
     let value = match (saves.time, saves.bytes, saves.once) {
-        (Some(ms), _, _) => format!("saves ~{} a day", about(ms)),
-        (None, Some(bytes), _) => format!("saves {} a day", gb(bytes)),
+        (Some(ms), _, _) => say::fitting(
+            &[
+                format!("saves ~{} a day", about(ms)),
+                format!("~{} a day", about(ms)),
+                format!("~{}/day", about(ms)),
+            ],
+            room,
+        ),
+        (None, Some(bytes), _) => say::fitting(
+            &[
+                format!("saves {} a day", gb(bytes)),
+                format!("{} a day", gb(bytes)),
+                format!("{}/day", gb(bytes)),
+            ],
+            room,
+        ),
         (None, None, Some(once)) => format!("frees {}", fmt::disk(once)),
         _ => "not measured".into(),
     };
@@ -85,7 +107,7 @@ fn nothing(cx: &Cx<'_>, week: &Week<'_>, why: &[&str], room: usize) -> Told {
 fn time(cx: &Cx<'_>, _: &[Suggestion], week: &Week<'_>, room: usize) -> Told {
     if week.time == 0 {
         // Those that were stopped or could not run have no time that counts.
-        let why = ["no run came to a result", "no result yet"];
+        let why = ["no run came to a result", "no result yet", "no result"];
         return nothing(cx, week, &why, room);
     }
     let (sum, unknown) = parts_of_runs(week.c, cx.scope.project.as_deref(), WEEK.window());
@@ -112,11 +134,11 @@ fn time(cx: &Cx<'_>, _: &[Suggestion], week: &Week<'_>, room: usize) -> Told {
 fn written(cx: &Cx<'_>, _: &[Suggestion], week: &Week<'_>, room: usize) -> Told {
     if week.written.of == 0 {
         let reused = week.speed.iter().any(|r| r.totals.reused > 0);
-        let why = match reused {
-            true => "every pass was reused",
-            false => "no target ran",
+        let why: &[&str] = match reused {
+            true => &["every pass was reused", "all reused"],
+            false => &["no target ran", "none ran"],
         };
-        return nothing(cx, week, &[why], room);
+        return nothing(cx, week, why, room);
     }
     let a_day = Sum {
         known: week.written.known / u64::from(week.days),

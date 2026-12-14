@@ -6,94 +6,180 @@ mod signs;
 
 use crate::app::App;
 use crate::app::keys::{self, Where};
-use crate::cx::{Cx, Gap, Width};
+use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::pages::Page;
-use crate::shell::layout::INDENT;
 use crate::theme::{Role, Theme};
-use crate::widgets::{ends, halves, label, wrapped};
+use crate::widgets::panel::{self, Head, SIDES};
+use crate::widgets::{label, wrapped};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
 use ratatui::text::{Line, Span};
 use signs::{bars, sample, signs};
 
 /// The names of a list stand in this many columns.
 const NAME: u16 = 18;
-/// Where the right half of a wide screen starts.
-const HALF: u16 = 60;
+/// From this page width on, the boxes stand in two columns.
+const TWO: u16 = 90;
+/// The left column's share of the width, in percent.
+const LEFT: u16 = 55;
 
-pub(crate) fn lines(app: &App) -> Vec<Line<'static>> {
-    let (Some(cx), Some(shown)) = (app.cx(), &app.shown) else {
-        return Vec::new();
+/// The boxes of the help, in the order they are read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Row,
+    Missing,
+    Keys,
+    About,
+    Signs,
+    Bars,
+}
+
+const KINDS: [Kind; 6] = [
+    Kind::Row,
+    Kind::Missing,
+    Kind::Keys,
+    Kind::About,
+    Kind::Signs,
+    Kind::Bars,
+];
+
+/// One box: its title, whether it has the keys, and its lines.
+struct Part {
+    title: String,
+    focused: bool,
+    lines: Vec<Line<'static>>,
+}
+
+/// The boxes of the help laid out on a sheet as wide as the page and as tall as they need. The
+/// page shows a window of it, so drawing and scrolling read the same height.
+pub(crate) struct Sheet {
+    pub(crate) height: u16,
+    boxes: Vec<(Rect, Part)>,
+}
+
+pub(crate) fn sheet(app: &App, width: u16) -> Sheet {
+    let mut sheet = Sheet {
+        height: 0,
+        boxes: Vec::new(),
     };
+    let (Some(cx), Some(_)) = (app.cx(), &app.shown) else {
+        return sheet;
+    };
+    let columns = columns(width);
+    let mut tops = vec![0u16; columns.len()];
+    for kind in KINDS {
+        // What explains the selected row takes the whole width, so its sentences stay long. Keys
+        // and signs stand at the right, beside what the page's words say.
+        let (x, w, at) = match kind {
+            Kind::Row | Kind::Missing => (0, width, None),
+            Kind::Keys | Kind::Signs if columns.len() > 1 => (columns[1].0, columns[1].1, Some(1)),
+            _ => (columns[0].0, columns[0].1, Some(0)),
+        };
+        let Some(part) = part(app, &cx, kind, w.saturating_sub(SIDES)) else {
+            continue;
+        };
+        let height = u16::try_from(part.lines.len())
+            .unwrap_or(u16::MAX)
+            .saturating_add(2);
+        let top = match at {
+            Some(at) => tops[at],
+            None => tops.iter().copied().max().unwrap_or(0),
+        };
+        sheet.boxes.push((Rect::new(x, top, w, height), part));
+        match at {
+            Some(at) => tops[at] = top.saturating_add(height),
+            None => tops.fill(top.saturating_add(height)),
+        }
+    }
+    sheet.height = tops.into_iter().max().unwrap_or(0);
+    sheet
+}
+
+/// Where each column starts and how wide it is.
+fn columns(width: u16) -> Vec<(u16, u16)> {
+    if width < TWO {
+        return vec![(0, width)];
+    }
+    let left = width * LEFT / 100;
+    vec![(0, left), (left + 1, width - left - 1)]
+}
+
+/// The help in `page`, from row `top` of its sheet.
+pub(crate) fn draw(app: &App, buf: &mut Buffer, page: Rect, top: usize) {
     let t = &app.theme;
-    let width = app.size.0.saturating_sub(INDENT + 1);
+    let sheet = sheet(app, page.width);
+    let height = sheet.height.max(1);
+    let mut canvas = Buffer::empty(Rect::new(0, 0, page.width, height));
+    // What lies between the boxes looks like the page around them.
+    canvas.set_style(canvas.area, buf[(page.x, page.y)].style());
+    for (rect, part) in sheet.boxes {
+        let head = Head::new(part.title).focused(part.focused);
+        let inner = panel::draw(t, &mut canvas, rect, &head);
+        panel::fill(&mut canvas, inner, part.lines);
+    }
+    let top = u16::try_from(top).unwrap_or(u16::MAX);
+    for y in 0..page.height {
+        let Some(row) = top.checked_add(y).filter(|row| *row < height) else {
+            break;
+        };
+        for x in 0..page.width {
+            buf[(page.x + x, page.y + y)] = canvas[(x, row)].clone();
+        }
+    }
+}
+
+/// The lines of one box at `width` inside its edges. `None` when it has nothing to say.
+fn part(app: &App, cx: &Cx<'_>, kind: Kind, width: u16) -> Option<Part> {
+    let t = &app.theme;
     let over_run = app.mode.opened().is_some();
-    let wide = cx.width > Width::Compact;
-    let half = if wide { width - HALF } else { width };
-    let mut lines = Vec::new();
-    let (words, about) = if over_run {
-        (RUN, ABOUT_RUN)
-    } else {
-        let row = shown.model.explain(&cx, app.selected());
-        list(t, "The selected row", row, width, &mut lines);
-        let gone = missing(&cx, app.page);
-        list(t, "Not known right now", gone, width, &mut lines);
-        (shown.fixed.words, shown.fixed.about)
+    let shown = app.shown.as_ref()?;
+    let (title, lines) = match kind {
+        Kind::Row if !over_run => {
+            let said = shown.model.explain(cx, app.selected());
+            ("The selected row".to_owned(), pairs(t, said, width))
+        }
+        Kind::Missing if !over_run => {
+            let gone = missing(cx, app.page);
+            ("Not known right now".to_owned(), pairs(t, gone, width))
+        }
+        Kind::Row | Kind::Missing => return None,
+        Kind::Keys => keys_of(t, over_run, width),
+        Kind::About => about(app, over_run, width),
+        Kind::Signs => ("Signs".to_owned(), signs(t, width)),
+        Kind::Bars => ("Bars and charts".to_owned(), bars(t, width)),
     };
-    keys_of(t, over_run, wide, half, &mut lines);
-    lines.push(Line::default());
-    title(t, "About this page", &mut lines);
-    lines.extend(wrapped(t, Role::Text, about, width));
-    lines.push(Line::default());
+    (!lines.is_empty()).then(|| Part {
+        title,
+        focused: kind == Kind::Keys,
+        lines,
+    })
+}
+
+/// What the page is for, and what its words mean.
+fn about(app: &App, over_run: bool, width: u16) -> (String, Vec<Line<'static>>) {
+    let t = &app.theme;
+    let (title, words, about) = match (over_run, &app.shown) {
+        (true, _) | (false, None) => ("About an opened run".to_owned(), RUN, ABOUT_RUN),
+        (false, Some(shown)) => (
+            format!("About {}", app.page.title()),
+            shown.fixed.words,
+            shown.fixed.about,
+        ),
+    };
+    let mut lines = wrapped(t, Role::Text, about, width);
     let own = |(word, means): &(&str, &str)| ((*word).to_owned(), (*means).to_owned());
-    pairs(t, words.iter().map(own).collect(), width, &mut lines);
-    lines.push(Line::default());
-    beside(signs(t, half), bars(t, half), wide, &mut lines);
-    mark(t, lines, width)
-}
-
-/// Moves the lines in, and marks the first one with what closes the help.
-fn mark(t: &Theme, lines: Vec<Line<'static>>, width: u16) -> Vec<Line<'static>> {
-    let mut lines: Vec<Line<'static>> = lines
-        .into_iter()
-        .map(|mut line| {
-            line.spans
-                .insert(0, Span::raw(" ".repeat(usize::from(INDENT))));
-            line
-        })
-        .collect();
-    if let Some(first) = lines.first_mut() {
-        let close = Line::from(t.span(Role::Dim, "Esc closes"));
-        let mut text = std::mem::take(first);
-        text.spans[0] = Span::raw(" ");
-        text.spans.insert(1, t.span(Role::Accent, "▌"));
-        text.spans.insert(2, Span::raw(" "));
-        *first = ends(text, close, width + INDENT);
+    let pairs = pairs(t, words.iter().map(own).collect(), width);
+    if !pairs.is_empty() {
+        lines.push(Line::default());
+        lines.extend(pairs);
     }
-    lines
-}
-
-fn title(t: &Theme, text: &str, lines: &mut Vec<Line<'static>>) {
-    lines.push(Line::from(Span::styled(text.to_owned(), t.bold())));
-}
-
-/// A titled list, or nothing when there is nothing to say.
-fn list(
-    t: &Theme,
-    name: &str,
-    said: Vec<(String, String)>,
-    width: u16,
-    lines: &mut Vec<Line<'static>>,
-) {
-    if said.is_empty() {
-        return;
-    }
-    title(t, name, lines);
-    pairs(t, said, width, lines);
-    lines.push(Line::default());
+    (title, lines)
 }
 
 /// Each name with its text beside it, over as many lines as it needs.
-fn pairs(t: &Theme, said: Vec<(String, String)>, width: u16, lines: &mut Vec<Line<'static>>) {
+fn pairs(t: &Theme, said: Vec<(String, String)>, width: u16) -> Vec<Line<'static>> {
+    let mut lines = Vec::new();
     for (name, text) in said {
         let name = fmt::fit(&name, usize::from(NAME) - 2);
         let texts = wrapped(t, Role::Text, &text, width.saturating_sub(NAME));
@@ -102,22 +188,7 @@ fn pairs(t: &Theme, said: Vec<(String, String)>, width: u16, lines: &mut Vec<Lin
             lines.push(label(t, name, NAME, text.spans));
         }
     }
-}
-
-/// Two columns, or one under the other on a narrow screen.
-fn beside(
-    left: Vec<Line<'static>>,
-    right: Vec<Line<'static>>,
-    wide: bool,
-    lines: &mut Vec<Line<'static>>,
-) {
-    if wide {
-        lines.extend(halves(left, right, HALF));
-    } else {
-        lines.extend(left);
-        lines.push(Line::default());
-        lines.extend(right);
-    }
+    lines
 }
 
 /// The parts that the page uses and the document does not have, each with the reason.
@@ -167,24 +238,17 @@ const RUN: &[(&str, &str)] = &[
 ];
 
 /// The keys that work here, from the table that reads them.
-fn keys_of(t: &Theme, over_run: bool, wide: bool, room: u16, lines: &mut Vec<Line<'static>>) {
+fn keys_of(t: &Theme, over_run: bool, width: u16) -> (String, Vec<Line<'static>>) {
     let (place, name) = if over_run {
         (Where::Opened, "Keys in an opened run")
     } else {
         (Where::Page, "Keys, the same on every page")
     };
-    title(t, name, lines);
     let all = keys::TABLE
         .iter()
         .filter(|k| k.at.contains(&place) && !k.help.is_empty());
-    let keys: Vec<Vec<Line<'static>>> = all
-        .map(|k| sample(t, vec![Span::styled(k.name, t.bold())], k.help, 11, room))
+    let lines = all
+        .flat_map(|k| sample(t, vec![Span::styled(k.name, t.bold())], k.help, 11, width))
         .collect();
-    if wide {
-        // A key stays whole in one column, also when its text takes two lines.
-        let (left, right) = keys.split_at(keys.len().div_ceil(2));
-        lines.extend(halves(left.concat(), right.concat(), HALF));
-    } else {
-        lines.extend(keys.concat());
-    }
+    (name.to_owned(), lines)
 }

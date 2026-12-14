@@ -1,0 +1,187 @@
+//! The side menu: the pages in three groups with their keys, a count beside a page where something
+//! needs a look, and the machine at its foot.
+
+use super::machine;
+use crate::app::App;
+use crate::app::mode::Mode;
+use crate::cx::{Cx, Gap};
+use crate::model::causes;
+use crate::pages::Page;
+use crate::theme::Role;
+use crate::widgets::panel::{self, Head};
+use fastgate_status::{Capability, Running, Switch};
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::Style;
+use ratatui::text::{Line, Span};
+
+/// An entry of the menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Entry {
+    Page(Page),
+    Help,
+}
+
+/// What goes on now, the numbers over time, and what to do about them.
+const GROUPS: [&[Entry]; 3] = [
+    &[
+        Entry::Page(Page::Now),
+        Entry::Page(Page::Runs),
+        Entry::Page(Page::Errors),
+    ],
+    &[
+        Entry::Page(Page::Speed),
+        Entry::Page(Page::Disk),
+        Entry::Page(Page::Analytics),
+    ],
+    &[
+        Entry::Page(Page::Improve),
+        Entry::Page(Page::Setup),
+        Entry::Help,
+    ],
+];
+
+impl Entry {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Page(page) => page.title(),
+            Self::Help => "Help",
+        }
+    }
+
+    fn key(self) -> String {
+        match self {
+            Self::Page(page) => page.key().to_string(),
+            Self::Help => "?".into(),
+        }
+    }
+}
+
+/// The entry that is open now.
+fn open(app: &App) -> Entry {
+    match app.mode {
+        Mode::Explaining { .. } => Entry::Help,
+        _ => Entry::Page(app.page),
+    }
+}
+
+pub(super) fn draw(app: &App, buf: &mut Buffer, area: Rect, named: bool) {
+    let t = &app.theme;
+    let inner = panel::draw(t, buf, area, &Head::default());
+    let cx = app.cx();
+    let entries: usize = GROUPS.iter().map(|g| g.len()).sum();
+    let gaps = u16::from(inner.height >= entries as u16 + 2 + machine::TALL);
+    let mut y = inner.y;
+    for (n, group) in GROUPS.iter().enumerate() {
+        if n > 0 {
+            y += gaps;
+        }
+        for entry in *group {
+            if y >= inner.bottom() {
+                return;
+            }
+            let row = Rect::new(inner.x - 1, y, inner.width + 1, 1);
+            line(app, cx.as_ref(), *entry, buf, row, named);
+            y += 1;
+        }
+    }
+    let (Some(cx), true) = (cx, named) else {
+        return;
+    };
+    let left = inner.bottom().saturating_sub(y + 1);
+    let lines = machine::lines(&cx, inner.width, left);
+    let height = u16::try_from(lines.len()).unwrap_or(0);
+    if height <= left {
+        let foot = Rect::new(inner.x, inner.bottom() - height, inner.width, height);
+        panel::fill(buf, foot, lines);
+    }
+}
+
+/// One entry: the mark and a raised ground when it is open, its name, its count and its key.
+fn line(app: &App, cx: Option<&Cx<'_>>, entry: Entry, buf: &mut Buffer, row: Rect, named: bool) {
+    let t = &app.theme;
+    let is_open = entry == open(app);
+    let ground = match is_open {
+        true => t.selected(),
+        false => Style::new(),
+    };
+    if is_open {
+        buf.set_style(row, ground);
+        buf.set_span(row.x, row.y, &t.span(Role::Accent, "▌"), 1);
+    }
+    let name_style = match is_open {
+        true => t.bold(),
+        false => t.style(Role::Dim),
+    };
+    let count = cx.and_then(|cx| match entry {
+        Entry::Page(page) => count(cx, page),
+        _ => None,
+    });
+    let key = t.span(Role::Dim, entry.key());
+    let mut right = Vec::new();
+    if let Some((text, role)) = &count {
+        right.push(t.span(*role, text.clone()));
+        right.push(Span::raw(" "));
+    }
+    right.push(key);
+    let right = Line::from(right);
+    let room = row.width.saturating_sub(1);
+    let left = match named {
+        true => Line::from(Span::styled(entry.name().to_owned(), name_style)),
+        false => Line::default(),
+    };
+    let text = crate::widgets::ends(left, right, room);
+    let text = match named {
+        true => text,
+        // Keys alone: the key first, then the sign.
+        false => keys_only(app, entry, count),
+    };
+    buf.set_line(row.x + 1, row.y, &text, room);
+}
+
+fn keys_only(app: &App, entry: Entry, count: Option<(String, Role)>) -> Line<'static> {
+    let t = &app.theme;
+    let mut spans = vec![Span::styled(
+        entry.key(),
+        match entry == open(app) {
+            true => t.bold(),
+            false => t.style(Role::Dim),
+        },
+    )];
+    if let Some((text, role)) = count {
+        spans.push(Span::raw(" "));
+        spans.push(t.span(role, text));
+    }
+    Line::from(spans)
+}
+
+/// The count beside a page's name, of the project that everything on the page follows. `None`:
+/// nothing to say, because it is zero or still being read.
+pub(crate) fn count(cx: &Cx<'_>, page: Page) -> Option<(String, Role)> {
+    let (sign, count, role) = match page {
+        Page::Now => {
+            let mine = |r: &&Running| !r.claim && cx.shows(&r.project);
+            let count = cx.queue().map(|q| q.running.iter().filter(mine).count());
+            ("●", count, Role::Info)
+        }
+        Page::Errors => {
+            let mine = cx.commands().map(|c| {
+                let mine = c.causes.iter().filter(|cause| cx.shows(&cause.project));
+                causes::failing(&causes::cause_rows(mine))
+            });
+            ("✗", mine, Role::Bad)
+        }
+        Page::Setup => {
+            let off = |c: &&Capability| c.state == Switch::Off;
+            let count = cx.doc.capabilities.iter().filter(off).count();
+            ("!", Ok(count), Role::Warn)
+        }
+        _ => return None,
+    };
+    match count {
+        Ok(0) | Err(Gap::Reading | Gap::Nothing(_)) => None,
+        Ok(n @ ..=9) => Some((format!("{sign}{n}"), role)),
+        Ok(_) => Some((format!("{sign}9+"), role)),
+        Err(Gap::Unknown(_)) => Some(("?".into(), Role::Dim)),
+    }
+}

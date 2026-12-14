@@ -27,11 +27,25 @@ fn sample(cx: &Cx<'_>) -> Vec<Span<'static>> {
     spans
 }
 
-pub(super) fn cells(cx: &Cx<'_>, columns: usize) -> Vec<Line<'static>> {
+pub(super) fn cells(cx: &Cx<'_>, columns: usize, room: usize) -> Vec<Line<'static>> {
     let t = cx.theme;
     let head = Line::raw("theme");
     let mut sample = sample(cx);
     let hidden = t.is_plain();
+    if columns < 2 {
+        let mut spans = vec![Span::raw(format!("{}   ", value(cx)))];
+        spans.append(&mut sample);
+        let hint = if hidden {
+            "NO_COLOR hides its colours"
+        } else {
+            "Enter takes the next one"
+        };
+        let mut line = Line::from(spans);
+        if line.width() + 3 + hint.len() <= room {
+            line.push_span(t.span(Role::Dim, format!("   {hint}")));
+        }
+        return vec![line];
+    }
     if columns < 3 {
         let mut spans = vec![Span::raw(format!("{:<20}", value(cx)))];
         spans.append(&mut sample);
@@ -65,10 +79,17 @@ pub(super) fn detail(cx: &Cx<'_>, room: Room) -> Detail {
         ("Saved in", "tui.toml in fastgate's home, for every project"),
         ("By command", "fastgate tui theme <name>"),
     ];
-    let mut lines: Vec<Line<'static>> = lines
-        .iter()
-        .flat_map(|line| told_in(t, *line, (room.width, NAME), 1))
-        .collect();
+    // Each sentence whole where the rows hold them all, else one line each.
+    let told = |most: usize| -> Vec<Line<'static>> {
+        let each = lines
+            .iter()
+            .flat_map(|line| told_in(t, *line, (room.width, NAME), most));
+        each.collect()
+    };
+    let mut lines = told(usize::MAX);
+    if lines.len() > usize::from(room.rows) {
+        lines = told(1);
+    }
     lines.truncate(usize::from(room.rows));
     Detail::new(cx, format!("Theme: {}", value(cx)), scheme.blurb(), lines)
 }

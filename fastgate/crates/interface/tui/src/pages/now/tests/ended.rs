@@ -30,11 +30,13 @@ fn a_finished_run_is_a_row_that_enter_opens() {
         // From the first in line: the other one that waits, the newest run, the one before it.
         stage.press("down down down");
         let screen = stage.screen(width, height);
-        let marked = line(&screen, "▌ ✗ failed");
+        // The row has the sign; the detail's title says it in a word.
+        let marked = line(&screen, "▌✗");
         assert!(
             marked.contains("web") && marked.contains("14:24"),
             "{screen}"
         );
+        assert!(screen.contains("✗ failed"), "{screen}");
         assert!(screen.contains("Enter open "), "{screen}");
         assert!(screen.contains("tests/sidebar.spec.ts:31"), "{screen}");
         stage.press("enter");
@@ -81,7 +83,7 @@ fn enter_never_leads_to_an_empty_page() {
             "{label}\n{screen}"
         );
         assert!(
-            screen.contains("only studio") && screen.contains("slot-"),
+            screen.contains("only harbor") && screen.contains("slot-"),
             "{label}\n{screen}"
         );
     }
@@ -90,7 +92,7 @@ fn enter_never_leads_to_an_empty_page() {
 #[test]
 fn a_target_that_never_finished_is_said_to_have_no_run() {
     let (_, screen) = from("long", story());
-    let said = "No finished run of long is listed. These are the other runs of studio.";
+    let said = "No finished run of long is listed. These are the other runs of harbor.";
     assert!(screen.contains(said), "{screen}");
     let (mut stage, screen) = from("several targets", story());
     assert!(
@@ -108,7 +110,7 @@ fn the_word_of_enter_fits_where_it_leads() {
         let mut doc = doc;
         if let Part::Read(q) = &mut doc.queue {
             q.running[2].target = label.into();
-            q.running[2].project = "studio-3c1d2e4f5a6b".into();
+            q.running[2].project = "harbor-3c1d2e4f5a6b".into();
         }
         let mut stage = Stage::new(doc);
         stage.styled(120, 40);
@@ -119,7 +121,7 @@ fn the_word_of_enter_fits_where_it_leads() {
     let own = word("api", story());
     assert!(own.contains("Enter its runs  "), "{own}");
     let all = word("several targets", story());
-    assert!(all.contains("Enter runs of studio  "), "{all}");
+    assert!(all.contains("Enter runs of harbor  "), "{all}");
     // No run of it is kept, so there is nowhere to go.
     let none = word("api", kept(Vec::clear));
     assert!(!none.contains("Enter"), "{none}");
@@ -135,7 +137,7 @@ fn a_finished_run_is_copied_with_its_folder_while_that_is_there() {
     };
     let (did, _) = sent(story());
     assert!(
-        did.contains("studio/.worktrees/slot-2 && fastgate run api"),
+        did.contains("harbor/.worktrees/slot-2 && fastgate run api"),
         "{did}"
     );
     let gone = kept(|runs| runs.iter_mut().for_each(|r| r.worktree_gone = true));
@@ -149,7 +151,7 @@ fn sorted_by_the_time_the_newest_stays_first() {
     let mut stage = Stage::new(idle());
     stage.styled(120, 40);
     stage.press("s s s");
-    assert!(line(&stage.screen(120, 40), "▌ ✓").contains("14:29"));
+    assert!(line(&stage.screen(120, 40), "▌✓").contains("14:29"));
 }
 
 #[test]
@@ -158,15 +160,15 @@ fn the_only_checkout_of_a_project_is_left_out_of_the_name() {
         runs[0].worktree = "/home/dev/projects/notes".into();
         runs[0].project = "notes-0a1b2c3d4e5f".into();
     });
+    // Wide enough for the worktree's column beside the detail.
     let mut stage = Stage::new(doc);
-    stage.styled(120, 40);
+    stage.styled(160, 48);
     stage.press("down down");
-    let screen = stage.screen(120, 40);
-    assert!(screen.contains("▌ notes · gate  ✓ passed"), "{screen}");
-    assert!(
-        line(&screen, "▌ ✓").contains("notes      gate        main"),
-        "{screen}"
-    );
+    let screen = stage.screen(160, 48);
+    assert!(screen.contains("╭ notes · gate  ✓ passed"), "{screen}");
+    let row = line(&screen, "▌✓");
+    assert!(row.contains("● notes") && row.contains("gate"), "{screen}");
+    assert!(row.contains(" main "), "{screen}");
 }
 
 #[test]
@@ -189,7 +191,7 @@ fn the_mark_stays_on_a_run_that_ends() {
         panic!("the story has its queue");
     };
     let doc = stage.screen(120, 40);
-    let marked = line(&doc, "▌ ⠦");
+    let marked = line(&doc, "▌⠦");
     let run = q.running.iter().find(|r| marked.contains(&r.target));
     let run = run.expect("the marked run").run.clone();
     let mut doc = with(|q| q.running.retain(|r| r.run != run));
@@ -198,7 +200,7 @@ fn the_mark_stays_on_a_run_that_ends() {
     }
     stage.document(doc);
     let screen = stage.screen(120, 40);
-    assert!(line(&screen, "▌ ✓").contains("14:29"), "{screen}");
+    assert!(line(&screen, "▌✓").contains("14:29"), "{screen}");
     assert!(screen.contains("Enter open "), "{screen}");
 }
 
@@ -209,7 +211,13 @@ fn one_esc_comes_back_to_the_same_row() {
         assert_eq!(stage.app().page, Page::Runs, "{label}");
         stage.press("esc");
         let screen = stage.screen(120, 40);
-        assert!(line(&screen, "▌ ⠦").contains(label), "{screen}");
+        // A target column too narrow for `several targets` has the page's short word for it.
+        let shown = if label == "several targets" {
+            "several"
+        } else {
+            label
+        };
+        assert!(line(&screen, "▌⠦").contains(shown), "{screen}");
         assert!(screen.contains("all projects"), "{screen}");
     }
 }

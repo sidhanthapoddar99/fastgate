@@ -29,14 +29,24 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "What runs, what waits, the machine and fastgate's share, read once",
             },
             Example {
+                run: "fastgate status --machine --json --activity 7",
+                does: "Also the runs, tests, time and memory of the last 7 days by hour, day, starter and project",
+            },
+            Example {
                 run: "fastgate status --machine --disk --config fastgate.toml --tier fast --budget 1m",
                 does: "Include build folder sizes and read a named config",
             },
         ],
-        failing: &[Example {
-            run: "fastgate status --disk",
-            does: "Exit 2: measuring build folders requires --machine",
-        }],
+        failing: &[
+            Example {
+                run: "fastgate status --disk",
+                does: "Exit 2: measuring build folders requires --machine",
+            },
+            Example {
+                run: "fastgate status --activity 7",
+                does: "Exit 2: the sums of the kept commands come only with --machine --json",
+            },
+        ],
         related: &["last", "tui", "queue", "times"],
         exit_codes: &[
             (
@@ -80,6 +90,15 @@ fn command() -> Command {
                 .action(ArgAction::SetTrue)
                 .help("Also measure each worktree's build folders, which can take seconds [default: not measured]"),
         )
+        .arg(
+            Arg::new("activity")
+                .long("activity")
+                .value_name("DAYS")
+                .value_parser(["1", "7", "30", "92"])
+                .requires("machine")
+                .requires("json")
+                .help("Also add up the kept commands of the last DAYS days and as many before, by hour, day, starter and project, as the live view's Analytics page shows them [default: not read]"),
+        )
         .args(load_args())
 }
 
@@ -109,11 +128,28 @@ fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
         // One document, read once: the case lists' cost is paid once.
         cases: true,
     };
-    let status = Gatherer::new(setup).gather();
+    let mut gatherer = Gatherer::new(setup);
+    // The sums behind the view's Analytics page come only when asked: they can be megabytes on a
+    // busy store, and the read adds up every kept command.
+    let days = m.get_one::<String>("activity").and_then(|d| d.parse::<u32>().ok());
+    gatherer.want_activity(days.is_some());
+    let mut status = gatherer.gather();
+    if let (Some(days), Part::Read(activity)) = (days, &mut status.activity) {
+        keep_days(activity, days);
+    }
     Ok(Outcome::new()
         .text(text(&status))
         .diagnostics(warnings)
         .field("status", &status))
+}
+
+/// Keeps the buckets of the last `days` days and the same number of days before them, and the
+/// habits over `days`, so the document holds what the view's Analytics page shows for that range.
+fn keep_days(activity: &mut fastgate_status::Activity, days: u32) {
+    let inside = |b: &fastgate_status::Bucket| b.age < 2 * days;
+    activity.hours.retain(inside);
+    activity.days.retain(inside);
+    activity.starters.retain(|s| s.days == days);
 }
 
 /// The folder the config is found from.

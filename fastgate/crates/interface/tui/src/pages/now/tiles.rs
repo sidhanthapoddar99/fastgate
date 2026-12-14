@@ -3,16 +3,16 @@
 
 use super::live::{self, Left, Starts};
 use super::say;
-use crate::cx::{Cx, Gap, Width, disks_of};
+use crate::cx::{Cx, Gap};
 use crate::fmt;
 use crate::pages::Tile;
 use crate::say::fitting;
 use crate::theme::{Role, Theme};
 use crate::widgets::gap;
-use fastgate_status::{Running, Switch, Waiting};
-use ratatui::text::Span;
+use fastgate_status::{Running, Waiting};
+use ratatui::text::{Line, Span};
 
-type Words = (&'static str, Span<'static>, Span<'static>);
+type Words = (&'static str, Span<'static>, Line<'static>);
 
 pub(super) fn all(
     cx: &Cx<'_>,
@@ -20,44 +20,16 @@ pub(super) fn all(
     waits: &[&Waiting],
     missing: Option<&Gap>,
 ) -> Vec<Tile> {
-    let compact = cx.width == Width::Compact;
-    let widths: &[u16] = if compact {
-        &[16, 18, 20, 25]
-    } else {
-        &[19, 22, 26, 21, 31]
-    };
-    // The text of a key number stays two cells short of the next one.
-    let room = |at: usize| usize::from(widths[at]) - 2;
-    let rate = disk_rate(cx);
-    let mut words = vec![
-        running(cx, runs, missing, room(0)),
-        waiting(cx, waits, missing, room(1)),
-        processor(cx, room(2)),
-        memory(cx, room(3)),
+    let room = cx.tile_room(4);
+    let words = [
+        running(cx, runs, missing, room),
+        waiting(cx, waits, missing, room),
+        today(cx, room),
+        saved(cx, room),
     ];
-    if compact {
-        let last = &mut words[3];
-        last.0 = "Memory, disk";
-        last.2 = cx.theme.span(Role::Dim, writing_short(&rate));
-    } else {
-        words.push(writing(cx, rate, room(4)));
-    }
-    let heads: Vec<_> = words
-        .iter()
-        .map(|w| w.0)
-        .zip(widths.iter().copied())
-        .collect();
-    let told = words.into_iter().map(|(_, v, c)| (v.into(), c.into()));
+    let heads: Vec<_> = words.iter().map(|w| (w.0, 0)).collect();
+    let told = words.into_iter().map(|(_, v, c)| (v.into(), c));
     Tile::row(&heads, told)
-}
-
-/// The disk's speed under the memory, where there is no room for a number of its own.
-fn writing_short(rate: &Result<Option<u64>, Gap>) -> String {
-    match rate {
-        Ok(Some(rate)) => format!("writing {}/s", fmt::disk(*rate)),
-        Ok(None) | Err(Gap::Nothing(_) | Gap::Unknown(_)) => "disk speed unknown".into(),
-        Err(Gap::Reading) => "disk reading…".into(),
-    }
 }
 
 /// `3 runs`, or `none`: a zero that was read.
@@ -77,7 +49,12 @@ fn running(cx: &Cx<'_>, runs: &[&Running], missing: Option<&Gap>, room: usize) -
             let gone = live::gone(q, cx.now_ms);
             let lefts: Vec<Left> = runs.iter().map(|r| live::left(r, gone)).collect();
             let alarm = |n: usize, long: &str, short: &str| {
-                let text = fitting(&[format!("! {n} {long}"), format!("! {n} {short}")], room);
+                let texts = [
+                    format!("! {n} {long}"),
+                    format!("! {n} {short}"),
+                    format!("! {n}"),
+                ];
+                let text = fitting(&texts, room);
                 t.span(Role::Warn, text)
             };
             let dead = runs.iter().filter(|r| !r.holder_alive).count();
@@ -88,7 +65,7 @@ fn running(cx: &Cx<'_>, runs: &[&Running], missing: Option<&Gap>, room: usize) -
                 () if !q.damaged.is_empty() => {
                     alarm(q.damaged.len(), "cannot be read", "unreadable")
                 }
-                () if over > 0 => alarm(over, "over its time", "over time"),
+                () if over > 0 => alarm(over, "over its time", "over"),
                 () if runs.is_empty() => Span::default(),
                 // The rows say which ones have no usual time.
                 () if unknown == runs.len() => Span::default(),
@@ -98,157 +75,122 @@ fn running(cx: &Cx<'_>, runs: &[&Running], missing: Option<&Gap>, room: usize) -
             }
         },
     );
-    ("Running", runs_of(t, runs.len(), missing), context)
+    ("Running", runs_of(t, runs.len(), missing), context.into())
 }
 
 fn waiting(cx: &Cx<'_>, waits: &[&Waiting], missing: Option<&Gap>, room: usize) -> Words {
     let t = cx.theme;
     let value = runs_of(t, waits.len(), missing);
-    let fits = |long: &str, short: &str| fitting(&[long.to_owned(), short.to_owned()], room);
+    let three = |texts: [String; 3]| fitting(&texts, room);
     let context = match (cx.queue(), waits.first()) {
         (Ok(q), _) if q.memory_start_block.is_some() => {
-            t.span(Role::Warn, fits("! nothing can start", "! none can start"))
+            let texts = ["! nothing can start", "! none can start", "! no starts"];
+            t.span(Role::Warn, three(texts.map(str::to_owned)))
         }
         (Ok(q), Some(first)) => {
             let gone = live::gone(q, cx.now_ms);
             let text = match live::starts(first, gone) {
                 Starts::Now => "next starts now".into(),
-                Starts::Soon => fits("next at any moment", "next any moment"),
+                Starts::Soon => three([
+                    "next at any moment".into(),
+                    "next any moment".into(),
+                    "any moment".into(),
+                ]),
                 Starts::In(ms) => {
                     let ms = say::about(ms);
-                    fits(&format!("earliest start {ms}"), &format!("earliest {ms}"))
+                    three([
+                        format!("earliest start {ms}"),
+                        format!("earliest {ms}"),
+                        format!("in {ms}"),
+                    ])
                 }
                 // The row says that nobody knows when, and its detail says why.
                 Starts::Unknown => {
                     let waited = say::rough(first.waited_ms.saturating_add(gone));
-                    fits(&format!("first waits {waited}"), &format!("waits {waited}"))
+                    three([
+                        format!("first waits {waited}"),
+                        format!("waits {waited}"),
+                        waited,
+                    ])
                 }
             };
             t.span(Role::Dim, text)
         }
         _ => Span::default(),
     };
-    ("Waiting", value, context)
+    ("Waiting", value, context.into())
 }
 
-fn processor(cx: &Cx<'_>, room: usize) -> Words {
+/// The runs that ended today, and how they ended.
+fn today(cx: &Cx<'_>, room: usize) -> Words {
     let t = cx.theme;
-    let (value, context) = match cx.machine() {
-        Err(missing) => (gap(t, &missing), own(cx, room, processor_share)),
-        Ok(m) => match m.busy_threads {
-            None => (
-                t.span(Role::Dim, fmt::UNKNOWN),
-                t.span(Role::Dim, "needs two readings"),
-            ),
-            Some(busy) => {
-                let share = busy / f64::from(m.threads.max(1)) * 100.0;
-                let long = format!(
-                    "{share:.0}%, {} of {} threads",
-                    fmt::threads(busy),
-                    m.threads
-                );
-                let short = format!("{share:.0}% of {} threads", m.threads);
-                let text = fitting(&[long, short], room);
-                (Span::raw(text), own(cx, room, processor_share))
-            }
-        },
+    let days = match cx.commands() {
+        Ok(c) => c.days.iter().filter(|d| d.age == 0 && cx.shows(&d.project)),
+        Err(missing) => return ("Today", gap(t, &missing), Line::default()),
     };
-    ("Processor", value, context)
-}
-
-fn memory(cx: &Cx<'_>, room: usize) -> Words {
-    let t = cx.theme;
-    let value = match cx.machine() {
-        Err(missing) => gap(t, &missing),
-        Ok(m) => {
-            let used = m.memory_total.saturating_sub(m.memory_available);
-            Span::raw(fmt::gib_of(used, m.memory_total))
+    let mut ends = [0u64; 4];
+    for day in days {
+        let counts = [day.passed, day.failed, day.not_run, day.interrupted];
+        for (sum, n) in ends.iter_mut().zip(counts) {
+            *sum += u64::from(n);
         }
-    };
-    ("Memory", value, own(cx, room, memory_share))
-}
-
-/// What fastgate uses, and whether that is all of it or a floor.
-type Used = (String, bool);
-
-fn processor_share(s: &fastgate_status::Share) -> Option<Used> {
-    let floor = || (s.cpu_threads_measured > 0.0).then_some((s.cpu_threads_measured, false));
-    let (n, all) = s.cpu_threads.map(|n| (n, true)).or_else(floor)?;
-    // Nothing runs: a measured zero.
-    let said = if n > 0.0 { fmt::threads(n) } else { "0".into() };
-    Some((said, all))
-}
-
-fn memory_share(s: &fastgate_status::Share) -> Option<Used> {
-    let floor = || (s.memory_measured > 0).then_some((s.memory_measured, false));
-    let (n, all) = s.memory.map(|n| (n, true)).or_else(floor)?;
-    let said = if n > 0 { fmt::gib(n) } else { "0".into() };
-    Some((said, all))
-}
-
-/// fastgate's part of the number above.
-fn own(
-    cx: &Cx<'_>,
-    room: usize,
-    used: fn(&fastgate_status::Share) -> Option<Used>,
-) -> Span<'static> {
-    let text = match cx.share() {
-        Err(Gap::Reading) => "fastgate reading…".into(),
-        Err(_) => "fastgate unknown".into(),
-        Ok(share) => match used(share) {
-            None => "fastgate unknown".into(),
-            Some((n, true)) => format!("fastgate {n}"),
-            Some((n, false)) => {
-                let plus = n.replacen(' ', "+ ", 1);
-                let plus = if plus == n { format!("{n}+") } else { plus };
-                fitting(
-                    &[format!("fastgate at least {n}"), format!("fastgate {plus}")],
-                    room,
-                )
-            }
-        },
-    };
-    cx.theme.span(Role::Dim, text)
-}
-
-/// What everything writes each second to the disks that hold fastgate's home. `None` from a
-/// single reading.
-pub(super) fn disk_rate(cx: &Cx<'_>) -> Result<Option<u64>, Gap> {
-    let disks = cx.disks()?;
-    let home = disks_of(disks, "home").unwrap_or_default();
-    let rates = disks.disks.iter().filter(|d| home.contains(&d.name));
-    let rates: Vec<Option<u64>> = rates.map(|d| d.write_rate).collect();
-    if rates.is_empty() {
-        return Err(Gap::Unknown(
-            "which disk fastgate's home is on could not be read".into(),
-        ));
     }
-    Ok(rates.into_iter().sum::<Option<u64>>())
+    let all: u64 = ends.iter().sum();
+    if all == 0 {
+        return (
+            "Today",
+            Span::raw("none"),
+            Line::from(t.span(Role::Dim, "no run ended yet")),
+        );
+    }
+    let signs = [
+        ("✓", Role::Ok),
+        ("✗", Role::Bad),
+        ("!", Role::Warn),
+        ("–", Role::Dim),
+    ];
+    let mut context = Line::default();
+    for ((sign, role), n) in signs.iter().zip(ends).filter(|(_, n)| *n > 0) {
+        if !context.spans.is_empty() {
+            context.push_span(Span::raw("  "));
+        }
+        context.push_span(t.span(*role, format!("{sign} {}", fmt::number(n))));
+    }
+    if context.width() > room {
+        context = Line::from(t.span(Role::Dim, format!("{} passed", fmt::number(ends[0]))));
+    }
+    let value = Span::raw(fmt::count(all, "run", "runs"));
+    ("Today", value, context)
 }
 
-fn writing(cx: &Cx<'_>, rate: Result<Option<u64>, Gap>, room: usize) -> Words {
+/// The time that passes kept from before saved today, and how many there were.
+fn saved(cx: &Cx<'_>, room: usize) -> Words {
     let t = cx.theme;
-    let (value, context) = match rate {
-        Err(missing) => (gap(t, &missing), String::new()),
-        Ok(None) => (
-            t.span(Role::Dim, fmt::UNKNOWN),
-            "needs two readings".to_owned(),
-        ),
-        Ok(Some(rate)) => {
-            let mut abilities = cx.doc.capabilities.iter();
-            let said = match abilities
-                .find(|c| c.name == "io-accounting")
-                .map(|c| c.state)
-            {
-                Some(Switch::Off) => fitting(
-                    &["fastgate's part: off in Setup", "fastgate: off in Setup"],
-                    room,
-                ),
-                Some(Switch::Unknown) => "fastgate's part unknown".into(),
-                _ => "all programs together".into(),
-            };
-            (Span::raw(format!("{}/s", fmt::disk(rate))), said)
-        }
+    let days = match cx.commands() {
+        Ok(c) => c
+            .targets
+            .iter()
+            .filter(|d| d.age == 0 && cx.shows(&d.project)),
+        Err(missing) => return ("Saved today", gap(t, &missing), Line::default()),
     };
-    ("Writing to disk", value, t.span(Role::Dim, context))
+    let (mut reused, mut ms, mut unknown) = (0u64, 0u64, 0u64);
+    for day in days {
+        reused += day.reused;
+        ms += day.saved_ms;
+        unknown += day.saved_unknown;
+    }
+    if reused == 0 {
+        let none = Line::from(t.span(Role::Dim, "nothing was reused"));
+        return ("Saved today", Span::raw("none"), none);
+    }
+    let plus = if unknown > 0 { "+" } else { "" };
+    let value = Span::raw(format!("{}{plus}", fmt::took(ms)));
+    let passes = fmt::count(reused, "pass", "passes");
+    let texts = [
+        format!("by {passes} reused"),
+        format!("{passes} reused"),
+        format!("{reused} reused"),
+    ];
+    let context = fitting(&texts, room);
+    ("Saved today", value, Line::from(t.span(Role::Dim, context)))
 }

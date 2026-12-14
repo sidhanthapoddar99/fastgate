@@ -1,7 +1,7 @@
 === Queued, 80 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 ⠋ Waiting for the queue: 2nd of 3 · needs 4 cores and 6 GiB · ~35s · for memory
-  behind studio-3c1d2e4f5a6b api 2m22s of 3m00s
+  behind harbor-3c1d2e4f5a6b api 2m22s of 3m00s
   behind fastgate-77ab01cd23ef parity 31s of unknown
 === Running, 80 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
@@ -26,7 +26,7 @@ Waited 35s for the queue
  ↺ docs          cached
  ✓ parity        203 cases · 1m10s
 Passed 4 targets in 1m42s · 1,203 cases · 1 cached · width 1.4 of 32
-log: /home/u/.fastgate/runs/studio-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.log
+log: /home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.log
 === Red, 80 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 Waited 35s for the queue
@@ -37,7 +37,7 @@ Waited 35s for the queue
  – parity        not run
 Failed 1 of 4 targets in 1m42s · 1,000 cases, 3 failed · 1 cached · 1 not run
 next: fix src/grants.rs:88
-log: /home/u/.fastgate/runs/studio-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.log
+log: /home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.log
 === No history, 80 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 ⠋ Running 0/2 targets · 412 cases · 41s · time left unknown
@@ -46,7 +46,7 @@ Selected 4 targets in 0.1s · for the changes since HEAD~1
 === Queued, 120 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 ⠋ Waiting for the queue: 2nd of 3 · needs 4 cores and 6 GiB · ~35s · for memory
-  behind studio-3c1d2e4f5a6b api 2m22s of 3m00s
+  behind harbor-3c1d2e4f5a6b api 2m22s of 3m00s
   behind fastgate-77ab01cd23ef parity 31s of unknown
 === Running, 120 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
@@ -71,7 +71,7 @@ Waited 35s for the queue
  ↺ docs          cached
  ✓ parity        203 cases · 1m10s
 Passed 4 targets in 1m42s · 1,203 cases · 1 cached · width 1.4 of 32 · waiting 35%
-log: /home/u/.fastgate/runs/studio-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.log
+log: /home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.log
 === Red, 120 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 Waited 35s for the queue
@@ -82,7 +82,7 @@ Waited 35s for the queue
  – parity        not run
 Failed 1 of 4 targets in 1m42s · 1,000 cases, 3 failed · 1 cached · 1 not run · width unknown
 next: fix src/grants.rs:88
-log: /home/u/.fastgate/runs/studio-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.log
+log: /home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.log
 === No history, 120 columns ===
 Selected 4 targets in 0.1s · for the changes since HEAD~1
 ⠋ Running 0/2 targets · 412 cases · 41s · time left unknown

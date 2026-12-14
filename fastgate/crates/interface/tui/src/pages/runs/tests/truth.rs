@@ -1,6 +1,6 @@
 //! What a row and the words under it say of one run, and what the tiles say of all of them.
 
-use super::{FULL, SMALL, WIDE, commands, only, row, says, screen};
+use super::{FULL, SMALL, WIDE, commands, only, row, says, screen, selected};
 use crate::pages::opened::tests::refused::missing_program;
 use crate::pages::opened::tests::stopped::{newer, older, with_three_before};
 use crate::testing::story;
@@ -12,12 +12,6 @@ fn never(screen: &str, words: &[&str]) {
     for word in words {
         assert!(!screen.contains(word), "{word:?} is wrong here\n{screen}");
     }
-}
-
-/// The selected row.
-fn selected(screen: &str) -> &str {
-    let found = screen.lines().find(|l| l.starts_with(" ▌"));
-    found.unwrap_or_else(|| panic!("no row\n{screen}"))
 }
 
 #[test]
@@ -55,11 +49,26 @@ fn a_stopped_run_says_so_and_has_no_bar_of_finishing_up() {
     for size in SIZES {
         for make in [older as fn(&mut CommandRun), newer] {
             let doc = only(|r| r.command == "gate", make);
-            let screen = screen(doc, size, "t t");
+            let screen = screen(doc.clone(), size, "t t");
             let row = selected(&screen).to_owned();
-            assert!(row.contains("long") && row.contains("╌╌╌"), "{row}");
-            assert!(!row.contains('▒'), "{row}");
-            assert!(row.contains("unknown"), "what it wrote: {row}");
+            assert!(row.contains("long"), "{row}");
+            // A row of few columns leaves the bar and what it wrote to the detail, which has
+            // all its lines at this width when the window is tall enough.
+            let (bar, wrote) = match row.contains('╌') {
+                true => (row.clone(), row.clone()),
+                false => {
+                    let tall = super::screen(doc, (size.0, 60), "t t");
+                    let line = |name: &str| {
+                        tall.lines()
+                            .find(|l| l.contains(name))
+                            .unwrap_or_default()
+                            .to_owned()
+                    };
+                    (line("Time went"), line("Wrote"))
+                }
+            };
+            assert!(bar.contains("╌╌╌") && !bar.contains('▒'), "{bar}");
+            assert!(wrote.contains("unknown"), "what it wrote: {wrote}");
             says(
                 &screen,
                 &["– stopped after 9m 26s", "It ran 9m 13s, then was stopped"],
@@ -86,20 +95,22 @@ fn a_failed_row_says_what_broke_at_every_size() {
         let screen = screen(story(), size, "down ".repeat(11).as_str());
         // The detail of the widest window stands beside the list.
         let row: String = row(&screen, "Fri 16:48").chars().take(110).collect();
-        let says = if size.0 < 100 {
-            "rename ret"
-        } else {
-            "3 of 1,395: "
-        };
-        assert!(row.contains(says), "{row}");
         assert!(!row.contains(['▓', '█']), "{row}");
+        // A row with the bar says there what broke; a row of few columns leaves it to the detail.
+        match row.contains("failed") {
+            true => {
+                let said = if size.0 < 100 {
+                    "rename ret"
+                } else {
+                    "3 of 1,395: "
+                };
+                assert!(row.contains(said), "{row}");
+            }
+            false => says(&screen, &["3 of 1,395", "rename returns 200"]),
+        }
     }
     let long = screen(story(), (158, 48), "down ".repeat(11).as_str());
-    let row = row(&long, "Fri 16:48");
-    assert!(
-        row.contains("rename returns") && row.contains("projects.rs:161"),
-        "{row}"
-    );
+    says(&long, &["rename returns", "projects.rs:161"]);
 }
 
 #[test]
@@ -134,14 +145,14 @@ fn the_usual_time_of_all_runs_has_no_mark() {
         day.whole_ms = vec![if day.age < 7 { 200 } else { 1_900 }; 5];
     }
     let screen = screen(doc, FULL, "");
-    says(&screen, &["200ms", "was 1.9s before"]);
+    says(&screen, &["200ms", "was 1.9s"]);
     never(&screen, &["%  ▼", "▼"]);
 }
 
 #[test]
 fn here_finds_the_runs_of_the_worktree_and_not_those_of_a_slot_in_it() {
     let mut doc = story();
-    let main = "/home/dev/projects/studio";
+    let main = "/home/dev/projects/harbor";
     let runs = &mut commands(&mut doc).runs;
     runs.truncate(2);
     (runs[0].worktree, runs[1].worktree) = (main.into(), format!("{main}/.worktrees/slot-3"));

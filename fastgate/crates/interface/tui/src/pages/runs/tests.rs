@@ -33,16 +33,47 @@ fn screen(doc: Status, size: (u16, u16), keys: &str) -> String {
     stage.screen(size.0, size.1)
 }
 
+/// What each line has inside the boxes right of the menu, box by box.
+fn boxes(screen: &str) -> impl Iterator<Item = &str> {
+    screen.lines().flat_map(|l| l.split('│').skip(2))
+}
+
 /// The row of the table that starts with this, without the sign of the selected one.
 fn row<'a>(screen: &'a str, start: &str) -> &'a str {
-    let mut rows = screen.lines().map(|l| l.trim_start_matches([' ', '▌']));
+    let mut rows = boxes(screen).map(|l| l.trim_start_matches([' ', '▌']));
     rows.find(|l| l.starts_with(start))
         .unwrap_or_else(|| panic!("no row {start}\n{screen}"))
 }
 
+/// The selected row of the list, right of the menu's own mark.
+fn selected(screen: &str) -> &str {
+    let found = boxes(screen).find(|l| l.starts_with('▌'));
+    found.unwrap_or_else(|| panic!("no row\n{screen}"))
+}
+
+/// Each box's lines joined, one space between words, so words that wrap read as one line.
+fn flowing(screen: &str) -> Vec<String> {
+    let mut columns: Vec<Vec<&str>> = Vec::new();
+    for line in screen.lines() {
+        for (at, part) in line.split('│').enumerate().skip(2) {
+            if columns.len() <= at {
+                columns.resize(at + 1, Vec::new());
+            }
+            columns[at].push(part.trim_start_matches('▌'));
+        }
+    }
+    let joined = columns.iter().map(|c| c.join(" "));
+    joined
+        .map(|c| c.split_whitespace().collect::<Vec<_>>().join(" "))
+        .collect()
+}
+
 fn says(screen: &str, words: &[&str]) {
+    let flowing = flowing(screen);
     for word in words {
-        assert!(screen.contains(word), "{word:?} is missing\n{screen}");
+        let one = word.split_whitespace().collect::<Vec<_>>().join(" ");
+        let said = screen.contains(word) || flowing.iter().any(|c| c.contains(&one));
+        assert!(said, "{word:?} is missing\n{screen}");
     }
 }
 
@@ -83,8 +114,12 @@ fn a_run_older_than_a_week_shows_its_date_and_its_time() {
         |r| r.started_ms -= 9 * 24 * 60 * 60 * 1000,
     );
     let screen = screen(doc, FULL, "t");
-    let row = screen.lines().find(|l| l.contains('▌')).expect("a row");
-    let started: Vec<&str> = row.split_whitespace().skip(1).take(3).collect();
+    let row = selected(&screen);
+    let started: Vec<&str> = row
+        .trim_start_matches('▌')
+        .split_whitespace()
+        .take(3)
+        .collect();
     assert!(started[2].contains(':'), "{row}");
 }
 
@@ -92,7 +127,11 @@ fn a_run_older_than_a_week_shows_its_date_and_its_time() {
 fn a_run_that_reused_everything_wrote_nothing_that_could_be_measured() {
     let screen = screen(story(), FULL, "down ".repeat(8).as_str());
     let row = row(&screen, "13:31");
-    assert!(row.contains("—    6 of 6"), "{row}");
+    // The row says it where it has the columns, else the detail beside it does.
+    match row.contains("passed") {
+        true => assert!(row.contains("—    6 of 6"), "{row}"),
+        false => says(&screen, &["Wrote —", "Reused 6 of 6"]),
+    }
 }
 
 #[test]
@@ -109,8 +148,11 @@ fn a_saving_that_nobody_knows_is_not_0() {
 #[test]
 fn the_time_of_reused_tests_is_not_called_time_saved() {
     let screen = screen(story(), FULL, "");
-    says(&screen, &["TESTS NOT REPEATED", "from 507 passes"]);
-    assert!(!screen.contains("SAVED BY REUSE"), "{screen}");
+    says(&screen, &["Tests not repeated", "from 507 passes"]);
+    assert!(
+        !screen.to_lowercase().contains("saved by reuse"),
+        "{screen}"
+    );
     let why = super::explain::WORDS
         .iter()
         .find(|w| w.0 == "Tests not repeated");

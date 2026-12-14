@@ -15,7 +15,7 @@ use crate::pages::{
 };
 use crate::say;
 use crate::theme::Role;
-use crate::widgets::{dash, wrapped};
+use crate::widgets::{dash, dotted, wrapped};
 use cells::{evidence, place};
 use ratatui::text::Line;
 use rules::{Suggestion, Week, reuse};
@@ -77,7 +77,7 @@ fn nothing(cx: &Cx<'_>, week: &Week<'_>) -> Vec<Line<'static>> {
             say::list(&unread)
         ),
     };
-    wrapped(cx.theme, Role::Text, &text, 76)
+    wrapped(cx.theme, Role::Text, &text, cx.wide.clamp(20, 76))
 }
 
 fn item(s: &Suggestion) -> Item {
@@ -99,43 +99,58 @@ impl PageModel for Improve {
         self.tiles.clone()
     }
 
-    fn intro(&self, cx: &Cx<'_>) -> Option<Line<'static>> {
-        let text = explain::intro(&self.missing, !self.rows.is_empty())?;
-        Some(Line::from(cx.theme.span(Role::Dim, text)))
-    }
-
     fn sections(&self, cx: &Cx<'_>) -> Vec<Section> {
+        let title = Some("Suggestions".to_owned());
         let mut columns = vec![Column::right("#", 2), Column::rest("Change")];
+        if cx.narrow() {
+            // Beside the detail, which says where, what each day saves and how sure it is.
+            columns.push(Column::right("Saves", 10));
+            return vec![Section::new(title, true, columns)];
+        }
         columns.extend(match cx.width {
             Width::Compact => vec![
-                Column::left("Where", 12),
+                Column::left("Where", 14),
                 Column::right(TIME, 10),
                 Column::right(DISK, 10),
             ],
             Width::Full => vec![
-                Column::left("Where", 19),
+                Column::left("Where", 21),
                 Column::left(TIME, 20),
                 Column::left(DISK, 17),
                 Column::left("Evidence", 8),
             ],
             Width::Wide => vec![
-                Column::left("Where", 22),
+                Column::left("Where", 24),
                 Column::left(TIME, 20),
                 Column::left(DISK, 17),
                 Column::left("Evidence", 8),
                 Column::left("First step", 40),
             ],
         });
-        vec![Section::list(columns)]
+        vec![Section::new(title, true, columns)]
     }
 
     fn row(&self, cx: &Cx<'_>, at: usize, widths: &[u16]) -> Vec<Line<'static>> {
         let s = &self.rows[at];
         let width = |i: usize| widths.get(i).copied().unwrap_or(0);
+        let rank = Line::from(cx.theme.span(Role::Dim, (at + 1).to_string()));
+        if cx.narrow() {
+            return vec![
+                rank,
+                Line::raw(s.change.clone()),
+                self.saves(cx, s, width(2)),
+            ];
+        }
         let mut cells = vec![
-            Line::from(cx.theme.span(Role::Dim, (at + 1).to_string())),
+            rank,
             Line::raw(s.change.clone()),
-            Line::raw(place(s, width(2))),
+            match &s.unit {
+                Some(unit) => {
+                    let dot = Some(cx.theme.project(&unit.project));
+                    dotted(dot, place(s, width(2).saturating_sub(2)))
+                }
+                None => Line::raw(place(s, width(2))),
+            },
             self.time(cx, s, width(3)),
             self.written(cx, s, width(4)),
         ];
@@ -156,8 +171,18 @@ impl PageModel for Improve {
         self.empty.clone()
     }
 
+    /// The line that said what the numbers are stands at the top, then what a narrow list
+    /// leaves out.
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
-        detail::of(cx, at + 1, &self.rows[at], room)
+        let s = &self.rows[at];
+        let mut first = Vec::new();
+        if let Some(intro) = explain::intro(&self.missing, true) {
+            first.extend(wrapped(cx.theme, Role::Dim, &intro, room.width));
+        }
+        if cx.narrow() {
+            first.extend(Self::beside(cx, s));
+        }
+        detail::of(cx, (at + 1, s), first, room)
     }
 
     /// Speed's row of the same target, when the days chosen there hold a run of it.

@@ -124,9 +124,31 @@ impl Time {
 
     /// `Sat` for a day this many days ago.
     pub(crate) fn weekday(&self, age: u32) -> Option<&'static str> {
+        WEEKDAYS.get(self.weekday_place(age)?).copied()
+    }
+
+    /// The place in the week of a day this many days ago, from Monday at 0.
+    pub(crate) fn weekday_place(&self, age: u32) -> Option<usize> {
         // 1 January 1970 was a Thursday.
         let place = (self.day(self.at_ms)? - i64::from(age) + 3).rem_euclid(7);
-        WEEKDAYS.get(usize::try_from(place).ok()?).copied()
+        usize::try_from(place).ok()
+    }
+
+    /// `Fri 11 Dec` for a day this many days ago.
+    pub(crate) fn day_name(&self, age: u32) -> Option<String> {
+        let day = self.day(self.at_ms)? - i64::from(age);
+        let (month, of_month) = month_and_day(day);
+        Some(format!(
+            "{} {of_month} {}",
+            self.weekday(age)?,
+            MONTHS[month]
+        ))
+    }
+
+    /// The local hour now, 0 to 23.
+    pub(crate) fn hour(&self) -> Option<u8> {
+        let of_day = self.local(self.at_ms)?.rem_euclid(DAY_MS);
+        u8::try_from(of_day / HOUR).ok()
     }
 }
 

@@ -63,7 +63,7 @@ fn queued() -> Board {
         ),
         bars: Vec::new(),
         notes: vec![
-            "behind studio-3c1d2e4f5a6b api 2m22s of 3m00s".into(),
+            "behind harbor-3c1d2e4f5a6b api 2m22s of 3m00s".into(),
             "behind fastgate-77ab01cd23ef parity 31s of unknown".into(),
         ],
         failure: None,
@@ -204,7 +204,7 @@ fn green() -> Summary {
         ),
         tail: vec![(
             "log".into(),
-            "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.log".into(),
+            "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.log".into(),
         )],
     }
 }
@@ -246,7 +246,7 @@ fn red() -> Summary {
             ("next".into(), "fix src/grants.rs:88".into()),
             (
                 "log".into(),
-                "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.log"
+                "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/logs/20261201T153012-a1f3/run.log"
                     .into(),
             ),
         ],

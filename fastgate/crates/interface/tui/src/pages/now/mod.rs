@@ -13,9 +13,8 @@ mod say;
 mod tiles;
 
 use crate::cx::{Cx, Gap};
-use crate::fmt;
 use crate::pages::{Copied, Detail, Enter, Fixed, PageModel, Room, Section, Sort, Tile};
-use crate::say::{list as and, unread};
+use crate::say::unread;
 use crate::theme::Role;
 use columns::{ENDED, RUNNING, UNREAD, WAITING};
 use fastgate_status::{CommandRun, Running, Waiting};
@@ -123,10 +122,6 @@ impl Now {
     }
 }
 
-/// With the rows that go on, the table keeps at least this many lines for the runs that ended: a
-/// blank one, the title, three rows and the count of the rest.
-const KEPT: u16 = 6;
-
 impl PageModel for Now {
     fn lead(&self) -> usize {
         self.lead
@@ -166,24 +161,6 @@ impl PageModel for Now {
         vec![Line::raw(columns::nothing(cx)), Line::from(start)]
     }
 
-    fn more(&self, _: &Cx<'_>, hidden: &[usize]) -> String {
-        let of = |group: usize, word: &str| {
-            let in_it = |at: &&usize| self.places.get(**at).is_some_and(|p| p.group() == group);
-            let n = hidden.iter().filter(in_it).count();
-            (n > 0).then(|| match n == hidden.len() {
-                true => format!("all {word}"),
-                false => format!("{} {word}", fmt::number(n as u64)),
-            })
-        };
-        let said = [
-            (RUNNING, "running"),
-            (WAITING, "waiting"),
-            (ENDED, "finished"),
-        ];
-        let said: Vec<String> = said.iter().filter_map(|(g, w)| of(*g, w)).collect();
-        format!(", {}", and(&said))
-    }
-
     fn detail(&self, cx: &Cx<'_>, at: usize, room: Room) -> Detail {
         match self.at(cx, at) {
             Some(Row::Run(r)) => row::run::detail(cx, r, room),
@@ -194,30 +171,23 @@ impl PageModel for Now {
         }
     }
 
-    fn keeps(&self, cx: &Cx<'_>, free: u16) -> u16 {
-        let live = [RUNNING, WAITING, UNREAD].map(|group| {
-            let rows = self.places.iter().filter(|p| p.group() == group).count();
-            // A head or a title, and a blank row before it.
-            if rows > 0 { rows + 2 } else { 0 }
-        });
-        let live = u16::try_from(live.iter().sum::<usize>()).unwrap_or(u16::MAX);
-        let wanted = chart::wanted(cx);
-        let fits = live.saturating_add(KEPT).saturating_add(wanted) <= free;
-        if fits { wanted } else { 0 }
+    /// Why the runs that ended are not listed, while the queue's rows are.
+    fn instead(&self, cx: &Cx<'_>) -> Option<Detail> {
+        let gap = cx.commands().err().filter(|g| *g != Gap::Reading)?;
+        Some(Detail {
+            title: Line::raw("Last finished"),
+            right: Line::default(),
+            lines: unread(cx, &gap),
+        })
     }
 
-    /// The machine's last minutes. When the kept runs cannot be listed, why comes first.
-    fn below(&self, cx: &Cx<'_>, room: Room) -> Vec<Line<'static>> {
-        let mut lines = match cx.commands() {
-            Ok(_) | Err(Gap::Reading) => Vec::new(),
-            Err(gap) => unread(cx, &gap),
-        };
-        if !lines.is_empty() {
-            lines.push(Line::default());
-        }
-        let rows = room.rows.saturating_sub(lines.len() as u16);
-        lines.extend(chart::lines(cx, Room { rows, ..room }));
-        lines
+    /// The machine's last minutes.
+    fn below(&self, cx: &Cx<'_>, room: Room) -> Option<Detail> {
+        chart::boxed(cx, room)
+    }
+
+    fn below_rows(&self, cx: &Cx<'_>) -> u16 {
+        chart::rows(cx)
     }
 
     fn enter(&self, cx: &Cx<'_>, at: Option<usize>) -> Enter {

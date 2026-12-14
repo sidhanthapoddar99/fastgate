@@ -59,7 +59,7 @@ fn before_the_first_document_the_digits_and_q_work() {
     s.press("2");
     s.first(blank());
     assert!(
-        !s.screen(120, 40).contains("unknown"),
+        !s.screen(120, 40).contains("the store is locked"),
         "it takes no other's place"
     );
 }
@@ -92,4 +92,20 @@ fn the_case_lists_are_read_only_while_speed_is_open() {
         .filter(|e| matches!(e, Effect::ReadCases(_)))
         .collect();
     assert_eq!(asked, [&Effect::ReadCases(true), &Effect::ReadCases(false)]);
+}
+
+#[test]
+fn the_sums_behind_analytics_are_read_only_while_it_is_open() {
+    let mut s = Stage::new(story());
+    // Its tabs and its days are not a new page, so they ask for nothing.
+    s.press("6 v t 1");
+    let asked: Vec<&Effect> = s
+        .did
+        .iter()
+        .filter(|e| matches!(e, Effect::ReadActivity(_)))
+        .collect();
+    assert_eq!(
+        asked,
+        [&Effect::ReadActivity(true), &Effect::ReadActivity(false)]
+    );
 }

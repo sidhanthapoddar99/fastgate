@@ -5,29 +5,84 @@ use crate::model::names::Names;
 use crate::model::time::Time;
 use crate::model::totals::Scope;
 use crate::theme::Theme;
+use crate::widgets::panel::SIDES;
 use fastgate_status::{
     Builds, CaseLists, CommandRun, Commands, ConfigView, Disks, Machine, Part, ProjectInsights,
     QueueView, Share, Status,
 };
 use std::collections::BTreeMap;
 
-/// How much room the page's table has.
+/// How much room a box of the list has inside it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Width {
-    /// Under 120 columns.
+    /// Under 86 cells: a window of 80, or a list beside its detail.
     Compact,
-    /// 120 to 159, and the list of a screen of 200 or more.
+    /// 86 to 125: a window of 120.
     Full,
-    /// 160 to 199.
+    /// From 126: a window of 160 and more.
     Wide,
 }
 
+impl Cx<'_> {
+    /// The list stands beside the detail with room for few columns: the names, the result's
+    /// sign and a time. What it leaves out, the detail says.
+    pub(crate) fn narrow(&self) -> bool {
+        self.list < 64
+    }
+
+    /// The cells inside each of `count` key numbers side by side, a cell apart.
+    pub(crate) fn tile_room(&self, count: u16) -> usize {
+        let count = count.max(1);
+        usize::from((self.tiles_row().saturating_sub(count - 1) / count).saturating_sub(SIDES))
+    }
+
+    /// Whether the row holds tiles of these widths, each told in two cells less, as `Tile`
+    /// widths are, and drawn with its inner space, a cell between two.
+    pub(crate) fn tiles_hold(&self, widths: &[u16]) -> bool {
+        let count = u16::try_from(widths.len()).unwrap_or(u16::MAX);
+        let words: u16 = widths.iter().sum();
+        words + count * (SIDES - 2) + count.saturating_sub(1) <= self.tiles_row()
+    }
+
+    /// `Tile` widths for tiles with these titles where the row does not hold their own: each
+    /// first takes its title whole, then the rest goes to the narrowest, so their words share
+    /// what is left alike. Where even the titles do not fit, an even share.
+    pub(crate) fn tile_rooms(&self, titles: &[&str]) -> Vec<u16> {
+        let count = u16::try_from(titles.len()).unwrap_or(u16::MAX).max(1);
+        let even = u16::try_from(self.tile_room(count)).unwrap_or(u16::MAX) + 2;
+        let row = self.tiles_row().saturating_sub(count - 1);
+        let mut drawn: Vec<u16> = titles
+            .iter()
+            .map(|t| {
+                u16::try_from(crate::fmt::cells(t) + 1)
+                    .unwrap_or(u16::MAX)
+                    .saturating_add(SIDES)
+            })
+            .collect();
+        let least: u16 = drawn.iter().fold(0, |a, w| a.saturating_add(*w));
+        if least > row {
+            return vec![even; titles.len()];
+        }
+        for _ in 0..row - least {
+            if let Some(narrowest) = drawn.iter_mut().min() {
+                *narrowest += 1;
+            }
+        }
+        drawn.iter().map(|w| w - SIDES + 2).collect()
+    }
+
+    /// The row of tiles spans the page's box, its edges and the inner space included.
+    fn tiles_row(&self) -> u16 {
+        self.wide + 4
+    }
+}
+
 impl Width {
-    pub(crate) fn of(columns: u16) -> Self {
-        match columns {
-            0..120 => Self::Compact,
-            160..200 => Self::Wide,
-            _ => Self::Full,
+    pub(crate) fn of(cells: u16) -> Self {
+        match cells {
+            0..86 => Self::Compact,
+            86..126 => Self::Full,
+            _ => Self::Wide,
         }
     }
 }
@@ -40,7 +95,14 @@ pub(crate) struct Cx<'a> {
     /// not count on by itself.
     pub(crate) now_ms: u64,
     pub(crate) theme: &'a Theme,
+    /// The class of the list's boxes.
     pub(crate) width: Width,
+    /// The cells inside a box of the list.
+    pub(crate) list: u16,
+    /// The class of a box that spans the page.
+    pub(crate) page: Width,
+    /// The cells inside a box that spans the page.
+    pub(crate) wide: u16,
 }
 
 /// Worked out once per document.
@@ -124,6 +186,11 @@ impl<'a> Cx<'a> {
         part(&self.doc.share)
     }
 
+    /// The sums behind Analytics, read only while it shows.
+    pub(crate) fn activity(&self) -> Result<&'a fastgate_status::Activity, Gap> {
+        part(&self.doc.activity)
+    }
+
     pub(crate) fn commands(&self) -> Result<&'a Commands, Gap> {
         maybe(self.doc.commands.as_ref())
     }
@@ -131,6 +198,21 @@ impl<'a> Cx<'a> {
     /// The listed runs, newest first. None while they are not read.
     pub(crate) fn runs(&self) -> &'a [CommandRun] {
         self.commands().map_or(&[], |c| &c.runs)
+    }
+
+    /// What everything writes each second to the disks that hold fastgate's home. `None` from a
+    /// single reading.
+    pub(crate) fn disk_rate(&self) -> Result<Option<u64>, Gap> {
+        let disks = self.disks()?;
+        let home = disks_of(disks, "home").unwrap_or_default();
+        let rates = disks.disks.iter().filter(|d| home.contains(&d.name));
+        let rates: Vec<Option<u64>> = rates.map(|d| d.write_rate).collect();
+        if rates.is_empty() {
+            return Err(Gap::Unknown(
+                "which disk fastgate's home is on could not be read".into(),
+            ));
+        }
+        Ok(rates.into_iter().sum::<Option<u64>>())
     }
 
     pub(crate) fn disks(&self) -> Result<&'a Disks, Gap> {

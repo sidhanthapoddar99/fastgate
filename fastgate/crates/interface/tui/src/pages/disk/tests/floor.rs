@@ -1,7 +1,7 @@
 //! A number that is a floor is never rounded up, and no large number is cut.
 
 use super::honest::{commands, day, small, title};
-use super::{at, builds, disk, line, numbers};
+use super::{WIDE, at, builds, disk, line, numbers};
 use crate::testing::{NOW, story};
 use fastgate_status::Status;
 
@@ -10,7 +10,7 @@ fn one_floor(bytes: u64, missing: u64) -> Status {
     let mut doc = story();
     let c = commands(&mut doc);
     c.targets
-        .retain(|d| d.age == 0 && d.project.starts_with("studio"));
+        .retain(|d| d.age == 0 && d.project.starts_with("harbor"));
     c.targets.truncate(1);
     let day = &mut c.targets[0];
     (day.runs, day.reused) = (4, 0);
@@ -28,9 +28,9 @@ fn the_same_bytes_read_the_same_in_the_title_the_row_and_the_day() {
         (344_900_000_000, 1, "at least 344 GB", "344 GB+"),
     ] {
         let doc = one_floor(bytes, missing);
-        let screen = at(&doc, "5 t t", (120, 40));
+        let screen = at(&doc, "5 t t", WIDE);
         assert!(title(&screen).contains(title_says), "{screen}");
-        assert_eq!(numbers(&screen, "studio")[0], cell, "{screen}");
+        assert_eq!(numbers(&screen, "harbor")[0], cell, "{screen}");
         let cells = day(&screen, "Today").split("  ").map(str::trim);
         let cells: Vec<&str> = cells.filter(|c| !c.is_empty()).collect();
         assert_eq!(cells[1..3], [cell, cell], "{screen}");
@@ -40,15 +40,9 @@ fn the_same_bytes_read_the_same_in_the_title_the_row_and_the_day() {
 #[test]
 fn a_share_that_is_a_floor_is_not_rounded_up() {
     // 119.9 of 611 GB is 19.6 %.
-    let floor = numbers(
-        &at(&one_floor(119_900_000_000, 1), "5 t t", (120, 40)),
-        "studio",
-    );
+    let floor = numbers(&at(&one_floor(119_900_000_000, 1), "5 t t", WIDE), "harbor");
     assert!(floor.iter().any(|cell| cell.ends_with("19%+")), "{floor:?}");
-    let exact = numbers(
-        &at(&one_floor(119_900_000_000, 0), "5 t t", (120, 40)),
-        "studio",
-    );
+    let exact = numbers(&at(&one_floor(119_900_000_000, 0), "5 t t", WIDE), "harbor");
     assert!(exact.iter().any(|cell| cell.ends_with("20%")), "{exact:?}");
 }
 
@@ -61,14 +55,7 @@ fn no_number_of_the_whole_disk_is_cut() {
                 day.bytes = 14_290_000_000_000 - u64::from(day.age) * 720_000_000_000;
                 day.partial = floor;
             }
-            for size in [
-                (80, 20),
-                (80, 24),
-                (100, 30),
-                (120, 40),
-                (160, 48),
-                (200, 60),
-            ] {
+            for size in [(80, 20), (80, 24), (100, 30), WIDE, (160, 48), (200, 60)] {
                 for keys in ["5", "5 end", "5 t", "5 t t"] {
                     let screen = at(&doc, keys, size);
                     let signs: Vec<char> = screen.chars().collect();
@@ -84,9 +71,9 @@ fn no_number_of_the_whole_disk_is_cut() {
     let mut doc = small();
     let days = disk(&mut doc).days.iter_mut();
     days.for_each(|day| day.bytes = 9_999_999_999_999);
-    let screen = at(&doc, "5", (80, 24));
+    let screen = at(&doc, "5 t t", (80, 24));
     assert!(
-        line(&screen, " everything else ").contains("~9,999 GB "),
+        line(&screen, "│ everything else ").contains("~9,999 GB "),
         "{screen}"
     );
 }
@@ -117,11 +104,11 @@ fn a_share_never_passes_its_whole() {
             "the runs count more than the whole disk took",
         ),
     ] {
-        let screen = at(&doc, "5 t t", (120, 40));
+        let screen = at(&doc, "5 t t", WIDE);
         assert!(screen.contains(few), "{screen}");
-        assert!(!line(&screen, "▌ studio").contains('%'), "{screen}");
+        assert!(!line(&screen, "▌harbor").contains('%'), "{screen}");
         assert_eq!(numbers(&screen, "everything else")[0], "unknown");
-        let says = at(&doc, "5 t t ?", (120, 40));
+        let says = at(&doc, "5 t t ?", WIDE);
         assert!(says.contains(why), "{says}");
     }
 }
@@ -130,9 +117,9 @@ fn a_share_never_passes_its_whole() {
 fn what_was_not_measured_is_not_added_up_as_0() {
     let mut doc = story();
     let c = commands(&mut doc);
-    let mut one = c.targets.iter().find(|d| d.project.starts_with("studio"));
-    let one = one.take().expect("a day of studio").clone();
-    c.targets.retain(|d| !d.project.starts_with("studio"));
+    let mut one = c.targets.iter().find(|d| d.project.starts_with("harbor"));
+    let one = one.take().expect("a day of harbor").clone();
+    c.targets.retain(|d| !d.project.starts_with("harbor"));
     for n in 0..30 {
         let mut day = one.clone();
         day.target = format!("suite-{n}");
@@ -141,24 +128,24 @@ fn what_was_not_measured_is_not_added_up_as_0() {
         c.targets.push(day);
     }
     let tree = builds(&mut doc).worktrees.iter();
-    let mut tree = tree.filter(|w| w.worktree.to_string_lossy().contains("studio"));
-    let tree = tree.next().expect("a folder of studio").clone();
+    let mut tree = tree.filter(|w| w.worktree.to_string_lossy().contains("harbor"));
+    let tree = tree.next().expect("a folder of harbor").clone();
     for n in 0..30 {
         let mut more = tree.clone();
-        more.worktree = format!("/home/dev/projects/studio/.worktrees/old-{n}").into();
+        more.worktree = format!("/home/dev/projects/harbor/.worktrees/old-{n}").into();
         more.bytes = None;
         builds(&mut doc).worktrees.push(more);
     }
-    let screen = at(&doc, "5 / studio enter", (120, 40));
-    let targets = line(&screen, "   By target  ");
+    let screen = at(&doc, "5 / harbor enter", WIDE);
+    let targets = line(&screen, "│ By target  ");
     assert!(targets.contains("more, unknown together"), "{screen}");
     // One folder that was measured makes the others' sum a floor.
-    let folders = line(&screen, "   Folders  ");
+    let folders = line(&screen, "│ Folders  ");
     assert!(folders.contains(" GB+ together"), "{screen}");
     let some = commands(&mut doc).targets.iter_mut();
     some.filter(|d| d.target.starts_with("suite-"))
         .for_each(|d| (d.write_bytes, d.write_unknown) = (3_000_000_000, 1));
-    let screen = at(&doc, "5 / studio enter", (120, 40));
-    let targets = line(&screen, "   By target  ");
+    let screen = at(&doc, "5 / harbor enter", WIDE);
+    let targets = line(&screen, "│ By target  ");
     assert!(targets.contains(" GB+ together"), "{screen}");
 }

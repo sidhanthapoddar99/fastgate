@@ -5,6 +5,7 @@ use crate::app::App;
 use crate::app::mode::Mode;
 use crate::app::trail::Choice;
 use crate::pages::opened;
+use crate::shell::opened::Plan;
 use crate::shell::{help, layout};
 
 impl App {
@@ -34,7 +35,7 @@ impl App {
             self.state_mut().top = 0;
             return;
         }
-        let screen = layout::Body::of(self).map_or(1, |body| body.plan.rows());
+        let screen = layout::Body::of(self).map_or(1, |body| body.screen(Some(at)));
         let Some(shown) = &self.shown else {
             return;
         };
@@ -45,15 +46,15 @@ impl App {
     }
 
     fn shift_log(&mut self, by: By) {
-        let room = layout::opened_room(self.size);
         let (Some(opened), Some(cx)) = (self.mode.opened(), self.cx()) else {
             return;
         };
+        let room = Plan::of(&cx, opened, self.size).log_room();
         if opened.log.read().is_none() {
             return;
         }
         let rows = opened::log_rows(&cx, opened, room).max(1);
-        let last = opened::last_top(&cx, opened, room);
+        let last = opened::last_top(opened, room);
         let top = match by {
             By::Last => last,
             // A match can stand below the last screen's top, and a step down does not go up.
@@ -65,8 +66,10 @@ impl App {
     }
 
     fn shift_help(&mut self, by: By) {
-        let rows = usize::from(layout::Frame::of(self.size).page.height);
-        let lines = help::lines(self).len();
+        // The page shows a window of the help's sheet, as tall as the page.
+        let page = layout::Frame::of(self.size).page;
+        let rows = usize::from(page.height);
+        let lines = usize::from(help::sheet(self, page.width).height);
         if let Mode::Explaining { top, .. } = &mut self.mode {
             *top = moved(*top, (lines + 1).saturating_sub(rows), rows, by);
         }
@@ -93,7 +96,7 @@ impl App {
             return;
         }
         if let Some(body) = layout::Body::of(self) {
-            self.state_mut().top = body.plan.top;
+            self.state_mut().top = body.top();
         }
     }
 }

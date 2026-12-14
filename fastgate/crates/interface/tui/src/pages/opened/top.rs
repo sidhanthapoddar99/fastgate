@@ -9,21 +9,34 @@ use crate::model::causes;
 use crate::model::runs::{Silent, outcome, silent};
 use crate::say;
 use crate::theme::Role;
-use crate::widgets::{cut, ends};
+use crate::widgets::{cut, ends, wrapped};
 use fastgate_status::{CauseState, CommandFailure, CommandRun, FailureCause};
 use ratatui::text::{Line, Span};
 
-/// `Runs › studio gate in slot-3, Fri 16:48`, and how it ended at the right edge.
+/// `Runs › harbor gate in slot-3, Fri 16:48`, and how it ended at the right edge.
 pub(super) fn title(cx: &Cx<'_>, opened: &Opened, width: u16) -> Line<'static> {
     let t = cx.theme;
     let (more, result) = match &opened.what {
-        What::Run(run) => of_run(cx, run, width),
+        What::Run(run) => of_run(cx, run),
         What::Cause(cause) => of_cause(cx, cause),
     };
     let mut line = Line::from(vec![
         t.span(Role::Dim, format!("{} › ", opened.from.title())),
         Span::styled(name(cx, &opened.what), t.bold()),
     ]);
+    // The commit where the whole line has room for it beside how the run ended; it is the first
+    // fact to give way, so the name and the result are never cut for it.
+    let commit = match &opened.what {
+        What::Run(run) => run
+            .commit
+            .as_deref()
+            .map(|c| format!(", commit {}", say::commit(c))),
+        What::Cause(_) => None,
+    };
+    let taken = line.width() + fmt::cells(&more) + 2 + result.width();
+    if let Some(commit) = commit.filter(|c| taken + fmt::cells(c) <= usize::from(width)) {
+        line.push_span(t.span(Role::Dim, commit));
+    }
     line.push_span(t.span(Role::Dim, more));
     ends(line, Line::from(result), width)
 }
@@ -39,11 +52,8 @@ pub(super) fn name(cx: &Cx<'_>, what: &What) -> String {
     }
 }
 
-fn of_run(cx: &Cx<'_>, run: &CommandRun, width: u16) -> (String, Span<'static>) {
+fn of_run(cx: &Cx<'_>, run: &CommandRun) -> (String, Span<'static>) {
     let mut more = String::new();
-    if let Some(commit) = run.commit.as_deref().filter(|_| width >= 98) {
-        more = format!(", commit {}", say::commit(commit));
-    }
     if let Some(filter) = &run.filter {
         more.push_str(&format!(", only tests with {filter}"));
     }
@@ -74,20 +84,42 @@ fn of_cause(cx: &Cx<'_>, cause: &FailureCause) -> (String, Span<'static>) {
 }
 
 /// How long it ran until someone stopped it, then what is not known of it and why.
-fn stopped(cx: &Cx<'_>, run: &CommandRun, silent: Silent) -> Vec<Line<'static>> {
+fn stopped(cx: &Cx<'_>, run: &CommandRun, silent: Silent, width: u16) -> Vec<Line<'static>> {
     let t = cx.theme;
     let said = format!("– {}", words::stopped(run, silent));
     let mut lines = vec![Line::from(Span::styled(said, t.bold()))];
-    let missing = words::missing(run, silent);
-    lines.extend(missing.map(|what| Line::raw(format!("  It was stopped, so {what}."))));
+    if let Some(what) = words::missing(run, silent) {
+        let text = format!("It was stopped, so {what}.");
+        lines.extend(hung(wrapped(
+            t,
+            Role::Text,
+            &text,
+            width.saturating_sub(HANG),
+        )));
+    }
     lines
+}
+
+/// The cells that the lines under the first one stand in from the edge.
+const HANG: u16 = 2;
+
+/// Lines that stand under the first one's words, after its sign.
+fn hung(lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
+    let pad = " ".repeat(usize::from(HANG));
+    lines
+        .into_iter()
+        .map(|mut line| {
+            line.spans.insert(0, Span::raw(pad.clone()));
+            line
+        })
+        .collect()
 }
 
 /// How much failed and the first place, then why and in which test. Nothing for a run that
 /// passed.
 pub(super) fn failed(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Vec<Line<'static>> {
     if let Some(silent) = silent(run) {
-        return stopped(cx, run, silent);
+        return stopped(cx, run, silent, width);
     }
     let Some(broke) = fault::broke(run) else {
         return Vec::new();
@@ -134,11 +166,21 @@ pub(super) fn of_failure(
         format!("{sign} {broke}"),
         t.style(role).patch(strong()),
     ));
+    let mut lines = Vec::new();
     match first.location.as_deref().map(say::cause::place) {
         Some(place) => {
-            head.push_span(t.span(Role::Dim, if alone { " at " } else { ", first at " }));
-            let room = usize::from(width).saturating_sub(head.width());
-            head.push_span(Span::styled(say::tail(place, room), t.bold()));
+            let at = if alone { " at" } else { ", first at" };
+            head.push_span(t.span(Role::Dim, at));
+            // A place too long for the line stands whole under it, because a cut path names no file.
+            let room = usize::from(width).saturating_sub(head.width() + 1);
+            let place = Span::styled(place.to_owned(), t.bold());
+            match fmt::cells(&place.content) <= room {
+                true => {
+                    head.push_span(Span::raw(" "));
+                    head.push_span(place);
+                }
+                false => lines.push(Line::from(vec![Span::raw("  "), place])),
+            }
         }
         // What never ran has no line of code that failed.
         None if first.status == "not_run" => {}
@@ -147,15 +189,29 @@ pub(super) fn of_failure(
         }
         None => head.push_span(t.span(Role::Dim, ", no file and line were kept")),
     }
-    let mut why = Line::raw(format!("  {}", say::cause::of(first)));
+    let room = width.saturating_sub(HANG);
+    let mut why = wrapped(t, Role::Text, &say::cause::of(first), room);
     if let Some(tests) = words::tests_of(first) {
-        why.push_span(t.span(Role::Dim, format!("   in {tests}")));
+        let tests = format!("in {tests}");
+        match why.last_mut() {
+            Some(last) if last.width() + 3 + fmt::cells(&tests) <= usize::from(room) => {
+                last.push_span(t.span(Role::Dim, format!("   {tests}")));
+            }
+            _ => why.extend(wrapped(t, Role::Dim, &tests, room)),
+        }
     }
-    vec![cut(head, width), cut(why, width)]
+    let mut all = vec![cut(head, width)];
+    all.append(&mut lines);
+    all.extend(hung(why));
+    all
 }
 
-/// That the result is for other code than what is there now.
-pub(super) fn edited(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Option<Line<'static>> {
+/// That the result is for other code than what is there now, wrapped under its sign.
+pub(super) fn edited(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Option<Vec<Line<'static>>> {
     let text = format!("! {}", run.edited.as_ref()?);
-    Some(cut(Line::from(cx.theme.span(Role::Warn, text)), width))
+    let mut lines = wrapped(cx.theme, Role::Warn, &text, width.saturating_sub(HANG)).into_iter();
+    let first = lines.next()?;
+    let mut all = vec![first];
+    all.extend(hung(lines.collect()));
+    Some(all)
 }

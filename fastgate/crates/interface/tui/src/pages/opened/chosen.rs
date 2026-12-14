@@ -144,18 +144,65 @@ fn times(t: &Theme, cost: &TargetCost) -> Vec<Vec<Span<'static>>> {
 }
 
 /// The command that `c` copies now: the failure in view again, else the whole run.
-pub(super) fn again(cx: &Cx<'_>, opened: &Opened, width: u16) -> Line<'static> {
-    let mut line = Line::raw("  ");
-    let command = opened
-        .rerun()
-        .line(cx, ("Run it again", 15), width.saturating_sub(2));
-    line.extend(command.spans);
-    line
+pub(super) fn again(cx: &Cx<'_>, opened: &Opened, width: u16) -> Vec<Line<'static>> {
+    let copied = opened.rerun();
+    let crate::pages::Copied::Text { text, folder, .. } = &copied else {
+        return vec![copied.line(cx, ("Run it again", AGAIN), width)];
+    };
+    let t = cx.theme;
+    let gone = if folder.is_none() {
+        "worktree gone, "
+    } else {
+        ""
+    };
+    let hint = format!("{gone}{}", crate::widgets::COPIES);
+    // The whole key where the line has room for it, a shorter one where only that fits.
+    for hint in [hint.clone(), format!("{gone}c copies")] {
+        if usize::from(AGAIN) + fmt::cells(text) + 2 + fmt::cells(&hint) <= usize::from(width) {
+            let left = crate::widgets::label(
+                t,
+                "Run it again",
+                AGAIN,
+                vec![Span::styled(text.clone(), t.bold())],
+            );
+            return vec![ends(left, Line::from(t.span(Role::Dim, hint)), width)];
+        }
+    }
+    // Too long for its line: the command wraps at its words under its name, because a cut
+    // command is one that nobody can read, and the key stands after its end.
+    let mut lines = crate::widgets::told(t, "Run it again", text, width, AGAIN);
+    for line in &mut lines {
+        for span in line.spans.iter_mut().skip(2) {
+            span.style = t.bold().patch(span.style);
+        }
+    }
+    match lines.last_mut() {
+        Some(last) if last.width() + 2 + fmt::cells(&hint) <= usize::from(width) => {
+            last.push_span(Span::raw("  "));
+            last.push_span(t.span(Role::Dim, hint));
+        }
+        _ => lines.push(crate::widgets::label(
+            t,
+            "",
+            AGAIN,
+            vec![t.span(Role::Dim, hint)],
+        )),
+    }
+    lines
 }
 
+/// The cells of the name of the line that does it again.
+const AGAIN: u16 = 14;
+
 /// The failures of the selected target when there is more to say than the first one, which stands
-/// at the top: a blank line and at most `most` more, with the one in view among them.
-pub(super) fn causes(cx: &Cx<'_>, opened: &Opened, width: u16, most: usize) -> Vec<Line<'static>> {
+/// at the top: how many there are, for the box's edge, and at most `most` of them, with the one
+/// in view among them.
+pub(super) fn causes(
+    cx: &Cx<'_>,
+    opened: &Opened,
+    width: u16,
+    most: usize,
+) -> (Line<'static>, Vec<Line<'static>>) {
     let t = cx.theme;
     let failures = opened.failures();
     let told = |one: &CommandFailure| match &opened.what {
@@ -163,31 +210,34 @@ pub(super) fn causes(cx: &Cx<'_>, opened: &Opened, width: u16, most: usize) -> V
         What::Cause(_) => true,
     };
     if failures.len() < 2 && failures.iter().all(|one| told(one)) {
-        return Vec::new();
+        return (Line::default(), Vec::new());
     }
-    let room = most - 1;
     let at = opened.failure.unwrap_or(0).min(failures.len() - 1);
-    let top = (at + 1).saturating_sub(room);
+    let more_below = |top: usize| failures.len().saturating_sub(top + most);
+    let mut room = most;
+    let mut top = (at + 1).saturating_sub(room);
+    if more_below(top) > 0 {
+        // The last line says how many more there are.
+        room -= 1;
+        top = (at + 1).saturating_sub(room);
+    }
     let name = opened
         .targets()
         .get(opened.target)
         .map_or("", |t| t.name)
         .to_owned();
     let count = fmt::count(failures.len() as u64, "cause", "causes");
-    let head = Line::from(vec![Span::styled(
-        format!("  {count} of failure in {name}"),
-        t.bold(),
-    )]);
-    let more = failures.len().saturating_sub(top + room);
-    let more = match more {
-        0 => String::new(),
-        n => format!("… {n} more below, f goes on"),
-    };
-    let head = ends(head, Line::from(t.span(Role::Dim, more)), width);
-    let mut lines = vec![Line::default(), head];
+    let note = Line::from(t.span(Role::Dim, format!("{count} of failure in {name}")));
     let shown = failures.iter().enumerate().skip(top).take(room);
-    lines.extend(shown.map(|(n, failure)| cause(t, failure, n == at, width)));
-    lines
+    let mut lines: Vec<Line<'static>> = shown
+        .map(|(n, failure)| cause(t, failure, n == at, width))
+        .collect();
+    let more = failures.len().saturating_sub(top + room);
+    if more > 0 {
+        let text = format!("  … {more} more below, f goes on");
+        lines.push(Line::from(t.span(Role::Dim, text)));
+    }
+    (note, lines)
 }
 
 /// What went wrong, where, and in how many tests.

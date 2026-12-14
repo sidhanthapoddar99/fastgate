@@ -2,6 +2,7 @@
 //! view draws. Each part is read on its own, so one that fails leaves the others standing, and a
 //! part or a number that could not be read says so, never 0 or idle.
 
+mod activity;
 mod commands;
 mod disks;
 mod history;
@@ -10,6 +11,7 @@ mod machine;
 mod project;
 mod queue;
 
+pub use activity::{Activity, Bucket, StarterSums};
 pub use commands::{
     CaseCounts, CausePlace, CauseState, CommandDay, CommandFailure, CommandParts, CommandRun,
     Commands, Cpu, FailureCause, ReusedPass, TargetCost, TargetDay, TargetPhases, Writes,
@@ -64,6 +66,10 @@ pub struct Status {
     pub commands: Option<Part<Commands>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disks: Option<Part<Disks>>,
+    /// The kept commands added up per hour, day, starter and project. Older status documents do
+    /// not have it, and read as never asked.
+    #[serde(default = "activity_absent", skip_serializing_if = "not_asked")]
+    pub activity: Part<Activity>,
     pub config: Part<ConfigView>,
     /// What fastgate can use on this machine, and the command that turns each on.
     pub capabilities: Vec<Capability>,
@@ -80,6 +86,25 @@ pub const BEING_MEASURED: &str = "the build folders are being measured";
 /// The same for the case lists, which a live view asks for while it shows them.
 pub const CASES_NOT_ASKED: &str = "not read: a live view reads the case lists only while it shows \
                                    them; `fastgate status --machine` reads them";
+
+/// The same for the activity, which a live view asks for while it shows it.
+pub const ACTIVITY_NOT_ASKED: &str = "not read: a live view reads the activity only while it shows \
+                                      it; `fastgate status --machine --json --activity <days>` reads it";
+/// Why a document has no activity: the fastgate that wrote it did not read it.
+pub const ACTIVITY_ABSENT: &str =
+    "not in this document: the fastgate that wrote it reads no activity";
+
+/// A document whose reader did not ask for the activity leaves it out, so it stays as small as
+/// it was before there was one. A reader takes the missing part as never asked.
+fn not_asked(part: &Part<Activity>) -> bool {
+    part.why() == Some(ACTIVITY_NOT_ASKED)
+}
+
+fn activity_absent() -> Part<Activity> {
+    Part::None {
+        why: ACTIVITY_ABSENT.into(),
+    }
+}
 
 /// One part of the document: read, nothing there to read, or unknown, each with why.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -126,8 +151,15 @@ impl<T> Part<T> {
     /// Whether a later document of the same reader will have it, so a view can say it is being
     /// read in place of unknown.
     pub fn is_coming(&self) -> bool {
-        self.why()
-            .is_some_and(|why| [NOT_READ, BEING_MEASURED, CASES_NOT_ASKED].contains(&why))
+        self.why().is_some_and(|why| {
+            [
+                NOT_READ,
+                BEING_MEASURED,
+                CASES_NOT_ASKED,
+                ACTIVITY_NOT_ASKED,
+            ]
+            .contains(&why)
+        })
     }
 
     pub fn map<U>(self, f: impl FnOnce(T) -> U) -> Part<U> {
@@ -150,6 +182,15 @@ mod tests {
         let original: serde_json::Value = serde_json::from_str(text).expect("JSON");
         assert_eq!(serde_json::to_value(&doc).expect("serialise"), original);
         assert_eq!(doc.format, FORMAT);
+    }
+
+    #[test]
+    fn an_older_document_without_the_activity_reads_as_never_asked() {
+        let text = include_str!("../../tests/fixtures/status.json");
+        let mut doc: serde_json::Value = serde_json::from_str(text).expect("JSON");
+        doc.as_object_mut().expect("object").remove("activity");
+        let doc: Status = serde_json::from_value(doc).expect("an older document");
+        assert_eq!(doc.activity.why(), Some(ACTIVITY_ABSENT));
     }
 
     #[test]

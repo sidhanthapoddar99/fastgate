@@ -1,7 +1,4 @@
-//! Small charts: one cell per day, and columns over time.
-
-use crate::theme::{Role, Theme};
-use ratatui::text::{Line, Span};
+//! Small charts: one cell per day.
 
 const STEPS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 /// The step that stands for the days before.
@@ -45,44 +42,9 @@ pub(crate) fn around(values: &[Option<u64>], before: Option<u64>) -> String {
         .collect()
 }
 
-/// `rows` lines, oldest left, `top` a full column. A cell with no reading stays empty with `?`
-/// at its foot. A 0 is a faint line at the foot.
-pub(crate) fn columns(
-    t: &Theme,
-    values: &[Option<f64>],
-    top: f64,
-    rows: u16,
-) -> Vec<Line<'static>> {
-    let rows = usize::from(rows);
-    let filled = |v: f64| {
-        let share = if top > 0.0 { v / top } else { 0.0 };
-        let eighths = (share.clamp(0.0, 1.0) * (rows * 8) as f64).round() as usize;
-        eighths.max(usize::from(v > 0.0))
-    };
-    (0..rows)
-        .map(|row| {
-            let below = rows - 1 - row;
-            values
-                .iter()
-                .map(|v| match v.filter(|v| v.is_finite()) {
-                    None if below == 0 => t.span(Role::Dim, "?"),
-                    None => Span::raw(" "),
-                    Some(v) if below == 0 && filled(v) == 0 => Span::styled(STEPS[1], t.rail()),
-                    Some(v) => {
-                        let here = filled(v).saturating_sub(below * 8).min(8);
-                        t.span(Role::Measure, STEPS[here])
-                    }
-                })
-                .collect()
-        })
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::Scheme;
-    use crate::widgets::plain;
 
     #[test]
     fn from_zero_shows_a_0_a_gap_and_the_highest_apart() {
@@ -102,21 +64,5 @@ mod tests {
         assert_eq!(around(&flat, None), "▄▄·▄", "against its own middle");
         assert_eq!(around(&[None, None], None), "··");
         assert_eq!(around(&[Some(0)], Some(0)), "▄");
-    }
-
-    #[test]
-    fn a_missing_reading_is_a_gap_and_not_an_idle_machine() {
-        let t = Theme::exact(Scheme::Violet);
-        let read = |values: &[Option<f64>], rows| -> Vec<String> {
-            columns(&t, values, 32.0, rows)
-                .iter()
-                .map(|l| plain(&l.spans))
-                .collect()
-        };
-        let values = [Some(32.0), None, Some(0.0), Some(0.01), Some(20.0)];
-        assert_eq!(read(&values, 2), ["█   ▂", "█?▁▁█"]);
-        assert_eq!(read(&values, 1), ["█?▁▁▅"]);
-        assert_eq!(read(&[], 2), ["", ""]);
-        assert!(read(&values, 0).is_empty());
     }
 }

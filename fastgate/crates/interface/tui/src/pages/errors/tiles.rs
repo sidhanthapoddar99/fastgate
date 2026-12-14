@@ -3,7 +3,7 @@
 
 use super::Errors;
 use super::row::Row;
-use crate::cx::{Cx, Width};
+use crate::cx::Cx;
 use crate::fmt::{self, count, percent};
 use crate::model::time::DAY_MS;
 use crate::model::totals::{Outcomes, Range, Window, all_counted, outcomes};
@@ -71,13 +71,22 @@ const WIDE: &[(&str, u16, Tell)] = &[
     ("Could not run", 19, not_run),
 ];
 
+/// Five tiles where the row holds them at their own widths, else four. Four that it does not
+/// hold each take an even share of the row, which is what the frame then draws.
 pub(super) fn tiles(cx: &Cx<'_>, page: &Errors) -> Vec<Tile> {
-    let parts = if cx.width == Width::Compact {
-        SMALL
-    } else {
-        WIDE
+    let widths = |parts: &[(&str, u16, Tell)]| parts.iter().map(|part| part.1).collect::<Vec<_>>();
+    let parts = match () {
+        () if cx.tiles_hold(&widths(WIDE)) => WIDE.to_vec(),
+        () if cx.tiles_hold(&widths(SMALL)) => SMALL.to_vec(),
+        () => {
+            let room = u16::try_from(cx.tile_room(4)).unwrap_or(u16::MAX) + 2;
+            SMALL
+                .iter()
+                .map(|&(label, _, tell)| (label, room, tell))
+                .collect()
+        }
     };
-    pages::tiles(cx, &page.rows, &page.sums, parts)
+    pages::tiles(cx, &page.rows, &page.sums, &parts)
 }
 
 fn none(cx: &Cx<'_>, sums: &Sums) -> Told {
@@ -111,7 +120,7 @@ fn new(cx: &Cx<'_>, rows: &[Row], sums: &Sums, room: usize) -> Told {
     (Line::raw(text), Line::raw(places(cx, &rows, room)))
 }
 
-/// `both in studio`: the projects of these causes, or the targets when the page shows one project.
+/// `both in harbor`: the projects of these causes, or the targets when the page shows one project.
 fn places(cx: &Cx<'_>, rows: &[&Row], room: usize) -> String {
     let one_project = cx.scope.project.is_some();
     let mut names: Vec<String> = Vec::new();

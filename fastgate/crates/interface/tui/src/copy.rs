@@ -191,15 +191,15 @@ mod tests {
             };
             ready(copied, Path::new(here)).unwrap()
         };
-        let main = Some("/work/studio");
-        let slot = Some("/work/studio/.worktrees/slot-2");
+        let main = Some("/work/harbor");
+        let slot = Some("/work/harbor/.worktrees/slot-2");
         let bare = ("fastgate run api".to_owned(), None);
         assert_eq!(sent(None, "/elsewhere"), bare);
-        assert_eq!(sent(main, "/work/studio/apps"), bare);
-        assert_eq!(sent(slot, "/work/studio/.worktrees/slot-2"), bare);
+        assert_eq!(sent(main, "/work/harbor/apps"), bare);
+        assert_eq!(sent(slot, "/work/harbor/.worktrees/slot-2"), bare);
         assert_eq!(
-            sent(main, "/work/studio/.worktrees/slot-2").0,
-            "cd /work/studio && fastgate run api",
+            sent(main, "/work/harbor/.worktrees/slot-2").0,
+            "cd /work/harbor && fastgate run api",
             "a slot lies inside the main checkout and is not it"
         );
         let (text, note) = sent(Some("/work/it's"), "/elsewhere");
