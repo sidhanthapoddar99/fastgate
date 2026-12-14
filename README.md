@@ -31,7 +31,7 @@ fastgate's answer: run only what a change reaches, give the machine one queue, a
 | **One queue per machine** | Every run holds one CPU and memory lease, across all checkouts and projects, and waits its turn instead of crashing the others. Each target runs in its own systemd scope with swap off, so a build cannot take the machine down. | `fastgate queue`, `fastgate status --machine` |
 | **Runners** | A built-in Rust runner: one process per test case, recent failures and the slowest cases first, as fast as nextest on fastgate's own suite. Runners for Go, pytest, Vitest, Jest, Bun, CMake with CTest, and .NET, each through the project's own tools. A command runner for everything else, which reads JUnit reports. A test that passes only on a retry fails as flaky. | `fastgate run`, `fastgate times` |
 | **Lint and typecheck** | The best existing tool for each language, on what changed: rustfmt, Clippy, Oxlint, Oxfmt, Ruff, tsc, mypy and ty. | `fastgate lint`, `fastgate typecheck` |
-| **Test databases** | One shared PostgreSQL server, and a fresh database copy for each test case, cleaned up afterwards. Linux only. | `fastgate db`, `fastgate wrap-db` |
+| **Test databases** | One shared PostgreSQL server, and a fresh database copy for each test case, cleaned up afterwards. A Rust target asks for it with one line, `database = "<name>"`. Linux only. | `fastgate db`, `fastgate wrap-db` |
 | **Verdict cache** | An unchanged project answers from its last pass, also in another worktree, after a branch switch or a revert, and any edit runs the tests it can reach again. tsc, mypy and ty run again only when a file they can read changed. Every input is checked again after the run, a pass that needed a retry is never stored, and about one run in a hundred runs a reused target fresh to check it. | `--no-cache`, `fastgate why` |
 | **Never a false pass** | A check that could not run exits 3 and never counts as green. A lint or typecheck whose files change mid-check is refused, and a run whose inputs changed never stores a cached pass. A test case that was listed but never reported does not count as passed. | exit codes |
 | **Built for agents** | Every command prints one JSON document with `--json`, backed by a published schema. Every error has a code, and `fastgate explain` says what to do next. `fastgate --skill` prints a guide for the agent. `fastgate drift` flags weakened tests and code that agents keep rewriting. | `--json`, `fastgate explain`, `fastgate drift` |
@@ -86,7 +86,7 @@ fastgate gate                    # lint, typecheck, test and check your uncommit
 fastgate tui                     # watch the machine
 ```
 
-A small `fastgate.toml` with one Rust target and one command target:
+A small `fastgate.toml` with a Rust target, a Bun target and a command of your own:
 
 ```toml
 [target.core]
@@ -94,8 +94,12 @@ runner = "rust"
 packages = ["core"]
 
 [target.web]
+runner = "bun"
+cwd = "web"
+
+[target.docs]
 runner = "command"
-command = ["bun", "test"]
+command = ["sh", "scripts/check-docs.sh"]
 ```
 
 [`skills/fastgate/templates/monorepo/`](skills/fastgate/templates/monorepo/fastgate.toml) shows what `init` does not write: lint and typecheck units, shared folders and ignored files.

@@ -6,7 +6,7 @@
 
 use super::{Checkout, DECLARED, check_edit_is_not_stored, two_targets};
 use crate::common::cargo::{generate_lockfile, write_crate};
-use crate::common::{Sample, commit, git, write};
+use crate::common::{Sample, commit, write};
 use std::fs;
 
 #[test]
@@ -73,16 +73,10 @@ fn witness() {
     checkout.assert_not_stored(&names, &checkout.run(&names));
 }
 
+/// Cargo reads `[profile.dev]` from the workspace manifest above fastgate's root, whether the
+/// targets name that manifest or a member's own.
 #[test]
 fn workspace_manifest_above_fastgate_root_warns_and_stores_no_false_pass() {
-    let sample = Sample::new();
-    let repo = sample.dir.path().to_owned();
-    let app = repo.join("app");
-    fs::write(
-        repo.join("Cargo.toml"),
-        "[workspace]\nresolver = '3'\nmembers = ['app/leaf', 'app/leaf2']\n",
-    )
-    .expect("outer workspace");
     let leaf_rs = r#"#[test]
 fn witness() {
     let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -106,28 +100,25 @@ fn witness() {
     assert!(std::panic::catch_unwind(|| x + 1).is_err());
 }
 "#;
-    write_crate(&app, "leaf", "", leaf_rs);
-    write_crate(&app, "leaf2", "", leaf2_rs);
-
     let names = ["leaf", "leaf2"];
-    let config = |manifest: &str| two_targets(&format!("manifest = '{manifest}'\n{DECLARED}"));
-    write(&app, "fastgate.toml", &config("../Cargo.toml"));
-    write(&repo, ".gitignore", "/target\n");
-    generate_lockfile(&repo);
-    commit(&repo, "outer workspace fixture");
-
-    let checkout = Checkout::at(sample, app.clone());
-    checkout.assert_not_stored(&names, &checkout.run(&names));
-
-    // Member manifest variant: both targets point at `leaf2/Cargo.toml` while Cargo reads
-    // `[profile.dev]` from the parent workspace manifest `../Cargo.toml`.
-    git(&repo, &["checkout", "--", "Cargo.toml"]);
-    fs::remove_file(repo.join("target/.fastgate-did-outer-manifest")).expect("clear marker");
-    write(&app, "fastgate.toml", &config("leaf2/Cargo.toml"));
-    commit(&repo, "member manifest variant");
-
-    let checkout = Checkout::at(checkout.sample, app);
-    checkout.assert_not_stored(&names, &checkout.run(&names));
+    // A project of its own for each, because a target with a history may start in another order,
+    // and `leaf` must edit the manifest before `leaf2` starts.
+    for manifest in ["../Cargo.toml", "leaf2/Cargo.toml"] {
+        let sample = Sample::new();
+        let repo = sample.dir.path().to_owned();
+        let app = repo.join("app");
+        let workspace = "[workspace]\nresolver = '3'\nmembers = ['app/leaf', 'app/leaf2']\n";
+        write(&repo, "Cargo.toml", workspace);
+        write_crate(&app, "leaf", "", leaf_rs);
+        write_crate(&app, "leaf2", "", leaf2_rs);
+        let config = two_targets(&format!("manifest = '{manifest}'\n{DECLARED}"));
+        write(&app, "fastgate.toml", &config);
+        write(&repo, ".gitignore", "/target\n");
+        generate_lockfile(&repo);
+        commit(&repo, "outer workspace fixture");
+        let checkout = Checkout::at(sample, app);
+        checkout.assert_not_stored(&names, &checkout.run(&names));
+    }
 }
 
 #[test]

@@ -515,7 +515,8 @@ fn remove_strays(db_dir: &Path, report: &mut Report) -> fastgate_diag::Result<()
             report.removed_containers.push(found.name);
         } else {
             report.kept.push(format!(
-                "{}: its database contents could not be verified",
+                "{0}: the record that holds its password is gone, so nothing can tell whether a run \
+                 still uses it; when none does, `docker rm -f {0}` removes it",
                 found.name
             ));
         }

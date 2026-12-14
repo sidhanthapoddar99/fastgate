@@ -75,7 +75,10 @@ fn text(r: &Report) -> String {
         server_text(&mut out, s);
     }
     for c in &r.stray_containers {
-        let _ = writeln!(out, "stray container: {c} (`fastgate db gc` removes it)");
+        let _ = writeln!(
+            out,
+            "stray container: {c} (`fastgate db gc` removes it or says how)"
+        );
     }
     out
 }
