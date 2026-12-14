@@ -14,8 +14,8 @@ mod migrate;
 pub(crate) mod peek;
 
 pub(crate) use migrate::{
-    ASKED_SCHEMA, CASE_KEYS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA, NATIVE_TIMINGS_SCHEMA,
-    SAVED_SCHEMA, STARTER_SCHEMA, TIMINGS_SCHEMA,
+    ASKED_SCHEMA, CASE_KEYS_SCHEMA, CASE_SETS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA,
+    KEYED_CASE_ROWS, NATIVE_TIMINGS_SCHEMA, SAVED_SCHEMA, STARTER_SCHEMA, TIMINGS_SCHEMA,
 };
 pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schema as read_schema};
 
@@ -37,6 +37,11 @@ const LONGEST_LOG: u64 = 1 << 20;
 /// The most the `-wal` file keeps after a checkpoint, so one large write does not leave a large file.
 const JOURNAL_SIZE_LIMIT: i64 = 64 << 20;
 
+/// The least empty room in the file worth giving back, and the most rows, in bytes, to write again
+/// for it.
+const EMPTY_WORTH_GIVING: u64 = 16 << 20;
+const MOST_REWRITTEN: u64 = 32 << 20;
+
 /// The store file's generation. A new generation uses a separate file, `store-v<N>.sqlite`.
 /// Generation 2 leaves behind the unreleased stores whose schema 2 had no `run.filter` column.
 pub const STORE_GENERATION: u32 = 2;
@@ -46,6 +51,8 @@ pub struct Store {
     conn: Connection,
     path: PathBuf,
     known: u32,
+    /// How long a write waits for another writer.
+    wait: Duration,
 }
 
 impl Store {
@@ -109,6 +116,7 @@ impl Store {
             conn,
             path: path.to_owned(),
             known,
+            wait,
         })
     }
 
@@ -133,6 +141,35 @@ impl Store {
         let value = write(&tx).map_err(|e| write_error(&path, &e))?;
         tx.commit().map_err(|e| write_error(&path, &e))?;
         Ok(value)
+    }
+
+    /// Does housekeeping: `write` in one write transaction, then the file's empty room goes back
+    /// to the disk. No answer depends on it, so it never waits for another writer, and what fails
+    /// now is left for a later command.
+    pub(crate) fn tidy(&mut self, write: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<()>) {
+        if self.conn.busy_timeout(Duration::ZERO).is_ok() {
+            let _ = self.batch(write);
+            self.give_back_room();
+        }
+        let _ = self.conn.busy_timeout(self.wait);
+    }
+
+    /// Gives empty pages back when most of a large file is empty and what is left is small enough
+    /// to write again at once. Any other room stays in the file, where later rows use it.
+    fn give_back_room(&self) {
+        let number = |name: &str| {
+            let read = |row: &rusqlite::Row<'_>| row.get::<_, i64>(0);
+            let number = self.conn.pragma_query_value(None, name, read).ok();
+            number.and_then(|n| u64::try_from(n).ok()).unwrap_or(0)
+        };
+        let page = number("page_size");
+        let empty = number("freelist_count") * page;
+        let used = (number("page_count") * page).saturating_sub(empty);
+        if empty < EMPTY_WORTH_GIVING.max(used) || used > MOST_REWRITTEN {
+            return;
+        }
+        let _ = (self.conn.pragma_update(None, "temp_store", "MEMORY"))
+            .and_then(|()| self.conn.execute_batch("VACUUM"));
     }
 
     /// The write connection, so a test can watch what SQLite compiles on it.
@@ -238,11 +275,15 @@ impl Reader {
 
     /// Runs `read` in one read transaction. Every query in it sees the store as it stood at the
     /// first one, so a run written meanwhile, with the prune that follows it, is wholly in or
-    /// wholly out, and readings taken together cannot disagree.
+    /// wholly out, and readings taken together cannot disagree. Inside another one, `read` sees
+    /// what that one sees.
     pub fn in_one_snapshot<T>(
         &self,
         read: impl FnOnce(&Self) -> fastgate_diag::Result<T>,
     ) -> fastgate_diag::Result<T> {
+        if !self.conn.is_autocommit() {
+            return read(self);
+        }
         let snapshot = self.conn.unchecked_transaction().map_err(|e| {
             Diagnostic::error(
                 &code::STORE_OPEN,

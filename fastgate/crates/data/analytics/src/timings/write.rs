@@ -1,5 +1,6 @@
 //! Writing a run's times in one batch, and pruning each target's history to its last runs.
 
+use super::cases::{CaseSets, pack_older_rows};
 use super::{CaseRow, Completion, RunRow, TargetRow};
 use crate::Store;
 use fastgate_diag::{Diagnostic, codes::home as code};
@@ -27,7 +28,9 @@ pub fn record(
     if run.started_ms <= 0 {
         return Err(no_start_time(&run.id));
     }
-    store.batch(|tx| insert_rows(tx, run, targets, cases, keep))
+    store.batch(|tx| insert_rows(tx, run, targets, cases, keep))?;
+    store.tidy(pack_older_rows);
+    Ok(())
 }
 
 /// The writes of [`record`], for a batch that holds more than one run's rows.
@@ -43,14 +46,13 @@ pub(crate) fn insert_rows(
     for t in targets {
         insert_target(&mut insert, &run.id, t)?;
     }
-    let mut insert = tx.prepare_cached(INSERT_CASE)?;
-    for c in cases {
-        insert_case(&mut insert, &run.id, c)?;
-    }
+    let cases = CaseSets::new(cases);
+    cases.insert(tx, &run.project, &run.id)?;
     let mut prune = Prune::prepare(tx)?;
     for t in targets {
         prune.run(&run.project, &t.target, keep)?;
     }
+    cases.sweep_names(tx, &run.project)?;
     tx.prepare_cached(
         "DELETE FROM run WHERE project = ?1 AND id NOT IN (SELECT run_id FROM target_run)",
     )?
@@ -93,10 +95,6 @@ const INSERT_TARGET: &str = "INSERT INTO target_run
    (run_id, target, status, wall_ns, tool, peak_bytes, peak_scope, log, completion)
  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)";
 
-const INSERT_CASE: &str = "INSERT INTO keyed_case_run
-   (run_id, target, whole, case_key, case_id, attempt, status, duration_ns, cpu_ns, peak_bytes)
- VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)";
-
 fn insert_target(
     insert: &mut Statement<'_>,
     run_id: &str,
@@ -116,21 +114,6 @@ fn insert_target(
         t.peak_scope,
         t.log,
         completion,
-    ])
-}
-
-fn insert_case(insert: &mut Statement<'_>, run_id: &str, c: &CaseRow) -> rusqlite::Result<usize> {
-    insert.execute(params![
-        run_id,
-        c.target,
-        c.whole,
-        c.case_key,
-        c.case_id,
-        c.attempt,
-        c.status,
-        c.duration.map(nanos),
-        c.cpu.map(nanos),
-        c.peak_bytes.map(clamp),
     ])
 }
 
@@ -161,8 +144,9 @@ impl<'tx> Prune<'tx> {
     }
 }
 
-/// The prune's three deletes, in order: cases, then old-format cases, then the target rows the
-/// case deletes select by. Built once per process, so every batch asks the cache for the same text.
+/// The prune's three deletes, in order: the two tables of rows that older builds wrote, then the
+/// target rows those deletes select by, which take the packed cases with them. Built once per
+/// process, so every batch asks the cache for the same text.
 static PRUNE: LazyLock<[String; 3]> = LazyLock::new(|| {
     let partial = "(r.filter IS NOT NULL OR t.completion = 'stopped')";
     let whole = "SELECT r.started_ms FROM target_run t JOIN run r ON r.id = t.run_id

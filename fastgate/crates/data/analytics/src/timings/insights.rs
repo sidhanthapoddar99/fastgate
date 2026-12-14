@@ -2,6 +2,7 @@
 
 mod checkpoint;
 
+use super::cases::{Known, passed_first_attempts};
 use super::read::query;
 use super::{CaseRow, Completion, TargetRow};
 use crate::Reader;
@@ -128,13 +129,13 @@ fn snapshot(
     }
     let targets = by_target(observations);
     Ok(History {
-        targets: collect_cases(targets, Some((reader, schema)), current, deadline)?,
+        targets: collect_cases(targets, Some(reader), current, deadline)?,
     })
 }
 
 fn collect_cases(
     mut targets: BTreeMap<String, Target>,
-    store: Option<(&Reader, u32)>,
+    store: Option<&Reader>,
     current: &[CurrentRun<'_>],
     deadline: Instant,
 ) -> fastgate_diag::Result<Vec<Target>> {
@@ -257,13 +258,15 @@ fn by_target(rows: Vec<Observation>) -> BTreeMap<String, Target> {
 
 fn case_history(
     target: &Target,
-    store: Option<(&Reader, u32)>,
+    store: Option<&Reader>,
     current: &[CurrentRun<'_>],
     remaining: &mut usize,
 ) -> fastgate_diag::Result<Vec<Case>> {
     let mut groups = BTreeMap::<String, Case>::new();
+    let mut known = Known::default();
     for (index, run) in target.runs.iter().enumerate() {
-        let observations = observations_for(run, &target.name, store, current, *remaining)?;
+        let observations =
+            observations_for(run, &target.name, store, current, &mut known, *remaining)?;
         *remaining = remaining.saturating_sub(observations.len());
         let mut seen = BTreeSet::new();
         for (key, name, millis) in observations {
@@ -289,15 +292,16 @@ fn case_history(
 fn observations_for(
     run: &Run,
     target: &str,
-    store: Option<(&Reader, u32)>,
+    store: Option<&Reader>,
     current: &[CurrentRun<'_>],
+    known: &mut Known,
     remaining: usize,
 ) -> fastgate_diag::Result<Vec<(String, String, u64)>> {
     if let Some(row) = current.iter().find(|row| row.id == run.id) {
         return current_cases(row, target, remaining);
     }
     match store {
-        Some((reader, schema)) => cases_for_run(reader, &run.id, target, schema, remaining),
+        Some(reader) => cases_for_run(reader, &run.id, target, known, remaining),
         None => Ok(Vec::new()),
     }
 }
@@ -336,35 +340,15 @@ fn cases_for_run(
     reader: &Reader,
     id: &str,
     target: &str,
-    schema: u32,
+    known: &mut Known,
     remaining: usize,
 ) -> fastgate_diag::Result<Vec<(String, String, u64)>> {
-    let rows = query(
-        reader,
-        &case_sql(schema),
-        &[id, target, &remaining.saturating_add(1).to_string()],
-        |row| Ok((row.get(0)?, row.get(1)?, millis(row.get(2)?))),
-    )?;
-    if rows.len() > remaining {
-        return Err(limit("insight timing scan reached its case row limit"));
-    }
-    Ok(rows)
-}
-
-fn case_sql(schema: u32) -> String {
-    let from = |table: &str, key: &str| {
-        format!(
-            "SELECT {key} AS key, case_id, duration_ns FROM {table} WHERE run_id = ?1 AND target = ?2
-             AND whole = 0 AND attempt = 1 AND status = 'passed' AND duration_ns >= 0"
-        )
-    };
-    let legacy = from("case_run", "case_id");
-    let source = if schema >= 3 {
-        format!("{} UNION ALL {legacy}", from("keyed_case_run", "case_key"))
-    } else {
-        legacy
-    };
-    format!("{source} LIMIT ?3")
+    let rows = passed_first_attempts(reader, (id, target), known, remaining)?
+        .ok_or_else(|| limit("insight timing scan reached its case row limit"))?;
+    Ok(rows
+        .into_iter()
+        .map(|(key, name, time)| (key, name, duration_ms(time)))
+        .collect())
 }
 
 fn millis(nanos: i64) -> u64 {

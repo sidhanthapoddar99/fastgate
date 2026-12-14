@@ -33,6 +33,7 @@ pub(crate) const COMMANDS_SCHEMA: u32 = 9;
 pub(crate) const ASKED_SCHEMA: u32 = 10;
 pub(crate) const SAVED_SCHEMA: u32 = 11;
 pub(crate) const STARTER_SCHEMA: u32 = 12;
+pub(crate) const CASE_SETS_SCHEMA: u32 = 13;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -97,6 +98,11 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: STARTER,
         oldest_usable: 4,
     },
+    Migration {
+        version: CASE_SETS_SCHEMA,
+        sql: CASE_SETS,
+        oldest_usable: 4,
+    },
 ];
 
 /// Step 2 records the time of each run, target, and test case. Pruning a run removes its
@@ -142,9 +148,11 @@ CREATE TABLE case_run (
 CREATE INDEX case_run_by_case ON case_run (target, whole, case_id);
 ";
 
-// Existing case rows only hold a display ID, from which private identity cannot be recovered.
-// The new table preserves their old schema for older readers, and uses keys for new runs.
-const CASE_KEYS: &str = "
+/// The table of one row per case and run that older builds write. It is made again, empty, once
+/// its rows are packed.
+macro_rules! keyed_case_rows {
+    () => {
+        "
 CREATE TABLE keyed_case_run (
   run_id TEXT NOT NULL REFERENCES run (id) ON DELETE CASCADE,
   target TEXT NOT NULL,
@@ -158,8 +166,18 @@ CREATE TABLE keyed_case_run (
   peak_bytes INTEGER,
   PRIMARY KEY (run_id, target, whole, case_key, attempt)
 ) STRICT;
-CREATE INDEX keyed_case_run_by_key ON keyed_case_run (target, whole, case_key);
-";
+"
+    };
+}
+
+pub(crate) const KEYED_CASE_ROWS: &str = keyed_case_rows!();
+
+// Existing case rows only hold a display ID, from which private identity cannot be recovered.
+// The new table preserves their old schema for older readers, and uses keys for new runs.
+const CASE_KEYS: &str = concat!(
+    keyed_case_rows!(),
+    "CREATE INDEX keyed_case_run_by_key ON keyed_case_run (target, whole, case_key);"
+);
 
 const CACHE_HITS: &str = "
 CREATE TABLE cache_hit (
@@ -357,6 +375,44 @@ const STARTER: &str = "
 ALTER TABLE command_run ADD COLUMN started_by TEXT;
 ALTER TABLE command_run ADD COLUMN agent TEXT;
 ALTER TABLE command_run ADD COLUMN agent_session TEXT;
+";
+
+/// Step 13 keeps a run's cases as one packed value per target, and their names once per target.
+///
+/// The trigger and the reference to `run` drop a run's values with its rows whichever build prunes
+/// them. No query of any build uses the two dropped indexes. Their keys are random, so each run
+/// wrote and pruned in as many of their pages as it had cases, which took longer than all the rest.
+const CASE_SETS: &str = "
+CREATE TABLE case_group (
+  id INTEGER PRIMARY KEY,
+  project TEXT NOT NULL,
+  target TEXT NOT NULL,
+  UNIQUE (project, target)
+) STRICT;
+CREATE TABLE case_name (
+  group_id INTEGER NOT NULL REFERENCES case_group (id) ON DELETE CASCADE,
+  number INTEGER NOT NULL,
+  whole INTEGER NOT NULL,
+  case_key TEXT NOT NULL,
+  case_id TEXT NOT NULL,
+  PRIMARY KEY (group_id, number)
+) STRICT, WITHOUT ROWID;
+CREATE TABLE case_set (
+  run_id TEXT NOT NULL REFERENCES run (id) ON DELETE CASCADE,
+  target TEXT NOT NULL,
+  group_id INTEGER NOT NULL REFERENCES case_group (id),
+  cases INTEGER NOT NULL,
+  longest_ns INTEGER,
+  failed INTEGER NOT NULL,
+  packed BLOB NOT NULL,
+  PRIMARY KEY (run_id, target)
+) STRICT;
+CREATE INDEX case_set_by_group ON case_set (group_id, cases);
+CREATE TRIGGER case_set_of_a_pruned_target AFTER DELETE ON target_run BEGIN
+  DELETE FROM case_set WHERE run_id = OLD.run_id AND target = OLD.target;
+END;
+DROP INDEX IF EXISTS keyed_case_run_by_key;
+DROP INDEX IF EXISTS case_run_by_case;
 ";
 
 /// The two numbers of a store.

@@ -3,7 +3,7 @@
 
 use super::read::{nanos, query};
 use crate::Reader;
-use crate::store::{CASE_KEYS_SCHEMA, COMPLETION_SCHEMA};
+use crate::store::{CASE_KEYS_SCHEMA, CASE_SETS_SCHEMA, COMPLETION_SCHEMA};
 use std::time::Duration;
 
 /// How many first attempts of cases the target's newest full run recorded: the count a new run of
@@ -15,7 +15,7 @@ pub fn last_case_count(
     project: &str,
     target: &str,
 ) -> fastgate_diag::Result<Option<usize>> {
-    let counted = newest_run(reader, project, target, "count(*)")?;
+    let counted = newest_run(reader, project, target)?.map(|(cases, _)| cases);
     Ok(counted
         .and_then(|n| usize::try_from(n).ok())
         .filter(|n| *n > 0))
@@ -28,46 +28,78 @@ pub fn longest_case(
     project: &str,
     target: &str,
 ) -> fastgate_diag::Result<Option<Duration>> {
-    Ok(newest_run(reader, project, target, "max(c.duration_ns)")?.map(nanos))
+    let longest = newest_run(reader, project, target)?.and_then(|(_, longest)| longest);
+    Ok(longest.map(nanos))
 }
 
-/// `what` over the first attempts of cases that the target's newest full run with a case recorded.
+/// How many first attempts of cases the target's newest full run with a case recorded, and the
+/// longest one's time in nanoseconds.
 fn newest_run(
     reader: &Reader,
     project: &str,
     target: &str,
-    what: &str,
-) -> fastgate_diag::Result<Option<i64>> {
-    let completion = if reader.schema()?.written >= COMPLETION_SCHEMA {
+) -> fastgate_diag::Result<Option<(i64, Option<i64>)>> {
+    reader.in_one_snapshot(|reader| newest_run_now(reader, project, target))
+}
+
+fn newest_run_now(
+    reader: &Reader,
+    project: &str,
+    target: &str,
+) -> fastgate_diag::Result<Option<(i64, Option<i64>)>> {
+    let written = reader.schema()?.written;
+    let completion = if written >= COMPLETION_SCHEMA {
         "AND t.completion = 'complete'"
     } else {
         ""
     };
-    let cases = if reader.schema()?.written >= CASE_KEYS_SCHEMA {
+    // A packed run says both in its row. One of an older build is counted over its rows.
+    let (packed, counts, has_case) = if written >= CASE_SETS_SCHEMA {
+        (
+            "LEFT JOIN case_set s ON s.run_id = r.id AND s.target = t.target",
+            "s.cases, s.longest_ns",
+            "s.cases > 0 OR s.cases IS NULL AND",
+        )
+    } else {
+        ("", "NULL, NULL", "")
+    };
+    let older = if written >= CASE_KEYS_SCHEMA {
         "SELECT run_id, target, attempt, duration_ns FROM keyed_case_run
          UNION ALL SELECT run_id, target, attempt, duration_ns FROM case_run"
     } else {
         "SELECT run_id, target, attempt, duration_ns FROM case_run"
     };
-    let rows = query(
+    let newest = query(
         reader,
         &format!(
-            "SELECT {what} FROM ({cases}) c
-             WHERE c.target = ?2 AND c.attempt = 1 AND c.run_id = (
-                 SELECT r.id FROM target_run t JOIN run r ON r.id = t.run_id
-                 WHERE r.project = ?1 AND t.target = ?2 AND t.status IN ('passed', 'failed')
-                 AND r.filter IS NULL {completion}
-                 AND EXISTS (
-                     SELECT 1 FROM ({cases}) k
-                     WHERE k.run_id = r.id AND k.target = ?2 AND k.attempt = 1
-                 )
-                 ORDER BY r.started_ms DESC, r.id DESC LIMIT 1
-             )"
+            "SELECT r.id, {counts} FROM run r JOIN target_run t ON t.run_id = r.id {packed}
+             WHERE r.project = ?1 AND t.target = ?2 AND t.status IN ('passed', 'failed')
+             AND r.filter IS NULL {completion}
+             AND ({has_case} EXISTS (
+                 SELECT 1 FROM ({older}) k
+                 WHERE k.run_id = r.id AND k.target = ?2 AND k.attempt = 1
+             ))
+             ORDER BY r.started_ms DESC, r.id DESC LIMIT 1"
         ),
         &[project, target],
-        |row| row.get::<_, Option<i64>>(0),
+        |row| Ok((row.get::<_, String>(0)?, row.get(1)?, row.get(2)?)),
     )?;
-    Ok(rows.into_iter().flatten().next())
+    let Some((run, packed, longest)) = newest.into_iter().next() else {
+        return Ok(None);
+    };
+    if let Some(cases) = packed {
+        return Ok(Some((cases, longest)));
+    }
+    let counted = query(
+        reader,
+        &format!(
+            "SELECT count(*), max(duration_ns) FROM ({older})
+             WHERE run_id = ?1 AND target = ?2 AND attempt = 1"
+        ),
+        &[&run, target],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    Ok(counted.into_iter().next())
 }
 
 #[cfg(test)]

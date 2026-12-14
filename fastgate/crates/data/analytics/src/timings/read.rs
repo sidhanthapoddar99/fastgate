@@ -1,13 +1,17 @@
 //! Reading the history: one target's run times, and each of its cases' times, for one project.
 
+use super::cases::{Scope, histories};
 use super::{CaseHistory, CaseStats, Stats};
 use crate::Reader;
-use crate::store::{BUSY_TIMEOUT, CASE_KEYS_SCHEMA, COMPLETION_SCHEMA, MIGRATIONS, TIMINGS_SCHEMA};
+use crate::store::{BUSY_TIMEOUT, COMPLETION_SCHEMA, MIGRATIONS, TIMINGS_SCHEMA};
 use fastgate_store::{Area, Home};
 use rusqlite::Connection;
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Duration;
+
+/// How many rows of older builds a run reads before it starts its tests. What it reads only orders
+/// the tests, so it takes the newest runs that have this many and leaves the rest.
+const OLDER_ROWS_BEFORE_TESTS: usize = 40_000;
 
 /// The home's store open for reading, or `None` when it holds no timings yet: no store file, a
 /// store whose first setup never finished, or a store an older build set up before the timing
@@ -88,18 +92,23 @@ pub fn case_history(
     target: &str,
     worktree: &str,
 ) -> fastgate_diag::Result<Vec<CaseHistory>> {
-    let rows = case_rows(reader, Some(project), Some(target), worktree)?;
-    Ok(histories(rows)
+    let scope = Scope {
+        project: Some(project),
+        target: Some(target),
+        worktree,
+        older_rows: OLDER_ROWS_BEFORE_TESTS,
+    };
+    Ok(histories(reader, scope)?
         .into_iter()
-        .filter_map(|((_, _, whole, key, _), history)| {
+        .filter_map(|((_, _, whole, key, _), attempts)| {
             if whole {
                 return None;
             }
             Some(CaseHistory {
                 case_key: key?,
-                case_id: history.case_id,
-                last_failed: history.failed_here.or(history.last_failed)?,
-                passing: Stats::of(&history.times),
+                case_id: attempts.case_id,
+                last_failed: attempts.failed_here.or(attempts.last_failed)?,
+                passing: Stats::of(&attempts.passed),
             })
         })
         .collect())
@@ -117,127 +126,29 @@ fn cases(
     project: Option<&str>,
     target: Option<&str>,
 ) -> fastgate_diag::Result<Vec<(String, CaseStats)>> {
-    let mut all = by_case(case_rows(reader, project, target, "")?);
-    all.sort_by(|a, b| b.1.stats.last_ms.total_cmp(&a.1.stats.last_ms));
-    Ok(all)
-}
-
-/// Every attempt of the project's cases, or every project's, newest run first, each with whether
-/// `worktree` made it.
-fn case_rows(
-    reader: &Reader,
-    project: Option<&str>,
-    target: Option<&str>,
-    worktree: &str,
-) -> fastgate_diag::Result<Vec<Row>> {
-    let source = if reader.schema()?.written >= CASE_KEYS_SCHEMA {
-        "SELECT run_id, target, whole, case_key, case_id, attempt, status, duration_ns, NULL AS legacy_id FROM keyed_case_run
-         UNION ALL
-         SELECT run_id, target, whole, NULL, case_id, attempt, status, duration_ns, case_id FROM case_run"
-    } else {
-        "SELECT c.*, NULL AS case_key, c.case_id AS legacy_id FROM case_run c"
+    let scope = Scope {
+        project,
+        target,
+        worktree: "",
+        older_rows: usize::MAX,
     };
-    // One project uses the project index; every project reads the case rows once.
-    let projects = if project.is_some() {
-        "r.project = ?1"
-    } else {
-        "?1 = ''"
-    };
-    query(
-        reader,
-        &format!(
-            "SELECT r.project, c.target, c.whole, c.case_key, c.case_id, c.status, c.duration_ns,
-         c.legacy_id, r.worktree = ?3
-         FROM ({source}) c JOIN run r ON r.id = c.run_id
-         WHERE {projects} AND (?2 = '' OR c.target = ?2)
-         ORDER BY r.started_ms DESC, r.id DESC, c.attempt DESC"
-        ),
-        &[project.unwrap_or(""), target.unwrap_or(""), worktree],
-        |row| {
-            Ok(Row {
-                project: row.get(0)?,
-                target: row.get(1)?,
-                whole: row.get(2)?,
-                case_key: row.get(3)?,
-                case_id: row.get(4)?,
-                status: row.get(5)?,
-                ns: row.get(6)?,
-                legacy_id: row.get(7)?,
-                here: row.get(8)?,
-            })
-        },
-    )
-}
-
-/// Each case's stats from its rows, newest first. The newest row gives the last status; only a
-/// passed case's time says how long the case takes, because a failed one may stop early and a
-/// timed-out one stops at its cap. A case that never passed has no stats and is left out.
-fn by_case(rows: Vec<Row>) -> Vec<(String, CaseStats)> {
-    histories(rows)
+    let mut all: Vec<_> = histories(reader, scope)?
         .into_iter()
-        .filter_map(|((project, target, whole, case_key, _), history)| {
+        .filter_map(|((project, target, whole, case_key, _), attempts)| {
             let case = CaseStats {
                 target,
                 case_key,
-                case_id: history.case_id,
+                case_id: attempts.case_id,
                 whole,
-                stats: Stats::of(&history.times)?,
-                last_status: history.last_status,
+                // A case that never passed has no time, so it is left out.
+                stats: Stats::of(&attempts.passed)?,
+                last_status: attempts.last_status,
             };
             Some((project, case))
         })
-        .collect()
-}
-
-type Identity = (String, String, bool, Option<String>, Option<String>);
-
-struct History {
-    case_id: String,
-    last_status: String,
-    last_failed: Option<bool>,
-    /// The same in the checkout that the rows were read for.
-    failed_here: Option<bool>,
-    times: Vec<Duration>,
-}
-
-fn histories(rows: Vec<Row>) -> BTreeMap<Identity, History> {
-    let mut cases = BTreeMap::<_, History>::new();
-    for r in rows {
-        let failed = match r.status.as_str() {
-            "passed" => Some(false),
-            "failed" => Some(true),
-            _ => None,
-        };
-        let entry = cases
-            .entry((r.project, r.target, r.whole, r.case_key, r.legacy_id))
-            .or_insert_with(|| History {
-                case_id: r.case_id,
-                last_status: r.status,
-                last_failed: None,
-                failed_here: None,
-                times: Vec::new(),
-            });
-        entry.last_failed = entry.last_failed.or(failed);
-        entry.failed_here = entry.failed_here.or(failed.filter(|_| r.here));
-        entry
-            .times
-            .extend(r.ns.filter(|_| failed == Some(false)).map(nanos));
-    }
-    cases
-}
-
-/// One attempt of a case as the store holds it.
-struct Row {
-    project: String,
-    target: String,
-    whole: bool,
-    case_key: Option<String>,
-    legacy_id: Option<String>,
-    case_id: String,
-    status: String,
-    ns: Option<i64>,
-    /// Whether the checkout that the rows were read for made it.
-    here: bool,
+        .collect();
+    all.sort_by(|a, b| b.1.stats.last_ms.total_cmp(&a.1.stats.last_ms));
+    Ok(all)
 }
 
 pub(crate) fn query<T>(
@@ -252,13 +163,15 @@ pub(crate) fn query<T>(
         let rows = stmt.query_map(rusqlite::params_from_iter(args), map)?;
         rows.collect()
     };
-    run().map_err(|e| {
-        fastgate_diag::Diagnostic::error(
-            &fastgate_diag::codes::home::STORE_OPEN,
-            format!("reading timings from the store failed: {e}"),
-        )
-        .boxed()
-    })
+    run().map_err(read_error)
+}
+
+pub(super) fn read_error(e: rusqlite::Error) -> Box<fastgate_diag::Diagnostic> {
+    fastgate_diag::Diagnostic::error(
+        &fastgate_diag::codes::home::STORE_OPEN,
+        format!("reading timings from the store failed: {e}"),
+    )
+    .boxed()
 }
 
 pub(crate) fn nanos(ns: i64) -> Duration {

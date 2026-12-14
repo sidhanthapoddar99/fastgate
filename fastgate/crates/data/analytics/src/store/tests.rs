@@ -356,3 +356,37 @@ fn the_store_file_names_its_generation() {
         format!("store-v{STORE_GENERATION}.sqlite")
     );
 }
+
+#[test]
+fn a_mostly_empty_file_gives_its_room_back_and_a_busy_store_is_left_as_it_is() {
+    let dir = tempfile::tempdir().expect("temp");
+    let path = dir.path().join("store.sqlite");
+    let mut store = Store::open_at(&path, MIGRATIONS).expect("open");
+    let pages = |store: &Store| -> i64 {
+        let read = |row: &rusqlite::Row<'_>| row.get(0);
+        (store.conn.pragma_query_value(None, "page_count", read)).expect("pages")
+    };
+    store
+        .batch(|tx| {
+            tx.execute_batch(
+                "CREATE TABLE large (x BLOB) STRICT;
+                 INSERT INTO large VALUES (zeroblob(20 * 1024 * 1024));
+                 DROP TABLE large;",
+            )
+        })
+        .expect("a large value comes and goes");
+    let full = pages(&store);
+    let mut other = Store::open_at(&path, MIGRATIONS).expect("another writer");
+    let writing = other
+        .conn
+        .transaction_with_behavior(TransactionBehavior::Immediate)
+        .expect("it holds the lock");
+    let at = std::time::Instant::now();
+    store.tidy(|_| panic!("the lock is taken"));
+    assert!(at.elapsed() < BUSY_TIMEOUT / 4, "it does not wait");
+    assert_eq!(pages(&store), full);
+    drop(writing);
+    store.tidy(|_| Ok(()));
+    assert!(pages(&store) < full / 10);
+    assert!(full > 5_000);
+}

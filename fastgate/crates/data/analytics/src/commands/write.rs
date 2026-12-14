@@ -4,7 +4,9 @@
 use super::cause::cause_key;
 use super::{Command, DiskReading, KEEP_DAYS, Measured, Reused, TargetCost, disk};
 use crate::Store;
-use crate::timings::{CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos};
+use crate::timings::{
+    CaseRow, KEEP_RUNS, RunRow, TargetRow, clamp, insert_rows, nanos, pack_older_rows,
+};
 use rusqlite::{OptionalExtension, Transaction, params};
 use std::time::Duration;
 
@@ -39,7 +41,12 @@ pub fn record_ended(store: &mut Store, ended: Ended<'_>) -> fastgate_diag::Resul
             disk::add(tx, reading)?;
         }
         Ok(())
-    })
+    })?;
+    // A command that ran no test ends soon, so only a run takes a turn at the older rows.
+    if !ended.runs.is_empty() {
+        store.tidy(pack_older_rows);
+    }
+    Ok(())
 }
 
 /// The project the newest command in `worktree` belonged to, for one that failed before it could

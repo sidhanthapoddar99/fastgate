@@ -2,9 +2,10 @@
 //! and failed cases, and every target's summary.
 
 use super::Stats;
+use super::cases::failures;
 use super::read::{nanos, query};
 use crate::Reader;
-use crate::store::{CASE_KEYS_SCHEMA, COMPLETION_SCHEMA};
+use crate::store::COMPLETION_SCHEMA;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -53,6 +54,14 @@ pub struct KnownFailures(BTreeMap<String, Vec<Failure>>);
 /// The newest `limit` runs of every project, newest first. It reads the failed cases only of runs
 /// `known` does not hold, and leaves in `known` the failures of the runs read now.
 pub fn recent_runs_known(
+    reader: &Reader,
+    limit: usize,
+    known: &mut KnownFailures,
+) -> fastgate_diag::Result<Vec<RecentRun>> {
+    reader.in_one_snapshot(|reader| recent_runs_now(reader, limit, known))
+}
+
+fn recent_runs_now(
     reader: &Reader,
     limit: usize,
     known: &mut KnownFailures,
@@ -163,49 +172,6 @@ fn targets(reader: &Reader, limit: &str) -> fastgate_diag::Result<Vec<(String, R
                     wall: nanos(row.get(4)?),
                     peak_bytes: peak.and_then(|p| u64::try_from(p).ok()),
                     log: row.get(6)?,
-                },
-            ))
-        },
-    )
-}
-
-/// The failed attempts of the runs `ids`, each with its run's ID, found through each case table's
-/// primary key, which leads with the run.
-fn failures(reader: &Reader, ids: &[&str]) -> fastgate_diag::Result<Vec<(String, Failure)>> {
-    if ids.is_empty() {
-        return Ok(Vec::new());
-    }
-    let list = (1..=ids.len())
-        .map(|i| format!("?{i}"))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let from = |table: &str| {
-        format!(
-            "SELECT run_id, target, case_id, attempt, duration_ns FROM {table}
-             WHERE run_id IN ({list}) AND status = 'failed'"
-        )
-    };
-    let source = if reader.schema()?.written >= CASE_KEYS_SCHEMA {
-        format!("{} UNION ALL {}", from("keyed_case_run"), from("case_run"))
-    } else {
-        from("case_run")
-    };
-    query(
-        reader,
-        &format!(
-            "SELECT run_id, target, case_id, attempt, duration_ns FROM ({source})
-             ORDER BY target, case_id, attempt"
-        ),
-        ids,
-        |row| {
-            let ns: Option<i64> = row.get(4)?;
-            Ok((
-                row.get(0)?,
-                Failure {
-                    target: row.get(1)?,
-                    case_id: row.get(2)?,
-                    attempt: row.get(3)?,
-                    duration: ns.map(nanos),
                 },
             ))
         },

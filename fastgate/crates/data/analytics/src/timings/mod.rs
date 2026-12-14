@@ -5,6 +5,7 @@
 //! [`KEEP_RUNS`] runs. Readers ask for one target's history with [`target_stats`] and for its cases
 //! with [`case_stats`]; a store that holds no timings yet gives an empty history, never an error.
 
+mod cases;
 mod count;
 pub mod insights;
 mod native;
@@ -14,6 +15,7 @@ mod stats;
 mod worktree;
 mod write;
 
+pub(crate) use cases::pack_older_rows;
 pub use count::{last_case_count, longest_case};
 pub use native::{native_p95, record_native};
 pub use read::{

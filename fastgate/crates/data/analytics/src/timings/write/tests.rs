@@ -89,7 +89,7 @@ fn a_run_compiles_its_statements_once_however_many_targets_and_cases_it_writes()
         "the compiles do not grow with targets or cases"
     );
     let first = &large[0];
-    for table in ["run", "target_run", "keyed_case_run"] {
+    for table in ["run", "target_run", "case_set", "case_name"] {
         assert_eq!(first.get(&format!("insert {table}")), Some(&1), "{first:?}");
     }
     for later in &large[1..] {
@@ -118,7 +118,8 @@ fn the_prune_still_keeps_each_targets_last_runs() {
             .query_row(sql, [], |r| r.get(0))
             .expect("count")
     };
-    assert_eq!(count("SELECT count(*) FROM keyed_case_run"), 24);
+    assert_eq!(count("SELECT count(*) FROM case_set"), 6);
+    assert_eq!(count("SELECT sum(cases) FROM case_set"), 24);
     assert_eq!(count("SELECT count(*) FROM target_run"), 6);
     assert_eq!(count("SELECT count(*) FROM run"), 2);
 }
