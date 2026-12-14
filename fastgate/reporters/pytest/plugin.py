@@ -11,8 +11,8 @@ import pytest
 # Bound here, because a test may replace them.
 clock, dumps, pid, real, write = perf_counter, json.dumps, os.getpid, os.path.realpath, os.write
 MESSAGE, OUTPUT = 8 << 10, 64 << 10
-# Plugins that run a case again without a report of each attempt.
-SILENT = ("flaky", "pytest_retry", "pytest-retry")
+# Plugins that may end a case and start it over.
+AGAIN = ("flaky", "pytest_retry", "pytest-retry", "rerunfailures")
 CONTROLLER = ("pytest_configure_node", "pytest_testnodedown")
 
 
@@ -20,7 +20,7 @@ class Case:
     def __init__(self, file, name):
         self.file, self.name, self.began = file, name, clock()
         self.outcome, self.seconds, self.setups, self.reruns = None, 0.0, 0, 0
-        self.message, self.output = "", ""
+        self.message, self.output, self.ended, self.took = "", "", False, 0.0
 
 
 class Plugin:
@@ -37,6 +37,8 @@ class Plugin:
         # Per file: planned cases that have not ended, seconds spent, fixture names its cases use.
         self.left, self.spent, self.uses = {}, {}, {}
         self.collected, self.file, self.session_fixtures = False, None, set()
+        # Per item: how often its setup began, and its function. A retry by any plugin counts here.
+        self.runs = {}
         version, root = pytest.__version__, real(job["root"])
         self.send("start", v=1, tool="pytest", version=version, root=root)
 
@@ -64,6 +66,7 @@ class Plugin:
     def pytest_sessionstart(self, session):
         self.plugins, self.base = session.config.pluginmanager, str(session.config.rootpath)
         self.controller = self.plugins.hasplugin("dsession")
+        self.again = any(self.plugins.hasplugin(name) for name in AGAIN)
         why = self.alone(session.config.option)
         if why:
             self.send("alone", why=why)
@@ -174,9 +177,24 @@ class Plugin:
     @pytest.hookimpl(hookwrapper=True, tryfirst=True)
     def pytest_runtest_protocol(self, item):
         self.keys[item.nodeid] = self.key(item)
+        counts = self.runs.setdefault(item, [0, 0])
+        yield
+        if not self.controller:
+            self.finish(item.nodeid, max(counts))
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_runtest_setup(self, item):
+        self.runs.setdefault(item, [0, 0])[0] += 1
+        yield
+
+    @pytest.hookimpl(hookwrapper=True)
+    def pytest_pyfunc_call(self, pyfuncitem):
+        self.runs.setdefault(pyfuncitem, [0, 0])[1] += 1
         yield
 
     def pytest_runtest_logstart(self, nodeid):
+        if nodeid in self.open:  # Another attempt, by a plugin that starts the case over.
+            return
         case = self.open[nodeid] = Case(*(self.keys.get(nodeid) or self.split(nodeid)))
         self.file = case.file
         self.send("begin", file=case.file, name=case.name)
@@ -192,37 +210,38 @@ class Plugin:
         if report.when == "setup":
             case.setups, case.outcome = case.setups + 1, None
         if report.outcome not in ("passed", "failed", "skipped"):
-            case.reruns, case.outcome = case.reruns + 1, "failed"
+            case.reruns += 1  # Another attempt says how the case ended.
         elif case.outcome != "failed":
             case.outcome = verdict(report, case.outcome)
         if report.outcome != "passed":
             message, case.output = told(report)
             case.message = case.message or message
+        # A case that pytest left before its teardown has no verdict, unless it failed already.
+        case.ended = report.when == "teardown" or case.outcome == "failed"
+        case.took = clock() - case.began
 
     def pytest_runtest_logfinish(self, nodeid):
+        # A worker of xdist may send the same case again, so it waits for the end of the session.
+        if self.controller and not self.again:
+            self.finish(nodeid)
+
+    def finish(self, nodeid, runs=0):
         case = self.open.get(nodeid)
-        if case is None or case.outcome is None:
+        if case is None or case.outcome is None or not case.ended:
             return
         faulthandler.cancel_dump_traceback_later()
         del self.open[nodeid]
         output = case.output if case.outcome == "failed" else ""
         self.send(
             "case", file=case.file, name=case.name, outcome=case.outcome, ms=case.seconds * 1000,
-            attempts=max(case.setups, case.reruns + 1) if self.told_retries() else None,
+            attempts=max(case.setups, case.reruns + 1, runs),
             message=case.message[:MESSAGE] or None,
             output=output[:OUTPUT] or None, dropped=len(output[OUTPUT:]) or None,
         )  # fmt: skip
-        self.spent[case.file] = self.spent.get(case.file, 0.0) + clock() - case.began
+        self.spent[case.file] = self.spent.get(case.file, 0.0) + case.took
         self.left[case.file] = self.left.get(case.file, 1) - 1
         if not self.left[case.file]:
             self.end_file(case.file, True)
-
-    def told_retries(self):
-        """Whether every attempt has a report. A wrapper around the protocol runs a case once."""
-        hooks = self.plugins.hook.pytest_runtest_protocol.get_hookimpls()
-        names = [getattr(h.plugin, "__name__", "") for h in hooks if not wraps(h)]
-        known = all(name.startswith("_pytest.") or name == "pytest_rerunfailures" for name in names)
-        return known and not any(self.plugins.hasplugin(name) for name in SILENT)
 
     @pytest.hookimpl(hookwrapper=True)
     def pytest_fixture_setup(self, fixturedef):
@@ -256,16 +275,12 @@ class Plugin:
     def pytest_sessionfinish(self):
         # xdist reports a case whose worker died, and never finishes it.
         for nodeid in list(self.open):
-            self.pytest_runtest_logfinish(nodeid)
+            self.finish(nodeid)
         left = sum(max(left, 1) for left in self.left.values()) + (not self.collected)
         for file in list(self.left):
             self.end_file(file, False)
         self.modules(None)
         self.send("end", lines=self.lines, left=left)
-
-
-def wraps(hook):
-    return hook.hookwrapper or getattr(hook, "wrapper", False)
 
 
 def origin(module):

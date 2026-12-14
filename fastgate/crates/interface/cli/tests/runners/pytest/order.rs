@@ -35,18 +35,53 @@ fn a_file_that_needs_another_is_green_with_a_warning_and_then_runs_after_it() {
     assert!(!second.log.contains("once more"), "{}", second.log);
 }
 
+/// Files that take so long that two groups pay, before and after the one that needs another.
+fn slow_ones(suite: &Suite) {
+    let slow = "import time\n\ndef test_slow(): time.sleep(1)\n";
+    for name in ["test_aa.py", "test_ab.py", "test_ac.py", "test_d.py"] {
+        suite.write(name, &heavy(2, slow));
+    }
+}
+
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
-fn a_file_that_needs_more_than_the_file_before_it_gets_one_process() {
+fn a_file_that_needs_a_much_earlier_one_finds_it() {
     let suite = needy();
-    // Now the file before `test_b.py` is not the one it needs, and two groups would pay.
-    let slow = "import time\n\ndef test_ab(): time.sleep(1)\n";
-    suite.write("test_ab.py", &heavy(2, slow));
-    suite.write("test_d.py", &heavy(2, slow));
+    slow_ones(&suite);
     let first = suite.run(&[]);
-    first.cases(5, &[]).says("Set `split = false`");
+    first
+        .cases(7, &[])
+        .says("test_b.py failed in its group and passes after test_a.py");
     assert_eq!(first.exit, 0, "{:#}", first.doc);
-    suite.run(&[]).is(0, 1).cases(5, &[]);
+    let second = suite.run(&[]);
+    assert_eq!(second.exit, 0, "{:#}", second.doc);
+    assert!(!second.log.contains("once more"), "{}", second.log);
+    assert!(!second.log.contains("in 1 pytest"), "{}", second.log);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_file_that_needs_two_others_gets_one_process() {
+    let suite = needy();
+    slow_ones(&suite);
+    suite.write(
+        "test_ab.py",
+        &heavy(
+            2,
+            "import os, time\n\ndef test_ab():\n    time.sleep(1)\n    os.environ['FG_TOO'] = '1'\n",
+        ),
+    );
+    suite.write(
+        "test_b.py",
+        &heavy(
+            2,
+            "import os\n\ndef test_b(): assert os.environ.get('FG_READY') and os.environ.get('FG_TOO')\n",
+        ),
+    );
+    let first = suite.run(&[]);
+    first.cases(7, &[]).says("Set `split = false`");
+    assert_eq!(first.exit, 0, "{:#}", first.doc);
+    suite.run(&["--no-cache"]).is(0, 1).cases(7, &[]);
 }
 
 #[test]
@@ -91,6 +126,22 @@ fn a_file_that_passed_beside_the_same_files_is_red_after_one_attempt() {
     let ran = suite.run(&[]);
     ran.is(1, 3).cases(2, &["test_c.py test_ok"]);
     assert!(!ran.log.contains("once more"), "{}", ran.log);
+}
+
+/// The files that a dead process left run alone, and the second look comes after them.
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_failure_beside_a_process_that_died_is_still_judged() {
+    let dies = "import os\n\ndef test_dies(): os._exit(3)\n\ndef test_left(): pass\n";
+    let suite = Suite::new(&[
+        ("test_a.py", &heavy(1, dies)),
+        ("test_aa.py", &heavy(1, "def test_ok(): pass\n")),
+        ("test_b.py", &heavy(2, "def test_ok(): pass\n")),
+        ("test_c.py", &heavy(2, "def test_red(): assert 1 == 2\n")),
+    ]);
+    let ran = suite.run(&[]);
+    assert_eq!(ran.exit, 1, "{:#}\n{}", ran.doc, ran.log);
+    ran.cases(2, &["test_a.py test_dies", "test_c.py test_red"]);
 }
 
 #[test]

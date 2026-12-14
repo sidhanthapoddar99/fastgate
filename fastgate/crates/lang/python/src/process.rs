@@ -85,12 +85,16 @@ impl<'a> Bench<'a> {
 
     /// Runs every job, each in its own process at the same time, and hands `live` each case that
     /// ends well the moment it does. A failure waits, because a second look may explain it.
+    ///
+    /// `beside` says that the run starts several processes, now or before. A single job after
+    /// others is one of them too: the launcher holds the ended leader of a process that it
+    /// started alone, and the jobs after it could not prove that nothing is left.
     pub(crate) fn run(
         &self,
         jobs: &[Job],
+        beside: bool,
         live: &mut dyn FnMut(CaseResult),
     ) -> fastgate_diag::Result<Vec<Ran>> {
-        let beside = jobs.len() > 1;
         if beside {
             self.ctx.launcher.authorize_native_cases(self.until)?;
         }

@@ -24,7 +24,7 @@ fn a_project_with_its_own_xdist_gets_one_pytest_with_its_own_arguments() {
         ("test_c.py", uses),
     ]);
     for _ in 0..2 {
-        let ran = suite.run(&[]);
+        let ran = suite.run(&["--no-cache"]);
         ran.is(0, 1).cases(3, &[]);
         assert!(ran.log.contains("2 workers"), "{}", ran.log);
     }
@@ -149,4 +149,41 @@ fn no_environment_and_no_pytest_name_the_command_that_helps() {
         assert_eq!(ran.exit, 3, "{:#}", ran.doc);
         ran.says("has no pytest. Run `uv add --dev pytest`");
     }
+}
+
+/// A plugin that could run a case again is no retry. One that does is told by what pytest calls.
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_retry_counts_whichever_plugin_makes_it() {
+    let able = "def pytest_runtest_protocol(item, nextitem): return None\n";
+    let silent = "import pytest\n\n\
+        @pytest.hookimpl(hookwrapper=True)\n\
+        def pytest_runtest_call(item):\n    \
+            out = yield\n    \
+            if out.excinfo:\n        \
+                item.runtest()\n        \
+                out.force_result(None)\n";
+    let second = "seen = []\n\n\
+        def test_second():\n    \
+            seen.append(1)\n    \
+            assert len(seen) == 2\n\n\
+        def test_first(): pass\n";
+    let suite = Suite::new(&[("test_a.py", second)]);
+    suite.write("conftest.py", able);
+    suite.run(&[]).cases(1, &["test_a.py test_second"]);
+    suite.write("conftest.py", silent);
+    let ran = suite.run(&[]);
+    ran.cases(1, &["test_a.py test_second"])
+        .says("passed after 1 retry");
+    // A plugin that starts the case over, with a report for each attempt.
+    let twice = "def pytest_runtest_protocol(item, nextitem):\n    \
+            from _pytest.runner import runtestprotocol\n    \
+            for _ in range(2):\n        \
+                item.ihook.pytest_runtest_logstart(nodeid=item.nodeid, location=item.location)\n        \
+                runtestprotocol(item, nextitem=nextitem)\n        \
+                item.ihook.pytest_runtest_logfinish(nodeid=item.nodeid, location=item.location)\n    \
+            return True\n";
+    suite.write("conftest.py", twice);
+    suite.write("test_a.py", "def test_first(): pass\n");
+    suite.run(&[]).cases(0, &["test_a.py test_first"]);
 }

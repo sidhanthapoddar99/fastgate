@@ -14,7 +14,7 @@ const MOST: usize = 5;
 
 /// Decides every failure of a run in groups, and gives its cases to the tally.
 pub(super) fn settle(
-    bench: &Bench<'_>,
+    (bench, width): (&Bench<'_>, u32),
     records: &mut Records,
     done: &[Done],
     tally: &mut Tally<'_>,
@@ -40,7 +40,7 @@ pub(super) fn settle(
             until: unsure.clone(),
             ..Job::default()
         };
-        let again = bench.run(&[job], &mut |_| {})?.remove(0);
+        let again = bench.run(&[job], true, &mut |_| {})?.remove(0);
         breaks_in_order(bench, records, &again, tally);
         let sound = again.outcome() == Outcome::Whole;
         unsure.retain(|file| sound && holds(&again, file, &failed[file]));
@@ -48,7 +48,7 @@ pub(super) fn settle(
             failed.remove(file);
             second_rows(&again, file, tally);
         }
-        remember(bench, records, &again, &unsure, tally)?;
+        remember((bench, width), records, &again, &unsure, tally)?;
     }
     for (file, rows) in failed {
         records.files.entry(file.clone()).or_default().own = true;
@@ -99,11 +99,10 @@ fn second_rows(again: &Ran, file: &str, tally: &mut Tally<'_>) {
     }
 }
 
-/// Keeps why each file of `cured` failed in its group: with the file before it alone it passes, so
-/// the two stay together. A file that fails beside that one too needs the whole suite in one
-/// process.
+/// Keeps why each file of `cured` failed in its group: it passes after one earlier file, so the two
+/// stay together. A file that no single one cures needs the whole suite in one process.
 fn remember(
-    bench: &Bench<'_>,
+    (bench, width): (&Bench<'_>, u32),
     records: &mut Records,
     again: &Ran,
     cured: &[String],
@@ -117,20 +116,15 @@ fn remember(
     };
     for file in cured {
         let record = records.files.entry(file.clone()).or_default();
-        let last = again
-            .before(file)
-            .last()
-            .filter(|_| record.needs.is_none() && cured.len() <= MOST);
-        let pair = last.map(|last| Job::only(vec![last.clone(), file.clone()]));
-        let ran = pair
-            .map(|pair| bench.run(&[pair], &mut |_| {}))
-            .transpose()?;
-        if ran.is_some_and(|ran| ran[0].outcome() == Outcome::Whole && ran[0].passes(file)) {
-            record.needs = last.cloned();
-            let last = last.map_or("", String::as_str);
+        let need = match record.needs.is_none() && cured.len() <= MOST {
+            true => needed(bench, width, again.before(file), file)?,
+            false => None,
+        };
+        if let Some(need) = need {
             warn(format!(
-                "{file} failed in its group and passes after {last}, so the two run together from now on"
+                "{file} failed in its group and passes after {need}, so the two run together from now on"
             ));
+            record.needs = Some(need);
         } else {
             warn(format!(
                 "{file} passes only in one process with the other test files, so the target runs in \
@@ -141,6 +135,43 @@ fn remember(
         }
     }
     Ok(())
+}
+
+/// The one file of `before` that `file` passes after. The last one is the likeliest, and alone
+/// with it nothing else takes what the file wants. Then all of them run in parts side by side, and
+/// the part that cures the file is cut again.
+fn needed(
+    bench: &Bench<'_>,
+    width: u32,
+    before: &[String],
+    file: &String,
+) -> fastgate_diag::Result<Option<String>> {
+    let mut parts: Vec<_> = before
+        .last()
+        .map(std::slice::from_ref)
+        .into_iter()
+        .collect();
+    let mut left = before;
+    while !parts.is_empty() {
+        let jobs: Vec<_> = parts
+            .iter()
+            .map(|part| Job::only(part.iter().chain([file]).cloned().collect()))
+            .collect();
+        let ran = bench.run(&jobs, true, &mut |_| {})?;
+        let cures = |ran: &Ran| ran.outcome() == Outcome::Whole && ran.passes(file);
+        let cure = parts.iter().zip(&ran).find(|(_, ran)| cures(ran));
+        left = match cure {
+            Some(([one], _)) => return Ok(Some(one.clone())),
+            Some((part, _)) => part,
+            // Only the last file was asked yet.
+            None if left.len() == before.len() && parts.len() == 1 => &before[..before.len() - 1],
+            None => break,
+        };
+        parts = left
+            .rchunks(left.len().div_ceil(width as usize).max(1))
+            .collect();
+    }
+    Ok(None)
 }
 
 #[cfg(test)]

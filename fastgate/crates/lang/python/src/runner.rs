@@ -15,6 +15,7 @@ use fastgate_run::CaseResult;
 use fastgate_run::contract::{Capabilities, Executed, Filter, Grain, ResultSink, RunCtx, Runner};
 use fastgate_run::language::ToolQuery;
 use fastgate_run::session::Phase;
+use fastgate_run::width::test_width;
 use fastgate_workspace::config::Suite;
 
 /// How often processes that died are followed by others for the files they left.
@@ -118,7 +119,8 @@ impl PytestRunner<'_> {
             return Err(missing(ctx, &format!("{program} {why}. Run `{install}`")));
         }
         if split {
-            order::settle(&bench, &mut records, &done, tally)?;
+            let width = test_width(self.suite.threads, ctx.width);
+            order::settle((&bench, width), &mut records, &done, tally)?;
         } else {
             let failed = done.iter().flat_map(|(_, ran)| &ran.failed);
             failed.for_each(|(_, row)| tally.row(row.clone()));
@@ -196,8 +198,9 @@ fn processes(
     tally: &mut Tally<'_>,
 ) -> fastgate_diag::Result<Vec<Done>> {
     let mut all = Vec::new();
+    let beside = jobs.len() > 1;
     for round in 0.. {
-        let ran = bench.run(&jobs, &mut |row| tally.row(row))?;
+        let ran = bench.run(&jobs, beside, &mut |row| tally.row(row))?;
         let mut next = Vec::new();
         for (job, ran) in jobs.into_iter().zip(ran) {
             next.extend(ended(bench, &job, &ran, round < DEATHS, tally));
