@@ -233,7 +233,8 @@ fn remember(left: Left) {
     }
 }
 
-fn kill(group: &OwnedFd) -> io::Result<()> {
+/// Has the kernel kill every process in the pinned cgroup and below it.
+pub(super) fn kill(group: &OwnedFd) -> io::Result<()> {
     let fd = openat(
         group,
         "cgroup.kill",

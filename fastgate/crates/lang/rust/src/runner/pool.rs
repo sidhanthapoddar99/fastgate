@@ -1,7 +1,8 @@
 //! Run one case per child. A target's cases wait in its own queue, longest recorded case first,
 //! and run on the target's own slots, and on the slots other Rust targets of the run lend while
 //! they have no case waiting. Each case still runs in its own target's home, under its own
-//! target's deadline, fail-fast and report.
+//! target's deadline, fail-fast and report. The target's doctest call can take one of its own slots
+//! while the cases run.
 
 mod queue;
 pub(super) mod quiet;
@@ -9,6 +10,7 @@ pub(super) mod slots;
 mod workers;
 
 use super::cargo::Binary;
+use super::docs::beside::Doctests;
 use super::harness::{Case, Completed};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -22,7 +24,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread::Scope;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 pub(super) struct Run {
@@ -46,6 +48,8 @@ pub(super) struct Pool<'p, 'c> {
     /// The most cases of this target that run at once, its own slots and lent ones together:
     /// its declared thread cap, or no cap.
     pub cap: usize,
+    /// The target's doctest call, when it may run beside the cases.
+    pub doctests: Option<&'p Doctests<'p, 'c>>,
 }
 
 /// What reaches the pool's reader: a case's end, or the feeder's word on the cases held so far.
@@ -79,9 +83,10 @@ pub(super) fn execute(
         return Run::default();
     }
     let fed = execute_fed(pool, sink, |feed| {
+        let doctests = feed.outlast_doctests(requested_width, &jobs);
         // The home workers are counted before any case waits, so no lent slot is taken past the
         // target's cap while they start.
-        feed.start_home(requested_width, jobs.len());
+        feed.start_home(requested_width, jobs.len(), doctests);
         feed.add(jobs);
         feed.close();
         feed.release(Vec::new());
@@ -103,6 +108,8 @@ pub(super) struct Feed<'s, 'e> {
 struct Counts {
     /// Own slots with a worker, set once the feeder starts them.
     home: AtomicUsize,
+    /// Own slots whose worker may run a case now: the doctest call's joins once that ended.
+    working: AtomicUsize,
     /// Lent slots with a worker now.
     running: AtomicUsize,
     /// Cases run on lent slots.
@@ -140,12 +147,30 @@ impl Feed<'_, '_> {
         self.queue.stopped()
     }
 
-    /// Starts one worker per own slot, up to `requested` and `jobs`, and lends the rest. The
-    /// target must hold its own slots: its build and listing are done.
-    pub(super) fn start_home(&self, requested: u32, jobs: usize) {
+    /// Whether the doctest call runs beside `cases` on one slot: when that slot is not the only one,
+    /// and the cases alone, by the times their history records, last at least as long as the call
+    /// does on one thread. A target whose times are unknown runs its doctests after its cases.
+    pub(super) fn outlast_doctests(&self, requested: u32, cases: &[Arc<Case>]) -> bool {
+        let width = requested.min(self.pool.member.width() as u32);
+        let times = cases.iter().filter_map(|c| self.queue.recorded(&c.id));
+        let (sum, longest) = times.fold((Duration::ZERO, Duration::ZERO), |(sum, longest), one| {
+            (sum.saturating_add(one), longest.max(one))
+        });
+        width > 1
+            && self
+                .pool
+                .doctests
+                .is_some_and(|doctests| doctests.alone <= longest.max(sum / width))
+    }
+
+    /// Starts one worker per own slot, up to `requested` and `jobs`, and lends the rest. With
+    /// `doctests` one more slot runs the target's doctest call before any case. The target must
+    /// hold its own slots: its build and listing are done.
+    pub(super) fn start_home(&self, requested: u32, jobs: usize, doctests: bool) {
         let member = self.pool.member;
         // The target now runs on its own slots, so it borrows none of them back.
         member.reclaim();
+        let jobs = jobs + usize::from(doctests);
         let width = (requested as usize).min(jobs).min(member.width());
         *lock(&self.counts.started) = Some(Instant::now());
         self.counts.home.store(width, Ordering::Release);
@@ -157,7 +182,7 @@ impl Feed<'_, '_> {
                 self.scope,
                 self.pool,
                 (self.queue, self.counts),
-                slot,
+                (slot, doctests && slot == 0),
                 self.send.clone(),
             ) {
                 lock(&self.counts.faults).push(Diagnostic::error(
@@ -228,6 +253,8 @@ pub(super) fn execute_fed<R: Send>(
     let discarded = reader.unvouched(result.is_some());
     run.faults
         .extend(std::mem::take(&mut *lock(&counts.faults)));
+    // Before the group is proved retired, because the call's own child is reaped here.
+    run.faults.extend(pool.doctests.and_then(Doctests::retire));
     if counts.ran.load(Ordering::Acquire) > 0 {
         retire(pool, &mut run, &counts);
     }

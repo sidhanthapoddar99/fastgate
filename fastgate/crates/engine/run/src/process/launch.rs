@@ -112,9 +112,14 @@ impl Launcher {
             .start_composed(&composed, &self.root, &mut gate, self.hold_unit)
     }
 
-    /// Retires the target invocation, or the owned descendants of an unguarded run.
-    pub(super) fn kill_tree(&self) {
-        if let Err(why) = self.home.kill() {
+    /// Retires the target invocation, or the owned descendants of an unguarded run. A target that
+    /// `goes_on` keeps its invocation.
+    pub(super) fn kill_tree(&self, goes_on: bool) {
+        let killed = match goes_on {
+            true => self.home.empty(),
+            false => self.home.kill(),
+        };
+        if let Err(why) = killed {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
         }
     }

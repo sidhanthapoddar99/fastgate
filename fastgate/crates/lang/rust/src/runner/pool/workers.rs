@@ -9,8 +9,9 @@ use crate::runner::harness::{Case, Completed};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::owned;
+use fastgate_run::process::Beside;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread::Scope;
 use std::time::{Duration, Instant};
@@ -19,17 +20,27 @@ use std::time::{Duration, Instant};
 const BORROW_TICK: Duration = Duration::from_millis(10);
 
 /// Starts the worker of own slot `slot`: it runs the target's cases on that slot until none is
-/// left, then lends the slot.
+/// left, then lends the slot. With `doctests` it first runs the target's doctest call, which a
+/// stop of the cases ends too.
 pub(super) fn home<'s, 'e: 's>(
     scope: &'s Scope<'s, 'e>,
     pool: &'e Pool<'e, 'e>,
     (queue, counts): (&'e Queue<'e, Arc<Case>>, &'e Counts),
-    slot: usize,
+    (slot, doctests): (usize, bool),
     send: mpsc::SyncSender<Msg>,
 ) -> std::io::Result<()> {
     std::thread::Builder::new()
         .name(format!("rust-case-{slot}"))
         .spawn_scoped(scope, move || {
+            if let Some(doctests) = pool.doctests.filter(|_| doctests) {
+                doctests.run(Beside {
+                    stop: &|| queue.stopped(),
+                    alone: &|| until_no_case(queue, counts),
+                });
+            }
+            // Counted before the first claim, so a claimed case is never missed.
+            counts.working.fetch_add(1, Ordering::AcqRel);
+            let _working = Working(&counts.working);
             let mut held = true;
             while has_room(pool, queue, counts)
                 && let Some(case) = queue.claim_wait(pool.deadline)
@@ -62,6 +73,25 @@ pub(super) fn home<'s, 'e: 's>(
             pool.member.give(slot);
         })
         .map(drop)
+}
+
+/// One own slot's worker that may run a case, counted until this is dropped.
+struct Working<'c>(&'c AtomicUsize);
+
+impl Drop for Working<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Waits until no case of the target runs and none can start. Every case ends by its own cap.
+fn until_no_case(queue: &Queue<'_, Arc<Case>>, counts: &Counts) {
+    while !queue.finished()
+        || counts.working.load(Ordering::Acquire) + counts.running.load(Ordering::Acquire) > 0
+    {
+        fastgate_base::trace::record_poll_wakeup();
+        std::thread::sleep(BORROW_TICK);
+    }
 }
 
 /// Waits while the target runs as many cases as its cap allows, as it may just after its own

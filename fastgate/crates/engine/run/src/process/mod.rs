@@ -128,12 +128,22 @@ pub struct Captured {
     pub stderr: Vec<u8>,
 }
 
+/// What a child that runs beside other work of its target asks of that work.
+#[derive(Clone, Copy)]
+pub struct Beside<'a> {
+    /// Whether the child must end now.
+    pub stop: &'a dyn Fn() -> bool,
+    /// Returns once nothing else of the target runs. A kill waits for it, because it can reach the
+    /// target's whole tree.
+    pub alone: &'a dyn Fn(),
+}
+
 enum RunOutput<'a> {
     Lines {
         stdout: &'a mut dyn FnMut(&str) -> bool,
         stderr: &'a mut dyn FnMut(&str),
     },
-    Bounded(drain::Bounded),
+    Bounded(drain::Bounded, Option<Beside<'a>>),
 }
 
 impl Launcher {
@@ -374,7 +384,28 @@ impl Launcher {
             out,
             err: Some(err),
         };
-        self.run_producer(argv, extra_env, Some(cap), RunOutput::Bounded(output))
+        let output = RunOutput::Bounded(output, None);
+        self.run_producer(argv, extra_env, Some(cap), output)
+    }
+
+    /// [`Launcher::run_bounded`] for a child beside native cases of its target. The caller freezes
+    /// the target once those ended too.
+    pub fn run_beside(
+        &self,
+        argv: &[String],
+        extra_env: &[(String, String)],
+        cap: Duration,
+        bytes: usize,
+        err: drain::Watch,
+        beside: Beside<'_>,
+    ) -> fastgate_diag::Result<Captured> {
+        let output = drain::Bounded {
+            budget: ByteBudget::new(bytes),
+            out: None,
+            err: Some(err),
+        };
+        let output = RunOutput::Bounded(output, Some(beside));
+        self.run_producer(argv, extra_env, Some(cap), output)
     }
 
     fn run_producer(
@@ -401,12 +432,20 @@ impl Launcher {
         let (args, producer) = self.start_producer(argv, extra_env, deadline)?;
         self.launched.store(true, Ordering::Relaxed);
         let pid = producer.id();
+        let beside = match &output {
+            RunOutput::Bounded(_, beside) => *beside,
+            RunOutput::Lines { .. } => None,
+        };
         let mut kill = || {
+            let stopped = beside.is_some_and(|beside| {
+                (beside.alone)();
+                (beside.stop)()
+            });
             let workload_exec = self.home.workload_observed(pid, &args.marker);
-            self.kill_tree();
+            self.kill_tree(stopped);
             workload_exec
         };
-        let bounded = matches!(&output, RunOutput::Bounded(_));
+        let bounded = matches!(&output, RunOutput::Bounded(..));
         let drained = match output {
             RunOutput::Lines { stdout, stderr } => drain::wait(
                 producer,
@@ -423,8 +462,17 @@ impl Launcher {
                 },
                 &mut kill,
             ),
-            RunOutput::Bounded(output) => {
-                drain::capture(producer, &limits, started, output, &mut kill, None)
+            RunOutput::Bounded(output, beside) => {
+                let mut observe = beside.map(|beside| {
+                    move || match (beside.stop)() {
+                        true => drain::Observation::Stop,
+                        false => drain::Observation::Waiting,
+                    }
+                });
+                let observe = observe
+                    .as_mut()
+                    .map(|observe| observe as &mut dyn FnMut() -> drain::Observation);
+                drain::capture(producer, &limits, started, output, &mut kill, observe)
             }
         };
         owned::hold_if_stopping();
@@ -432,6 +480,9 @@ impl Launcher {
             Ok(drained) => drained,
             Err(failed) => {
                 lock(&self.exited).push(failed.child);
+                if let Some(beside) = beside {
+                    (beside.alone)();
+                }
                 let _ = self.freeze();
                 let _ = std::fs::remove_file(&args.marker);
                 return Err(Diagnostic::error(&code::CANNOT_START, failed.why).boxed());

@@ -57,6 +57,7 @@ impl RustRunner<'_> {
             member,
             deadline,
         };
+        let beside = docs::beside::Doctests::new(self.settings, ctx, planned, filter);
         let pool = pool::Pool {
             ctx,
             deadline,
@@ -69,10 +70,21 @@ impl RustRunner<'_> {
                 .settings
                 .threads
                 .map_or(usize::MAX, |threads| threads.get() as usize),
+            doctests: beside.as_ref(),
         };
         let fed = pool::execute_fed(&pool, sink, |feed| self.feed(feed, &early, planned));
         let mut native = self.judged(&pool, filter, phase, sink, planned.width, fed)?;
-        self.doctests(ctx, filter, phase, sink, member, planned, &mut native);
+        let begun = beside.and_then(docs::beside::Doctests::into_begun);
+        self.doctests(
+            ctx,
+            filter,
+            phase,
+            sink,
+            member,
+            planned,
+            &mut native,
+            begun,
+        );
         Ok(native)
     }
 
@@ -125,7 +137,8 @@ impl RustRunner<'_> {
         Ok(native)
     }
 
-    /// Runs the target's doctests after its cases, when it runs them and nothing failed to run.
+    /// Runs the target's doctests after its cases, when it runs them and nothing failed to run, or
+    /// reports those that ran beside them.
     #[allow(clippy::too_many_arguments)]
     fn doctests(
         &self,
@@ -136,12 +149,24 @@ impl RustRunner<'_> {
         member: &pool::slots::Member,
         planned: &Planned<'_>,
         native: &mut Executed,
+        begun: Option<docs::Begun>,
     ) {
         if !planned.automatic_docs
             || !native.faults.is_empty()
             || !matches!(phase, Phase::Running)
             || planned.doc_packages.is_empty()
         {
+            return;
+        }
+        if begun.is_some() {
+            ctx.launcher
+                .note("fastgate: the doctests ran beside the cases, on one of the target's slots");
+            let width = docs::Width {
+                own: 1,
+                funded: None,
+            };
+            let docs = docs::run(self.settings, ctx, planned, filter, sink, width, begun);
+            docs::append(ctx, native, docs);
             return;
         }
         // Doctests run on the target's own width, so its slots come back from other targets.
@@ -179,7 +204,15 @@ impl RustRunner<'_> {
             funded: funded.jobs(),
         };
         let _docs = fastgate_base::trace::target_span("doctest", ctx.target);
-        Ok(docs::run(self.settings, ctx, planned, filter, sink, width))
+        Ok(docs::run(
+            self.settings,
+            ctx,
+            planned,
+            filter,
+            sink,
+            width,
+            None,
+        ))
     }
 
     /// The pool's feeder: builds the target's tests, starting each binary's cases as it links,
@@ -316,9 +349,10 @@ impl RustRunner<'_> {
             .iter()
             .filter(|case| allowed(&case.id))
             .count();
+        let doctests = feed.outlast_doctests(width, &checked.rest);
         feed.add(checked.rest);
         feed.close();
-        feed.start_home(width, jobs);
+        feed.start_home(width, jobs, doctests);
         feed.release(checked.stale);
     }
 }

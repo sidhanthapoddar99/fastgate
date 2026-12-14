@@ -1,0 +1,204 @@
+//! A target's doctest call beside its native cases. The call takes one of the target's own test
+//! slots and runs one doctest and one compiler job at a time, so the target uses no more threads
+//! or memory than its cases alone would.
+//!
+//! Only the one call over every package runs so, and only while it ends before the cases do, as
+//! [`Cost`] says from an earlier run. An answer that is not whole, such as one whose libraries were
+//! stale, counts for nothing: the doctests then run after the cases, as they do in every other
+//! target.
+
+use super::{Begun, Call, RustTest, Step, stand_in, step, whole};
+use crate::runner::Planned;
+use crate::runner::pretty;
+use fastgate_base::sync::lock;
+use fastgate_diag::Diagnostic;
+use fastgate_run::contract::{Filter, RunCtx};
+use fastgate_run::process::Beside;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::Duration;
+
+/// The doctest call of one target that may run beside its cases.
+pub(in crate::runner) struct Doctests<'p, 'c> {
+    settings: &'p RustTest,
+    ctx: &'p RunCtx<'c>,
+    planned: &'p Planned<'p>,
+    stand_in: [(String, String); 2],
+    /// How long the call takes on one thread.
+    pub alone: Duration,
+    state: Mutex<State>,
+}
+
+#[derive(Default)]
+struct State {
+    started: bool,
+    begun: Option<Begun>,
+}
+
+impl<'p, 'c> Doctests<'p, 'c> {
+    /// `None` when an earlier run did not show that the call can run beside the cases, or when a
+    /// filter picks the cases, because the record is of the target's whole call.
+    pub(in crate::runner) fn new(
+        settings: &'p RustTest,
+        ctx: &'p RunCtx<'c>,
+        planned: &'p Planned<'p>,
+        filter: Option<&Filter>,
+    ) -> Option<Self> {
+        if !planned.automatic_docs || filter.is_some() || settings.filter.is_some() {
+            return None;
+        }
+        let packages = planned.doc_packages;
+        let cost = Cost::read(&Cost::file(ctx, settings, planned), &names(packages))?;
+        // Half the budget, because the cases beside it slow a suite down.
+        let in_budget = ctx.run.budget.is_none_or(|most| cost.longest <= most / 2);
+        Some(Self {
+            settings,
+            ctx,
+            planned,
+            stand_in: stand_in::environment(ctx, packages).filter(|_| in_budget)?,
+            alone: cost.alone,
+            state: Mutex::default(),
+        })
+    }
+
+    /// Runs the call, beside what `beside` says, and keeps its answer when that is whole.
+    pub(in crate::runner) fn run(&self, beside: Beside<'_>) {
+        lock(&self.state).started = true;
+        let _docs = fastgate_base::trace::target_span("doctest", self.ctx.target);
+        let call = whole(self.settings, self.planned, &self.stand_in);
+        let one = super::Width {
+            own: 1,
+            funded: Some(1),
+        };
+        let step = step(self.settings, self.planned, None, one);
+        let begun = self.begin(&call, &step, beside);
+        if begun.is_none() && !(beside.stop)() {
+            // The next run would meet the same trouble, so it waits for a new record.
+            let _ = std::fs::remove_file(Cost::file(self.ctx, self.settings, self.planned));
+            self.ctx.launcher.note(
+                "fastgate: the doctests run again after the cases, because what ran beside them \
+                 could not be used",
+            );
+        }
+        lock(&self.state).begun = begun;
+    }
+
+    fn begin(&self, call: &Call<'_>, step: &Step<'_>, beside: Beside<'_>) -> Option<Begun> {
+        let mut begun = Begun::first(self.settings, self.ctx, call, step, Some(beside)).ok()?;
+        if begun.captured.end.killed {
+            return Some(begun);
+        }
+        let verified = begun.verify();
+        let text = String::from_utf8_lossy(&begun.captured.stdout);
+        let late = |suite: pretty::Summary| {
+            let budget = self.ctx.run.budget;
+            budget.is_some_and(|budget| suite.elapsed_upper > budget)
+        };
+        let whole = text.contains(stand_in::OPENS) && !suites(&text).any(late);
+        (verified && whole && !(beside.stop)()).then_some(begun)
+    }
+
+    /// Reaps the call and proves its processes gone, once the cases ended too. Gives a fault that
+    /// no answer of the call can carry.
+    pub(in crate::runner) fn retire(&self) -> Option<Diagnostic> {
+        let mut state = lock(&self.state);
+        if !state.started {
+            return None;
+        }
+        let frozen = self.ctx.launcher.freeze();
+        match &mut state.begun {
+            Some(begun) => begun.frozen = Some(frozen),
+            None => return frozen.err().map(|why| *why),
+        }
+        None
+    }
+
+    pub(in crate::runner) fn into_begun(self) -> Option<Begun> {
+        let state = self.state.into_inner();
+        state.unwrap_or_else(|e| e.into_inner()).begun
+    }
+}
+
+fn suites(text: &str) -> impl Iterator<Item = pretty::Summary> {
+    text.lines()
+        .filter_map(|line| pretty::summary(line).ok().flatten())
+}
+
+fn names(packages: &[super::DocPackage]) -> Vec<&str> {
+    packages
+        .iter()
+        .map(|package| package.name.as_str())
+        .collect()
+}
+
+/// What a target's doctest call took, kept in Cargo's build folder for the target's next run. It is
+/// a hint for speed alone: without it the doctests run after the cases.
+pub(super) struct Cost {
+    /// At most how long the call takes on one thread.
+    alone: Duration,
+    /// At most how long its longest suite takes on one thread.
+    longest: Duration,
+}
+
+impl Cost {
+    /// The folder in Cargo's build folder that holds one file for each target.
+    const FOLDER: &str = ".fastgate-doctests";
+
+    fn file(ctx: &RunCtx<'_>, settings: &RustTest, planned: &Planned<'_>) -> PathBuf {
+        let (_, build) = crate::stale_guard::output_dirs(ctx, &settings.build, planned.metadata);
+        build.join(Self::FOLDER).join(ctx.target)
+    }
+
+    /// What a call that ran `width` doctests at once and took `took` would take on one thread. A
+    /// suite reports no time of a single doctest, so each counts as long as its whole suite.
+    fn of(stdout: &str, took: Duration, width: u32) -> Self {
+        let (mut alone, mut longest) = (took, Duration::ZERO);
+        for suite in suites(stdout) {
+            let at_once = width.min((suite.passed + suite.failed) as u32).max(1);
+            alone += suite.elapsed * (at_once - 1);
+            longest = longest.max(suite.elapsed_upper * at_once);
+        }
+        Self { alone, longest }
+    }
+
+    /// The record in `file`, when it is of a call that ran every one of `packages`.
+    fn read(file: &std::path::Path, packages: &[&str]) -> Option<Self> {
+        let text = std::fs::read_to_string(file).ok()?;
+        let mut lines = text.lines();
+        let mut time = || Some(Duration::from_millis(lines.next()?.parse().ok()?));
+        let (alone, longest) = (time()?, time()?);
+        let held: Vec<&str> = lines.collect();
+        let all = !packages.is_empty() && packages.iter().all(|name| held.contains(name));
+        all.then_some(Self { alone, longest })
+    }
+
+    /// Records a whole call. A part of the packages leaves the record of more of them, whose times
+    /// hold for it too.
+    pub(super) fn keep(
+        ctx: &RunCtx<'_>,
+        settings: &RustTest,
+        planned: &Planned<'_>,
+        (stdout, took, width): (&str, Duration, u32),
+    ) {
+        let file = Self::file(ctx, settings, planned);
+        let names = names(planned.doc_packages);
+        let more =
+            std::fs::read_to_string(&file).is_ok_and(|text| text.lines().count() > names.len() + 2);
+        if more && Self::read(&file, &names).is_some() {
+            return;
+        }
+        let cost = Self::of(stdout, took, width);
+        let mut text = format!("{}\n{}", cost.alone.as_millis(), cost.longest.as_millis());
+        for name in names {
+            text.push('\n');
+            text.push_str(name);
+        }
+        let made = file.parent().is_some_and(|folder| {
+            let mut private = fastgate_base::fs::atomic::private_dir_builder();
+            private.recursive(true).create(folder).is_ok()
+        });
+        if made {
+            let _ = fastgate_base::fs::atomic::write_unflushed(&file, text.as_bytes());
+        }
+    }
+}

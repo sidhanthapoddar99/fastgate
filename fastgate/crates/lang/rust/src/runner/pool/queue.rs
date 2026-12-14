@@ -95,6 +95,11 @@ impl<'q, T: Named> Queue<'q, T> {
         }
     }
 
+    /// The long time the case's history records, when it has passed before.
+    pub(in crate::runner) fn recorded(&self, case: &CaseId) -> Option<Duration> {
+        self.history.get(case)?.1
+    }
+
     /// Adds cases in their inventory order.
     pub(in crate::runner) fn add(&self, cases: impl IntoIterator<Item = T>) {
         let mut state = self.state();

@@ -1,7 +1,7 @@
 //! Operations on a target's cgroup, resolved only beneath the verified parent slice.
 
 use super::{RunSlice, Slice, SliceClaim, StartFailure};
-use crate::isolation::systemd::cgroup;
+use crate::isolation::systemd::{cgroup, scope_kills};
 use fastgate_base::deadline::MonotonicDeadline;
 use rustix::fd::OwnedFd;
 use rustix::io::Errno;
@@ -59,6 +59,16 @@ impl Slice {
     pub fn kill(&self) -> bool {
         self.kill_until(Instant::now() + PROBE_LIMIT)
             .unwrap_or(false)
+    }
+
+    /// Kills every process in the slice and leaves the slice itself, so what it counted can still
+    /// be read. A kernel that cannot do that gets [`Slice::kill`].
+    pub(crate) fn empty(&self) -> bool {
+        self.with_group(Instant::now() + PROBE_LIMIT, |pin| {
+            pin.map_or(Ok(()), |pin| scope_kills::kill(&pin))
+        })
+        .is_ok()
+            || self.kill()
     }
 
     /// Explicitly create the target slice while its first producer is still gated. A wrapper

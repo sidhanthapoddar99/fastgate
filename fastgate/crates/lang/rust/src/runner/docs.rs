@@ -1,13 +1,15 @@
 //! A target's doctests: one guarded Cargo call over the target's own packages, so it uses the
 //! libraries that the target's build left. Where fastgate cannot place its suites, one call for
-//! each package.
+//! each package. The one call can begin beside the target's cases, as [`beside`] says.
 
+pub(super) mod beside;
 mod scan;
 pub(super) mod stand_in;
 
 use super::cargo::compile_error;
 use super::ids::RUSTDOC_PREFIX;
 use super::{DocPackage, Planned};
+use crate::stale_guard::{MAX_CALLS, NextAction, Session};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::capture::MAX_OUTPUT;
@@ -17,9 +19,10 @@ use fastgate_run::contract::{
 };
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::placement::Placement;
+use fastgate_run::process::{Beside, Captured};
 use fastgate_workspace::config::{RustBuild, RustTest, project::RunIgnored};
 use std::collections::BTreeSet;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(super) fn is_doc(id: &CaseId) -> bool {
     id.group()
@@ -47,6 +50,7 @@ pub(super) fn run(
     filter: Option<&Filter>,
     sink: &mut dyn ResultSink,
     width: Width,
+    begun: Option<Begun>,
 ) -> Executed {
     let packages = planned.doc_packages;
     let mut result = evidence(Vec::new(), Some(0), false, None);
@@ -69,33 +73,15 @@ pub(super) fn run(
     if packages.is_empty() {
         return result;
     }
-    let asked = planned.asked.get();
-    let none = BTreeSet::new();
-    let step = Step {
-        selection,
-        others: asked.map_or(&none, |asked| &asked.others),
-        width: fastgate_run::width::test_width(settings.threads, width.tests()),
-        jobs: width.funded,
-        deadline: planned.deadline,
-        profile_config: planned.profile_config,
-        incremental_env: planned.incremental_env,
-        metadata: planned.metadata,
-        compiler: planned.compiler,
-    };
+    let step = step(settings, planned, selection, width);
     if let Some(stand_in) = stand_in::environment(ctx, packages) {
-        let mut build = settings.build.clone();
-        // The packages of the build that made the target's libraries, so Cargo gives them the
-        // same features. The stand-in skips those the target does not test.
-        if let Some(asked) = asked {
-            build.packages.clone_from(&asked.packages);
-            build.features.clone_from(&asked.features);
-        }
-        let whole = Call {
-            build,
-            packages,
-            stand_in: &stand_in,
+        let whole = whole(settings, planned, &stand_in);
+        let mut whole_cost = |stdout: &str, took| {
+            if selection.is_none() && !settings.doc_only {
+                beside::Cost::keep(ctx, settings, planned, (stdout, took, step.width));
+            }
         };
-        match run_call(settings, ctx, &whole, &step, sink).transpose() {
+        match run_call(settings, ctx, &whole, &step, sink, begun, &mut whole_cost).transpose() {
             Some(executed) => {
                 let executed = executed.unwrap_or_else(|why| Executed::stopped(*why));
                 append(ctx, &mut result, executed);
@@ -115,7 +101,7 @@ pub(super) fn run(
             packages: std::slice::from_ref(package),
             stand_in: &[],
         };
-        let executed = run_call(settings, ctx, &one, &step, sink)
+        let executed = run_call(settings, ctx, &one, &step, sink, None, &mut |_, _| {})
             .map(|executed| executed.expect("a call without the stand-in places every suite"))
             .unwrap_or_else(|why| Executed::stopped(*why));
         append(ctx, &mut result, executed);
@@ -151,6 +137,26 @@ impl Call<'_> {
     }
 }
 
+/// The one call over every package of the target.
+fn whole<'a>(
+    settings: &RustTest,
+    planned: &'a Planned<'_>,
+    stand_in: &'a [(String, String)],
+) -> Call<'a> {
+    let mut build = settings.build.clone();
+    // The packages of the build that made the target's libraries, so Cargo gives them the
+    // same features. The stand-in skips those the target does not test.
+    if let Some(asked) = planned.asked.get() {
+        build.packages.clone_from(&asked.packages);
+        build.features.clone_from(&asked.features);
+    }
+    Call {
+        build,
+        packages: planned.doc_packages,
+        stand_in,
+    }
+}
+
 /// What every call of one doctest pass shares.
 struct Step<'a> {
     selection: Option<&'a str>,
@@ -166,16 +172,85 @@ struct Step<'a> {
     compiler: &'a std::sync::OnceLock<crate::toolchain::CompilerStamp>,
 }
 
-/// Runs one call and reads its cases. `None` when Cargo never started the stand-in it was given, so
-/// nothing says which package a case belongs to.
-fn run_call(
+fn step<'a>(
+    settings: &RustTest,
+    planned: &'a Planned<'_>,
+    selection: Option<&'a str>,
+    width: Width,
+) -> Step<'a> {
+    static NONE: BTreeSet<std::path::PathBuf> = BTreeSet::new();
+    Step {
+        selection,
+        others: planned.asked.get().map_or(&NONE, |asked| &asked.others),
+        width: fastgate_run::width::test_width(settings.threads, width.tests()),
+        jobs: width.funded,
+        deadline: planned.deadline,
+        profile_config: planned.profile_config,
+        incremental_env: planned.incremental_env,
+        metadata: planned.metadata,
+        compiler: planned.compiler,
+    }
+}
+
+/// A call whose first Cargo run ended.
+pub(super) struct Begun {
+    captured: Captured,
+    guard: Session,
+    took: Duration,
+    /// Whether the guard already found every library of the call good.
+    verified: bool,
+    /// Whether its processes are gone, once that was asked.
+    frozen: Option<fastgate_diag::Result<Retire>>,
+}
+
+impl Begun {
+    fn first(
+        settings: &RustTest,
+        ctx: &RunCtx<'_>,
+        call: &Call<'_>,
+        step: &Step<'_>,
+        beside: Option<Beside<'_>>,
+    ) -> fastgate_diag::Result<Self> {
+        let (argv, environment) = invocation(settings, ctx, call, step);
+        let (target_dir, build_dir) =
+            crate::stale_guard::output_dirs(ctx, &call.build, step.metadata);
+        let compiler = step
+            .compiler
+            .get_or_init(|| super::shared::resolve_compiler(ctx, false))
+            .clone();
+        let folders = (target_dir.as_path(), build_dir.as_path());
+        let mut guard = Session::begin(step.metadata, folders, ctx.invocation, true);
+        guard.compiler = compiler;
+        let began = Instant::now();
+        let captured = run_doc_once(ctx, call, &argv, &environment, step.deadline, beside)?;
+        Ok(Self {
+            captured,
+            guard,
+            took: began.elapsed(),
+            verified: false,
+            frozen: None,
+        })
+    }
+
+    /// Checks the libraries of a call whose Cargo exited by itself, and records those it compiled.
+    /// `false` when Cargo must run again.
+    fn verify(&mut self) -> bool {
+        self.guard.observe_output(&self.captured.stdout);
+        self.verified = matches!(self.guard.end_call(1), Ok(NextAction::Done));
+        if self.verified {
+            self.guard.record();
+        }
+        self.verified
+    }
+}
+
+/// The command and the variables of one call.
+fn invocation(
     settings: &RustTest,
     ctx: &RunCtx<'_>,
     call: &Call<'_>,
     step: &Step<'_>,
-    sink: &mut dyn ResultSink,
-) -> fastgate_diag::Result<Option<Executed>> {
-    use crate::stale_guard::{MAX_CALLS, NextAction, Session};
+) -> (Vec<String>, Vec<(String, String)>) {
     let argv = super::args::test_command(
         ctx,
         command(
@@ -190,22 +265,38 @@ fn run_call(
     environment.extend_from_slice(call.stand_in);
     environment.extend(step.jobs.map(crate::jobs::variable));
     environment.extend(super::shared::incremental_env_pair(step.incremental_env));
-    let (target_dir, build_dir) = crate::stale_guard::output_dirs(ctx, &call.build, step.metadata);
-    let compiler = step
-        .compiler
-        .get_or_init(|| super::shared::resolve_compiler(ctx, false))
-        .clone();
-    let folders = (target_dir.as_path(), build_dir.as_path());
-    let mut guard = Session::begin(step.metadata, folders, ctx.invocation, true);
-    guard.compiler = compiler;
+    (argv, environment)
+}
 
+/// Runs one call, or ends the one `begun`, and reads its cases. `cost` gets the output and the time
+/// of a call that reported every case. `None` when Cargo never started the stand-in it was given, so
+/// nothing says which package a case belongs to.
+fn run_call(
+    settings: &RustTest,
+    ctx: &RunCtx<'_>,
+    call: &Call<'_>,
+    step: &Step<'_>,
+    sink: &mut dyn ResultSink,
+    begun: Option<Begun>,
+    cost: &mut dyn FnMut(&str, Duration),
+) -> fastgate_diag::Result<Option<Executed>> {
+    let begun = match begun {
+        Some(begun) => begun,
+        None => Begun::first(settings, ctx, call, step, None)?,
+    };
+    let Begun {
+        mut captured,
+        mut guard,
+        mut took,
+        verified,
+        frozen,
+    } = begun;
     let not_run = |why: String| call.problem(&code::NOT_RUN, ctx.target, None, &why);
-    let began = Instant::now();
-    let mut captured = run_doc_once(ctx, call, &argv, &environment, step.deadline)?;
-    let mut retirement = freeze_doctest(ctx, call, captured.end.killed);
+    let frozen = frozen.unwrap_or_else(|| ctx.launcher.freeze());
+    let mut retirement = retired(ctx, call, captured.end.killed, frozen);
     let mut retry_lock = None;
     for call_num in 1..=MAX_CALLS {
-        if captured.end.killed || retirement.is_some() {
+        if verified || captured.end.killed || retirement.is_some() {
             break;
         }
         guard.observe_output(&captured.stdout);
@@ -221,8 +312,12 @@ fn run_call(
                 if let Some(note) = prepared.map_err(not_run)? {
                     ctx.launcher.note(&note);
                 }
-                captured = run_doc_once(ctx, call, &argv, &environment, step.deadline)?;
-                retirement = freeze_doctest(ctx, call, captured.end.killed);
+                let (argv, environment) = invocation(settings, ctx, call, step);
+                let began = Instant::now();
+                captured = run_doc_once(ctx, call, &argv, &environment, step.deadline, None)?;
+                took = began.elapsed();
+                let frozen = ctx.launcher.freeze();
+                retirement = retired(ctx, call, captured.end.killed, frozen);
             }
         }
     }
@@ -246,7 +341,8 @@ fn run_call(
     for line in String::from_utf8_lossy(&captured.stderr).lines() {
         ctx.launcher.note(line);
     }
-    for line in String::from_utf8_lossy(&captured.stdout).lines() {
+    let stdout = String::from_utf8_lossy(&captured.stdout);
+    for line in stdout.lines() {
         scan.line(line);
         ctx.launcher.note(line);
     }
@@ -254,10 +350,13 @@ fn run_call(
     let found = scan.finish(end.exit, end.killed);
     if let Some(Placement::Lane(lane)) = ctx.placement {
         let built = !end.killed && !matches!(found, scan::Evidence::BuildFailed);
-        crate::builds::lane::built(lane, began.elapsed(), built);
+        crate::builds::lane::built(lane, took, built);
     }
     let (rows, fault) = match found {
-        scan::Evidence::Cases(rows) => (rows, None),
+        scan::Evidence::Cases(rows) => {
+            cost(&stdout, took);
+            (rows, None)
+        }
         scan::Evidence::Unplaced => return Ok(None),
         scan::Evidence::BuildFailed => (
             Vec::new(),
@@ -296,7 +395,8 @@ fn run_doc_once(
     argv: &[String],
     environment: &[(String, String)],
     deadline: Instant,
-) -> fastgate_diag::Result<fastgate_run::process::Captured> {
+    beside: Option<Beside<'_>>,
+) -> fastgate_diag::Result<Captured> {
     let cap = deadline
         .checked_duration_since(Instant::now())
         .filter(|cap| !cap.is_zero())
@@ -309,15 +409,25 @@ fn run_doc_once(
             )
         })?;
     ctx.launcher.testing(|| {
-        super::lock_wait::watched(ctx, |watch| {
-            ctx.launcher
-                .run_bounded(argv, environment, cap, MAX_OUTPUT, None, watch)
+        super::lock_wait::watched(ctx, |watch| match beside {
+            Some(beside) => {
+                ctx.launcher
+                    .run_beside(argv, environment, cap, MAX_OUTPUT, watch, beside)
+            }
+            None => ctx
+                .launcher
+                .run_bounded(argv, environment, cap, MAX_OUTPUT, None, watch),
         })
     })
 }
 
-fn freeze_doctest(ctx: &RunCtx<'_>, call: &Call<'_>, killed: bool) -> Option<Diagnostic> {
-    match ctx.launcher.freeze() {
+fn retired(
+    ctx: &RunCtx<'_>,
+    call: &Call<'_>,
+    killed: bool,
+    frozen: fastgate_diag::Result<Retire>,
+) -> Option<Diagnostic> {
+    match frozen {
         Ok(Retire::Clean) => None,
         Ok(_) if killed => None,
         Ok(_) => Some(*call.problem(

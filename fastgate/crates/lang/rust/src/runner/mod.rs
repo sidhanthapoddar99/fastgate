@@ -227,6 +227,7 @@ impl RustRunner<'_> {
                         own: width,
                         funded: None,
                     },
+                    None,
                 )
             };
             docs::append(ctx, &mut executed, docs);

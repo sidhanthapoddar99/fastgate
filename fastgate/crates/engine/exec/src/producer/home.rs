@@ -166,6 +166,18 @@ impl Home {
         each_arm!(&self.os, arm => arm.kill())
     }
 
+    /// [`Home::kill`], for a producer that is stopped while its target goes on: the home's unit
+    /// stays where its backend would end it too. A unit that is being stopped takes no new process,
+    /// so the target's next one could not start in it.
+    pub fn empty(&self) -> Result<(), String> {
+        match &self.os {
+            #[cfg(target_os = "linux")]
+            HomeOs::Linux(home) => home.empty(),
+            #[allow(unreachable_patterns)]
+            _ => self.kill(),
+        }
+    }
+
     /// Asks every process of this home to end, waits up to `grace` for the home to show empty,
     /// then ends what is left. A backend with no polite step ends them at once.
     pub fn end(&self, grace: Duration) -> Result<(), String> {
