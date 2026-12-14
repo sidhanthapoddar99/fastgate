@@ -197,10 +197,16 @@ fn svg(buffer: &Buffer, ansi: Option<&[&str; 16]>) -> String {
         "<svg xmlns='http://www.w3.org/2000/svg' width='{w}' height='{h}' viewBox='0 0 {w} {h}'>\
          <style>text{{font-family:'DejaVu Sans Mono',monospace;font-size:{FONT}px;white-space:pre}}</style>"
     );
+    // One sheet of paper, then only the cells with a ground of their own, so no seam shows
+    // between cells.
+    let _ = write!(out, "<rect width='{w}' height='{h}' fill='{paper}'/>");
     for y in 0..area.height {
         for x in 0..area.width {
             let cell = &buffer[(x, y)];
             let bg = hex(cell.bg, paper, ansi);
+            if bg == paper {
+                continue;
+            }
             let (px, py) = (f64::from(x) * CELL_W, f64::from(y) * CELL_H);
             let _ = write!(
                 out,

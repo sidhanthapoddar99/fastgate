@@ -176,7 +176,8 @@ impl Theme {
             Role::Warn => self.warn(),
             Role::Bad => self.bad(),
             // Plain blue can hardly be read on black.
-            Role::Measure => self.shade(self.palette().measure, Color::Cyan),
+            // Not the accent's cyan, so fastgate's part and the rest differ in 16 colours too.
+            Role::Measure => self.shade(self.palette().measure, Color::Gray),
             Role::Info => self.info(),
         })
     }

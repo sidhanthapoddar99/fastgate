@@ -121,16 +121,16 @@ fn others(o: &Outcomes) -> Vec<String> {
     .collect()
 }
 
-/// `41 ✗ 3 ! 2 –`, or `41✗ 3! 2–`: every other result by its sign, which the list and `?` explain, where their
-/// words do not fit.
+/// `✗ 41  ! 3  – 2`, or `✗41 !3 –2`: every other result by its sign, as Now's tile writes them and
+/// the list and `?` explain, where their words do not fit.
 fn signs(o: &Outcomes, apart: &str) -> String {
     let signs = [(o.failed, "✗"), (o.not_run, "!"), (o.interrupted, "–")];
     let said: Vec<String> = signs
         .into_iter()
         .filter(|(n, _)| *n > 0)
-        .map(|(n, sign)| format!("{}{apart}{sign}", fmt::number(n)))
+        .map(|(n, sign)| format!("{sign}{apart}{}", fmt::number(n)))
         .collect();
-    said.join(" ")
+    said.join(if apart.is_empty() { " " } else { "  " })
 }
 
 /// The middle time of every command in the range, and what it was before. Without a mark,
