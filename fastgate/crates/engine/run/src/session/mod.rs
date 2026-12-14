@@ -28,7 +28,7 @@ use crate::machine::{LoadWatch, Machine, Seen, Share};
 use crate::verdict::{Judged, TargetStatus};
 use crate::verdict_cache;
 use fastgate_base::fs::claimed::Claimed as Folder;
-use fastgate_diag::{Diagnostic, codes::run as code};
+use fastgate_diag::{Code, Diagnostic, codes::run as code};
 use fastgate_exec::process::guard::{self, Guard};
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::Config;
@@ -189,15 +189,34 @@ impl TargetReport {
         own.chain(parts.map(move |part| (part.name(), needs)))
     }
 
-    /// The leaves of the target that failed, each with the steps that run before it.
-    pub fn failed_leaves<'a>(
+    /// Whether the target's tests started and did not pass: one failed, or a process ended before
+    /// each case had its result, as in a crash. A target that never started, or that was stopped,
+    /// says nothing about its files.
+    pub(crate) fn ran_red(&self) -> bool {
+        let said = |codes: &[&Code]| {
+            self.diagnostics
+                .iter()
+                .any(|said| codes.contains(&said.code))
+        };
+        match self.status {
+            TargetStatus::Failed => true,
+            TargetStatus::NotRun => {
+                said(&[&code::NOT_RUN, &code::NO_REPORT, &code::EXIT_DISAGREES])
+                    && !said(&[&code::INTERRUPTED])
+            }
+            TargetStatus::Passed | TargetStatus::NoTests => false,
+        }
+    }
+
+    /// The leaves of the target that ran red, each with the steps that run before it.
+    pub fn red_leaves<'a>(
         &'a self,
         needs: &'a [String],
     ) -> impl Iterator<Item = (&'a str, &'a [String])> {
-        let failed = self.status == TargetStatus::Failed && self.parts.is_empty();
-        let own = failed.then_some((self.name.as_str(), &[][..]));
-        let failed = |part: &&PartReport| matches!(part, PartReport::Result { status, .. } if *status == TargetStatus::Failed);
-        let parts = self.parts.iter().filter(failed);
+        let red = self.parts.is_empty() && self.ran_red();
+        let own = red.then_some((self.name.as_str(), &[][..]));
+        let red = |part: &&PartReport| matches!(part, PartReport::Result { status, .. } if matches!(status, TargetStatus::Failed | TargetStatus::NotRun));
+        let parts = self.parts.iter().filter(red);
         own.into_iter()
             .chain(parts.map(move |part| (part.name(), needs)))
     }

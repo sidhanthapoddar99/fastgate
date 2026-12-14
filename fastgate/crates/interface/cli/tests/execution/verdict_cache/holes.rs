@@ -406,20 +406,33 @@ fn a_worktree_without_an_empty_folder_runs_fresh() {
 #[test]
 fn a_failure_in_a_run_that_reuses_nothing_deletes_that_pass_alone() {
     let fails = "#[test]\nfn other() { assert!(!std::path::Path::new(\"GIT/fail\").exists()); }\n";
+    let aborts = "#[test]\nfn other() {\n    if std::path::Path::new(\"GIT/fail\").exists() {\n\
+                  std::process::abort();\n    }\n}\n";
     let command = Project::command(&format!(
         "{COMMAND}selection = 'opt-in'\n[target.all]\nrunner = 'parts'\nparts = ['t']\n"
     ));
     command.write("note", &format!("{NOTE}[ ! -e 'GIT/fail' ]\n"));
-    let rust = Project::rust(RUST);
-    let case = fs::read_to_string(rust.root().join("src/lib.rs")).expect("read");
-    rust.write("src/lib.rs", &format!("{case}{fails}"));
+    // A process that a signal ends leaves no result, and says as much against the pass.
+    let killed = Project::command(COMMAND);
+    killed.write(
+        "note",
+        &format!("{NOTE}[ ! -e 'GIT/fail' ] || kill -9 $$\n"),
+    );
+    let [rust, aborted] = [fails, aborts].map(|other| {
+        let rust = Project::rust(RUST);
+        let case = fs::read_to_string(rust.root().join("src/lib.rs")).expect("read");
+        rust.write("src/lib.rs", &format!("{case}{other}"));
+        rust
+    });
     let whole = ["run", "--json", "--no-cache", "t"];
     let parts = ["run", "--json", "--no-cache", "all"];
     let filtered = ["run", "--json", "--filter", "other", "t"];
-    for (project, args) in [
-        (&command, &whole[..]),
-        (&command, &parts),
-        (&rust, &filtered),
+    for (project, args, ended) in [
+        (&command, &whole[..], 1),
+        (&command, &parts, 1),
+        (&rust, &filtered, 1),
+        (&killed, &whole, 3),
+        (&aborted, &whole, 3),
     ] {
         project.write("data/input.txt", "two");
         project.fresh("another state of the files");
@@ -428,7 +441,7 @@ fn a_failure_in_a_run_that_reuses_nothing_deletes_that_pass_alone() {
         project.write(".git/fail", "");
         let out = project.sample.kept_command().args(args).output();
         let (report, exit) = document(&out.expect("the binary runs"));
-        assert_eq!(exit, 1, "{report}");
+        assert_eq!(exit, ended, "{report}");
         fs::remove_file(project.git.join("fail")).expect("removed");
         project.write("data/input.txt", "two");
         project.reused("nothing failed over these files");
@@ -438,6 +451,25 @@ fn a_failure_in_a_run_that_reuses_nothing_deletes_that_pass_alone() {
         project.write("src/more.txt", args[2]);
         project.write("src/more.txt", args[args.len() - 1]);
     }
+}
+
+/// Both found no pass and started. The green one ended first and stored its pass, so the red one is
+/// the newer word on the same files.
+#[test]
+fn a_run_that_ends_red_after_another_one_stored_its_pass_ends_that_pass() {
+    // The share holds both runs at once.
+    let share = "[share]\ncpu = '4'\nmemory = '2GiB'\n";
+    let project = Project::command(&format!("{share}{COMMAND}threads = 2\n"));
+    project.write("note", &format!("{NOTE}[ ! -e 'GIT/fail' ]\n"));
+    let (report, exit) = project.held(|project| {
+        fs::remove_file(project.git.join("hold")).expect("removed");
+        project.fresh_once("the other run");
+        project.write(".git/hold", "");
+        project.write(".git/fail", "");
+    });
+    assert_eq!(exit, 1, "{report}");
+    fs::remove_file(project.git.join("fail")).expect("removed");
+    project.fresh_once("the newer run was red");
 }
 
 /// The steps and the wrapper of a Rust or a Go target start scripts as a command does.

@@ -40,7 +40,7 @@ use fastgate_cache::{
 use fastgate_diag::Diagnostic;
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::{
-    config::{LoadOptions, Loaded, Run as TargetRun},
+    config::{LoadOptions, Loaded, Run as TargetRun, RunKind},
     git::Repo,
 };
 use snapshot::Snapshot;
@@ -50,7 +50,7 @@ use std::{
     ffi::OsString,
     path::PathBuf,
     sync::Arc,
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime},
 };
 
 /// The load options the process gives now, so a decision can confirm the config did not change
@@ -168,8 +168,10 @@ struct Pending {
     grouped: Option<VerdictKey>,
     /// Whether `key` is for more than the run makes: the whole target, or a group's build.
     more: bool,
-    /// The key that a failure is remembered under, where the target can have other passes.
-    failed: Option<VerdictKey>,
+    /// The key that a failure is remembered under.
+    failed: VerdictKey,
+    /// When the store held no pass.
+    looked: SystemTime,
     before: Snapshot,
     environment: Vec<(OsString, OsString)>,
     /// The environment the target runs with, which a language's own tools run in too.
@@ -309,6 +311,16 @@ impl<'a> Run<'a> {
         })
     }
 
+    /// Whether a later run could find a pass of `target` from before its run ended red. A Rust
+    /// target has passes of its parts and of more than one build. Any other has the one that
+    /// another run stored meanwhile. An older one rests on files outside the checkout that moved,
+    /// and is right again when they move back.
+    fn can_have_a_pass(&self, target: &str, pending: &Pending) -> bool {
+        let run = self.loaded.config.runs.get(target);
+        run.is_some_and(|run| matches!(run.kind, RunKind::Rust(_)))
+            || self.store.stored_since(&pending.key, pending.looked)
+    }
+
     /// Stores the passes the run proved. `cap` says whether the run's unit kept clear of its hard
     /// memory cap, read once every target here has ended: an `Err` gives why no pass is stored,
     /// because an allocation the cap refused can end in a passing exit.
@@ -325,10 +337,8 @@ impl<'a> Run<'a> {
             let Some(pending) = self.pending.remove(&target.name) else {
                 continue;
             };
-            if target.status == TargetStatus::Failed
-                && let Some(key) = &pending.failed
-            {
-                self.store.remember_failure(key, self.run_id);
+            if target.ran_red() && self.can_have_a_pass(&target.name, &pending) {
+                self.store.remember_failure(&pending.failed, self.run_id);
             }
             if !retired {
                 skipped.insert(index, Cow::Borrowed("the run did not retire cleanly"));

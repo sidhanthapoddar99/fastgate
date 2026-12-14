@@ -49,7 +49,7 @@ fn keyed(
     Some((name, env, above))
 }
 
-/// Deletes the pass of each target of `report` that failed although `asked` says that nobody
+/// Ends the pass of each target of `report` that ran red although `asked` says that nobody
 /// looked for its pass. The next run would reuse it over the same files. A green run opens nothing.
 pub(in crate::commands::run) fn failed<'v>(
     report: &Report,
@@ -60,7 +60,7 @@ pub(in crate::commands::run) fn failed<'v>(
     let failed = report.targets.iter().filter(|target| !asked(&target.name));
     let leaves = failed.flat_map(|target| {
         let run = place.1.runs.get(&target.name);
-        target.failed_leaves(run.map_or(&[][..], |run| &run.needs))
+        target.red_leaves(run.map_or(&[][..], |run| &run.needs))
     });
     let leaves = leaves.map(|(name, above)| (name.to_owned(), above.to_vec()));
     let failed: Vec<_> = leaves.filter_map(|leaf| keyed(leaf, place)).collect();

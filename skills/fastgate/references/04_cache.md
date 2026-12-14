@@ -24,8 +24,9 @@ match and compares the two. When the fresh run gives another result, that result
 counts, FG6037 says so, and every stored pass of the target is deleted. After a
 second time within 30 days the target reuses nothing for 30 days.
 
-A target that fails under `--no-cache`, `--filter` or `--case` loses the pass it has
-for the same files. Its passes for other files stay.
+A target that fails, or whose process crashes, loses the pass it has for the same
+files, also under `--no-cache`, `--filter` or `--case`, and also when another run
+stored that pass meanwhile. Its passes for other files stay.
 
 A run whose targets partly ran looks at the answered ones once more at its end. When
 the files of one changed meanwhile, the run ends with exit 3 and FG6036, which names
@@ -155,6 +156,11 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 - a program that a test starts by itself. Only a command's key holds the common ones,
   which `03_commands.md` lists. The same goes for a program of another package in
   Cargo's `target/`;
+- a file in Cargo's `target/` that is no program, such as a type file that a generator
+  writes there. Let the generator write it elsewhere, or give the targets that read it
+  `cache-inputs = "never"`;
+- a change in an ignored folder that the tests write into, when it was made and undone
+  during one run;
 - an installed package that a person edited by hand in `node_modules` or in a Python
   environment;
 - a checkout with more than 5,000 files whose sizes and times a tool keeps equal while

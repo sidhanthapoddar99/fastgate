@@ -268,6 +268,8 @@ impl<H: Eq> Graph<H> {
         let failure = match event {
             Observation::CaseFailed => Some(StopReason::CaseFailure),
             Observation::Finished(Completion::Failed(reason)) => Some(reason),
+            // A case that ran out of time on an over-full machine says nothing about the others.
+            Observation::Finished(Completion::Unjudged) if !self.fail_fast => None,
             Observation::Finished(
                 Completion::Stopped | Completion::NotRun | Completion::Unjudged,
             ) => Some(StopReason::CouldNotRun),

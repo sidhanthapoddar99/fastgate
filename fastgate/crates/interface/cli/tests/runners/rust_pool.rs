@@ -143,7 +143,7 @@ fn alone() {
 fn a_timeout_in_one_target_leaves_the_other_targets_cases_running() {
     let sample = workspace(
         "[share]\ncpu = '2'\n\
-         [target.quick]\nrunner = 'rust'\npackages = ['quick']\n\
+         [target.quick]\nrunner = 'rust'\npackages = ['quick']\nbudget = '30s'\n\
          [target.slow]\nrunner = 'rust'\npackages = ['slow']\nthreads = 1\nbudget = '1s'\n",
         &[
             (
@@ -158,17 +158,20 @@ fn a_timeout_in_one_target_leaves_the_other_targets_cases_running() {
             ),
         ],
     );
-    // On a machine that others fill, a case at its cap says nothing, and the run ends with 3.
-    let mut runs = (0..5).map(|_| run(&sample, &["quick", "slow"]));
-    let judged = runs.find(|(_, exit)| *exit != 3);
-    let (doc, exit) = judged.expect("a run that judges the case at its cap");
+    let (doc, exit) = run(&sample, &["quick", "slow"]);
     assert_ne!(exit, 0, "{doc}");
     let (quick, slow) = (target(&doc, "quick"), target(&doc, "slow"));
     assert_eq!(quick["status"], "passed", "{doc}");
     assert_eq!(quick["cases"]["passed"], 3, "{doc}");
-    assert_eq!(slow["status"], "failed", "{doc}");
-    assert_eq!(slow["cases"]["failed"], 1, "{doc}");
     assert_eq!(slow["cases"]["selected"], 1, "{doc}");
+    // On a machine that others fill, the case is stopped there too, and gets no verdict.
+    let cases = &slow["cases"];
+    let judged = [
+        (&cases["failed"], "failed"),
+        (&cases["unjudged"], "not_run"),
+    ];
+    let ended = judged.iter().find(|(count, _)| **count == 1);
+    assert_eq!(slow["status"], ended.expect("one case ended").1, "{doc}");
     assert!(
         log(slow).contains("the test process reached its time cap"),
         "{doc}"

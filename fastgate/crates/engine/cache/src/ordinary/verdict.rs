@@ -163,6 +163,12 @@ impl Results {
             .is_some_and(|(made, root)| made == checkout_id(&root))
     }
 
+    /// Whether a run stored the pass that `key` finds at or after the time `when`.
+    pub fn stored_since(&self, key: &VerdictKey, when: SystemTime) -> bool {
+        let pass = self.receipt(&key.selector);
+        pass.is_some_and(|row| row.saved >= when)
+    }
+
     pub fn verdict_cases<'a>(&self, cases: impl IntoIterator<Item = &'a str>) -> String {
         let mut cases: Vec<_> = cases.into_iter().collect();
         cases.sort_unstable();

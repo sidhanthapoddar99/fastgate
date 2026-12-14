@@ -20,13 +20,13 @@ use fastgate_cache::declared::{Listing, Whole};
 use fastgate_cache::ordinary::{
     KeyedRun, Lookup, SampleRate, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
-use fastgate_workspace::config::RunKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::Builder;
+use std::time::SystemTime;
 
 /// Maximum scoped worker threads used for parallel target snapshots.
 const MAX_SNAPSHOT_THREADS: usize = 8;
@@ -438,10 +438,8 @@ impl<'a> Run<'a> {
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
-        // Only a Rust target has passes of its parts and of more than one build. Any other runs when
-        // its one pass rests on files outside the checkout that moved, and they can move back.
-        let rust = matches!(self.loaded.config.runs[&target].kind, RunKind::Rust(_));
-        let (grouped, failed) = (keys.grouped.clone(), rust.then(|| keys.failed.clone()));
+        let (grouped, failed) = (keys.grouped.clone(), keys.failed.clone());
+        let looked = SystemTime::now();
         snapshots.insert(target.clone(), before.digest());
         let sample = self.checks.rate(self.drawn.contains(&target));
         let Found {
@@ -476,6 +474,7 @@ impl<'a> Run<'a> {
                 grouped,
                 more,
                 failed,
+                looked,
                 before,
                 environment,
                 launched,

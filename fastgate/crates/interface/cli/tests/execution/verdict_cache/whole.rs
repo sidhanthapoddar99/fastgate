@@ -124,8 +124,15 @@ impl Project {
         report
     }
 
-    /// One run whose test is held until `change` is made, and its report.
+    /// One green run whose test is held until `change` is made, and its report.
     pub(super) fn run_held(&self, change: impl FnOnce(&Self)) -> Value {
+        let (report, exit) = self.held(change);
+        assert_eq!(exit, 0, "{report}");
+        report
+    }
+
+    /// One run whose test is held until `change` is made, its report and its exit.
+    pub(super) fn held(&self, change: impl FnOnce(&Self)) -> (Value, i32) {
         self.write(".git/hold", "");
         let child = self
             .sample
@@ -147,9 +154,7 @@ impl Project {
         for mark in ["hold", "ready", "release"] {
             fs::remove_file(self.git.join(mark)).expect("removed");
         }
-        let (report, exit) = document(&out);
-        assert_eq!(exit, 0, "{report}");
-        report
+        document(&out)
     }
 }
 

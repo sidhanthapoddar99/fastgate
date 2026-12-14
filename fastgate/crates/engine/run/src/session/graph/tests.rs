@@ -160,6 +160,20 @@ fn opting_out_keeps_the_other_jobs_eligible_after_a_case_failure() {
 }
 
 #[test]
+fn a_case_without_a_verdict_stops_the_others_only_when_a_failure_would() {
+    for (fail_fast, stop) in [(true, Some(StopReason::CouldNotRun)), (false, None)] {
+        let mut graph = graph(None, fail_fast);
+        let mut queue = Queue::default();
+        let peer = target("peer");
+        queue.publish_where(&mut graph, |id| *id == peer);
+        let ended = queue.retired(&mut graph, &peer, Completion::Unjudged);
+        assert_eq!(ended, stop);
+        queue.publish(&mut graph);
+        assert_eq!(queue.submitted.len() > 1, stop.is_none());
+    }
+}
+
+#[test]
 fn build_or_evidence_failures_fence_new_work_under_either_policy() {
     for fail_fast in [false, true] {
         for (outcome, reason) in [
@@ -167,7 +181,7 @@ fn build_or_evidence_failures_fence_new_work_under_either_policy() {
                 Completion::Failed(StopReason::BuildFailure),
                 StopReason::BuildFailure,
             ),
-            (Completion::Unjudged, StopReason::CouldNotRun),
+            (Completion::NotRun, StopReason::CouldNotRun),
         ] {
             let mut graph = graph(None, fail_fast);
             let mut queue = Queue::default();
