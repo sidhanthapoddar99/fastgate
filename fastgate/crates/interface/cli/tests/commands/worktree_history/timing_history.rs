@@ -2,28 +2,44 @@ use crate::common::{LIGHT_JOBS, Sample, code};
 use serde_json::Value;
 use std::{fmt::Write, fs};
 
+/// About what ruff, pydantic and Polly have.
+#[test]
+fn a_large_suite_keeps_its_timing_history() {
+    let sample = junit_sample(&["t"], 12_000, "");
+    let run = run(&sample, &["t"], 12_000);
+    assert_eq!(
+        run["diagnostics"].as_array().map(Vec::len),
+        Some(0),
+        "{:#}",
+        run["diagnostics"]
+    );
+    let (status, _) = sample.json(&["status"]);
+    assert_eq!(status["worktree"]["targets"]["t"]["status"], "passed");
+}
+
 #[test]
 fn timing_history_warns_when_the_worker_report_cannot_carry_it() {
-    let sample = junit_sample(&["t"], 12_000);
+    let sample = junit_sample(&["t"], 12_000, &"long_".repeat(300));
     let run = run(&sample, &["t"], 12_000);
     assert_omitted(&sample, &run, "worker report limit", 1);
 }
 
 #[test]
 fn timing_history_warns_when_the_combined_budget_cannot_hold_it() {
-    let sample = junit_sample(&["a", "b", "c"], 5_000);
+    let sample = junit_sample(&["a", "b", "c"], 5_000, &"long_".repeat(200));
     let run = run(&sample, &["a", "b", "c"], 15_000);
     assert_omitted(&sample, &run, "combined timing limit", 1);
 }
 
-fn junit_sample(targets: &[&str], count: usize) -> Sample {
+/// `name` is in the name of every case, to make it long.
+fn junit_sample(targets: &[&str], count: usize, name: &str) -> Sample {
     let sample = crate::queue::sample();
     let root = sample.dir.path();
     let mut xml = String::from("<testsuite name=\"timing\">");
     for index in 0..count {
         write!(
             xml,
-            "<testcase name=\"case_{index:05}_timing_history\" time=\"0.0001\"/>"
+            "<testcase name=\"case_{index:05}_timing_history{name}\" time=\"0.0001\"/>"
         )
         .unwrap();
     }

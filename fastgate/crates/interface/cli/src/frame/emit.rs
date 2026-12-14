@@ -17,7 +17,8 @@ pub(crate) use bounded::read_at_most;
 /// client could depend on, so the shape may still change under 1.
 pub(crate) const SCHEMA_VERSION: u32 = 1;
 
-pub(crate) const JOB_REPORT_LIMIT: usize = 4 << 20;
+/// Room for the results and times of about 45,000 cases.
+pub(crate) const JOB_REPORT_LIMIT: usize = 16 << 20;
 // Fixed-size omission markers (timings and trace) fit even when the report itself uses the full budget.
 const JOB_PACKET_LIMIT: usize = JOB_REPORT_LIMIT + 128;
 
