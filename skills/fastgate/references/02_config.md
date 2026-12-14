@@ -270,7 +270,7 @@ fastgate chooses how to build. Change these keys only for the reason in the last
 | `[rust.test] one-target` | `"auto"`: a run of one target uses the shared build if it exists, else builds that target alone | `"group"` or `"alone"` fixes the choice, when features differ between the two |
 | `[rust.test] share-builds` | `"auto"`: linked worktrees share build folders in fastgate's home (Linux, Cargo 1.100 or newer) | `false` builds in each checkout's own `target/`. `true` shares in the main checkout too |
 | `[rust.test] threads` | none | you want fewer cases side by side |
-| `[rust.test.profile] debug` | `0`: no debug info | `"line-tables-only"` gives backtraces line numbers. `"project"` uses the value in `Cargo.toml` |
+| `[rust.test.profile] debug` | `0`: no debug info | `"line-tables-only"` gives backtraces line numbers. `"project"` uses the value in `Cargo.toml`. Use it when your tests call `cargo build` or `cargo run` on this workspace |
 | `[rust.test.profile] opt-level`, `codegen-units`, `incremental`, `split-debuginfo` | the project's own | you tune build time. `.dependencies` and `.package.<name>` tables do the same for other crates |
 | `[retention] clean-old-builds`, in the global config only | `true`: once a day a run removes old incremental builds from `target/` and the shared build folders (Linux) | `false` keeps every build that Cargo ever made there |
 | `[ram] budget`, in the global config only | off | the machine's owner wants Rust builds in memory. Ask first, because it takes memory from every project |
@@ -279,6 +279,7 @@ fastgate chooses how to build. Change these keys only for the reason in the last
 - Try a value for one run first, as in `--set rust.test.share-builds=false`.
 - A panic prints its own file and line also with `debug = 0`.
 - Plain `cargo` in a worktree builds in that worktree's own `target/`, so its first build compiles everything.
+- The same goes for a test that calls Cargo. In the main checkout it can use fastgate's build with `debug = "project"`. With `--target` in its call, as `snapbox::cmd::compile_example` adds, it builds in a folder of its own, also under plain `cargo test`. That makes the first run slower, not the later ones.
 - A run waits up to 15 minutes for a shared build folder, and then builds in its own. Its output names the run that holds the folder. `fastgate gate` does not wait for one.
 - Each target's row in `--json` says where it built in `build_placement` (`disk`, `ram`, `lane`, `mixed`), and why in `build_placement_reason`. `lane` is a shared folder.
 
