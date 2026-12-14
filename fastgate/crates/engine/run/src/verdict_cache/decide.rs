@@ -42,6 +42,8 @@ pub type Reused = (ReusedPass, usize);
 #[derive(Default)]
 pub struct Decided {
     pub reused: BTreeMap<String, Reused>,
+    /// What the record of each reused pass says it proved.
+    pub cases: BTreeMap<String, String>,
     pub sampled: BTreeSet<String>,
     pub snapshots: BTreeMap<String, String>,
 }
@@ -357,8 +359,10 @@ impl<'a> Run<'a> {
                 continue;
             }
             let target = found.looked.target.clone();
+            let cases = found.pass.cases.clone();
             match self.settle(found) {
                 Some(reused) => {
+                    decided.cases.insert(target.clone(), cases);
                     decided.reused.insert(target, reused);
                 }
                 None => {

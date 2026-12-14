@@ -12,6 +12,7 @@ mod stamps;
 mod verdict_tools;
 mod whole;
 
+pub use crate::files::Opens;
 pub use excludes::{default_excludes, ignored_hints};
 pub(crate) use listing::HintKey;
 pub use listing::{Hints, Listing, Place};
@@ -78,6 +79,9 @@ pub struct Around<'a> {
     pub made: &'a [Pattern],
     /// Asks a version manager which file it starts.
     pub which: Option<&'a Which<'a>>,
+    /// What a check tool opens. `None` for a target that may open any file. No `ignore` rule takes
+    /// a file from such a tool, because the tool does not read the config.
+    pub opens: Option<&'a Opens>,
 }
 
 pub fn covered_units<'a>(compiled: &'a Compiled, targets: &BTreeSet<&'a str>) -> BTreeSet<&'a str> {

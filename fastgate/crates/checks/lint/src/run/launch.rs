@@ -190,6 +190,16 @@ impl InputPaths {
     }
 }
 
+/// The programs that `unit` starts, the launcher first, and the files that their start reads. The
+/// packages of a checkout count by what was installed, so only those elsewhere are listed.
+pub(super) fn starts(unit: &Unit, root: &Path) -> io::Result<(Vec<PathBuf>, BTreeSet<String>)> {
+    let entries = Entries::resolve(unit, root)?;
+    let away = !fastgate_base::path::canonical(&entries.tool)?.starts_with(root);
+    let paths = InputPaths::collect(&entries, unit, &unit.cwd(root), root, away)?;
+    let programs = entries.launcher.into_iter().chain([entries.tool]);
+    Ok((programs.collect(), paths.files))
+}
+
 #[derive(PartialEq, Eq)]
 struct Entries {
     launcher: Option<PathBuf>,

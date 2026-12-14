@@ -5,6 +5,8 @@
 pub(super) struct Inventory {
     pub sources: Vec<String>,
     pub imports: Vec<String>,
+    /// The Python whose installed packages it looked through.
+    pub python: Vec<String>,
     /// How many modules mypy took from its own cache.
     pub cached: usize,
 }
@@ -85,6 +87,9 @@ fn read_progress(
         inventory.imports.push(path.to_owned());
     } else if !progress(words) {
         return Err("an unknown mypy progress record");
+    } else if let Some(python) = words.strip_prefix("Configured Executable:") {
+        let python = Some(python.trim()).filter(|python| *python != "None");
+        inventory.python.extend(python.map(str::to_owned));
     }
     Ok(())
 }

@@ -1,5 +1,6 @@
 //! Runs a unit at its pinned version and verifies that check inputs stayed unchanged.
 
+mod basis;
 mod build_dir;
 pub mod by_file;
 pub mod invoke;
@@ -35,6 +36,7 @@ pub struct Ctx<'a> {
     pub control: Control<'a>,
 }
 
+pub use basis::{Basis, basis};
 pub use build_dir::{BuildDirFault, build_dir};
 use fastgate_exec::process::capture::WorkCheck;
 pub use report_budget::ReportBudget;

@@ -142,6 +142,27 @@ pub(crate) fn reads_project_files(tool: Tool) -> bool {
     matches!(tool, Tool::Mypy | Tool::Ty)
 }
 
+/// The files that a tool opens, for a pass that rests on their content and on every other name.
+#[derive(Clone, Copy)]
+pub struct PassReads {
+    /// Endings without the dot.
+    pub endings: &'static [&'static str],
+    /// Names it opens in any folder.
+    pub names: &'static [&'static str],
+    /// Whether it reads the packages in `node_modules`, or else those of a Python environment.
+    pub node: bool,
+}
+
+/// What a pass of `tool` reads. `None` for a tool whose passes are not kept: the linters of single
+/// files and the formatters answer sooner than a look at the checkout would.
+pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
+    python::pass_reads(tool).or_else(|| js::pass_reads(tool))
+}
+
+/// The virtual environment whose packages the tool loads, when one of its programs or variables
+/// names it.
+pub(crate) use python::launch::environment_of;
+
 /// Whether the tool checks a whole program, so a partial scope becomes the whole unit.
 pub(crate) fn checks_whole_program(tool: Tool) -> bool {
     matches!(tool, Tool::Mypy | Tool::Ty | Tool::Tsc)
@@ -261,7 +282,7 @@ pub(crate) fn named_configs(unit: &Unit, root: &Path, dirs: &BTreeSet<PathBuf>) 
 /// roots and namespace folders mypy's configs and sources reach, and the TypeScript project chain.
 #[derive(Default)]
 pub(crate) struct Native {
-    import_paths: BTreeSet<PathBuf>,
+    pub(crate) import_paths: BTreeSet<PathBuf>,
     pub(crate) namespaces: python::mypy::Namespaces,
     pub(crate) typescript_project: BTreeSet<String>,
 }

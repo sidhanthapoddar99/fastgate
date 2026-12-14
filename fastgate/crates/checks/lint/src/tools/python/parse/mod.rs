@@ -38,6 +38,7 @@ fn mypy_report(code: i32, out: &Output, place: Place<'_>) -> Read {
         findings,
         sources: inventory.sources,
         dependencies: inventory.imports,
+        programs: inventory.python,
         cached: inventory.cached,
         ..Report::default()
     }))

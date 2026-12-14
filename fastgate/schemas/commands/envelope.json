@@ -281,6 +281,27 @@
         "retried": { "type": "boolean" }
       }
     },
+    "verdict_cache": {
+      "type": "object",
+      "required": ["state", "why"],
+      "additionalProperties": false,
+      "properties": {
+        "state": { "enum": ["fresh", "reused", "sampled"] },
+        "why": { "type": "string" },
+        "origin": { "type": "string" },
+        "changed": { "type": "array", "items": { "type": "string" } },
+        "changed_environment": {
+          "type": ["array", "null"],
+          "items": { "type": "string" },
+          "description": "Environment variable names whose keyed hashes differed when `changed` includes \"environment\"; null when the previous record predates per-name hashes."
+        },
+        "unwatched": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "The first folders that Git ignores and whose files are not in the key of a target that declares no inputs."
+        }
+      }
+    },
     "native-unit": {
       "type": "object",
       "required": ["name", "tool", "status", "version", "findings", "files", "checked", "millis"],
@@ -295,6 +316,19 @@
         "cached": {
           "$ref": "#/$defs/check-count",
           "description": "How many modules mypy took from the cache it keeps between runs, the standard library's among them. Absent when none."
+        },
+        "reused": {
+          "type": "object",
+          "description": "Present when the last pass of the unit answered it, so nothing of it ran.",
+          "required": ["origin"],
+          "additionalProperties": false,
+          "properties": {
+            "origin": { "type": "string", "description": "The run that made the pass." }
+          }
+        },
+        "cache": {
+          "$ref": "#/$defs/verdict_cache",
+          "description": "Whether a pass was looked up and kept, and why. Only a unit of tsc, mypy or ty has one."
         },
         "millis": { "$ref": "#/$defs/check-count" },
         "stale_build_guard": { "$ref": "#/$defs/stale-build-guard" }

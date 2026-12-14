@@ -33,6 +33,12 @@ pub struct UnitResult {
     /// among them.
     #[serde(skip_serializing_if = "is_zero")]
     pub cached: usize,
+    /// The run whose pass answered the unit, so nothing of it ran.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reused: Option<Reused>,
+    /// Whether a pass was looked up and kept, and why.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache: Option<serde_json::Value>,
     pub millis: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stale_build_guard: Option<Box<crate::StaleBuildGuard>>,
@@ -42,6 +48,11 @@ pub struct UnitResult {
     input_witness: BTreeSet<String>,
     #[serde(skip)]
     problems: Vec<Diagnostic>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Reused {
+    origin: String,
 }
 
 fn is_zero(count: &usize) -> bool {
@@ -59,12 +70,32 @@ impl UnitResult {
             files: 0,
             checked: 0,
             cached: 0,
+            reused: None,
+            cache: None,
             millis: 0,
             stale_build_guard: None,
             covered_paths: BTreeSet::new(),
             input_witness: BTreeSet::new(),
             problems: Vec::new(),
         }
+    }
+
+    /// The result of a check that the pass of run `origin` answers, which covered `covered` and
+    /// found nothing.
+    pub fn from_pass(mut self, origin: &str, covered: BTreeSet<String>) -> Self {
+        self.status = Status::Passed;
+        self.files = covered.len();
+        self.checked = covered.len();
+        self.covered_paths = covered;
+        self.reused = Some(Reused {
+            origin: origin.to_owned(),
+        });
+        self
+    }
+
+    /// The run whose pass answered the unit, when nothing of it ran.
+    pub fn reused_from(&self) -> Option<&str> {
+        self.reused.as_ref().map(|reused| reused.origin.as_str())
     }
 
     pub fn not_run(mut self, problem: Diagnostic) -> Self {

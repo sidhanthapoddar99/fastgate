@@ -2,11 +2,13 @@
 
 An unchanged project answers from its last pass, and any edit runs the tests it can
 reach again. That holds for every whole test target of every runner, with nothing to
-write. The output says "reused from the last pass", and `--no-cache` runs fresh. Lint
-and typecheck units always run. mypy alone can keep a cache of its own, when
-`[python.typecheck.mypy] incremental` is on.
+write. The output says "reused from the last pass", and `--no-cache` runs fresh.
 
-`cache-inputs = "never"` makes one target run every time. `[cache] reuse = false`
+A `tsc`, `mypy` or `ty` unit is answered from its last pass too, in `gate` and in
+`typecheck` (§ Typecheck units). Every other lint, format and typecheck unit always
+runs.
+
+`cache-inputs = "never"` makes one target or unit run every time. `[cache] reuse = false`
 does that for the whole project, as `--no-cache` does for one run, and `--cache`
 does not override it.
 
@@ -112,6 +114,31 @@ A target runs fresh, with the reason in `cache.why`, when:
 - a Go module comes from a folder outside the checkout, or `GOFLAGS` has `-modfile`
   or `-overlay`;
 - an external tree feeds it, or the project has a `[database]`.
+
+## Typecheck units
+
+A `tsc`, `mypy` or `ty` unit keeps its pass when it ran over its full scope and found
+nothing, not even a note. Its key holds:
+
+- the content of the files its tool opens. For `tsc` these are TypeScript, JavaScript
+  and JSON files, and for `mypy` and `ty` Python files and stubs. A config file counts
+  whatever its ending. A Rust edit therefore starts no typecheck;
+- the name of every other file. A new, renamed or deleted file of any kind makes the
+  unit run, because an import may now lead elsewhere;
+- the packages in `node_modules` for `tsc`, and those of the Python environment for
+  `mypy` and `ty`;
+- the tool, the unit's settings, the user's own config of the tool, and every variable.
+
+After a run fastgate compares the files that the tool read with the key. When the tool
+read one outside the checkout that the key does not hold, the unit stores no pass and
+`cache.why` names the file. A path in `tsconfig.json`, `mypy_path` or `PYTHONPATH` that
+leads out of the checkout does that on every run.
+
+`fastgate typecheck` has no `--no-cache`: run the gate with it, or set
+`cache-inputs = "never"` on the unit. The rest is as for a target: the second look,
+one check in a hundred, FG6036 and FG6037. `cache-inputs = "declared"` makes the key
+of a unit no narrower, and an `ignore` rule takes nothing out of it. A unit whose tool
+reads a file that `[cache] exclude` names stores no pass.
 
 ## What no key holds
 

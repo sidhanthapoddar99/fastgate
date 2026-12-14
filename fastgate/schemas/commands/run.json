@@ -492,27 +492,7 @@
     "missing_state": {
       "enum": ["not_started", "expired_before_exec", "fail_fast_before_exec", "fail_fast_after_exec", "stopped", "unjudged"]
     },
-    "verdict_cache": {
-      "type": "object",
-      "required": ["state", "why"],
-      "additionalProperties": false,
-      "properties": {
-        "state": { "enum": ["fresh", "reused", "sampled"] },
-        "why": { "type": "string" },
-        "origin": { "type": "string" },
-        "changed": { "type": "array", "items": { "type": "string" } },
-        "changed_environment": {
-          "type": ["array", "null"],
-          "items": { "type": "string" },
-          "description": "Environment variable names whose keyed hashes differed when `changed` includes \"environment\"; null when the previous record predates per-name hashes."
-        },
-        "unwatched": {
-          "type": "array",
-          "items": { "type": "string" },
-          "description": "The first folders that Git ignores and whose files are not in the key of a target that declares no inputs."
-        }
-      }
-    },
+    "verdict_cache": { "$ref": "envelope.json#/$defs/verdict_cache" },
     "shadow": {
       "type": "object",
       "description": "With --cache-shadow: whether a verified pass would have let the run skip this target, whether the fresh run proved that same pass, and how each test executable it built compares with its last passing run's in this checkout.",

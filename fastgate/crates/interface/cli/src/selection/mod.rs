@@ -26,6 +26,7 @@ pub(crate) fn load(m: &ArgMatches) -> Result<Loaded, Failure> {
             loaded.warnings = warnings;
             // A run that reuses nothing takes no answer from mypy's cache either.
             if reuses_nothing(m, &loaded.config) {
+                loaded.config.reuse = Reuse::Nothing;
                 for check in loaded.config.checks.values_mut() {
                     check.unit.incremental = false;
                 }

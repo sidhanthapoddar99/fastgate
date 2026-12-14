@@ -4,7 +4,7 @@ use crate::inputs::Roots;
 use crate::run::invoke;
 use crate::run::launch::invalid;
 use fastgate_diag::{Diagnostic, codes::lint as code};
-use fastgate_workspace::check::Unit;
+use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -53,6 +53,24 @@ pub(crate) fn observe(
         observe_site(roots, &site)?;
     }
     Ok(())
+}
+
+/// The virtual environment that a checker loads packages from: for ty the one its variables name,
+/// and for mypy the one that it runs from.
+pub(crate) fn environment_of(unit: &Unit, root: &Path, programs: &[PathBuf]) -> Option<PathBuf> {
+    match unit.tool {
+        Tool::Ty => ["VIRTUAL_ENV", "CONDA_PREFIX"]
+            .iter()
+            .filter_map(std::env::var_os)
+            .find(|home| !home.is_empty())
+            .map(|home| unit.cwd(root).join(home)),
+        Tool::Mypy => {
+            let mut homes = programs.iter().filter_map(|path| path.parent()?.parent());
+            let home = homes.find(|home| home.join("pyvenv.cfg").is_file());
+            home.map(Path::to_owned)
+        }
+        _ => None,
+    }
 }
 
 fn interpreter_roots(

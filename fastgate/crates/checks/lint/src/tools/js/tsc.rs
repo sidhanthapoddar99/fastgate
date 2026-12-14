@@ -145,11 +145,15 @@ fn checked_program(
         ));
     }
     verify_preflight_findings(unit, before.findings, &report.report.findings)?;
+    let mut read = super::configs::named_places(ctx.root, &watch.native.typescript_project);
+    read.extend(after.iter().cloned());
     let mut deps = inputs::diagnostic_paths(&after, &report.report.findings, place)
         .map_err(|why| invoke::unreadable(unit, why))?;
     deps.extend(watch.native.typescript_project.iter().cloned());
     verify_dependencies(unit, ctx, dependencies)?;
-    verified(unit, result, files, report, &deps)
+    let mut evidence = verified(unit, result, files, report, &deps)?;
+    evidence.witness(read);
+    Ok(evidence)
 }
 
 fn verify_dependencies(unit: &Unit, ctx: &Ctx<'_>, receipt: FileReceipt) -> invoke::Result<()> {

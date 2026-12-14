@@ -1,5 +1,6 @@
 //! Which ignored files changed, and the name that leaves them out of the key.
 
+use super::output::named;
 use super::{Digests, Ignored, name};
 use crate::files::stamp::Stamp;
 use std::collections::BTreeSet;
@@ -35,6 +36,15 @@ impl Ignored {
     pub fn same(&self, now: &Self, path: &Path) -> bool {
         let held = path.to_str().and_then(|path| self.files.get(path));
         held.is_some() && held == path.to_str().and_then(|path| now.files.get(path))
+    }
+
+    /// Whether `path` counts by its content, or lies in a folder that counts whole.
+    pub fn answers_for(&self, path: &Path) -> bool {
+        let file = path.to_str().and_then(|path| self.files.get(path));
+        match file {
+            Some(digest) => *digest != named(),
+            None => self.folders.iter().any(|folder| path.starts_with(folder)),
+        }
     }
 
     /// The paths that a later look at the same checkout found otherwise, also where the content is

@@ -6,7 +6,7 @@ mod kept;
 mod made;
 
 use super::listing::Listing;
-use super::{Derived, Request, Sees, refusal};
+use super::{Derived, Opens, Request, Sees, refusal};
 use crate::Unkeyable;
 use crate::files::ignored::{Entries, Ignored, Wanted, Where};
 use crate::files::{HEAD_LOG, Kind};
@@ -37,6 +37,8 @@ pub struct Whole {
     made: Made,
     ignored: Arc<Ignored>,
     moved: Arc<Vec<PathBuf>>,
+    /// What the tool opens, and the digest of the checkout as it sees it.
+    opens: Option<(Opens, [u8; 32])>,
 }
 
 impl Whole {
@@ -54,7 +56,12 @@ impl Whole {
         // A folder outside the checkout is refused, because no file there is keyed.
         let folders = super::inside(listing.files().root(), derived.folders)?;
         let wanted = wanted(request, listing, (folders, sees), until)?;
+        let opens = request.around.opens.map(|opens| {
+            let digest = kept.files.digest_opening(&|_| true, Some(opens));
+            (opens.clone(), digest)
+        });
         Ok(Self {
+            opens,
             kept,
             made: Made::of(request, listing)?,
             ignored: ignored(listing, wanted, until)?,
@@ -65,10 +72,21 @@ impl Whole {
     /// The key's parts, by name.
     pub(crate) fn parts(&self) -> [(&'static str, [u8; 32]); 3] {
         [
-            ("files", self.kept.digest()),
+            ("files", self.files()),
             ("installed packages", self.ignored.installed()),
             ("ignored files", self.ignored.files()),
         ]
+    }
+
+    fn files(&self) -> [u8; 32] {
+        let opened = self.opens.as_ref().map(|(_, digest)| *digest);
+        opened.unwrap_or_else(|| self.kept.digest())
+    }
+
+    /// Whether the content of the listed file at `path` counts, and not its name alone.
+    fn opens(&self, path: &Path) -> bool {
+        let opens = self.opens.as_ref();
+        self.kept.holds(path) && opens.is_none_or(|(opens, _)| opens.holds(path))
     }
 
     /// The ignored folders that nobody watches for this target.
@@ -81,8 +99,17 @@ impl Whole {
         let files = &self.kept.files;
         path.strip_prefix(files.root()).is_ok_and(|path| {
             let file = files.file(path).filter(|file| file.kind == Kind::File);
-            file.is_some() && self.kept.holds(path)
+            file.is_some() && self.opens(path)
         })
+    }
+
+    /// Whether the key answers for the content of `path`, a file of the checkout that a tool says it
+    /// read: one that counts itself, or one in a folder that counts by what was installed there.
+    pub fn answers_for(&self, path: &Path) -> bool {
+        self.holds(path)
+            || path
+                .strip_prefix(self.kept.files.root())
+                .is_ok_and(|path| self.ignored.answers_for(path))
     }
 
     /// Nothing that the key holds moved until the later look `after`, also no edit that was undone.
@@ -131,9 +158,9 @@ impl Whole {
         Ok(())
     }
 
-    /// The files of the key that moved until the later look `after`.
+    /// The files whose content counts and that moved until the later look `after`.
     fn moved<'a>(&'a self, after: &'a Self) -> impl Iterator<Item = &'a PathBuf> {
-        let held = |path: &&PathBuf| self.kept.holds(path) || after.kept.holds(path);
+        let held = |path: &&PathBuf| self.opens(path) || after.opens(path);
         let moved = after.moved.iter();
         moved
             .filter(|path| *path != Path::new(HEAD_LOG))
@@ -161,10 +188,10 @@ impl Whole {
             hash.update(part);
         }
         hash.update(self.ignored.revisions());
-        hash.update(match self.made.nothing() {
+        hash.update(match self.made.nothing() && self.opens.is_none() {
             true => self.kept.revisions(),
             false => {
-                let keep = |path: &Path| self.kept.holds(path) && !self.made.holds(path);
+                let keep = |path: &Path| self.opens(path) && !self.made.holds(path);
                 self.kept.files.revisions(&keep)
             }
         });
@@ -200,7 +227,7 @@ impl Whole {
         let nanos = since.1.try_into().unwrap_or_default();
         let when = UNIX_EPOCH + Duration::new(secs, nanos);
         let changed = self.kept.files.changed_since(when).into_iter();
-        let changed = changed.filter(|path| self.kept.holds(path));
+        let changed = changed.filter(|path| self.opens(path));
         changed.take(limit).collect()
     }
 }
@@ -230,7 +257,9 @@ fn wanted(
             source: source.ok_or_else(|| refusal("an `include-ignored` value has no place"))?,
         })
     });
-    let every = matches!(sees, Sees::Everything);
+    let opens = request.around.opens;
+    // Cargo's programs and vendored packages are nothing that a check tool opens.
+    let every = matches!(sees, Sees::Everything) && opens.is_none();
     // A link that Git tracks leads its readers to the folder behind it, ignored or not.
     let linked = listing
         .whole
@@ -242,8 +271,8 @@ fn wanted(
         .cloned()
         .partition(|folder| entries.hide(folder));
     Ok(Wanted {
-        node: every,
-        python: every,
+        node: every || opens.is_some_and(|opens| opens.node),
+        python: every || opens.is_some_and(|opens| opens.python),
         vendor: every,
         programs: every,
         seen: match sees {
@@ -255,6 +284,7 @@ fn wanted(
         reads: reads(request),
         whole,
         made: request.around.made.to_vec(),
+        opens: opens.cloned(),
     })
 }
 

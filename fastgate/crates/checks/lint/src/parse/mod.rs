@@ -18,6 +18,8 @@ pub struct Report {
     pub checked: Option<usize>,
     pub sources: Vec<String>,
     pub dependencies: Vec<String>,
+    /// The Python whose installed packages mypy looked through.
+    pub programs: Vec<String>,
     /// How many modules mypy took from its own cache instead of checking them again.
     pub cached: usize,
 }

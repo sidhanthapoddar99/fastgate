@@ -157,6 +157,9 @@ fn unit_line(r: &UnitResult) -> String {
     if r.cached > 0 {
         files.push_str(&format!(", {}", from_cache(r.cached as u64)));
     }
+    if let Some(origin) = r.reused_from() {
+        return format!("✓ {}  {tool}{files}, reused from {origin}", r.name);
+    }
     match r.status() {
         Status::Passed => format!("✓ {}  {tool}{files}, {} ms", r.name, r.millis),
         Status::Failed => format!(

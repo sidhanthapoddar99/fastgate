@@ -49,6 +49,9 @@ impl Kept {
 /// so the target's own `reads` bring one back.
 pub(super) fn kept(request: &Request<'_>, listing: &Listing<'_>) -> Result<Arc<Kept>, Unkeyable> {
     let files = listing.files();
+    if request.around.opens.is_some() {
+        return Ok(Kept::new(files, BTreeSet::new()));
+    }
     let all = listing
         .whole
         .kept

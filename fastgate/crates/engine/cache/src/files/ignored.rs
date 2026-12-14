@@ -15,7 +15,7 @@ mod walk;
 use super::list::excluded;
 use super::scan::look;
 use super::seen::Look;
-use super::{Files, Stop};
+use super::{Files, Opens, Stop};
 use crate::Unkeyable;
 use crate::key::feed;
 use fastgate_workspace::git::Repo;
@@ -56,6 +56,8 @@ pub struct Wanted {
     pub whole: Vec<PathBuf>,
     /// What the steps before the target write. Their inputs stand for it, so it does not count.
     pub made: Vec<Pattern>,
+    /// The only files that count by content, for a tool that opens no others.
+    pub opens: Option<Opens>,
 }
 
 /// Where in the checkout an ignored path counts.
@@ -256,7 +258,7 @@ fn collect(
     unwatched.sort_unstable();
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     let output = Output { folders, loose };
-    let mut read = output.read(look, index)?;
+    let mut read = output.read(look, index, wanted.opens.as_ref())?;
     // The slash keeps a folder apart from a file of the same name.
     let counted = counted.into_iter().map(|path| (path + "/", [0; 32]));
     read.files.extend(counted);

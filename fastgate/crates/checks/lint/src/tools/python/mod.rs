@@ -12,7 +12,7 @@ pub(crate) mod ty;
 use crate::inputs;
 use crate::run::{Ctx, invoke};
 use crate::tool::Exit;
-use crate::tools::ThreadLimit;
+use crate::tools::{PassReads, ThreadLimit};
 use fastgate_diag::findings::finding::Place;
 use fastgate_workspace::check::{Tool, Unit};
 use std::path::Path;
@@ -56,6 +56,22 @@ pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [
             &["--no-incremental", MYPY_NULL_CACHE, "--junit-xml="],
         ),
         _ => return None,
+    })
+}
+
+/// The files mypy and ty open: sources, the marker of a typed package, the module list of a
+/// typeshed, an environment's own config, and the files that say what Git ignores.
+pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
+    matches!(tool, Tool::Mypy | Tool::Ty).then_some(PassReads {
+        endings: &["py", "pyi", "pyw", "ipynb", "pth"],
+        names: &[
+            "py.typed",
+            "VERSIONS",
+            "pyvenv.cfg",
+            ".gitignore",
+            ".ignore",
+        ],
+        node: false,
     })
 }
 

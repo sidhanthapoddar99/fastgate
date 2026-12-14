@@ -260,6 +260,7 @@ pub enum NoWork {
 }
 
 /// A whole run's result.
+#[derive(Default)]
 pub struct Report {
     pub no_work: Option<NoWork>,
     pub targets: Vec<TargetReport>,

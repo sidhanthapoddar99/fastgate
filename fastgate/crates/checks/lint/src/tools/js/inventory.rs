@@ -5,13 +5,14 @@ use fastgate_diag::findings::finding::{Place, lexical};
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
 
+/// The endings of every file that TypeScript's inventory can hold.
+pub(crate) const KINDS: &[&str] = &["ts", "tsx", "mts", "cts", "js", "jsx", "mjs", "cjs", "json"];
+
 /// Whether a path is a candidate for TypeScript's JavaScript, TypeScript or JSON inventory.
 /// The compiler's report still determines which candidates it actually reads.
 pub(crate) fn source(path: &Path) -> bool {
-    matches!(
-        path.extension().and_then(|suffix| suffix.to_str()),
-        Some("ts" | "tsx" | "mts" | "cts" | "js" | "jsx" | "mjs" | "cjs" | "json")
-    )
+    let ending = path.extension().and_then(|suffix| suffix.to_str());
+    ending.is_some_and(|ending| KINDS.contains(&ending))
 }
 
 /// Whether a path lies in an installed package tree.

@@ -48,13 +48,17 @@ pub(crate) fn run(
     operands::require_covered(unit, &supplied, &sources)?;
     watch.require(unit, ctx, &sources)?;
     bind_roots(unit, ctx, &report.report.dependencies)?;
+    let searched = super::configs::search_variables(&cwd).map(|path| path.display().to_string());
+    let searched: Vec<_> = searched.chain(report.report.dependencies.clone()).collect();
     let configs: Vec<_> = watch
         .configs
         .iter()
         .filter(|name| watch.before.has_file(name))
         .cloned()
         .collect();
-    verified(unit, result, sources, report, &configs)
+    let mut evidence = verified(unit, result, sources, report, &configs)?;
+    evidence.witness(searched);
+    Ok(evidence)
 }
 
 fn bind_roots(unit: &Unit, ctx: &Ctx<'_>, paths: &[String]) -> invoke::Result<()> {

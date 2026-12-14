@@ -1,0 +1,90 @@
+//! What a pass of a whole-program check rests on, so a later run can answer an unchanged check
+//! from it. What the tool then says it read is held against this, and a file that is missing here leaves no
+//! pass.
+
+use super::{checked_args, launch};
+use crate::run::{Control, Ctx};
+use crate::tools::{self, PassReads};
+use fastgate_workspace::check::Unit;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// The inputs of one unit's check.
+pub struct Basis {
+    /// The program that starts, and then each word and setting that decides what it does.
+    pub words: Vec<String>,
+    /// Files that count by content, wherever they lie: the programs, and the config files.
+    pub files: Vec<PathBuf>,
+    /// The kinds of the project's files that the tool opens.
+    pub reads: PassReads,
+    /// The environment whose packages the tool loads.
+    pub python: Option<PathBuf>,
+}
+
+/// The basis of `unit`, for which `watched` holds the sources and the config files of one look.
+/// `None` for a tool whose passes nobody keeps, and for one that could not be read.
+pub fn basis(unit: &Unit, root: &Path, watched: &BTreeSet<String>) -> Option<Basis> {
+    let reads = tools::pass_reads(unit.tool)?;
+    let (programs, files) = launch::starts(unit, root).ok()?;
+    let words = words(unit, root, &programs)?;
+    let mut files: Vec<_> = files.into_iter().map(PathBuf::from).collect();
+    let python = tools::environment_of(unit, root, &files);
+    let source = |path: &&Path| {
+        let ending = path.extension().and_then(|ending| ending.to_str());
+        ending.is_some_and(|ending| reads.endings.contains(&ending))
+    };
+    let configs = watched.iter().map(Path::new).filter(|path| !source(path));
+    let configs = configs.map(|path| root.join(path));
+    files.extend(configs.filter(|path| path.is_file()));
+    Some(Basis {
+        words,
+        files,
+        reads,
+        python,
+    })
+}
+
+/// Takes the unit apart by name, so a setting added later does not compile until it counts here or
+/// is left out with its reason.
+fn words(unit: &Unit, root: &Path, programs: &[PathBuf]) -> Option<Vec<String>> {
+    let Unit {
+        // A pass answers for each unit that makes the same call.
+        name: _,
+        tool,
+        root: _,
+        paths,
+        launcher,
+        executable: _,
+        version,
+        // In the words below.
+        project_file: _,
+        args,
+        // Only Clippy has these.
+        clippy: _,
+        incremental,
+    } = unit;
+    let ctx = Ctx {
+        root,
+        project_files: &[],
+        tracked_files: &[],
+        threads: 1,
+        limit: Duration::ZERO,
+        control: Control::default(),
+    };
+    let argv = checked_args(unit, &ctx).ok()?;
+    let programs = programs.iter().map(|path| path.display().to_string());
+    let mut words: Vec<String> = programs.collect();
+    let settings = [
+        tool.name(),
+        version,
+        if *incremental { "incremental" } else { "" },
+    ];
+    words.extend(settings.map(str::to_owned));
+    // A thread limit changes no finding, so it is in no key.
+    for part in [launcher, &argv.head, args, &argv.tail, paths] {
+        words.push(part.len().to_string());
+        words.extend(part.iter().cloned());
+    }
+    Some(words)
+}

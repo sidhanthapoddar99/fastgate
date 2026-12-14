@@ -241,7 +241,8 @@ $ FG_TEST_COLD_MEMORY_MIB=512 fastgate gate --all
 exit: Some(0)
 --- stdout
 lint: passed (<secs> s)
-typecheck: passed (<secs> s)
+typecheck: passed (<secs> s) · reused from the last pass, nothing ran, `--no-cache` runs fresh
+  app-types reused from <gate-run>
 test: passed (<secs> s) · reused from the last pass, nothing ran, `--no-cache` runs fresh
   app-tests reused from <gate-run>
 check: passed (<secs> s)
@@ -339,6 +340,14 @@ exit: Some(0)
             "findings": [],
             "files": 1,
             "checked": 1,
+            "reused": {
+              "origin": "<gate-run>"
+            },
+            "cache": {
+              "state": "reused",
+              "why": "the action, tools, environment and inputs match a verified pass",
+              "origin": "<gate-run>"
+            },
             "millis": <live>
           }
         ],

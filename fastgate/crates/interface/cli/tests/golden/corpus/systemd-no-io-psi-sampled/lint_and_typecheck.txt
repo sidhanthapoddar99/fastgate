@@ -183,6 +183,14 @@ exit: Some(0)
       "findings": [],
       "files": 1,
       "checked": 1,
+      "reused": {
+        "origin": "<gate-run>"
+      },
+      "cache": {
+        "state": "reused",
+        "why": "the action, tools, environment and inputs match a verified pass",
+        "origin": "<gate-run>"
+      },
       "millis": <live>
     }
   ],

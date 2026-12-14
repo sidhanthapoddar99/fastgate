@@ -2,7 +2,7 @@
 
 use super::around::{self, Beside};
 use super::reach::reach;
-use super::{Run, outside, python, tools};
+use super::{Check, Run, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, ToolQuery};
 use fastgate_cache::{
     Unkeyable,
@@ -108,6 +108,7 @@ pub(super) struct Reader<'a> {
     answers: &'a tools::Answers,
     configs: &'a [PathBuf],
     above: &'a BTreeMap<String, Vec<String>>,
+    checked: &'a BTreeMap<String, Check>,
 }
 
 impl<'a> Run<'a> {
@@ -118,6 +119,7 @@ impl<'a> Run<'a> {
             answers: &self.answers,
             configs: &self.configs,
             above: &self.above,
+            checked: &self.checked,
         }
     }
 }
@@ -137,10 +139,16 @@ impl Reader<'_> {
         let run = &loaded.config.runs[target];
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
         let steps = around::steps(&loaded.config, above, run);
+        let check = self.checked.get(target);
         let definition = loaded.project.target.get(target);
-        let declares =
-            definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Declared);
-        let beside = Beside::of(loaded, run, &steps, declares)?;
+        // What a check tool opens is known, so nothing that its unit declares makes its key narrower.
+        let declares = check.is_none()
+            && definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Declared);
+        let mut beside = Beside::of(loaded, run, &steps, declares)?;
+        if check.is_some() {
+            // A check tool starts nothing but itself, unlike a command.
+            beside.programs = &[];
+        }
         // A command has no language, so any ignored file may be its input.
         let PassInputs {
             folders,
@@ -148,9 +156,12 @@ impl Reader<'_> {
             mut facts,
             python,
             ignored,
-        } = self
-            .derived(target, environment, launched)?
-            .unwrap_or_default();
+        } = match check {
+            Some(check) => check.inputs.clone(),
+            None => self
+                .derived(target, environment, launched)?
+                .unwrap_or_default(),
+        };
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let which = around::which(self.answers, cwd, (environment, launched));
         let request = declared::Request {
@@ -167,6 +178,7 @@ impl Reader<'_> {
                 reads: &beside.reads,
                 made: &beside.made,
                 which: Some(&*which),
+                opens: check.map(|check| &check.opens),
             },
             over: match ignored {
                 _ if declares => Over::Declared,
@@ -194,7 +206,10 @@ impl Reader<'_> {
                     .map(|home| place.packages(&home, until()))
                     .transpose()?,
             );
-            facts.extend(self.reached(run, &steps, (&place, &beside.required, &ask), listing)?);
+            if check.is_none() {
+                let reached = (&place, &beside.required[..], &ask as &AskTool<'_>);
+                facts.extend(self.reached(run, &steps, reached, listing)?);
+            }
         }
         let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         Ok(Snapshot {

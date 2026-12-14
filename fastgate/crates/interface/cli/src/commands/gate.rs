@@ -88,12 +88,12 @@ fn command() -> Command {
         .arg(toggle("all", "Check every default and affected target"))
         .arg(toggle(
             "cache",
-            "Reuse the last pass of each unchanged target, unless `[cache] reuse = false` [default]",
+            "Reuse the last pass of each unchanged target and typecheck unit, unless `[cache] reuse = false` [default]",
         ))
         .arg(
             toggle(
                 "no-cache",
-                "Run every target fresh, also an unchanged one, which otherwise answers from its last pass, and use no answer from mypy's cache",
+                "Run every target and unit fresh, also an unchanged one, which otherwise answers from its last pass, and use no answer from mypy's cache",
             )
             .conflicts_with("cache"),
         )

@@ -134,7 +134,7 @@ impl Row {
                     let _ = writeln!(text, "  {name}: {}", from_cache(cached));
                 }
             }
-            for target in rows(&details, "targets") {
+            for target in rows(&details, "targets").chain(rows(&details, "units")) {
                 if let (Some(name), Some(origin)) =
                     (target["name"].as_str(), target["reused"]["origin"].as_str())
                 {

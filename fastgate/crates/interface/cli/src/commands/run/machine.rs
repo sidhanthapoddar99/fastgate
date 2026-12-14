@@ -129,32 +129,9 @@ impl Reserved {
     /// unit's backend counts no hits. A unit with no hard cap is clear.
     pub(super) fn memory_cap_clear(&self) -> Result<(), String> {
         if let Some((slice, _)) = &self.slice {
-            let hits = fastgate_exec::isolation::slice_cap_hits(slice).map_err(|why| {
-                format!("the run's memory cap counts could not be read ({why}), so its pass is not stored")
-            })?;
-            if hits.any() {
-                return Err(format!(
-                    "the run hit its hard memory cap ({} max events, OOM count {}, {} OOM kills), so its pass is not stored",
-                    hits.max, hits.oom, hits.kills
-                ));
-            }
-            // A test can pass with a child the kernel or systemd-oomd killed, so a kill anywhere
-            // under the run's unit keeps every pass of the run out of the store.
-            let killed = fastgate_exec::isolation::slice_memory_kills(slice).map_err(|why| {
-                format!(
-                    "the run's memory kills could not be read ({why}), so its pass is not stored"
-                )
-            })?;
-            if let Some(why) = killed {
-                return Err(format!("{why}, so the run's pass is not stored"));
-            }
-        } else if self.uncounted_cap {
-            return Err(
-                "the run's unit has a hard memory cap that counts none of its hits, so its pass is not stored"
-                    .into(),
-            );
+            return slice_clear(slice);
         }
-        Ok(())
+        uncounted_clear(self.uncounted_cap)
     }
 
     /// The memory limit of a gate's grant, which caps the compiler jobs any build may run.
@@ -207,6 +184,49 @@ pub(super) fn worker_unit(
     lease: &Lease,
 ) -> Result<Option<fastgate_exec::isolation::Unit>, Failure> {
     Ok(worker_dirs(lease)?.and_then(|(root, dir)| lease_unit(lease, &root, dir)))
+}
+
+/// What [`Reserved::memory_cap_clear`] says, for a check that holds `lease` and no reservation.
+pub(in crate::commands) fn cap_clear(lease: &Lease) -> Result<(), String> {
+    let unread = |why: Box<Diagnostic>| {
+        let why = why.cause;
+        format!("the run's unit could not be read ({why}), so its pass is not stored")
+    };
+    if let Some(slice) = lease.enclosing_slice().map_err(unread)? {
+        return slice_clear(&slice);
+    }
+    let held = lease.held_unit().map_err(unread)?;
+    uncounted_clear(held && kernel_cap(&fastgate_exec::isolation::host::declared(false)))
+}
+
+fn slice_clear(slice: &Path) -> Result<(), String> {
+    let hits = fastgate_exec::isolation::slice_cap_hits(slice).map_err(|why| {
+        format!("the run's memory cap counts could not be read ({why}), so its pass is not stored")
+    })?;
+    if hits.any() {
+        return Err(format!(
+            "the run hit its hard memory cap ({} max events, OOM count {}, {} OOM kills), so its pass is not stored",
+            hits.max, hits.oom, hits.kills
+        ));
+    }
+    // A test can pass with a child the kernel or systemd-oomd killed, so a kill anywhere under the
+    // run's unit keeps every pass of the run out of the store.
+    let killed = fastgate_exec::isolation::slice_memory_kills(slice).map_err(|why| {
+        format!("the run's memory kills could not be read ({why}), so its pass is not stored")
+    })?;
+    killed.map_or(Ok(()), |why| {
+        Err(format!("{why}, so the run's pass is not stored"))
+    })
+}
+
+fn uncounted_clear(uncounted_cap: bool) -> Result<(), String> {
+    match uncounted_cap {
+        true => Err(
+            "the run's unit has a hard memory cap that counts none of its hits, so its pass is not stored"
+                .into(),
+        ),
+        false => Ok(()),
+    }
 }
 
 /// `dir`, inside `lease`'s slice at `root`, as a unit with the limits read back from `root`, on a

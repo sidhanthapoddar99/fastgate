@@ -158,7 +158,7 @@ pub(in crate::commands::run) fn check(
 }
 
 /// Why `target` has no result, what changed, and what the next run does.
-pub(in crate::commands::run) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
+pub(in crate::commands) fn refusal(target: &str, moved: &Moved) -> Diagnostic {
     let what = match &moved.path {
         Some(path) => format!("`{path}`, which its result depends on, changed"),
         None => "a file that its result depends on changed".to_owned(),

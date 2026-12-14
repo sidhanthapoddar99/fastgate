@@ -16,10 +16,12 @@ use std::num::NonZeroU32;
 #[serde(rename_all = "kebab-case")]
 pub enum CacheInputs {
     /// Every file that Git tracks or would add, and the ignored state that the runner's tests can
-    /// see. An unchanged checkout answers from the last pass, and any edit runs the target again.
+    /// see. An unchanged checkout answers from the last pass, and any edit runs the target again. For
+    /// a tsc, mypy or ty unit, the content of the files its tool opens and the names of the others.
     #[default]
     Auto,
-    /// The target reads nothing in the checkout but what its rules, `reads` and packages name.
+    /// The target reads nothing in the checkout but what its rules, `reads` and packages name. A unit
+    /// takes it as `auto`.
     Declared,
     /// No files can tell, such as for a test that calls a live service: the target always runs.
     Never,

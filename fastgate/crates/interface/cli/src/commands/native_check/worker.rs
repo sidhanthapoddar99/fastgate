@@ -2,6 +2,7 @@
 
 mod check;
 pub(super) mod report;
+mod reuse;
 pub(super) mod schedule;
 
 use super::super::queue;

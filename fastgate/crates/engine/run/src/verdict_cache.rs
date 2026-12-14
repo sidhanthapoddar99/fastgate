@@ -3,6 +3,7 @@
 mod answered;
 mod around;
 mod check;
+mod checks;
 mod compiled;
 mod decide;
 mod key;
@@ -18,6 +19,7 @@ mod snapshot;
 mod tools;
 
 pub use answered::{Answer, Answered, Asked, Moved};
+pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use tools::SharedMetadata;
@@ -92,6 +94,9 @@ pub struct Run<'a> {
     looked: BTreeSet<String>,
     /// The parts that ran fresh. A run's report holds only what they add up to.
     leaves: Vec<TargetReport>,
+    /// The checks that a tool makes, and of those that ran fresh the ones that found nothing.
+    checked: BTreeMap<String, Check>,
+    clean: BTreeMap<String, Clean>,
     pending: BTreeMap<String, Pending>,
     decisions: BTreeMap<String, (Option<VerdictKey>, VerdictNote)>,
     /// `Some` in shadow mode, which reuses nothing.
@@ -201,6 +206,8 @@ impl<'a> Run<'a> {
             above: BTreeMap::new(),
             looked: BTreeSet::new(),
             leaves: Vec::new(),
+            checked: BTreeMap::new(),
+            clean: BTreeMap::new(),
             pending: BTreeMap::new(),
             decisions: BTreeMap::new(),
             shadow: run.shadow.then(shadow::Ledger::default),
@@ -454,6 +461,11 @@ impl<'a> Run<'a> {
             self.tell_what_it_writes(&target.name, (&pending.before, &after), &known);
         }
         unchanged?;
+        if let Some(path) = self.read_beside(&target.name, &pending.before) {
+            return Err(Unkeyable(format!(
+                "the tool read `{path}`, which the pass key does not hold, so its pass is not stored"
+            )));
+        }
         if let Some(why) = self.moves_each_run(&target.name, &pending.before) {
             return Err(why);
         }

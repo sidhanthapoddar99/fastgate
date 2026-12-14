@@ -2,12 +2,12 @@
 
 use super::Digests;
 use super::walk::{Folder, too_much};
-use crate::files::Stop;
 use crate::files::pool::each;
 use crate::files::scan::{Scan, Table};
 use crate::files::seen::{Look, Seen};
 use crate::files::stamp::{Stamp, sealed, unreadable};
 use crate::files::store;
+use crate::files::{Opens, Stop};
 use fastgate_base::forbidden;
 use fastgate_base::fs::file::is_link;
 use std::fs;
@@ -43,8 +43,15 @@ pub(super) struct Read {
 type Wish = (String, bool);
 
 impl Output {
-    /// Looks at every file. `index` keeps the stamps of those that were read for the next look.
-    pub(super) fn read(self, look: &Arc<Look>, index: &Path) -> Result<Read, Stop> {
+    /// Looks at every file. `index` keeps the stamps of those that were read for the next look. Of
+    /// a file that `opens` leaves out, only the name counts.
+    pub(super) fn read(
+        mut self,
+        look: &Arc<Look>,
+        index: &Path,
+        opens: Option<&Opens>,
+    ) -> Result<Read, Stop> {
+        let names = opens.map(|opens| self.names(look, opens));
         let small = self.loose.len() <= READ_LOOSE;
         let mut wishes: Vec<Wish> = self.loose.into_iter().map(|path| (path, small)).collect();
         for folder in &self.folders {
@@ -77,8 +84,33 @@ impl Output {
         for (path, seen) in &found {
             read.add(path, seen);
         }
+        let names = names.into_iter().flatten();
+        read.files.extend(names.map(|path| (path, named())));
         keep(index, look, &known, found);
         Ok(read)
+    }
+}
+
+/// What stands for a file whose name alone counts.
+pub(super) fn named() -> [u8; 32] {
+    sealed(&[b"name"])
+}
+
+impl Output {
+    /// Takes out the files that count by name. A link leads its readers elsewhere, so it stays.
+    fn names(&mut self, look: &Look, opens: &Opens) -> Vec<String> {
+        let mut names = Vec::new();
+        let files = self.folders.iter_mut().map(|folder| &mut folder.files);
+        for paths in files.chain([&mut self.loose]) {
+            let stays = |path: &String| {
+                let link = || look.root.join(path).symlink_metadata();
+                opens.holds(Path::new(path)) || !link().is_ok_and(|meta| meta.is_file())
+            };
+            let (opened, named) = std::mem::take(paths).into_iter().partition(stays);
+            *paths = opened;
+            names.extend::<Vec<_>>(named);
+        }
+        names
     }
 }
 

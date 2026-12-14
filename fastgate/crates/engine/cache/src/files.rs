@@ -8,6 +8,7 @@ mod changes;
 mod git;
 pub mod ignored;
 mod list;
+mod opens;
 mod pool;
 mod scan;
 mod seen;
@@ -16,6 +17,7 @@ mod store;
 
 pub use changes::Changed;
 pub use git::HEAD_LOG;
+pub use opens::Opens;
 pub use seen::Kind;
 
 use crate::Unkeyable;
@@ -163,6 +165,16 @@ impl Files {
     /// The digest of the files that `keep` accepts. A refused path is not in it, so ask
     /// [`Files::refused`] too.
     pub fn digest(&self, keep: &dyn Fn(&Path) -> bool) -> [u8; 32] {
+        self.digest_opening(keep, None)
+    }
+
+    /// The same, where only the files that `opens` holds count by content and each other one by its
+    /// name. What a link leads to always counts.
+    pub(crate) fn digest_opening(
+        &self,
+        keep: &dyn Fn(&Path) -> bool,
+        opens: Option<&Opens>,
+    ) -> [u8; 32] {
         let mut hash = Sha256::new();
         for (path, seen) in self.table.rows() {
             // A deleted file is like one that was never there, so a commit of the deletion keeps
@@ -171,8 +183,13 @@ impl Files {
                 continue;
             };
             if keep(Path::new(path)) {
-                let state = [seen.kind as u8, u8::from(seen.executable)];
-                feed(&mut hash, path.as_bytes(), &seen.digest);
+                let named = seen.kind == Kind::File
+                    && opens.is_some_and(|opens| !opens.holds(Path::new(path)));
+                let (state, digest) = match named {
+                    true => ([seen.kind as u8, 0], [0; 32]),
+                    false => ([seen.kind as u8, u8::from(seen.executable)], seen.digest),
+                };
+                feed(&mut hash, path.as_bytes(), &digest);
                 hash.update(state);
             }
         }

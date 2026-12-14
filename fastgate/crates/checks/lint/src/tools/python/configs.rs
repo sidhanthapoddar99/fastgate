@@ -46,11 +46,17 @@ fn user_configs(tool: Tool) -> Vec<PathBuf> {
                     .collect()
             })
             .unwrap_or_default(),
-        Tool::Ty => xdg
-            .or_else(|| home.map(|p| p.join(".config")))
-            .into_iter()
-            .map(|p| p.join("ty/ty.toml"))
-            .collect(),
+        Tool::Ty => {
+            let base = xdg.or_else(|| home.as_ref().map(|home| home.join(".config")));
+            let git = home.map(|home| home.join(".gitconfig"));
+            let git = git
+                .into_iter()
+                .chain(base.iter().map(|base| base.join("git/config")));
+            let own = base.iter();
+            let own = own.flat_map(|base| [base.join("ty/ty.toml"), base.join("git/ignore")]);
+            own.chain(git.flat_map(|config| git_excludes(&config)))
+                .collect()
+        }
         Tool::Mypy => {
             let xdg = xdg.map(|p| p.join("mypy/config"));
             let home = home
@@ -60,6 +66,31 @@ fn user_configs(tool: Tool) -> Vec<PathBuf> {
         }
         _ => Vec::new(),
     }
+}
+
+/// The files that Git's `config` names for `core.excludesFile`. ty leaves out what they name, so one
+/// that changes can add a source. ty looks for the key in any section, and so does this.
+fn git_excludes(config: &Path) -> Vec<PathBuf> {
+    let text = crate::tools::chains::read(config).ok().flatten();
+    let text = text.unwrap_or_default();
+    let values = text.lines().filter_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        let named = key.trim().eq_ignore_ascii_case("excludesfile");
+        named.then(|| value.trim_matches([' ', '\t', '"']))
+    });
+    values.map(|value| beside(config, value)).collect()
+}
+
+/// The folders that a variable adds to those a checker searches.
+pub(crate) fn search_variables(cwd: &Path) -> impl Iterator<Item = PathBuf> {
+    let values = ["PYTHONPATH", "MYPYPATH"].map(|name| std::env::var_os(name).unwrap_or_default());
+    let paths = values
+        .into_iter()
+        .flat_map(|value| std::env::split_paths(&value).collect::<Vec<_>>());
+    let cwd = cwd.to_owned();
+    paths
+        .filter(|path| !path.as_os_str().is_empty())
+        .map(move |path| cwd.join(path))
 }
 
 /// Whether the option names a config file.

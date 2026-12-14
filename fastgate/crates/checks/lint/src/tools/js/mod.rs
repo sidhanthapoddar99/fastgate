@@ -11,7 +11,7 @@ pub(crate) mod tsc;
 use crate::parse::{Warnings, json_error};
 use crate::run::{Ctx, invoke};
 use crate::tool::{Argv, Exit};
-use crate::tools::ThreadLimit;
+use crate::tools::{PassReads, ThreadLimit};
 use fastgate_workspace::check::{Tool, Unit};
 use std::process::Command;
 
@@ -35,6 +35,15 @@ pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [
             ],
         ),
         _ => return None,
+    })
+}
+
+/// The files tsc opens. `extends` can name a config of any kind, which the config watch finds.
+pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
+    (tool == Tool::Tsc).then_some(PassReads {
+        endings: inventory::KINDS,
+        names: &[],
+        node: true,
     })
 }
 

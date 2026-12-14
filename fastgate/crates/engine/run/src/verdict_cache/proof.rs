@@ -20,6 +20,9 @@ impl Run<'_> {
         target: &TargetReport,
     ) -> Option<(VerdictPass, Option<InputStamp>)> {
         let run = self.loaded.config.runs.get(&target.name)?;
+        if self.checked.contains_key(&target.name) {
+            return Some((self.checked_pass(&target.name)?, None));
+        }
         if matches!(run.kind, RunKind::Command { junit: true, .. }) {
             let (pass, stamp) = self.reported_pass(target)?;
             return Some((pass, Some(stamp)));

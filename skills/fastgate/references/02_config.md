@@ -84,7 +84,7 @@ Keys every test target can take:
 | `tier`, `budget`, `timeout` | see Budgets and tiers |
 | `needs` | steps that run before this target, once per run |
 | `env` | variables set for every child of the target. In a value, `{root}` becomes the absolute path of the checkout that runs, so one config serves every worktree: `env = { TZDIR = "{root}/testdata/zoneinfo" }`. Only `{root}` is replaced, and any other word in braces stays as written. A step's `env` does the same. The pass key keeps the written text, so worktrees with the same files share a pass |
-| `cache-inputs` | `"auto"`, the default: the whole checkout decides, so an unchanged project answers from its last pass and any edit runs the target again. `"never"`: the target always runs. `"declared"`: a promise that the rules name every checkout input, so an edit elsewhere keeps the pass. A Rust target's packages then count as named too (`03_commands.md`). See `04_cache.md` |
+| `cache-inputs` | `"auto"`, the default: the whole checkout decides, so an unchanged project answers from its last pass and any edit runs the target again. `"never"`: the target always runs. `"declared"`: a promise that the rules name every checkout input, so an edit elsewhere keeps the pass. A Rust target's packages then count as named too (`03_commands.md`). On a `tsc`, `mypy` or `ty` unit, `"never"` makes it always run, and `"declared"` acts like `"auto"`. See `04_cache.md` |
 | `path-independent` | Whether a pass made in one checkout serves the other worktrees of the repository. Default `true`. Set `false` when the checkout's own path can change the result; the target then reuses only passes of its own checkout |
 
 `fastgate check` refuses a key the target's runner does not read (FG6002).

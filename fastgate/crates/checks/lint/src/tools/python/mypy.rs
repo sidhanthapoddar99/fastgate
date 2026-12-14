@@ -59,10 +59,8 @@ pub(crate) fn run(
     }
     operands::require_covered(unit, &supplied, &files)?;
     watch.require(unit, ctx, &files)?;
-    let imports = watch
-        .native
-        .namespaces
-        .imports(unit, &report.report.dependencies, place)?;
+    let observed = outside_environments(&report.report.dependencies, place);
+    let imports = watch.native.namespaces.imports(unit, &observed, place)?;
     watch.require(unit, ctx, &imports)?;
     let deps =
         inputs::diagnostic_paths(&report.report.dependencies, &report.report.findings, place)
@@ -71,15 +69,35 @@ pub(crate) fn run(
         .report
         .dependencies
         .iter()
+        .chain(&report.report.programs)
+        .map(|path| cwd.join(path))
+        .chain(watch.native.import_paths.iter().cloned())
+        .chain(super::configs::search_variables(&cwd))
         .map(|path| {
             fastgate_diag::findings::finding::slashed(&fastgate_diag::findings::finding::lexical(
-                &cwd.join(path),
+                &path,
             ))
         })
         .collect();
     let mut evidence = verified(unit, &result, files, report, &deps)?;
     evidence.witness(witness);
     Ok(evidence)
+}
+
+/// The `paths` that lie in no virtual environment of the checkout. The walk before the launch leaves
+/// an environment out, as mypy does when it looks for sources. What mypy read there is bound like a
+/// file outside the checkout: the launch binds the environment, and the evidence binds each file.
+fn outside_environments(paths: &[String], place: Place<'_>) -> Vec<String> {
+    let mut homes = BTreeSet::new();
+    let mut in_one = |path: &String| {
+        let absolute = fastgate_diag::findings::finding::lexical(&place.cwd.join(path));
+        let dirs = absolute.ancestors().skip(1);
+        let mut dirs = dirs.take_while(|dir| *dir != place.root && dir.starts_with(place.root));
+        let home = dirs.find(|dir| homes.contains(*dir) || dir.join("pyvenv.cfg").is_file());
+        home.map(|home| homes.insert(home.to_owned())).is_some()
+    };
+    let others = paths.iter().filter(|path| !in_one(path));
+    others.cloned().collect()
 }
 
 /// The directories mypy may report as source-less namespace packages.

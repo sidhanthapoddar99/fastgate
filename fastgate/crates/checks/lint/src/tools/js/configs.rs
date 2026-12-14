@@ -165,6 +165,52 @@ pub(crate) fn typescript_project(
     Ok(configs)
 }
 
+/// The places outside their own folder that the configs of a project name, such as one in `paths` or
+/// `include`. A file that appears there can change the program. The root folder stands for a place
+/// that could not be told.
+pub(crate) fn named_places(root: &Path, configs: &BTreeSet<String>) -> Vec<String> {
+    let mut places = Vec::new();
+    for config in configs.iter().map(|config| root.join(config)) {
+        let text = chains::read(&config).ok().flatten().unwrap_or_default();
+        let doc = jsonc_parser::parse_to_value(&text, &Default::default());
+        let mut names = vec!["/".to_owned()];
+        if let Ok(Some(doc)) = doc {
+            names.clear();
+            leading_out(doc, &mut names);
+        }
+        // `${configDir}` is the project's folder, and what lies below it is in the checkout.
+        names.retain(|name| !name.starts_with("${configDir}") || name.contains(".."));
+        places.extend(names.iter().map(|name| match name.contains("${") {
+            true => "/".to_owned(),
+            false => beside(&config, name).display().to_string(),
+        }));
+    }
+    places
+}
+
+/// The strings of `value` that can name a path outside their config's folder.
+fn leading_out(value: jsonc_parser::JsonValue<'_>, names: &mut Vec<String>) {
+    use jsonc_parser::JsonValue;
+    match value {
+        JsonValue::String(name)
+            if name.contains("..") || name.contains("${") || Path::new(&*name).is_absolute() =>
+        {
+            names.push(name.into_owned());
+        }
+        JsonValue::Object(fields) => {
+            fields
+                .into_iter()
+                .for_each(|(_, value)| leading_out(value, names));
+        }
+        JsonValue::Array(values) => {
+            values
+                .into_iter()
+                .for_each(|value| leading_out(value, names));
+        }
+        _ => {}
+    }
+}
+
 /// The absent preferred spellings for explicit external TypeScript extends.
 pub(crate) fn external_typescript_candidates(
     unit: &Unit,

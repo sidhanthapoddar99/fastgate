@@ -1,0 +1,116 @@
+//! The passes of checks that a tool makes and no runner does, such as a typecheck. Each is keyed,
+//! stored, sampled and looked at again like a target's, under a name of its own in the run's
+//! config. Its key holds the content of the files the tool opens and the names of the others, so an
+//! edit in another language leaves the pass in place.
+
+use super::snapshot::Snapshot;
+use super::{Finished, Run, VerdictPass};
+use crate::language::PassInputs;
+use crate::session::{Report, TargetReport};
+use crate::verdict::TargetStatus;
+use fastgate_cache::declared::Opens;
+use fastgate_cache::ordinary::PassCounts;
+use std::collections::{BTreeMap, BTreeSet};
+use std::num::NonZeroUsize;
+use std::path::Path;
+
+/// What the key of one check holds beside its command and its environment.
+#[derive(Clone)]
+pub struct Check {
+    pub inputs: PassInputs,
+    pub opens: Opens,
+}
+
+/// What one check that ran fresh showed.
+pub struct Checked {
+    pub status: TargetStatus,
+    /// What it showed when it found nothing at all.
+    pub clean: Option<Clean>,
+}
+
+/// The files that a clean check covered, and every one that its tool says it read.
+pub struct Clean {
+    pub covered: BTreeSet<String>,
+    pub read: BTreeSet<String>,
+}
+
+impl<'a> Run<'a> {
+    /// Lets the run decide and store the passes of `checks` too.
+    pub fn with_checks(mut self, checks: BTreeMap<String, Check>) -> Self {
+        self.checked = checks;
+        self
+    }
+
+    /// Stores the pass of each clean check in `ran`, and compares those that were drawn for it.
+    pub fn finish_checks(
+        mut self,
+        ran: BTreeMap<String, Checked>,
+        cap: Result<(), String>,
+    ) -> Finished {
+        let log = self.dir.path().to_owned();
+        let target = |(name, check): (&String, &Checked)| {
+            TargetReport::unmeasured(name, check.status, log.clone(), "a check is not measured")
+        };
+        let report = Report {
+            targets: ran.iter().map(target).collect(),
+            ..Report::default()
+        };
+        self.clean = ran
+            .into_iter()
+            .filter_map(|(name, check)| Some((name, check.clean?)))
+            .collect();
+        self.finish(&report, cap)
+    }
+
+    /// The pass that a clean check proves. Its record names the files that it covered, so a later
+    /// run can say what a reused pass speaks for.
+    pub(super) fn checked_pass(&self, name: &str) -> Option<VerdictPass> {
+        let covered = &self.clean.get(name)?.covered;
+        Some(VerdictPass {
+            origin: self.run_id.into(),
+            counts: PassCounts {
+                passed: NonZeroUsize::new(covered.len())?,
+                skipped: 0,
+            },
+            cases: serde_json::to_string(covered).ok()?,
+        })
+    }
+
+    /// A place that the check says it read or searched and that its key, taken at `before`, does not
+    /// hold.
+    pub(super) fn read_beside(&self, name: &str, before: &Snapshot) -> Option<String> {
+        let (check, clean) = (self.checked.get(name)?, self.clean.get(name)?);
+        let whole = before.inputs.whole()?;
+        let root = before.files.root();
+        let home = check.inputs.python.as_ref();
+        let left_out = |path: &Path| {
+            let mut folders = whole.unwatched().iter().map(|folder| root.join(folder));
+            folders.any(|folder| path.starts_with(folder))
+        };
+        let held = |path: &Path| {
+            // Every name in the checkout counts, so a folder or a place with nothing yet is held.
+            let named = path.starts_with(root) && !path.is_file() || whole.answers_for(path);
+            named && !left_out(path)
+                || home.is_some_and(|home| path.starts_with(home))
+                || check.inputs.files.iter().any(|file| file == path)
+        };
+        let covered = clean.covered.iter().map(|path| self.loaded.root.join(path));
+        // Built again from its parts, a path has one spelling.
+        let read = clean
+            .read
+            .iter()
+            .map(|path| Path::new(path).components().collect());
+        let path = covered.chain(read).find(|path| !held(path))?;
+        Some(
+            path.strip_prefix(root)
+                .unwrap_or(&path)
+                .display()
+                .to_string(),
+        )
+    }
+}
+
+/// The files that a reused pass covered, from its record.
+pub fn covered(cases: &str) -> Option<BTreeSet<String>> {
+    serde_json::from_str(cases).ok()
+}

@@ -34,6 +34,7 @@ echo "LOG:  Loaded graph with $nodes nodes (0.002 sec)" >&2
 echo "LOG:  Build finished in 0.001 seconds with $modules modules, and 0 errors" >&2
 "#;
 
+/// The unit keeps no pass of its own, so each check asks mypy.
 const CONFIG: &str = r#"
 [target.mypy]
 rung = "typecheck"
@@ -44,6 +45,7 @@ launcher = ["sh"]
 executable = "./mypy"
 version = "2.4.1"
 reads = ["app/*.py"]
+cache-inputs = "never"
 "#;
 
 const ON: &str = "[python.typecheck.mypy]\nincremental = true\n";

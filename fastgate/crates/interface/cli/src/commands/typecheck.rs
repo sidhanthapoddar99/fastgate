@@ -19,7 +19,7 @@ pub(crate) const SPEC: Spec = Spec {
             },
             Example {
                 run: "fastgate typecheck --changed main python-types --config fastgate.toml --tier fast --budget 1m --set test.fail-fast=false",
-                does: "Run one unit fresh for changes since the merge base with main",
+                does: "Run one unit for changes since the merge base with main",
             },
         ],
         failing: &[Example {
@@ -40,7 +40,7 @@ pub(crate) const SPEC: Spec = Spec {
 fn command() -> Command {
     native_check::command(Kind::Typecheck)
         .about("Typecheck affected units under a machine lease")
-        .long_about("Select units from changes since the merge base of the given ref and HEAD, including staged and working tree edits. Each selected checker runs its full unit under the machine budget.")
+        .long_about("Select units from changes since the merge base of the given ref and HEAD, including staged and working tree edits. Each selected checker runs its full unit under the machine budget. A tsc, mypy or ty unit is answered from its last pass while nothing it can read changed.")
 }
 
 fn run(ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, Failure> {

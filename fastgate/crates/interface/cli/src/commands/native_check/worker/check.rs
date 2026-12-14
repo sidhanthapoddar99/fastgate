@@ -1,5 +1,6 @@
 //! Run every selected checker under its verified resource grant and report its evidence.
 
+use super::reuse::{Ground, Settled};
 use super::{fault, schedule};
 use crate::commands::native_check::{
     check_context, outcome, pick::Pick, probe::Observation, report_budget,
@@ -40,22 +41,39 @@ pub(in crate::commands::native_check) fn check(
     project: &fastgate_store::ProjectId,
     shared: &[SharedCheck],
 ) -> Result<Checked, Failure> {
-    let jobs: Vec<_> = pick
-        .jobs(loaded)
-        .into_iter()
-        .filter(|job| {
-            !shared
-                .iter()
-                .any(|unit| unit.result.name() == job.unit.name)
-        })
-        .collect();
+    let shared: Vec<_> = shared.iter().map(|unit| unit.result.clone()).collect();
+    let given =
+        |units: &[UnitResult], job: &Job<'_>| units.iter().any(|unit| unit.name() == job.unit.name);
+    let mut jobs = pick.jobs(loaded);
+    jobs.retain(|job| !given(&shared, job));
+    let ground = Ground::of(loaded, &jobs, observed, (lease, home, project), repo);
+    let mut answers = ground.as_ref().and_then(Ground::look);
+    let mut answered = answers
+        .as_mut()
+        .map(|answers| std::mem::take(&mut answers.units))
+        .unwrap_or_default();
+    jobs.retain(|job| !given(&answered, job));
+    let report = |mut units: Vec<UnitResult>, skipped: &[String], (notes, warnings): Settled| {
+        let place = |unit: &UnitResult| {
+            let mut picked = pick.units.iter();
+            picked.position(|picked| picked.name == unit.name())
+        };
+        units.sort_by_key(place);
+        for unit in &mut units {
+            let note = notes.get(unit.name());
+            unit.cache = note.and_then(|note| serde_json::to_value(note).ok());
+        }
+        let report = outcome(json, reference, loaded, pick, &units, skipped);
+        lease_report(report, lease).diagnostics(warnings)
+    };
+    let settle = |answers, ran: &[UnitResult]| {
+        let ground = ground.as_ref();
+        ground.map_or_else(Settled::default, |ground| ground.settle(answers, ran))
+    };
     if jobs.is_empty() {
-        let units = shared
-            .iter()
-            .map(|unit| unit.result.clone())
-            .collect::<Vec<_>>();
+        let settled = settle(answers, &[]);
         return Ok(Checked {
-            outcome: lease_report(outcome(json, reference, loaded, pick, &units, &[]), lease),
+            outcome: report([shared, answered].concat(), &[], settled),
             fresh: Vec::new(),
         });
     }
@@ -100,7 +118,7 @@ pub(in crate::commands::native_check) fn check(
             cargo_test_scratch(&loaded.root, repo, pick, &jobs)
         })
         .err();
-    let mut scheduled = schedule::run(&jobs, (home, project), |job| {
+    let scheduled = schedule::run(&jobs, (home, project), |job| {
         let capped = loaded
             .config
             .checks
@@ -111,37 +129,24 @@ pub(in crate::commands::native_check) fn check(
         job_ctx.threads = capped;
         run_jobs(std::slice::from_ref(job), job_ctx, capped).remove(0)
     });
-    observed.fresh_work.set(scheduled.fresh_work);
-    let fresh = scheduled.results.clone();
-    if !shared.is_empty() {
-        scheduled
-            .results
-            .extend(shared.iter().map(|unit| unit.result.clone()));
-        scheduled.results.sort_by_key(|unit| {
-            pick.units
-                .iter()
-                .position(|picked| picked.name == unit.name())
-        });
+    // A run that some passes answered says nothing of what the whole selection takes.
+    let whole = scheduled.fresh_work && answered.is_empty();
+    observed.fresh_work.set(whole);
+    let fresh = scheduled.results;
+    let settled = settle(answers, &fresh);
+    if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
+        ground.look_again(&mut answered);
     }
-    let outcome = lease_report(
-        outcome(
-            json,
-            reference,
-            loaded,
-            pick,
-            &scheduled.results,
-            &scheduled.skipped,
-        ),
-        lease,
-    )
-    .diagnostics(scheduled.warnings)
-    .diagnostics(scan_start.map(|why| {
-        let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
-        fastgate_diag::Diagnostic::warning(
-            &fastgate_diag::codes::home::HOME_IO,
-            redactor.apply(&super::super::scan_refusal(&why)),
-        )
-    }));
+    let units = [fresh.clone(), shared, answered].concat();
+    let outcome = report(units, &scheduled.skipped, settled)
+        .diagnostics(scheduled.warnings)
+        .diagnostics(scan_start.map(|why| {
+            let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
+            fastgate_diag::Diagnostic::warning(
+                &fastgate_diag::codes::home::HOME_IO,
+                redactor.apply(&super::super::scan_refusal(&why)),
+            )
+        }));
     Ok(Checked { outcome, fresh })
 }
 
