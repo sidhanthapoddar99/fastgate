@@ -103,13 +103,15 @@ impl Whole {
         })
     }
 
-    /// Whether the key answers for the content of `path`, a file of the checkout that a tool says it
-    /// read: one that counts itself, or one in a folder that counts by what was installed there.
+    /// Whether the key answers for the content of `path`, a file or a link of the checkout that a
+    /// tool says it read: one that counts itself, or one in a folder that counts by what was installed there.
     pub fn answers_for(&self, path: &Path) -> bool {
+        let files = &self.kept.files;
+        let link = |path: &Path| files.file(path).is_some_and(|file| file.kind == Kind::Link);
         self.holds(path)
             || path
-                .strip_prefix(self.kept.files.root())
-                .is_ok_and(|path| self.ignored.answers_for(path))
+                .strip_prefix(files.root())
+                .is_ok_and(|path| link(path) || self.ignored.answers_for(path))
     }
 
     /// Nothing that the key holds moved until the later look `after`, also no edit that was undone.

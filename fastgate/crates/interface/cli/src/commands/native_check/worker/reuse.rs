@@ -19,7 +19,7 @@ use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::keys::target::CacheInputs;
 use fastgate_workspace::config::{DEFAULT_TIMEOUT, Loaded, Reuse, Run, RunKind};
 use fastgate_workspace::git::Repo;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -60,9 +60,19 @@ impl<'a> Ground<'a> {
         scope: Scoped<'a>,
         repo: &Repo,
     ) -> Option<Self> {
-        if loaded.config.reuse == Reuse::Nothing {
-            return None;
+        match loaded.config.reuse {
+            Reuse::Nothing => None,
+            _ => Self::over(loaded, jobs, observed, scope, repo),
         }
+    }
+
+    fn over(
+        loaded: &Loaded,
+        jobs: &[Job<'_>],
+        observed: &Observation,
+        scope: Scoped<'a>,
+        repo: &Repo,
+    ) -> Option<Self> {
         let began = SystemTime::now().duration_since(UNIX_EPOCH).ok()?;
         let mut ground = Self {
             loaded: loaded.clone(),
@@ -83,6 +93,44 @@ impl<'a> Ground<'a> {
         (!ground.checks.is_empty()).then_some(ground)
     }
 
+    /// Deletes the pass of each check in `ran` that failed although nobody looked for its pass. The
+    /// next command would be answered from it. A clean run opens nothing.
+    pub(super) fn failed(
+        loaded: &Loaded,
+        jobs: &[Job<'_>],
+        observed: &Observation,
+        scope: Scoped<'a>,
+        repo: &Repo,
+        ran: &[UnitResult],
+    ) {
+        let found = |unit: &&UnitResult| checked(unit).status == TargetStatus::Failed;
+        let failed: BTreeSet<_> = ran.iter().filter(found).map(UnitResult::name).collect();
+        let mut units: Vec<_> = jobs.iter().map(|job| job.unit.clone()).collect();
+        units.retain(|unit| failed.contains(unit.name.as_str()));
+        // Without reuse mypy's own cache is off, and the pass may come from a run that had it on.
+        for incremental in [false, true] {
+            units.retain(|unit| !incremental || unit.tool == Tool::Mypy);
+            if units.is_empty() {
+                return;
+            }
+            for unit in &mut units {
+                unit.incremental = incremental;
+            }
+            let jobs = units.iter().map(|unit| Job {
+                unit,
+                scope: Scope::Full,
+                limit: DEFAULT_TIMEOUT,
+            });
+            let ground = Self::over(loaded, &jobs.collect::<Vec<_>>(), observed, scope, repo);
+            let Some(ground) = ground else { continue };
+            if let Some(verdicts) = ground.verdicts() {
+                let names = ground.checks.keys().cloned();
+                let asked = names.map(|name| (name, ground.environment.clone(), Vec::new()));
+                verdicts.failed(asked.collect());
+            }
+        }
+    }
+
     fn add(&mut self, job: &Job<'_>, observed: &Observation) {
         let name = &job.unit.name;
         let definition = self.loaded.project.target.get(name);
@@ -90,8 +138,8 @@ impl<'a> Ground<'a> {
             return;
         }
         let root = &self.loaded.root;
-        let watched = observed.baseline().units.get(name);
-        let basis = watched.and_then(|watched| basis(job.unit, root, watched));
+        let configs = observed.baseline().configs.get(name);
+        let basis = configs.and_then(|configs| basis(job.unit, root, configs));
         if let Some(mut basis) = basis {
             if job.unit.tool == Tool::Ty && self.exclude.is_file() {
                 basis.files.push(self.exclude.clone());

@@ -1,7 +1,61 @@
-//! A symbolic link made the same way on every platform, for tests and fixtures that need one.
+//! Where a path through links leads inside one folder, and a symbolic link made the same way on
+//! every platform, for tests and fixtures that need one.
 
+use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::io;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
+
+/// The place that `path` leads to, or `None` when one step on the way leaves `root`, is missing or
+/// is refused by `step`. `step` gets each place in order, also one that a later `..` takes off the
+/// path, and whether it is a link.
+pub fn within(
+    root: &Path,
+    path: &Path,
+    mut step: impl FnMut(&Path, bool) -> bool,
+) -> Option<PathBuf> {
+    let mut pending: VecDeque<_> = components(path.strip_prefix(root).ok()?).collect();
+    let mut at = root.to_path_buf();
+    let mut hops = 0;
+    while let Some(next) = pending.pop_front() {
+        if next == ".." {
+            if at == root || !at.pop() {
+                return None;
+            }
+            continue;
+        }
+        at.push(next);
+        let link = at.symlink_metadata().ok()?.is_symlink();
+        if !step(&at, link) {
+            return None;
+        }
+        if !link {
+            continue;
+        }
+        hops += 1;
+        if hops > 40 {
+            return None;
+        }
+        let target = at.read_link().ok()?;
+        at.pop();
+        let rest = if target.is_absolute() {
+            at = root.to_path_buf();
+            target.strip_prefix(root).ok()?
+        } else {
+            &target
+        };
+        for part in components(rest).rev() {
+            pending.push_front(part);
+        }
+    }
+    at.starts_with(root).then_some(at)
+}
+
+fn components(path: &Path) -> impl DoubleEndedIterator<Item = OsString> + '_ {
+    path.components()
+        .filter(|part| !matches!(part, Component::CurDir))
+        .map(|part| part.as_os_str().to_owned())
+}
 
 /// Makes `link` a symbolic link to `original`. Windows makes a folder link when `original` is a
 /// folder and a file link otherwise. Where Windows refuses to make links for this account, the

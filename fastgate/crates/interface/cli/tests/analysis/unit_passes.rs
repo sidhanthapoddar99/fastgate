@@ -2,7 +2,9 @@
 //! the way the pinned versions do.
 
 mod keys;
+mod links;
 mod outside;
+mod top;
 
 use crate::common::{Sample, commit, document, git, guard_off, stdout};
 use serde_json::Value;
@@ -294,6 +296,35 @@ fn a_check_that_found_anything_leaves_no_pass() {
         let before = project.checks("ts");
         let (doc, exit) = project.check("ts");
         assert_eq!((exit, project.checks("ts")), (1, before + 1), "{doc}");
+    }
+}
+
+/// The key cannot hold `.git/fail`, so a pass is there when the fresh check fails.
+#[test]
+fn no_cache_runs_each_unit_fresh_and_a_finding_takes_its_pass() {
+    let project = Project::new();
+    let no_cache = |unit: &str| {
+        let before = project.checks(unit);
+        let (doc, exit) = document(&project.run(&["typecheck", unit, "--no-cache", "--json"]));
+        assert_eq!(project.checks(unit), before + 1, "{doc}");
+        assert!(doc["units"][0]["reused"].is_null(), "{doc}");
+        exit
+    };
+    for unit in ALL {
+        project.settled(unit, "the first check");
+        assert_eq!(no_cache(unit), 0);
+        project.reused(unit, "a clean fresh check says nothing against the pass");
+    }
+    let config = fs::read_to_string(project.root().join("fastgate.toml")).unwrap();
+    for cached in ["# two\n", "[python.typecheck.mypy]\nincremental = true\n"] {
+        project.write("fastgate.toml", &format!("{config}{cached}"));
+        for unit in ["ts", "py"] {
+            project.settled(unit, "this config");
+            project.write(".git/fail", "");
+            assert_eq!(no_cache(unit), 1);
+            fs::remove_file(project.root().join(".git/fail")).unwrap();
+            project.settled(unit, "its pass is gone");
+        }
     }
 }
 

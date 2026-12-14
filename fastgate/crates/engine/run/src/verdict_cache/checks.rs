@@ -89,7 +89,9 @@ impl<'a> Run<'a> {
         };
         let held = |path: &Path| {
             // Every name in the checkout counts, so a folder or a place with nothing yet is held.
-            let named = path.starts_with(root) && !path.is_file() || whole.answers_for(path);
+            // A link leads elsewhere, so its name alone holds nothing.
+            let nothing = !path.is_file() && !path.is_symlink();
+            let named = path.starts_with(root) && nothing || whole.answers_for(path);
             named && !left_out(path)
                 || home.is_some_and(|home| path.starts_with(home))
                 || check.inputs.files.iter().any(|file| file == path)

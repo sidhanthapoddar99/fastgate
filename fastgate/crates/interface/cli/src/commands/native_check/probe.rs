@@ -26,7 +26,7 @@ impl Observation {
         has_jobs: bool,
     ) -> Result<Self, Failure> {
         let mut names = pick.configuration.clone();
-        let mut units = BTreeMap::new();
+        let (mut units, mut configs) = (BTreeMap::new(), BTreeMap::new());
         if has_jobs {
             names.extend(pick.files.iter().chain(&pick.tracked).cloned());
             names.extend(pick.outside_paths(repo));
@@ -34,13 +34,18 @@ impl Observation {
             names.insert(exclude.display().to_string());
             let mut publication = PublicationInputs::new(&loaded.root, &pick.files);
             for job in pick.jobs(loaded) {
-                let watch = publication.watch(job.unit)?;
+                let (watch, read) = publication.watch(job.unit)?;
                 names.extend(watch.iter().cloned());
                 units.insert(job.unit.name.clone(), watch);
+                configs.insert(job.unit.name.clone(), read);
             }
         }
         let identities = Snapshot::take(&loaded.root, &names).map_err(drift)?;
-        let before = CommandBaseline { identities, units };
+        let before = CommandBaseline {
+            identities,
+            units,
+            configs,
+        };
         Ok(Self {
             before,
             receipts: Default::default(),

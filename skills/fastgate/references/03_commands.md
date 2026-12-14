@@ -89,7 +89,7 @@ A gate locks its checkout before it reads the changes and holds the lock until i
 Each runs one rung of the gate on its own, under its own machine lease. Neither edits a file.
 
 - `fastgate lint [unit]` runs the lint and format units over the files changed since the merge base of `--changed <ref>` (default `HEAD`). A change to `fastgate.toml` checks the unit’s whole scope. Tool config changes check the unit’s whole scope. rustfmt scopes config changes to the affected files. Clippy checks the selected packages in full.
-- `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. For Rust this runs Clippy. Within one gate, a verified lint invocation can also satisfy typecheck when the invocation and inputs match.
+- `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. `--no-cache` runs each one fresh, also an unchanged one. For Rust this runs Clippy. Within one gate, a verified lint invocation can also satisfy typecheck when the invocation and inputs match.
 
 Both exit 0 when every selected check passed or no change needed one, 1 for findings, 2 for a config or usage error, 3 when a selected check could not run, and 130 when the user interrupted it.
 

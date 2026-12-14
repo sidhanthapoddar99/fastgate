@@ -7,7 +7,7 @@ use std::path::Path;
 
 /// The unit runs each time, and the document says why.
 #[track_caller]
-fn never_kept(project: &Project, unit: &str, part: &str) {
+pub(super) fn never_kept(project: &Project, unit: &str, part: &str) {
     for _ in 0..2 {
         let doc = project.fresh(unit, part);
         let why = doc["units"][0]["cache"]["why"].as_str().unwrap_or_default();
@@ -38,6 +38,35 @@ fn a_file_that_the_tool_read_and_the_key_does_not_hold_leaves_no_pass() {
     let python = outside.join("bin/python").display().to_string();
     project.write(".git/python", &python);
     never_kept(&project, "py", &format!("the tool read `{python}`"));
+}
+
+/// The walk of an ignored folder leaves out caches and what the config excludes.
+#[test]
+fn a_file_that_the_tool_read_where_nothing_counts_leaves_no_pass() {
+    let project = Project::new();
+    project.write(".git/info/exclude", "target/\n.cache/\n");
+    let config = fs::read_to_string(project.root().join("fastgate.toml")).unwrap();
+    let config = format!("[cache]\nexclude = ['gen']\n{config}");
+    project.write("fastgate.toml", &config);
+    project.write("out/app.d.ts", "export {}\n");
+    project.write("node_modules/.package-lock.json", "{}\n");
+    project.write("target/.rustc_info.json", "{}\n");
+    for (file, kept) in [
+        ("target/types/a.ts", false),
+        (".cache/types/a.ts", false),
+        ("out/gen/a.d.ts", false),
+        ("out/app.d.ts", true),
+        ("node_modules/lib/a.d.ts", true),
+    ] {
+        project.write(file, "export {}\n");
+        let path = project.root().canonicalize().unwrap().join(file);
+        project.write(".git/read", &format!("{}\n", path.display()));
+        project.write("web/a.ts", &format!("// {file}\n"));
+        match kept {
+            true => project.settled("ts", file),
+            false => never_kept(&project, "ts", &format!("the tool read `{file}`")),
+        }
+    }
 }
 
 #[test]
@@ -163,6 +192,12 @@ fn declarations_installed_above_the_checkout_count() {
     fs::create_dir_all(above.path().join("node_modules/@types/two")).unwrap();
     settled("another one above, though the checkout has packages");
     fs::remove_dir_all(above.path().join("node_modules/@types/two")).unwrap();
+    let manifest = above.path().join("package.json");
+    for text in ["{}", r#"{"type":"module"}"#] {
+        fs::write(&manifest, text).unwrap();
+        settled("the manifest above says how modules are read");
+    }
+    fs::remove_file(&manifest).unwrap();
     fs::remove_dir_all(above.path().join("node_modules/@types/one")).unwrap();
     assert!(
         project.answered_in(&place, "ts"),

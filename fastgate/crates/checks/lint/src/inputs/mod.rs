@@ -15,7 +15,7 @@ mod recent;
 pub mod snapshot;
 pub mod verified;
 
-use fastgate_base::fs::inspect;
+use fastgate_base::fs::{file, inspect};
 use fastgate_workspace::check::Discovery;
 use fastgate_workspace::check::Unit;
 use fastgate_workspace::check::paths::{Entry, entries, is_glob, word};
@@ -116,6 +116,11 @@ fn present(root: &Path, path: &str) -> Result<bool, String> {
     inspect::regular(root, Path::new(path)).map_err(|e| format!("`{path}`: {e}"))
 }
 
+fn leaf_link(root: &Path, path: &str) -> bool {
+    let entry = inspect::metadata(root, Path::new(path));
+    entry.is_ok_and(|entry| entry.is_some_and(|entry| file::is_link(&entry)))
+}
+
 /// The configured paths against the project's files. Native listers check the eligible set later.
 pub fn paths(unit: &Unit, root: &Path, project_files: &[String]) -> Result<Paths, String> {
     let discovery = unit.tool.discovery();
@@ -124,6 +129,10 @@ pub fn paths(unit: &Unit, root: &Path, project_files: &[String]) -> Result<Paths
     for entry in &entries {
         let mut matched = Vec::new();
         for path in project_files.iter().filter(|p| entry.matches(unit, p)) {
+            // The tool lists each file that it reads through a link, so a link alone stops nothing.
+            if discovery == Discovery::ProjectFile && leaf_link(root, path) {
+                continue;
+            }
             if present(root, path)? {
                 matched.push(path.clone());
             }

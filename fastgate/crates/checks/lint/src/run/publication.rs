@@ -23,7 +23,8 @@ impl<'a> PublicationInputs<'a> {
         }
     }
 
-    pub fn watch(&mut self, unit: &Unit) -> invoke::Result<BTreeSet<String>> {
+    /// The names that `unit` rests on, and those among them that are its configs.
+    pub fn watch(&mut self, unit: &Unit) -> invoke::Result<(BTreeSet<String>, BTreeSet<String>)> {
         let root = self.root;
         let unit = normalized(unit, root).map_err(|why| invoke::unreadable(unit, &why))?;
         let paths = inputs::paths(&unit, root, self.files)
@@ -34,7 +35,7 @@ impl<'a> PublicationInputs<'a> {
         } else {
             WatchPaths::of(&unit, root, &paths, self.files)?
         };
-        Ok(watch.names)
+        Ok((watch.names, watch.configs))
     }
 
     fn project_walk(&mut self, unit: &Unit) -> invoke::Result<&BTreeSet<String>> {
@@ -65,17 +66,17 @@ mod tests {
             std::fs::write(root.join(folder).join("source.ts"), "export {}\n").unwrap();
         }
         let mut before = PublicationInputs::new(root, &[]);
-        let watched = before.watch(&typescript("a")).unwrap();
+        let (watched, _) = before.watch(&typescript("a")).unwrap();
         assert!(watched.contains("a/source.ts"));
         assert!(watched.contains("b/source.ts"));
 
         std::fs::write(root.join("b/extra.ts"), "export {}\n").unwrap();
-        let stable = before.watch(&typescript("b")).unwrap();
+        let (stable, _) = before.watch(&typescript("b")).unwrap();
         assert!(stable.contains("b/source.ts"));
         assert!(!stable.contains("b/extra.ts"));
 
         let mut after = PublicationInputs::new(root, &[]);
-        let updated = after.watch(&typescript("b")).unwrap();
+        let (updated, _) = after.watch(&typescript("b")).unwrap();
         assert!(updated.contains("b/extra.ts"));
     }
 

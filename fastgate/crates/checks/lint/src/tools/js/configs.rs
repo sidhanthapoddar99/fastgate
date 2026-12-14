@@ -29,17 +29,33 @@ pub(crate) fn names(tool: Tool) -> Option<&'static [&'static str]> {
             ".gitignore",
             "package.json",
         ],
-        Tool::Tsc => &["tsconfig.json", "package.json"],
+        // TypeScript takes one `tsconfig.json`, which `tool_configs` finds.
+        Tool::Tsc => &["package.json"],
         _ => return None,
     })
 }
 
-/// The configs a unit reads besides the ones in its folders: oxlint's suppressions file.
+/// The configs a unit reads besides the ones in its folders: oxlint's suppressions file, and for a
+/// TypeScript unit that names no project the `tsconfig.json` that tsc finds. It takes the nearest
+/// one from its working folder up, so each nearer place counts too. One anywhere else is not read.
 pub(crate) fn tool_configs(unit: &Unit, root: &Path) -> Vec<PathBuf> {
-    (unit.tool == Tool::Oxlint)
-        .then(|| unit.cwd(root).join("oxlint-suppressions.json"))
-        .into_iter()
-        .collect()
+    let cwd = unit.cwd(root);
+    match unit.tool {
+        Tool::Oxlint => vec![cwd.join("oxlint-suppressions.json")],
+        Tool::Tsc if unit.project_file.is_none() => {
+            let mut places = Vec::new();
+            for dir in cwd.ancestors() {
+                let place = dir.join("tsconfig.json");
+                let there = place.symlink_metadata().is_ok();
+                places.push(place);
+                if there {
+                    break;
+                }
+            }
+            places
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// Whether the option names a config file.

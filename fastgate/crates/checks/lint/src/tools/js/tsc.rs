@@ -2,7 +2,7 @@
 
 mod coverage;
 
-use super::inventory::tsc_inventory;
+use super::inventory::{Listed, tsc_inventory};
 use crate::inputs::{self, receipt::FileReceipt};
 use crate::parse::Warnings;
 use crate::run::{Ctx, Watch, invoke, whole::verified};
@@ -19,7 +19,7 @@ enum Preflight {
 }
 
 struct Inventory {
-    files: Vec<String>,
+    files: Listed,
     findings: Vec<Finding>,
 }
 
@@ -101,8 +101,12 @@ fn checked_program(
     place: Place<'_>,
     before: Inventory,
 ) -> invoke::Result<Evidence> {
-    let files = inputs::listed_records(unit.tool, before.files.iter().map(String::as_str), place)
-        .map_err(|why| invoke::unreadable(unit, &why))?;
+    let files = inputs::listed_records(
+        unit.tool,
+        before.files.files.iter().map(String::as_str),
+        place,
+    )
+    .map_err(|why| invoke::unreadable(unit, &why))?;
     if files.is_empty() {
         return Err(invoke::error(
             &code::NO_FILES,
@@ -110,11 +114,11 @@ fn checked_program(
         ));
     }
     watch.require(unit, ctx, &files)?;
-    let dependencies = FileReceipt::take(before.files.iter().map(String::as_str))
+    let dependencies = FileReceipt::take(before.files.named.iter().map(String::as_str))
         .map_err(|_| invoke::unreadable(unit, "could not bind every TypeScript inventory input"))?;
     if let Some(receipts) = ctx.control.receipts {
         let mut roots = inputs::Roots::default();
-        for file in &before.files {
+        for file in &before.files.named {
             roots
                 .dependency(ctx.root, std::path::Path::new(file))
                 .map_err(|_| {
@@ -135,7 +139,7 @@ fn checked_program(
             ),
         ));
     }
-    let report = invoke::check(unit, ctx, argv, &[])?;
+    let mut report = invoke::check(unit, ctx, argv, &[])?;
     let after = tsc_inventory(report.report.sources.iter().map(String::as_str), place)
         .map_err(|why| invoke::unreadable(unit, why))?;
     if before.files != after {
@@ -144,11 +148,14 @@ fn checked_program(
             "the check and preflight inventories differ",
         ));
     }
+    let outside = after.settle(&mut report.report.findings);
     verify_preflight_findings(unit, before.findings, &report.report.findings)?;
     let mut read = super::configs::named_places(ctx.root, &watch.native.typescript_project);
-    read.extend(after.iter().cloned());
-    let mut deps = inputs::diagnostic_paths(&after, &report.report.findings, place)
+    read.extend(after.read);
+    let files_read: Vec<_> = after.files.into_iter().collect();
+    let mut deps = inputs::diagnostic_paths(&files_read, &report.report.findings, place)
         .map_err(|why| invoke::unreadable(unit, why))?;
+    deps.extend(outside);
     deps.extend(watch.native.typescript_project.iter().cloned());
     verify_dependencies(unit, ctx, dependencies)?;
     let mut evidence = verified(unit, result, files, report, &deps)?;

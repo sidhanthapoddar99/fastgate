@@ -77,6 +77,8 @@ pub struct Ignored {
     revisions: Digests,
     /// The ignored folders that were looked into.
     folders: Vec<String>,
+    /// Those that count by what was installed there.
+    packages: Vec<String>,
     /// Ignored folders and files that are not in the key, sorted.
     pub unwatched: Vec<PathBuf>,
     /// Credential files that count by size and time, because fastgate never opens one.
@@ -251,6 +253,7 @@ fn collect(
     let Walk {
         folders,
         packages,
+        installed,
         mut unwatched,
         counted,
         ..
@@ -269,6 +272,7 @@ fn collect(
         files: read.files,
         revisions,
         folders: looked,
+        packages: installed,
         unwatched,
         unopened: read.unopened,
     })

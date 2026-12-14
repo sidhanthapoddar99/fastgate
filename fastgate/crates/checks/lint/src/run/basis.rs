@@ -22,9 +22,10 @@ pub struct Basis {
     pub python: Option<PathBuf>,
 }
 
-/// The basis of `unit`, for which `watched` holds the sources and the config files of one look.
+/// The basis of `unit`, which reads `configs`, as one look found them. Every other file counts by
+/// its kind, so an edit of one that the tool never opens keeps the pass.
 /// `None` for a tool whose passes nobody keeps, and for one that could not be read.
-pub fn basis(unit: &Unit, root: &Path, watched: &BTreeSet<String>) -> Option<Basis> {
+pub fn basis(unit: &Unit, root: &Path, configs: &BTreeSet<String>) -> Option<Basis> {
     let reads = tools::pass_reads(unit.tool)?;
     let (programs, files) = launch::starts(unit, root).ok()?;
     let words = words(unit, root, &programs)?;
@@ -34,7 +35,9 @@ pub fn basis(unit: &Unit, root: &Path, watched: &BTreeSet<String>) -> Option<Bas
         let ending = path.extension().and_then(|ending| ending.to_str());
         ending.is_some_and(|ending| reads.endings.contains(&ending))
     };
-    let configs = watched.iter().map(Path::new).filter(|path| !source(path));
+    // The kinds count in the checkout alone, so a config outside counts here whatever its kind.
+    let configs = configs.iter().map(Path::new);
+    let configs = configs.filter(|path| path.is_absolute() || !source(path));
     let configs = configs.map(|path| root.join(path));
     files.extend(configs.filter(|path| path.is_file()));
     Some(Basis {

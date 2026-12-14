@@ -11,7 +11,7 @@ use fastgate_exec::process::capture::Session;
 use fastgate_lint::{Control, Job, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_workspace::check::Tool;
-use fastgate_workspace::config::Loaded;
+use fastgate_workspace::config::{Loaded, Reuse};
 use fastgate_workspace::git::Repo;
 use std::{
     collections::BTreeSet,
@@ -46,7 +46,8 @@ pub(in crate::commands::native_check) fn check(
         |units: &[UnitResult], job: &Job<'_>| units.iter().any(|unit| unit.name() == job.unit.name);
     let mut jobs = pick.jobs(loaded);
     jobs.retain(|job| !given(&shared, job));
-    let ground = Ground::of(loaded, &jobs, observed, (lease, home, project), repo);
+    let scope = (lease, home, project);
+    let ground = Ground::of(loaded, &jobs, observed, scope, repo);
     let mut answers = ground.as_ref().and_then(Ground::look);
     let mut answered = answers
         .as_mut()
@@ -134,6 +135,9 @@ pub(in crate::commands::native_check) fn check(
     observed.fresh_work.set(whole);
     let fresh = scheduled.results;
     let settled = settle(answers, &fresh);
+    if loaded.config.reuse == Reuse::Nothing {
+        Ground::failed(loaded, &jobs, observed, scope, repo, &fresh);
+    }
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
         ground.look_again(&mut answered);
     }

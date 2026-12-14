@@ -38,12 +38,13 @@ impl Ignored {
         held.is_some() && held == path.to_str().and_then(|path| now.files.get(path))
     }
 
-    /// Whether `path` counts by its content, or lies in a folder that counts whole.
+    /// Whether `path` counts by its content, or lies in a folder that counts by what was installed
+    /// there. In any other folder a file that does not count by itself does not count at all.
     pub fn answers_for(&self, path: &Path) -> bool {
         let file = path.to_str().and_then(|path| self.files.get(path));
         match file {
             Some(digest) => *digest != named(),
-            None => self.folders.iter().any(|folder| path.starts_with(folder)),
+            None => self.packages.iter().any(|folder| path.starts_with(folder)),
         }
     }
 

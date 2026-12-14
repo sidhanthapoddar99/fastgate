@@ -448,6 +448,141 @@ fn an_incomplete_config_watch_cannot_certify_a_check() {
     }
 }
 
+/// The configs that stop a TypeScript unit when its own call reads them.
+const BROKEN: [&str; 3] = [
+    "{",
+    r#"{"extends":"./missing"}"#,
+    r#"{"extends":"@missing/config"}"#,
+];
+
+#[test]
+fn a_broken_config_that_tsc_does_not_read_stops_no_unit() {
+    for config in BROKEN {
+        let p = Project::new(
+            Tool::Tsc,
+            &[
+                ("app/a.ts", "const a = 1;"),
+                ("app/tsconfig.json", "{}"),
+                ("app/fixtures/tsconfig.json", config),
+                ("app/fixtures/a.ts", ""),
+                ("other/tsconfig.json", config),
+                ("tsconfig.json", config),
+            ],
+        );
+        std::os::unix::fs::symlink("fixtures", p.root().join("app/link")).unwrap();
+        let linked = p.root().join("app/fixtures/deep");
+        std::fs::create_dir(&linked).unwrap();
+        std::os::unix::fs::symlink("../tsconfig.json", linked.join("tsconfig.json")).unwrap();
+        p.set("fixtures/deep/a.ts", "");
+        let mut unit = p.unit(Tool::Tsc, &[], &[]);
+        let nearest = p.run(&unit);
+        assert_eq!(nearest.status(), Status::Passed, "{:?}", nearest.problems());
+        // A unit that names its project does not read the `tsconfig.json` beside it.
+        p.set("tsconfig.json", config);
+        p.set("tsconfig.build.json", "{}");
+        unit.project_file = Some("tsconfig.build.json".into());
+        let named = p.run(&unit);
+        assert_eq!(named.status(), Status::Passed, "{:?}", named.problems());
+    }
+}
+
+#[test]
+fn a_unit_without_a_project_takes_the_nearest_config_above_it() {
+    for config in BROKEN {
+        let p = Project::new(
+            Tool::Tsc,
+            &[("app/a.ts", "const a = 1;"), ("tsconfig.json", config)],
+        );
+        let result = p.run(&p.unit(Tool::Tsc, &[], &[]));
+        assert_eq!(codes(&result), ["FG9004"], "{config}");
+        let cause = &result.problems()[0].cause;
+        assert!(
+            cause.contains("incomplete for `tsconfig.json`: "),
+            "{cause}"
+        );
+        assert!(p.calls().is_empty());
+    }
+}
+
+#[test]
+fn a_nearer_config_that_appears_while_tsc_runs_stops_the_check() {
+    let p = Project::new(
+        Tool::Tsc,
+        &[("app/a.ts", "const a = 1;"), ("tsconfig.json", "{}")],
+    );
+    let unit = p.unit(Tool::Tsc, &[], &[]);
+    assert_eq!(p.run(&unit).status(), Status::Passed);
+    let native = crate::common::fake(Tool::Tsc)
+        .replace("exit 0 ;; esac", "echo {} > tsconfig.json; exit 0 ;; esac");
+    p.set("fake.sh", &native);
+    assert_eq!(p.run(&unit).status(), Status::NotRun);
+}
+
+#[test]
+fn a_refused_chain_names_the_config_at_fault_and_the_reason() {
+    let p = Project::new(
+        Tool::Tsc,
+        &[
+            ("app/a.ts", "const a = 1;"),
+            ("app/tsconfig.json", r#"{"extends":"./base.json"}"#),
+            ("app/base.json", r#"{"extends":"@missing/config"}"#),
+        ],
+    );
+    let result = p.run(&p.unit(Tool::Tsc, &[], &[]));
+    let cause = &result.problems()[0].cause;
+    let said =
+        "incomplete for `app/tsconfig.json`: `app/base.json`: a package-form TypeScript extends";
+    assert!(cause.contains(said), "{cause}");
+}
+
+/// What a referenced project checks is not in the report, so its configs cannot matter to a pass.
+#[test]
+fn a_project_with_references_is_never_certified() {
+    let p = Project::new(
+        Tool::Tsc,
+        &[
+            ("app/a.ts", "const a = 1;"),
+            (
+                "app/tsconfig.json",
+                r#"{"references":[{"path":"../other"}]}"#,
+            ),
+            ("other/tsconfig.json", "{"),
+        ],
+    );
+    let options = r#"{"compilerOptions":{}"#;
+    let shown = format!(r#"{options},"references":[{{"path":"../other"}}]"#);
+    p.set(
+        "fake.sh",
+        &crate::common::fake(Tool::Tsc).replace(options, &shown),
+    );
+    let result = p.run(&p.unit(Tool::Tsc, &[], &[]));
+    assert_eq!(codes(&result), ["FG9004"]);
+    let cause = &result.problems()[0].cause;
+    assert!(cause.contains("a referenced project"), "{cause}");
+}
+
+#[test]
+fn only_the_configs_above_its_folder_can_stop_mypy() {
+    let plugins = "[tool.mypy]\nplugins = ['late']\n";
+    for config in ["[", plugins] {
+        let source = ("app/pkg/a.py", "pass\n");
+        let p = Project::new(
+            Tool::Mypy,
+            &[
+                source,
+                ("app/pkg/pyproject.toml", config),
+                ("app/pkg/mypy.ini", "[mypy]\nplugins = late\n"),
+            ],
+        );
+        let unit = p.unit(Tool::Mypy, &["pkg"], &[]);
+        let beside = p.run(&unit);
+        assert_eq!(beside.status(), Status::Passed, "{:?}", beside.problems());
+        let p = Project::new(Tool::Mypy, &[source, ("pyproject.toml", config)]);
+        let above = p.run(&unit);
+        assert_eq!(above.status(), Status::NotRun, "{config}");
+    }
+}
+
 #[test]
 fn a_typescript_manifest_in_extends_must_have_a_complete_chain() {
     let p = Project::new(

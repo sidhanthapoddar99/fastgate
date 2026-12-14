@@ -1,10 +1,10 @@
 //! Inputs a changed-only plan cannot compare with Git or a prior recorded result.
 
+use fastgate_base::fs::link::within;
 use fastgate_workspace::config::{EXTRA_FILE, LOCAL_FILE, LayerKind, Loaded};
 use fastgate_workspace::select::{Changes, SelectionKind, UnverifiedInput};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::ffi::OsString;
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 pub(super) type Inputs = BTreeMap<String, BTreeSet<String>>;
 
@@ -170,59 +170,11 @@ fn accounted_for(
                 .any(|changed| relative.starts_with(changed))
         })
     };
+    // A changed ordinary directory can be the former location of a tracked link.
+    let same = |path: &Path, link: bool| !touched(path) && (!link || known(path));
     known(&resolved)
         && !touched(&resolved)
-        && walk_links(root, declared, known, touched).as_ref() == Some(&resolved)
-}
-
-/// Check each component in order, even those a later parent component takes off the path.
-/// A changed ordinary directory can be the former location of a tracked link.
-fn walk_links(
-    root: &Path,
-    declared: &Path,
-    known: impl Fn(&Path) -> bool,
-    touched: impl Fn(&Path) -> bool,
-) -> Option<PathBuf> {
-    let mut pending: VecDeque<_> = components(declared.strip_prefix(root).ok()?).collect();
-    let mut at = root.to_path_buf();
-    let mut hops = 0;
-    while let Some(next) = pending.pop_front() {
-        if next == ".." {
-            if at == root || !at.pop() {
-                return None;
-            }
-            continue;
-        }
-        at.push(next);
-        if touched(&at) {
-            return None;
-        }
-        if !at.symlink_metadata().ok()?.is_symlink() {
-            continue;
-        }
-        hops += 1;
-        if hops > 40 || !known(&at) {
-            return None;
-        }
-        let target = at.read_link().ok()?;
-        at.pop();
-        let rest = if target.is_absolute() {
-            at = root.to_path_buf();
-            target.strip_prefix(root).ok()?
-        } else {
-            &target
-        };
-        for part in components(rest).rev() {
-            pending.push_front(part);
-        }
-    }
-    Some(at)
-}
-
-fn components(path: &Path) -> impl DoubleEndedIterator<Item = OsString> + '_ {
-    path.components()
-        .filter(|part| !matches!(part, std::path::Component::CurDir))
-        .map(|part| part.as_os_str().to_owned())
+        && within(root, declared, same).as_ref() == Some(&resolved)
 }
 
 fn external(path: &Path, root: &Path, target: &str, inputs: &mut Inputs) {

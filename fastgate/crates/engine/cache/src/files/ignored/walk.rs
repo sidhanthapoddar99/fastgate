@@ -48,6 +48,8 @@ pub(super) struct Walk<'a> {
     repo: &'a Repo,
     pub(super) folders: Vec<Folder>,
     pub(super) packages: Packages,
+    /// The folders that count by what was installed there.
+    pub(super) installed: Vec<String>,
     /// Folders and files that nobody watches.
     pub(super) unwatched: Vec<PathBuf>,
     /// Every folder that counts and is empty or holds a file of its own, also one whose files do
@@ -71,6 +73,7 @@ impl<'a> Walk<'a> {
             repo,
             folders: Vec::new(),
             packages: Packages::default(),
+            installed: Vec::new(),
             unwatched: Vec::new(),
             counted: Vec::new(),
             entries: 0,
@@ -217,9 +220,11 @@ impl<'a> Walk<'a> {
                 let none = BTreeSet::new();
                 let generated = node::installed(self.look, path, &none, &mut self.packages)?;
                 next.extend(generated.into_iter().map(|path| (path, Take::Whole)));
+                self.installed.push(path.to_owned());
             }
             Kind::Python if whole || self.wanted.python => {
                 python::environment(self.look, Path::new(path), &mut self.packages)?;
+                self.installed.push(path.to_owned());
             }
             Kind::Vendor => {
                 for marker in VENDOR {

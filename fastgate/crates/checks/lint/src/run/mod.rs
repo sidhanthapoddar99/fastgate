@@ -61,6 +61,8 @@ pub struct Control<'a> {
 pub struct CommandBaseline {
     pub identities: Snapshot,
     pub units: BTreeMap<String, BTreeSet<String>>,
+    /// Those names of each unit that are its config files.
+    pub configs: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// Whether a language owns the tool and knows its inputs whole before it runs.

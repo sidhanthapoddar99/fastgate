@@ -122,24 +122,29 @@ A `tsc`, `mypy` or `ty` unit keeps its pass when it ran over its full scope and 
 nothing, not even a note. Its key holds:
 
 - the content of the files its tool opens. For `tsc` these are TypeScript, JavaScript
-  and JSON files, and for `mypy` and `ty` Python files and stubs. A config file counts
-  whatever its ending. A Rust edit therefore starts no typecheck;
+  and JSON files and patches of packages, and for `mypy` and `ty` Python files and
+  stubs. A config of the unit counts whatever its ending. A Rust or README edit
+  therefore starts no typecheck;
 - the name of every other file. A new, renamed or deleted file of any kind makes the
   unit run, because an import may now lead elsewhere;
+- each link by the text it points at. A file that `tsc` reads through one counts where
+  it lies in the checkout;
 - the packages in `node_modules` for `tsc`, and those of the Python environment for
   `mypy` and `ty`;
 - the tool, the unit's settings, the user's own config of the tool, and every variable.
 
 After a run fastgate compares the files that the tool read with the key. When the tool
-read one outside the checkout that the key does not hold, the unit stores no pass and
-`cache.why` names the file. A path in `tsconfig.json`, `mypy_path` or `PYTHONPATH` that
-leads out of the checkout does that on every run.
+read one that the key does not hold, such as one outside the checkout, in a cache or in
+Cargo's `target`, the unit stores no pass and `cache.why` names the file. A path in
+`tsconfig.json`, `mypy_path` or `PYTHONPATH` that leads out of the checkout does that
+on every run.
 
-`fastgate typecheck` has no `--no-cache`: run the gate with it, or set
-`cache-inputs = "never"` on the unit. The rest is as for a target: the second look,
-one check in a hundred, FG6036 and FG6037. `cache-inputs = "declared"` makes the key
-of a unit no narrower, and an `ignore` rule takes nothing out of it. A unit whose tool
-reads a file that `[cache] exclude` names stores no pass.
+`--no-cache` on `gate` or `typecheck` runs every unit fresh, and `cache-inputs =
+"never"` one unit always. The rest is as for a target: a unit with a finding under
+`--no-cache` loses its pass for the same files, and the second look, one check in a
+hundred, FG6036 and FG6037 work alike. `cache-inputs = "declared"` makes the key of a
+unit no narrower, and an `ignore` rule takes nothing out of it. A unit whose tool reads
+a file that `[cache] exclude` names stores no pass.
 
 ## What no key holds
 

@@ -15,6 +15,8 @@ pub(crate) const MAX_CHAIN: usize = 32;
 pub(crate) struct Chain {
     pub(crate) used: Vec<PathBuf>,
     pub(crate) missing: Vec<PathBuf>,
+    /// The config that was read last, so a fault can name it.
+    pub(crate) at: Option<PathBuf>,
 }
 
 /// Collects the inherited configs and absent preferred spellings that affect resolution.
@@ -32,11 +34,12 @@ pub(crate) fn extended(
         if chain.used.len() + chain.missing.len() > MAX_CHAIN {
             return Err(format!("more than {MAX_CHAIN} configs extend each other"));
         }
+        chain.at = Some(path.clone());
         let Some(text) = read(&path)? else {
             if path == config && !explicit {
                 continue;
             }
-            return Err("an inherited config is missing".into());
+            return Err("the file is missing".into());
         };
         let next = match python::configs::extends(tool, &path, &text)
             .or_else(|| js::configs::extends(tool, &path, &text, &mut chain.missing))

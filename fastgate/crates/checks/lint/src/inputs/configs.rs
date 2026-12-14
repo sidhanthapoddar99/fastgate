@@ -1,7 +1,7 @@
 //! Config files to watch for edits during a check, including known names and inherited settings.
 
 use crate::tools::{self, chains};
-use fastgate_workspace::check::Unit;
+use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -11,6 +11,11 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<St
         return language.configs(unit, root, files);
     }
     let mut watched = BTreeSet::new();
+    // mypy takes one config, the nearest from its working folder up, and none beside a source.
+    let files = match unit.tool {
+        Tool::Mypy => &[],
+        _ => files,
+    };
     let dirs = folders(root, &unit.cwd(root), files);
     let names = tools::config_names(unit.tool);
     let defaults = dirs
@@ -33,18 +38,23 @@ pub fn resolve(unit: &Unit, root: &Path, files: &[String]) -> Result<BTreeSet<St
             project.as_ref() == Some(&path),
             &mut chain,
         );
-        let chain = chain
+        let names = chain
             .used
             .iter()
             .chain(&chain.missing)
             .map(|path| shown(root, path));
-        if complete.is_err() {
-            let known: Vec<_> = std::iter::once(candidate.clone()).chain(chain).collect();
+        if let Err(why) = complete {
+            let known: Vec<_> = std::iter::once(candidate.clone()).chain(names).collect();
             super::snapshot::check_configs(root, &known)?;
-            return Err(format!("the config watch is incomplete for `{candidate}`"));
+            let place = chain.at.as_ref().map(|path| shown(root, path));
+            let place = place.filter(|place| *place != candidate);
+            let place = place.map_or_else(String::new, |place| format!("`{place}`: "));
+            return Err(format!(
+                "the config watch is incomplete for `{candidate}`: {place}{why}"
+            ));
         }
         watched.insert(candidate);
-        watched.extend(chain);
+        watched.extend(names);
     }
     Ok(watched)
 }

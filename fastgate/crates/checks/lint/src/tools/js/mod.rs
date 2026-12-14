@@ -38,10 +38,10 @@ pub(crate) fn command(tool: Tool) -> Option<(&'static [&'static str], &'static [
     })
 }
 
-/// The files tsc opens. `extends` can name a config of any kind, which the config watch finds.
+/// The files that count for tsc. `extends` can name a config of any kind, which the config watch finds.
 pub(crate) fn pass_reads(tool: Tool) -> Option<PassReads> {
     (tool == Tool::Tsc).then_some(PassReads {
-        endings: inventory::KINDS,
+        endings: inventory::COUNTED,
         names: &[],
         node: true,
     })

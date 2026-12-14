@@ -159,3 +159,27 @@ fn a_worktree_of_the_same_commit_shares_the_pass() {
         }
     }
 }
+
+/// Nobody reads the file here, but an import may lead to it, as to any other JSON file.
+#[test]
+fn a_broken_config_elsewhere_stops_no_unit_and_still_counts() {
+    let project = Project::new();
+    project.write("web/fixtures/tsconfig.json", "{");
+    project.write("web/tsconfig.lib.json", "{");
+    project.settled("ts", "broken configs that no call reads");
+    project.write(
+        "web/fixtures/tsconfig.json",
+        "{ \"extends\": \"./missing\" }",
+    );
+    project.settled("ts", "the content of the broken config");
+    project.write("web/tsconfig.json", "{");
+    let (doc, exit) = project.check("ts");
+    assert_eq!(exit, 3, "{doc}");
+    let said = &doc["diagnostics"][0];
+    assert_eq!(said["code"], "FG9004", "{doc}");
+    let cause = said["cause"].as_str().unwrap_or_default();
+    assert!(
+        cause.contains("`web/tsconfig.json`: invalid TypeScript config"),
+        "{cause}"
+    );
+}
