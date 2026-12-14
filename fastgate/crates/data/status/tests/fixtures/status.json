@@ -51,6 +51,11 @@
     "target": "api",
     "class": "suite",
     "priority": "normal",
+    "started_by": {
+     "kind": "agent",
+     "name": "Claude Code",
+     "session": "1f2e3d4c5b6a7988"
+    },
     "threads": 12,
     "memory": 19327352832,
     "memory_now": 9663676416,
@@ -71,6 +76,11 @@
     "target": "fastgate",
     "class": "edit",
     "priority": "normal",
+    "started_by": {
+     "kind": "agent",
+     "name": "Claude Code",
+     "session": "1f2e3d4c5b6a7988"
+    },
     "threads": 3,
     "memory": 4294967296,
     "memory_now": null,
@@ -93,6 +103,11 @@
     "target": "web",
     "class": "suite",
     "priority": "normal",
+    "started_by": {
+     "kind": "agent",
+     "name": "Claude Code",
+     "session": "1f2e3d4c5b6a7988"
+    },
     "threads_min": 8,
     "threads_max": 16,
     "memory": 21474836480,
@@ -109,6 +124,11 @@
     "target": "parity",
     "class": "suite",
     "priority": "normal",
+    "started_by": {
+     "kind": "agent",
+     "name": "Claude Code",
+     "session": "1f2e3d4c5b6a7988"
+    },
     "threads_min": 4,
     "threads_max": 4,
     "memory": 2147483648,
@@ -456,6 +476,9 @@
     "worktree": "/work/studio/.worktrees/slot-2",
     "command": "gate",
     "result": "failed",
+    "started_by": {
+     "kind": "person"
+    },
     "started_ms": 1764590070000,
     "commit": "4bae43e3",
     "filter": null,

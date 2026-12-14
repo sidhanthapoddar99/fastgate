@@ -21,7 +21,13 @@ pub(in crate::pages::now) fn cells(cx: &Cx<'_>, w: &Waiting, widths: &[u16]) -> 
         t.span(Role::Accent, "○"),
         t.span(Role::Text, " waiting"),
     ])];
-    row.extend(names(cx, &w.project, &w.target, &w.worktree, widths));
+    row.extend(names(
+        cx,
+        (&w.project, &w.target),
+        &w.worktree,
+        &w.started_by,
+        widths,
+    ));
     if cx.width == Width::Compact {
         let room = usize::from(widths.get(4).copied().unwrap_or(0));
         row.push(Line::raw(waits_for(cx, q, w, &waited, room)));

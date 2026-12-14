@@ -139,6 +139,7 @@
             "normal"
           ]
         },
+        "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "threads": {
           "type": "integer",
           "minimum": 0
@@ -233,6 +234,7 @@
             "normal"
           ]
         },
+        "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "threads_min": {
           "type": "integer",
           "minimum": 0

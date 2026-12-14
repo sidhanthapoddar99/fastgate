@@ -29,15 +29,21 @@ pub(in crate::pages::now) fn cells(
     let gone = live::gone(q, cx.now_ms);
     let cells = |at: usize| usize::from(widths.get(at).copied().unwrap_or(0));
     let mut row = vec![state(t, q, r)];
-    row.extend(names(cx, &r.project, &r.target, &r.worktree, widths));
+    row.extend(names(
+        cx,
+        (&r.project, &r.target),
+        &r.worktree,
+        &r.started_by,
+        widths,
+    ));
     row.push(progress(
         t,
         r,
         all,
         gone,
-        widths.get(4).copied().unwrap_or(0),
+        widths.get(row.len()).copied().unwrap_or(0),
     ));
-    row.push(Line::from(left(t, r, gone, cells(5))));
+    row.push(Line::from(left(t, r, gone, cells(row.len()))));
     let wide = cx.width == Width::Wide;
     if cx.width > Width::Compact {
         row.push(threads(t, r, wide));

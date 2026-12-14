@@ -58,12 +58,14 @@ pub fn project_of(store: &mut Store, worktree: &str) -> fastgate_diag::Result<Op
 fn insert_command(tx: &Transaction<'_>, c: &Command) -> rusqlite::Result<()> {
     let parts = c.parts.as_ref().ok();
     let part = |f: fn(&super::Parts) -> Duration| parts.map(|p| nanos(f(p)));
+    let (starter, agent, session) = c.started_by.parts();
     tx.prepare_cached(
         "INSERT INTO command_run (id, project, started_ms, command, worktree, commit_id, fastgate,
            exit, whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns, parts_reason,
-           filter, wait_reason, args, wait_kind, edited, grant_bytes, saved_ms)
+           filter, wait_reason, args, wait_kind, edited, grant_bytes, saved_ms, started_by, agent,
+           agent_session)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18,
-           ?19, ?20, ?21, ?22)",
+           ?19, ?20, ?21, ?22, ?23, ?24, ?25)",
     )?
     .execute(params![
         c.id,
@@ -90,6 +92,9 @@ fn insert_command(tx: &Transaction<'_>, c: &Command) -> rusqlite::Result<()> {
         c.edited,
         c.grant_bytes.map(clamp),
         c.saved_ms,
+        starter,
+        agent,
+        session,
     ])?;
     let ended_ms = c
         .started_ms

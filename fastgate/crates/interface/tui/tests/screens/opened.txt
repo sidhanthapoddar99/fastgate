@@ -1,7 +1,7 @@
 === a gate that failed at 80 by 24 ===
  1 Now [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
 
- Runs › studio gate in slot-3, Fri 16:48                     ✗ failed in 3m 26s
+ Runs › studio gate in slot-3, Fri 16:48, by Antigravity     ✗ failed in 3m 26s
  ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161
    rename returns 200 (left 404, right 200)   in projects::rename_returns_200
  ! 2 files changed while it ran, so this result is for older code.
@@ -26,7 +26,7 @@
 === a gate that failed at 120 by 40 ===
  fastgate  1 Now ●3 [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
 
- Runs › studio gate in slot-3, Fri 16:48, commit 4be19c2                                             ✗ failed in 3m 26s
+ Runs › studio gate in slot-3, Fri 16:48, by Antigravity, commit 4be19c2                             ✗ failed in 3m 26s
 
  ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161
    rename returns 200 (left 404, right 200)   in projects::rename_returns_200
@@ -67,7 +67,7 @@
 === a gate that failed at 160 by 48 ===
  fastgate  1 Now ●3 [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                                                         dev-desktop · 14:32:07
 
- Runs › studio gate in slot-3, Fri 16:48, commit 4be19c2                                                                                     ✗ failed in 3m 26s
+ Runs › studio gate in slot-3, Fri 16:48, by Antigravity, commit 4be19c2                                                                     ✗ failed in 3m 26s
 
  ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161
    rename returns 200 (left 404, right 200)   in projects::rename_returns_200
@@ -116,7 +116,7 @@
 === a gate that passed at 80 by 24 ===
  1 Now [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
 
- Runs › fastgate gate in slot-4, 14:19                       ✓ passed in 3m 12s
+ Runs › fastgate gate in slot-4, 14:19, by Claude Code       ✓ passed in 3m 12s
  WHOLE TIME         TESTS                  WRITTEN           MOST MEMORY
  3m 12s             2,310 passed           5.2 GB            9.3 of 24.0 GiB
  no usual time yet  6 skipped              to disk           by fastgate
@@ -141,7 +141,7 @@
 === a check that could not run at 80 by 24 ===
  1 Now [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
 
- Runs › cswap gate in main, 13:48                               ! not run in 6s
+ Runs › cswap gate in main, 13:48, by you                       ! not run in 6s
  ! gate could not run
    uv was not found on PATH
  WHOLE TIME         TESTS                  WRITTEN           MOST MEMORY
@@ -166,7 +166,7 @@
 === a gate that reused everything at 80 by 24 ===
  1 Now [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1    14:32:07
 
- Runs › studio gate in slot-3, 13:31                            ✓ passed in 14s
+ Runs › studio gate in slot-3, 13:31, by Antigravity            ✓ passed in 14s
  WHOLE TIME         TESTS                  WRITTEN           MOST MEMORY
  14s                —                      —                 —
  no usual time yet  every target was reu…  no target ran     no target ran
@@ -191,7 +191,7 @@
 === its log alone at 120 by 40 ===
  fastgate  1 Now ●3 [2 Runs] 3 Errors ✗2  4 Speed  5 Disk  6 Improve  7 Setup !1                 dev-desktop · 14:32:07
 
- Log of api · studio gate in slot-3, Fri 16:48                                            lines 4,096 to 4,130 of 4,188
+ Log of api · studio gate in slot-3, Fri 16:48, by Antigravity                            lines 4,096 to 4,130 of 4,188
  4,096
  4,097    ---- projects::rename_returns_200 ----
  4,098  ✗ thread 'projects::rename_returns_200' panicked at crates/api/tests/projects.rs:161:9:

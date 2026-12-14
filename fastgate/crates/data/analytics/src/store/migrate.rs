@@ -32,6 +32,7 @@ pub(crate) const NATIVE_TIMINGS_SCHEMA: u32 = 7;
 pub(crate) const COMMANDS_SCHEMA: u32 = 9;
 pub(crate) const ASKED_SCHEMA: u32 = 10;
 pub(crate) const SAVED_SCHEMA: u32 = 11;
+pub(crate) const STARTER_SCHEMA: u32 = 12;
 
 /// Every step, oldest first. Step 1 creates `meta`, where the oldest usable schema lives.
 pub const MIGRATIONS: &[Migration] = &[
@@ -89,6 +90,11 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration {
         version: SAVED_SCHEMA,
         sql: SAVED,
+        oldest_usable: 4,
+    },
+    Migration {
+        version: STARTER_SCHEMA,
+        sql: STARTER,
         oldest_usable: 4,
     },
 ];
@@ -344,6 +350,13 @@ ALTER TABLE command_run ADD COLUMN grant_bytes INTEGER;
 /// When the newest changed file was saved, as a command started.
 const SAVED: &str = "
 ALTER TABLE command_run ADD COLUMN saved_ms INTEGER;
+";
+
+/// Who started a command: the kind, and an agent's name and the key of its session.
+const STARTER: &str = "
+ALTER TABLE command_run ADD COLUMN started_by TEXT;
+ALTER TABLE command_run ADD COLUMN agent TEXT;
+ALTER TABLE command_run ADD COLUMN agent_session TEXT;
 ";
 
 /// The two numbers of a store.

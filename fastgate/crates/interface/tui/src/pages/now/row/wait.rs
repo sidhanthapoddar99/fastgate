@@ -7,7 +7,7 @@ use crate::fmt;
 use crate::pages::now::live::{self, Left, Starts};
 use crate::pages::now::say;
 use crate::pages::{Detail, Room};
-use crate::say::{fitting, wait};
+use crate::say::{fitting, starter, wait};
 use crate::theme::Role;
 use crate::widgets::{label, told_in};
 use fastgate_status::{QueueView, Running, Waiting};
@@ -41,7 +41,8 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, w: &Waiting, room: Room) -> Det
     lines.push(ended::copied(cx, "Full reason", command(w), room.width));
     lines.truncate(rows);
     let title = format!("{} {}", say::waiting(cx, w), standing(w));
-    Detail::new(cx, title, String::new(), lines)
+    let by = starter::by(&w.started_by).map(|by| format!("started {by}"));
+    Detail::new(cx, title, by.unwrap_or_default(), lines)
 }
 
 fn standing(w: &Waiting) -> String {

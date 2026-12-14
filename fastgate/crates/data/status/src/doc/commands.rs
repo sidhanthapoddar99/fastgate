@@ -1,6 +1,7 @@
 //! Every command the store keeps: what each cost, what failed, and the totals of each day.
 
 use super::Part;
+use fastgate_base::starter::Starter;
 use serde::{Deserialize, Serialize};
 
 /// The kept commands, every project.
@@ -60,6 +61,9 @@ pub struct CommandRun {
     /// The command's own arguments, after `run` or `gate`, with secrets hidden.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args: Option<Vec<String>>,
+    /// Who started it, `unknown` when it was not recorded.
+    #[serde(default)]
+    pub started_by: Starter,
     /// One sentence when files changed while the run went on, so its result is for older code.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edited: Option<String>,

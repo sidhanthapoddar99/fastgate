@@ -1,6 +1,6 @@
 //! What goes on at the moment: the machine, the queue, the last ten minutes and the disk.
 
-use super::{AGENT_KS, FASTGATE, GB, GIB, MINUTE, NOW, SECOND, STUDIO, days, tree};
+use super::{AGENT_KS, FASTGATE, GB, GIB, MINUTE, NOW, SECOND, STUDIO, days, starter, tree};
 use fastgate_status::{
     Budget, Clock, DiskDay, DiskFolder, DiskView, DiskWear, Disks, Machine, OnDisks, Part, Point,
     Pressure, QueueView, Running, Share, ShareRow, Waiting,
@@ -97,6 +97,7 @@ fn running(
         target: target.into(),
         class: "suite".into(),
         priority: "normal".into(),
+        started_by: starter(slot),
         threads,
         memory: gib(memory),
         memory_now: Some(gib(held)),
@@ -121,6 +122,7 @@ fn web() -> Waiting {
         target: "web".into(),
         class: "suite".into(),
         priority: "normal".into(),
+        started_by: starter("slot-2"),
         threads_min: 4,
         threads_max: 8,
         memory: 12 * GIB,
@@ -147,6 +149,7 @@ fn fastgate() -> Waiting {
         run: "1a2417b5e31-43d40".into(),
         project: FASTGATE.into(),
         worktree: tree(FASTGATE, "slot-1").into(),
+        started_by: starter("slot-1"),
         target: "fastgate".into(),
         threads_min: 8,
         threads_max: 16,

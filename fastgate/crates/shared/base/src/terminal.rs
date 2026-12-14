@@ -17,6 +17,33 @@ pub fn leads_foreground() -> Option<bool> {
     None
 }
 
+/// How a command came to its terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Typed {
+    /// An interactive shell started it, or the script or pipeline it is in, as a job.
+    AtPrompt,
+    /// It has a terminal, and no shell gave it a job there, as under a program that opens a
+    /// terminal for one command.
+    Unclear,
+    NoTerminal,
+}
+
+/// Whether this command was typed at a prompt. A shell with job control gives each job a process
+/// group of its own, and a command that a program starts stays in the group that leads the session.
+pub fn typed() -> Typed {
+    #[cfg(unix)]
+    return match std::fs::File::open("/dev/tty") {
+        Err(_) => Typed::NoTerminal,
+        Ok(_) if rustix::process::getsid(None) == Ok(rustix::process::getpgrp()) => Typed::Unclear,
+        Ok(_) => Typed::AtPrompt,
+    };
+    #[cfg(windows)]
+    match std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+        true => Typed::AtPrompt,
+        false => Typed::NoTerminal,
+    }
+}
+
 /// Stops this process as Ctrl+Z does and returns once a shell lets it go on. The caller's own
 /// thread gets the signal, so nothing after the call runs before the stop. Where no shell could
 /// let it go on, the system ignores the signal and this returns at once.

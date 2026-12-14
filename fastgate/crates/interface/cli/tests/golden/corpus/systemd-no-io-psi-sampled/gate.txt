@@ -22,6 +22,7 @@ exit: Some(0)
   "base_ref": null,
   "base": null,
   "root": "<project>",
+  "started_by": "<starter>",
   "lease": "<gate-run>",
   "rungs": [
     {
@@ -122,6 +123,7 @@ exit: Some(0)
         "exit_code": 0,
         "run_id": "<gate-run>",
         "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>",
+        "started_by": "<starter>",
         "base": null,
         "no_work": null,
         "stopped": null,
@@ -263,6 +265,7 @@ exit: Some(0)
   "base_ref": null,
   "base": null,
   "root": "<project>",
+  "started_by": "<starter>",
   "lease": "<gate-run>",
   "rungs": [
     {
@@ -371,6 +374,7 @@ exit: Some(0)
         "exit_code": 0,
         "run_id": "<gate-run>",
         "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>",
+        "started_by": "<starter>",
         "base": null,
         "no_work": null,
         "stopped": null,
@@ -524,6 +528,7 @@ exit: Some(1)
   "base_ref": null,
   "base": null,
   "root": "<project>",
+  "started_by": "<starter>",
   "lease": "<gate-run>",
   "rungs": [
     {
@@ -624,6 +629,7 @@ exit: Some(1)
         "exit_code": 1,
         "run_id": "<gate-run>",
         "run_dir": "<home>/fastgate/logs/<project-name>-<hex>-<hex>/<gate-run>",
+        "started_by": "<starter>",
         "base": null,
         "no_work": null,
         "stopped": {
@@ -838,6 +844,7 @@ exit: Some(3)
   "base_ref": null,
   "base": null,
   "root": "<project>",
+  "started_by": "<starter>",
   "lease": null,
   "rungs": [
     {

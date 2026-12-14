@@ -7,12 +7,22 @@
 use super::super::supervisor::fault;
 use crate::frame::spec::Failure;
 use fastgate_base::os_str::{Unit, ascii, ascii_units, from_units, to_units};
+use fastgate_base::starter::Starter;
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 const HANDOFF: &str = "__gate-worktree";
 const DISPLAY_HANDOFF: &str = "__display-term";
+const STARTER_HANDOFF: &str = "__started-by";
+
+/// What a process takes from the private pairs in front of its arguments.
+#[derive(Default)]
+struct Handed {
+    worktree: Option<OsString>,
+    display: Option<OsString>,
+    starter: Option<OsString>,
+}
 
 /// The encoded worktree this process hands on, once it resolved or took one.
 static KEPT: OnceLock<OsString> = OnceLock::new();
@@ -37,14 +47,13 @@ fn parse(value: &OsStr) -> Option<(u32, PathBuf)> {
 
 /// The worktree this process must take instead of resolving its name.
 pub(super) fn inherited(worker: bool) -> Result<Option<PathBuf>, Failure> {
-    let (value, _, _) = invocation();
-    take(value.as_deref(), worker, std::process::id())
+    let (handed, _) = invocation();
+    take(handed.worktree.as_deref(), worker, std::process::id())
 }
 
 /// The `(TERM, COLORTERM)` display hint handed across a self-restart, if present.
 pub(crate) fn display_term() -> Option<(String, String)> {
-    let (_, display, _) = invocation();
-    let raw = display?;
+    let raw = invocation().0.display?;
     raw.to_str().map(fastgate_base::env::decode_display_term)
 }
 
@@ -56,39 +65,45 @@ pub(crate) fn display_handoff_args(term: Option<&str>, colorterm: Option<&str>) 
     }
 }
 
-fn invocation() -> (
-    Option<OsString>,
-    Option<OsString>,
-    impl Iterator<Item = OsString>,
-) {
+/// Who started the command, as the process that started or restarted this one found it.
+pub(crate) fn started_by() -> Option<Starter> {
+    serde_json::from_str(invocation().0.starter?.to_str()?).ok()
+}
+
+/// Hidden arguments that tell who started the command. A restart loses the variables that an agent
+/// set, and a worker runs under a service manager on some hosts.
+pub(crate) fn starter_handoff_args() -> [OsString; 2] {
+    let starter = serde_json::to_string(Starter::of_this_process()).expect("it serializes");
+    [STARTER_HANDOFF.into(), starter.into()]
+}
+
+fn invocation() -> (Handed, impl Iterator<Item = OsString>) {
     parse_invocation(std::env::args_os().skip(1))
 }
 
 fn parse_invocation(
     args: impl IntoIterator<Item = OsString>,
-) -> (
-    Option<OsString>,
-    Option<OsString>,
-    impl Iterator<Item = OsString>,
-) {
+) -> (Handed, impl Iterator<Item = OsString>) {
     let mut args = args.into_iter().peekable();
-    let mut worktree = None;
-    let mut display = None;
-    loop {
-        if worktree.is_none() && args.next_if(|arg| arg == HANDOFF).is_some() {
-            worktree = args.next();
-        } else if display.is_none() && args.next_if(|arg| arg == DISPLAY_HANDOFF).is_some() {
-            display = args.next();
-        } else {
-            break;
+    let mut handed = Handed::default();
+    for _ in 0..3 {
+        let pairs = [
+            (HANDOFF, &mut handed.worktree),
+            (DISPLAY_HANDOFF, &mut handed.display),
+            (STARTER_HANDOFF, &mut handed.starter),
+        ];
+        for (name, slot) in pairs {
+            if slot.is_none() && args.next_if(|arg| arg == name).is_some() {
+                *slot = args.next();
+            }
         }
     }
-    (worktree, display, args)
+    (handed, args)
 }
 
-/// The arguments after argv[0] and any private handoff pairs (worktree and display hint).
+/// The arguments after argv[0] and any private handoff pairs.
 pub(crate) fn replay_args() -> impl Iterator<Item = OsString> {
-    invocation().2
+    invocation().1
 }
 
 fn take(value: Option<&OsStr>, worker: bool, pid: u32) -> Result<Option<PathBuf>, Failure> {
@@ -134,7 +149,7 @@ pub(super) fn current_dir() -> Result<PathBuf, Failure> {
 
 #[cfg(test)]
 mod tests {
-    use super::{display_handoff_args, parse, parse_invocation, take, value};
+    use super::{display_handoff_args, parse, parse_invocation, starter_handoff_args, take, value};
     use fastgate_base::os_str::{NEVER_UNICODE, from_units, to_units};
     use std::ffi::{OsStr, OsString};
     use std::path::PathBuf;
@@ -188,16 +203,19 @@ mod tests {
     }
 
     #[test]
-    fn display_handoff_is_stripped_from_replay_args() {
+    fn private_pairs_are_stripped_from_replay_args() {
         let mut argv: Vec<OsString> = vec!["__gate-worktree".into(), "7:/tmp/slot".into()];
         argv.extend(display_handoff_args(
             Some("xterm-256color"),
             Some("truecolor"),
         ));
+        argv.extend(starter_handoff_args());
         argv.extend(["run".into(), "rust".into()]);
-        let (worktree, display, replay) = parse_invocation(argv);
-        assert_eq!(worktree.as_deref(), Some(OsStr::new("7:/tmp/slot")));
-        let decoded = display
+        let (handed, replay) = parse_invocation(argv);
+        assert!(handed.starter.is_some());
+        assert_eq!(handed.worktree.as_deref(), Some(OsStr::new("7:/tmp/slot")));
+        let decoded = handed
+            .display
             .as_deref()
             .and_then(OsStr::to_str)
             .map(fastgate_base::env::decode_display_term);

@@ -47,6 +47,11 @@ pub(super) const WORDS: &[(&str, &str)] = &[
         "Searched with `/`, this word finds the runs of the worktree you are in.",
     ),
     (
+        "By",
+        "Who started it: an agent such as Claude Code, you at a terminal, a CI server or a \
+         script. Searched with `/`, the name finds its runs.",
+    ),
+    (
         "Reused",
         "Test targets whose earlier pass still counts, because no declared input had changed.",
     ),

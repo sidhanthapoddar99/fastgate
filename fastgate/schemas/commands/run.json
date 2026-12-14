@@ -22,6 +22,7 @@
         "run_dir": {
           "type": "string"
         },
+        "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "base": {
           "type": [
             "string",

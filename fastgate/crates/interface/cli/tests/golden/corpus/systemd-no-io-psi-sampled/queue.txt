@@ -115,10 +115,10 @@ budget: 16 threads and 128.0 GiB; the reserve keeps 0 threads and 0 B free; floo
 process containment: systemd user scopes
 
 running (1):
-  full  <project-name>-<hex>  .<project-name>  exec (edit)  16 threads, 32.0 MiB, using <bytes>  for <dur>
+  full  <project-name>-<hex>  .<project-name>  exec (edit)  16 threads, 32.0 MiB, using <bytes>  for <dur>, started by <starter>
 
 waiting (1):
-  1. next  <project-name>-<hex>  .<project-name>  exec (edit)  waited <dur>: it needs 2 threads and 0 are free
+  1. next  <project-name>-<hex>  .<project-name>  exec (edit)  waited <dur>, started by <starter>: it needs 2 threads and 0 are free
 next: fastgate queue why
 --- stderr
 
@@ -156,6 +156,7 @@ exit: Some(0)
         "target": "exec",
         "class": "edit",
         "priority": "normal",
+        "started_by": "<starter>",
         "threads": 16,
         "memory": 33554432,
         "memory_now": <live>,
@@ -173,6 +174,7 @@ exit: Some(0)
         "target": "exec",
         "class": "edit",
         "priority": "normal",
+        "started_by": "<starter>",
         "threads_min": 2,
         "threads_max": 2,
         "memory": 33554432,
@@ -226,6 +228,7 @@ exit: Some(0)
         "target": "exec",
         "class": "edit",
         "priority": "normal",
+        "started_by": "<starter>",
         "threads_min": 2,
         "threads_max": 2,
         "memory": 33554432,
@@ -280,6 +283,7 @@ exit: Some(0)
         "target": "exec",
         "class": "edit",
         "priority": "normal",
+        "started_by": "<starter>",
         "threads": 16,
         "memory": 33554432,
         "memory_now": <live>,

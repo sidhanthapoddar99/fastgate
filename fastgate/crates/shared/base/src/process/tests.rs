@@ -1,5 +1,23 @@
 use super::*;
 
+#[test]
+fn the_process_above_is_this_ones_parent() {
+    let (above, _) = ancestors();
+    let nearest = above.first().expect("a parent");
+    assert_eq!(Some(nearest.pid), Identity::parent_pid().expect("read"));
+    assert!(!nearest.program.is_empty());
+}
+
+#[test]
+fn a_program_kept_by_its_version_has_the_name_of_its_folder() {
+    let name = |path: &str| program_name(std::path::Path::new(path));
+    assert_eq!(
+        name("/u/share/claude/versions/2.1.346").as_deref(),
+        Some("claude")
+    );
+    assert_eq!(name("/bin/zsh").as_deref(), Some("zsh"));
+}
+
 #[cfg(target_os = "linux")]
 mod linux {
     use super::*;

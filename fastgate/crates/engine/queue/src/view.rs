@@ -5,6 +5,7 @@ use crate::admit::plan_observed;
 use crate::machine::procs;
 use crate::store::{CpuWindow, Damaged, Liveness, liveness};
 use fastgate_base::RunId;
+use fastgate_base::starter::Starter;
 use fastgate_base::time::now_ms;
 use fastgate_schedule::model::Machine;
 use fastgate_schedule::model::{Budget, Class, Priority, Ticket};
@@ -64,6 +65,8 @@ pub struct Running {
     pub target: String,
     pub class: Class,
     pub priority: Priority,
+    /// Who started the command it belongs to.
+    pub started_by: Starter,
     pub threads: u32,
     pub memory: u64,
     /// What its cgroup measures now, when it names one.
@@ -104,6 +107,7 @@ impl Running {
             target: ticket.who.target.clone(),
             class: ticket.who.class,
             priority: ticket.who.priority,
+            started_by: ticket.who.started_by.clone(),
             threads: live.lease.grant.threads,
             memory: live.lease.grant.memory,
             memory_now: live.memory_now,
@@ -130,6 +134,8 @@ pub struct Waiting {
     pub target: String,
     pub class: Class,
     pub priority: Priority,
+    /// Who started the command it belongs to.
+    pub started_by: Starter,
     pub threads_min: u32,
     pub threads_max: u32,
     pub memory: u64,
@@ -417,6 +423,7 @@ fn waiting_row(t: &Ticket, verdict: &Verdict, now: u64) -> Waiting {
         target: t.who.target.clone(),
         class: t.who.class,
         priority: t.who.priority,
+        started_by: t.who.started_by.clone(),
         threads_min: t.ask.threads_min,
         threads_max: t.ask.threads_max,
         memory: t.ask.memory,
@@ -499,6 +506,7 @@ mod tests {
             target: "t".into(),
             class: Class::Suite,
             priority: Priority::Normal,
+            started_by: Starter::Person,
             threads_min: 1,
             threads_max: 1,
             memory: 1,

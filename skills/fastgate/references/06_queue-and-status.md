@@ -8,7 +8,7 @@ A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thre
 
 | Command | Shows |
 |---|---|
-| `fastgate queue` | what runs and what waits, in every project |
+| `fastgate queue` | what runs and what waits, in every project, and who started each: an agent, you, CI or a script |
 | `fastgate queue why <run>` | what a waiting run waits for, and behind which runs |
 | `fastgate status --machine` | the queue, the load on CPU, memory and disks, recent runs, and what fastgate can use on this machine |
 | `fastgate tui` | the same as a live view |

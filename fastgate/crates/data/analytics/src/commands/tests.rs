@@ -52,6 +52,7 @@ fn command(id: &str, started_ms: i64) -> Command {
         started_ms,
         command: "run".into(),
         args: None,
+        started_by: Starter::Unknown,
         worktree: "/w".into(),
         commit: None,
         filter: None,
@@ -409,6 +410,7 @@ fn a_store_that_only_the_build_before_wrote_is_read_whole() {
     };
     assert_eq!((&command.args, &command.edited), (&None, &None));
     assert_eq!(command.grant_bytes, None);
+    assert_eq!(command.started_by, Starter::Unknown);
 }
 
 #[test]
@@ -613,6 +615,7 @@ fn what_was_written_reads_back_whole() {
     c.args = Some(vec!["--set".into(), "a = \"b c\"".into()]);
     c.edited = Some("Files changed.".into());
     c.grant_bytes = Some(1 << 33);
+    c.started_by = Starter::from_parts(Some("agent"), Some("Codex".into()), Some("1f".into()));
     c.exit = 1;
     c.parts = Ok(Parts {
         waited: ms(1_000),

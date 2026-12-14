@@ -76,6 +76,7 @@ pub(crate) fn worker_args_for(
         .map(|seed| serde_json::to_string(&seed))
         .transpose()?;
     Ok(std::iter::once(exe.into_os_string())
+        .chain(crate::commands::gate::starter_handoff_args())
         .chain(trace_seed.into_iter().flat_map(|seed| {
             [
                 OsString::from(fastgate_base::trace::ARG_MARKER),
@@ -96,6 +97,9 @@ pub(crate) fn worker_args_for(
 pub(crate) fn main() -> std::process::ExitCode {
     if let Some((term, colorterm)) = crate::commands::gate::display_term() {
         fastgate_base::env::set_display_term(term, colorterm);
+    }
+    if let Some(starter) = crate::commands::gate::started_by() {
+        starter.take_over();
     }
     let mut args: Vec<OsString> = std::env::args_os()
         .take(1)

@@ -1,6 +1,7 @@
 //! A request turned into the ticket the queue writes for it: the asking process, the disk policy
 //! and the budget the caller may accept, stamped with the time it asked.
 
+use fastgate_base::starter::Starter;
 use fastgate_base::time::now_ms;
 use fastgate_schedule::model::{Budget, DiskPolicy, FORMAT, Priority, Ticket, WaitingPolicy, Who};
 use fastgate_schedule::request::Request;
@@ -25,6 +26,7 @@ pub(crate) fn from_request(
             pid,
             pid_start,
             boot_id,
+            started_by: Starter::of_this_process().clone(),
         },
         ask: request.ask,
         cap: request.cap,

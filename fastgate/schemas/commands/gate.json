@@ -13,6 +13,7 @@
         "base_ref": { "type": ["string", "null"] },
         "base": { "type": ["string", "null"] },
         "root": { "type": ["string", "null"] },
+        "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "lease": { "type": ["string", "null"], "description": "The gate's admitted machine lease, or null before admission." },
         "run_id": { "type": "string", "description": "The gate's ID. Only in the report that `fastgate last` reads." },
         "text": { "type": "string", "description": "The result as text, with every failure. Only in the report that `fastgate last` reads." },

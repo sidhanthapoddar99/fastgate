@@ -17,7 +17,7 @@
    13:48      ! not run   cswap      gate            6s   uv was not…         —
    … 9 more, the newest 16 are listed
 
- ▌ studio gate in slot-2, 14:27
+ ▌ studio gate in slot-2, 14:27, by Claude Code
    Time         no usual time yet
    Run it again fastgate gate --all                                    c copies
 
@@ -33,25 +33,25 @@
  in slot-2, 2 minutes ago     41 failed, 3 not run …  was 1m 31s before      3 not measured         from 507 passes
 
    · waited in line   ░ got ready   ▓ built   █ tested   ▒ finished up   the newest 16 are listed
-   Started    Result      Project    What ran    Worktree    Whole time  Where the time went            Wrote    Reused
-   14:27      ✓ passed    studio     gate        slot-2        2m 41s    ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    8.4 GB    4 of 5
-   14:24      ✗ failed    studio     web         slot-3           58s    1 of 183: timed out after…    1.9 GB    0 of 1
-   14:19      ✓ passed    fastgate   gate        slot-4        3m 12s    ·····░▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒    5.2 GB  11 of 12
-   14:11      ✓ passed    fastgate   fastgate    slot-4        2m 52s    ░▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    5.9 GB    0 of 1
-   14:02      ✗ failed    studio     api         slot-2        2m 20s    3 of 1,212: create return…    6.9 GB    0 of 1
-   13:55      ✓ passed    agent-ks   gate        main             24s    ░░░██████████████████████▒    300 MB    3 of 4
-   13:48      ! not run   cswap      gate        main              6s    uv was not found on PATH           —         —
-   13:40      ✓ passed    docs-site  gate        main             11s    ░░░░░███████████████████▒▒    1.0 GB    1 of 2
-   13:31      ✓ passed    studio     gate        slot-3           14s    ░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒         —    6 of 6
-   13:12      ✗ failed    studio     api         slot-2        2m 31s    3 of 1,212: create return…    7.3 GB    0 of 1
-   Fri 18:20  ✓ passed    studio     vector      slot-1        1m 44s    ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒    6.2 GB    0 of 1
- ▌ Fri 16:48  ✗ failed !  studio     gate        slot-3        3m 26s    3 of 1,395: rename return…   11.4 GB    3 of 5
-   Fri 15:21  ✗ failed    fastgate   lint        slot-1           21s    unused variable: `grant`        0 GB         —
-   Thu 17:05  ✓ passed    studio     gate        slot-3        2m 50s    ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒    8.9 GB    3 of 5
-   Thu 16:40  ✓ passed    studio     gate        slot-3        2m 44s    ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB    3 of 5
-   Thu 15:20  ✓ passed    studio     gate        slot-3        2m 40s    ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB    3 of 5
+   Started    Result      Project    What ran    Worktree  By           Time   Where the time went      Wrote    Reused
+   14:27      ✓ passed    studio     gate        slot-2    Claude     2m 41s   ·░▓▓▓▓▓▓▓▓▓▓▓██████▒    8.4 GB    4 of 5
+   14:24      ✗ failed    studio     web         slot-3    Agy           58s   1 of 183: timed out…    1.9 GB    0 of 1
+   14:19      ✓ passed    fastgate   gate        slot-4    Claude     3m 12s   ····░▓▓▓▓▓▓▓▓▓▓████▒    5.2 GB  11 of 12
+   14:11      ✓ passed    fastgate   fastgate    slot-4    Claude     2m 52s   ░▓▓▓▓▓▓▓▓▓█████████▒    5.9 GB    0 of 1
+   14:02      ✗ failed    studio     api         slot-2    Claude     2m 20s   3 of 1,212: create …    6.9 GB    0 of 1
+   13:55      ✓ passed    agent-ks   gate        main      you           24s   ░░█████████████████▒    300 MB    3 of 4
+   13:48      ! not run   cswap      gate        main      you            6s   uv was not found on…         —         —
+   13:40      ✓ passed    docs-site  gate        main      you           11s   ░░░░██████████████▒▒    1.0 GB    1 of 2
+   13:31      ✓ passed    studio     gate        slot-3    Agy           14s   ░░░░░░░░░░░░░░░░▒▒▒▒         —    6 of 6
+   13:12      ✗ failed    studio     api         slot-2    Claude     2m 31s   3 of 1,212: create …    7.3 GB    0 of 1
+   Fri 18:20  ✓ passed    studio     vector      slot-1    Codex      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███▒    6.2 GB    0 of 1
+ ▌ Fri 16:48  ✗ failed !  studio     gate        slot-3    Agy        3m 26s   3 of 1,395: rename …   11.4 GB    3 of 5
+   Fri 15:21  ✗ failed    fastgate   lint        slot-1    Codex         21s   unused variable: `g…      0 GB         —
+   Thu 17:05  ✓ passed    studio     gate        slot-3    Agy        2m 50s   ·░▓▓▓▓▓▓▓▓▓▓███████▒    8.9 GB    3 of 5
+   Thu 16:40  ✓ passed    studio     gate        slot-3    Agy        2m 44s   ░▓▓▓▓▓▓▓▓▓▓████████▒    8.9 GB    3 of 5
+   Thu 15:20  ✓ passed    studio     gate        slot-3    Agy        2m 40s   ░▓▓▓▓▓▓▓▓▓▓████████▒    8.9 GB    3 of 5
 
- ▌ studio gate in slot-3, Fri 16:48                                                           ✗ 3 of 1,395 tests failed
+ ▌ studio gate in slot-3, Fri 16:48, by Antigravity                                           ✗ 3 of 1,395 tests failed
    Why          rename returns 200 (left 404, right 200)                               crates/api/tests/projects.rs:161
    Time         24s more than the usual 2m 44s + 18s wait
    Run it again fastgate gate                                                                               c copies it
@@ -74,25 +74,25 @@
  in slot-2, 2 minutes ago     41 failed, 3 not run …  was 1m 31s before      3 not measured         from 507 passes
 
    · waited in line   ░ got ready   ▓ built   █ tested   ▒ finished up   the newest 16 are listed
-   Started    Result      Project        What ran        Worktree        Whole time  Where the time went          Wrote    Reused  Threads     Memory     Usual
-   14:27      ✓ passed    studio         gate            slot-2            2m 41s    ··░▓▓▓▓▓▓▓▓▓▓▓▓▓███████▒    8.4 GB    4 of 5      9.6   11.6 GiB         —
-   14:24      ✗ failed    studio         web             slot-3               58s    1 of 183: timed out aft…    1.9 GB    0 of 1      9.0    6.0 GiB         —
-   14:19      ✓ passed    fastgate       gate            slot-4            3m 12s    ·····░▓▓▓▓▓▓▓▓▓▓▓▓█████▒    5.2 GB  11 of 12     27.6    9.3 GiB         —
-   14:11      ✓ passed    fastgate       fastgate        slot-4            2m 52s    ░▓▓▓▓▓▓▓▓▓▓▓███████████▒    5.9 GB    0 of 1     14.2    9.1 GiB         —
-   14:02      ✗ failed    studio         api             slot-2            2m 20s    3 of 1,212: create retu…    6.9 GB    0 of 1      9.4   11.4 GiB         —
-   13:55      ✓ passed    agent-ks       gate            main                 24s    ░░░████████████████████▒    300 MB    3 of 4      9.0    2.2 GiB         —
-   13:48      ! not run   cswap          gate            main                  6s    uv was not found on PATH         —         —        —          —         —
-   13:40      ✓ passed    docs-site      gate            main                 11s    ░░░░██████████████████▒▒    1.0 GB    1 of 2      2.0    0.8 GiB         —
-   13:31      ✓ passed    studio         gate            slot-3               14s    ░░░░░░░░░░░░░░░░░░░▒▒▒▒▒         —    6 of 6        —          —         —
-   13:12      ✗ failed    studio         api             slot-2            2m 31s    3 of 1,212: create retu…    7.3 GB    0 of 1      9.4   11.5 GiB         —
-   Fri 18:20  ✓ passed    studio         vector          slot-1            1m 44s    ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒    6.2 GB    0 of 1      8.0    7.7 GiB         —
- ▌ Fri 16:48  ✗ failed !  studio         gate            slot-3            3m 26s    3 of 1,395: rename retu…   11.4 GB    3 of 5     12.2   13.1 GiB    2m 44s
-   Fri 15:21  ✗ failed    fastgate       lint            slot-1               21s    unused variable: `grant`      0 GB         —     20.0    4.4 GiB         —
-   Thu 17:05  ✓ passed    studio         gate            slot-3            2m 50s    ·░▓▓▓▓▓▓▓▓▓▓▓▓█████████▒    8.9 GB    3 of 5     13.0   11.2 GiB         —
-   Thu 16:40  ✓ passed    studio         gate            slot-3            2m 44s    ░▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒    8.9 GB    3 of 5     13.0   11.2 GiB         —
-   Thu 15:20  ✓ passed    studio         gate            slot-3            2m 40s    ░▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒    8.9 GB    3 of 5     13.1   11.2 GiB         —
+   Started    Result      Project      What ran      Worktree    By          Whole time  Where the time went      Wrote    Reused  Threads     Memory     Usual
+   14:27      ✓ passed    studio       gate          slot-2      Claude        2m 41s    ·░▓▓▓▓▓▓▓▓▓▓▓██████▒    8.4 GB    4 of 5      9.6   11.6 GiB         —
+   14:24      ✗ failed    studio       web           slot-3      Agy              58s    1 of 183: timed out…    1.9 GB    0 of 1      9.0    6.0 GiB         —
+   14:19      ✓ passed    fastgate     gate          slot-4      Claude        3m 12s    ····░▓▓▓▓▓▓▓▓▓▓████▒    5.2 GB  11 of 12     27.6    9.3 GiB         —
+   14:11      ✓ passed    fastgate     fastgate      slot-4      Claude        2m 52s    ░▓▓▓▓▓▓▓▓▓█████████▒    5.9 GB    0 of 1     14.2    9.1 GiB         —
+   14:02      ✗ failed    studio       api           slot-2      Claude        2m 20s    3 of 1,212: create …    6.9 GB    0 of 1      9.4   11.4 GiB         —
+   13:55      ✓ passed    agent-ks     gate          main        you              24s    ░░█████████████████▒    300 MB    3 of 4      9.0    2.2 GiB         —
+   13:48      ! not run   cswap        gate          main        you               6s    uv was not found on…         —         —        —          —         —
+   13:40      ✓ passed    docs-site    gate          main        you              11s    ░░░░██████████████▒▒    1.0 GB    1 of 2      2.0    0.8 GiB         —
+   13:31      ✓ passed    studio       gate          slot-3      Agy              14s    ░░░░░░░░░░░░░░░░▒▒▒▒         —    6 of 6        —          —         —
+   13:12      ✗ failed    studio       api           slot-2      Claude        2m 31s    3 of 1,212: create …    7.3 GB    0 of 1      9.4   11.5 GiB         —
+   Fri 18:20  ✓ passed    studio       vector        slot-1      Codex         1m 44s    ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███▒    6.2 GB    0 of 1      8.0    7.7 GiB         —
+ ▌ Fri 16:48  ✗ failed !  studio       gate          slot-3      Agy           3m 26s    3 of 1,395: rename …   11.4 GB    3 of 5     12.2   13.1 GiB    2m 44s
+   Fri 15:21  ✗ failed    fastgate     lint          slot-1      Codex            21s    unused variable: `g…      0 GB         —     20.0    4.4 GiB         —
+   Thu 17:05  ✓ passed    studio       gate          slot-3      Agy           2m 50s    ·░▓▓▓▓▓▓▓▓▓▓███████▒    8.9 GB    3 of 5     13.0   11.2 GiB         —
+   Thu 16:40  ✓ passed    studio       gate          slot-3      Agy           2m 44s    ░▓▓▓▓▓▓▓▓▓▓████████▒    8.9 GB    3 of 5     13.0   11.2 GiB         —
+   Thu 15:20  ✓ passed    studio       gate          slot-3      Agy           2m 40s    ░▓▓▓▓▓▓▓▓▓▓████████▒    8.9 GB    3 of 5     13.1   11.2 GiB         —
 
- ▌ studio gate in slot-3, Fri 16:48                                                                                                   ✗ 3 of 1,395 tests failed
+ ▌ studio gate in slot-3, Fri 16:48, by Antigravity                                                                                   ✗ 3 of 1,395 tests failed
    Why          rename returns 200 (left 404, right 200)                                                                       crates/api/tests/projects.rs:161
    Time         24s more than the usual 2m 44s + 18s wait
    Run it again fastgate gate                                                                                                                       c copies it
@@ -118,28 +118,28 @@
 
  How did each run go, and where did its time go?                                                                                                                             Last 7 days · all projects
 
- LAST RUN                     RUNS                    USUAL WHOLE TIME       WRITTEN TO DISK        TESTS NOT REPEATED  ▌ studio gate in slot-3, Fri 16:48                    ✗ 3 of 1,395 tests failed
+ LAST RUN                     RUNS                    USUAL WHOLE TIME       WRITTEN TO DISK        TESTS NOT REPEATED  ▌ studio gate in slot-3, Fri 16:48, by Antigravity    ✗ 3 of 1,395 tests failed
  ✓ 2m 41s, studio gate        338, 87% passed         1m 48s                 at least 1,402 GB      6h 40m                Why          rename returns 200 (left 404,…  crates/api/tests/projects.rs:161
  in slot-2, 2 minutes ago     41 failed, 3 not run …  was 1m 31s before      3 not measured         from 507 passes       Time         24s more than the usual 2m 44s + 18s wait
                                                                                                                           Run it again fastgate gate                                        c copies it
    · waited in line   ░ got ready   ▓ built   █ tested   ▒ finished up   the newest 16 are listed
-   Started    Result      Project    What ran    Worktree    Whole time  Where the time went            Wrote    Reused
-   14:27      ✓ passed    studio     gate        slot-2        2m 41s    ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    8.4 GB    4 of 5
-   14:24      ✗ failed    studio     web         slot-3           58s    1 of 183: timed out after…    1.9 GB    0 of 1
-   14:19      ✓ passed    fastgate   gate        slot-4        3m 12s    ·····░▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒    5.2 GB  11 of 12
-   14:11      ✓ passed    fastgate   fastgate    slot-4        2m 52s    ░▓▓▓▓▓▓▓▓▓▓▓▓████████████▒    5.9 GB    0 of 1
-   14:02      ✗ failed    studio     api         slot-2        2m 20s    3 of 1,212: create return…    6.9 GB    0 of 1
-   13:55      ✓ passed    agent-ks   gate        main             24s    ░░░██████████████████████▒    300 MB    3 of 4
-   13:48      ! not run   cswap      gate        main              6s    uv was not found on PATH           —         —
-   13:40      ✓ passed    docs-site  gate        main             11s    ░░░░░███████████████████▒▒    1.0 GB    1 of 2
-   13:31      ✓ passed    studio     gate        slot-3           14s    ░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒         —    6 of 6
-   13:12      ✗ failed    studio     api         slot-2        2m 31s    3 of 1,212: create return…    7.3 GB    0 of 1
-   Fri 18:20  ✓ passed    studio     vector      slot-1        1m 44s    ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒    6.2 GB    0 of 1
- ▌ Fri 16:48  ✗ failed !  studio     gate        slot-3        3m 26s    3 of 1,395: rename return…   11.4 GB    3 of 5
-   Fri 15:21  ✗ failed    fastgate   lint        slot-1           21s    unused variable: `grant`        0 GB         —
-   Thu 17:05  ✓ passed    studio     gate        slot-3        2m 50s    ·░▓▓▓▓▓▓▓▓▓▓▓▓▓▓█████████▒    8.9 GB    3 of 5
-   Thu 16:40  ✓ passed    studio     gate        slot-3        2m 44s    ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB    3 of 5
-   Thu 15:20  ✓ passed    studio     gate        slot-3        2m 40s    ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████████▒    8.9 GB    3 of 5
+   Started    Result      Project    What ran    Worktree  By           Time   Where the time went      Wrote    Reused
+   14:27      ✓ passed    studio     gate        slot-2    Claude     2m 41s   ·░▓▓▓▓▓▓▓▓▓▓▓██████▒    8.4 GB    4 of 5
+   14:24      ✗ failed    studio     web         slot-3    Agy           58s   1 of 183: timed out…    1.9 GB    0 of 1
+   14:19      ✓ passed    fastgate   gate        slot-4    Claude     3m 12s   ····░▓▓▓▓▓▓▓▓▓▓████▒    5.2 GB  11 of 12
+   14:11      ✓ passed    fastgate   fastgate    slot-4    Claude     2m 52s   ░▓▓▓▓▓▓▓▓▓█████████▒    5.9 GB    0 of 1
+   14:02      ✗ failed    studio     api         slot-2    Claude     2m 20s   3 of 1,212: create …    6.9 GB    0 of 1
+   13:55      ✓ passed    agent-ks   gate        main      you           24s   ░░█████████████████▒    300 MB    3 of 4
+   13:48      ! not run   cswap      gate        main      you            6s   uv was not found on…         —         —
+   13:40      ✓ passed    docs-site  gate        main      you           11s   ░░░░██████████████▒▒    1.0 GB    1 of 2
+   13:31      ✓ passed    studio     gate        slot-3    Agy           14s   ░░░░░░░░░░░░░░░░▒▒▒▒         —    6 of 6
+   13:12      ✗ failed    studio     api         slot-2    Claude     2m 31s   3 of 1,212: create …    7.3 GB    0 of 1
+   Fri 18:20  ✓ passed    studio     vector      slot-1    Codex      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███▒    6.2 GB    0 of 1
+ ▌ Fri 16:48  ✗ failed !  studio     gate        slot-3    Agy        3m 26s   3 of 1,395: rename …   11.4 GB    3 of 5
+   Fri 15:21  ✗ failed    fastgate   lint        slot-1    Codex         21s   unused variable: `g…      0 GB         —
+   Thu 17:05  ✓ passed    studio     gate        slot-3    Agy        2m 50s   ·░▓▓▓▓▓▓▓▓▓▓███████▒    8.9 GB    3 of 5
+   Thu 16:40  ✓ passed    studio     gate        slot-3    Agy        2m 44s   ░▓▓▓▓▓▓▓▓▓▓████████▒    8.9 GB    3 of 5
+   Thu 15:20  ✓ passed    studio     gate        slot-3    Agy        2m 40s   ░▓▓▓▓▓▓▓▓▓▓████████▒    8.9 GB    3 of 5
 
 
 

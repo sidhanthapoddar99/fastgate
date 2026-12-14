@@ -1,5 +1,6 @@
 use super::*;
 use crate::doc::{Budget, Clock, Waiting};
+use fastgate_base::starter::Starter;
 use std::path::PathBuf;
 
 pub(crate) fn view(running: Vec<Running>, waiting: Vec<Waiting>) -> QueueView {
@@ -31,6 +32,7 @@ pub(crate) fn holder(target: &str, usual_ms: Option<u64>, claim: bool) -> Runnin
         target: target.into(),
         class: "suite".into(),
         priority: "normal".into(),
+        started_by: Starter::Unknown,
         threads: 4,
         memory: 2 << 30,
         memory_now: None,
@@ -54,6 +56,7 @@ fn waiter(run: &str, place: usize, estimate_ms: Option<u64>) -> Waiting {
         target: "t".into(),
         class: "suite".into(),
         priority: "normal".into(),
+        started_by: Starter::Unknown,
         threads_min: 4,
         threads_max: 8,
         memory: 6 << 30,

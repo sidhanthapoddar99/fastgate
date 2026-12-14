@@ -1,6 +1,6 @@
 //! Commands and their targets from a few numbers each.
 
-use super::super::{GIB, SECOND, tree};
+use super::super::{GIB, SECOND, starter, tree};
 use super::log_of;
 use fastgate_status::{
     CaseCounts, CommandFailure, CommandParts, CommandRun, Cpu, Part, ReusedPass, TargetCost,
@@ -92,6 +92,7 @@ pub(super) fn run(
         wait_reason: (waited > 0).then(|| "needs 24.0 GiB, 8.1 GiB is free".into()),
         wait_kind: (waited > 0).then(|| "memory".into()),
         args: None,
+        started_by: starter(slot),
         edited: None,
         grant_bytes: Some(24 * GIB),
         targets,

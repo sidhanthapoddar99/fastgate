@@ -62,9 +62,7 @@ const BUILTIN: &[&str] = &[
     "_P9K_SSH_TTY",
     "_P9K_TTY",
     "MISE_SHELL",
-    // Agent sessions
-    "CLAUDECODE",
-    "AI_AGENT",
+    // Agent sessions, beyond the marks that name an agent
     "CLAUDE_PID",
     "CLAUDE_EFFORT",
     "CLAUDE_CONFIG_DIR",
@@ -72,17 +70,13 @@ const BUILTIN: &[&str] = &[
     "CLAUDE_PLUGIN_ROOT",
     "CLAUDE_PROJECT_DIR",
     "AGY_CLI_DISABLE_AUTO_UPDATE",
-    "GEMINI_CLI",
     // Codex per-session variables (never user settings such as CODEX_HOME or CODEX_API_KEY)
-    "CODEX_CI",
     "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
     "CODEX_MANAGED_BY_BUN",
     "CODEX_MANAGED_BY_NPM",
     "CODEX_MANAGED_BY_PNPM",
-    "CODEX_SANDBOX",
     "CODEX_SANDBOX_NETWORK_DISABLED",
     "CODEX_SHELL",
-    "CODEX_THREAD_ID",
     // Desktop and login sessions
     "DBUS_SESSION_BUS_ADDRESS",
     "DESKTOP_SESSION",
@@ -131,15 +125,16 @@ const NAME: &str = r"^[A-Za-z_][A-Za-z0-9_]*$";
 const RESERVED: &[&str] = &["HOME", "PATH"];
 const RESERVED_PREFIXES: &[&str] = &[fastgate_base::env::PREFIX, "FG_", "GIT_", "LD_", "XDG_"];
 
-pub fn strips(name: &OsStr, extra: &[String], pass: &[String]) -> bool {
-    name.to_str().is_some_and(|name| {
-        !pass.iter().any(|item| item == name)
-            && (BUILTIN.contains(&name)
-                || XDG_SESSION_EXCEPTIONS.contains(&name)
+pub fn strips(name: &OsStr, value: &OsStr, extra: &[String], pass: &[String]) -> bool {
+    name.to_str().is_some_and(|text| {
+        !pass.iter().any(|item| item == text)
+            && (BUILTIN.contains(&text)
+                || fastgate_base::starter::is_mark(name, value)
+                || XDG_SESSION_EXCEPTIONS.contains(&text)
                 || BUILTIN_PREFIXES
                     .iter()
-                    .any(|prefix| name.starts_with(prefix))
-                || extra.iter().any(|item| item == name))
+                    .any(|prefix| text.starts_with(prefix))
+                || extra.iter().any(|item| item == text))
     })
 }
 
@@ -238,7 +233,10 @@ mod tests {
             "JOURNAL_STREAM",
             "GATE_LID",
         ] {
-            assert!(strips(OsStr::new(name), &[], &[]), "{name} should strip");
+            assert!(
+                strips(OsStr::new(name), OsStr::new("1"), &[], &[]),
+                "{name} should strip"
+            );
         }
         for keep in [
             "PATH",
@@ -252,14 +250,19 @@ mod tests {
             "CUSTOM_VAR",
         ] {
             assert!(
-                !strips(OsStr::new(keep), &[], &[]),
+                !strips(OsStr::new(keep), OsStr::new("1"), &[], &[]),
                 "{keep} should not strip"
             );
         }
         let pass = vec!["SSH_AUTH_SOCK".to_owned(), "DISPLAY".to_owned()];
-        assert!(!strips(OsStr::new("SSH_AUTH_SOCK"), &[], &pass));
-        assert!(!strips(OsStr::new("DISPLAY"), &[], &pass));
-        assert!(strips(OsStr::new("TERM"), &[], &pass));
+        assert!(!strips(
+            OsStr::new("SSH_AUTH_SOCK"),
+            OsStr::new("1"),
+            &[],
+            &pass
+        ));
+        assert!(!strips(OsStr::new("DISPLAY"), OsStr::new("1"), &[], &pass));
+        assert!(strips(OsStr::new("TERM"), OsStr::new("1"), &[], &pass));
     }
 
     #[test]

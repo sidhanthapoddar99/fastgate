@@ -5,6 +5,7 @@ use crate::cx::{Cx, Gap, Width};
 use crate::fmt;
 use crate::model::runs::run_name;
 use crate::pages::{Column, Section};
+use crate::say::starter;
 
 /// The sections in their order on the screen.
 pub(super) const RUNNING: usize = 0;
@@ -56,9 +57,10 @@ pub(super) fn nothing(cx: &Cx<'_>) -> String {
     }
 }
 
-/// The cells of the state and of the three names. A longer name takes more room, up to a limit,
-/// and all sections have the same, so their columns stand under each other.
-struct Names([u16; 4]);
+/// The cells of the state, of the three names and of who started it, which a small screen leaves to
+/// the detail. A longer name takes more room, up to a limit, and all sections have the same, so
+/// their columns stand under each other.
+struct Names(Vec<u16>);
 
 impl Names {
     fn of(now: &Now, cx: &Cx<'_>) -> Self {
@@ -79,30 +81,32 @@ impl Names {
         let [project, target, tree] = longest.map(|n| u16::try_from(n).unwrap_or(u16::MAX));
         // `slot-12` cut to six cells would name another slot.
         Self(match cx.width {
-            Width::Compact => [
+            Width::Compact => vec![
                 9,
                 project.clamp(7, 9),
                 target.clamp(8, 10),
                 tree.clamp(6, 8),
             ],
-            Width::Full => [
+            Width::Full => vec![
                 9,
                 project.clamp(9, 12),
                 target.clamp(10, 15),
                 tree.clamp(8, 12),
+                starter::CELLS,
             ],
-            Width::Wide => [
+            Width::Wide => vec![
                 9,
                 project.clamp(14, 18),
                 target.clamp(16, 22),
                 tree.clamp(12, 16),
+                starter::CELLS,
             ],
         })
     }
 
-    fn columns(&self, heads: [&'static str; 4]) -> Vec<Column> {
-        let columns = heads.iter().zip(self.0);
-        columns.map(|(head, n)| Column::left(head, n)).collect()
+    fn columns(&self, heads: [&'static str; 5]) -> Vec<Column> {
+        let columns = heads.iter().zip(&self.0);
+        columns.map(|(head, n)| Column::left(head, *n)).collect()
     }
 
     fn named(&self, width: Width) -> Vec<Column> {
@@ -111,7 +115,7 @@ impl Names {
         } else {
             "Worktree"
         };
-        self.columns(["State", "Project", "Target", tree])
+        self.columns(["State", "Project", "Target", tree, "By"])
     }
 }
 
@@ -120,13 +124,13 @@ fn running(width: Width, names: &Names) -> Vec<Column> {
     columns.extend(match width {
         Width::Compact => vec![Column::rest("Progress"), Column::right("Left", 10)],
         Width::Full => vec![
-            Column::rest("Progress against its usual time"),
+            Column::rest("Progress of its usual time"),
             Column::right("Left", 13),
             Column::right("Threads", 7),
             Column::right("Memory", 9),
         ],
         Width::Wide => vec![
-            Column::rest("Progress against its usual time"),
+            Column::rest("Progress of its usual time"),
             Column::right("Left", 13),
             Column::right("Threads", 10),
             Column::right("Memory", 18),
@@ -141,7 +145,7 @@ fn waiting(width: Width, names: &Names, named: bool) -> Vec<Column> {
     let mut columns = if named {
         names.named(width)
     } else {
-        names.columns([""; 4])
+        names.columns([""; 5])
     };
     columns.extend([
         Column::rest("Why it waits"),
@@ -160,7 +164,7 @@ fn waiting(width: Width, names: &Names, named: bool) -> Vec<Column> {
 }
 
 fn ended(width: Width, names: &Names) -> Vec<Column> {
-    let mut columns = names.columns([""; 4]);
+    let mut columns = names.columns([""; 5]);
     columns.extend([Column::rest(""), Column::right("", 7), Column::right("", 6)]);
     if width > Width::Compact {
         columns.push(Column::left("", 14));

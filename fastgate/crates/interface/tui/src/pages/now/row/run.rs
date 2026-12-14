@@ -7,7 +7,7 @@ use crate::fmt;
 use crate::model::runs::run_worked;
 use crate::pages::now::say;
 use crate::pages::{Detail, Room};
-use crate::say::{fitting, list};
+use crate::say::{fitting, list, starter};
 use crate::theme::Role;
 use crate::widgets::bar::bar;
 use crate::widgets::{label, wrapped};
@@ -55,7 +55,11 @@ fn started(cx: &Cx<'_>, r: &Running) -> String {
     };
     let at = q.clock.read_at_ms.saturating_sub(r.running_ms);
     let at = i64::try_from(at).unwrap_or(i64::MAX);
-    format!("started {}", cx.facts.time.when(at))
+    let at = cx.facts.time.when(at);
+    match starter::by(&r.started_by) {
+        Some(by) => format!("started {at} {by}"),
+        None => format!("started {at}"),
+    }
 }
 
 /// What needs a person: the process that started it is gone, or the queue's own note.

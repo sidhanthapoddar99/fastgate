@@ -1,9 +1,9 @@
 //! macOS bodies: a birth is `pbi_start_tvsec` and `pbi_start_tvusec` from libproc, and a kqueue
 //! `NOTE_EXIT` filter wakes a wait.
 
-use super::{Alive, Birth, BootToken, Identity};
+use super::{Alive, Ancestor, Birth, BootToken, Identity};
 use libproc::libproc::bsd_info::BSDInfo;
-use libproc::libproc::proc_pid::pidinfo;
+use libproc::libproc::proc_pid::{name, pidinfo, pidpath};
 use nix::sys::event::{EvFlags, EventFilter, FilterFlag, KEvent, Kqueue};
 use rustix::process::Pid;
 use std::io;
@@ -32,6 +32,47 @@ fn gone(raw: i32) -> bool {
 
 pub(super) fn parent_pid() -> io::Result<Option<u32>> {
     Ok(rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32))
+}
+
+/// Each process is read as the walk reaches it.
+pub(super) struct Processes;
+
+impl Processes {
+    pub(super) fn now() -> io::Result<Self> {
+        Ok(Self)
+    }
+
+    /// The parent of `child`. `None` at the top, for one that is gone, and for a process of
+    /// another user, such as the `login` under a terminal window, whose parent stays private.
+    pub(super) fn above(&self, child: u32) -> io::Result<Option<Ancestor>> {
+        let raw = i32::try_from(child).map_err(io::Error::other)?;
+        let info = match pidinfo::<BSDInfo>(raw, 0) {
+            Ok(info) => info,
+            Err(_) if gone(raw) || of_another_user(raw) => return Ok(None),
+            Err(e) => {
+                return Err(io::Error::other(format!(
+                    "process {child} cannot be read: {e}"
+                )));
+            }
+        };
+        let pid = info.pbi_ppid;
+        if pid == 0 {
+            return Ok(None);
+        }
+        let raw = i32::try_from(pid).map_err(io::Error::other)?;
+        // The path of a program that was updated while it ran is not known any more.
+        let program = pidpath(raw)
+            .ok()
+            .and_then(|path| super::program_name(path.as_ref()))
+            .or_else(|| name(raw).ok())
+            .unwrap_or_default();
+        Ok(Some(Ancestor { pid, program }))
+    }
+}
+
+fn of_another_user(raw: i32) -> bool {
+    Pid::from_raw(raw)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::PERM))
 }
 
 pub(super) fn same_boot(_token: &BootToken) -> Option<bool> {

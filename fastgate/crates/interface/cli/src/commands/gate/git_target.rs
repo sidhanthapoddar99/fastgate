@@ -13,7 +13,9 @@ use crate::frame::spec::Failure;
 use clap::ArgMatches;
 use fastgate_workspace::git::Target;
 
-pub(crate) use handed::{display_handoff_args, display_term, handoff_args, replay_args};
+pub(crate) use handed::{
+    display_handoff_args, display_term, handoff_args, replay_args, started_by, starter_handoff_args,
+};
 
 /// Resolves `--git`, once per gate, and enters the worktree it names. A gate worker never
 /// resolves: it takes the worktree its supervisor resolved, or refuses.

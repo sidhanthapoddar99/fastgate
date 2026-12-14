@@ -2,7 +2,7 @@
 //! wakes a wait. A handle opened while the birth matches pins that process, so its ID cannot name
 //! another one while the handle is open.
 
-use super::{Birth, BootToken, Identity};
+use super::{Ancestor, Birth, BootToken, Identity};
 use std::io;
 use std::time::Instant;
 use winsafe::{HPROCESS, HPROCESSLIST, co, guard::CloseHandleGuard};
@@ -44,6 +44,53 @@ pub(super) fn parent_pid() -> io::Result<Option<u32>> {
         }
     }
     Ok(None)
+}
+
+/// One reading of the process list: each process's ID, its parent's and its program's file name.
+pub(super) struct Processes(Vec<(u32, u32, String)>);
+
+impl Processes {
+    pub(super) fn now() -> io::Result<Self> {
+        let mut list = HPROCESSLIST::CreateToolhelp32Snapshot(co::TH32CS::SNAPPROCESS, None)
+            .map_err(win_error)?;
+        let entries = list.iter_processes().map(|entry| {
+            let entry = entry.map_err(win_error)?;
+            Ok((
+                entry.th32ProcessID,
+                entry.th32ParentProcessID,
+                entry.szExeFile(),
+            ))
+        });
+        entries.collect::<io::Result<_>>().map(Self)
+    }
+
+    fn entry(&self, pid: u32) -> Option<&(u32, u32, String)> {
+        self.0.iter().find(|entry| entry.0 == pid)
+    }
+
+    /// The parent of `child`. `None` when it is gone, also when its ID now names a later process,
+    /// and for a process of another user, whose birth stays private.
+    pub(super) fn above(&self, child: u32) -> io::Result<Option<Ancestor>> {
+        let parent = self.entry(child).and_then(|entry| self.entry(entry.1));
+        let Some((pid, _, file)) = parent.filter(|parent| parent.0 != 0) else {
+            return Ok(None);
+        };
+        let birth = |pid| match birth_of(pid) {
+            Err(e) if e.kind() == io::ErrorKind::PermissionDenied => Ok(None),
+            read => read,
+        };
+        let (Some(born), Some(parent_born)) = (birth(child)?, birth(*pid)?) else {
+            return Ok(None);
+        };
+        if born.before(&parent_born) != Some(false) {
+            return Ok(None);
+        }
+        let file = file.to_ascii_lowercase();
+        Ok(Some(Ancestor {
+            pid: *pid,
+            program: file.strip_suffix(".exe").unwrap_or(&file).into(),
+        }))
+    }
 }
 
 pub(super) fn same_boot(_token: &BootToken) -> Option<bool> {

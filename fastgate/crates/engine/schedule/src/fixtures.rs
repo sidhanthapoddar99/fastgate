@@ -66,6 +66,7 @@ impl Ticket {
                 pid: 1,
                 pid_start: 1,
                 boot_id: None,
+                started_by: fastgate_base::starter::Starter::Unknown,
             },
             ask: fixed(threads, memory),
             cap: Cap::default(),

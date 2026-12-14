@@ -659,6 +659,8 @@ dependencies = [
  "regex",
  "rustix",
  "serde",
+ "serde_json",
+ "sha2",
  "sysctl",
  "tempfile",
  "winapi-util",

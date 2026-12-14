@@ -163,6 +163,19 @@
     }
   },
   "$defs": {
+    "starter": {
+      "type": "object",
+      "description": "Who started the command. A reader takes a kind it does not know as unknown.",
+      "required": ["kind"],
+      "properties": {
+        "kind": {
+          "enum": ["agent", "person", "ci", "script", "unknown"],
+          "description": "script is a command with no agent, no CI server and no terminal."
+        },
+        "name": { "type": "string", "description": "The agent, such as `Claude Code`. Only with the kind agent." },
+        "session": { "type": "string", "description": "A short key that is the same for every command of one agent process. Absent when only a variable named the agent." }
+      }
+    },
     "insight": {
       "type": "object",
       "additionalProperties": false,

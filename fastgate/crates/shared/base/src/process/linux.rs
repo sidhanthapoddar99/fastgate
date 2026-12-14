@@ -2,7 +2,7 @@
 //! a pidfd pins a process for a wait. Each read goes through the bounded reader, so a stalled
 //! `/proc` read cannot outlast its caller's cutoff.
 
-use super::{Birth, BootToken, Identity};
+use super::{Ancestor, Birth, BootToken, Identity};
 use crate::bounded_io;
 use crate::proc;
 use rustix::fd::OwnedFd;
@@ -130,6 +130,32 @@ pub(super) fn birth_of(pid: u32) -> io::Result<Option<Birth>> {
 
 pub(super) fn parent_pid() -> io::Result<Option<u32>> {
     Ok(rustix::process::getppid().map(|pid| pid.as_raw_nonzero().get() as u32))
+}
+
+/// Each process is read as the walk reaches it.
+pub(super) struct Processes;
+
+impl Processes {
+    pub(super) fn now() -> io::Result<Self> {
+        Ok(Self)
+    }
+
+    /// The parent of `child`. `None` at the top, and for one that is gone or hidden.
+    pub(super) fn above(&self, child: u32) -> io::Result<Option<Ancestor>> {
+        let stat = |pid| stat_text(pid, bounded_io::text).map_err(io::Error::other);
+        let Some(of_child) = stat(child)? else {
+            return Ok(None);
+        };
+        let parent = proc::Stat::parse(&of_child).and_then(|fields| fields.parent::<u32>());
+        let pid = parent.ok_or_else(|| io::Error::other(format!("process {child}: no parent")))?;
+        if pid == 0 {
+            return Ok(None);
+        }
+        Ok(stat(pid)?.map(|of_parent| Ancestor {
+            pid,
+            program: proc::command_name(&of_parent).unwrap_or_default().into(),
+        }))
+    }
 }
 
 pub(super) fn same_boot(token: &BootToken) -> Option<bool> {

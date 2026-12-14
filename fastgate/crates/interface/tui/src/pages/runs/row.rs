@@ -10,7 +10,7 @@ use crate::model::sum::Sum;
 use crate::pages::opened::timeline::lane;
 use crate::pages::opened::{facts, fault};
 use crate::pages::{Column, Item, RowKey, Val};
-use crate::say;
+use crate::say::{self, starter};
 use crate::theme::Role;
 use crate::widgets::{bar, cut, dash, ends};
 use fastgate_status::{CommandFailure, CommandRun, Commands};
@@ -64,6 +64,7 @@ fn item(cx: &Cx<'_>, run: &CommandRun, name: &str, written: &Sum) -> Item {
     find.extend(run.commit.as_deref());
     find.extend(run.filter.as_deref());
     find.extend(here.then_some("here"));
+    find.push(run.started_by.label());
     let find = find.join(" ").to_lowercase();
     let none = run.targets.is_empty() || written.unknown();
     Item {
@@ -100,14 +101,20 @@ pub(super) fn columns(width: Width, old: bool) -> Vec<Column> {
         ];
     }
     let wide = width == Width::Wide;
-    let name = |cells: u16| if wide { cells + 4 } else { cells };
+    let name = |cells: u16| if wide { cells + 2 } else { cells };
     let mut columns = vec![
         Column::left("Started", if old { 12 } else { 9 }),
         Column::left("Result", 10),
         Column::left("Project", name(9)),
         Column::left("What ran", name(10)),
         Column::left("Worktree", name(8)),
-        Column::right("Whole time", 12),
+        Column::left("By", starter::CELLS),
+        if wide {
+            Column::right("Whole time", 12)
+        } else {
+            // One for the mark of a slow run.
+            Column::right("Time ", 8)
+        },
         Column::rest("Where the time went"),
         Column::right("Wrote", 8),
         Column::right("Reused", 8),
@@ -144,8 +151,9 @@ pub(super) fn cells(
     ];
     if !compact {
         cells.push(text(names.worktree(&run.worktree)));
+        cells.push(starter::cell(t, &run.started_by));
     }
-    cells.push(whole(cx, row, run, compact));
+    cells.push(whole(cx, row, run));
     let bar_cells = widths.get(cells.len()).copied().unwrap_or(0);
     cells.push(instead(cx, run, bar_cells).unwrap_or_else(|| {
         Line::from(match run.parts.read() {
@@ -187,9 +195,9 @@ fn result(cx: &Cx<'_>, run: &CommandRun) -> Line<'static> {
 }
 
 /// The time, and a column for the mark of a slow run, so the digits stay under each other.
-fn whole(cx: &Cx<'_>, row: &Row, run: &CommandRun, compact: bool) -> Line<'static> {
+fn whole(cx: &Cx<'_>, row: &Row, run: &CommandRun) -> Line<'static> {
     let t = cx.theme;
-    let gap = if compact { "" } else { " " };
+    let gap = if cx.width == Width::Wide { " " } else { "" };
     Line::from(vec![
         Span::raw(format!("{}{gap}", fmt::took(run.whole_ms))),
         match say::usual::marked(run, row.usual_ms) {

@@ -95,9 +95,10 @@ fn environment_hints(loaded: &Loaded, hints: &mut Vec<String>) {
 
     let mut stripped = Vec::new();
     let mut unlisted = 0;
-    for (name, _) in std::env::vars_os() {
+    for (name, value) in std::env::vars_os() {
         let remove = strips(
             &name,
+            &value,
             &loaded.config.strip_session_env,
             &loaded.config.pass_env,
         );

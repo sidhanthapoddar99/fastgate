@@ -16,6 +16,7 @@ pub(crate) use saved::LastSave;
 
 use super::{rows, started::Started};
 use fastgate_analytics::commands::{Command, Measured, Span, split};
+use fastgate_base::starter::Starter;
 use fastgate_base::trace::TracePacket;
 use fastgate_store::{Home, ProjectId};
 use serde_json::Value;
@@ -208,6 +209,7 @@ pub(crate) fn of(
             saved_ms: origin.saved.known(),
             command: name.to_owned(),
             args: origin.args.clone(),
+            started_by: Starter::of_this_process().clone(),
             worktree: super::canonical_worktree(&origin.root)
                 .unwrap_or_else(|_| origin.root.clone())
                 .to_string_lossy()

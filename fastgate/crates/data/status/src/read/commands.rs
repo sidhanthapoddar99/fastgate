@@ -87,6 +87,7 @@ fn run(c: &kept::Command) -> CommandRun {
         wait_reason: c.wait_reason.clone(),
         wait_kind: c.wait_kind.clone(),
         args: c.args.clone(),
+        started_by: c.started_by.clone(),
         edited: c.edited.clone(),
         grant_bytes: c.grant_bytes,
         targets: c.targets.iter().map(target).collect(),

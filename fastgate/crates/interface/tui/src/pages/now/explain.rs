@@ -22,6 +22,11 @@ pub(super) const WORDS: &[(&str, &str)] = &[
          a fault by itself.",
     ),
     (
+        "By",
+        "Who started it: an agent such as Claude Code, you at a terminal, a CI server or a \
+         script.",
+    ),
+    (
         "Waiting",
         "Runs wait in line so that they never overload the machine. The first in line starts as \
          soon as what it needs is free.",

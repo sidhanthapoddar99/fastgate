@@ -11,11 +11,13 @@ const NAMES: [&str; 3] = ["alpha", "beta", "gamma"];
 
 /// Leaves nothing for fastgate to remove or set, so a run starts without restarting itself.
 fn without_session(cmd: &mut std::process::Command) {
-    for (name, _) in std::env::vars_os() {
+    for (name, value) in std::env::vars_os() {
         let locale = name
             .to_str()
             .is_some_and(fastgate_base::env::is_locale_name);
-        if locale || fastgate_workspace::config::session_environment::strips(&name, &[], &[]) {
+        if locale
+            || fastgate_workspace::config::session_environment::strips(&name, &value, &[], &[])
+        {
             cmd.env_remove(name);
         }
     }

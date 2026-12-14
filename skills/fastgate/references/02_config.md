@@ -365,7 +365,7 @@ fastgate removes variables that belong to one terminal or login session, because
 |---|---|
 | terminal and shell | `TERM`, `TERM_PROGRAM`, `COLORTERM`, `COLORFGBG`, `LS_COLORS`, `PAGER`, `LESS`, `SHLVL`, `PWD`, `OLDPWD`, and the variables of tmux, screen, Zellij and each terminal program |
 | editor | the `VSCODE_*` variables of its terminal, and `TERMINAL_EMULATOR` |
-| agent | `AI_AGENT`, `CLAUDECODE`, `CLAUDE_CODE_*`, `GEMINI_CLI`, `CODEX_SANDBOX`, `CODEX_THREAD_ID` and others that name one session. `CODEX_HOME` and `CODEX_API_KEY` stay |
+| agent | `AI_AGENT`, `CLAUDECODE`, `CLAUDE_CODE_*`, `GEMINI_CLI`, `CODEX_SANDBOX`, `CODEX_THREAD_ID` and others that name one session, and the variables by which other agents, such as Cursor, Copilot, Amp and Goose, say that they are there. `AGENT` goes only when it names a known agent. `CODEX_HOME` and `CODEX_API_KEY` stay |
 | desktop and login | `DISPLAY`, `WAYLAND_DISPLAY`, `XAUTHORITY`, `DBUS_SESSION_BUS_ADDRESS`, `SSH_AUTH_SOCK`, `SSH_CONNECTION`, `GPG_AGENT_INFO`, `XDG_SESSION_*` |
 | systemd | `INVOCATION_ID`, `JOURNAL_STREAM`, `MANAGERPID` |
 | locale | on Linux and macOS, `LANG`, `LANGUAGE` and `LC_*`, replaced by one `LC_ALL`: `C.UTF-8`, else `en_US.UTF-8`, else `C` |

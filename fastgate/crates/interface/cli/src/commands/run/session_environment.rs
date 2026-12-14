@@ -37,9 +37,9 @@ fn enter(config: &Config) -> Result<(), Failure> {
     });
     let pass_lc_all = passed("LC_ALL");
     let names: Vec<_> = std::env::vars_os()
-        .map(|(name, _)| name)
-        .filter(|name| {
-            session_environment::strips(name, &config.strip_session_env, &config.pass_env)
+        .filter(|(name, value)| {
+            let (extra, pass) = (&config.strip_session_env, &config.pass_env);
+            session_environment::strips(name, value, extra, pass)
                 || (locale.is_some()
                     && name.to_str().is_some_and(|n| {
                         let folded = fold_name(n.to_owned());
@@ -48,6 +48,7 @@ fn enter(config: &Config) -> Result<(), Failure> {
                             && (folded != "LC_ALL" || pass_other_locale)
                     }))
         })
+        .map(|(name, _)| name)
         .collect();
     let set_locale = locale
         .filter(|_| !pass_lc_all && !pass_other_locale)
@@ -68,6 +69,7 @@ fn enter(config: &Config) -> Result<(), Failure> {
         command
             .args(crate::commands::gate::handoff_args())
             .args(display_args)
+            .args(crate::commands::gate::starter_handoff_args())
             .args(
                 trace_seed
                     .iter()

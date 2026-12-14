@@ -2,7 +2,8 @@
 
 use super::{duration, lines, measured, parts, unsigned};
 use crate::commands::{Busy, Cases, Cause, Command, Failed, Phases, Reused, TargetCost};
-use crate::store::{ASKED_SCHEMA, SAVED_SCHEMA};
+use crate::store::{ASKED_SCHEMA, SAVED_SCHEMA, STARTER_SCHEMA};
+use fastgate_base::starter::Starter;
 use rusqlite::{Connection, Row, params};
 
 /// The newest `limit` commands that started before `before_ms`.
@@ -20,7 +21,7 @@ pub(super) fn recent(
     let mut statement = conn.prepare(&format!(
         "SELECT id, project, started_ms, command, worktree, commit_id, filter, fastgate, exit,
            whole_ns, waited_ns, ready_ns, built_ns, tested_ns, finished_ns, parts_reason,
-           wait_reason, {}, {}
+           wait_reason, {}, {}, {}
          FROM command_run WHERE started_ms < ?2 ORDER BY started_ms DESC, id DESC LIMIT ?1",
         newest(
             ASKED_SCHEMA,
@@ -28,6 +29,11 @@ pub(super) fn recent(
             "NULL, NULL, NULL, NULL"
         ),
         newest(SAVED_SCHEMA, "saved_ms", "NULL"),
+        newest(
+            STARTER_SCHEMA,
+            "started_by, agent, agent_session",
+            "NULL, NULL, NULL"
+        ),
     ))?;
     let limit = i64::try_from(limit).unwrap_or(i64::MAX);
     let mut out = statement
@@ -88,6 +94,11 @@ fn command(row: &Row<'_>) -> rusqlite::Result<Command> {
         args: row
             .get::<_, Option<String>>(17)?
             .and_then(|args| serde_json::from_str(&args).ok()),
+        started_by: Starter::from_parts(
+            row.get::<_, Option<String>>(22)?.as_deref(),
+            row.get(23)?,
+            row.get(24)?,
+        ),
         wait_kind: row.get(18)?,
         edited: row.get(19)?,
         grant_bytes: row.get::<_, Option<i64>>(20)?.map(unsigned),

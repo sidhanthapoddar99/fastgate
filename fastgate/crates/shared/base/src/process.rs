@@ -188,6 +188,48 @@ impl Identity {
     }
 }
 
+/// A process above this one, and the short name of its program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ancestor {
+    pub pid: u32,
+    pub program: String,
+}
+
+/// More processes than any real chain has, so a damaged process list cannot hold the walk.
+const DEEPEST: usize = 64;
+
+/// The processes above this one, nearest first, and whether nothing on the way stayed unread. The
+/// walk ends at the first process of another user whose parent the platform keeps private.
+pub fn ancestors() -> (Vec<Ancestor>, bool) {
+    let mut above = Vec::new();
+    let Ok(list) = os::Processes::now() else {
+        return (above, false);
+    };
+    let mut child = std::process::id();
+    while above.len() < DEEPEST {
+        match list.above(child) {
+            Ok(Some(next)) => {
+                child = next.pid;
+                above.push(next);
+            }
+            Ok(None) => return (above, true),
+            Err(_) => return (above, false),
+        }
+    }
+    (above, false)
+}
+
+/// The short name of the program at `path`. An installer that keeps each version as
+/// `<program>/versions/<version>` names the file by its version, so the folder says which it is.
+#[cfg(any(target_os = "macos", test))]
+fn program_name(path: &std::path::Path) -> Option<String> {
+    let named = |path: &std::path::Path| Some(path.file_name()?.to_string_lossy().into_owned());
+    match path.parent() {
+        Some(versions) if versions.ends_with("versions") => named(versions.parent()?),
+        _ => named(path),
+    }
+}
+
 /// Whether `token` names this boot. Linux: `Some` of the comparison, or `None` when the boot ID
 /// cannot be read. Elsewhere always `None`, because boot times follow wall-clock steps.
 pub fn same_boot(token: &BootToken) -> Option<bool> {

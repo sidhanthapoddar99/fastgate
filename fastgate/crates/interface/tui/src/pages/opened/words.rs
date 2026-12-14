@@ -6,15 +6,17 @@ use crate::model::runs::{Silent, run_name};
 use crate::say;
 use fastgate_status::{CommandFailure, CommandRun};
 
-/// `studio gate in slot-3, Fri 16:48`.
+/// `studio gate in slot-3, Fri 16:48, by Codex`.
 pub(crate) fn title(cx: &Cx<'_>, run: &CommandRun) -> String {
     let names = &cx.facts.names;
+    let by = say::starter::by(&run.started_by).map(|by| format!(", {by}"));
     format!(
-        "{} {} in {}, {}",
+        "{} {} in {}, {}{}",
         names.project(&run.project),
         run_name(run),
         names.worktree(&run.worktree),
-        say::moment(&cx.facts.time, run.started_ms)
+        say::moment(&cx.facts.time, run.started_ms),
+        by.unwrap_or_default()
     )
 }
 

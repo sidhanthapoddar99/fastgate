@@ -95,7 +95,7 @@ fn running_line(r: &Running) -> String {
         .map(|why| format!(", {why}"))
         .collect();
     format!(
-        "  {}  {}  {}  {} ({})  {} threads, {}{used}  for {}{orphan}{uncertainty}\n",
+        "  {}  {}  {}  {} ({})  {} threads, {}{used}  for {}, started by {}{orphan}{uncertainty}\n",
         r.run,
         r.project,
         folder(&r.worktree),
@@ -103,7 +103,8 @@ fn running_line(r: &Running) -> String {
         r.class.name(),
         r.threads,
         bytes(r.memory),
-        duration(r.running_ms)
+        duration(r.running_ms),
+        r.started_by.label(),
     )
 }
 
@@ -118,13 +119,14 @@ fn waiting_line(w: &Waiting) -> String {
         .map(|e| format!(" (about {} more)", duration(e)))
         .unwrap_or_default();
     format!(
-        "  {place} {}  {}  {}  {} ({})  waited {}{eta}: {}\n",
+        "  {place} {}  {}  {}  {} ({})  waited {}{eta}, started by {}: {}\n",
         w.run,
         w.project,
         folder(&w.worktree),
         w.target,
         w.class.name(),
         duration(w.waited_ms),
+        w.started_by.label(),
         w.why
     )
 }
@@ -274,6 +276,7 @@ mod profiles;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_base::starter::Starter;
     use fastgate_schedule::{Class, Priority};
 
     fn running(running_ms: u64) -> Running {
@@ -284,6 +287,7 @@ mod tests {
             target: "api".into(),
             class: Class::Suite,
             priority: Priority::Normal,
+            started_by: Starter::Person,
             threads: 4,
             memory: 3 << 29,
             memory_now: None,
@@ -308,6 +312,7 @@ mod tests {
             target: "web".into(),
             class: Class::Edit,
             priority: Priority::Normal,
+            started_by: Starter::Person,
             threads_min: 1,
             threads_max: 2,
             memory: 1 << 30,
@@ -326,15 +331,15 @@ mod tests {
     fn queue_lines_write_durations_in_the_one_shape_every_view_uses() {
         assert_eq!(
             running_line(&running(4_200)),
-            "  run-a  p  slot-1  api (suite)  4 threads, 1.5 GiB  for 4.2s\n"
+            "  run-a  p  slot-1  api (suite)  4 threads, 1.5 GiB  for 4.2s, started by you\n"
         );
         assert_eq!(
             running_line(&running(62_000)),
-            "  run-a  p  slot-1  api (suite)  4 threads, 1.5 GiB  for 1m02s\n"
+            "  run-a  p  slot-1  api (suite)  4 threads, 1.5 GiB  for 1m02s, started by you\n"
         );
         assert_eq!(
             waiting_line(&waiting(850, Some(3_000))),
-            "  1. run-b  p  slot-2  web (edit)  waited 850ms (about 3.0s more): it needs 2 threads\n"
+            "  1. run-b  p  slot-2  web (edit)  waited 850ms (about 3.0s more), started by you: it needs 2 threads\n"
         );
         let w = waiting(0, Some(400));
         let why = Why {

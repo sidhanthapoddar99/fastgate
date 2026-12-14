@@ -5,6 +5,7 @@
 use super::Picked;
 use super::failures::{self, Failure};
 use crate::frame::spec::Outcome;
+use fastgate_base::starter::Starter;
 use fastgate_base::time::millis;
 use fastgate_run::CaseStatus;
 use fastgate_run::judge::said::Folders;
@@ -157,6 +158,7 @@ fn fields(
     let mut fields = vec![
         ("run_id", json!(s.run_id)),
         ("run_dir", json!(s.run_dir)),
+        ("started_by", json!(Starter::of_this_process())),
         ("base", json!(s.picked.base)),
         ("no_work", json!(s.report.no_work)),
         ("stopped", super::stopped::document(s)),

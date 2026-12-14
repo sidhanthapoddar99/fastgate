@@ -18,6 +18,7 @@ pub use parts::{Parts, Span, extent, split};
 pub use read::{DayRow, DiskDay, Passed, Place, Read, Seen, Today, WholeRow, read};
 pub use write::{Ended, project_of, record_ended};
 
+use fastgate_base::starter::Starter;
 use std::time::Duration;
 
 /// How many days with commands the store keeps of commands, causes, day totals and disk days: a
@@ -42,6 +43,8 @@ pub struct Command {
     pub command: String,
     /// Its own arguments, already free of secrets. `None` when they are not known.
     pub args: Option<Vec<String>>,
+    /// Who started it.
+    pub started_by: Starter,
     pub worktree: String,
     pub commit: Option<String>,
     /// The cases asked for, when the command ran only some. Such a pass says nothing of the rest.

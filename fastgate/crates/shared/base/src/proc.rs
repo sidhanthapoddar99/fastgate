@@ -15,6 +15,11 @@ pub fn stat_path(pid: impl Display) -> PathBuf {
     PathBuf::from(format!("/proc/{pid}/stat"))
 }
 
+/// The command name in `/proc/<pid>/stat`, which may itself hold spaces and parentheses.
+pub fn command_name(stat: &str) -> Option<&str> {
+    stat.get(stat.find('(')? + 1..stat.rfind(')')?)
+}
+
 /// Whether a read under `/proc/<pid>` failed because the process ended: its folder is gone, or the
 /// kernel says no such process.
 pub fn vanished(e: &io::Error) -> bool {

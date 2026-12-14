@@ -1,5 +1,6 @@
 //! The queue as a view shows it: what runs, what waits and why, and the budget they share.
 
+use fastgate_base::starter::Starter;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
@@ -58,6 +59,9 @@ pub struct Running {
     pub class: String,
     /// The priority class of this run.
     pub priority: String,
+    /// Who started the command it belongs to.
+    #[serde(default)]
+    pub started_by: Starter,
     pub threads: u32,
     pub memory: u64,
     /// What its slice uses now, when it has one that could be read.
@@ -91,6 +95,8 @@ pub struct Waiting {
     pub target: String,
     pub class: String,
     pub priority: String,
+    #[serde(default)]
+    pub started_by: Starter,
     pub threads_min: u32,
     pub threads_max: u32,
     pub memory: u64,

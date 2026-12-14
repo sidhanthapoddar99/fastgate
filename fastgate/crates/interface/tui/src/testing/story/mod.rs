@@ -11,6 +11,7 @@ mod speed;
 #[cfg(test)]
 mod tests;
 
+use fastgate_base::starter::Starter;
 use fastgate_status::{Commands, LocalTime, Part, Status, UtcOffset};
 
 /// Saturday 12 December 2026, 14:32:07, at UTC+5:30.
@@ -42,6 +43,23 @@ fn project(name: &str) -> &'static str {
 }
 
 /// A checkout of a project: `main`, or a slot inside it.
+/// Each worktree of the story has one that works in it.
+fn starter(slot: &str) -> Starter {
+    match slot {
+        "main" => Starter::Person,
+        "slot-5" => Starter::Ci,
+        slot => Starter::Agent {
+            name: match slot {
+                "slot-1" => "Codex",
+                "slot-3" => "Antigravity",
+                _ => "Claude Code",
+            }
+            .into(),
+            session: None,
+        },
+    }
+}
+
 fn tree(project: &str, slot: &str) -> String {
     let name = [STUDIO, FASTGATE, AGENT_KS, CSWAP, DOCS]
         .into_iter()

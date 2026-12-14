@@ -105,7 +105,7 @@
    Fri 16:48  ✗ failed !  studio     gate        3m 26s   rename ret…   11.4 GB
    Fri 15:21  ✗ failed    fastgate   lint           21s   unused var…      0 GB
 
- ▌ studio web in slot-3, 14:24                          ✗ 1 of 183 tests failed
+ ▌ studio web in slot-3, 14:24, by Antigravity          ✗ 1 of 183 tests failed
    Why          timed out after 30s waiting for .sid…  tests/sidebar.spec.ts:31
    Time         no usual time yet
    Run it again fastgate run web                                       c copies
@@ -133,7 +133,7 @@
    13:48      ! not run   cswap      gate            6s   uv was not…         —
    … 9 more, the newest 16 are listed
 
- ▌ studio gate in slot-2, 14:27
+ ▌ studio gate in slot-2, 14:27, by Claude Code
    Time         no usual time yet
    Run it again fastgate gate --all                                    c copies
  Sent to the clipboard. If paste gives nothing, select it here:
@@ -158,7 +158,7 @@
    ✗ failed   studio     web       slot-3  timed out after 30…      58s   14:24
    … 8 more, all finished
 
- ▌ studio · web in slot-2 is first in line
+ ▌ studio · web in slot-2 is first in line               started by Claude Code
    Why          it needs 12.0 GiB and 8.1 GiB of fastgate's budget is free
    Held by      studio · api in slot-3  24.0 GiB  ~28s left, and 2 more
    Starts       in ~28s at the earliest, by the usual times of what runs now

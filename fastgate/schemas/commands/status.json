@@ -196,6 +196,7 @@
         },
         "wait_reason": {"oneOf": [{"type": "string"}, {"type": "null"}]},
         "wait_kind": {"type": "string"},
+        "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "args": {"type": "array", "items": {"type": "string"}},
         "edited": {"type": "string"},
         "grant_bytes": {"type": "integer", "minimum": 0},
@@ -827,6 +828,7 @@
         "priority": {
           "type": "string"
         },
+        "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "threads": {
           "type": "integer",
           "minimum": 0
@@ -944,6 +946,7 @@
         "priority": {
           "type": "string"
         },
+        "started_by": { "$ref": "envelope.json#/$defs/starter" },
         "threads_min": {
           "type": "integer",
           "minimum": 0

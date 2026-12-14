@@ -6,19 +6,21 @@ pub(super) mod wait;
 use crate::cx::{Cx, Width};
 use crate::fmt;
 use crate::model::runs::{outcome, run_ended, run_name};
-use crate::say::{cause, fitting};
+use crate::say::{cause, fitting, starter};
 use crate::theme::Role;
+use fastgate_base::starter::Starter;
 use fastgate_status::CommandRun;
 use ratatui::text::Line;
 
-/// The project, the target and the worktree. `widths`: those of the whole row.
+/// The project, the target, the worktree and, with the room for it, who started the run.
+/// `widths`: those of the whole row.
 fn names(
     cx: &Cx<'_>,
-    project: &str,
-    target: &str,
+    (project, target): (&str, &str),
     worktree: &std::path::Path,
+    by: &Starter,
     widths: &[u16],
-) -> [Line<'static>; 3] {
+) -> Vec<Line<'static>> {
     let names = &cx.facts.names;
     let room = usize::from(widths.get(2).copied().unwrap_or(0));
     let short = match target {
@@ -26,12 +28,15 @@ fn names(
         "outputs of a run" => "outputs",
         _ => target,
     };
-    [
-        names.project(project),
-        fitting(&[target, short], room),
-        names.worktree(&worktree.to_string_lossy()),
-    ]
-    .map(Line::raw)
+    let mut named = vec![
+        Line::raw(names.project(project)),
+        Line::raw(fitting(&[target, short], room)),
+        Line::raw(names.worktree(&worktree.to_string_lossy())),
+    ];
+    if cx.width > Width::Compact {
+        named.push(starter::cell(cx.theme, by));
+    }
+    named
 }
 
 /// A moment today by the local clock, or how long ago it was.
@@ -54,10 +59,15 @@ pub(super) fn ended(cx: &Cx<'_>, r: &CommandRun) -> Vec<Line<'static>> {
         Line::raw(names.project(&r.project)),
         Line::raw(run_name(r)),
         Line::raw(names.worktree(&r.worktree)),
+    ];
+    if cx.width > Width::Compact {
+        row.push(starter::cell(t, &r.started_by));
+    }
+    row.extend([
         Line::raw(broke(r).unwrap_or_default()),
         Line::from(t.span(Role::Text, fmt::took(r.whole_ms))),
         Line::raw(time.short(run_ended(r))),
-    ];
+    ]);
     if cx.width > Width::Compact {
         row.push(Line::from(t.span(Role::Dim, time.ago(run_ended(r)))));
     }

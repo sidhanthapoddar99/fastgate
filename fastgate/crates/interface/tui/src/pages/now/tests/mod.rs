@@ -98,7 +98,7 @@ fn another_reason_stands_in_the_queues_words_with_runs_by_name() {
         first.why = format!("run {} is reserving room", q.running[0].run);
         first.estimate_ms = None;
     });
-    let screen = Stage::new(doc).screen(160, 48);
+    let screen = Stage::new(doc).screen(180, 48);
     let row = line(&screen, "web  ");
     assert!(
         row.contains("studio · api in slot-3 is reserving room"),

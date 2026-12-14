@@ -9,6 +9,7 @@ use crate::frame::{
 };
 use crate::runview::{self, retained::READ_LIMIT};
 use fastgate_base::RunId;
+use fastgate_base::starter::Starter;
 use fastgate_diag::{Diagnostic, codes::home as code};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::Loaded;
@@ -104,6 +105,7 @@ impl Report {
         document["base_ref"] = json!(self.base_ref);
         document["base"] = json!(self.base);
         document["root"] = json!(self.root);
+        document["started_by"] = json!(Starter::of_this_process());
         document["lease"] = json!(self.lease);
         document["rungs"] = json!(rungs);
         let without_unit = self.without_unit();

@@ -183,6 +183,7 @@ fn running(r: &fastgate_queue::view::Running, target: String, usual_ms: Option<u
         target,
         class: r.class.name().into(),
         priority: priority(r.priority).into(),
+        started_by: r.started_by.clone(),
         threads: r.threads,
         memory: r.memory,
         memory_now: r.memory_now,
@@ -206,6 +207,7 @@ fn waiting(w: &fastgate_queue::view::Waiting) -> Waiting {
         target: super::label::named(&w.target).shown,
         class: w.class.name().into(),
         priority: priority(w.priority).into(),
+        started_by: w.started_by.clone(),
         threads_min: w.threads_min,
         threads_max: w.threads_max,
         memory: w.memory,
@@ -332,6 +334,7 @@ fn sums(runs: &[&Running]) -> Sums {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fastgate_base::starter::Starter;
     use std::path::PathBuf;
 
     fn running(project: &str, cpu: Option<f64>, memory: Option<u64>) -> Running {
@@ -342,6 +345,7 @@ mod tests {
             target: "t".into(),
             class: "suite".into(),
             priority: "normal".into(),
+            started_by: Starter::Unknown,
             threads: 4,
             memory: 1 << 30,
             memory_now: memory,

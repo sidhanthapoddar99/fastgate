@@ -6,6 +6,7 @@
 //! in a fresh queue generation.
 
 use fastgate_base::RunId;
+use fastgate_base::starter::Starter;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -287,6 +288,9 @@ pub struct Who {
     pub pid_start: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub boot_id: Option<String>,
+    /// Who started the command. Only for a person to read: no limit and no order looks at it.
+    #[serde(default)]
+    pub started_by: Starter,
 }
 
 /// A waiting run's ticket, `tickets/<run>.json`.

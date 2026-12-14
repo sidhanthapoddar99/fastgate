@@ -121,6 +121,9 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
                 r"(· |about |waiting |waited |in |for |started )[0-9]+(\.[0-9]+)?(ms|µs|s|m|h)\b( [0-9]+(\.[0-9]+)?(ms|s)\b)?",
                 "$1<dur>",
             ),
+            // Who started a run: the agent, the person or the script that runs these tests.
+            (r"\x22started_by\x22: \{[^}]*\}", "\"started_by\": \"<starter>\""),
+            (r"\bstarted by [A-Za-z][A-Za-z -]*", "started by <starter>"),
             // The gate's run and lease IDs: a hex clock, a hex process ID and a sequence.
             (r"\b[0-9a-f]{11}-[0-9a-f]{4,8}-[0-9]+\b", "<gate-run>"),
             // Seconds a rung took, as the gate prints them.

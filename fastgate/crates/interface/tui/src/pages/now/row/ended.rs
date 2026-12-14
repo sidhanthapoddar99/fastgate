@@ -9,7 +9,7 @@ use crate::model::speed::{Change, change};
 use crate::pages::now::say;
 use crate::pages::opened::fault;
 use crate::pages::{Copied, Detail, Room};
-use crate::say::cause;
+use crate::say::{cause, starter};
 use crate::theme::Role;
 use crate::widgets::{self, label, told_in};
 use fastgate_status::CommandRun;
@@ -40,6 +40,10 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> 
     let when = match at.ends_with(" ago") {
         true => format!("ended {ago}"),
         false => format!("ended {at}, {ago}"),
+    };
+    let when = match starter::by(&r.started_by) {
+        Some(by) => format!("{when}, {by}"),
+        None => when,
     };
     Detail {
         title: Line::from(title),
