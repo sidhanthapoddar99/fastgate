@@ -116,3 +116,51 @@ fn a_sum_not_read_says_why_and_an_empty_store_says_how_to_fill_it() {
         "an empty store shows no zeros: {screen}"
     );
 }
+
+/// The story with runs of today only, as on the first day of a store.
+fn first_day() -> Status {
+    let mut doc = story();
+    if let Part::Read(a) = &mut doc.activity {
+        a.hours.retain(|b| b.age == 0);
+        a.days.retain(|b| b.age == 0);
+        a.oldest_ms = Some(doc.at_ms.cast_signed() - 3_600_000);
+    }
+    doc
+}
+
+#[test]
+fn the_screens_are_as_committed() {
+    let mut screens = Vec::new();
+    let mut shoot = |name: &str, doc: &Status, keys: &str, (w, h): (u16, u16)| {
+        let mut s = Stage::new(doc.clone());
+        s.press(keys);
+        screens.push((format!("{name}, {w} by {h}"), s.screen(w, h)));
+    };
+    let tabs = [
+        ("summary", "6"),
+        ("runs", "6 v"),
+        ("machine", "6 v v"),
+        ("agents", "6 v v v"),
+    ];
+    for (name, keys) in tabs {
+        for size in [(80, 24), (120, 40), (160, 48)] {
+            shoot(name, &story(), keys, size);
+        }
+    }
+    shoot(
+        "activity over 30 days",
+        &story(),
+        "6 v v v v t t",
+        (120, 40),
+    );
+    shoot("the first day", &first_day(), "6 v", (120, 40));
+    shoot("the first day, summary", &first_day(), "6", (80, 24));
+    shoot("nothing read", &crate::testing::blank(), "6", (80, 24));
+    shoot(
+        "nothing kept yet",
+        &crate::testing::fresh(),
+        "6 v",
+        (120, 40),
+    );
+    crate::testing::committed("analytics", &screens);
+}

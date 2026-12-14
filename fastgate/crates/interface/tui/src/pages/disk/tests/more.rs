@@ -89,9 +89,9 @@ fn each_key_number_says_what_is_missing() {
     ] {
         let (runs, disk, folders) = gap(why, none);
         let tiles = [
-            (&runs, "fastgate today"),
-            (&disk, "whole disk today"),
-            (&folders, "build folders"),
+            (&runs, "Today, fastgate"),
+            (&disk, "Today, whole disk"),
+            (&folders, "Build folders"),
         ];
         for (doc, tile) in tiles {
             let screen = at(doc, "5", (120, 40));

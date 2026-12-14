@@ -2,12 +2,12 @@
 //! habits side by side: runs a session, the time between two runs, red runs and the runs from a
 //! red one to the next green one.
 
-use super::data::{Data, Starter};
-use super::say::{self, amount, share_bar, who};
-use super::sums::Sums;
-use super::timeline;
 use crate::cx::Cx;
 use crate::fmt;
+use crate::pages::analytics::data::{Data, Starter};
+use crate::pages::analytics::say::{self, amount, share_bar, who};
+use crate::pages::analytics::sums::Sums;
+use crate::pages::analytics::timeline;
 use crate::pages::{Column, Detail, Room, Section};
 use crate::theme::Role;
 use crate::widgets::label;
@@ -20,19 +20,30 @@ const NAME: u16 = 14;
 const MOST: usize = 8;
 const EIGHTHS: [&str; 8] = ["▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
 
-pub(super) fn rows(data: &Data) -> u16 {
-    2 + 1 + u16::try_from(data.starters.len().clamp(1, MOST)).unwrap_or(1)
+pub(in crate::pages::analytics) fn rows(data: &Data) -> u16 {
+    // A strip each with a blank line between two, and the time under them.
+    let strips = u16::try_from(data.starters.len().clamp(1, MOST)).unwrap_or(1);
+    2 + 1 + 2 * strips - 1
 }
 
-pub(super) fn graph(cx: &Cx<'_>, data: &Data, room: Room, at: Option<usize>) -> Option<Detail> {
+pub(in crate::pages::analytics) fn graph(
+    cx: &Cx<'_>,
+    data: &Data,
+    room: Room,
+    at: Option<usize>,
+) -> Option<Detail> {
     let (t, measure) = (cx.theme, cx.scope.look.measure);
     if room.rows < 2 {
         return None;
     }
     let (cells, spacing) = timeline::spacing(data, room.width.saturating_sub(NAMES));
     let mut lines = Vec::new();
-    let room_lines = usize::from(room.rows.saturating_sub(1));
-    for (i, s) in data.starters.iter().take(room_lines.min(MOST)).enumerate() {
+    // Each strip after the first takes a blank line above it too, and the time takes the last.
+    let fit = usize::from(room.rows) / 2;
+    for (i, s) in data.starters.iter().take(fit.min(MOST)).enumerate() {
+        if i > 0 {
+            lines.push(Line::default());
+        }
         let values: Vec<Option<u64>> = data
             .slots
             .iter()
@@ -57,7 +68,8 @@ pub(super) fn graph(cx: &Cx<'_>, data: &Data, room: Room, at: Option<usize>) -> 
             let glyph = match v {
                 None => t.span(Role::Dim, "·"),
                 Some(0) => Span::styled(" ", style),
-                Some(v) => Span::styled(EIGHTHS[((v * 7).div_ceil(top)) as usize], style),
+                // The largest is a step under a whole cell, so strips never touch.
+                Some(v) => Span::styled(EIGHTHS[((v * 7).div_ceil(top) - 1) as usize], style),
             };
             line.push_span(Span::styled(
                 glyph.content.repeat(usize::from(spacing.each)),
@@ -72,7 +84,7 @@ pub(super) fn graph(cx: &Cx<'_>, data: &Data, room: Room, at: Option<usize>) -> 
             Role::Dim,
             format!(
                 " {most:>width$}",
-                width = usize::from(super::data::GUTTER) - 1
+                width = usize::from(crate::pages::analytics::data::GUTTER) - 1
             ),
         ));
         lines.push(line);
@@ -88,9 +100,9 @@ pub(super) fn graph(cx: &Cx<'_>, data: &Data, room: Room, at: Option<usize>) -> 
     Some(Detail::new(cx, title, "", lines))
 }
 
-pub(super) fn sections(cx: &Cx<'_>) -> Vec<Section> {
+pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
     let mut columns = vec![Column::left("Who", NAME), Column::right("Runs", 6)];
-    if !super::few(cx) {
+    if !crate::pages::analytics::few(cx) {
         columns.push(Column::right("Sessions", 9));
         columns.push(Column::right("A session", 10));
         columns.push(Column::right("Between", 9));
@@ -104,11 +116,11 @@ fn dash(cx: &Cx<'_>) -> Line<'static> {
     Line::from(cx.theme.span(Role::Dim, "—"))
 }
 
-pub(super) fn cells(cx: &Cx<'_>, s: &Starter) -> Vec<Line<'static>> {
+pub(in crate::pages::analytics) fn cells(cx: &Cx<'_>, s: &Starter) -> Vec<Line<'static>> {
     let t = cx.theme;
     let h = s.habits.as_ref();
     let mut cells = vec![who(t, &s.name), Line::raw(fmt::number(s.sums.runs))];
-    if !super::few(cx) {
+    if !crate::pages::analytics::few(cx) {
         let sessions = h.and_then(|h| h.sessions).filter(|n| *n > 0);
         cells.push(sessions.map_or_else(|| dash(cx), |n| Line::raw(fmt::number(n))));
         let each = h
@@ -128,7 +140,12 @@ pub(super) fn cells(cx: &Cx<'_>, s: &Starter) -> Vec<Line<'static>> {
     cells
 }
 
-pub(super) fn detail(cx: &Cx<'_>, data: &Data, s: &Starter, room: Room) -> Detail {
+pub(in crate::pages::analytics) fn detail(
+    cx: &Cx<'_>,
+    data: &Data,
+    s: &Starter,
+    room: Room,
+) -> Detail {
     let t = cx.theme;
     let bar = usize::from(room.width.saturating_sub(NAME + 18)).clamp(4, 24);
     let style = say::colour(t, &s.name);
@@ -176,7 +193,7 @@ pub(super) fn detail(cx: &Cx<'_>, data: &Data, s: &Starter, room: Room) -> Detai
                 .map_or_else(unknown, |g| format!("{g:.1} runs")),
         ),
     ];
-    if let Some(sentence) = super::summary::insight(data, s) {
+    if let Some(sentence) = crate::pages::analytics::tabs::summary::insight(data, s) {
         lines.push(Line::default());
         lines.extend(crate::widgets::wrapped(
             t,

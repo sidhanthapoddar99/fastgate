@@ -2,12 +2,12 @@
 //! memory runs reserved against what they used at their peak, with where runs waited for memory.
 //! Peaks of runs at the same time are never added up, so memory is an "at most".
 
-use super::data::Data;
-use super::say::{self, hours};
-use super::sums::{Slot, Sums};
-use super::timeline::{self, slot};
 use crate::cx::Cx;
 use crate::fmt;
+use crate::pages::analytics::data::Data;
+use crate::pages::analytics::say::{self, hours};
+use crate::pages::analytics::sums::{Slot, Sums};
+use crate::pages::analytics::timeline::{self, slot};
 use crate::pages::{Column, Detail, Room, Section};
 use crate::theme::{Role, Theme};
 use crate::widgets::chart::{Axes, Layers, Stack, area, scaled};
@@ -16,12 +16,12 @@ use ratatui::text::{Line, Span};
 
 const NAME: u16 = 14;
 /// The column of the names at the left of each area.
-const NAMES: u16 = 10;
+const NAMES: u16 = 12;
 
-pub(super) fn rows(cx: &Cx<'_>) -> u16 {
+pub(in crate::pages::analytics) fn rows(cx: &Cx<'_>) -> u16 {
     match cx.page {
-        crate::cx::Width::Wide => 2 + 2 * 5 + 2,
-        _ => 2 + 2 * 4 + 2,
+        crate::cx::Width::Wide => 2 + 2 * 5 + 1 + 2,
+        _ => 2 + 2 * 4 + 1 + 2,
     }
 }
 
@@ -54,11 +54,17 @@ fn memory(s: &Slot) -> Option<Stack> {
     })
 }
 
-pub(super) fn graph(cx: &Cx<'_>, data: &Data, room: Room, at: Option<usize>) -> Option<Detail> {
+pub(in crate::pages::analytics) fn graph(
+    cx: &Cx<'_>,
+    data: &Data,
+    room: Room,
+    at: Option<usize>,
+) -> Option<Detail> {
     let t = cx.theme;
+    // Two areas of the same height with a blank line between, so they read as two shapes.
     let each = room
         .rows
-        .checked_sub(3)
+        .checked_sub(4)
         .map(|r| r / 2)
         .filter(|r| *r >= 2)?;
     let (cells, spacing) = timeline::spacing(data, room.width.saturating_sub(NAMES));
@@ -114,6 +120,7 @@ pub(super) fn graph(cx: &Cx<'_>, data: &Data, room: Room, at: Option<usize>) -> 
         |all| format!("of {}", fmt::gib(all)),
     );
     let notes = named("Memory", of, memory_axes);
+    lines.push(Line::default());
     lines.extend(scaled(
         t,
         timeline::padded(area(t, &memory, total as f64, each, &layers), cells),
@@ -185,13 +192,13 @@ fn marks(
     line
 }
 
-pub(super) fn sections(cx: &Cx<'_>) -> Vec<Section> {
+pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
     let mut columns = vec![
         Column::rest("When"),
         Column::right("Threads", 8),
         Column::right("Used at most", 13),
     ];
-    if !super::few(cx) {
+    if !crate::pages::analytics::few(cx) {
         columns.insert(2, Column::right("In runs", 8));
         columns.push(Column::right("Reserved", 10));
     }
@@ -210,22 +217,26 @@ fn threads_text(v: Option<f64>) -> String {
     v.map_or_else(|| fmt::UNKNOWN.to_owned(), |v| format!("{v:.1}"))
 }
 
-pub(super) fn cells(cx: &Cx<'_>, data: &Data, at: usize) -> Vec<Line<'static>> {
+pub(in crate::pages::analytics) fn cells(
+    cx: &Cx<'_>,
+    data: &Data,
+    at: usize,
+) -> Vec<Line<'static>> {
     let t = cx.theme;
     let Some(s) = slot(data, at) else {
         return Vec::new();
     };
     let when = Line::raw(say::slot(cx, s.span));
     if !s.held {
-        return vec![when, super::say::missing(t)];
+        return vec![when, crate::pages::analytics::say::missing(t)];
     }
     let a = &s.all;
     let mut cells = vec![when, Line::raw(threads_text(busy(s)))];
-    if !super::few(cx) {
+    if !crate::pages::analytics::few(cx) {
         cells.push(Line::raw(threads_text(a.cores())));
     }
     cells.push(gib(t, a.peak_most));
-    if !super::few(cx) {
+    if !crate::pages::analytics::few(cx) {
         cells.push(gib(t, a.reserved_most));
     }
     cells.push(match a.waited_memory {
@@ -236,7 +247,7 @@ pub(super) fn cells(cx: &Cx<'_>, data: &Data, at: usize) -> Vec<Line<'static>> {
 }
 
 /// Whether memory is short, reserved and not used, or fine.
-pub(super) fn verdict(a: &Sums) -> Option<(Role, String)> {
+pub(in crate::pages::analytics) fn verdict(a: &Sums) -> Option<(Role, String)> {
     if a.waited_memory > 0 {
         let runs = fmt::count(a.waited_memory, "run", "runs");
         return Some((Role::Warn, format!("Short: {runs} waited for memory.")));
@@ -258,7 +269,12 @@ pub(super) fn verdict(a: &Sums) -> Option<(Role, String)> {
     })
 }
 
-pub(super) fn detail(cx: &Cx<'_>, data: &Data, at: usize, room: Room) -> Detail {
+pub(in crate::pages::analytics) fn detail(
+    cx: &Cx<'_>,
+    data: &Data,
+    at: usize,
+    room: Room,
+) -> Detail {
     let t = cx.theme;
     let Some(s) = slot(data, at) else {
         return Detail::default();

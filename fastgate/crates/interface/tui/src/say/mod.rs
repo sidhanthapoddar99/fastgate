@@ -17,6 +17,12 @@ use ratatui::text::Line;
 
 /// The first of these texts that fits, from the fullest to the shortest. The last one is cut
 /// when none does.
+/// `● harbor`: a project by its ID, with its dot and its short name. Every page names a project
+/// through this, so its colour is the same everywhere.
+pub(crate) fn project(cx: &Cx<'_>, id: &str) -> Line<'static> {
+    crate::widgets::dotted(Some(cx.theme.project(id)), cx.facts.names.project(id))
+}
+
 pub(crate) fn fitting<S: AsRef<str>>(texts: &[S], cells: usize) -> String {
     let fits = texts.iter().find(|t| fmt::cells(t.as_ref()) <= cells);
     match fits.or(texts.last()) {

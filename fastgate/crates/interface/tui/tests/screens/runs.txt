@@ -2,10 +2,10 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
  ╭───────╮  Runs   How did each run go, and where…  Last 7 days · all projects
- │ 1 ●3  │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ────╮
- │▌2     │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+   │
- │ 3 ✗2  │ │ 2 minutes ago  │ │ 41 failed …  │ │ was 1m 31s   │ │ 3 unknown   │
- │ 4     │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯
+ │ 1 ●3  │ ╭ Last run ──────╮ ╭ Runs ─────────╮ ╭ Usual time ──╮ ╭ Written ───╮
+ │▌2     │ │ ✓ 2m 41s       │ │ 338, 87% ok   │ │ 1m 48s       │ │ 1,402 GB+  │
+ │ 3 ✗2  │ │ 2 minutes ago  │ │ 41 ✗ 3 ! 5 –  │ │ was 1m 31s   │ │ 3 unknown  │
+ │ 4     │ ╰────────────────╯ ╰───────────────╯ ╰──────────────╯ ╰────────────╯
  │ 5     │ ╭ Runs ──────────────────────── 7 of 16, the newest 16 are listed ─╮
  │ 6     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
  │ 7     │ │▌14:27      ✓   ● harbor    gate                          2m 41s  │
@@ -27,10 +27,10 @@
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?             Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Last run ──────╮ ╭ Runs ────────╮ ╭ Usual time ──╮ ╭ Written ───╮ ╭ Tests not repeated ─────╮
- │▌Runs             2 │ │ ✓ 2m 41s       │ │ 338, 87% ok  │ │ 1m 48s       │ │ 1,402 GB+  │ │ 6h 40m                  │
- │ Errors        ✗2 3 │ │ 2 minutes ago  │ │ 41 failed …  │ │ was 1m 31s   │ │ 3 unknown  │ │ from 507 passes         │
- │                    │ ╰────────────────╯ ╰──────────────╯ ╰──────────────╯ ╰────────────╯ ╰─────────────────────────╯
+ │ Now           ●3 1 │ ╭ Last run ──────╮ ╭ Runs ─────────╮ ╭ Usual time ──╮ ╭ Written ───╮ ╭ Tests not repeated ────╮
+ │▌Runs             2 │ │ ✓ 2m 41s       │ │ 338, 87% ok   │ │ 1m 48s       │ │ 1,402 GB+  │ │ 6h 40m                 │
+ │ Errors        ✗2 3 │ │ 2 minutes ago  │ │ 41 ✗ 3 ! 5 –  │ │ was 1m 31s   │ │ 3 unknown  │ │ from 507 passes        │
+ │                    │ ╰────────────────╯ ╰───────────────╯ ╰──────────────╯ ╰────────────╯ ╰────────────────────────╯
  │ Speed            4 │ ╭ Runs ────────────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
  │ Disk             5 │ │ STARTED      PROJECT    WHAT RAN           TIME  │ │ harbor gate in slot-3, Fri 16:48, by   │
  │ Analytics        6 │ │ 14:27     ✓  ● harbor   gate             2m 41s  │ │ Antigravity                            │
@@ -68,10 +68,10 @@
   ◆ fastgate  0.1.230                                                                                   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?                                                     Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Last run ──────────────────╮ ╭ Runs ────────────────────╮ ╭ Usual whole time ───╮ ╭ Written to disk ────╮ ╭ Tests not repeated ─────╮
- │▌Runs             2 │ │ ✓ 2m 41s, harbor gate      │ │ 338, 87% passed          │ │ 1m 48s              │ │ at least 1,402 GB   │ │ 6h 40m                  │
- │ Errors        ✗2 3 │ │ in slot-2, 2 minutes ago   │ │ 41 failed, 3 not run …   │ │ was 1m 31s before   │ │ 3 not measured      │ │ from 507 passes         │
- │                    │ ╰────────────────────────────╯ ╰──────────────────────────╯ ╰─────────────────────╯ ╰─────────────────────╯ ╰─────────────────────────╯
+ │ Now           ●3 1 │ ╭ Last run ───────────────────╮ ╭ Runs ──────────────╮ ╭ Usual whole time ────╮ ╭ Written to disk ─────╮ ╭ Tests not repeated ────────╮
+ │▌Runs             2 │ │ ✓ 2m 41s, harbor gate       │ │ 338, 87% passed    │ │ 1m 48s               │ │ at least 1,402 GB    │ │ 6h 40m                     │
+ │ Errors        ✗2 3 │ │ in slot-2, 2 minutes ago    │ │ 41 ✗ 3 ! 5 –       │ │ was 1m 31s before    │ │ 3 not measured       │ │ from 507 passes            │
+ │                    │ ╰─────────────────────────────╯ ╰────────────────────╯ ╰──────────────────────╯ ╰──────────────────────╯ ╰────────────────────────────╯
  │ Speed            4 │ ╭ Runs ──────────────────────────────────────────────────────────────────╮ ╭ harbor gate in slot-3, Fri 16:48, by Antigravity ────────╮
  │ Disk             5 │ │ STARTED        PROJECT     WHAT RAN                              TIME  │ │ ✗ 3 of 1,395 tests failed                                │
  │ Analytics        6 │ │ 14:27      ✓   ● harbor    gate                                2m 41s  │ │ Why          rename returns 200 (left 404, right 200)    │
@@ -117,10 +117,10 @@
   ◆ fastgate  0.1.230                                                                                                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
  ╭────────────────────╮  Runs   How did each run go, and where did its time go?                                                                                             Last 7 days · all projects
- │ Now           ●3 1 │ ╭ Last run ──────────────────────────╮ ╭ Runs ────────────────────────────╮ ╭ Usual whole time ───────────╮ ╭ Written to disk ────────────╮ ╭ Tests not repeated ─────────────╮
- │▌Runs             2 │ │ ✓ 2m 41s, harbor gate              │ │ 338, 87% passed                  │ │ 1m 48s                      │ │ at least 1,402 GB           │ │ 6h 40m                          │
- │ Errors        ✗2 3 │ │ in slot-2, 2 minutes ago           │ │ 41 failed, 3 not run …           │ │ was 1m 31s before           │ │ 3 not measured              │ │ from 507 passes                 │
- │                    │ ╰────────────────────────────────────╯ ╰──────────────────────────────────╯ ╰─────────────────────────────╯ ╰─────────────────────────────╯ ╰─────────────────────────────────╯
+ │ Now           ●3 1 │ ╭ Last run ───────────────────────────╮ ╭ Runs ──────────────────────╮ ╭ Usual whole time ────────────╮ ╭ Written to disk ─────────────╮ ╭ Tests not repeated ────────────────╮
+ │▌Runs             2 │ │ ✓ 2m 41s, harbor gate               │ │ 338, 87% passed            │ │ 1m 48s                       │ │ at least 1,402 GB            │ │ 6h 40m                             │
+ │ Errors        ✗2 3 │ │ in slot-2, 2 minutes ago            │ │ 41 ✗ 3 ! 5 –               │ │ was 1m 31s before            │ │ 3 not measured               │ │ from 507 passes                    │
+ │                    │ ╰─────────────────────────────────────╯ ╰────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────────╯ ╰────────────────────────────────────╯
  │ Speed            4 │ ╭ Runs ────────────────────────────────────────────────────────────────────────────────────────╮ ╭ harbor gate in slot-3, Fri 16:48, by Antigravity ──────────────────────────╮
  │ Disk             5 │ │ STARTED    RESULT      PROJECT    WHAT RAN      TIME   · ░ ▓ █ ▒                       WROTE │ │ ✗ 3 of 1,395 tests failed                                                  │
  │ Analytics        6 │ │ 14:27      ✓ passed    harbor     gate        2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    8.4 GB │ │ Why          rename returns 200 (left 404, right 200)                      │

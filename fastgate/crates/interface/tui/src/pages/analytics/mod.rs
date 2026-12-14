@@ -2,19 +2,17 @@
 //! which the program reads only while this page shows. Five tabs share the key numbers on top;
 //! each has a graph across the page whose selected column is the selected row.
 
-mod activity;
-mod agents;
-mod counts;
 mod data;
 mod explain;
-mod machine;
 mod say;
-mod summary;
 mod sums;
+mod tabs;
 #[cfg(test)]
 mod tests;
 mod tiles;
 mod timeline;
+
+use tabs::{activity, agents, counts, machine, summary};
 
 use crate::cx::{Cx, Gap};
 use crate::model::look::{Look, Tab};
@@ -167,6 +165,24 @@ impl PageModel for Analytics {
             Tab::Machine => machine::rows(cx),
             Tab::Agents => agents::rows(data),
             Tab::Activity => activity::rows(),
+        }
+    }
+
+    /// Under Summary's short list, where the detail stands beside it: what the graph counts each
+    /// day, in the same bars as the Runs tab, so a person sees the days without turning a tab.
+    fn below(&self, cx: &Cx<'_>, room: Room) -> Option<Detail> {
+        let data = self.data.as_ref().ok().filter(|d| d.now.runs > 0)?;
+        match self.look.tab {
+            Tab::Summary => counts::graph(cx, data, room, None),
+            _ => None,
+        }
+    }
+
+    fn below_rows(&self, cx: &Cx<'_>) -> u16 {
+        let shown = self.data.as_ref().is_ok_and(|d| d.now.runs > 0);
+        match (self.look.tab, shown) {
+            (Tab::Summary, true) => counts::below_rows(cx),
+            _ => 0,
         }
     }
 

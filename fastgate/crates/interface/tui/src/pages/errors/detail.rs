@@ -28,9 +28,14 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, room: Room) -> Detail {
     let width = room.width.saturating_sub(NAME);
 
     let mut lines = now(cx, row);
-    lines.extend(said(cx, ("In", &place(row)), room, 2));
-    lines.extend(worktrees(cx, row, if rows >= ROOMY { 4 } else { 1 }, room));
+    let at = said(cx, ("In", &place(row)), room, 2);
+    let stands = worktrees(cx, row, if rows >= ROOMY { 4 } else { 1 }, room);
     let foot = foot(cx, newest, room);
+    // Where the cause lies gives way first, because how it stands is what the row is about.
+    if lines.len() + at.len() + stands.len() + foot.len() <= rows {
+        lines.extend(at);
+    }
+    lines.extend(stands);
 
     lines.truncate(rows.saturating_sub(foot.len()));
     // The cause's words and its tests share what the rest leaves.
@@ -90,8 +95,8 @@ fn foot(cx: &Cx<'_>, newest: &FailureCause, room: Room) -> Vec<Line<'static>> {
     let path = path.unwrap_or_else(|| t.span(Role::Dim, "none was kept"));
     let log = label(t, "Log", NAME, vec![path]);
     let log = (usize::from(room.rows) >= ROOMY).then_some(log);
-    let command = Copied::cause(newest).line(cx, ("Run it", NAME), room.width);
-    log.into_iter().chain([command]).collect()
+    let command = Copied::cause(newest).lines(cx, ("Run it", NAME), room.width);
+    log.into_iter().chain(command).collect()
 }
 
 /// A part over several lines, named at its first.

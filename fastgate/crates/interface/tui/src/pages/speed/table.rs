@@ -110,7 +110,7 @@ pub(super) fn cells(cx: &Cx<'_>, row: &Row, widths: &[u16]) -> Vec<Line<'static>
     };
     let week = Line::from(t.span(Role::Measure, strip::around(&s.week, s.before)));
     if short(cx) {
-        let project = dotted(Some(t.project(&row.project)), row.project.clone());
+        let project = dotted(Some(t.project(&s.project)), row.project.clone());
         let target = Line::raw(s.target.clone());
         let mut cells = vec![project, target, usual, week, change(cx, row, width(4))];
         if !cx.narrow() {

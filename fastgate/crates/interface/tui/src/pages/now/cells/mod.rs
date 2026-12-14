@@ -8,7 +8,6 @@ use crate::fmt;
 use crate::model::runs::{outcome, run_ended, run_name};
 use crate::say::{cause, fitting, starter};
 use crate::theme::Role;
-use crate::widgets::dotted;
 use fastgate_base::starter::Starter;
 use fastgate_status::CommandRun;
 use ratatui::text::Line;
@@ -31,7 +30,7 @@ fn names(
         _ => target,
     };
     let mut named = vec![
-        dotted(Some(cx.theme.project(project)), names.project(project)),
+        crate::say::project(cx, project),
         Line::raw(fitting(&[target, short], room)),
         Line::raw(names.worktree(&worktree.to_string_lossy())),
     ];
@@ -60,7 +59,7 @@ pub(super) fn ended(cx: &Cx<'_>, r: &CommandRun) -> Vec<Line<'static>> {
     if super::columns::narrow(cx) {
         let mut row = vec![
             Line::from(t.span(role, sign)),
-            dotted(Some(t.project(&r.project)), names.project(&r.project)),
+            crate::say::project(cx, &r.project),
             Line::raw(run_name(r)),
         ];
         if super::columns::roomy(cx) {
@@ -75,7 +74,7 @@ pub(super) fn ended(cx: &Cx<'_>, r: &CommandRun) -> Vec<Line<'static>> {
     }
     let mut row = vec![
         state,
-        dotted(Some(t.project(&r.project)), names.project(&r.project)),
+        crate::say::project(cx, &r.project),
         Line::raw(run_name(r)),
         Line::raw(names.worktree(&r.worktree)),
     ];

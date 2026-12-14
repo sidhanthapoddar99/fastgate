@@ -119,7 +119,12 @@ impl Copied {
         let short = cx.width == Width::Compact;
         let mut lines = crate::widgets::commands(t, name, text.clone(), width, short);
         if folder.is_none() {
-            lines.push(label(t, "", name.1, vec![t.span(Role::Dim, "worktree gone")]));
+            lines.push(label(
+                t,
+                "",
+                name.1,
+                vec![t.span(Role::Dim, "worktree gone")],
+            ));
         }
         lines
     }

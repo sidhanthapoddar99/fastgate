@@ -6,8 +6,9 @@ use crate::theme::{Role, Theme};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
-/// Blocks from the floor of a cell, by eighths.
-const EIGHTHS: [&str; 9] = [" ", "▁", "▂", "▃", "▄", "▅", "▆", "▇", "█"];
+/// The lower half of a cell, and a whole one.
+const LOWER: &str = "▄";
+const WHOLE: &str = "█";
 /// The foot of a bar that has no numbers.
 const MISSING: &str = "·";
 /// Under the selected bar.
@@ -47,8 +48,9 @@ impl Spacing {
     }
 }
 
-/// `rows` lines of bars, oldest left, `top` a full bar. A value above 0 shows at least an eighth.
-/// Where one cell holds two parts, the part at the cell's middle gives its colour.
+/// `rows` lines of bars, oldest left, `top` a full bar. Each bar is a stack of half cells, and its
+/// parts share them by largest remainder, so a part never vanishes while a smaller one shows. A
+/// value above 0 shows at least one half. Two parts in one cell show as its lower and upper half.
 pub(crate) fn bars(
     t: &Theme,
     columns: &[Bar],
@@ -56,41 +58,28 @@ pub(crate) fn bars(
     rows: u16,
     spacing: Spacing,
 ) -> Vec<Line<'static>> {
-    let rows = usize::from(rows);
-    let eighths = |v: f64| {
-        let share = if top > 0.0 { v / top } else { 0.0 };
-        (share.clamp(0.0, 1.0) * (rows * 8) as f64).round() as usize
-    };
-    // Each bar as the eighth where each of its parts ends, from the floor.
-    let ends: Vec<Option<Vec<(usize, Style)>>> = columns
+    let halves: Vec<Option<Vec<Style>>> = columns
         .iter()
         .map(|bar| {
             let parts = bar.as_ref()?;
-            let mut sum = 0.0;
-            let mut ends: Vec<(usize, Style)> = parts
+            let values: Vec<f64> = parts.iter().map(|p| p.0).collect();
+            let shares = shares(&values, height(&values, top, rows));
+            let stack = parts
                 .iter()
-                .map(|(value, style)| {
-                    sum += value;
-                    (eighths(sum), *style)
-                })
-                .collect();
-            if let Some(last) = ends.last_mut()
-                && sum > 0.0
-            {
-                last.0 = last.0.max(1);
-            }
-            Some(ends)
+                .zip(shares)
+                .flat_map(|((_, style), n)| vec![*style; n]);
+            Some(stack.collect())
         })
         .collect();
-    (0..rows)
+    (0..usize::from(rows))
         .rev()
         .map(|row| {
             let mut line = Line::default();
-            for (at, bar) in ends.iter().enumerate() {
+            for (at, bar) in halves.iter().enumerate() {
                 if at > 0 {
                     line.push_span(Span::raw(" ".repeat(usize::from(spacing.gap))));
                 }
-                let span = cell(t, bar.as_deref(), row * 8, row == 0);
+                let span = cell(t, bar.as_deref(), row);
                 line.push_span(Span::styled(
                     span.content.repeat(usize::from(spacing.each)),
                     span.style,
@@ -101,24 +90,60 @@ pub(crate) fn bars(
         .collect()
 }
 
-fn cell(t: &Theme, ends: Option<&[(usize, Style)]>, floor: usize, foot: bool) -> Span<'static> {
-    let Some(ends) = ends else {
-        return match foot {
-            true => t.span(Role::Dim, MISSING),
-            false => Span::raw(" "),
+/// How many half cells a bar of these parts takes in `rows` lines that hold `top`.
+pub(crate) fn height(values: &[f64], top: f64, rows: u16) -> usize {
+    let sum: f64 = values.iter().filter(|v| v.is_finite() && **v > 0.0).sum();
+    let most = usize::from(rows) * 2;
+    if sum <= 0.0 || top <= 0.0 {
+        return 0;
+    }
+    let halves = ((sum / top).clamp(0.0, 1.0) * most as f64).round() as usize;
+    halves.clamp(1, most)
+}
+
+/// `units` shared out among the values by largest remainder: each takes the whole units of its
+/// share, and those left go to the largest remainders, the larger value first on a tie. A larger
+/// value never gets fewer than a smaller one.
+pub(crate) fn shares(values: &[f64], units: usize) -> Vec<usize> {
+    let valid = |v: f64| if v.is_finite() && v > 0.0 { v } else { 0.0 };
+    let sum: f64 = values.iter().map(|v| valid(*v)).sum();
+    if sum <= 0.0 {
+        return vec![0; values.len()];
+    }
+    let quotas: Vec<f64> = values
+        .iter()
+        .map(|v| valid(*v) / sum * units as f64)
+        .collect();
+    let mut given: Vec<usize> = quotas.iter().map(|q| q.floor() as usize).collect();
+    let mut order: Vec<usize> = (0..values.len()).filter(|i| quotas[*i] > 0.0).collect();
+    order.sort_by(|a, b| {
+        let rest = |i: usize| quotas[i] - quotas[i].floor();
+        rest(*b)
+            .total_cmp(&rest(*a))
+            .then(quotas[*b].total_cmp(&quotas[*a]))
+    });
+    let left = units.saturating_sub(given.iter().sum());
+    for i in order.into_iter().take(left) {
+        given[i] += 1;
+    }
+    given
+}
+
+/// The cell of line `row` from the floor: its lower half is unit `2 × row`, its upper half the
+/// next. Without colour a cell with two parts is whole, since no colour can tell them apart.
+fn cell(t: &Theme, halves: Option<&[Style]>, row: usize) -> Span<'static> {
+    let Some(halves) = halves else {
+        return match row {
+            0 => t.span(Role::Dim, MISSING),
+            _ => Span::raw(" "),
         };
     };
-    let height = ends.last().map_or(0, |e| e.0);
-    let fill = height.saturating_sub(floor).min(8);
-    if fill == 0 {
-        return Span::raw(" ");
+    match (halves.get(2 * row), halves.get(2 * row + 1)) {
+        (None, _) => Span::raw(" "),
+        (Some(low), None) => Span::styled(LOWER, *low),
+        (Some(low), Some(high)) if low == high || t.is_plain() => Span::styled(WHOLE, *low),
+        (Some(low), Some(high)) => Span::styled(LOWER, low.bg(high.fg.unwrap_or_default())),
     }
-    let middle = floor + fill.div_ceil(2);
-    let style = ends
-        .iter()
-        .find(|(end, _)| *end >= middle)
-        .map_or(Style::new(), |e| e.1);
-    Span::styled(EIGHTHS[fill], style)
 }
 
 /// The line under the floor: the mark under the selected bar.
@@ -136,7 +161,7 @@ pub(crate) fn cursor(t: &Theme, at: Option<usize>, spacing: Spacing) -> Line<'st
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::theme::Scheme;
+    use crate::theme::{Role, Scheme};
 
     fn text(lines: &[Line<'_>]) -> Vec<String> {
         let cells = |l: &Line<'_>| l.spans.iter().map(|s| s.content.as_ref()).collect();
@@ -158,6 +183,56 @@ mod tests {
             Spacing { each: 1, gap: 1 },
         );
         assert_eq!(text(&bars), ["    █", "·   █"]);
+    }
+
+    #[test]
+    fn a_part_never_vanishes_while_a_smaller_one_is_drawn() {
+        // Claude 38, Codex 19, Antigravity 14, CI 11 in eight halves.
+        assert_eq!(shares(&[38.0, 19.0, 14.0, 11.0], 8), [4, 2, 1, 1]);
+        // Too few halves for all: the smallest give way first, never a larger one.
+        assert_eq!(shares(&[38.0, 19.0, 14.0, 11.0], 3), [1, 1, 1, 0]);
+        assert_eq!(shares(&[1.0, 1.0, 1.0], 2), [1, 1, 0]);
+        assert_eq!(shares(&[0.0, 5.0, f64::NAN], 4), [0, 4, 0]);
+        assert_eq!(shares(&[], 4), Vec::<usize>::new());
+        for units in 0..40 {
+            let values = [500.0, 3.0, 40.0, 1.0, 12.0, 12.0];
+            let given = shares(&values, units);
+            assert_eq!(given.iter().sum::<usize>(), units);
+            for (a, b) in [(0, 2), (2, 4), (4, 1), (1, 3), (4, 5)] {
+                assert!(given[a] >= given[b], "{units}: {given:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_drawn_halves_match_the_counts_with_small_parts() {
+        let t = Theme::exact(Scheme::Violet);
+        let colours = [Role::Ok, Role::Bad, Role::Warn, Role::Accent].map(|r| t.style(r));
+        let counts = [38.0, 19.0, 14.0, 11.0];
+        let bar = Some(counts.iter().zip(colours).map(|(v, c)| (*v, c)).collect());
+        let lines = bars(&t, &[bar], 82.0, 4, Spacing { each: 1, gap: 0 });
+        // Each part's halves, read from the floor up through the fore and the background.
+        let mut drawn = [0; 4];
+        for line in lines.iter().rev() {
+            let span = &line.spans[0];
+            let halves: Vec<Option<ratatui::style::Color>> = match span.content.as_ref() {
+                "█" => vec![span.style.fg, span.style.fg],
+                "▄" => vec![span.style.fg]
+                    .into_iter()
+                    .chain(span.style.bg.map(Some))
+                    .collect(),
+                _ => Vec::new(),
+            };
+            for fg in halves {
+                let part = colours
+                    .iter()
+                    .position(|c| c.fg == fg)
+                    .expect("a part's colour");
+                drawn[part] += 1;
+            }
+        }
+        assert_eq!(drawn, [4, 2, 1, 1], "{lines:?}");
+        assert_eq!(drawn.to_vec(), shares(&counts, height(&counts, 82.0, 4)));
     }
 
     #[test]

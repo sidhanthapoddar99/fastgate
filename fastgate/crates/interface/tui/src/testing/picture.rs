@@ -2,6 +2,10 @@
 //! judged by eye and not only as text. It runs only when asked:
 //!
 //! `FASTGATE_PICTURES=<folder> cargo test -p fastgate-tui pictures -- --ignored`
+//!
+//! Each shot is drawn dark, in its theme, and light, as `<name>-light.svg`: the `terminal` theme
+//! on the light colours of a terminal, since no theme of its own is light. `FASTGATE_PICTURE=readme`
+//! draws the README's pictures as `tui-<page>-dark.svg` and `tui-<page>-light.svg`.
 
 use super::{Stage, story};
 use crate::theme::{Scheme, Theme};
@@ -13,6 +17,24 @@ use std::path::Path;
 const CELL_W: f64 = 8.4;
 const CELL_H: f64 = 19.0;
 const FONT: f64 = 14.0;
+
+/// The README's pictures: the default theme for dark, and a terminal's light colours.
+const README: &[(&str, &str, (u16, u16))] = &[
+    ("tui-now", "", (120, 36)),
+    ("tui-runs", "2", (120, 36)),
+    ("tui-analytics", "6 v", (120, 36)),
+];
+
+/// The 16 colours of a light terminal, as the README's other pictures of a terminal have them:
+/// black, red, green, yellow, blue, magenta, cyan and white, then their bright forms.
+const LIGHT: [&str; 16] = [
+    "#1f2328", "#c21c2c", "#1a7f37", "#8a5a00", "#1f6feb", "#0a4a9c", "#3d90ee", "#6e7781",
+    "#8c959f", "#cf222e", "#1a7f37", "#9a6700", "#4a94ea", "#8fc1f7", "#4a94ea", "#57606a",
+];
+
+/// The ground and ink where a cell keeps the terminal's own, dark and light.
+const DARK_PAPER: (&str, &str) = ("#0e1016", "#d6dae4");
+const LIGHT_PAPER: (&str, &str) = ("#ffffff", "#1f2328");
 
 /// The pictures that are drawn: a name, the keys, the size and the theme.
 const SHOTS: &[(&str, &str, (u16, u16), Scheme)] = &[
@@ -65,20 +87,63 @@ fn pictures() {
         return;
     };
     let only = std::env::var("FASTGATE_PICTURE").unwrap_or_default();
-    for (name, keys, (w, h), scheme) in SHOTS {
-        if !only.is_empty() && !only.split(',').any(|o| o == *name) {
-            continue;
-        }
-        let mut doc = story();
-        // A picture shows the version this checkout builds, not the story's own.
-        doc.fastgate = version();
-        let mut stage = Stage::new(doc).theme(Theme::exact(*scheme));
-        stage.styled(*w, *h);
-        stage.press(keys);
-        let buffer = stage.styled(*w, *h);
-        let path = Path::new(&folder).join(format!("{name}.svg"));
-        std::fs::write(&path, svg(&buffer)).expect("writing the picture");
+    let wanted = |name: &str| only.is_empty() || only.split(',').any(|o| o == name);
+    let folder = Path::new(&folder);
+    for (name, keys, size, scheme) in SHOTS.iter().filter(|s| wanted(s.0)) {
+        draw(
+            folder,
+            &format!("{name}.svg"),
+            keys,
+            *size,
+            Theme::exact(*scheme),
+            None,
+        );
+        let light = Theme::exact(Scheme::Terminal);
+        draw(
+            folder,
+            &format!("{name}-light.svg"),
+            keys,
+            *size,
+            light,
+            Some(&LIGHT),
+        );
     }
+    if !only.split(',').any(|o| o == "readme") {
+        return;
+    }
+    for (name, keys, size) in README {
+        let dark = Theme::exact(Scheme::Violet);
+        draw(folder, &format!("{name}-dark.svg"), keys, *size, dark, None);
+        let light = Theme::exact(Scheme::Terminal);
+        draw(
+            folder,
+            &format!("{name}-light.svg"),
+            keys,
+            *size,
+            light,
+            Some(&LIGHT),
+        );
+    }
+}
+
+/// One picture: the story after these keys, at this size, in this theme. `ansi` gives the
+/// terminal's 16 colours for a theme that uses them, and makes the paper light.
+fn draw(
+    folder: &Path,
+    file: &str,
+    keys: &str,
+    (w, h): (u16, u16),
+    theme: Theme,
+    ansi: Option<&[&str; 16]>,
+) {
+    let mut doc = story();
+    // A picture shows the version this checkout builds, not the story's own.
+    doc.fastgate = version();
+    let mut stage = Stage::new(doc).theme(theme);
+    stage.styled(w, h);
+    stage.press(keys);
+    let buffer = stage.styled(w, h);
+    std::fs::write(folder.join(file), svg(&buffer, ansi)).expect("writing the picture");
 }
 
 fn version() -> String {
@@ -87,15 +152,42 @@ fn version() -> String {
     text.trim().to_owned()
 }
 
-fn hex(color: Color, or: &str) -> String {
-    match color {
-        Color::Rgb(r, g, b) => format!("#{r:02x}{g:02x}{b:02x}"),
-        Color::Reset => or.to_owned(),
-        other => format!("{other:?}"),
+fn hex(color: Color, or: &str, ansi: Option<&[&str; 16]>) -> String {
+    let named = [
+        Color::Black,
+        Color::Red,
+        Color::Green,
+        Color::Yellow,
+        Color::Blue,
+        Color::Magenta,
+        Color::Cyan,
+        Color::Gray,
+        Color::DarkGray,
+        Color::LightRed,
+        Color::LightGreen,
+        Color::LightYellow,
+        Color::LightBlue,
+        Color::LightMagenta,
+        Color::LightCyan,
+        Color::White,
+    ];
+    match (color, ansi) {
+        (Color::Rgb(r, g, b), _) => format!("#{r:02x}{g:02x}{b:02x}"),
+        (Color::Reset, _) => or.to_owned(),
+        (other, Some(ansi)) => match named.iter().position(|c| *c == other) {
+            Some(at) => ansi[at].to_owned(),
+            None => or.to_owned(),
+        },
+        (other, None) => format!("{other:?}"),
     }
 }
 
-fn svg(buffer: &Buffer) -> String {
+fn svg(buffer: &Buffer, ansi: Option<&[&str; 16]>) -> String {
+    let (paper, ink) = if ansi.is_some() {
+        LIGHT_PAPER
+    } else {
+        DARK_PAPER
+    };
     let area = buffer.area;
     let (w, h) = (
         f64::from(area.width) * CELL_W,
@@ -108,7 +200,7 @@ fn svg(buffer: &Buffer) -> String {
     for y in 0..area.height {
         for x in 0..area.width {
             let cell = &buffer[(x, y)];
-            let bg = hex(cell.bg, "#0e1016");
+            let bg = hex(cell.bg, paper, ansi);
             let (px, py) = (f64::from(x) * CELL_W, f64::from(y) * CELL_H);
             let _ = write!(
                 out,
@@ -124,7 +216,7 @@ fn svg(buffer: &Buffer) -> String {
             if symbol.trim().is_empty() {
                 continue;
             }
-            let fg = hex(cell.fg, "#d6dae4");
+            let fg = hex(cell.fg, ink, ansi);
             let bold = cell.modifier.contains(Modifier::BOLD);
             let dim = cell.modifier.contains(Modifier::DIM);
             let (px, py) = (f64::from(x) * CELL_W, f64::from(y) * CELL_H + 14.5);

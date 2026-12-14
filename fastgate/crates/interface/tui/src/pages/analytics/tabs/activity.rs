@@ -1,12 +1,12 @@
 //! The Activity tab: when testing happens. A calendar of the days in view, a week to a column,
 //! and the last seven days by weekday and hour. One row per weekday, which both grids mark.
 
-use super::data::Data;
-use super::say::{self, amount};
-use super::sums::Sums;
 use crate::cx::Cx;
 use crate::fmt;
 use crate::model::look::{Days, Measure};
+use crate::pages::analytics::data::Data;
+use crate::pages::analytics::say::{self, amount};
+use crate::pages::analytics::sums::Sums;
 use crate::pages::{Column, Detail, Item, Room, RowKey, Section};
 use crate::theme::{Role, Theme};
 use crate::widgets::label;
@@ -25,16 +25,18 @@ const NAMES: [&str; 7] = [
 ];
 /// From none to the most, after the blank of a zero.
 const SHADES: [&str; 4] = ["░", "▒", "▓", "█"];
+/// A whole cell, coloured by its step.
+const WHOLE: &str = "█";
 const MISSING: &str = "·";
 const NAME: u16 = 13;
 /// The cells between the calendar and the hours.
 const BETWEEN: usize = 4;
 
-pub(super) fn rows() -> u16 {
+pub(in crate::pages::analytics) fn rows() -> u16 {
     2 + 1 + 7
 }
 
-pub(super) fn items() -> Vec<Item> {
+pub(in crate::pages::analytics) fn items() -> Vec<Item> {
     (0..WEEKDAYS.len())
         .map(|at| Item {
             key: RowKey(format!("weekday:{at}")),
@@ -50,19 +52,32 @@ fn place(cx: &Cx<'_>, age: u32) -> Option<usize> {
     cx.facts.time.weekday_place(age)
 }
 
-/// The shade of a value against the most: blank for none, missing for no numbers.
+/// The shade of a value against the most: blank for none, missing for no numbers. With 256
+/// colours or more a whole cell in one of five steps of a colour; else one of four signs.
 fn shade(t: &Theme, value: Option<u64>, top: u64, style: Style) -> Span<'static> {
-    match value {
-        None => t.span(Role::Dim, MISSING),
-        Some(0) => Span::raw(" "),
-        Some(v) => {
-            let level = ((v * 4).div_ceil(top.max(1))).clamp(1, 4) as usize;
-            Span::styled(SHADES[level - 1], style)
-        }
+    let level = |steps: u64, v: u64| ((v * steps).div_ceil(top.max(1))).clamp(1, steps) as usize;
+    match (value, t.steps()) {
+        (None, _) => t.span(Role::Dim, MISSING),
+        (Some(0), _) => Span::raw(" "),
+        (Some(v), Some(steps)) => Span::styled(WHOLE, steps[level(5, v) - 1]),
+        (Some(v), None) => Span::styled(SHADES[level(4, v) - 1], style),
     }
 }
 
-pub(super) fn graph(cx: &Cx<'_>, data: &Data, room: Room, at: Option<usize>) -> Option<Detail> {
+/// The key's run from less to more, in the same steps as the cells.
+fn scale(t: &Theme, style: Style) -> Vec<Span<'static>> {
+    match t.steps() {
+        Some(steps) => steps.iter().map(|s| Span::styled(WHOLE, *s)).collect(),
+        None => vec![Span::styled(SHADES.concat(), style)],
+    }
+}
+
+pub(in crate::pages::analytics) fn graph(
+    cx: &Cx<'_>,
+    data: &Data,
+    room: Room,
+    at: Option<usize>,
+) -> Option<Detail> {
     let (t, measure) = (cx.theme, cx.scope.look.measure);
     let style = t.style(Role::Accent);
     let today = place(cx, 0)?;
@@ -130,11 +145,9 @@ pub(super) fn graph(cx: &Cx<'_>, data: &Data, room: Room, at: Option<usize>) -> 
         true => format!("{what} each day, and by hour in the last 7 days"),
         false => format!("{what} by hour in the last 7 days"),
     };
-    let key = Line::from(vec![
-        t.span(Role::Dim, "less "),
-        Span::styled(SHADES.concat(), style),
-        t.span(Role::Dim, " more  · no numbers"),
-    ]);
+    let mut key = Line::from(t.span(Role::Dim, "less "));
+    key.spans.extend(scale(t, style));
+    key.push_span(t.span(Role::Dim, " more  · no numbers"));
     Some(Detail {
         title: Line::raw(title),
         right: key,
@@ -176,7 +189,7 @@ fn head(t: &Theme, weeks: usize, with_calendar: bool, cell: usize) -> Line<'stat
     Line::from(t.span(Role::Dim, text))
 }
 
-pub(super) fn sections(_cx: &Cx<'_>) -> Vec<Section> {
+pub(in crate::pages::analytics) fn sections(_cx: &Cx<'_>) -> Vec<Section> {
     vec![Section::new(
         Some("Each weekday".into()),
         true,
@@ -214,7 +227,11 @@ fn busiest(data: &Data, day: usize, measure: Measure) -> Option<(u8, u64)> {
     (best.1 > 0).then_some(best)
 }
 
-pub(super) fn cells(cx: &Cx<'_>, data: &Data, day: usize) -> Vec<Line<'static>> {
+pub(in crate::pages::analytics) fn cells(
+    cx: &Cx<'_>,
+    data: &Data,
+    day: usize,
+) -> Vec<Line<'static>> {
     let measure = cx.scope.look.measure;
     let (seen, week) = weekday(cx, data, day);
     let value = |s: &Sums| {
@@ -231,7 +248,12 @@ pub(super) fn cells(cx: &Cx<'_>, data: &Data, day: usize) -> Vec<Line<'static>> 
     ]
 }
 
-pub(super) fn detail(cx: &Cx<'_>, data: &Data, day: usize, room: Room) -> Detail {
+pub(in crate::pages::analytics) fn detail(
+    cx: &Cx<'_>,
+    data: &Data,
+    day: usize,
+    room: Room,
+) -> Detail {
     let t = cx.theme;
     let measure = cx.scope.look.measure;
     let (seen, week) = weekday(cx, data, day);

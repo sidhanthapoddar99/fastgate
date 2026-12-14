@@ -120,7 +120,19 @@ fn room(stage: &mut Stage, at: &str) {
         let each = usize::from(width.saturating_sub(SIDES));
         for text in [&tile.value, &tile.context] {
             assert!(text.width() <= each, "{at}: {} is cut: {text}", tile.label);
+            let words = crate::widgets::plain(&text.spans);
+            assert!(
+                !words.ends_with('…'),
+                "{at}: {} cuts its words: {words}",
+                tile.label
+            );
         }
+        let first = tile.label.chars().next();
+        assert!(
+            first.is_none_or(|c| !c.is_lowercase()),
+            "{at}: {} starts small",
+            tile.label
+        );
     }
     graph_fits(&cx, shown, &body, app.selected(), at);
     if let Some(row) = app.selected()

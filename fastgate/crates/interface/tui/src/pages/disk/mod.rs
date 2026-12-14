@@ -135,7 +135,12 @@ impl PageModel for Disk {
         let ranges = columns::shown(cx);
         // The range looked at stands out from the others, or the one that holds the same days.
         let bright = ranges.iter().rposition(|r| place(*r) <= picked);
-        let mut cells = vec![Line::raw(row.name.clone())];
+        // A project has its dot; the other rows keep its place, so the names stand in one line.
+        let dot = match &row.what {
+            What::Project(id) => Some(cx.theme.project(id)),
+            _ => None,
+        };
+        let mut cells = vec![crate::widgets::dotted(dot, row.name.clone())];
         for (i, range) in ranges.iter().enumerate() {
             let text = row.wrote[place(*range)].show();
             cells.push(match Some(i) == bright {

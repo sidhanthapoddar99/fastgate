@@ -39,6 +39,7 @@ pub(crate) fn blank() -> Status {
     doc.commands = Some(locked());
     doc.disks = Some(locked());
     doc.config = locked();
+    doc.activity = locked();
     doc.recent.clear();
     for ability in &mut doc.capabilities {
         ability.state = Switch::Unknown;
@@ -73,6 +74,11 @@ pub(crate) fn fresh() -> Status {
         targets: Vec::new(),
         read_at_ms,
     }));
+    doc.activity = Part::Read(fastgate_status::Activity {
+        read_at_ms,
+        keep_days: 92,
+        ..fastgate_status::Activity::default()
+    });
     doc.timings = Part::Read(Timings {
         targets: Vec::new(),
         cases: Part::Read(CaseLists {

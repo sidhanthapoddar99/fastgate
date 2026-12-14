@@ -2,10 +2,10 @@
   ◆ fastgate  0.1.230   read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 
  ╭───────╮  Errors   What fails, how often, and s…  Last 7 days · all projects
- │ 1 ●3  │ ╭ Failing now ─╮ ╭ New today ───╮ ╭ Failed runs ╮ ╭ Could not run ─╮
- │ 2     │ │ ✗ 2 causes   │ │ 3 causes     │ │ 41, 12%     │ │ ! 3 runs       │
- │▌3 ✗2  │ │ in 1 projec… │ │ in 2 projec… │ │ was 9% ▲    │ │ 1 today        │
- │ 4     │ ╰──────────────╯ ╰──────────────╯ ╰─────────────╯ ╰────────────────╯
+ │ 1 ●3  │ ╭ Failing now ─╮ ╭ New today ─╮ ╭ Failed runs ─╮ ╭ Could not run ──╮
+ │ 2     │ │ ✗ 2 causes   │ │ 3 causes   │ │ 41, 12%      │ │ ! 3 runs        │
+ │▌3 ✗2  │ │ in 1 project │ │ 2 projects │ │ was 9% ▲     │ │ 1 today         │
+ │ 4     │ ╰──────────────╯ ╰────────────╯ ╰──────────────╯ ╰─────────────────╯
  │ 5     │ ╭ Causes ─────────────────────────────── 6 of 15, all passing now ─╮
  │ 6     │ │ NOW           SINCE      CAUSE               PROJECT        LAST │
  │ 7     │ │▌✗ failing     new 14:24  timed out after 3…  ● harbor      14:24 │
@@ -18,8 +18,8 @@
  │       │ ╭ timed out after 30s waiting for .sidebar ───────────── met once ─╮
  │       │ │ In        tests/sidebar.spec.ts:31:5 · web                       │
  │       │ │ slot-3    failed 14:24, and no pass is kept                      │
- │       │ │ Tests     sidebar: keeps its width                               │
- │       │ │ Run it    fastgate run --no-fail-fast web --case 'sid…  c copies │
+ │       │ │ Run it    fastgate run --no-fail-fast web --case 'sidebar: keeps │
+ │       │ │           its width'  c copies                                   │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter open log  / find  c copy  t range           ? explain  q quit
@@ -44,9 +44,9 @@
  │                    │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           for .sidebar                 │
  │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │ Tests     sidebar: keeps its width     │
  │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │ Log       …b/1a24177b0c5-42d1e/web.log │
- │                    │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │ Run it    fastgate run --no…  c copies │
- │                    │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │                                        │
- │                    │ │ ✓ 8 Dec     row count 12, ex… ● harbor       Tue │ │                                        │
+ │                    │ │ ✓ 9 Dec     snapshot differs… ● harbor       Wed │ │ Run it    fastgate run --no-fail-fast  │
+ │                    │ │ ✓ 8 Dec     unresolved impor… ● fastgate     Tue │ │           web --case 'sidebar: keeps   │
+ │                    │ │ ✓ 8 Dec     row count 12, ex… ● harbor       Tue │ │           its width'  c copies         │
  │ MACHINE            │ │ ✓ 7 Dec     link target `10_… ● notebook     Mon │ │                                        │
  │ Processor      72% │ │                                                  │ │                                        │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
@@ -77,8 +77,8 @@
  │ Analytics        6 │ │▌✗ failing     new 14:24  timed out after 30s wai…  ● harbor      14:24 │ │ slot-3    failed 14:24, and no pass is kept              │
  │                    │ │ ✗ failing     new 13:12  create returns 201 (lef…  ● harbor      14:02 │ │ Tests     sidebar: keeps its width                       │
  │ Improve          7 │ │ ! not run     new 13:48  uv was not found on PATH  ● lumen       13:48 │ │ Log       …harbor-3c1d2e4f5a6b/1a24177b0c5-42d1e/web.log │
- │ Setup         !1 8 │ │ ~ sometimes   2 Dec      deadline passed while t…  ● fastgate    11:08 │ │ Run it    fastgate run --no-fail-fast web --c…  c copies │
- │ Help             ? │ │ ~ sometimes   9 Dec      could not bind 127.0.0.…  ● lumen         Thu │ │                                                          │
+ │ Setup         !1 8 │ │ ~ sometimes   2 Dec      deadline passed while t…  ● fastgate    11:08 │ │ Run it    fastgate run --no-fail-fast web --case         │
+ │ Help             ? │ │ ~ sometimes   9 Dec      could not bind 127.0.0.…  ● lumen         Thu │ │           'sidebar: keeps its width'  c copies           │
  │                    │ │ ✓ passes now  11 Dec     rename returns 200 (lef…  ● harbor        Fri │ │                                                          │
  │                    │ │ ✓ passes now  11 Dec     unused variable: `grant`  ● fastgate      Fri │ │                                                          │
  │                    │ │ ✓ passes now  7 Dec      connection refused (os …  ● harbor        Fri │ │                                                          │
@@ -183,10 +183,10 @@
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │           projects::create_twice       │
  │ 23.1 of 32 threads │ │                                                  │ │           projects::rename_keeps_id    │
  │ fastgate 18.8      │ │                                                  │ │ Log       …b/1a2416f2a10-41d07/api.log │
- │                    │ │                                                  │ │ Run it    fastgate run --no…  c copies │
- │ Memory         65% │ │                                                  │ │                                        │
- │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
- │ 41.3 of 64.0 GiB   │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │ Run it    fastgate run --no-fail-fast  │
+ │ Memory         65% │ │                                                  │ │           api --case                   │
+ │ ━━━━━━━━━━━╸────── │ │                                                  │ │           'projects::create_returns_20 │
+ │ 41.3 of 64.0 GiB   │ │                                                  │ │           1'  c copies                 │
  │ fastgate 18.6 GiB  │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Writes    212 MB/s │ │                                                  │ │                                        │

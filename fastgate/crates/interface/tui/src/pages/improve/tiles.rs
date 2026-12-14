@@ -15,15 +15,15 @@ pub(super) fn parts<'a>(cx: &Cx<'_>) -> [(&'static str, u16, Tell<Suggestion, We
     // what the frame then draws.
     let even = u16::try_from(cx.tile_room(4)).unwrap_or(u16::MAX) + 2;
     let ([first, second, third, last], spent) = match () {
-        () if cx.tiles_hold(&WIDE) => (WIDE, "time spent on runs"),
-        () if cx.tiles_hold(&SMALL) => (SMALL, "time on runs"),
-        () => ([even; 4], "time on runs"),
+        () if cx.tiles_hold(&WIDE) => (WIDE, "Time spent on runs"),
+        () if cx.tiles_hold(&SMALL) => (SMALL, "Time on runs"),
+        () => ([even; 4], "Time on runs"),
     };
     [
-        ("best single change", first, best),
-        ("suggestions", second, many),
+        ("Best single change", first, best),
+        ("Suggestions", second, many),
         (spent, third, time),
-        ("written by runs", last, written),
+        ("Written by runs", last, written),
     ]
 }
 
@@ -58,9 +58,15 @@ fn best(cx: &Cx<'_>, rows: &[Suggestion], _: &Week<'_>, room: usize) -> Told {
         _ => "not measured".into(),
     };
     let and = saves.time.and(saves.bytes);
-    let and = and.map(|bytes| format!("and {} of writes", gb(bytes)));
-    let context = and.unwrap_or_else(|| s.place.clone());
-    (Line::raw(value), Line::raw(fmt::fit(&context, room)))
+    // The place, then its own part, as the list's Where column gives way.
+    let texts = match and {
+        Some(bytes) => vec![
+            format!("and {} of writes", gb(bytes)),
+            format!("+{} writes", gb(bytes)),
+        ],
+        None => vec![s.place.clone(), super::cells::place(s, 0)],
+    };
+    (Line::raw(value), Line::raw(say::fitting(&texts, room)))
 }
 
 fn many(_: &Cx<'_>, rows: &[Suggestion], week: &Week<'_>, room: usize) -> Told {
@@ -114,16 +120,21 @@ fn time(cx: &Cx<'_>, _: &[Suggestion], week: &Week<'_>, room: usize) -> Told {
     let all = sum.waited_ms + sum.ready_ms + sum.built_ms + sum.tested_ms + sum.finished_ms;
     let context = match fmt::percent(sum.built_ms, all) {
         // Runs of plain commands cannot tell a build from the rest.
-        _ if sum.built_ms == 0 => ["no build was named".into(), "no build".into()],
+        _ if sum.built_ms == 0 => [
+            "no build was named".into(),
+            "no build".into(),
+            "no build".into(),
+        ],
         Some(share) => {
             // Some runs could not tell their parts, so this is the share of the others.
             let about = if unknown > 0 { "~" } else { "" };
             [
                 format!("{about}{share} of it building"),
                 format!("{about}{share} building"),
+                format!("{about}{share} built"),
             ]
         }
-        None => [String::new(), String::new()],
+        None => [String::new(), String::new(), String::new()],
     };
     (
         Line::raw(format!("{} a day", about(week.time))),
@@ -144,6 +155,13 @@ fn written(cx: &Cx<'_>, _: &[Suggestion], week: &Week<'_>, room: usize) -> Told 
         known: week.written.known / u64::from(week.days),
         ..week.written
     };
-    let show = |bytes| format!("{} a day", fmt::disk(bytes));
+    // With room for the + of a floor after it.
+    let show = |bytes| {
+        let disk = fmt::disk(bytes);
+        say::fitting(
+            &[format!("{disk} a day"), format!("{disk}/day")],
+            room.saturating_sub(1),
+        )
+    };
     say::sum(cx.theme, &a_day, show, room, || "to disk".into())
 }

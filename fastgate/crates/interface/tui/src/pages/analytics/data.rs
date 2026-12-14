@@ -41,6 +41,9 @@ pub(super) struct Data {
     /// The processor's threads and the memory, from the machine part, to scale the graphs.
     pub(super) threads: Option<u32>,
     pub(super) memory: Option<u64>,
+    /// The lines of bars the graph last drew. The graph is drawn before the detail, which tells
+    /// the parts too small for them.
+    pub(super) bar_rows: std::cell::Cell<u16>,
 }
 
 impl Data {
@@ -70,6 +73,7 @@ impl Data {
             days: days(a, count, project, oldest),
             threads: machine.map(|m| m.threads),
             memory: machine.map(|m| m.memory_total),
+            bar_rows: std::cell::Cell::new(0),
         }
     }
 

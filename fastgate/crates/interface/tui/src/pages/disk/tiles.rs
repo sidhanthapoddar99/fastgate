@@ -22,25 +22,26 @@ const LITTLE: f64 = 0.05;
 pub(super) fn tiles(cx: &Cx<'_>) -> Vec<Tile> {
     let range = cx.scope.range;
     let before = match range {
-        Range::Today => " yesterday".to_owned(),
-        _ => format!(", {}", head(cx, range)),
+        Range::Today => "Yesterday".to_owned(),
+        _ => head(cx, range),
     };
+    // A title starts with a capital, and a name keeps its own letters, so the day comes first.
     let disk = match cx.disks().ok().and_then(life::among_more) {
-        Some(disk) => format!("{} today", fmt::fit(&disk.name, 10)),
-        None => "whole disk today".to_owned(),
+        Some(disk) => format!("Today, {}", fmt::fit(&disk.name, 10)),
+        None => "Today, whole disk".to_owned(),
     };
     // The sizes are those of every project, also while one is chosen.
     let held = match cx.scope.project {
-        None => "build folders",
-        Some(_) => "all folders",
+        None => "Build folders",
+        Some(_) => "All folders",
     };
     let widths = widths(cx);
     let room = widths.map(|width: u16| usize::from(width.saturating_sub(4)));
     let parts = [
-        (label(cx, " today", room[0]), ours_today(cx, room[0])),
+        (label(cx, "Today", room[0]), ours_today(cx, room[0])),
         (disk, whole_today(cx, room[1])),
         (label(cx, &before, room[2]), ours_in(cx, range, room[2])),
-        ("disk wear".into(), wear(cx, room[3])),
+        ("Disk wear".into(), wear(cx, room[3])),
         (held.into(), build_folders(cx, room[4])),
     ];
     let shown = parts
@@ -114,10 +115,12 @@ fn written(cx: &Cx<'_>, w: Window, room: usize, context: impl FnOnce(u64) -> Str
 }
 
 /// Whose numbers these are, and of which days: `fastgate today`, or the chosen project's.
+/// `Today, fastgate`, or the chosen project's name in place of fastgate.
 fn label(cx: &Cx<'_>, when: &str, room: usize) -> String {
     let project = cx.scope.project.as_deref();
     let name = project.map_or_else(|| "fastgate".into(), |id| cx.facts.names.project(id));
-    fmt::fit(&name, room.saturating_sub(fmt::cells(when))) + when
+    let when = format!("{when}, ");
+    when.clone() + &fmt::fit(&name, room.saturating_sub(fmt::cells(&when)))
 }
 
 fn ours_today(cx: &Cx<'_>, room: usize) -> Told {

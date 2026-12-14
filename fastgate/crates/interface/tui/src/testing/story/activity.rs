@@ -13,7 +13,14 @@ const STARTERS: [(&str, u64); 5] = [
     ("person", 1),
     ("ci", 1),
 ];
-const PROJECTS: [&str; 5] = ["harbor", "fastgate", "notebook", "lumen", "docs-site"];
+/// The story's projects, by the IDs that the store keeps.
+const PROJECTS: [&str; 5] = [
+    super::STUDIO,
+    super::FASTGATE,
+    super::AGENT_KS,
+    super::CSWAP,
+    super::DOCS,
+];
 /// The oldest kept run, as in the commands part.
 const OLDEST: u32 = 13;
 /// The hour of the story's clock: 14:32.

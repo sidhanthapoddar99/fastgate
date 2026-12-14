@@ -139,10 +139,15 @@ fn places(cx: &Cx<'_>, rows: &[&Row], room: usize) -> String {
         (1, 3..) => "all ",
         _ => "",
     };
-    let kind = if one_project { "targets" } else { "projects" };
+    let kind = match one_project {
+        true => ("target", "targets"),
+        false => ("project", "projects"),
+    };
+    let count = fmt::count(names.len() as u64, kind.0, kind.1);
     let texts = [
         format!("{all}in {}", say::list(&names)),
-        format!("in {} {kind}", names.len()),
+        format!("in {count}"),
+        count,
     ];
     fitting(&texts, room)
 }

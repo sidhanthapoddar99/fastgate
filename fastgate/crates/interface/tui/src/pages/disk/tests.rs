@@ -56,7 +56,8 @@ fn numbers(screen: &str, name: &str) -> Vec<String> {
 /// What follows `name` at the start of a row of a box, up to the box's edge.
 fn row_rest<'a>(line: &'a str, name: &str) -> Option<&'a str> {
     let starts = |at: usize| {
-        ["│ ", "│▌", "● "]
+        // A project's name follows its dot; the other rows keep the dot's place blank.
+        ["│ ", "│▌", "● ", "│   ", "│▌  "]
             .iter()
             .any(|edge| line[..at].ends_with(edge))
     };
@@ -110,7 +111,7 @@ fn the_projects_and_everything_else_add_up_to_the_whole_disk() {
         assert_eq!(number("the whole disk"), whole);
         assert!((sum + number("everything else") - whole).abs() < 1.5);
     }
-    assert!(line(&screen, "│ everything else ").contains("71%"));
+    assert!(line(&screen, "│   everything else ").contains("71%"));
 }
 
 #[test]

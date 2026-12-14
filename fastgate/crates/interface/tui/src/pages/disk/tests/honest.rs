@@ -181,22 +181,22 @@ fn first_day() -> Status {
 #[test]
 fn the_first_day_is_not_called_a_whole_one() {
     let screen = at(&first_day(), "5", WIDE);
-    assert!(screen.contains("╭ fastgate, 1 day "), "{screen}");
+    assert!(screen.contains("╭ 1 day, fastgate "), "{screen}");
     assert!(screen.contains("counted since 00:17"), "{screen}");
     assert!(!screen.contains("the whole day"), "{screen}");
     let today = at(&first_day(), "5 t t", WIDE);
     assert!(today.contains("not counted yet"), "{today}");
     let story = at(&story(), "5 t t", WIDE);
-    assert!(story.contains("╭ fastgate yesterday ") && story.contains("the whole day"));
+    assert!(story.contains("╭ Yesterday, fastgate ") && story.contains("the whole day"));
 }
 
 #[test]
 fn the_key_numbers_name_the_chosen_project() {
     let screen = at(&story(), "5 p harbor enter", WIDE);
-    assert!(screen.contains("╭ harbor today "), "{screen}");
-    assert!(screen.contains("╭ harbor, 7 days "), "{screen}");
-    assert!(!screen.contains("╭ fastgate today "), "{screen}");
-    assert!(screen.contains("╭ all folders "), "{screen}");
+    assert!(screen.contains("╭ Today, harbor "), "{screen}");
+    assert!(screen.contains("╭ 7 days, harbor "), "{screen}");
+    assert!(!screen.contains("╭ Today, fastgate "), "{screen}");
+    assert!(screen.contains("╭ All folders "), "{screen}");
 }
 
 #[test]

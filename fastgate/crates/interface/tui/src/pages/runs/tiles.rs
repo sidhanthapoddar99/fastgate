@@ -85,7 +85,13 @@ fn runs(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
     let o = outcomes(sums.c, cx.scope.project.as_deref(), cx.scope.range.window());
     let others = others(&o);
     let Some(passed) = fmt::percent(o.passed, o.runs()) else {
-        return (Line::raw("none"), Line::raw(some_of(&others, room)));
+        return (
+            Line::raw("none"),
+            Line::raw(fitting(
+                &[others.join(", "), signs(&o, " "), signs(&o, "")],
+                room,
+            )),
+        );
     };
     let value = fitting(
         &[
@@ -96,7 +102,7 @@ fn runs(cx: &Cx<'_>, _: &[()], sums: &Sums<'_>, room: usize) -> Told {
     );
     let context = match others.is_empty() {
         true => "none failed".into(),
-        false => some_of(&others, room),
+        false => fitting(&[others.join(", "), signs(&o, " "), signs(&o, "")], room),
     };
     (Line::raw(value), Line::raw(context))
 }
@@ -115,16 +121,16 @@ fn others(o: &Outcomes) -> Vec<String> {
     .collect()
 }
 
-/// As many as fit, and `…` when that is not all.
-fn some_of(said: &[String], room: usize) -> String {
-    let texts: Vec<String> = (1..=said.len())
-        .rev()
-        .map(|n| {
-            let more = if n < said.len() { " …" } else { "" };
-            format!("{}{more}", said[..n].join(", "))
-        })
+/// `41 ✗ 3 ! 2 –`, or `41✗ 3! 2–`: every other result by its sign, which the list and `?` explain, where their
+/// words do not fit.
+fn signs(o: &Outcomes, apart: &str) -> String {
+    let signs = [(o.failed, "✗"), (o.not_run, "!"), (o.interrupted, "–")];
+    let said: Vec<String> = signs
+        .into_iter()
+        .filter(|(n, _)| *n > 0)
+        .map(|(n, sign)| format!("{}{apart}{sign}", fmt::number(n)))
         .collect();
-    fitting(&texts, room)
+    said.join(" ")
 }
 
 /// The middle time of every command in the range, and what it was before. Without a mark,

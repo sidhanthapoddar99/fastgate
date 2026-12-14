@@ -7,6 +7,7 @@ mod cube;
 mod palettes;
 mod phase;
 mod scheme;
+mod steps;
 #[cfg(test)]
 mod tests;
 
@@ -257,8 +258,9 @@ impl Theme {
         Some(self.fixed(rgb, ansi))
     }
 
-    /// The colour of a project, the same wherever it shows and on every run. The hues stay
-    /// away from green, red and amber, which say how a run went.
+    /// The colour of a project by its ID, never its short name, so it is the same wherever it
+    /// shows and on every run. The hues stay away from green, red and amber, which say how a run
+    /// went.
     pub(crate) fn project(&self, name: &str) -> Style {
         const HUES: [(Rgb, Color); 6] = [
             ((187, 154, 247), Color::Magenta),

@@ -45,8 +45,8 @@ pub(super) fn head(cx: &Cx<'_>, range: Range) -> String {
     }
 }
 
-/// The fewest cells of a name: `everything else` whole.
-const NAME: u16 = 15;
+/// The fewest cells of a name: `everything else` whole, after the place of a dot.
+const NAME: u16 = 17;
 
 /// Whether only the range in view has a column, and the detail says the others: beside the
 /// detail, or where a column for every range would cut the names.

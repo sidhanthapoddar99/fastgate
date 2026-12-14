@@ -82,7 +82,10 @@ fn usual(cx: &Cx<'_>, _: &[Row], sums: &Sums, room: usize) -> Told {
             0 => Line::from(dash(cx.theme)),
             n => Line::raw(count(n as u64, "run", "runs")),
         };
-        return (value, Line::raw(fitting(&["3 make a usual one"], room)));
+        return (
+            value,
+            Line::raw(fitting(&["3 make a usual one", "needs 3 runs"], room)),
+        );
     };
     // Only the time, without a mark: a change of what was run is no change of speed.
     let before = match (sums.before, sums.runs_before, sums.before_counted) {
@@ -117,7 +120,15 @@ fn slower(cx: &Cx<'_>, rows: &[Row], _: &Sums, room: usize) -> Told {
         let value = format!("▲ {}", count(slower.len() as u64, "target", "targets"));
         let one_project = cx.scope.project.is_some();
         let names = slower.iter().map(|(_, row)| name(row, one_project));
-        let names = some(&names.collect::<Vec<_>>(), room);
+        let mut texts = some(&names.collect::<Vec<_>>());
+        // Names too long for the tile give way to their targets, and then to the list's marks.
+        let (_, first) = slower[0];
+        texts.push(match slower.len() {
+            1 => first.speed.target.clone(),
+            n => format!("{} +{}", first.speed.target, n - 1),
+        });
+        texts.extend(["▲ in the list".into(), "see the list".into()]);
+        let names = fitting(&texts, room);
         return (Line::from(t.span(Role::Warn, value)), Line::raw(names));
     }
     let compared = |r: &&Row| r.speed.change != Change::Unknown;
@@ -145,7 +156,7 @@ fn slower(cx: &Cx<'_>, rows: &[Row], _: &Sums, room: usize) -> Told {
 }
 
 /// As many names as fit, and how many more there are.
-fn some(names: &[String], room: usize) -> String {
+fn some(names: &[String]) -> Vec<String> {
     let some = |shown: usize| match names.len() - shown {
         0 => names.join(", "),
         more => format!("{} and {more} more", names[..shown].join(", ")),
@@ -155,7 +166,7 @@ fn some(names: &[String], room: usize) -> String {
     if names.len() > 1 {
         texts.push(format!("{} +{}", names[0], names.len() - 1));
     }
-    fitting(&texts, room)
+    texts
 }
 
 /// `harbor api`, and one word when both are the same or the page shows one project.

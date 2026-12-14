@@ -137,9 +137,14 @@ pub(crate) fn spilled(t: &Theme, buf: &mut Buffer, area: Rect, make: impl Fn(Roo
         let lines = crate::widgets::wrapped(t, Role::Text, &words, room.width);
         inside.extend(lines.into_iter().map(|line| line.patch_style(t.bold())));
     }
-    if detail.right.width() > 0 {
-        let note = crate::widgets::plain(&detail.right.spans);
-        inside.extend(crate::widgets::wrapped(t, Role::Dim, &note, room.width));
+    // A note that fits its line keeps its own colours, such as a project's dot.
+    match detail.right.width() {
+        0 => {}
+        width if width <= usize::from(room.width) => inside.push(detail.right.clone()),
+        _ => {
+            let note = crate::widgets::plain(&detail.right.spans);
+            inside.extend(crate::widgets::wrapped(t, Role::Dim, &note, room.width));
+        }
     }
     let left = room
         .rows

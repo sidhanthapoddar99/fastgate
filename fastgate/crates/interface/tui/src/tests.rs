@@ -3,6 +3,7 @@
 
 mod back;
 mod copies;
+mod dots;
 mod filters;
 mod frame;
 mod late;

@@ -1,18 +1,18 @@
 //! The Runs tab: a bar per hour, day or week of what the graph counts, in parts by who started
 //! the runs, by project or by result, and one row per bar with its numbers.
 
-use super::data::Data;
-use super::say::{self, amount, measured, who};
-use super::sums::{Slot, Sums};
-use super::timeline::{self, slot};
 use crate::cx::Cx;
 use crate::fmt;
-use crate::model::look::{Colour, Measure};
+use crate::model::look::{Colour, Look, Measure};
+use crate::pages::analytics::data::Data;
+use crate::pages::analytics::say::{self, amount, measured, who};
+use crate::pages::analytics::sums::{Slot, Sums};
+use crate::pages::analytics::timeline::{self, slot};
 use crate::pages::{Column, Detail, Room, Section};
 use crate::theme::{Role, Theme};
 use crate::widgets::chart::{Axes, scaled};
-use crate::widgets::label;
-use crate::widgets::stacks::{Bar, bars, cursor};
+use crate::widgets::stacks::{self, Bar, bars, cursor};
+use crate::widgets::{label, told};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -20,31 +20,45 @@ use ratatui::text::{Line, Span};
 const NAME: u16 = 12;
 /// The names of the parts, with their dot.
 const PART: u16 = 15;
-/// Parts named in the key on the box's edge.
-const KEYED: usize = 4;
 
-pub(super) fn rows(cx: &Cx<'_>) -> u16 {
+pub(in crate::pages::analytics) fn rows(cx: &Cx<'_>) -> u16 {
     match cx.page {
         crate::cx::Width::Wide => 16,
         _ => 12,
     }
 }
 
-pub(super) fn graph(cx: &Cx<'_>, data: &Data, room: Room, at: Option<usize>) -> Option<Detail> {
+/// The box of bars under Summary's list: its edges, the bars and the time under them.
+pub(in crate::pages::analytics) fn below_rows(cx: &Cx<'_>) -> u16 {
+    match cx.page {
+        crate::cx::Width::Wide => 2 + 8 + 1,
+        _ => 2 + 5 + 1,
+    }
+}
+
+pub(in crate::pages::analytics) fn graph(
+    cx: &Cx<'_>,
+    data: &Data,
+    room: Room,
+    at: Option<usize>,
+) -> Option<Detail> {
     let (t, look) = (cx.theme, cx.scope.look);
-    // The cursor's line gives way first, then the time under the bars.
-    let (rows, marked, timed) = match room.rows {
-        0..=1 => return None,
-        2 => (2, false, false),
-        3 => (2, false, true),
-        n => (n - 2, true, true),
+    // The cursor's line gives way first, then the time under the bars. Without a selected bar
+    // there is no cursor line.
+    let (rows, marked, timed) = match (room.rows, at.is_some()) {
+        (0..=1, _) => return None,
+        (2, _) => (2, false, false),
+        (3, _) => (2, false, true),
+        (n, false) => (n - 1, false, true),
+        (n, true) => (n - 2, true, true),
     };
     let (cells, spacing) = timeline::spacing(data, room.width);
     let top = data.top(look.measure);
+    data.bar_rows.set(rows);
     let columns: Vec<Bar> = data
         .slots
         .iter()
-        .map(|s| s.held.then(|| parts(t, data, s, look.colour, look.measure)))
+        .map(|s| s.held.then(|| styled(parts(cx, data, s, look))))
         .collect();
     let lines = timeline::padded(bars(t, &columns, top as f64, rows, spacing), cells);
     let axes = Axes::scale(amount(look.measure, top), amount(look.measure, top / 2));
@@ -62,73 +76,117 @@ pub(super) fn graph(cx: &Cx<'_>, data: &Data, room: Room, at: Option<usize>) -> 
     };
     Some(Detail {
         title: Line::raw(title),
-        right: key(t, data, look.colour),
+        right: key(cx, data, look),
         lines,
     })
 }
 
+/// One part of a bar: its name, as the key and the detail say it, its value and its colour.
+struct Part {
+    name: String,
+    value: f64,
+    style: Style,
+}
+
+fn styled(parts: Vec<Part>) -> Vec<(f64, Style)> {
+    parts.into_iter().map(|p| (p.value, p.style)).collect()
+}
+
 /// The parts of one bar, in the same order in every bar.
-fn parts(t: &Theme, data: &Data, s: &Slot, colour: Colour, measure: Measure) -> Vec<(f64, Style)> {
-    let of = |sums: &Sums| sums.value(measure).unwrap_or(0) as f64;
-    match (colour, measure) {
+fn parts(cx: &Cx<'_>, data: &Data, s: &Slot, look: Look) -> Vec<Part> {
+    let t = cx.theme;
+    let of = |sums: &Sums| sums.value(look.measure).unwrap_or(0) as f64;
+    let part = |name: String, value: f64, style: Style| Part { name, value, style };
+    match (look.colour, look.measure) {
         (Colour::Starter, _) => data
             .starters
             .iter()
-            .filter_map(|st| Some((of(s.starters.get(&st.name)?), say::colour(t, &st.name))))
+            .filter_map(|st| {
+                let sums = s.starters.get(&st.name)?;
+                Some(part(
+                    say::name(&st.name),
+                    of(sums),
+                    say::colour(t, &st.name),
+                ))
+            })
             .collect(),
         (Colour::Project, _) => s
             .projects
             .iter()
-            .map(|(p, sums)| (of(sums), t.project(p)))
+            .map(|(p, sums)| part(cx.facts.names.project(p), of(sums), t.project(p)))
             .collect(),
         (Colour::Result, Measure::Runs) => vec![
-            (s.all.passed as f64, t.style(Role::Ok)),
-            (s.all.failed as f64, t.style(Role::Bad)),
-            (s.all.interrupted as f64, t.style(Role::Warn)),
-            (s.all.not_run as f64, t.style(Role::Dim)),
+            part("passed".into(), s.all.passed as f64, t.style(Role::Ok)),
+            part("failed".into(), s.all.failed as f64, t.style(Role::Bad)),
+            part(
+                "stopped".into(),
+                s.all.interrupted as f64,
+                t.style(Role::Warn),
+            ),
+            part("not run".into(), s.all.not_run as f64, t.style(Role::Dim)),
         ],
-        (Colour::Result, _) => vec![(of(&s.all), t.style(Role::Measure))],
+        (Colour::Result, _) => vec![part("all".into(), of(&s.all), t.style(Role::Measure))],
     }
 }
 
-/// The key on the edge: who, which projects, or the result signs.
-fn key(t: &Theme, data: &Data, colour: Colour) -> Line<'static> {
+/// The key on the edge: every part drawn in any bar of the range, in the bars' order, or the
+/// result signs.
+fn key(cx: &Cx<'_>, data: &Data, look: Look) -> Line<'static> {
+    let t = cx.theme;
+    if look.colour == Colour::Result {
+        return Line::from(vec![
+            t.span(Role::Ok, "✓ passed  "),
+            t.span(Role::Bad, "✗ failed  "),
+            t.span(Role::Warn, "! stopped"),
+        ]);
+    }
+    let mut named: Vec<(String, Style)> = Vec::new();
+    let held = data.slots.iter().filter(|s| s.held);
+    for p in held
+        .flat_map(|s| parts(cx, data, s, look))
+        .filter(|p| p.value > 0.0)
+    {
+        if !named.iter().any(|(name, _)| *name == p.name) {
+            named.push((p.name, p.style));
+        }
+    }
+    if look.colour == Colour::Project {
+        named.sort_by(|a, b| a.0.cmp(&b.0));
+    }
     let mut line = Line::default();
-    let mut add = |dot: Style, name: String| {
+    for (name, dot) in named {
         if !line.spans.is_empty() {
             line.push_span(Span::raw("  "));
         }
         line.push_span(Span::styled("● ", dot));
         line.push_span(t.span(Role::Dim, name));
-    };
-    match colour {
-        Colour::Starter => {
-            for st in data.starters.iter().take(KEYED) {
-                add(say::colour(t, &st.name), say::name(&st.name));
-            }
-        }
-        Colour::Project => {
-            let mut names: Vec<&String> =
-                data.slots.iter().flat_map(|s| s.projects.keys()).collect();
-            names.sort();
-            names.dedup();
-            for name in names.into_iter().take(KEYED) {
-                add(t.project(name), name.clone());
-            }
-        }
-        Colour::Result => {
-            return Line::from(vec![
-                t.span(Role::Ok, "✓ passed  "),
-                t.span(Role::Bad, "✗ failed  "),
-                t.span(Role::Warn, "! stopped"),
-            ]);
-        }
     }
     line
 }
 
-pub(super) fn sections(cx: &Cx<'_>) -> Vec<Section> {
-    let columns = match super::few(cx) {
+/// The parts of this bar that have a value but no half cell at the graph's height, such as
+/// `CI 11`, or nothing.
+fn undrawn(cx: &Cx<'_>, data: &Data, s: &Slot) -> Option<String> {
+    let look = cx.scope.look;
+    let rows = data.bar_rows.get();
+    if rows == 0 {
+        return None;
+    }
+    let parts = parts(cx, data, s, look);
+    let values: Vec<f64> = parts.iter().map(|p| p.value).collect();
+    let halves = stacks::height(&values, data.top(look.measure) as f64, rows);
+    let given = stacks::shares(&values, halves);
+    let small: Vec<String> = parts
+        .iter()
+        .zip(given)
+        .filter(|(p, n)| p.value > 0.0 && *n == 0)
+        .map(|(p, _)| format!("{} {}", p.name, amount(look.measure, p.value as u64)))
+        .collect();
+    (!small.is_empty()).then(|| small.join(", "))
+}
+
+pub(in crate::pages::analytics) fn sections(cx: &Cx<'_>) -> Vec<Section> {
+    let columns = match crate::pages::analytics::few(cx) {
         true => vec![
             Column::rest("When"),
             Column::right("Runs", 6),
@@ -148,14 +206,18 @@ pub(super) fn sections(cx: &Cx<'_>) -> Vec<Section> {
     vec![Section::new(Some("Each one".into()), true, columns)]
 }
 
-pub(super) fn cells(cx: &Cx<'_>, data: &Data, at: usize) -> Vec<Line<'static>> {
+pub(in crate::pages::analytics) fn cells(
+    cx: &Cx<'_>,
+    data: &Data,
+    at: usize,
+) -> Vec<Line<'static>> {
     let t = cx.theme;
     let Some(s) = slot(data, at) else {
         return Vec::new();
     };
     let when = Line::raw(say::slot(cx, s.span));
     if !s.held {
-        return vec![when, super::say::missing(t)];
+        return vec![when, crate::pages::analytics::say::missing(t)];
     }
     let a = &s.all;
     let red = match a.red() {
@@ -163,11 +225,11 @@ pub(super) fn cells(cx: &Cx<'_>, data: &Data, at: usize) -> Vec<Line<'static>> {
         n => Line::from(t.span(Role::Bad, format!("✗{n}"))),
     };
     let mut cells = vec![when, Line::raw(fmt::number(a.runs)), red];
-    if !super::few(cx) {
+    if !crate::pages::analytics::few(cx) {
         cells.push(measured_cell(t, a, Measure::Tests));
     }
     cells.push(Line::raw(fmt::took(a.whole_ms)));
-    if !super::few(cx) {
+    if !crate::pages::analytics::few(cx) {
         cells.push(measured_cell(t, a, Measure::Cpu));
         cells.push(Line::raw(fmt::took(a.saved_ms)));
     }
@@ -183,7 +245,12 @@ fn measured_cell(t: &Theme, a: &Sums, measure: Measure) -> Line<'static> {
     }
 }
 
-pub(super) fn detail(cx: &Cx<'_>, data: &Data, at: usize, room: Room) -> Detail {
+pub(in crate::pages::analytics) fn detail(
+    cx: &Cx<'_>,
+    data: &Data,
+    at: usize,
+    room: Room,
+) -> Detail {
     let t = cx.theme;
     let Some(s) = slot(data, at) else {
         return Detail::default();
@@ -198,10 +265,16 @@ pub(super) fn detail(cx: &Cx<'_>, data: &Data, at: usize, room: Room) -> Detail 
         label(t, "Runs", NAME, results(t, a)),
         label(t, "Tests run", NAME, measured(t, a, Measure::Tests).spans),
         label(t, "Time", NAME, vec![Span::raw(fmt::took(a.whole_ms))]),
-        label(t, "Parts", NAME, time(t, a)),
+    ];
+    lines.extend(time(t, a, room.width));
+    lines.extend([
         label(t, "Processor", NAME, measured(t, a, Measure::Cpu).spans),
         label(t, "Saved", NAME, vec![Span::raw(fmt::took(a.saved_ms))]),
-    ];
+    ]);
+    if let Some(small) = undrawn(cx, data, s) {
+        let text = format!("{small}: too small to draw at this height");
+        lines.extend(told(t, "Not drawn", &text, room.width, NAME));
+    }
     let measure = cx.scope.look.measure;
     let whole = a.value(measure).unwrap_or(0);
     let bar = usize::from(room.width.saturating_sub(PART + 18)).clamp(4, 24);
@@ -226,7 +299,7 @@ pub(super) fn detail(cx: &Cx<'_>, data: &Data, at: usize, room: Room) -> Detail 
             t.span(Role::Dim, format!("{} by project", say::name_of(measure))),
         ));
         for (name, sums) in by_size(&s.projects, measure) {
-            let named = crate::widgets::dotted(Some(t.project(name)), name.clone());
+            let named = crate::widgets::dotted(Some(t.project(name)), cx.facts.names.project(name));
             lines.push(part_line(
                 t,
                 (named, t.project(name)),
@@ -281,10 +354,15 @@ fn results(t: &Theme, a: &Sums) -> Vec<Span<'static>> {
     spans
 }
 
-/// `built 1h 2m, tested 1h 40m, waited 5m`, in whole minutes, or `unknown`.
-fn time(t: &Theme, a: &Sums) -> Vec<Span<'static>> {
+/// `built 1h 2m, test 1h 40m, wait 5m`, in whole minutes and wrapped at its words, or `unknown`.
+fn time(t: &Theme, a: &Sums, width: u16) -> Vec<Line<'static>> {
     if a.runs > 0 && a.parts_unknown >= a.runs {
-        return vec![t.span(Role::Dim, fmt::UNKNOWN)];
+        return vec![label(
+            t,
+            "Parts",
+            NAME,
+            vec![t.span(Role::Dim, fmt::UNKNOWN)],
+        )];
     }
     let short = say::minutes;
     let words = format!(
@@ -293,5 +371,5 @@ fn time(t: &Theme, a: &Sums) -> Vec<Span<'static>> {
         short(a.tested_ms),
         short(a.waited_ms)
     );
-    vec![Span::raw(words)]
+    told(t, "Parts", &words, width, NAME)
 }

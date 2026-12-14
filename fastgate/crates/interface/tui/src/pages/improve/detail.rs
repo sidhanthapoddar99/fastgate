@@ -24,12 +24,24 @@ pub(super) fn of(
     first: Vec<Line<'static>>,
     room: Room,
 ) -> Detail {
+    let t = cx.theme;
+    // A title too long for the box's edge stands whole inside it, so the list may cut it.
     let title = format!("{rank}  {}", s.change);
     let mut parts = parts(cx, s, room.width);
     if !first.is_empty() {
         parts.insert(0, (0, first));
     }
-    Detail::new(cx, title, s.place.clone(), fitted(parts, room.rows.into()))
+    // The project's dot before the place, as in every list that names it.
+    let mut place = Line::from(t.span(Role::Dim, s.place.clone()));
+    if let Some(unit) = &s.unit {
+        let dot = Span::styled(crate::widgets::DOT, t.project(&unit.project));
+        place.spans.splice(0..0, [dot, Span::raw(" ")]);
+    }
+    Detail {
+        title: Line::raw(title),
+        right: place,
+        lines: fitted(parts, room.rows.into()),
+    }
 }
 
 /// Drops whole parts until the rest fits, and sets them apart when there is room for that.

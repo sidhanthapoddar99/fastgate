@@ -287,7 +287,7 @@
  ╭───────╮  Speed   What is slow, and is it getti…  Last 7 days · all projects
  │ 1     │ ╭ Usual run ───╮ ╭ Getting slo… ╮ ╭ Build, t… ╮ ╭ Tests not repea… ╮
  │ 2     │ │ —            │ │ —            │ │ —         │ │ none             │
- │ 3     │ │ 3 make a us… │ │ none before  │ │           │ │                  │
+ │ 3     │ │ needs 3 runs │ │ none before  │ │           │ │                  │
  │▌4     │ ╰──────────────╯ ╰──────────────╯ ╰───────────╯ ╰──────────────────╯
  │ 5     │ ╭ Checks ──────────────────────────────────────────────────────────╮
  │ 6     │ │ No target has run 3 times yet, so there is no usual time to com… │

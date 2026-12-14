@@ -73,7 +73,7 @@ fn no_number_of_the_whole_disk_is_cut() {
     days.for_each(|day| day.bytes = 9_999_999_999_999);
     let screen = at(&doc, "5 t t", (80, 24));
     assert!(
-        line(&screen, "│ everything else ").contains("~9,999 GB "),
+        line(&screen, "│   everything else ").contains("~9,999 GB "),
         "{screen}"
     );
 }
@@ -106,7 +106,7 @@ fn a_share_never_passes_its_whole() {
     ] {
         let screen = at(&doc, "5 t t", WIDE);
         assert!(screen.contains(few), "{screen}");
-        assert!(!line(&screen, "▌harbor").contains('%'), "{screen}");
+        assert!(!line(&screen, "▌● harbor").contains('%'), "{screen}");
         assert_eq!(numbers(&screen, "everything else")[0], "unknown");
         let says = at(&doc, "5 t t ?", WIDE);
         assert!(says.contains(why), "{says}");

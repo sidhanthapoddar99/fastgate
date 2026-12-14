@@ -12,7 +12,7 @@ use crate::pages::opened::{facts, fault};
 use crate::pages::{Column, Item, RowKey, Size, Val};
 use crate::say::{self, starter};
 use crate::theme::Role;
-use crate::widgets::{bar, cut, dash, dotted, ends, label};
+use crate::widgets::{bar, cut, dash, ends, label};
 use fastgate_status::{CommandFailure, CommandRun, Commands};
 use ratatui::text::{Line, Span};
 use std::path::Path;
@@ -214,7 +214,7 @@ pub(super) fn cells(
         return vec![
             text(started),
             state,
-            dotted(Some(t.project(&run.project)), names.project(&run.project)),
+            crate::say::project(cx, &run.project),
             text(row.name.clone()),
             whole(cx, row, run, set),
         ];
