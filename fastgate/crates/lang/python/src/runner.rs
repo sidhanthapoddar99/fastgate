@@ -7,19 +7,22 @@ mod order;
 mod plan;
 mod report;
 mod search;
+mod stop;
 
 use crate::Folder;
 use crate::env::Search;
 use crate::process::{Bench, Job, Outcome, Ran, variable};
 use crate::records::Records;
-use early::{Early, Found};
 use fastgate_diag::{Diagnostic, codes::run as code};
-use fastgate_run::contract::{Capabilities, Executed, Filter, Grain, ResultSink, RunCtx, Runner};
+use fastgate_run::contract::{
+    Capabilities, Executed, Filter, Grain, ResultSink, RunCtx, Runner, Schedule,
+};
 use fastgate_run::language::ToolQuery;
-use fastgate_run::session::Phase;
+use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_run::width::test_width;
 use fastgate_run::{CaseId, CaseResult};
 use fastgate_workspace::config::Suite;
+use stop::{Proof, Stop, Watched, left};
 
 /// How often processes that died are followed by others for the files they left.
 const DEATHS: usize = 10;
@@ -29,6 +32,7 @@ pub(crate) struct PytestRunner<'a> {
     /// Whether the test files may run in groups.
     pub split: bool,
     pub records: Folder<'a>,
+    pub schedule: Schedule<'a>,
 }
 
 /// What the whole target came to so far.
@@ -41,6 +45,8 @@ struct Tally<'s> {
     killed: bool,
     /// The cases that the project's skip list leaves out.
     left_out: &'s [CaseId],
+    /// How the run ended before its last case, when it did.
+    stop: Option<NativeStop>,
 }
 
 /// One process that ended, with the job it had.
@@ -75,7 +81,7 @@ impl Runner for PytestRunner<'_> {
         &self,
         ctx: &RunCtx<'_>,
         filter: Option<&Filter>,
-        _phase: &mut Phase,
+        phase: &mut Phase,
         sink: &mut dyn ResultSink,
     ) -> Executed {
         let mut tally = Tally {
@@ -86,12 +92,20 @@ impl Runner for PytestRunner<'_> {
             version: None,
             killed: false,
             left_out: ctx.left_out,
+            stop: None,
         };
         match self.run(ctx, filter, &mut tally) {
             Err(fault) if tally.rows.is_empty() => return Executed::stopped(*fault),
             // Cases that ended before the fault keep their results beside it.
             Err(fault) => tally.faults.push(*fault),
             Ok(()) => {}
+        }
+        if let Some(mut stop) = tally.stop.take() {
+            // Cases that a broken run lost cannot be told from those it left.
+            stop.remaining = stop.remaining.filter(|_| tally.faults.is_empty());
+            phase.advance(Move::Failure);
+            phase.advance(Move::Drained);
+            phase.advance(Move::Reconciled(stop));
         }
         report::executed(ctx.target, filter, tally)
     }
@@ -113,46 +127,110 @@ impl PytestRunner<'_> {
         let install = search.installs_pytest(&python);
         let bench = Bench::new(ctx, self.suite, python)?;
         let mut records = Records::load(self.records, ctx.target);
-        let mut jobs = match filter {
-            Some(filter) => vec![plan::filtered(ctx.root, filter)],
-            None => self.plan(ctx, &records),
+        let mut jobs = match (self.schedule, filter) {
+            (Schedule::Around(cases), _) => vec![plan::around(ctx.root, cases)],
+            (_, Some(filter)) => vec![plan::filtered(ctx.root, filter)],
+            (_, None) => self.plan(ctx, &records),
         };
         let mut split = jobs.len() > 1;
-        let early = split.then(|| Early::new(&records, jobs.len()));
-        let (mut done, mut found) = processes(&bench, jobs, early, tally)?;
+        let (mut done, mut watched) = self.processes(&bench, &records, jobs, tally)?;
         // Only pytest reads all of a project's settings, so a group says when they need one process.
         if split && done.iter().any(|(_, ran)| ran.alone.is_some()) {
             (split, jobs) = (false, vec![Job::default()]);
-            (done, found) = processes(&bench, jobs, None, tally)?;
+            (done, watched) = self.processes(&bench, &records, jobs, tally)?;
         }
         if let Outcome::NoPytest(why) = done[0].1.outcome() {
             let program = bench.python.program.display();
             return Err(missing(ctx, &format!("{program} {why}. Run `{install}`")));
         }
-        if split {
-            let width = test_width(self.suite.threads, ctx.width);
-            order::settle((&bench, width), &mut records, &done, found, tally)?;
-        } else {
-            let failed = done.iter().flat_map(|(_, ran)| &ran.failed);
-            failed.for_each(|(_, row)| tally.row(row.clone()));
-            records.alone = done[0].1.alone.clone();
+        let proof = Proof {
+            records: &records,
+            root: ctx.root,
+            split,
+            beside: Some(&watched.found.beside),
+        };
+        let left = watched.stopped.as_ref().map(|_| left(proof, &done));
+        // A run that was told to end and had ended already left nothing.
+        let stopped = left.filter(|left| left.as_ref().is_none_or(|left| !left.is_empty()));
+        if !split || stopped.is_some() {
+            for (job, ran) in &done {
+                let certain = ran
+                    .failed
+                    .iter()
+                    .filter(|(file, _)| proof.holds(job, ran, file));
+                certain.for_each(|(_, row)| tally.row(row.clone()));
+            }
         }
+        let whole = stopped.is_none();
+        if !split {
+            records.alone = done[0].1.alone.clone();
+        } else if whole {
+            let width = test_width(self.suite.threads, ctx.width);
+            order::settle((&bench, width), &mut records, &done, watched.found, tally)?;
+        }
+        tally.stop = stopped.map(|remaining| NativeStop {
+            first: watched.stopped,
+            remaining,
+            went_on: true,
+        });
         let files: usize = done.iter().map(|(_, ran)| ran.files.len()).sum();
         ctx.launcher.note(&format!(
             "{files} test files in {} pytest processes",
             done.len()
         ));
-        if filter.is_none() {
-            self.keep(ctx, records, &done, tally.faults.is_empty());
+        if filter.is_none() && !matches!(self.schedule, Schedule::Around(_)) {
+            self.keep(ctx, records, &done, whole && tally.faults.is_empty());
         }
         Ok(())
+    }
+
+    /// Runs the jobs side by side, and after a process that died another for the files it left. A
+    /// run that ends at its first failure is told to when one is certain.
+    fn processes(
+        &self,
+        bench: &Bench<'_>,
+        records: &Records,
+        mut jobs: Vec<Job>,
+        tally: &mut Tally<'_>,
+    ) -> fastgate_diag::Result<(Vec<Done>, Watched)> {
+        let beside = jobs.len() > 1;
+        let stops = matches!(self.schedule, Schedule::FailFast);
+        jobs.iter_mut().for_each(|job| job.stops = stops);
+        let proof = Proof {
+            records,
+            root: bench.ctx.root,
+            split: beside,
+            beside: None,
+        };
+        let mut stop = Stop::new(&jobs, proof, stops);
+        let mut ran = bench.watch(&jobs, beside, &mut |row| tally.row(row), &mut stop)?;
+        let watched = stop.watched(&mut ran);
+        let mut all = Vec::new();
+        for round in 0.. {
+            let mut next = Vec::new();
+            for (job, ran) in jobs.into_iter().zip(ran) {
+                let left = match watched.stopped {
+                    Some(_) => Left::Stays,
+                    None if round < DEATHS => Left::Runs,
+                    None => Left::Fault,
+                };
+                next.extend(ended(bench, &job, &ran, left, tally));
+                all.push((job, ran));
+            }
+            if next.is_empty() {
+                break;
+            }
+            jobs = next;
+            ran = bench.run(&jobs, beside, &mut |row| tally.row(row))?;
+        }
+        Ok((all, watched))
     }
 
     /// Keeps what the run showed about each file. A file that gave no case is gone or renamed. A
     /// broken run teaches one thing only: that groups do not work here.
     fn keep(&self, ctx: &RunCtx<'_>, mut records: Records, done: &[Done], whole: bool) {
         if whole {
-            records.groups = done.iter().map(|(_, ran)| ran.order.clone()).collect();
+            records.groups = done.iter().map(|(_, ran)| ran.all_files()).collect();
             records.start = done
                 .iter()
                 .map(|(_, ran)| ran.start())
@@ -168,7 +246,7 @@ impl PytestRunner<'_> {
                 }
             }
         }
-        if (whole || records.clash.is_some())
+        if (whole || records.clash.is_some() || records.alone.is_some())
             && let Err(why) = records.save(self.records, ctx.target)
         {
             ctx.launcher
@@ -203,38 +281,12 @@ fn ask(ctx: &RunCtx<'_>, query: &ToolQuery) -> Result<String, String> {
     }
 }
 
-/// Runs the jobs side by side, and after a process that died another for the files it left. `early`
-/// checks the project's own order beside the first of them.
-fn processes(
-    bench: &Bench<'_>,
-    mut jobs: Vec<Job>,
-    early: Option<Early<'_>>,
-    tally: &mut Tally<'_>,
-) -> fastgate_diag::Result<(Vec<Done>, Found)> {
-    let (mut all, mut found) = (Vec::new(), Found::default());
-    let beside = jobs.len() > 1;
-    let mut first = None;
-    if let Some(mut early) = early {
-        let mut ran = bench.watch(&jobs, &mut |row| tally.row(row), &mut early)?;
-        found = early.found(&mut ran);
-        first = Some(ran);
-    }
-    for round in 0.. {
-        let ran = match first.take() {
-            Some(ran) => ran,
-            None => bench.run(&jobs, beside, &mut |row| tally.row(row))?,
-        };
-        let mut next = Vec::new();
-        for (job, ran) in jobs.into_iter().zip(ran) {
-            next.extend(ended(bench, &job, &ran, round < DEATHS, tally));
-            all.push((job, ran));
-        }
-        if next.is_empty() {
-            break;
-        }
-        jobs = next;
-    }
-    Ok((all, found))
+/// What becomes of the files that a dead process left.
+enum Left {
+    Runs,
+    /// The run was told to end, so they count as not run.
+    Stays,
+    Fault,
 }
 
 /// Judges how one process ended. Gives the job for the files it left when a case ended it.
@@ -242,7 +294,7 @@ fn ended(
     bench: &Bench<'_>,
     job: &Job,
     ran: &Ran,
-    again: bool,
+    left: Left,
     tally: &mut Tally<'_>,
 ) -> Option<Job> {
     tally.version = ran.version.clone().or(tally.version.take());
@@ -254,16 +306,19 @@ fn ended(
         Outcome::Whole | Outcome::NoPytest(_) => None,
         Outcome::Crashed(cases) => {
             cases.iter().for_each(|case| tally.row(ran.died(case)));
-            if !again || ran.alone.is_some() {
-                tally.fault(
-                    bench.ctx.target,
-                    "pytest died, and other test files did not run",
-                );
-                return None;
+            match left {
+                Left::Runs if ran.alone.is_none() => {
+                    let broken = cases.into_iter().map(|case| case.file);
+                    let over: Vec<_> = ran.files.keys().cloned().chain(broken).collect();
+                    return job.without(&over);
+                }
+                Left::Stays => {}
+                _ => {
+                    let why = "pytest died, and other test files did not run";
+                    tally.fault(bench.ctx.target, why);
+                }
             }
-            let left = cases.into_iter().map(|case| case.file);
-            let over: Vec<_> = ran.files.keys().cloned().chain(left).collect();
-            job.without(&over)
+            None
         }
         Outcome::Broken(why) => {
             tally.fault(bench.ctx.target, &why);

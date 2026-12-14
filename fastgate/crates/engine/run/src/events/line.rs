@@ -28,6 +28,15 @@ pub enum Event {
     Alone {
         why: String,
     },
+    /// After how many failures the project's own settings end a run. The tool leaves it to fastgate.
+    Stops {
+        after: u32,
+    },
+    /// Cases of one file that fastgate told the tool to leave out while it ran.
+    Unrun {
+        file: String,
+        names: Vec<String>,
+    },
     /// An error that belongs to no case, such as a crash in the tool or an unhandled rejection.
     Fault {
         message: String,

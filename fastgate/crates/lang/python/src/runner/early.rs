@@ -6,7 +6,7 @@
 //! so it counts only in a file that began after the last of them had ended. With any other failure
 //! the whole check is dropped and ends at once, and one that runs alone takes its place.
 
-use crate::process::{Job, Outcome, Ran, Watch};
+use crate::process::{Job, Outcome, Ran};
 use crate::records::Records;
 use std::collections::BTreeSet;
 
@@ -47,6 +47,11 @@ impl<'a> Early<'a> {
         }
     }
 
+    /// Whether the check has started, so a file that fails now may only want what the check holds.
+    pub(super) fn started(&self) -> bool {
+        self.started
+    }
+
     /// Takes the check out of what the run gave: the groups' results stay there.
     pub(super) fn found(self, ran: &mut Vec<Ran>) -> Found {
         let check = ran.split_off(self.groups.min(ran.len())).pop();
@@ -83,16 +88,16 @@ impl<'a> Early<'a> {
             // A file that has passed before runs again with the files it passed with, which is
             // shorter.
             let passed = known.is_some_and(|record| record.passed);
-            let own = passed || self.records.owns_failure(file, ran.before(file));
+            let before = |name: &str| ran.before(file).iter().any(|other| other == name);
+            let own = passed || self.records.owns_failure(file, &before);
             if !own && !self.until.contains(file) {
                 self.until.push(file.clone());
             }
         }
     }
-}
 
-impl Watch for Early<'_> {
-    fn ended(&mut self, place: usize, ran: &Ran) -> Option<Job> {
+    /// A process of the run ended. Gives the check to start in its place, when there is one to run.
+    pub(super) fn ended(&mut self, place: usize, ran: &Ran) -> Option<Job> {
         if place >= self.groups {
             self.useless |= self.doubts(ran);
             return None;
@@ -109,7 +114,8 @@ impl Watch for Early<'_> {
         })
     }
 
-    fn until(&mut self, ran: &Ran) -> Option<Vec<String>> {
+    /// The files after which the check is to end, once that is known.
+    pub(super) fn until(&mut self, ran: &Ran) -> Option<Vec<String>> {
         self.useless |= self.doubts(ran);
         if self.useless {
             return Some(Vec::new());

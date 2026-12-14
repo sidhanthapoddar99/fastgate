@@ -1,0 +1,205 @@
+//! A run ends at its first certain failure, and says what it left.
+
+use super::{Ran, Suite, heavy};
+use std::fs;
+
+/// Ten cases that take `ms` milliseconds each, after `code`.
+fn slow(code: &str, ms: usize) -> String {
+    let cases = (0..10)
+        .map(|n| format!("\ndef test_{n}():\n    import time\n    time.sleep({ms} / 1000)\n"));
+    heavy(3, &format!("{code}\n{}", cases.collect::<String>()))
+}
+
+const OFFER: &str = "import sys\nimport types\ndef test_offer():\n    sys.modules['fg_offer'] = types.ModuleType('fg_offer')\n";
+const TAKE: &str = "def test_take():\n    import fg_offer\n";
+
+/// Three files that passed in a group each.
+fn passed(keys: &str, more: &[(&str, &str)]) -> Suite {
+    let (a, b, c) = (
+        slow("", 20),
+        slow("", 150),
+        slow(
+            "import pytest\n@pytest.fixture(scope='session', autouse=True)\ndef server():\n    yield\n    open('closed', 'a').write('x')\n",
+            150,
+        ),
+    );
+    let files = [
+        ("tests/test_a.py", &*a),
+        ("tests/test_b.py", &b),
+        ("tests/test_c.py", &c),
+    ];
+    let suite = Suite::with(keys, &[&files, more].concat());
+    suite.run(&[]).is(0, 3).cases(30, &[]);
+    suite
+}
+
+/// The cases that the run says it left, or `None` when it cannot know them.
+fn left(ran: &Ran) -> Option<Vec<String>> {
+    let names = ran.doc["stopped"]["not_run"].as_array()?;
+    let name = |id: &serde_json::Value| id.as_str().expect("an ID").to_owned();
+    Some(names.iter().map(name).collect())
+}
+
+/// It fails once the cases of the other files have started.
+const RED: &str =
+    "import time\ndef test_0():\n    time.sleep(0.5)\n    assert 1 == 2\ndef test_1():\n    pass\n";
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_red_case_ends_the_other_groups_and_names_what_did_not_run() {
+    let suite = passed("", &[]);
+    let root = suite.0.dir.path();
+    let groups = suite.records()["groups"].clone();
+    fs::remove_file(root.join("closed")).expect("the fixture ended");
+    suite.write("tests/test_a.py", RED);
+    let ran = suite.quick(&[]);
+    assert_eq!(ran.exit, 1, "{:#}", ran.doc);
+    let passed = ran.doc["cases"]["passed"].as_u64().expect("a count") as usize;
+    ran.cases(passed, &["tests/test_a.py test_0"]);
+    let left = left(&ran).expect("what did not run");
+    assert_eq!(passed + left.len(), 21, "{:#}", ran.doc);
+    assert!(left.len() > 8, "{left:?}");
+    assert!(
+        left.iter().all(|id| !id.starts_with("tests/test_a.py")),
+        "{left:?}"
+    );
+    assert_eq!(ran.doc["stopped"]["first_case"], "tests/test_a.py test_0");
+    assert!(root.join("closed").is_file(), "the fixture was torn down");
+    // It taught nothing about the files it left, and kept no pass of them.
+    assert_eq!(suite.records()["groups"], groups);
+    suite
+        .quick(&["--no-fail-fast"])
+        .is(1, 3)
+        .cases(21, &["tests/test_a.py test_0"]);
+    suite.write("tests/test_a.py", "def test_0():\n    pass\n");
+    let ran = suite.quick(&[]);
+    assert_eq!(ran.exit, 0, "{:#}", ran.doc);
+    ran.cases(21, &[]);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_target_that_never_stops_early_runs_every_case() {
+    let suite = passed("", &[]);
+    let config = fs::read_to_string(suite.0.dir.path().join("fastgate.toml")).expect("a config");
+    suite.write(
+        "fastgate.toml",
+        &format!("[test]\nfail-fast = false\n{config}"),
+    );
+    suite.write("tests/test_a.py", RED);
+    let ran = suite.quick(&[]);
+    ran.is(1, 3).cases(21, &["tests/test_a.py test_0"]);
+    assert!(ran.doc["stopped"].is_null(), "{:#}", ran.doc);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn one_process_stops_after_the_file_of_its_first_failure() {
+    let red = "def test_a():\n    assert 1 == 2\ndef test_b():\n    pass\n";
+    let green = "def test_c():\n    import time\n    time.sleep(0.2)\ndef test_d():\n    import time\n    time.sleep(0.2)\n";
+    let suite = Suite::with(
+        "split = false",
+        &[("tests/test_a.py", red), ("tests/test_b.py", green)],
+    );
+    let ran = suite.quick(&[]);
+    assert_eq!(ran.exit, 1, "{:#}", ran.doc);
+    let left = left(&ran).expect("what did not run");
+    assert_eq!(
+        left.last().map(String::as_str),
+        Some("tests/test_b.py test_d")
+    );
+    suite
+        .run(&[])
+        .is(1, 1)
+        .cases(3, &["tests/test_a.py test_a"]);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_file_that_only_misses_another_ends_nothing() {
+    let suite = Suite::new(&[
+        ("tests/test_a.py", &heavy(3, OFFER)),
+        ("tests/test_b.py", &heavy(2, TAKE)),
+        ("tests/test_c.py", &slow("", 100)),
+    ]);
+    let ran = suite.quick(&[]);
+    ran.is(0, 3).cases(12, &[]);
+    assert!(ran.doc["stopped"].is_null(), "{:#}", ran.doc);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_case_that_kills_pytest_ends_the_run() {
+    let suite = passed("", &[]);
+    suite.write(
+        "tests/test_a.py",
+        "import os\ndef test_a():\n    os.abort()\ndef test_b():\n    pass\n",
+    );
+    let ran = suite.quick(&[]);
+    assert_eq!(ran.exit, 1, "{:#}", ran.doc);
+    assert_eq!(left(&ran), None);
+    assert_eq!(ran.doc["stopped"]["first_case"], "tests/test_a.py test_a");
+    let passed = ran.doc["cases"]["passed"].as_u64().expect("a count");
+    assert!(passed < 20, "{:#}", ran.doc);
+}
+
+/// Two files that fail, of which the first only misses another, in a group of their own.
+fn hidden(option: &str) -> Suite {
+    let suite = Suite::new(&[
+        ("pytest.ini", &format!("[pytest]\naddopts = {option}\n")),
+        ("tests/test_a.py", &heavy(6, OFFER)),
+        ("tests/test_b.py", &heavy(3, TAKE)),
+        (
+            "tests/test_c.py",
+            &heavy(3, "def test_c():\n    assert 1 == 2\n"),
+        ),
+    ]);
+    let config = fs::read_to_string(suite.0.dir.path().join("fastgate.toml")).expect("a config");
+    suite.write(
+        "fastgate.toml",
+        &config.replace("threads = 3", "threads = 2"),
+    );
+    suite
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn pytests_own_limit_hides_no_failure() {
+    for option in ["-x", "--maxfail=2"] {
+        hidden(option)
+            .run(&[])
+            .is(1, 2)
+            .cases(2, &["tests/test_c.py test_c"]);
+        hidden(option)
+            .quick(&[])
+            .is(1, 2)
+            .cases(2, &["tests/test_c.py test_c"]);
+    }
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_process_that_ends_itself_is_no_pass() {
+    let stops = "def pytest_runtest_logreport(report):\n    if report.failed:\n        stop.append(1)\nstop = []\ndef pytest_runtest_teardown(item):\n    if stop:\n        item.session.shouldstop = 'enough'\n";
+    let suite = hidden("-p no:cacheprovider");
+    suite.write("conftest.py", stops);
+    let ran = suite.run(&[]);
+    assert_ne!(ran.exit, 0, "{:#}\n{}", ran.doc, ran.log);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_project_that_stops_after_two_failures_still_does() {
+    let suite = passed("", &[("pytest.ini", "[pytest]\naddopts = --maxfail=2\n")]);
+    suite.write("tests/test_a.py", RED);
+    let ran = suite.quick(&[]);
+    ran.is(1, 3).cases(21, &["tests/test_a.py test_0"]);
+    suite.write(
+        "tests/test_a.py",
+        &format!("{RED}def test_2():\n    assert 3 == 4\n"),
+    );
+    let ran = suite.quick(&[]);
+    assert_eq!(ran.exit, 1);
+    let left = left(&ran).expect("what did not run");
+    assert!(left.len() > 8, "{left:?}\n{:#}\n{}", ran.doc, ran.log);
+}

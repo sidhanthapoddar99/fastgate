@@ -25,7 +25,7 @@ pub(crate) trait Watch {
     /// list it ends after its present case. Its teardowns run both ways, so it leaves nothing behind
     /// that the next process would meet. Asked of a job that `stops`, after each read of its
     /// results, and a later answer replaces one before it.
-    fn until(&mut self, _ran: &Ran) -> Option<Vec<String>> {
+    fn until(&mut self, _place: usize, _ran: &Ran) -> Option<Vec<String>> {
         None
     }
 }
@@ -66,16 +66,16 @@ impl Child<'_> {
             let Self { events, ran, .. } = self;
             // Every later call gives a fault again, so it is judged at the end.
             let _ = events.more(&mut |event| ran.take(event, live));
-            self.tell(watch);
+            self.tell(place, watch);
         }
         None
     }
 
-    fn tell(&mut self, watch: &mut dyn Watch) {
+    fn tell(&mut self, place: usize, watch: &mut dyn Watch) {
         let Some(ends) = &self.ends else {
             return;
         };
-        let until = watch.until(&self.ran);
+        let until = watch.until(place, &self.ran);
         if until.is_some() && until != self.told {
             // A process that cannot be told runs on to its own end, which costs time alone.
             let list = serde_json::to_vec(&until).unwrap_or_default();

@@ -46,12 +46,13 @@ impl Language for Python<'_> {
         suite(run).is_some()
     }
 
-    fn runner<'a>(&'a self, run: &'a Run, _schedule: Schedule<'a>) -> Option<Box<dyn Runner + 'a>> {
+    fn runner<'a>(&'a self, run: &'a Run, schedule: Schedule<'a>) -> Option<Box<dyn Runner + 'a>> {
         let (suite, split) = suite(run)?;
         Some(Box::new(PytestRunner {
             suite,
             split,
             records: self.records,
+            schedule,
         }))
     }
 

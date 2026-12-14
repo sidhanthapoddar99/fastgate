@@ -5,6 +5,7 @@
 
 use super::early::Found;
 use super::search::{cures, needed};
+use super::stop::Proof;
 use super::{Done, Tally};
 use crate::process::{Bench, Job, Outcome, Ran};
 use crate::records::Records;
@@ -32,10 +33,16 @@ pub(super) fn settle(
 ) -> fastgate_diag::Result<()> {
     let mut failed = Failed::new();
     let mut unsure = Vec::new();
-    for (_, ran) in done {
+    let proof = Proof {
+        records,
+        root: bench.ctx.root,
+        split: true,
+        beside: Some(&found.beside),
+    };
+    for (job, ran) in done {
         for (file, row) in &ran.failed {
             let rows = failed.entry(file).or_default();
-            if rows.is_empty() && !records.owns_failure(file, ran.before(file)) {
+            if rows.is_empty() && !proof.holds(job, ran, file) {
                 unsure.push(file.clone());
             }
             rows.push(row);
@@ -46,6 +53,13 @@ pub(super) fn settle(
         fails_as_before(bench, records, done, &mut unsure)?;
     }
     let mut cured = in_order(bench, records, found.ran, unsure, &mut failed, tally)?;
+    // A failure that is explained no longer says why a process left cases behind.
+    if !cured.is_empty() && done.iter().any(|(_, ran)| ran.cut_short()) {
+        tally.fault(
+            bench.ctx.target,
+            "a pytest process stopped early, and its other cases did not run",
+        );
+    }
     beside_the_check(bench, done, &found.beside, &mut cured, tally)?;
     remember((bench, width), records, &cured, tally)?;
     for (file, rows) in failed {

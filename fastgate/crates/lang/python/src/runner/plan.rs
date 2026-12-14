@@ -4,10 +4,11 @@ use super::PytestRunner;
 use crate::groups::groups;
 use crate::process::Job;
 use crate::records::{FileRecord, Records};
+use fastgate_run::CaseId;
 use fastgate_run::contract::{Filter, RunCtx};
 use fastgate_run::width::test_width;
 use fastgate_workspace::git::Repo;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 /// What a first run takes for the time of one pytest process, and for each byte of a test file, in
@@ -26,17 +27,34 @@ pub(super) fn filtered(root: &Path, filter: &Filter) -> Job {
         }
         Filter::Case(id) => &id.0,
     };
-    // A file's own name may hold a space, so the part before one is the file only when that file is
-    // there. Without a file pytest finds no case, and the filter takes none.
+    let (file, name) = file_and_name(root, id);
+    Job {
+        cases: Some(vec![(file.to_owned(), name.to_owned())]),
+        ..Job::only(vec![file.to_owned()])
+    }
+}
+
+/// The job of some cases near a first failure.
+pub(super) fn around(root: &Path, cases: &[CaseId]) -> Job {
+    let cases = cases.iter().map(|id| file_and_name(root, &id.0));
+    let cases: Vec<_> = cases
+        .map(|(file, name)| (file.to_owned(), name.to_owned()))
+        .collect();
+    let files: BTreeSet<_> = cases.iter().map(|(file, _)| file.clone()).collect();
+    Job {
+        cases: Some(cases),
+        ..Job::only(files.into_iter().collect())
+    }
+}
+
+/// A file's own name may hold a space, so the part of an ID before one is the file only when that
+/// file is there. Without a file pytest finds no case, and the filter takes none.
+fn file_and_name<'a>(root: &Path, id: &'a str) -> (&'a str, &'a str) {
     let mut cuts = id
         .match_indices(' ')
         .map(|(at, _)| (&id[..at], &id[at + 1..]));
     let found = cuts.find(|(file, _)| root.join(file).is_file());
-    let (file, name) = found.unwrap_or((id, ""));
-    Job {
-        case: Some((file.to_owned(), name.to_owned())),
-        ..Job::only(vec![file.to_owned()])
-    }
+    found.unwrap_or((id, ""))
 }
 
 /// One job per group. The first takes every file that no other has, so a file that nobody listed

@@ -2,7 +2,7 @@
 
 use super::child::Ended;
 use fastgate_run::events::{CaseKey, End, Event, Events, Fault};
-use fastgate_run::{CaseResult, Reported};
+use fastgate_run::{CaseId, CaseResult, Reported};
 use std::collections::BTreeMap;
 
 /// pytest's own exits.
@@ -28,6 +28,10 @@ pub(crate) struct Ran {
     pub failed: Vec<(String, CaseResult)>,
     /// Why the project's settings need one process.
     pub alone: Option<String>,
+    /// After how many failures the project's settings end a run.
+    pub limit: Option<u32>,
+    /// The cases that it was told to leave out.
+    pub unrun: Vec<CaseId>,
     pub version: Option<String>,
     pub ended: Ended,
     /// What its stream ended with, and the cases that had not.
@@ -85,6 +89,16 @@ impl Ran {
             }
             Event::File(end) if end.finished => drop(self.files.insert(end.file, end.ms)),
             Event::Alone { why } => self.alone = Some(why),
+            Event::Stops { after } => self.limit = Some(after),
+            Event::Unrun { file, names } => self.unrun.extend(names.into_iter().map(|name| {
+                let file = file.clone();
+                let key = CaseKey {
+                    file,
+                    project: None,
+                    name: Some(name),
+                };
+                key.id()
+            })),
             _ => {}
         }
     }
@@ -99,6 +113,27 @@ impl Ran {
     pub(crate) fn before(&self, file: &str) -> &[String] {
         let place = self.order.iter().position(|name| name == file);
         &self.order[..place.unwrap_or(0)]
+    }
+
+    /// Every file it ran, in their order, and then those of which no case started. A file that skips
+    /// itself is one, and the groups stay as they are only while each file is in one.
+    pub(crate) fn all_files(&self) -> Vec<String> {
+        let silent = self.files.keys().filter(|file| !self.began(file));
+        self.order.iter().chain(silent).cloned().collect()
+    }
+
+    /// Whether `file` could not be loaded, so none of its cases started.
+    pub(crate) fn unloaded(&self, file: &str) -> bool {
+        self.failed.iter().any(|(failed, _)| failed == file) && !self.began(file)
+    }
+
+    fn began(&self, file: &str) -> bool {
+        self.order.iter().any(|name| name == file)
+    }
+
+    /// Whether the process planned cases that did not run, though nobody told it to leave them.
+    pub(crate) fn cut_short(&self) -> bool {
+        matches!(&self.end, Some(Ok(end)) if end.left > 0)
     }
 
     /// Whether every case that `file` had ran here and none failed.

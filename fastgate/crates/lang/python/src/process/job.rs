@@ -16,8 +16,8 @@ pub(crate) struct Job {
     pub until: Vec<String>,
     /// It may be told while it runs where to end.
     pub stops: bool,
-    /// The one case to run, by its file and the rest of its ID.
-    pub case: Option<(String, String)>,
+    /// The only cases to run, each by its file and the rest of its ID.
+    pub cases: Option<Vec<(String, String)>>,
     /// The text that a case's name must hold.
     pub holds: Option<String>,
     /// Its place among the processes beside it, and their number.
@@ -50,7 +50,7 @@ impl Job {
             "mine": self.mine, "others": self.others, "until": self.until,
             "ends": ends,
             "skip": left_out.iter().map(|id| &id.0).collect::<Vec<_>>(),
-            "cases": self.case.as_ref().map(|case| [case]), "holds": self.holds,
+            "cases": self.cases, "holds": self.holds,
         })
         .to_string()
     }
@@ -69,6 +69,14 @@ impl Job {
         names
             .map(|(name, value)| (name.to_owned(), value))
             .collect()
+    }
+
+    /// Whether `file` is one of its own.
+    pub(crate) fn takes(&self, file: &str) -> bool {
+        let holds = |files: &Vec<String>| files.iter().any(|name| name == file);
+        self.mine
+            .as_ref()
+            .map_or_else(|| !holds(&self.others), holds)
     }
 
     /// The same process again without the files in `done`, or `None` when it has no other.

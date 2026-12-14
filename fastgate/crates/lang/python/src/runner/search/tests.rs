@@ -20,9 +20,9 @@ fn a_search_ends_with_the_first_process_that_cures_the_file() {
     search.ended(0, &ran(true).whole());
     // It passed there, but its process has no proper end.
     search.ended(1, &ran(false));
-    assert_eq!(search.until(&ran(false)), None);
+    assert_eq!(search.until(0, &ran(false)), None);
     search.ended(3, &ran(false).whole());
     search.ended(2, &ran(false).whole());
-    assert_eq!(search.until(&ran(false)), Some(Vec::new()));
+    assert_eq!(search.until(0, &ran(false)), Some(Vec::new()));
     assert_eq!(search.found, Some(3));
 }

@@ -24,7 +24,7 @@ impl Watch for Search<'_> {
         None
     }
 
-    fn until(&mut self, _ran: &Ran) -> Option<Vec<String>> {
+    fn until(&mut self, _place: usize, _ran: &Ran) -> Option<Vec<String>> {
         self.found.map(|_| Vec::new())
     }
 }
@@ -80,7 +80,7 @@ fn one_of(
         };
         let jobs: Vec<_> = cut.iter().map(with).collect();
         let mut search = Search { file, found: None };
-        bench.watch(&jobs, &mut |_| {}, &mut search)?;
+        bench.watch(&jobs, true, &mut |_| {}, &mut search)?;
         let Some(found) = search.found else {
             break;
         };

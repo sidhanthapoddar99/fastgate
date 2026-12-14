@@ -121,3 +121,21 @@ fn the_start_is_what_no_file_took() {
     let ran = ran(&[BEGINS, PASSED, file], true, Some(0));
     assert_eq!((ran.start(), ran.files["a.py"]), (600.0, 400.0));
 }
+
+#[test]
+fn a_file_of_which_no_case_started_is_still_one_of_its_files() {
+    let file = |name: &str| format!(r#"{{"t":"file","file":"{name}","ms":1,"finished":true}}"#);
+    let (skips, has_cases) = (file("_skips.py"), file("a.py"));
+    let ran = ran(&[&skips, BEGINS, PASSED, &has_cases], true, Some(0));
+    assert_eq!(ran.all_files(), ["a.py", "_skips.py"]);
+}
+
+#[test]
+fn a_process_names_the_cases_it_was_told_to_leave_and_the_projects_own_limit() {
+    let stops = r#"{"t":"stops","after":2}"#;
+    let unrun = r#"{"t":"unrun","file":"b.py","names":["test_b","T::test_c[a b]"]}"#;
+    let ran = ran(&[stops, unrun], true, Some(0));
+    let names = ["b.py test_b", "b.py T::test_c[a b]"].map(|id| CaseId(id.to_owned()));
+    assert_eq!((ran.limit, &*ran.unrun), (Some(2), &names[..]));
+    assert!(!ran.cut_short());
+}

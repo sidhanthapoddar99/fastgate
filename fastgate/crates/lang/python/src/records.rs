@@ -12,7 +12,8 @@ pub(crate) struct Records {
     /// The milliseconds of one pytest process beside its files.
     pub start: f64,
     pub files: BTreeMap<String, FileRecord>,
-    /// The files of each process of the last run, in the order they ran.
+    /// The files of each process of the last run, in the order they ran. Those of which no case
+    /// started come last.
     pub groups: Vec<Vec<String>>,
     /// Why the project's settings need one process, as the last run in one process read them.
     pub alone: Option<String>,
@@ -48,12 +49,12 @@ impl Records {
         atomic::write_unflushed(&path(folder, target)?, &bytes).map_err(|fault| fault.cause)
     }
 
-    /// Whether a failure of `file` after the files `before` is its own, so a second attempt could
-    /// only hide it: its last one was, or it passed after some of the same files.
-    pub(crate) fn owns_failure(&self, file: &str, before: &[String]) -> bool {
+    /// Whether a failure of `file` is its own, so a second attempt could only hide it: its last one
+    /// was, or it passed after some of the same files. `before` says which files ran before it.
+    pub(crate) fn owns_failure(&self, file: &str, before: &dyn Fn(&str) -> bool) -> bool {
         let passed_after = |group: &Vec<String>| {
             let place = group.iter().position(|name| name == file);
-            place.is_some_and(|place| group[..place].iter().all(|name| before.contains(name)))
+            place.is_some_and(|place| group[..place].iter().all(|name| before(name)))
         };
         let record = self.files.get(file);
         record.is_some_and(|record| {

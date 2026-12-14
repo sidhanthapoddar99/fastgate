@@ -49,6 +49,7 @@ fn a_pass_of_the_second_look_is_no_pass_to_keep() {
         version: None,
         killed: false,
         left_out: &[],
+        stop: None,
     };
     second_rows(&again, "a.py", &mut tally);
     // The case that had passed in its group keeps its row, and the other file's is not taken.

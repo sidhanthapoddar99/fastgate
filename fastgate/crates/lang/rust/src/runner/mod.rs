@@ -348,6 +348,7 @@ impl RustRunner<'_> {
             phase.advance(Move::Reconciled(NativeStop {
                 first: Some(first),
                 remaining,
+                went_on: false,
             }));
         } else if matches!(self.schedule, Schedule::Around(_)) {
             ids.retain(|id| allowed(id));
@@ -359,6 +360,7 @@ impl RustRunner<'_> {
             phase.advance(Move::Reconciled(NativeStop {
                 first: None,
                 remaining: None,
+                went_on: false,
             }));
         }
         if !matches!(self.schedule, Schedule::Around(_)) {

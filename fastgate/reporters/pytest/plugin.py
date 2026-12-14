@@ -69,6 +69,11 @@ class Plugin:
     def pytest_sessionstart(self, session):
         self.plugins, self.base = session.config.pluginmanager, str(session.config.rootpath)
         self.controller = self.plugins.hasplugin("dsession")
+        limit = session.config.getoption("maxfail", 0)
+        if limit and not self.controller:
+            # A failure may only miss a file of another process, so fastgate counts them, over all.
+            self.send("stops", after=limit)
+            session.config.option.maxfail = 0
         self.again = any(self.plugins.hasplugin(name) for name in AGAIN)
         why = self.alone(session.config.option)
         if why:
@@ -194,6 +199,11 @@ class Plugin:
         if self.ends and nextitem is not None:
             self.end_early(item, nextitem)
 
+    @pytest.hookimpl(tryfirst=True)
+    def pytest_runtestloop(self, session):
+        if self.ends and session.items and not self.controller:  # It may be told while it collects.
+            self.end_early(None, session.items[0])
+
     def end_early(self, item, following):
         """Drops the cases after the last file that fastgate asks for, once it has said which. It
         asks for none when nothing counts any more, and then the rest of this file goes too."""
@@ -202,13 +212,17 @@ class Plugin:
                 until = set(loads(file.read()))
         except FileNotFoundError:
             return
-        if until == self.told or until and self.key(following)[0] == self.key(item)[0]:
+        if until == self.told or until and item and self.key(following)[0] == self.key(item)[0]:
             return
-        self.told, items = until, item.session.items
+        self.told, items, names = until, following.session.items, {}
         asked = [n for n, other in enumerate(items, 1) if self.key(other)[0] in until]
         keep = max(asked + [next(n for n, other in enumerate(items) if other is following)])
         for other in items[keep:]:  # A file that lost a case has no end, so it proves nothing.
-            self.left.pop(self.key(other)[0], None)
+            file, name = self.key(other)
+            self.left.pop(file, None)
+            names.setdefault(file, []).append(name)
+        for file, lost in names.items():
+            self.send("unrun", file=file, names=lost)
         del items[keep:]  # pytest walks this very list.
 
     @pytest.hookimpl(hookwrapper=True)

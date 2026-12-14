@@ -153,6 +153,11 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 
 `files` matches tracked paths, relative to the project root. That path is the case ID. Give `{file}` an argument of its own.
 
+### pytest
+
+- The first failure ends the run. The other groups end after their present case, and the verdict names what did not run. A failure that another file may have caused runs again in the project's own order first.
+- `-x` and `maxfail` in the project's own options keep their number, counted over all groups. `--no-fail-fast` and `fail-fast = false` run every case all the same.
+
 ### CMake
 
 - A target whose CTest lists no test fails. Many projects build tests only with an option on, so turn it on: `configure = ["-DSHOP_BUILD_TESTS=ON"]`.

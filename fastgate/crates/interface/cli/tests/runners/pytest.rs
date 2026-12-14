@@ -13,6 +13,7 @@ mod order;
 mod reuse;
 mod settings;
 mod skips;
+mod stop;
 
 const NEEDS: &str = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist";
 
@@ -67,8 +68,17 @@ impl Suite {
 
     /// A run in another worktree, with the same home.
     fn run_in(&self, root: &Path, args: &[&str]) -> Ran {
+        self.start(root, &[&["--no-fail-fast"], args].concat())
+    }
+
+    /// A run that may end at its first failure, as it does unless told otherwise.
+    fn quick(&self, args: &[&str]) -> Ran {
+        self.start(self.0.dir.path(), args)
+    }
+
+    fn start(&self, root: &Path, args: &[&str]) -> Ran {
         let mut fastgate = self.0.kept_command();
-        let words = ["run", "py", "--json", "--no-fail-fast"];
+        let words = ["run", "py", "--json"];
         let fastgate = fastgate.current_dir(root).args(words).args(args);
         let out = fastgate.output().expect("fastgate");
         let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|why| {

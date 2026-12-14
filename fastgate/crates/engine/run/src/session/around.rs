@@ -65,7 +65,9 @@ pub(super) fn after(
     let stop = stopped(ctx, filter, primary, phase, first.as_ref());
     let cases = match (first, native.and_then(|stop| stop.remaining.as_ref())) {
         (Some(first), Some(remaining))
-            if can_investigate(primary, native) && !languages.is_doc(&first) =>
+            if can_investigate(primary, native)
+                && !native.is_some_and(|stop| stop.went_on)
+                && !languages.is_doc(&first) =>
         {
             neighbours(&first, remaining.iter())
         }

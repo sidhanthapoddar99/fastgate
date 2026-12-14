@@ -100,15 +100,16 @@ impl<'a> Bench<'a> {
         self.start(jobs, beside, live, &mut Wait)
     }
 
-    /// Runs every job beside the others, and lets `watch` add one or end one early meanwhile.
-    /// The results of those it added come last.
+    /// The same, and lets `watch` add a job or end one early meanwhile. The results of those it
+    /// added come last.
     pub(crate) fn watch(
         &self,
         jobs: &[Job],
+        beside: bool,
         live: &mut dyn FnMut(CaseResult),
         watch: &mut dyn Watch,
     ) -> fastgate_diag::Result<Vec<Ran>> {
-        self.start(jobs, true, live, watch)
+        self.start(jobs, beside, live, watch)
     }
 
     fn start(

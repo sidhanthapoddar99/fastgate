@@ -50,6 +50,9 @@ pub enum Phase {
 pub struct NativeStop {
     pub first: Option<CaseId>,
     pub remaining: Option<Vec<CaseId>>,
+    /// The runner went on with the first failure's neighbours itself, for as long as that pays, so
+    /// those that remain do not run again.
+    pub went_on: bool,
 }
 
 /// A move of the run's phase; [`Phase::advance`] is the one place a phase changes.
@@ -117,7 +120,9 @@ pub(super) fn neighbours<'a>(
     }
     remaining
         .into_iter()
-        .filter(|id| id.group() == first.group() && module(id) == module(first))
+        // A result without a group, such as a file that did not load, is no case of a module.
+        .filter(|id| first.group().is_some() && id.group() == first.group())
+        .filter(|id| module(id) == module(first))
         .cloned()
         .collect()
 }
@@ -163,6 +168,7 @@ mod tests {
         NativeStop {
             first: stopped().first_case,
             remaining: Some(Vec::new()),
+            went_on: false,
         }
     }
 
@@ -249,5 +255,14 @@ mod tests {
             neighbours(&CaseId("bin tree::one".into()), &cases),
             [cases[0].clone()]
         );
+    }
+
+    #[test]
+    fn a_file_that_did_not_load_has_no_neighbours() {
+        let files = [
+            CaseId("tests/test_a.py".into()),
+            CaseId("tests/test_b.py".into()),
+        ];
+        assert!(neighbours(&files[0], &files[1..]).is_empty());
     }
 }
