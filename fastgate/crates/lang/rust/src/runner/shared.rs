@@ -638,9 +638,11 @@ fn executables(stdout: &str) -> Option<BTreeMap<PathBuf, Value>> {
     Some(files)
 }
 
-/// What the metadata answer `stdout` rests on, as [`proof::workspace`] says.
+/// The manifests that the metadata answer `stdout` rests on. A test file that appears during the
+/// run does not end the answer: the run's one build left the file out, so the later targets judge
+/// that build by the list it was made from, and keep no pass because their list changed.
 fn manifests(stdout: &str) -> Option<BTreeMap<PathBuf, Value>> {
-    proof::workspace(&serde_json::from_str(stdout).ok()?, None)
+    proof::manifests(&serde_json::from_str(stdout).ok()?, None)
 }
 
 fn identity(path: &Path) -> Option<Value> {

@@ -40,13 +40,26 @@ pub(crate) fn configs(cwd: &Path, before: (i64, i64)) -> Option<Stamps> {
         .collect()
 }
 
-/// The state of what `answer` rests on: the workspace's manifest with the folders its member globs
-/// could pick, the lock file and each package's manifest. For a package that no registry or Git
-/// checkout holds, also the files that Cargo makes a target of by their place alone, and the
-/// manifests above, present or absent, because one of them can be its workspace. `None` when one
-/// cannot be read, a glob or a package's workspace lies too far to list, or something is newer than
-/// `before`, so Cargo may have read it as it was earlier.
+/// The state of everything `answer` rests on: its [`manifests`], and for a package that no registry
+/// or Git checkout holds, also the files that Cargo makes a target of by their place alone. `None`
+/// when one cannot be read, or is newer than `before`, so Cargo may have read it as it was earlier.
 pub(crate) fn workspace(answer: &graph::Metadata, before: Option<(i64, i64)>) -> Option<Stamps> {
+    let mut files = manifests(answer, before)?;
+    for package in answer.packages.iter().filter(|one| one.source.is_none()) {
+        let folder = package.manifest_path.parent()?;
+        let sources = package.targets.iter().map(|target| &*target.src_path);
+        let places = places(folder, &sources.collect(), before)?;
+        files.insert(folder.join("src"), json!(places));
+    }
+    Some(files)
+}
+
+/// The state of the manifests of `answer`: the workspace's with the folders its member globs could
+/// pick, the lock file and each package's. For a package that no registry or Git checkout holds,
+/// also the manifests above, present or absent, because one of them can be its workspace. `None`
+/// when one cannot be read or is newer than `before`, or when a glob or a package's workspace lies
+/// too far to list.
+pub(crate) fn manifests(answer: &graph::Metadata, before: Option<(i64, i64)>) -> Option<Stamps> {
     let root = answer.workspace_root.join("Cargo.toml");
     let folders = globs::member_folders(&answer.workspace_root, &root, before)?;
     let mut files = Stamps::new();
@@ -54,14 +67,10 @@ pub(crate) fn workspace(answer: &graph::Metadata, before: Option<(i64, i64)>) ->
         let manifest = &package.manifest_path;
         files.insert(manifest.clone(), stamp(manifest, before)?);
         if package.source.is_none() {
-            let folder = manifest.parent()?;
-            let sources = package.targets.iter().map(|target| &*target.src_path);
-            let places = places(folder, &sources.collect(), before)?;
-            files.insert(folder.join("src"), json!(places));
             if !answer.workspace_members.contains(&package.id) && names_workspace(manifest)? {
                 return None;
             }
-            above(folder, &mut files, before)?;
+            above(manifest.parent()?, &mut files, before)?;
         }
     }
     let lockfile = answer.workspace_root.join("Cargo.lock");
