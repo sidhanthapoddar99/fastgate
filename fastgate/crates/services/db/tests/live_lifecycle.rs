@@ -116,6 +116,24 @@ fn lifecycle_live() {
     an_ended_run_makes_no_more_copies(root);
     closing_survives_an_unlink_failure_and_lost_reservation(root);
     a_confirmed_hook_is_not_run_again_when_drop_retries(root);
+    a_target_ends_at_the_next_close_what_the_first_one_left(root);
+}
+
+/// A stop ends every process of the run, so it can fail the close that a target had just begun.
+fn a_target_ends_at_the_next_close_what_the_first_one_left(root: &Path) {
+    let (marks, db) = scenario(root);
+    let lease = common::admit(&db_dir(), root);
+    let until = std::time::Instant::now() + Duration::from_secs(60);
+    let share = (&lease, common::maintain_borrower as _);
+    let target = fastgate_db::Target::open(&db_dir(), &db, share, BTreeMap::new(), until)
+        .expect("a session in the run's own lease");
+    let (copy, _) = target.copy("live_lifecycle::helper").expect("a copy");
+    let dropped = marks.join(format!("{copy}.dropped"));
+    std::fs::write(marks.join("fail-once"), "").expect("mark");
+    assert_eq!(target.close().len(), 1, "the copy's hook failed");
+    assert!(!dropped.exists());
+    assert!(target.close().is_empty());
+    assert!(dropped.exists(), "the second close ended the rest");
 }
 
 fn planned_names_do_not_authorize_cleanup(root: &Path) {

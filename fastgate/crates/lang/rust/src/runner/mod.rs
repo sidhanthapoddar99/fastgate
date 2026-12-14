@@ -2,6 +2,7 @@
 
 pub(crate) mod args;
 mod cargo;
+mod database;
 mod docs;
 mod early;
 mod group;
@@ -23,6 +24,7 @@ use fastgate_run::contract::{
     BuiltBinary, Capabilities, Executed, Filter, Grain, Listing, Report, ResultSink, RunCtx,
     RunEnd, Runner, Schedule, ToolObservation,
 };
+use fastgate_run::database::Databases;
 use fastgate_run::placement::Placement;
 use fastgate_run::session::{Move, NativeStop, Phase};
 use fastgate_workspace::config::RustTest;
@@ -33,6 +35,7 @@ pub struct RustRunner<'a> {
     settings: &'a RustTest,
     schedule: Schedule<'a>,
     funding: Option<crate::jobs::Funding>,
+    databases: Option<&'a dyn Databases>,
 }
 
 impl<'a> RustRunner<'a> {
@@ -41,6 +44,7 @@ impl<'a> RustRunner<'a> {
             settings,
             schedule: Schedule::Full,
             funding: None,
+            databases: None,
         }
     }
 
@@ -52,6 +56,12 @@ impl<'a> RustRunner<'a> {
     /// How widely the run funds the target's builds beyond its own share.
     pub fn funded(mut self, funding: Option<crate::jobs::Funding>) -> Self {
         self.funding = funding;
+        self
+    }
+
+    /// Who serves the target's test database.
+    pub fn served(mut self, databases: Option<&'a dyn Databases>) -> Self {
+        self.databases = databases;
         self
     }
 }
@@ -226,7 +236,26 @@ impl RustRunner<'_> {
         ctx.afterwards.run(&|line| ctx.launcher.note(line));
         // Joined before the build, so the slots stay lent while another target builds for this one.
         let member = pool::slots::Member::join(ctx, deadline);
-        let executed = self.native(ctx, filter, phase, sink, &member, planned);
+        let database = self.settings.database.as_deref();
+        let database = database.map(|name| database::Database {
+            name,
+            by: self.databases,
+            ctx,
+            deadline,
+            session: std::sync::OnceLock::new(),
+        });
+        let mut executed = self.native(
+            ctx,
+            filter,
+            phase,
+            sink,
+            (&member, database.as_ref()),
+            planned,
+        );
+        let closed = database.map(|database| database.close());
+        if let Ok(executed) = &mut executed {
+            executed.faults.extend(closed.unwrap_or_default());
+        }
         // Lending the target's idle slots is the run's work, not the target's, so it waits until
         // the target's report is made.
         ctx.afterwards

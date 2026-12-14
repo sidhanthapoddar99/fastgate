@@ -1,0 +1,462 @@
+//! A Rust target with `database`: one session in the run's own share, a copy for each case, and a
+//! pass that rests on what the database gives.
+
+use super::*;
+use crate::common::cargo::{generate_lockfile, write_workspace};
+use crate::common::interrupt::interrupt_when;
+use crate::common::{assert_json_exit, assert_reused, commit, fixture, git, stdout, target};
+use fastgate_db::wire::{Conn, Target};
+use serde_json::{Value, json};
+use std::path::PathBuf;
+use std::process::Command;
+
+const SOURCE: &str = r#"
+use std::{env::var, fs, path::PathBuf, time::Duration};
+
+/// Writes what the case sees, and waits until the test that runs fastgate lets it go on.
+fn case(name: &str) {
+    let seen = PathBuf::from(var("SEEN").unwrap());
+    let one = |name: &str| var(name).unwrap_or_default();
+    let names = ["APP_URL", "DATABASE_URL", "PGHOST", "PGPORT", "PGSERVICE", "OTHER", "OWN"];
+    let text: String = names.map(|name| format!("{}\n", one(name))).concat();
+    fs::write(seen.join(format!("{name}.part")), text).unwrap();
+    fs::rename(seen.join(format!("{name}.part")), seen.join(name)).unwrap();
+    let hold = seen.join("hold");
+    while hold.exists() { std::thread::sleep(Duration::from_millis(5)); }
+}
+#[test] #[ignore] fn a() { case("a") }
+#[test] #[ignore] fn b() { case("b") }
+#[test] fn plain() { panic!("only the ignored cases run") }
+"#;
+
+const CONFIG: &str = r#"
+[target.db]
+runner = "rust"
+lib = true
+run-ignored = "only"
+database = "d"
+budget = "30s"
+env = { OWN = "own", OTHER = "postgres://dev@127.0.0.1:1/dev" }
+
+[cache]
+exclude = ["target"]
+
+[target.plain]
+runner = "command"
+command = ["true"]
+
+[database.d]
+image = "postgres:19.0-alpine"
+schemas = ["test_d"]
+inputs = ["m.sql"]
+build-template = ["sh", "build.sh"]
+env = { APP_URL = "{url}" }
+"#;
+
+struct Project {
+    sample: Sample,
+    _fixture: Fixture,
+    seen: PathBuf,
+}
+
+impl Project {
+    fn new() -> Self {
+        let (sample, fixture) = database_sample();
+        let seen = sample.home.path().join("seen");
+        std::fs::create_dir(&seen).unwrap();
+        let project = Self {
+            seen,
+            _fixture: fixture,
+            sample,
+        };
+        std::fs::create_dir_all(dir_of(&project).join("src")).unwrap();
+        project.write("src/lib.rs", SOURCE);
+        project.write(
+            "Cargo.toml",
+            "[package]\nname = 'db-fixture'\nversion = '0.1.0'\nedition = '2024'\n",
+        );
+        project.write("build.sh", "true\n");
+        project.write(".gitignore", "/target\n");
+        fixture::lock(dir_of(&project), "db-fixture");
+        project.write("fastgate.toml", CONFIG);
+        commit(dir_of(&project), "a crate with database cases");
+        project
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        self.sample.write(name, text);
+    }
+
+    /// Replaces `from` by `to` in the project's config.
+    fn configure(&self, from: &str, to: &str) {
+        let file = dir_of(self).join("fastgate.toml");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(text.contains(from), "{text}");
+        std::fs::write(&file, text.replace(from, to)).unwrap();
+    }
+
+    fn home(&self) -> PathBuf {
+        self.sample.home.path().join("fastgate")
+    }
+
+    fn command(&self, args: &[&str]) -> Command {
+        let runtime = self.sample.runtime();
+        let mut command = fixture::command_in(dir_of(self), &self.home(), &runtime);
+        command.env("DOCKER_HOST", docker_host()).args(args);
+        command.env("SEEN", &self.seen);
+        command
+    }
+
+    fn run(&self, exit: i32) -> Value {
+        let out = self.command(&["run", "db", "plain", "--json"]).output();
+        assert_json_exit(&out.unwrap(), exit)
+    }
+
+    /// The cases that ran since the last call.
+    fn ran(&self) -> Vec<String> {
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(&self.seen).unwrap() {
+            let path = entry.unwrap().path();
+            names.push(path.file_name().unwrap().to_str().unwrap().to_owned());
+            std::fs::remove_file(path).unwrap();
+        }
+        names.sort();
+        names
+    }
+
+    fn status(&self) -> Value {
+        let out = self.command(&["db", "status", "--json"]).output().unwrap();
+        assert_json_exit(&out, 0)
+    }
+
+    /// No copy and no session is left on the server, which still runs.
+    #[track_caller]
+    fn assert_nothing_left(&self) {
+        let status = self.status();
+        let shard = &status["db"]["servers"][0]["shards"][0];
+        assert_eq!(shard["copies"], json!([]), "{status}");
+        assert_eq!(shard["runs"], json!([]), "{status}");
+        assert_eq!(shard["builds"], json!([]), "{status}");
+    }
+}
+
+fn dir_of(project: &Project) -> &Path {
+    project.sample.dir.path()
+}
+
+/// What the case `name` saw, in the order its source writes it.
+fn saw(project: &Project, name: &str) -> Vec<String> {
+    let text = std::fs::read_to_string(project.seen.join(name)).unwrap();
+    text.split('\n').map(str::to_owned).collect()
+}
+
+/// A connection by `url`, as the case that was given it would open one.
+fn connect(url: &str) -> Conn {
+    let rest = url.strip_prefix("postgresql://").expect("a URL");
+    let (sign_in, place) = rest.split_once('@').expect("a user");
+    let (user, password) = sign_in.split_once(':').expect("a password");
+    let (host, database) = place.split_once('/').expect("a database");
+    let (host, port) = host.split_once(':').expect("a port");
+    let database = database.split('?').next().expect("a name");
+    Conn::connect(&Target {
+        host: host.into(),
+        port: port.parse().expect("a port"),
+        user: user.into(),
+        password: Some(password.into()),
+        database: database.into(),
+        timeout: Duration::from_secs(10),
+    })
+    .expect("the copy lets its case in")
+}
+
+fn cache<'a>(report: &'a Value, name: &str) -> &'a str {
+    let row = target(report, name);
+    row["cache"]["state"].as_str().unwrap_or_default()
+}
+
+#[test]
+fn cases_run_beside_each_other_on_copies_of_their_own() {
+    let project = Project::new();
+    std::fs::write(project.seen.join("hold"), "").unwrap();
+    let mut command = project.command(&["run", "db"]);
+    let command = command
+        .env("PGSERVICE", "dev")
+        .env("DATABASE_URL", "postgres://dev/dev");
+    let mut starter = Starter::spawn(command, dir_of(&project));
+    for name in ["a", "b"] {
+        starter.wait_for(&project.seen.join(name), "both cases to run at once");
+    }
+    let (a, b) = (saw(&project, "a"), saw(&project, "b"));
+    assert_ne!(a[0], b[0], "each case has its own copy");
+    for case in [&a, &b] {
+        assert_eq!(case[0], case[1], "both names lead to the copy");
+        assert_eq!(case[2], "127.0.0.1");
+        assert_eq!(case[4..], ["", "", "own", ""], "no other database is named");
+    }
+    let schema = a[0].rsplit("%3D").next().unwrap();
+    let create = format!("CREATE TABLE {schema}.only_in_a ()");
+    connect(&a[0]).execute(&create).unwrap();
+    let count = "SELECT count(*) FROM pg_class WHERE relname = 'only_in_a'";
+    for (case, found) in [(&a, "1"), (&b, "0")] {
+        let rows = connect(&case[0]).query(count).unwrap();
+        assert_eq!(rows[0][0].as_deref(), Some(found));
+    }
+    let status = project.status();
+    let shard = &status["db"]["servers"][0]["shards"][0];
+    assert_eq!(
+        shard["runs"].as_array().unwrap().len(),
+        1,
+        "one session: {status}"
+    );
+    std::fs::remove_file(project.seen.join("hold")).unwrap();
+    let out = starter.finish();
+    assert!(out.status.success());
+    project.assert_nothing_left();
+}
+
+/// A name, and an edit of something that the database `d` gives each case.
+type Edit<'a> = (&'a str, Box<dyn Fn() + 'a>);
+
+fn edits<'a>(project: &'a Project, image: &'a Image) -> Vec<Edit<'a>> {
+    let env = "env = { APP_URL = \"{url}\" }";
+    let more = "env = { APP_URL = \"{url}\", MORE = \"1\" }";
+    let hook = "after-copy = { command = [\"sh\", \"hook.sh\"] }";
+    vec![
+        (
+            "a migration",
+            Box::new(|| project.write("m.sql", "-- another")),
+        ),
+        (
+            "the build script",
+            Box::new(|| project.write("build.sh", "true # 2\n")),
+        ),
+        ("a variable", Box::new(move || project.configure(env, more))),
+        (
+            "a hook",
+            Box::new(move || {
+                project.write("hook.sh", "test -n \"$FASTGATE_DB_URL\"\n");
+                project.configure(more, &format!("{more}\n{hook}"));
+            }),
+        ),
+        (
+            "the hook's script",
+            Box::new(|| project.write("hook.sh", "true # 2\n")),
+        ),
+        ("the image's content", Box::new(|| image.change())),
+    ]
+}
+
+#[test]
+fn a_pass_rests_on_everything_the_database_gives() {
+    let project = Project::new();
+    let image = Image::tagged();
+    project.configure("postgres:19.0-alpine", &image.0);
+    project.run(0);
+    assert_eq!(project.ran(), ["a", "b"]);
+    let report = project.run(0);
+    assert_reused(&report, &["db", "plain"]);
+    assert_eq!(project.ran(), [""; 0], "a reused target opens no session");
+    for (what, edit) in edits(&project, &image) {
+        edit();
+        let report = project.run(0);
+        assert_eq!(project.ran(), ["a", "b"], "{what}: {report}");
+        let report = project.run(0);
+        assert_eq!(cache(&report, "db"), "reused", "{what}: {report}");
+        assert_eq!(project.ran(), [""; 0], "{what}");
+    }
+    project.write("hook.sh", "if false; then docker ps; fi\n");
+    for _ in 0..2 {
+        let report = project.run(0);
+        let why = &target(&report, "db")["cache"]["why"];
+        assert!(why.to_string().contains("`docker` in `hook.sh`"), "{why}");
+    }
+    project.assert_nothing_left();
+}
+
+#[test]
+fn the_pass_of_a_narrowed_run_rests_on_the_database_too() {
+    let project = Project::new();
+    let root = dir_of(&project);
+    std::fs::remove_dir_all(root.join(".fastgate-settings")).unwrap();
+    write_workspace(root, &[("one", "", ""), ("two", "", "")]);
+    let (head, _) = SOURCE.split_once("#[test]").unwrap();
+    for (name, case) in [("one", "a"), ("two", "b")] {
+        let case = format!("{head}#[test] #[ignore] fn {case}() {{ case(\"{case}\") }}\n");
+        project.write(&format!("{name}/src/lib.rs"), &case);
+    }
+    generate_lockfile(root);
+    project.configure(
+        "lib = true",
+        "owns = [\"**/*.rs\"]\ncache-inputs = \"declared\"",
+    );
+    // A target with variables of its own is not narrowed.
+    project.configure("\nenv = { OWN", "\n# env = { OWN");
+    commit(dir_of(&project), "two crates");
+    let edit = || {
+        let file = dir_of(&project).join("one/src/lib.rs");
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::write(file, format!("{text}// edited\n")).unwrap();
+    };
+    let narrowed = || {
+        let args = ["run", "--changed", "HEAD", "--json"];
+        assert_json_exit(&project.command(&args).output().unwrap(), 0);
+        project.ran()
+    };
+    edit();
+    assert_eq!(narrowed(), ["a"], "the edit reaches one crate");
+    assert_eq!(narrowed(), [""; 0], "the same narrowed run is reused");
+    let image = Image::tagged();
+    let first = || project.configure("postgres:19.0-alpine", &image.0);
+    let mut edits = edits(&project, &image);
+    edits.insert(0, ("the image's name", Box::new(first)));
+    for (what, change) in edits {
+        // Committed, so the run stays narrowed to the crate of the same edit as before.
+        git(root, &["checkout", "--", "."]);
+        change();
+        git(root, &["add", "--all"]);
+        git(
+            root,
+            &["commit", "--quiet", "--allow-empty", "--message", what],
+        );
+        edit();
+        assert_eq!(narrowed(), ["a"], "{what}");
+        assert_eq!(narrowed(), [""; 0], "{what}");
+    }
+}
+
+/// A tag of the test's own, removed with the images that it made.
+struct Image(String);
+
+impl Image {
+    fn tagged() -> Self {
+        let image = Self(format!("{}:1", fastgate_db::wire::random_hex(8).unwrap()));
+        docker(&["tag", "postgres:19.0-alpine", &image.0], "");
+        image
+    }
+
+    /// Moves the tag to an image with other content.
+    fn change(&self) {
+        let recipe = "FROM postgres:19.0-alpine\nLABEL fastgate.test=1\n";
+        docker(&["build", "--quiet", "--tag", &self.0, "-"], recipe);
+    }
+}
+
+impl Drop for Image {
+    fn drop(&mut self) {
+        docker(&["image", "rm", "--force", &self.0], "");
+    }
+}
+
+fn docker(args: &[&str], input: &str) {
+    use std::io::Write;
+    let mut command = Command::new("docker");
+    command.env("DOCKER_HOST", docker_host()).args(args);
+    command.stdin(std::process::Stdio::piped());
+    command.stdout(std::process::Stdio::null());
+    let mut child = command.spawn().unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input.as_bytes())
+        .unwrap();
+    assert!(child.wait().unwrap().success(), "docker {args:?}");
+}
+
+#[test]
+fn a_case_that_dies_leaves_no_copy_behind() {
+    let project = Project::new();
+    project.write(
+        "src/lib.rs",
+        &SOURCE.replace("{ case(\"b\") }", "{ case(\"b\"); std::process::abort() }"),
+    );
+    project.run(3);
+    assert_eq!(project.ran(), ["a", "b"]);
+    project.assert_nothing_left();
+}
+
+#[test]
+fn a_template_that_does_not_build_is_a_target_that_did_not_run() {
+    let project = Project::new();
+    project.write("build.sh", "echo the migration is wrong; exit 1\n");
+    let report = project.run(3);
+    assert_eq!(target(&report, "db")["status"], "not_run", "{report}");
+    let said = report["diagnostics"].as_array().unwrap();
+    let said: Vec<_> = said.iter().filter(|one| one["code"] == "FG7007").collect();
+    assert_eq!(said.len(), 1, "the reason is told once: {report}");
+    assert!(
+        said[0].to_string().contains("the migration is wrong"),
+        "{report}"
+    );
+    assert_eq!(project.ran(), [""; 0]);
+    project.assert_nothing_left();
+}
+
+#[test]
+fn a_copy_that_cannot_be_dropped_is_never_a_pass() {
+    let project = Project::new();
+    let once = "test -e \"$SEEN/../tried\" || { touch \"$SEEN/../tried\"; exit 4; }\n";
+    project.write("drop.sh", once);
+    let hook =
+        "before-drop = { command = [\"sh\", \"drop.sh\"], cases = [\"b\"] }\nenv = { APP_URL";
+    project.configure("env = { APP_URL", hook);
+    let fails = |how: &str| {
+        let report = project.run(3);
+        assert_eq!(
+            project.ran(),
+            ["a", "b"],
+            "{how}, no pass was kept: {report}"
+        );
+        assert!(
+            report.to_string().contains("before-drop"),
+            "{how}: {report}"
+        );
+    };
+    // The end of the session drops this copy, which its case could not.
+    fails("once");
+    project.assert_nothing_left();
+    project.write("drop.sh", "exit 4\n");
+    fails("each time");
+    fails("each time");
+}
+
+#[test]
+fn a_stopped_run_leaves_no_copy_and_no_session() {
+    let project = Project::new();
+    std::fs::write(project.seen.join("hold"), "").unwrap();
+    let ready = || {
+        ["a", "b"]
+            .iter()
+            .all(|name| project.seen.join(name).exists())
+    };
+    let out = interrupt_when(&mut project.command(&["run", "db"]), ready);
+    assert_eq!(out.status.code(), Some(130), "{}", stdout(&out));
+    project.assert_nothing_left();
+}
+
+#[test]
+fn a_run_stopped_while_the_template_builds_leaves_no_session() {
+    let project = Project::new();
+    let building = project.seen.join("building");
+    let script = format!("touch {}\nsleep 30\n", building.display());
+    project.write("build.sh", &script);
+    let mut command = project.command(&["run", "db"]);
+    let out = interrupt_when(&mut command, || building.exists());
+    assert_eq!(out.status.code(), Some(130), "{}", stdout(&out));
+    project.assert_nothing_left();
+}
+
+#[test]
+fn a_small_server_makes_cases_wait_and_fails_none() {
+    let project = Project::new();
+    let cases: String = (0..6)
+        .map(|n| format!("#[test] #[ignore] fn c{n}() {{ case(\"c{n}\") }}\n"))
+        .collect();
+    project.write("src/lib.rs", &format!("{SOURCE}{cases}"));
+    let file = project.home().join("fastgate.toml");
+    let limits = std::fs::read_to_string(&file).unwrap() + "max-connections = 30\n";
+    std::fs::write(file, limits).unwrap();
+    let report = project.run(0);
+    assert_eq!(target(&report, "db")["cases"]["passed"], 8, "{report}");
+    project.assert_nothing_left();
+}

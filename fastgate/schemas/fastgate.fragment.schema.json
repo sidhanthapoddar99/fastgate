@@ -1236,6 +1236,10 @@
             }
           ]
         },
+        "database": {
+          "type": "string",
+          "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`."
+        },
         "env": {
           "type": "object",
           "additionalProperties": {

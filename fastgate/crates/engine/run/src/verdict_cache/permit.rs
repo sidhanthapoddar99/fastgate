@@ -1,5 +1,6 @@
 //! Whether a target may reuse a pass, and the one line that says why not.
 
+use super::reach::SESSION_NAMES;
 use fastgate_workspace::config::{Config, Loaded, Run, RunKind, keys::target::CacheInputs};
 use std::borrow::Cow;
 
@@ -23,23 +24,19 @@ pub(super) fn refusal(loaded: &Loaded, target: &str) -> Option<Reason> {
     outside(loaded, target, run).map(Reason::from)
 }
 
-/// What the target reaches that its key does not hold: an external tree, or a test database. A
-/// Rust target reaches a database only through a wrapper.
+/// What the target reaches that its key does not hold: an external tree, or the database session
+/// that this run was started in. A command that opens a session is found where its words are read.
 fn outside(loaded: &Loaded, target: &str, run: &Run) -> Option<&'static str> {
-    let wrapped = match &run.kind {
-        RunKind::Rust(rust) if !rust.case_wrap.is_empty() => {
-            return Some(
-                "the target sets `case-wrap`, whose external state is outside the pass key",
-            );
-        }
-        RunKind::Rust(_) => !run.wrap.is_empty(),
-        _ => true,
-    };
+    if matches!(&run.kind, RunKind::Rust(rust) if !rust.case_wrap.is_empty()) {
+        return Some("the target sets `case-wrap`, whose external state is outside the pass key");
+    }
     if reads_external(&loaded.config, target) {
         return Some("the target reads an external tree outside the pass key");
     }
-    (wrapped && !loaded.project.database.is_empty())
-        .then_some("the project sets a `[database]`, whose state is outside the pass key")
+    SESSION_NAMES
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+        .then_some("the run is inside a database session, whose state is outside the pass key")
 }
 
 /// Whether a tree outside the checkout names the target, or a `parts` target that runs it.
@@ -93,7 +90,6 @@ mod tests {
 
     #[test]
     fn a_target_that_reaches_outside_its_key_always_runs() {
-        let database = "[database.main]\nimage = \"postgres:17\"\nschemas = [\"test_d\"]\ninputs = [\"m.sql\"]\nbuild-template = [\"true\"]\n";
         let external = "[external.m]\nroot = \"models\"\ntargets = [\"t\"]\n";
         let rust = "runner = \"rust\"\npackages = [\"a\"]\n";
         for (body, rest, part) in [
@@ -102,18 +98,25 @@ mod tests {
                 "",
                 "\"never\"",
             ),
-            (COMMAND.to_owned(), database, "[database]"),
-            (format!("{rust}wrap = [\"env\"]\n"), database, "[database]"),
             (COMMAND.to_owned(), external, "external tree"),
             (format!("{rust}case-wrap = [\"env\"]\n"), "", "`case-wrap`"),
         ] {
             let why = why(&body, rest).unwrap_or_default();
             assert!(why.contains(part), "{body}: {why:?}");
         }
-        assert_eq!(
-            why(rust, database),
-            None,
-            "a plain Rust target has no database"
-        );
+    }
+
+    #[test]
+    fn a_declared_database_keeps_no_target_from_its_pass() {
+        let database = "[database.main]\nimage = \"postgres:17\"\nschemas = [\"test_d\"]\ninputs = [\"m.sql\"]\nbuild-template = [\"true\"]\n";
+        let rust = "runner = \"rust\"\npackages = [\"a\"]\n";
+        for body in [
+            COMMAND.to_owned(),
+            rust.to_owned(),
+            format!("{rust}wrap = [\"env\"]\n"),
+            format!("{rust}database = \"main\"\n"),
+        ] {
+            assert_eq!(why(&body, database), None, "{body}");
+        }
     }
 }

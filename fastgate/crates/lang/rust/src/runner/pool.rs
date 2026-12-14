@@ -37,6 +37,8 @@ pub(super) struct Pool<'p, 'c> {
     pub deadline: Instant,
     pub fail_fast: bool,
     pub case_wrap: &'p [String],
+    /// What gives each case a copy of the target's test database.
+    pub database: Option<&'p super::database::Database<'p>>,
     pub member: &'p Member,
     /// The gate early cases pass, so none starts while the target's Cargo processes are proved
     /// retired.

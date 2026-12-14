@@ -81,7 +81,7 @@ pub struct Request<'a> {
     /// Start the case with only `environment` and nothing inherited from the supervisor.
     pub isolated: bool,
     /// Inherited environment variables removed before applying `environment`.
-    pub removed: &'a [&'static str],
+    pub removed: &'a [&'a str],
 }
 
 /// A scoped worker may launch cases only while it is part of that verified allocation.

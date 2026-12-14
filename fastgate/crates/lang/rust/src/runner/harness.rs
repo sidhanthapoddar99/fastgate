@@ -13,6 +13,7 @@ use fastgate_diag::Diagnostic;
 use fastgate_exec::process::capture::MAX_OUTPUT;
 use fastgate_run::case::{CaseId, CaseResult, Reported, output::Output};
 use fastgate_run::contract::{Filter, RunCtx};
+use fastgate_run::database::{Copy, Session};
 use fastgate_run::process::{Captured, NativeCase};
 use fastgate_workspace::config::project::RunIgnored;
 use libtest::{case_summary, witness};
@@ -211,6 +212,7 @@ fn list(
         folder: &folder,
         argv: &args,
         extra_env: &binary.env,
+        removed: &[],
         cap: remaining(ctx, deadline)?,
         bytes: MAX_OUTPUT,
         stop: Some(stop),
@@ -281,21 +283,33 @@ impl Case {
         })
     }
 
+    /// Runs the case, on a copy of its own when the target has a database `session`. A copy that
+    /// could not be made or dropped is a fault of the target, whatever the case said. One whose
+    /// case could not be seen to end is left to the session's end.
     pub(super) fn run(
         &self,
         ctx: &RunCtx<'_>,
         deadline: Instant,
-        case_wrap: &[String],
+        (case_wrap, session): (&[String], Option<&dyn Session>),
     ) -> Completed {
-        self.execute(ctx, deadline, case_wrap)
-            .unwrap_or_else(|why| Completed::fault(*why))
+        let run = || {
+            let copy = session.map(|session| session.copy(&self.name));
+            let copy = copy.transpose()?;
+            let mut done = self.execute(ctx, deadline, (case_wrap, copy.as_ref()))?;
+            if let (Some(session), Some(copy)) = (session, copy) {
+                done.faults
+                    .extend(session.drop(&copy).err().map(|why| *why));
+            }
+            Ok(done)
+        };
+        run().unwrap_or_else(|why: Box<Diagnostic>| Completed::fault(*why))
     }
 
     fn execute(
         &self,
         ctx: &RunCtx<'_>,
         deadline: Instant,
-        case_wrap: &[String],
+        (case_wrap, copy): (&[String], Option<&Copy>),
     ) -> fastgate_diag::Result<Completed> {
         let launcher = ctx.launcher;
         let folder = launcher.native_case_folder(ctx.folder, "rust")?;
@@ -329,11 +343,13 @@ impl Case {
         args.extend(["--".into(), self.name.clone()]);
         let mut environment = self.binary.env.clone();
         environment.push(("RUST_TEST_NOCAPTURE".into(), "0".into()));
+        environment.extend(copy.into_iter().flat_map(|copy| copy.set.clone()));
         let output = launcher.native_case(NativeCase {
             cwd: &self.binary.cwd,
             folder: &folder,
             argv: &args,
             extra_env: &environment,
+            removed: copy.map_or(&[], |copy| &copy.removed),
             cap,
             bytes: CASE_CAPTURE,
             stop: None,

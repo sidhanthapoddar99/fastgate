@@ -49,6 +49,8 @@ impl Built {
 #[derive(Serialize)]
 struct RustAction<'a> {
     case_wrap: &'a [String],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    database: Option<&'a str>,
     doc_only: bool,
     features: &'a [String],
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -106,6 +108,7 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
         build,
         doc_only,
         case_wrap,
+        database,
         filter,
         run_ignored,
         // In the key's `settings` part.
@@ -125,6 +128,7 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
     } = build;
     let payload = RustAction {
         case_wrap,
+        database: database.as_deref(),
         doc_only: *doc_only,
         features,
         filter: filter.as_deref(),

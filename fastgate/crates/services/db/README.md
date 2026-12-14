@@ -20,6 +20,8 @@ The broker runs on Linux only. On other systems the crate holds just `unavailabl
 | `bind` | `bind`, `Bound`, `clear_inherited`: the variables a case and its hooks run with, all naming their own copy |
 | `child` | `Guard`, `PassOn`, `pass_on`, `die_by`, `shell_code`: run a test as a child and stay its parent, pass termination signals on, and end by the child's signal or its shell exit code |
 | `control` | `Control`: the session's private copy and drop socket for a test worker |
+| `target` | `Target`: a session that a run's worker opens inside the run's own share, with a copy made and dropped in that process for each case. Each case reserves its connections while it has its copy |
+| `state` | `state`: one digest of what a database gives a case, told without a server, for a pass that rests on it |
 | `gc` | `collect`, `Report`, `Stop`, `KEEP`: drop the copies of ended runs, forget those runs and stop idle servers; anything uncertain is kept and reported |
 | `status` | `report`, `Report` and its server, shard, database and run parts, `server_folders`, `idle_seconds`: what the broker holds, read only |
 | `records` | `RunRow`, `DbRow`, `reserve_run`, `forget_run`, `runs`, `databases`, `check_format`: the run rows in each server's management database |

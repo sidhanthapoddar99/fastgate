@@ -21,7 +21,7 @@ pub(crate) fn run<'a>(
     python: &'a Python<'a>,
     web: &'a Web<'a>,
     cmake: &'a Cmake<'a>,
-    rust: &'a Rust,
+    rust: &'a Rust<'a>,
 ) -> Languages<'a> {
     Languages::new()
         .with(rust)

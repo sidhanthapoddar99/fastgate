@@ -6,10 +6,15 @@ mod follow;
 mod recipes;
 
 use super::self_selecting::{self, base};
+use fastgate_base::env::{DB_CONTROL_SOCKET_ENV, DB_RUN_FILE_ENV, DB_WORKER_URLS_ENV};
 use fastgate_cache::Unkeyable;
 use fastgate_cache::files::Files;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+
+/// The variables that lead a command to the database session that it runs in.
+pub(super) const SESSION_NAMES: [&str; 3] =
+    [DB_RUN_FILE_ENV, DB_CONTROL_SOCKET_ENV, DB_WORKER_URLS_ENV];
 
 /// How many scripts may lie between a command and a word.
 const DEEPEST: u8 = 4;
@@ -25,6 +30,9 @@ const ELSEWHERE: [&str; 8] = [
     "scp",
     "ssh",
 ];
+
+/// What `fastgate db` does with a session and its copies.
+const SESSION: [&str; 3] = ["copy", "drop", "session"];
 
 /// Words that ask Git for the name of the branch, which two checkouts of one commit differ in.
 const BRANCH: [&str; 4] = ["--abbrev-ref", "--show-current", "branch", "symbolic-ref"];
@@ -112,11 +120,32 @@ impl Reader<'_> {
                 base(program)
             )));
         }
+        if let Some(word) = session(&words) {
+            return Err(Unkeyable(format!(
+                "the target always runs, because `{word}`{place} reaches a database session that \
+                 no file shows"
+            )));
+        }
         self.found.git |= words
             .iter()
             .any(|word| matches!(base(word), "eval" | "git"));
         Ok(())
     }
+}
+
+/// The word among `words` that opens a database session or takes a copy from one.
+fn session<'a>(words: &[&'a str]) -> Option<&'a str> {
+    let own = |word: &&&str| base(word) == "wrap-db" || names_session(word);
+    let pair = |pair: &&[&str]| {
+        pair[1] == "db" && base(pair[0]) == "fastgate"
+            || pair[0] == "db" && SESSION.contains(&pair[1])
+    };
+    let pair = || words.windows(2).find(pair).map(|_| "fastgate db");
+    words.iter().find(own).copied().or_else(pair)
+}
+
+fn names_session(word: &str) -> bool {
+    SESSION_NAMES.iter().any(|name| word.contains(name))
 }
 
 impl Reach {
@@ -127,7 +156,8 @@ impl Reach {
 }
 
 /// `text` with the value of each variable that the target's environment has, and without the names
-/// of the others, so `$ROOT/x.sh` still names the script.
+/// of the others, so `$ROOT/x.sh` still names the script. A name that leads to a database session
+/// stays, because the session is there only when the command runs.
 fn expand(text: &str, env: &BTreeMap<String, String>) -> String {
     let mut parts = text.split('$');
     let mut out = parts.next().unwrap_or_default().to_owned();
@@ -138,9 +168,11 @@ fn expand(text: &str, env: &BTreeMap<String, String>) -> String {
             .unwrap_or(bare.len());
         let (name, rest) = bare.split_at(end);
         let closed = rest.strip_prefix(['}', ')']);
-        match (bare.len() == part.len(), closed, env.get(name)) {
-            (true, _, value) => out.extend([value.map_or("", String::as_str), rest]),
-            (false, Some(rest), value) => out.extend([value.map_or("", String::as_str), rest]),
+        let value = env.get(name).map(String::as_str);
+        let value = value.unwrap_or_else(|| if names_session(name) { name } else { "" });
+        match (bare.len() == part.len(), closed) {
+            (true, _) => out.extend([value, rest]),
+            (false, Some(rest)) => out.extend([value, rest]),
             _ => out.extend([" ", part]),
         }
     }

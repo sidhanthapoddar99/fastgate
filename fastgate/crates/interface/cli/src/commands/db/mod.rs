@@ -7,6 +7,8 @@ mod handout;
 mod served;
 mod session;
 
+pub(crate) use served::Databases;
+
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, EnvVar, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgAction, ArgMatches, Command};

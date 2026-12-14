@@ -220,6 +220,7 @@ pub fn resolve(
         faults.extend(super::database::merged_faults(def));
     }
     super::runs::check_parts(&file.target, &mut faults);
+    super::runs::check_databases(file, &mut faults);
     let steps = steps_of(file, &paths, &mut faults);
     if !faults.is_empty() {
         return Err(faults);

@@ -4,6 +4,9 @@
 mod resolve;
 mod session;
 mod status;
+mod target;
+
+pub(crate) use target::Databases;
 
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use clap::ArgMatches;

@@ -1,0 +1,105 @@
+//! What a database gives a case, as one digest that can be told without a server.
+
+use crate::spec::{Database, Hook};
+use crate::{capacity, docker, inputs, server, template};
+use sha2::{Digest, Sha256};
+
+/// The digest of the template's own key, which holds the server, its image by content and the files
+/// that build the template, and of what each copy gets beside it: the variables, and the hooks with
+/// the files that their words name. It starts nothing and pulls no image, so an image that Docker
+/// does not hold is an error.
+pub fn state(db: &Database) -> fastgate_diag::Result<String> {
+    digest(db, &docker::local_image_id(&db.server.image)?)
+}
+
+fn digest(db: &Database, image: &str) -> fastgate_diag::Result<String> {
+    let hook = |hook: &Hook| {
+        let files = inputs::hash_named_files(&db.project_root, &hook.command)?;
+        Ok((hook.command.clone(), hook.cases.clone(), files))
+    };
+    let hooks = [&db.after_copy, &db.before_drop]
+        .into_iter()
+        .map(|one| one.as_ref().map(hook).transpose())
+        .collect::<fastgate_diag::Result<Vec<_>>>()?;
+    let key = template::key(db, &server::identity(&db.server, image, 0))?;
+    let all = (key, &db.env, hooks, capacity::CASE_CONNECTIONS);
+    let bytes = serde_json::to_vec(&all).expect("a database's state serializes");
+    Ok(fastgate_base::hex::encode(Sha256::digest(bytes)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::server::Spec;
+
+    #[test]
+    fn each_thing_that_a_case_gets_is_in_the_state() {
+        let root = tempfile::tempdir().expect("a project");
+        let write = |name: &str, text: &str| {
+            std::fs::write(root.path().join(name), text).expect("a file");
+        };
+        write("m.sql", "one");
+        write("build.sh", "one");
+        write("hook.sh", "one");
+        let words = |file: &str| vec!["sh".to_owned(), file.to_owned()];
+        let db = Database {
+            project_id: "p".into(),
+            name: "d".into(),
+            project_root: root.path().into(),
+            server: Spec {
+                image: "postgres:18".into(),
+                initdb_args: Vec::new(),
+                settings: Vec::new(),
+                shards: 1,
+                max_connections: 100,
+                memory: "1g".into(),
+                tmpfs: "1g".into(),
+            },
+            schemas: vec!["s".into()],
+            inputs: vec!["m.sql".into()],
+            build: words("build.sh"),
+            build_env: [("URL".to_owned(), "{url}".to_owned())].into(),
+            env: [("APP_URL".to_owned(), "{url}".to_owned())].into(),
+            after_copy: Some(Hook {
+                command: words("hook.sh"),
+                cases: Vec::new(),
+            }),
+            before_drop: None,
+            idle_stop: std::time::Duration::ZERO,
+        };
+        let of = |db: &Database, image: &str| digest(db, image).expect("a state");
+        let first = of(&db, "sha256:1");
+        assert_eq!(of(&db, "sha256:1"), first, "nothing changed");
+        assert_ne!(of(&db, "sha256:2"), first, "another image");
+        type Change = fn(&mut Database);
+        let changes: [(&str, Change); 8] = [
+            ("a setting", |db| db.server.settings.push("fsync=on".into())),
+            ("the schemas", |db| db.schemas.push("t".into())),
+            ("the build", |db| db.build.push("more".into())),
+            ("a build variable", |db| {
+                db.build_env.insert("URL".into(), "{base}".into());
+            }),
+            ("a variable", |db| {
+                db.env.insert("APP_URL".into(), "{base}".into());
+            }),
+            ("a hook's words", |db| {
+                db.after_copy.as_mut().unwrap().command.push("more".into());
+            }),
+            ("a hook's cases", |db| {
+                db.after_copy.as_mut().unwrap().cases.push("a".into());
+            }),
+            ("which hook", |db| db.before_drop = db.after_copy.take()),
+        ];
+        for (what, change) in changes {
+            let mut other = db.clone();
+            change(&mut other);
+            assert_ne!(of(&other, "sha256:1"), first, "{what}");
+        }
+        for name in ["m.sql", "build.sh", "hook.sh"] {
+            write(name, "two");
+            assert_ne!(of(&db, "sha256:1"), first, "{name}");
+            write(name, "one");
+            assert_eq!(of(&db, "sha256:1"), first, "{name}");
+        }
+    }
+}

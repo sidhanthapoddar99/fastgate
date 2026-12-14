@@ -60,7 +60,11 @@ mod session;
 #[cfg(target_os = "linux")]
 pub mod spec;
 #[cfg(target_os = "linux")]
+mod state;
+#[cfg(target_os = "linux")]
 pub mod status;
+#[cfg(target_os = "linux")]
+mod target;
 #[cfg(target_os = "linux")]
 pub mod template;
 #[cfg(feature = "test-fixtures")]
@@ -86,5 +90,9 @@ pub use runfile::RunFile;
 pub use session::{Closed, Opened, Session, SessionOptions, finish_run};
 #[cfg(target_os = "linux")]
 pub use spec::{Database, Hook};
+#[cfg(target_os = "linux")]
+pub use state::state;
+#[cfg(target_os = "linux")]
+pub use target::Target;
 
 pub use cli::unavailable;

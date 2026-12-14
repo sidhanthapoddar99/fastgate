@@ -52,6 +52,9 @@ pub struct RunFile {
     pub(crate) hook_socket: Option<crate::hook_worker::Worker>,
     #[serde(default)]
     pub(crate) worker_scope: Option<fastgate_base::RunId>,
+    /// Set in the process that opened the session inside its own run.
+    #[serde(skip)]
+    pub(crate) within: Option<crate::target::Within>,
     /// Where each case writes its record and its hooks' logs.
     pub cases_dir: PathBuf,
 }
@@ -59,6 +62,12 @@ pub struct RunFile {
 impl RunFile {
     pub(crate) fn closing_path(&self) -> PathBuf {
         self.cases_dir.with_extension(CLOSING_EXTENSION)
+    }
+
+    /// The folder of the server that the run is on, which holds its runs.
+    pub(crate) fn server_dir(&self) -> PathBuf {
+        let dir = self.cases_dir.ancestors().nth(2);
+        dir.expect("a run is in its server's folder").to_owned()
     }
 
     /// Move admission to an independent cleanup record before releasing SQL reservations.
@@ -203,6 +212,7 @@ mod tests {
             pool_copies: None,
             hook_socket: None,
             worker_scope: None,
+            within: None,
             cases_dir: dir.join("identity/runs/0123456789abcdef"),
         };
         serde_json::to_value(&file).expect("a run file serialises")

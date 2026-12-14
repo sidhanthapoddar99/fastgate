@@ -207,6 +207,7 @@ doc = false
 profile = "verification-native"
 threads = 4
 selection = "opt-in"
+database = "document"
 
 [target.go-tests]
 runner = "go"

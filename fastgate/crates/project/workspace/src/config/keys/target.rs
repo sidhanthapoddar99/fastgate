@@ -196,6 +196,11 @@ pub struct TargetDef {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schema", schemars(length(min = 1), extend("prefixItems" = [{"type": "string", "minLength": 1}])))]
     pub case_wrap: Option<Sourced<Vec<String>>>,
+    /// For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens
+    /// one session for the target, and each case finds its copy in the variables of that table's
+    /// `env` and in `DATABASE_URL`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database: Option<Sourced<String>>,
     /// Variables set for every child of this target. In a value, `{root}` becomes the absolute path
     /// of the checkout that runs. Any other word in braces stays as written.
     #[serde(default)]

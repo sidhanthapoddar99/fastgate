@@ -18,14 +18,31 @@ pub type BorrowerMaintenance = fn(&Store, BorrowerAction<'_>) -> fastgate_diag::
 pub struct Borrowers<'a> {
     store: &'a Store,
     maintain: BorrowerMaintenance,
+    /// A run that still holds its lease, while nothing in it borrows any more.
+    returned: Option<&'a RunId>,
 }
 
 impl<'a> Borrowers<'a> {
     pub fn new(store: &'a Store, maintain: BorrowerMaintenance) -> Self {
-        Self { store, maintain }
+        Self {
+            store,
+            maintain,
+            returned: None,
+        }
+    }
+
+    /// The same queue, for the caller that ended every borrower in `run` itself and goes on.
+    pub(crate) fn returned(self, run: &'a RunId) -> Self {
+        Self {
+            returned: Some(run),
+            ..self
+        }
     }
 
     pub(crate) fn proof(self, run: &RunId) -> TreeState {
+        if self.returned == Some(run) {
+            return TreeState::Exited;
+        }
         tree(Some(self.store), run)
     }
 
@@ -37,6 +54,9 @@ impl<'a> Borrowers<'a> {
     }
 
     pub(crate) fn cleaned(self, run: &RunId) -> fastgate_diag::Result<()> {
+        if self.returned == Some(run) {
+            return Ok(());
+        }
         (self.maintain)(self.store, BorrowerAction::Cleaned(run))
     }
 }

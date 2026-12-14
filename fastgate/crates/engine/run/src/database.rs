@@ -1,0 +1,47 @@
+//! The test databases that a target's cases run on. The CLI registers who makes them, so this crate
+//! and the languages know no server.
+
+use fastgate_diag::Diagnostic;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Instant;
+
+/// Who serves the databases that the project's config declares.
+pub trait Databases: Sync {
+    /// One digest of what the database `name` gives a case: the content of its template, its hooks
+    /// and its variables, and the image that answers. An error when that cannot be told, so a pass
+    /// that rests on it is neither kept nor reused.
+    fn state(&self, name: &str) -> Result<String, String>;
+
+    /// Opens one session of the database `name`, inside the share of the machine that the run has.
+    /// `env` are the target's own variables, which the copies' hooks see too. It waits for room on
+    /// the server until `until`.
+    fn open(
+        &self,
+        name: &str,
+        env: &BTreeMap<String, String>,
+        until: Instant,
+    ) -> fastgate_diag::Result<Arc<dyn Session>>;
+}
+
+/// One target's open session.
+pub trait Session: Send + Sync {
+    /// A fresh copy for `case` alone, once the server has a place for it.
+    fn copy(&self, case: &str) -> fastgate_diag::Result<Copy>;
+
+    /// Drops the copy, whose case has ended with every process of it.
+    fn drop(&self, copy: &Copy) -> fastgate_diag::Result<()>;
+
+    /// Ends the session with every copy that is left, and says what it could not end. A later call
+    /// does nothing.
+    fn close(&self) -> Vec<Diagnostic>;
+}
+
+/// A case's own copy.
+pub struct Copy {
+    pub name: String,
+    /// The variables that lead to the copy.
+    pub set: BTreeMap<String, String>,
+    /// The variables of the target that lead to another database, which the case must not see.
+    pub removed: Vec<String>,
+}

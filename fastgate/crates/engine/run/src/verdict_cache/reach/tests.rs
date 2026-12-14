@@ -150,3 +150,46 @@ fn a_mention_of_git_and_what_cannot_be_followed_ask_for_gits_state() {
         assert!(!asks(script), "{script}");
     }
 }
+
+#[test]
+fn a_command_that_reaches_a_database_session_always_runs() {
+    let dir = checkout(&[
+        ("run.sh", "#!/bin/sh\nexec sh tools/each.sh\n"),
+        ("tools/each.sh", "fastgate wrap-db ./unit\n"),
+        ("copy.sh", "fastgate db copy > url\n"),
+        ("socket.sh", "./ask \"$FASTGATE_DB_CONTROL_SOCKET\"\n"),
+        ("hook.sh", "psql \"$FASTGATE_DB_URL\" -f seed.sql\n"),
+        ("db.sh", "./tool db session\n./db copy a b\n"),
+    ]);
+    let says = |argv: &[&str]| from(dir.path(), "", argv).err().unwrap_or_default();
+    for (argv, word) in [
+        (
+            &["fastgate", "db", "session", "d", "--", "./unit"][..],
+            "`fastgate db`",
+        ),
+        (&["/opt/bin/fastgate", "db", "status"], "`fastgate db`"),
+        (&["sh", "run.sh"], "`wrap-db` in `tools/each.sh`"),
+        (&["sh", "copy.sh"], "`fastgate db` in `copy.sh`"),
+        (&["sh", "socket.sh"], "FASTGATE_DB_CONTROL_SOCKET"),
+        (
+            &["sh", "-c", "./ask $FASTGATE_DB_RUN_FILE"],
+            "FASTGATE_DB_RUN_FILE",
+        ),
+        (
+            &["./ask", "${FASTGATE_DB_WORKER_URLS}"],
+            "FASTGATE_DB_WORKER_URLS",
+        ),
+        (&["sh", "db.sh"], "`fastgate db` in `db.sh`"),
+    ] {
+        let why = says(argv);
+        assert!(why.contains(word), "{argv:?}: {why:?}");
+        assert!(why.contains("a database session"), "{argv:?}: {why:?}");
+    }
+    for argv in [
+        &["sh", "hook.sh"][..],
+        &["./db", "copy", "a"],
+        &["fastgate", "run", "db"],
+    ] {
+        assert_eq!(says(argv), "", "{argv:?}");
+    }
+}

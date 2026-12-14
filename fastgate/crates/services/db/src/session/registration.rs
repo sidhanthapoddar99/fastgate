@@ -44,6 +44,7 @@ pub(super) fn write_run_file(
         pool_copies: (options.pool_copies != 0).then_some(options.pool_copies),
         hook_socket: worker,
         worker_scope,
+        within: None,
         cases_dir,
     };
     let path = runs.join(format!("{}.json", row.run));

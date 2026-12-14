@@ -214,6 +214,7 @@ mod tests {
                 doc_only: true,
                 filter: None,
                 case_wrap: Vec::new(),
+                database: None,
             }),
             cwd: None,
             wrap: vec![],

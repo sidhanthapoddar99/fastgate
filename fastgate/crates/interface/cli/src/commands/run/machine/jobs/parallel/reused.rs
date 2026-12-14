@@ -80,7 +80,8 @@ impl Work<'_> {
         let cmake = fastgate_lang_cmake::Cmake::new(&cmake_builds);
         let jest_cache = || folder(fastgate_store::CacheShare::Jest);
         let web = fastgate_lang_web::Web::new(&jest_cache, false);
-        let rust = fastgate_lang_rust::language::Rust::with_funding(None);
+        let databases = crate::commands::db::Databases::new(self.loaded, home, None);
+        let rust = fastgate_lang_rust::language::Rust::new().with_databases(&databases);
         let pytest = || folder(fastgate_store::CacheShare::Pytest);
         let python = fastgate_lang_python::Python::new(&pytest);
         let languages = crate::languages::run(&go, &python, &web, &cmake, &rust);

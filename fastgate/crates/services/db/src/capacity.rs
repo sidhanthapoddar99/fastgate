@@ -1,11 +1,15 @@
 //! Admission for sized database runs. Reserve against one shard's capacity because all active
 //! copies could land on the same shard. The reservation stays in the run's record until cleanup.
 
+use crate::lock;
+use crate::runfile::RunFile;
 use crate::server::{Server, sql_error};
 use crate::wire::{Conn, PgError};
 use fastgate_diag::{Diagnostic, codes::db as code};
 use fastgate_schedule::{Ask, connection_pool};
 use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::time::{Duration, Instant};
 
 /// The maximum number of simultaneous copies and connections each case can make.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,19 +32,39 @@ const AVAILABLE: &str = "current_setting('max_connections')::int
     - current_setting('superuser_reserved_connections')::int
     - COALESCE(current_setting('reserved_connections', true)::int, 0)";
 
+/// The most connections that one case of a target's own session may hold. It leaves room for the
+/// pools that a service opens in its tests.
+pub(crate) const CASE_CONNECTIONS: u32 = 16;
+
+/// How long a command's session waits for the cases that hold the server's connections now.
+const ROOM_WAIT: Duration = Duration::from_secs(60);
+
 pub(crate) struct Grant {
     pub(crate) reserved: u32,
     pub(crate) limit: u32,
     pub(crate) width: u32,
 }
 
-/// Charge against the smallest shard because all of a run's cases can use the same shard.
-pub(crate) fn claim(
-    server: &Server,
-    mut ask: Ask,
-    capacity: Option<Capacity>,
-    exclusive: bool,
-) -> fastgate_diag::Result<(Ask, Grant)> {
+impl Grant {
+    /// The grant of a session whose cases reserve their own connections: its record alone.
+    pub(crate) fn per_case(server: &Server) -> fastgate_diag::Result<Self> {
+        let pool = pool(server)?;
+        let limit = pool.saturating_sub(2).min(CASE_CONNECTIONS);
+        if limit == 0 {
+            return Err(rejected(format!(
+                "the server has {pool} connections, and a case needs one beside the broker's two"
+            )));
+        }
+        Ok(Self {
+            reserved: 1,
+            limit,
+            width: u32::MAX,
+        })
+    }
+}
+
+/// The connections that runs can reserve on the smallest shard.
+fn pool(server: &Server) -> fastgate_diag::Result<u32> {
     let mut pool = u32::MAX;
     for shard in 0..server.record.shards.len() {
         let available = server
@@ -52,6 +76,63 @@ pub(crate) fn claim(
             .map_err(|e| sql_error("read a shard's available connections", &e))?;
         pool = pool.min(available);
     }
+    Ok(pool)
+}
+
+/// Runs `take` until the server has room for what it reserves. Room returns as cases end, so a full
+/// server is an error only past `until`.
+pub(crate) fn when_free<T>(
+    until: Option<Instant>,
+    mut take: impl FnMut() -> fastgate_diag::Result<T>,
+) -> fastgate_diag::Result<T> {
+    let until = until.unwrap_or_else(|| Instant::now() + ROOM_WAIT);
+    loop {
+        match take() {
+            Err(full) if full.code.id == code::SERVER_FULL.id && Instant::now() < until => {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            taken => return taken,
+        }
+    }
+}
+
+/// Reserves one case's connections and the broker's own beside them, for a session whose cases each
+/// reserve theirs.
+pub(crate) fn take(rf: &RunFile, conn: &mut Conn) -> fastgate_diag::Result<()> {
+    if rf.within.is_none() {
+        return Ok(());
+    }
+    let case = rf.connection_limit + 1;
+    let _held = lock_admissions(&rf.server_dir())?;
+    check(conn, case)?;
+    crate::records::add_connections(conn, &rf.run, i64::from(case))
+        .map_err(|e| sql_error("reserve the case's connections", &e))
+}
+
+/// Returns what [`take`] reserved, once the case's copy is gone.
+pub(crate) fn give_back(rf: &RunFile, conn: &mut Conn) -> fastgate_diag::Result<()> {
+    if rf.within.is_none() {
+        return Ok(());
+    }
+    crate::records::add_connections(conn, &rf.run, -i64::from(rf.connection_limit + 1))
+        .map_err(|e| sql_error("return the case's connections", &e))
+}
+
+/// The lock that every reservation on the server at `dir` is made under.
+pub(crate) fn lock_admissions(dir: &Path) -> fastgate_diag::Result<lock::Held> {
+    let path = dir.join("capacity.lock");
+    lock::acquire(&path, lock::Mode::Exclusive)
+        .map_err(|e| crate::server::state_error(&path, "locked", &e))
+}
+
+/// Charge against the smallest shard because all of a run's cases can use the same shard.
+pub(crate) fn claim(
+    server: &Server,
+    mut ask: Ask,
+    capacity: Option<Capacity>,
+    exclusive: bool,
+) -> fastgate_diag::Result<(Ask, Grant)> {
+    let pool = pool(server)?;
     // An undeclared width may use the whole pool, but cannot compete with another run.
     let (reserved, limit, width) = match capacity {
         Some(c) => (c.connections()?, c.connections_per_case, c.test_threads),

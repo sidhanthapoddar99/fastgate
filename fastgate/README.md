@@ -39,8 +39,9 @@ The built-in Rust runner uses Cargo to build test executables and libtest to lis
 their cases. A parallel pool starts a separate process group per case inside
 the target's allocation. A Linux subreaper retires descendants that leave
 the group. The runner applies the case timeout and records the result after cleanup. Cases that failed on their last run start
-first, followed by cases with the longest recorded p95 passing times. Configure `case-wrap = ["fastgate", "wrap-db"]`
-on a Rust target to run its native cases inside a database session.
+first, followed by cases with the longest recorded p95 passing times. With `database = "<name>"` each
+native case of a Rust target gets its own copy of the `[database.<name>]`. The target's worker opens one
+session for all of them, inside the run's own share of the machine.
 
 For a completed native Rust case, fastgate reads a verdict from libtest's
 deprecated `--logfile` flag. This file carries the case outcome separately

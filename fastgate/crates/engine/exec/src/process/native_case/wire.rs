@@ -30,7 +30,7 @@ pub(super) struct Order<'a> {
     pub(super) cap: Duration,
     pub(super) grace: Duration,
     pub(super) isolated: bool,
-    pub(super) removed: &'a [&'static str],
+    pub(super) removed: &'a [&'a str],
     pub(super) cwd: &'a Path,
     pub(super) argv: &'a [String],
     pub(super) environment: &'a [(String, String)],

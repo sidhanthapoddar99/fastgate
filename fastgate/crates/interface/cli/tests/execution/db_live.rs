@@ -3,7 +3,7 @@
 //! pinned PostgreSQL image are required, and the test fails without them. It uses a home of its
 //! own and stops its server at the end.
 
-use crate::common::Sample;
+use crate::common::{Sample, fixture::DISK_RESERVE};
 use fastgate_base::RunId;
 use fastgate_db::test_fixture::{Fixture, Starter, wait_until};
 use fastgate_queue::{Store, TreeState};
@@ -12,6 +12,7 @@ use std::path::Path;
 use std::time::Duration;
 
 mod pool;
+mod target;
 
 const DATABASE: &str = r#"
 [share]
@@ -114,7 +115,7 @@ fn database_sample() -> (Sample, Fixture) {
     let _ = fastgate_base::fs::atomic::create_dir(&home).unwrap();
     std::fs::write(
         home.join("fastgate.toml"),
-        "[db]\nmemory = \"512m\"\ntmpfs = \"256m\"\n",
+        format!("{DISK_RESERVE}[db]\nmemory = \"512m\"\ntmpfs = \"256m\"\n"),
     )
     .unwrap();
     let config = std::fs::read_to_string(s.dir.path().join("fastgate.toml")).expect("read");

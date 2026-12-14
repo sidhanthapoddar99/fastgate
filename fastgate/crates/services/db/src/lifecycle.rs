@@ -14,6 +14,7 @@
 //! cannot make a copy nobody will drop.
 
 use crate::bind::Bound;
+use crate::capacity;
 use crate::copy::{self, Created};
 use crate::lease::{By, Lease, Transition};
 use crate::runfile::RunFile;
@@ -165,7 +166,13 @@ fn create_reserved(
     timings: &mut CopyTimings,
 ) -> fastgate_diag::Result<bool> {
     let shard = lease.shard;
-    let mut mgmt = match registered_management(rf, shard, timings) {
+    let until = rf.within.as_ref().map(|within| within.until);
+    // The connection is let go between two tries, because the server has few for its broker.
+    let reserved = capacity::when_free(until, || {
+        let mut mgmt = registered_management(rf, shard, timings)?;
+        capacity::take(rf, &mut mgmt).map(|()| mgmt)
+    });
+    let mut mgmt = match reserved {
         Ok(connection) => connection,
         Err(e) => {
             retire_lease(rf, &lease.name)?;
@@ -184,11 +191,14 @@ fn create_reserved(
     ) {
         Ok(Created::Made) => Ok(true),
         Ok(Created::Taken) => {
+            capacity::give_back(rf, &mut mgmt)?;
             drop(mgmt);
             retire_lease(rf, &lease.name).map(|()| false)
         }
         Err(e) => {
-            let discarded = copy::drop_copy(&mut mgmt, planned).is_ok();
+            let discarded = copy::drop_copy(&mut mgmt, planned)
+                .and_then(|()| capacity::give_back(rf, &mut mgmt))
+                .is_ok();
             drop(mgmt);
             if discarded {
                 let _ = retire_lease(rf, &lease.name);
@@ -410,12 +420,13 @@ fn clean_locked(
             let dropped = copy::drop_timed(&mut mgmt, &copy, &mut drop_timings);
             drop_ms =
                 (dropping.elapsed().as_micros() as u64 + drop_timings.management_connect_us) / 1000;
-            dropped
+            dropped.map(|()| mgmt)
         })
-        .and_then(|()| {
+        .and_then(|mut mgmt| {
             elapsed(&mut drop_timings.lease_remove_us, || {
                 retire_lease(rf, &lease.name)
-            })
+            })?;
+            capacity::give_back(rf, &mut mgmt)
         });
     Cleaned {
         before_drop_ms,
@@ -521,11 +532,14 @@ pub fn urls(rf: &RunFile, lease: &Lease) -> Urls {
     }
 }
 
-/// The variables of the copy's test and hooks, over this process's own.
+/// The variables of the copy's test and hooks, over this process's own. A target's own variables
+/// stand between the two, without those that lead to another database.
 fn bound_for(rf: &RunFile, urls: &Urls, lease: &Lease) -> fastgate_diag::Result<Bound> {
     let copy = lease.copy(rf);
-    crate::bind::bind(
-        std::env::vars_os(),
+    let own = || rf.within.iter().flat_map(|within| &within.env);
+    let own_os = own().map(|(name, value)| (name.into(), value.into()));
+    let mut bound = crate::bind::bind(
+        std::env::vars_os().chain(own_os),
         &rf.env,
         urls,
         &copy,
@@ -537,7 +551,14 @@ fn bound_for(rf: &RunFile, urls: &Urls, lease: &Lease) -> fastgate_diag::Result<
             crate::hook::mask(&e, &[&rf.password, &copy.password]),
         )
         .boxed()
-    })
+    })?;
+    for (name, value) in own() {
+        if !bound.remove.iter().any(|gone| gone == name.as_str()) {
+            let set = bound.set.entry(name.clone());
+            set.or_insert_with(|| value.clone());
+        }
+    }
+    Ok(bound)
 }
 
 fn run_hook(

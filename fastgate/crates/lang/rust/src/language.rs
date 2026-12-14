@@ -4,6 +4,7 @@
 use crate::{builds, jobs, runner};
 use fastgate_run::CaseId;
 use fastgate_run::contract::{Runner, Schedule};
+use fastgate_run::database::Databases;
 use fastgate_run::language::{Ask, Builds, CaseMemory, Language, PassInputs};
 use fastgate_run::machine::Share;
 use fastgate_run::placement::Placement;
@@ -13,24 +14,34 @@ use std::path::Path;
 
 /// The Rust language, registered by the CLI.
 #[derive(Default)]
-pub struct Rust {
+pub struct Rust<'a> {
     /// How widely the run funds the target's Cargo builds beyond its own share: with the threads
     /// of the targets that wait for them.
     funding: Option<jobs::Funding>,
+    databases: Option<&'a dyn Databases>,
 }
 
-impl Rust {
+impl<'a> Rust<'a> {
     pub const fn new() -> Self {
-        Self { funding: None }
+        Self::with_funding(None)
     }
 
     /// The language for a target whose Cargo builds the run funds as `funding` says.
     pub const fn with_funding(funding: Option<jobs::Funding>) -> Self {
-        Self { funding }
+        Self {
+            funding,
+            databases: None,
+        }
+    }
+
+    /// The same language with the project's test databases, which `databases` serves.
+    pub const fn with_databases(mut self, databases: &'a dyn Databases) -> Self {
+        self.databases = Some(databases);
+        self
     }
 }
 
-impl Language for Rust {
+impl Language for Rust<'_> {
     fn runs(&self, run: &Run) -> bool {
         matches!(run.kind, RunKind::Rust(_))
     }
@@ -42,7 +53,8 @@ impl Language for Rust {
         Some(Box::new(
             runner::RustRunner::new(settings)
                 .scheduled(schedule)
-                .funded(self.funding.clone()),
+                .funded(self.funding.clone())
+                .served(self.databases),
         ))
     }
 
@@ -84,12 +96,22 @@ impl Language for Rust {
         env: &BTreeMap<String, String>,
         ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
-        self.runs(run)
-            .then(|| crate::pass::inputs(root, run, env, ask))
+        let RunKind::Rust(settings) = &run.kind else {
+            return None;
+        };
+        Some(
+            crate::pass::inputs(root, run, env, ask).and_then(|mut inputs| {
+                if let Some(name) = &settings.database {
+                    let by = self.databases.ok_or("this run serves no test database")?;
+                    inputs.facts.push(("database".into(), by.state(name)?));
+                }
+                Ok(inputs)
+            }),
+        )
     }
 }
 
-impl Builds for Rust {
+impl Builds for Rust<'_> {
     fn placement(
         &self,
         root: &Path,

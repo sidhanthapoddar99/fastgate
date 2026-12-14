@@ -114,7 +114,9 @@ A target runs fresh, with the reason in `cache.why`, when:
   find. Name its Python instead;
 - a Go module comes from a folder outside the checkout, or `GOFLAGS` has `-modfile`
   or `-overlay`;
-- an external tree feeds it, or the project has a `[database]`.
+- an external tree feeds it;
+- its command, its wrapper, a step or a script they start names `fastgate db`, `wrap-db` or
+  the variable of a database session. A Rust target with `database` keeps its pass instead.
 
 ## Typecheck units
 
@@ -151,7 +153,7 @@ a file that `[cache] exclude` names stores no pass.
 A reused pass can be wrong when one of these decides the result. Give such a target
 `cache-inputs = "never"`, or use `--no-cache` after such a change:
 
-- a running service or a database that `[database]` does not name, also when a test
+- a running service or a database that the target's `database` does not name, also when a test
   skips itself because the service is down;
 - the network, the date or the time;
 - a file outside the checkout, such as `../sibling/data.json` or one in the home;

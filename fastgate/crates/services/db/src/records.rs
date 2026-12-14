@@ -65,6 +65,14 @@ pub fn reserve_run(conn: &mut Conn, row: &RunRow, connections: u32) -> Result<()
     ))
 }
 
+/// Adds `connections` to what a run reserves, or takes them off when they are negative.
+pub(crate) fn add_connections(conn: &mut Conn, run: &str, connections: i64) -> Result<(), PgError> {
+    conn.execute(&format!(
+        "UPDATE fastgate_runs SET connections = connections + {connections} WHERE run = {}",
+        literal(run)
+    ))
+}
+
 /// Forget a run whose copies are all gone.
 pub fn forget_run(conn: &mut Conn, run: &str) -> Result<(), PgError> {
     conn.execute(&format!(

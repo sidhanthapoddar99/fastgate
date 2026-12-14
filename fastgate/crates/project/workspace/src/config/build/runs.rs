@@ -11,6 +11,7 @@ use super::resolve::location;
 use super::settings::{BuildSettings, EffectiveSettings};
 use super::values::command_fault;
 use crate::config::de::Sourced;
+use crate::config::keys::project::ProjectFile;
 use crate::config::keys::target::{self, Runner, StepDef, TargetDef};
 use crate::config::tree::source::Source;
 use crate::select::Pattern;
@@ -216,6 +217,8 @@ pub struct RustTest {
     pub build: RustBuild,
     pub doc_only: bool,
     pub case_wrap: Vec<String>,
+    /// The `[database.<name>]` that gives each native case a copy.
+    pub database: Option<String>,
     pub filter: Option<String>,
     pub run_ignored: target::RunIgnored,
     pub threads: Option<NonZeroU32>,
@@ -469,6 +472,35 @@ pub(super) fn check_parts(
     }
 }
 
+/// Every `database` names a table of the project, and nothing else in its target opens a session or
+/// hands out copies, because a case would then have two databases.
+pub(super) fn check_databases(file: &ProjectFile, faults: &mut Vec<Diagnostic>) {
+    let rust = file.target.values().map(|target| &target.value);
+    for def in rust.filter(|def| def.runner == Runner::Rust) {
+        let Some(name) = &def.database else {
+            continue;
+        };
+        let opens = |wrap: &Sourced<Vec<String>>| {
+            let words = || wrap.value.iter().flat_map(|word| word.split_whitespace());
+            let names = |word: &str| words().any(|have| have == word);
+            names("wrap-db") || names("db") && names("session")
+        };
+        let why = if !file.database.contains_key(&name.value) {
+            "names no `[database.<name>]` of the project"
+        } else if def.case_wrap.is_some() {
+            "already gives each case its copy; remove `case-wrap`"
+        } else if def.wrap.as_ref().is_some_and(opens) {
+            "already opens the target's session; remove it from `wrap`"
+        } else if def.doc.as_ref().is_some_and(|doc| doc.value) {
+            "serves native test cases, and `doc` runs none"
+        } else {
+            continue;
+        };
+        let why = format!("`database = \"{}\"` {why}", name.value);
+        faults.push(name.diagnostic(&codes::config::BAD_VALUE, why));
+    }
+}
+
 fn resolved<T>(
     key: &Sourced<String>,
     result: Result<T, String>,
@@ -557,6 +589,7 @@ fn rust_kind(
         build,
         doc_only,
         case_wrap: wrap_of(def.case_wrap.as_ref(), faults),
+        database: def.database.as_ref().map(|name| name.value.clone()),
         filter: def.filter.as_ref().map(|f| f.value.clone()),
         run_ignored: def.run_ignored.unwrap_or_default(),
         threads: def.threads.as_ref().map(|v| v.value),
@@ -626,7 +659,7 @@ fn budget_of(
 
 /// The order a tool's unread keys are reported in. A test runner's go in the order of the list.
 const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features filter \
-    run-ignored target-dir wrap case-wrap env budget needs parts threads lib bins tests test doc \
+    run-ignored target-dir wrap case-wrap database env budget needs parts threads lib bins tests test doc \
     profile split isolate source preset configure mode";
 
 /// An error for each key set on a target whose runner does not read it.
@@ -671,6 +704,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("test", !def.test.is_empty(), rust),
         ("doc", def.doc.is_some(), rust),
         ("case-wrap", def.case_wrap.is_some(), rust),
+        ("database", def.database.is_some(), rust),
         ("profile", def.profile.is_some(), rust),
         ("split", def.split.is_some(), false),
         ("isolate", def.isolate.is_some(), false),

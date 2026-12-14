@@ -926,7 +926,9 @@ fn targets(
     let funding = run
         .job
         .and_then(|job| job.funding(&run.loaded.config, run.machine.gate_memory()));
-    let rust = fastgate_lang_rust::language::Rust::with_funding(funding);
+    let lease = Some(run.machine.lease());
+    let databases = super::db::Databases::new(run.loaded, run.home, lease);
+    let rust = fastgate_lang_rust::language::Rust::with_funding(funding).with_databases(&databases);
     let pytest = || folder(fastgate_store::CacheShare::Pytest);
     let python = fastgate_lang_python::Python::new(&pytest);
     let languages = crate::languages::run(&go, &python, &web, &cmake, &rust);

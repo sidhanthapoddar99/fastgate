@@ -117,6 +117,7 @@ fn rust_run(group: bool) -> fastgate_workspace::config::Run {
             },
             doc_only: false,
             case_wrap: Vec::new(),
+            database: None,
             filter: None,
             run_ignored: RunIgnored::Default,
             threads: None,

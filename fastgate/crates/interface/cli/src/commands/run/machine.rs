@@ -79,6 +79,11 @@ fn kernel_cap(declared: &fastgate_exec::capabilities::Declared) -> bool {
 }
 
 impl Reserved {
+    /// The share of the machine that the run holds.
+    pub(super) fn lease(&self) -> &Lease {
+        &self.lease
+    }
+
     pub(super) fn new(
         lease: Lease,
         guard: fastgate_exec::process::guard::Guard,

@@ -2,9 +2,9 @@
 //! run, writes the run file, and holds the server shared until it closes. Closing drops the run's
 //! leftover copies and ends its record.
 
+use crate::capacity::Grant;
 use crate::hook_worker::Worker;
 use crate::ident;
-use crate::lock::{self, Mode};
 use crate::records::{self, RunRow};
 use crate::runfile::{FORMAT, RunFile};
 use crate::server::{self, Server, sql_error};
@@ -12,7 +12,7 @@ use crate::spec::Database;
 use crate::template;
 use crate::wire::literal;
 use crate::{BorrowerMaintenance, Borrowers};
-use fastgate_queue::{Lease, Queue, TreeState};
+use fastgate_queue::{Lease, Queue, Store, TreeState};
 use fastgate_schedule::{Request, Wait};
 use std::path::{Path, PathBuf};
 
@@ -48,16 +48,13 @@ pub struct Opened {
 #[derive(Debug)]
 pub struct Session {
     server: Server,
-    lease: Lease,
+    /// The session's own share of the machine. `None` for a session that a run opened inside its
+    /// own.
+    lease: Option<Lease>,
+    store: Store,
     maintenance: BorrowerMaintenance,
     pub file: RunFile,
     pub opened: Opened,
-}
-
-struct Reservation {
-    lease: Lease,
-    grant: crate::capacity::Grant,
-    maintenance: BorrowerMaintenance,
 }
 
 /// Build results and the shared server lock for the managed command's lifetime.
@@ -88,16 +85,49 @@ impl Session {
         request: Request,
         maintenance: BorrowerMaintenance,
     ) -> fastgate_diag::Result<Session> {
-        let mut session = Self::reserve(db_dir, db, options, queue, request, maintenance)?;
-        session.opened.built_ms =
-            match prepare_templates(&session.server, db, &session.file.template) {
-                Ok(built) => built,
-                Err(e) => {
-                    let _ = session.close();
-                    return Err(e);
-                }
-            };
-        Ok(session)
+        Self::reserve(db_dir, db, options, queue, request, maintenance)?.with_templates(db)
+    }
+
+    /// Opens a session inside the run of `lease`, which the caller is a worker of, and builds its
+    /// templates. The caller ends every case before it closes the session.
+    pub(crate) fn within(
+        db_dir: &Path,
+        db: &Database,
+        (lease, maintenance): (&Lease, BorrowerMaintenance),
+        within: crate::target::Within,
+    ) -> fastgate_diag::Result<Session> {
+        let borrowers = Borrowers::new(lease.store(), maintenance);
+        let server = server::ensure_with_isolation(db_dir, &db.server, 0, Some(borrowers))?;
+        crate::gc::ended_runs(&server, borrowers);
+        let grant = Grant::per_case(&server)?;
+        let options = SessionOptions::default();
+        let (file, opened) = Self::prepare(
+            (db_dir, db, &options),
+            &server,
+            (lease, grant),
+            (None, None),
+            Some(within),
+        )?;
+        let session = Session {
+            server,
+            lease: None,
+            store: lease.store().clone(),
+            maintenance,
+            file,
+            opened,
+        };
+        session.with_templates(db)
+    }
+
+    fn with_templates(mut self, db: &Database) -> fastgate_diag::Result<Session> {
+        match prepare_templates(&self.server, db, &self.file.template) {
+            Ok(built) => self.opened.built_ms = built,
+            Err(e) => {
+                let _ = self.close();
+                return Err(e);
+            }
+        }
+        Ok(self)
     }
 
     /// Register resources before starting the command and the setup that prepares its databases.
@@ -150,33 +180,30 @@ impl Session {
             crate::capacity::claim(&server, request.ask, options.capacity, !isolated.is_empty())?;
         request.ask = ask;
         let lease = queue.admit_independent(request, Wait::No)?;
-        Self::prepare(
-            db_dir,
-            db,
-            options,
-            server,
-            Reservation {
-                lease,
-                grant,
-                maintenance,
-            },
+        let (file, opened) = Self::prepare(
+            (db_dir, db, options),
+            &server,
+            (&lease, grant),
             (worker, worker_scope),
-        )
+            None,
+        )?;
+        Ok(Session {
+            server,
+            store: lease.store().clone(),
+            lease: Some(lease),
+            maintenance,
+            file,
+            opened,
+        })
     }
 
     fn prepare(
-        db_dir: &Path,
-        db: &Database,
-        options: &SessionOptions,
-        server: Server,
-        reservation: Reservation,
+        (db_dir, db, options): (&Path, &Database, &SessionOptions),
+        server: &Server,
+        (lease, grant): (&Lease, Grant),
         worker: (Option<Worker>, Option<fastgate_base::RunId>),
-    ) -> fastgate_diag::Result<Session> {
-        let Reservation {
-            lease,
-            grant,
-            maintenance,
-        } = reservation;
+        within: Option<crate::target::Within>,
+    ) -> fastgate_diag::Result<(RunFile, Opened)> {
         let name = ident::template_name(&template::key(db, &server.identity)?);
         crate::gc::idle_others(db_dir, &server.identity.to_string(), db.idle_stop);
         let run = crate::wire::random_hex(ident::RUN_LEN / 2)
@@ -189,13 +216,19 @@ impl Session {
             pid: std::process::id(),
             started_at: String::new(),
         };
-        lease.retain_tree()?;
-        record(&server, &row, grant.reserved)?;
-        let (file, run_file) =
-            match write_run_file(&server, db, &name, &row, options, grant, worker) {
+        // A run that opens sessions of its own closes them before it ends, and the proof of its end
+        // is kept long enough for a collection after a crash.
+        if within.is_none() {
+            lease.retain_tree()?;
+        }
+        let until = within.as_ref().map(|within| within.until);
+        crate::capacity::when_free(until, || record(server, &row, grant.reserved))?;
+        let (mut file, run_file) =
+            match write_run_file(server, db, &name, &row, options, grant, worker) {
                 Ok(written) => written,
-                Err(e) => return Err(undo_record(&server, &run, server.record.shards.len(), e)),
+                Err(e) => return Err(undo_record(server, &run, server.record.shards.len(), e)),
             };
+        file.within = within;
         let opened = Opened {
             run,
             identity: server.identity.to_string(),
@@ -203,13 +236,7 @@ impl Session {
             built_ms: Vec::new(),
             run_file,
         };
-        Ok(Session {
-            server,
-            lease,
-            maintenance,
-            file,
-            opened,
-        })
+        Ok((file, opened))
     }
 
     /// Prepare the databases from a process inside the run that will borrow them.
@@ -237,8 +264,13 @@ impl Session {
         })
     }
 
+    /// The share that the queue gave this session.
+    ///
+    /// # Panics
+    ///
+    /// For a session inside a run, which has none of its own.
     pub fn lease(&mut self) -> &mut Lease {
-        &mut self.lease
+        self.lease.as_mut().expect("a reserved session has a lease")
     }
 
     /// Make one single-schema copy per reserved slot before a worker suite starts.
@@ -267,18 +299,27 @@ impl Session {
     }
 
     /// End the run, as [`finish_run`] does, and mark the server used.
-    pub fn close(self) -> Closed {
-        let store = self.lease.store().clone();
-        if let Err(e) = self.lease.release() {
-            return Closed::failed(*server::state_error(
-                store.root(),
-                "released the run's lease",
-                &e,
-            ));
+    pub fn close(mut self) -> Closed {
+        let Some(lease) = self.lease.take() else {
+            return self.end();
+        };
+        if let Err(e) = lease.release() {
+            let root = self.store.root();
+            return Closed::failed(*server::state_error(root, "released the run's lease", &e));
         }
+        self.finish(Borrowers::new(&self.store, self.maintenance))
+    }
+
+    /// Ends a session whose caller saw every case end. It can be asked again after a failure, and
+    /// then ends what the earlier call left.
+    pub(crate) fn end(&self) -> Closed {
+        let borrowers = Borrowers::new(&self.store, self.maintenance);
+        self.finish(borrowers.returned(&self.file.queue_run))
+    }
+
+    fn finish(&self, borrowers: Borrowers<'_>) -> Closed {
         let dir = &self.server.dir;
         let parent = dir.parent().expect("a server has a home");
-        let borrowers = Borrowers::new(&store, self.maintenance);
         let mut closed = match server::found(parent, dir, self.server.identity.as_str()) {
             Ok(server::Found::Ready(..)) => finish_run(&self.file, borrowers),
             Ok(server::Found::Degraded { available, .. }) => {
@@ -424,9 +465,7 @@ fn unleased(rf: &RunFile, shard: usize) -> fastgate_diag::Result<Vec<String>> {
 
 /// Record the run on every shard before any copy is made, so every copy has a recorded owner.
 fn record(server: &Server, row: &RunRow, connections: u32) -> fastgate_diag::Result<()> {
-    let path = server.dir.join("capacity.lock");
-    let _held = lock::acquire(&path, Mode::Exclusive)
-        .map_err(|e| server::state_error(&path, "locked", &e))?;
+    let _held = crate::capacity::lock_admissions(&server.dir)?;
     for shard in 0..server.record.shards.len() {
         if let Err(e) = record_shard(server, shard, row, connections) {
             return Err(undo_record(server, &row.run, shard, e));

@@ -44,7 +44,7 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 
 | `runner` | Runs | Keys you usually set |
 |---|---|---|
-| `rust` | Cargo tests with the built-in `fastgate` runner | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `run-ignored`, `case-wrap` (native case command prefix) |
+| `rust` | Cargo tests with the built-in `fastgate` runner | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `run-ignored`, `database` (a fresh test database for each case), `case-wrap` (native case command prefix) |
 | `go` | `go test` over `packages` (default `["./..."]`), each top-level test, example and fuzz target judged on its own | `packages`, `cwd`, `trimpath` |
 | `pytest` | the project's own pytest, with its settings, in groups of test files side by side | `cwd`, `paths` (default: what pytest is configured to collect), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process |
 | `cmake` | a CMake project's CTest tests, after a build in a folder of fastgate's own, each test judged on its own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `args` (words for CTest, such as `["-LE", "slow"]`) |
@@ -147,7 +147,26 @@ A whole-command target without `junit`, and a `parts` target, run as one case an
 ## Rust targets
 
 - Commit `Cargo.lock`, as step 4 of `SKILL.md` § Adopt fastgate in a repository says. When a Rust target stops with exit 3 and a hint to run `mise install`, read the target's log first, because a missing lockfile shows only there.
-- The built-in runner applies `case-wrap` only to native test cases. The command receives the test executable and its arguments. For database tests, start a database session and set `case-wrap = ["fastgate", "wrap-db"]`.
+- The built-in runner applies `case-wrap` only to native test cases. The command receives the test executable and its arguments.
+- `database = "<name>"` gives each native case its own fresh copy of the `[database.<name>]` (Linux, with Docker):
+
+  ```toml
+  [target.store-db]
+  runner = "rust"
+  packages = ["store"]
+  run-ignored = "only"          # the database cases carry #[ignore], so plain `cargo test` skips them
+  database = "store"
+
+  [database.store]
+  image = "postgres:18"
+  schemas = ["test_store"]
+  inputs = ["migrations/*.sql"]
+  build-template = ["sh", "scripts/migrate.sh"]
+  env = { TEST_DATABASE_URL = "{url}" }
+  ```
+
+  The run opens one session for the target, when its first case starts, and closes it after the last one. Cases run side by side, as those of any Rust target do. Each may hold up to 16 connections, and when the server has no more to give, the next case waits. The key takes no `case-wrap`, no `wrap` that opens a session, and no `doc = true`. Doctests and the build see no database. A template that does not build, or a copy that cannot be made or dropped, ends the run with exit 3.
+- A target with `database` keeps and reuses its pass like any other. The pass also rests on the image's content, the template's `inputs`, the files that `build-template` and the hooks name, and the rest of the `[database.<name>]` table. An image that Docker does not hold, or no answer from Docker, makes the target run.
 - `fastgate plan` can add Rust targets from Cargo metadata that the rules miss.
 - A run's Rust targets that agree on folder, wrapper, `env`, `needs`, manifest, `target-dir` and `profile`, and that each name `packages`, build with one `cargo test --no-run` for every package they declare, so Cargo compiles each crate once. Each target's `features` go to that call as `package/feature`, so they turn on in its own package, and in others only where that package's feature table carries them (`bx = ["a/y"]`); its tests then see the features Cargo unifies across the call, as one workspace `cargo test` with those features does. A target with `features` joins only when it names one package by its name, every feature is that package's own, and every other target that names that package asks the same features of it; otherwise it builds alone. A target whose own package fails to compile in a call that carries other targets' features builds alone, so another target's feature never fails it. The call selects every target kind a member names (`lib`, `bins`, `tests`, `test`), and each target runs only its own tests. When that would build a test some member does not run, the members that name the same kinds share a call instead. Targets that name no kinds group only with each other. Each target keeps its own verdict, and its `--json` report row says `"rust_build": "group"`; the build counts once in the run's `build_ms`, on the target that ran it. A run that selects one such target takes the group's build when the build folder already holds one, so a small edit after a run of the group compiles only what changed. In any other folder it builds the target alone (`"alone"`), with its own features. `[rust.test] one-target` fixes that: `"group"` always builds the group, and `"alone"` never does. The default is `"auto"`. The two builds can turn on other features, so each keeps its own pass. A run that builds the group for certain reuses only a pass of the group. A run of one target under `"auto"` reuses one that it made alone, or one of the group that the same checkout made. A failure in either build ends the passes of both for the same files. `[rust.test] build-once = false` gives every target its own Cargo call.
 - A Git-scoped run of a Rust target that names no `packages` runs only the packages the edit reaches. When the build folder already holds the target's whole build, Cargo is asked for all of it again and compiles only what changed, with the features a full run has (`"rust_build": "whole"`). In any other folder it builds only those packages, with their own features (`"alone"`).
@@ -264,7 +283,7 @@ It also prints hints, which are advice and no fault: a project with tests that n
 | `[log]` | where each run writes `run.log` and `report.json` | `fastgate config explain log.dir` |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed | `fastgate config explain selection.ignore-untracked` |
 | `[cache]` | `reuse` (project or global), names to leave out of every key (project-only), plus `strip-session-env`, `env-mode`, and `pass-env` (project or global) | `04_cache.md` |
-| `[database.<name>]` | a test PostgreSQL server with a fresh copy per test case | `fastgate db --help` |
+| `[database.<name>]` | a test PostgreSQL server with a fresh copy per test case; a Rust target names it with `database` | Rust targets, above, and `fastgate db --help` |
 | `[external]` | named filesystem trees targets read outside Git | `fastgate config explain external` |
 
 `fastgate run`, `fastgate gate`, `fastgate lint` and `fastgate typecheck` remove inherited session variables from both the pass key and the workload environment before starting work, and on Unix hosts normalize the locale to the first available of `C.UTF-8`, `en_US.UTF-8`, and `C` via `LC_ALL` (removing inherited `LANG`, `LANGUAGE` and other `LC_*` names; Windows leaves the inherited locale in the environment and the pass key). A value set in a target or prepare step's own `env` always wins and enters the key; when a target's `env` or `[cache] pass-env` names another locale variable such as `LANG` without setting `LC_ALL`, fastgate drops its fixed `LC_ALL`.

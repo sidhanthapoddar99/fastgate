@@ -3,8 +3,40 @@
 
 use crate::frame::spec::{Ctx, Failure, Outcome};
 use clap::ArgMatches;
+use fastgate_queue::Lease;
+use fastgate_run::database;
+use fastgate_store::Home;
+use fastgate_workspace::config::Loaded;
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Instant;
 
 /// The broker's servers and sessions do not run on this platform.
 pub(super) fn served(_ctx: &Ctx, _args: &ArgMatches) -> Result<Outcome, Failure> {
     Err(fastgate_db::unavailable().into())
+}
+
+/// The project's databases where no session can open: a target with one cannot run, and keeps no
+/// pass.
+pub(crate) struct Databases;
+
+impl Databases {
+    pub(crate) fn new(_: &Loaded, _: &Home, _: Option<&Lease>) -> Self {
+        Self
+    }
+}
+
+impl database::Databases for Databases {
+    fn state(&self, _: &str) -> Result<String, String> {
+        Err(fastgate_db::unavailable().cause)
+    }
+
+    fn open(
+        &self,
+        _: &str,
+        _: &BTreeMap<String, String>,
+        _: Instant,
+    ) -> fastgate_diag::Result<Arc<dyn database::Session>> {
+        Err(fastgate_db::unavailable().into())
+    }
 }

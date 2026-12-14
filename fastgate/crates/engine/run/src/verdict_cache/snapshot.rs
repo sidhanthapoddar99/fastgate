@@ -28,6 +28,20 @@ pub(super) fn until() -> Instant {
     Instant::now() + LIMIT
 }
 
+/// The commands of the hooks around each copy of the target's database, which run from the root.
+fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<String>> {
+    let RunKind::Rust(rust) = &run.kind else {
+        return Vec::new();
+    };
+    let name = rust.database.as_ref();
+    let Some(database) = name.and_then(|name| loaded.project.database.get(name)) else {
+        return Vec::new();
+    };
+    let hooks = [&database.value.after_copy, &database.value.before_drop];
+    let commands = hooks.into_iter().flatten();
+    commands.map(|hook| hook.command.value.clone()).collect()
+}
+
 /// The inputs of a target at one moment, and the facts its language named that no file holds.
 pub(super) struct Snapshot {
     /// The look at the checkout that the inputs come from.
@@ -190,9 +204,12 @@ impl Reader<'_> {
             folders: &folders,
             files: &files,
         };
-        // Their own runners start no script, but a step or a wrapper does.
+        let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
+        let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
+        beside_it.extend(hooks(loaded, run));
+        // Their own runners start no script, but a step, a wrapper or a database's hook does.
         let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
-        if !compiles || !steps.is_empty() || !run.wrap.is_empty() {
+        if !compiles || !beside_it.is_empty() || !run.wrap.is_empty() {
             let place = python::Place {
                 files: listing.files(),
                 cwd,
@@ -208,7 +225,7 @@ impl Reader<'_> {
             );
             if check.is_none() {
                 let reached = (&place, &beside.required[..], &ask as &AskTool<'_>);
-                facts.extend(self.reached(run, &steps, reached, listing)?);
+                facts.extend(self.reached(run, beside_it, reached, listing)?);
             }
         }
         let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
@@ -224,7 +241,7 @@ impl Reader<'_> {
     fn reached(
         &self,
         run: &fastgate_workspace::config::Run,
-        steps: &[(&str, &Step)],
+        beside_it: Vec<Vec<String>>,
         (place, required, ask): (&python::Place<'_>, &[String], &AskTool<'_>),
         listing: &Listing<'_>,
     ) -> Result<Vec<(String, String)>, Unkeyable> {
@@ -247,11 +264,8 @@ impl Reader<'_> {
         }
         let cwd = fastgate_base::path::canonical(place.cwd).unwrap_or_else(|_| place.cwd.into());
         let root = listing.root();
-        let steps = steps.iter().map(|(_, step)| {
-            let words = step.wrap.iter().chain(&step.argv).cloned();
-            (root.to_owned(), words.collect())
-        });
-        let reach = reach(files, place.env, steps.chain([(cwd, own)]))?;
+        let beside_it = beside_it.into_iter().map(|words| (root.to_owned(), words));
+        let reach = reach(files, place.env, beside_it.chain([(cwd, own)]))?;
         let mut facts = match run.kind {
             RunKind::Suite(_) => Vec::new(),
             _ => python::facts(place, (required, &reach), ask, until())?,

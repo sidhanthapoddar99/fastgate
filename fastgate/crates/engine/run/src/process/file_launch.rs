@@ -114,6 +114,9 @@ impl Launcher {
         use fastgate_exec::process::native_case;
         let args: Vec<_> = self.wrap.iter().chain(case.argv).cloned().collect();
         let mut env = self.child_env(case.extra_env);
+        env.retain(|set| !case.removed.contains(&set.0) || case.extra_env.contains(set));
+        let own = case.removed.iter().map(String::as_str);
+        let removed: Vec<&str> = self.removed_env.iter().copied().chain(own).collect();
         if self.isolated_environment && self.queue_controls_tmpdir() {
             let tmpdir = std::env::var("TMPDIR")
                 .map_err(|_| Diagnostic::error(&code::CANNOT_START, super::texts::NO_TMPDIR))?;
@@ -141,7 +144,7 @@ impl Launcher {
             stop: case.stop,
             pooled: case.pooled,
             isolated: self.isolated_environment,
-            removed: &self.removed_env,
+            removed: &removed,
         });
         // A supervisor that failed reports no CPU, so the target's CPU stays unknown.
         let cpu = finished.as_ref().ok().and_then(|done| done.cpu);
@@ -211,6 +214,8 @@ pub struct NativeCase<'a> {
     pub folder: &'a Folder,
     pub argv: &'a [String],
     pub extra_env: &'a [(String, String)],
+    /// Names that the case must not see with any other value than `extra_env` gives.
+    pub removed: &'a [String],
     pub cap: std::time::Duration,
     /// How much of its output is kept.
     pub bytes: usize,

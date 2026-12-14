@@ -147,6 +147,11 @@ fn stop_run() {
     if retirement.is_ok() && (!captured || launches_blocked()) {
         retirement = Err("a captured scope or an earlier producer has no retirement proof".into());
     }
+    if retirement.is_ok() {
+        std::mem::take(&mut *lock(&AT_STOP))
+            .into_iter()
+            .for_each(|work| work());
+    }
     let scratch_fault = clean_scratch(retirement.is_err()).err();
     if report::publish(StopReport {
         retirement,
@@ -168,6 +173,15 @@ pub fn hold_if_stopping() {
     while STOPPING.load(Ordering::SeqCst) {
         std::thread::park();
     }
+}
+
+type AtStop = Box<dyn FnOnce() + Send>;
+static AT_STOP: Mutex<Vec<AtStop>> = Mutex::new(Vec::new());
+
+/// Work that a stop does once every process of the run is gone and before this one ends, such as
+/// returning what the run borrowed outside its own folders. A run that ends by itself skips it.
+pub fn at_stop(work: impl FnOnce() + Send + 'static) {
+    lock(&AT_STOP).push(Box::new(work));
 }
 
 static SCRATCH: Mutex<Option<PathBuf>> = Mutex::new(None);

@@ -89,7 +89,7 @@ fn version(tool: Tool, line: &str) -> Option<&str> {
     .then_some(version)
 }
 
-impl Language for Rust {
+impl Language for Rust<'_> {
     fn owns(&self, tool: Tool) -> bool {
         matches!(tool, Tool::Clippy | Tool::Rustfmt)
     }

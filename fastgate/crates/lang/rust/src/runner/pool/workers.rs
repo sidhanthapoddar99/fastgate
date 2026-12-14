@@ -4,6 +4,7 @@
 use super::queue::Queue;
 use super::slots::Borrowed;
 use super::{Counts, Msg, Pool};
+use crate::runner::database::Database;
 use crate::runner::harness::{Case, Completed};
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -163,14 +164,21 @@ fn one(
         stopped(queue, send, *why, case);
         return false;
     }
-    let done = catch_unwind(AssertUnwindSafe(|| case.run(ctx, deadline, case_wrap)))
-        .unwrap_or_else(|_| {
-            owned::block_launches();
-            Completed::fault(Diagnostic::error(
-                &code::INTERRUPTED,
-                "a Rust case launcher stopped unexpectedly",
-            ))
-        });
+    let session = match pool.database.map(Database::session).transpose() {
+        Ok(session) => session,
+        Err(why) => {
+            stopped(queue, send, why.clone(), case);
+            return false;
+        }
+    };
+    let run = || case.run(ctx, deadline, (case_wrap, session));
+    let done = catch_unwind(AssertUnwindSafe(run)).unwrap_or_else(|_| {
+        owned::block_launches();
+        Completed::fault(Diagnostic::error(
+            &code::INTERRUPTED,
+            "a Rust case launcher stopped unexpectedly",
+        ))
+    });
     let first = pool.fail_fast && done.failed() && queue.stop();
     if owned::launches_blocked() {
         queue.stop();

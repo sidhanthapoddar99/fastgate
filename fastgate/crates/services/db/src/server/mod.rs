@@ -199,6 +199,14 @@ pub fn ensure(db_dir: &Path, spec: &Spec) -> fastgate_diag::Result<Server> {
     ensure_with_isolation(db_dir, spec, 0, None)
 }
 
+/// The identity of the server that `spec` describes, `isolated` of whose shards each host one case,
+/// when the image's content is `image_id`.
+pub(crate) fn identity(spec: &Spec, image_id: &str, isolated: usize) -> Identity {
+    let mut layout = spec.layout();
+    layout.push(format!("isolated-shards={isolated}"));
+    Identity::new(image_id, &spec.initdb_args, &spec.all_settings(), &layout)
+}
+
 /// Extra shards each host one cluster-wide CREATEDB case. Their layout has a distinct identity.
 pub(crate) fn ensure_with_isolation(
     db_dir: &Path,
@@ -213,12 +221,10 @@ pub(crate) fn ensure_with_isolation(
         .ok_or_else(|| {
             Diagnostic::error(&code::BAD_STATE, "too many isolated database shards").boxed()
         })?;
-    let mut layout = spec.layout();
-    layout.push(format!("isolated-shards={isolated}"));
     #[cfg(feature = "test-fixtures")]
     crate::test_fixture::startup_stage("resolving the Docker image");
     let image_id = docker::image_id(&spec.image)?;
-    let identity = Identity::new(&image_id, &spec.initdb_args, &spec.all_settings(), &layout);
+    let identity = identity(&spec, &image_id, isolated);
     #[cfg(feature = "test-fixtures")]
     crate::test_fixture::startup_stage("finding or locking the test server");
     ensure_running(db_dir, &spec, identity, &image_id, queue)

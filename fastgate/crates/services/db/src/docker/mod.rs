@@ -71,16 +71,19 @@ fn stdout(out: &Output) -> String {
 
 /// The content ID (`sha256:…`) of `image`, pulling it when it is not on the machine.
 pub(crate) fn image_id(image: &str) -> fastgate_diag::Result<String> {
-    let inspect = || docker(&["image", "inspect", "--format", "{{.Id}}", image]);
-    let out = inspect()?;
-    if out.status.success() {
-        return Ok(stdout(&out));
+    if let Ok(id) = local_image_id(image) {
+        return Ok(id);
     }
     let pulled = docker(&["pull", "--quiet", image])?;
     if !pulled.status.success() {
         return Err(failed(&format!("pull {image}"), &pulled));
     }
-    let out = inspect()?;
+    local_image_id(image)
+}
+
+/// The content ID of `image` as it is on the machine now.
+pub(crate) fn local_image_id(image: &str) -> fastgate_diag::Result<String> {
+    let out = docker(&["image", "inspect", "--format", "{{.Id}}", image])?;
     if !out.status.success() {
         return Err(failed(&format!("inspect {image}"), &out));
     }
