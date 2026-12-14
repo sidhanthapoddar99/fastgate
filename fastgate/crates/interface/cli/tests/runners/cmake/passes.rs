@@ -88,3 +88,55 @@ fn another_worktree_uses_a_pass_that_rests_on_the_systems_headers() {
     passes(&there);
     assert!(there.0["targets"][0]["reused"].is_null(), "{:#}", there.0);
 }
+
+/// CMake reads the file while it configures, and no compiler does.
+#[cfg(unix)]
+#[test]
+fn a_pass_rests_on_the_files_outside_the_checkout_that_cmake_read() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    let root = project.sample.dir.path();
+    fs::remove_dir_all(root.join(".fastgate-settings")).expect("removed");
+    let shared = tempfile::tempdir().expect("a folder");
+    let options = shared.path().join("options.cmake");
+    fs::write(&options, "add_compile_definitions(WANTED=10)\n").expect("written");
+    let lists = super::project::CXX_LISTS;
+    let include = format!("include({})\nadd_library", options.display());
+    project.write("CMakeLists.txt", &lists.replace("add_library", &include));
+    let test = "#include \"limit.h\"\nint main() { return limit() == WANTED ? 0 : 1; }\n";
+    project.write("limit_test.cpp", test);
+    commit(root, "Shared options");
+    passes(&project.run(&["c"]));
+    assert_reused(&project.run(&["c"]).0, &["c"]);
+    // A build without a configure call names the file too.
+    project.write(
+        "limit.cpp",
+        "#include \"limit.h\"\nint limit() { return 10; }\n",
+    );
+    passes(&project.run(&["c"]));
+    fs::write(&options, "add_compile_definitions(WANTED=11)\n").expect("written");
+    // The build tool goes by times, and this one is old.
+    let old = fs::metadata(root.join("limit.h"))
+        .expect("a file")
+        .modified();
+    let file = fs::File::options().write(true).open(&options);
+    let file = file.expect("the options");
+    file.set_modified(old.expect("a time"))
+        .expect("an old time");
+    let (doc, exit) = project.run(&["c"]);
+    assert_eq!(exit, 1, "{doc:#}");
+    fs::write(&options, "add_compile_definitions(WANTED=10)\n").expect("written");
+    assert_reused(&project.run(&["c"]).0, &["c"]);
+
+    // Once the project no longer takes it in, the pass is the same in every worktree.
+    project.write("CMakeLists.txt", lists);
+    project.write("limit_test.cpp", "int main() { return 0; }\n");
+    commit(root, "No shared options");
+    passes(&project.run(&["c"]));
+    let beside = tempfile::tempdir().expect("a folder");
+    let tree = beside.path().join("linked");
+    let path = tree.to_str().expect("a plain path");
+    git(root, &["worktree", "add", "-q", "--detach", path]);
+    assert_reused(&project.run_in(&tree, &["c"], &[]).0, &["c"]);
+}

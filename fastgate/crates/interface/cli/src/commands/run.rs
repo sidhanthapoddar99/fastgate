@@ -587,6 +587,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 fail_fast,
                 commit: commit.as_deref(),
                 verdicts: reused,
+                args: m,
                 selection: &selection,
                 drawn: answered.is_some(),
                 answered: answered.unwrap_or_default(),
@@ -855,6 +856,7 @@ struct Started<'a> {
     /// Which targets may reuse a pass, and the arguments that load the config again to confirm
     /// it did not change under the run; `None` when none may.
     verdicts: Option<&'a ArgMatches>,
+    args: &'a ArgMatches,
     /// Every target of the run, also those that its starter settled.
     selection: &'a [String],
     /// What the run's starter settled before it asked the queue.
@@ -951,8 +953,8 @@ fn targets(
             .job
             .map(|_| &close as &dyn Fn() -> fastgate_diag::Result<()>),
     };
-    let decisions = || {
-        let args = run.verdicts?;
+    let decisions = |look: bool| {
+        let args = look.then_some(run.args)?;
         let scope = fastgate_run::verdict_cache::Scope {
             loaded: &planned,
             home: run.home,
@@ -971,7 +973,7 @@ fn targets(
             }),
         )
     };
-    let mut verdicts = decisions();
+    let mut verdicts = decisions(run.verdicts.is_some());
     if let Some(verdicts) = verdicts.as_mut().filter(|_| run.drawn) {
         verdicts.sample(&run.answered.sampled);
     }
@@ -1023,9 +1025,15 @@ fn targets(
     if run.job.is_none() {
         let place = (run.loaded.root.as_path(), config, &languages);
         let since = machine::again::since(Some(&run.answered), run.run_id);
-        let look = |leaves| machine::again::moved(leaves, place, (decisions(), since));
+        let look = |leaves| {
+            machine::again::moved(leaves, place, (decisions(run.verdicts.is_some()), since))
+        };
         machine::again::check(config, (&mut report, &mut finished.notes), look);
     }
+    let place = (run.loaded.root.as_path(), config, &languages);
+    let asked =
+        |name: &str| run.verdicts.is_some() && filter.is_none() && !scoped.contains_key(name);
+    machine::again::failed(&report, place, asked, || decisions(true));
 
     let timing = if part.is_some() || keys.is_none() {
         None

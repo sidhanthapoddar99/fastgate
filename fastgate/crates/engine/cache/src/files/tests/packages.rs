@@ -71,6 +71,7 @@ fn code_generated_into_installed_packages_counts_by_content() {
     fixture.write("node_modules/.pnpm/lock.yaml", "one");
     let generated = [
         "node_modules/.prisma/client/index.js",
+        "node_modules/.zenstack/models.js",
         "node_modules/.pnpm/@prisma+client@6.1.0/node_modules/.prisma/client/index.js",
     ];
     for path in generated {
@@ -81,6 +82,11 @@ fn code_generated_into_installed_packages_counts_by_content() {
         assert_ne!(now.files(), was.files(), "{path}");
         assert_eq!(now.installed(), was.installed());
     }
+    let was = ignored(&fixture, &all());
+    for path in [".cache/x", ".vite/deps/x.js", ".bin/vite"] {
+        fixture.write(&format!("node_modules/{path}"), "x");
+    }
+    assert_eq!(ignored(&fixture, &all()).files(), was.files(), "known ones");
 }
 
 /// A virtual environment as pip or uv makes it: with the checkout's path in four places.
@@ -128,6 +134,13 @@ fn a_virtual_environment_with_the_same_packages_is_the_same_in_two_checkouts() {
     assert_ne!(was.installed(), ignored(&ignoring(""), &all()).installed());
     install(&there, "two");
     assert_ne!(was.installed(), ignored(&there, &all()).installed());
+
+    // A package that was copied here by hand has no list.
+    let site = ".venv/lib/python3.13/site-packages";
+    here.write(&format!("{site}/__pycache__/own.pyc"), "x");
+    assert_eq!(was.installed(), ignored(&here, &all()).installed());
+    here.write(&format!("{site}/own/__init__.py"), "");
+    assert_ne!(was.installed(), ignored(&here, &all()).installed());
 }
 
 #[cfg(unix)]

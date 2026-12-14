@@ -3,6 +3,7 @@
 
 use super::whole::{COMMAND, NOTE, Project, RUST, why};
 use crate::common::{commit, document, git, target};
+use serde_json::Value;
 use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
@@ -352,4 +353,158 @@ fn a_check_that_fails_and_writes_a_file_deletes_the_pass_too() {
     }
     project.write("data/input.txt", "one");
     assert!(target(&run(0), "t")["reused"].is_null());
+}
+
+/// A run of `t` with the variables `env`, and whether its test started.
+fn run_with(project: &Project, env: &[(&str, &str)]) -> (bool, Value) {
+    let before = project.ran();
+    let mut command = project.sample.kept_command();
+    command
+        .args(["run", "--json", "t"])
+        .envs(env.iter().copied());
+    let (report, exit) = document(&command.output().expect("the binary runs"));
+    assert_eq!(exit, 0, "{report}");
+    (project.ran() > before, report)
+}
+
+/// A test that writes into a folder fails in a worktree that lacks it.
+#[test]
+fn a_worktree_without_an_empty_folder_runs_fresh() {
+    let project = Project::command(COMMAND);
+    project.write(".gitignore", "/out/\n__pycache__/\n");
+    project.write("gone/__pycache__/a.pyc", "what a cache left");
+    commit(project.root(), "what is ignored");
+    project.fresh_once("the first run");
+    let beside = tempfile::tempdir().expect("a folder");
+    let tree = beside.path().join("linked");
+    let path = tree.to_str().expect("a plain path");
+    git(project.root(), &["worktree", "add", "-q", "--detach", path]);
+    let before = project.ran();
+    project.run_in(&tree);
+    assert_eq!(project.ran(), before, "a cache is no reason to run");
+    for folder in ["out", "new"] {
+        // Other files, so that the state without the folder has no pass yet.
+        project.write("data/input.txt", folder);
+        commit(project.root(), folder);
+        git(&tree, &["checkout", "-q", "--detach", "main"]);
+        fs::create_dir(project.root().join(folder)).expect("a folder");
+        project.fresh_once(folder);
+        fresh_in(&project, &tree);
+        fs::remove_dir(project.root().join(folder)).expect("removed");
+        project.reused("neither has the folder now");
+    }
+}
+
+/// A run that looks for no pass finds out that one is wrong, and nobody else would.
+#[test]
+fn a_failure_in_a_run_that_reuses_nothing_deletes_that_pass_alone() {
+    let fails = "#[test]\nfn other() { assert!(!std::path::Path::new(\"GIT/fail\").exists()); }\n";
+    let command = Project::command(&format!(
+        "{COMMAND}selection = 'opt-in'\n[target.all]\nrunner = 'parts'\nparts = ['t']\n"
+    ));
+    command.write("note", &format!("{NOTE}[ ! -e 'GIT/fail' ]\n"));
+    let rust = Project::rust(RUST);
+    let case = fs::read_to_string(rust.root().join("src/lib.rs")).expect("read");
+    rust.write("src/lib.rs", &format!("{case}{fails}"));
+    let whole = ["run", "--json", "--no-cache", "t"];
+    let parts = ["run", "--json", "--no-cache", "all"];
+    let filtered = ["run", "--json", "--filter", "other", "t"];
+    for (project, args) in [
+        (&command, &whole[..]),
+        (&command, &parts),
+        (&rust, &filtered),
+    ] {
+        project.write("data/input.txt", "two");
+        project.fresh("another state of the files");
+        project.write("data/input.txt", "one");
+        project.fresh_once("the state that fails");
+        project.write(".git/fail", "");
+        let out = project.sample.kept_command().args(args).output();
+        let (report, exit) = document(&out.expect("the binary runs"));
+        assert_eq!(exit, 1, "{report}");
+        fs::remove_file(project.git.join("fail")).expect("removed");
+        project.write("data/input.txt", "two");
+        project.reused("nothing failed over these files");
+        project.write("data/input.txt", "one");
+        project.fresh_once(&format!("the pass is gone after {args:?}"));
+        // The next round starts without a pass.
+        project.write("src/more.txt", args[2]);
+        project.write("src/more.txt", args[args.len() - 1]);
+    }
+}
+
+/// The steps and the wrapper of a Rust or a Go target start scripts as a command does.
+#[test]
+fn a_step_or_a_wrapper_of_a_rust_target_is_looked_through() {
+    let step = "needs = ['s']\n[step.s]\ncommand = ['sh', 'tool']\n";
+    for config in [step, "wrap = ['./tool']\n"] {
+        let project = Project::rust(&format!("{RUST}{config}"));
+        let tool = project.root().join("tool");
+        project.write(
+            "tool",
+            "#!/bin/sh\ngit describe --always > /dev/null\n\"$@\"\n",
+        );
+        let mode = std::os::unix::fs::PermissionsExt::from_mode(0o755);
+        fs::set_permissions(&tool, mode).expect("a program");
+        commit(project.root(), "a tool that names its version");
+        project.fresh_once("the version is the commit");
+        let empty = ["commit", "-q", "--allow-empty", "-m", "the same files"];
+        git(project.root(), &empty);
+        project.fresh_once("a commit without a change is another version");
+        project.write("tool", "#!/bin/sh\ndocker ps\n\"$@\"\n");
+        let why = {
+            let out = project
+                .sample
+                .kept_command()
+                .args(["run", "--json", "t"])
+                .output();
+            why(&document(&out.expect("the binary runs")).0).to_owned()
+        };
+        assert!(why.contains("`docker`"), "{config}: {why}");
+    }
+}
+
+#[test]
+fn modules_outside_the_checkout_that_a_variable_names_run_fresh() {
+    let project = Project::command(COMMAND);
+    let beside = tempfile::tempdir().expect("a folder");
+    let beside = beside.path().to_str().expect("a plain path");
+    for name in ["PYTHONPATH", "NODE_PATH"] {
+        for _ in 0..2 {
+            let (ran, report) = run_with(&project, &[(name, beside)]);
+            assert!(ran && why(&report).contains(name), "{report}");
+        }
+        // Neither the checkout's own folders nor the system's are a reason to run.
+        let known = format!("data:/usr/lib:{beside}/none");
+        run_with(&project, &[(name, &known)]);
+        let (ran, report) = run_with(&project, &[(name, &known)]);
+        assert!(!ran, "{report}");
+    }
+}
+
+/// The settings of a program lie in the home, and can hold credentials, so nobody opens them.
+#[test]
+fn the_settings_of_a_program_that_a_command_reaches_count() {
+    let project = Project::command(COMMAND);
+    let home = project.sample.home.path().join("fastgate");
+    for (program, settings) in [
+        ("git", ".gitconfig"),
+        ("go", ".config/go/env"),
+        ("pnpm", ".npmrc"),
+    ] {
+        project.write("note", &format!("{NOTE}false && {program} version\ntrue\n"));
+        project.fresh_once(program);
+        let at = home.join(settings);
+        fs::create_dir_all(at.parent().expect("a folder")).expect("folders");
+        fs::write(&at, "").expect("written");
+        project.fresh_once(settings);
+        fs::write(&at, "# more\n").expect("written");
+        let sealed = std::os::unix::fs::PermissionsExt::from_mode(0o0);
+        fs::set_permissions(&at, sealed).expect("sealed");
+        project.fresh_once("a changed file that nobody can open");
+    }
+    project.write("note", &format!("{NOTE}true\n"));
+    project.fresh_once("no program with settings");
+    fs::remove_file(home.join(".gitconfig")).expect("removed");
+    project.reused("nothing reaches Git");
 }

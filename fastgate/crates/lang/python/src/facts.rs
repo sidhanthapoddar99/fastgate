@@ -4,9 +4,56 @@
 use crate::env::Python;
 use fastgate_base::path::canonical;
 use fastgate_run::language::PassInputs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-pub(crate) fn inputs(root: &Path, python: &Python) -> Result<PassInputs, String> {
+/// The files that pytest takes its settings from in a folder, the first found first.
+const CONFIGS: [&str; 7] = [
+    "pytest.toml",
+    ".pytest.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "pyproject.toml",
+    "tox.ini",
+    "setup.cfg",
+];
+
+/// The settings in the folders above the checkout at `root`, which pytest takes when no folder from
+/// `cwd` up to there has any, and the `conftest.py` files that it then loads from there too.
+fn above(root: &Path, cwd: &Path) -> Vec<PathBuf> {
+    let settles = |path: &PathBuf| {
+        let named = path
+            .file_stem()
+            .is_some_and(|stem| stem.to_string_lossy().ends_with("pytest"));
+        // The other files hold settings of many tools. `[tool:pytest]` is the one in `setup.cfg`.
+        let text = || std::fs::read_to_string(path).unwrap_or_default();
+        let sections = ["[pytest]", "[tool.pytest", "[tool:pytest]"];
+        path.is_file() && (named || sections.iter().any(|section| text().contains(section)))
+    };
+    let found = |folder: &Path| {
+        CONFIGS
+            .map(|name| folder.join(name))
+            .into_iter()
+            .find(settles)
+    };
+    let mut own = cwd
+        .ancestors()
+        .take_while(|folder| folder.starts_with(root));
+    if own.any(|folder| found(folder).is_some()) {
+        return Vec::new();
+    }
+    let mut tests = Vec::new();
+    for folder in root.ancestors().skip(1) {
+        tests.push(folder.join("conftest.py"));
+        if let Some(config) = found(folder) {
+            tests.retain(|path| path.is_file());
+            tests.push(config);
+            return tests;
+        }
+    }
+    Vec::new()
+}
+
+pub(crate) fn inputs(root: &Path, cwd: &Path, python: &Python) -> Result<PassInputs, String> {
     let program = canonical(&python.program).map_err(|why| why.to_string())?;
     let Some(home) = &python.env else {
         return Err(format!(
@@ -17,7 +64,7 @@ pub(crate) fn inputs(root: &Path, python: &Python) -> Result<PassInputs, String>
     Ok(PassInputs {
         folders: vec![root.to_owned()],
         facts: vec![("python".to_owned(), program.display().to_string())],
-        files: vec![program],
+        files: [vec![program], above(root, cwd)].concat(),
         python: Some(home.clone()),
         ..PassInputs::default()
     })

@@ -16,6 +16,9 @@ match and compares the two. When the fresh run gives another result, that result
 counts, FG6037 says so, and every stored pass of the target is deleted. After a
 second time within 30 days the target reuses nothing for 30 days.
 
+A target that fails under `--no-cache`, `--filter` or `--case` loses the pass it has
+for the same files. Its passes for other files stay.
+
 A run whose targets partly ran looks at the answered ones once more at its end. When
 the files of one changed meanwhile, the run ends with exit 3 and FG6036, which names
 the first file or folder that changed. Run again: the passes of that target are
@@ -41,17 +44,27 @@ The key holds the whole checkout, also what lies above the project's own folder:
   state that tools keep for themselves do not count, such as `coverage`,
   `test-results`, `.cache`, `__pycache__`, `.pytest_cache`, `.turbo`, `.gradle`,
   `.idea` and `*.log`. In Cargo's `target` only the programs count;
+- each folder that is empty or holds only files that do not count. A test that writes
+  into `out/` fails in a worktree without it, so a worktree that lacks the folder runs
+  its targets once for itself;
 - the installed packages (`node_modules`, `vendor`, a Python environment) by the
-  package manager's own record of them. That includes a `node_modules` above the
+  package manager's own record of them, and code that a tool generated into a dot
+  folder of `node_modules` by its content. That includes a `node_modules` above the
   checkout, and the environment or the system Python that a command's programs run
   from, wherever it lies;
 - for a Rust or Go target, of what Git ignores only what lies inside its own
-  packages, and for Go also each file that its packages are built from. Other ignored
-  folders are not watched, such as a `web/dist` that a Rust server serves, and
-  `fastgate why <target>` names them. Name one in `reads` or `include-ignored` when a
-  test reads it;
-- the state of Git, when a script of the command mentions `git`. Such a target runs
-  again after each commit;
+  packages, and for Go also each file that its packages are built from and the version
+  of each other module. Other ignored folders and files are not watched, such as a
+  `web/dist` that a Rust server serves, and `fastgate why <target>` names them. Name
+  one in `reads` or `include-ignored` when a test reads it;
+- the state of Git, when a script of the command, a step or a wrapper mentions `git`.
+  Such a target runs again after each commit;
+- the settings in the home of `git`, `go`, `cargo` and `npm` (for `pnpm`, `yarn` and
+  `bun` too), when the command mentions the program. They count by size and time and
+  are never opened;
+- for pytest, its settings file and the `conftest.py` files above the checkout, when
+  the checkout has no settings of its own;
+- for CMake, each file that a compiler or CMake itself read, also outside the checkout;
 - the programs, versions, variables and settings that `03_commands.md` lists.
 
 So an edit to any file makes every such target run. An edit that is undone brings
@@ -84,6 +97,8 @@ A target runs fresh, with the reason in `cache.why`, when:
 - its command, or a script it starts, names `docker`, `podman`, `kubectl` or `ssh`,
   or chooses its own tests, such as `--lf`, `--changed`, `jest -o` or a script with
   `git diff --name-only`;
+- `PYTHONPATH` or `NODE_PATH` names a folder outside the checkout and the system's own
+  folders;
 - it runs through `conda`, `mamba` or `hatch`, whose environment fastgate cannot
   find. Name its Python instead;
 - a Go module comes from a folder outside the checkout, or `GOFLAGS` has `-modfile`
@@ -93,14 +108,20 @@ A target runs fresh, with the reason in `cache.why`, when:
 ## What no key holds
 
 A reused pass can be wrong when one of these decides the result. Give such a target
-`cache-inputs = "never"`:
+`cache-inputs = "never"`, or use `--no-cache` after such a change:
 
-- a service or a database that the project does not name in `[database]`, also when a
-  test skips itself because the service is down;
+- a running service or a database that `[database]` does not name, also when a test
+  skips itself because the service is down;
 - the network, the date or the time;
+- a file outside the checkout, such as `../sibling/data.json` or one in the home;
+- another branch, a deleted one too, and the settings in the repository's `.git/config`;
+- a file's mode, apart from whether it can be run, and its time;
+- a `*.log` file that Git ignores, and what a link to a `.cache` folder leads to;
+- a program that a test starts by itself. Only a command's key holds the common ones,
+  which `03_commands.md` lists. The same goes for a program of another package in
+  Cargo's `target/`;
 - an installed package that a person edited by hand in `node_modules` or in a Python
   environment;
-- a Rust test that starts a program of another package from `target/`;
 - a checkout with more than 5,000 files whose sizes and times a tool keeps equal while
   it changes their content.
 
@@ -116,9 +137,11 @@ against the files the compiler and build scripts actually read:
   so no `reads` entry is needed for compiled files; editing or removing any such
   file prevents reuse. A file outside the checkout binds that pass to the
   checkout that built it, and private paths store only their hash.
-- A CMake target's pass rests on every file its compilers read, the system's
-  headers and the compiler's own too, so an upgrade of one runs the tests again.
-  Those files stand outside the checkout, so each worktree keeps its own passes.
+- A CMake target's pass rests on every file that its compilers and CMake itself read,
+  the system's headers too, so an upgrade of one runs the tests again. The modules
+  that came with CMake count by its version. Worktrees share a pass that rests only on
+  files of the checkout and of system folders such as `/usr`. Any other file outside
+  the checkout binds the pass to its worktree.
 - A symlink to a folder inside a package brings the files behind it in as inputs
   of that package, also those read only while tests run. Only files that Git
   tracks or would add count, as in the package itself. A symlink that leads

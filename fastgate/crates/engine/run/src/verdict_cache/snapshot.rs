@@ -2,7 +2,7 @@
 
 use super::around::{self, Beside};
 use super::reach::reach;
-use super::{Run, python, tools};
+use super::{Run, outside, python, tools};
 use crate::language::{Ignored, Languages, PassInputs, ToolQuery};
 use fastgate_cache::{
     Unkeyable,
@@ -178,7 +178,9 @@ impl Reader<'_> {
             folders: &folders,
             files: &files,
         };
-        if !matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_)) {
+        // Their own runners start no script, but a step or a wrapper does.
+        let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
+        if !compiles || !steps.is_empty() || !run.wrap.is_empty() {
             let place = python::Place {
                 files: listing.files(),
                 cwd,
@@ -212,8 +214,12 @@ impl Reader<'_> {
         listing: &Listing<'_>,
     ) -> Result<Vec<(String, String)>, Unkeyable> {
         let files = listing.files();
-        let own = run.wrap.iter().chain(run.kind.arguments()).cloned();
-        let mut own: Vec<String> = own.collect();
+        outside::modules(place)?;
+        let mut own = run.wrap.clone();
+        // A Rust target's own words are a filter, which names tests and no program.
+        if !matches!(run.kind, RunKind::Rust(_)) {
+            own.extend(run.kind.arguments().cloned());
+        }
         if let RunKind::PerFile(per_file) = &run.kind {
             let matcher = per_file.matcher().map_err(Unkeyable)?;
             own.extend(
@@ -235,6 +241,7 @@ impl Reader<'_> {
             RunKind::Suite(_) => Vec::new(),
             _ => python::facts(place, (required, &reach), ask, until())?,
         };
+        facts.extend(outside::settings(place.env, &reach));
         if reach.git {
             let state = listing.git_state(reach.asks_branch())?;
             facts.push(("git".into(), fastgate_base::hex::encode(state)));

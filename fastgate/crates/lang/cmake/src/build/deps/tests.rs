@@ -30,6 +30,27 @@ fn only_files_outside_the_build_count_and_only_of_this_build() {
 }
 
 #[test]
+fn what_cmake_read_from_elsewhere_is_named_for_make_and_for_ninja() {
+    let make = "set(CMAKE_MAKEFILE_DEPENDS\n  \"CMakeCache.txt\"\n  \"/far/a b.cmake\"\n  \
+                \"/cmake/CMakeCInformation.cmake\"\n  \"/p/CMakeLists.txt\"\n  )\n\
+                set(CMAKE_MAKEFILE_OUTPUTS\n  \"/far/out\"\n  )\n";
+    let ninja = "build build.ninja: RERUN_CMAKE | CMakeCache.txt /far/a$ b.cmake \
+                 /cmake/CMakeCInformation.cmake /p/CMakeLists.txt\n  pool = console\n";
+    for (name, text) in [("CMakeFiles/Makefile.cmake", make), ("build.ninja", ninja)] {
+        let dir = tempfile::tempdir().expect("a folder");
+        fs::create_dir(dir.path().join("CMakeFiles")).expect("a folder");
+        fs::write(dir.path().join(name), text).expect("the rules");
+        let known = [Path::new("/p"), Path::new("/cmake"), dir.path()];
+        let found = configured(dir.path(), &known);
+        assert_eq!(
+            found.into_iter().collect::<Vec<_>>(),
+            ["/far/a b.cmake"],
+            "{name}"
+        );
+    }
+}
+
+#[test]
 fn ninja_is_asked_for_its_own_list() {
     let dir = tempfile::tempdir().expect("a folder");
     fs::write(dir.path().join(".ninja_deps"), "").expect("its file");

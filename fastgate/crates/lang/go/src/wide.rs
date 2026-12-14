@@ -52,6 +52,7 @@ struct Package {
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "PascalCase", default)]
 pub(crate) struct Module {
+    path: String,
     main: bool,
     dir: PathBuf,
     version: String,
@@ -64,6 +65,18 @@ impl Module {
     pub(crate) fn own(&self) -> bool {
         let local = |by: &Module| by.version.is_empty();
         self.main || self.replace.as_deref().is_some_and(local)
+    }
+
+    /// The release that Go chose. A `go.work`, or another module that it names, can raise or
+    /// replace it while this module's own `go.mod` stays as it is.
+    pub(crate) fn release(&self) -> String {
+        let name = |module: &Module| format!("{}@{}", module.path, module.version);
+        let by = self.replace.as_deref().map(name);
+        [Some(name(self)), by]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(" => ")
     }
 
     pub(crate) fn folder(&self) -> &Path {

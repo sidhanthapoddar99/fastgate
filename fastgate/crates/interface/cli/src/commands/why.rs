@@ -191,8 +191,8 @@ fn describe(name: &str, target: &explain::Target) -> String {
             .collect();
         let _ = writeln!(
             text,
-            "  ignored folders that no change is looked for in: {}. If a test reads one, name it \
-             in the target's `include-ignored`",
+            "  ignored folders and files that no change is looked for in: {}. If a test reads one, \
+             name it in the target's `include-ignored`",
             names.join(", ")
         );
     }

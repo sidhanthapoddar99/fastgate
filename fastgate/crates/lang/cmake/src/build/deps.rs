@@ -55,6 +55,30 @@ pub(super) fn read(
     Ok(read)
 }
 
+/// The files that CMake itself read to configure the build in `dir` and that lie in no folder of
+/// `known`, such as an `include()` of a file beside the checkout.
+pub(super) fn configured(dir: &Path, known: &[&Path]) -> BTreeSet<String> {
+    let mut read = BTreeSet::new();
+    for rule in rules(dir) {
+        let make = rule.split_once("set(CMAKE_MAKEFILE_DEPENDS");
+        if let Some((list, _)) = make.and_then(|(_, rest)| rest.split_once("\n  )")) {
+            let lines = list.lines().map(|line| line.trim().trim_matches('"'));
+            read.extend(lines.map(str::to_owned));
+        }
+        let ninja = rule.lines().find(|line| line.contains(": RERUN_CMAKE "));
+        if let Some((_, list)) = ninja.and_then(|line| line.split_once(" | ")) {
+            let mark = |path: &str| path.replace('\0', " ").replace("$:", ":");
+            read.extend(list.replace("$ ", "\0").split(' ').map(mark));
+        }
+    }
+    let outside = |path: &String| {
+        let path = Path::new(path);
+        path.is_absolute() && !known.iter().any(|folder| path.starts_with(folder))
+    };
+    read.retain(outside);
+    read
+}
+
 /// The files a compiler's list names: what follows the object's own name, with the spaces and
 /// signs that Make needs marked.
 fn paths(list: &str) -> Vec<String> {

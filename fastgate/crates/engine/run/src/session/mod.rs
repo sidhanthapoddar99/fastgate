@@ -189,6 +189,19 @@ impl TargetReport {
         own.chain(parts.map(move |part| (part.name(), needs)))
     }
 
+    /// The leaves of the target that failed, each with the steps that run before it.
+    pub fn failed_leaves<'a>(
+        &'a self,
+        needs: &'a [String],
+    ) -> impl Iterator<Item = (&'a str, &'a [String])> {
+        let failed = self.status == TargetStatus::Failed && self.parts.is_empty();
+        let own = failed.then_some((self.name.as_str(), &[][..]));
+        let failed = |part: &&PartReport| matches!(part, PartReport::Result { status, .. } if *status == TargetStatus::Failed);
+        let parts = self.parts.iter().filter(failed);
+        own.into_iter()
+            .chain(parts.map(move |part| (part.name(), needs)))
+    }
+
     /// Takes the reused pass of `leaf` back for the reason `why`, so the target proves nothing.
     pub fn take_back(&mut self, leaf: &str, why: Diagnostic) {
         for part in self.parts.iter_mut().filter(|part| part.name() == leaf) {

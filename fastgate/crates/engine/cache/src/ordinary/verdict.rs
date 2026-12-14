@@ -22,7 +22,7 @@ use std::{
 
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
 // regardless of the product version on disk.
-const FORMAT: &str = "declared-verdict-v7";
+const FORMAT: &str = "declared-verdict-v8";
 /// Where a system and its package managers keep headers and libraries, under one path for every
 /// checkout of the machine.
 const SYSTEM: [&str; 10] = [
@@ -340,7 +340,7 @@ fn category(
 
 /// Whether a build in any other checkout finds `path` in the same place. Near the checkout it may
 /// have been found by the way from there, which leads elsewhere from another one.
-fn of_the_system(path: &Path, checkout: &Path) -> bool {
+pub fn of_the_system(path: &Path, checkout: &Path) -> bool {
     let mut folders = SYSTEM.iter().map(Path::new);
     folders.any(|folder| path.starts_with(folder) && !checkout.starts_with(folder))
 }

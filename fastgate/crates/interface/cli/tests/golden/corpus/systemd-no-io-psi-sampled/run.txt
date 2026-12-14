@@ -372,7 +372,7 @@ exit: Some(1)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 6,
+    "git_processes": 11,
     "config_loads": 3,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -380,7 +380,7 @@ exit: Some(1)
     "worker_processes": 1,
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
-    "input_snapshots": 0,
+    "input_snapshots": 1,
     "files_hashed": <live>,
     "child_processes": <live>,
     "re_execs": 1
@@ -642,7 +642,7 @@ exit: Some(1)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 12,
+    "git_processes": 17,
     "config_loads": 5,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,
@@ -650,7 +650,7 @@ exit: Some(1)
     "worker_processes": 3,
     "case_temp_dirs": 0,
     "poll_wakeups": <live>,
-    "input_snapshots": 0,
+    "input_snapshots": 1,
     "files_hashed": <live>,
     "child_processes": <live>,
     "re_execs": 1
@@ -802,7 +802,7 @@ exit: Some(0)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 12,
+    "git_processes": 14,
     "config_loads": 2,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,

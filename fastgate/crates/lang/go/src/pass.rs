@@ -134,10 +134,11 @@ impl Settings {
 }
 
 /// The folders of the person's own modules that the tests are built from, and the files of their
-/// packages. A released module is known by its version and its sum.
+/// packages. A released module is known by its version and its sum, so its release is a fact.
 fn own(printed: &str, vendor: Option<PathBuf>, found: &mut PassInputs) -> Result<(), String> {
     let mut folders = BTreeSet::new();
     let mut files: BTreeSet<PathBuf> = vendor.into_iter().collect();
+    let mut releases = BTreeSet::new();
     for package in serde_json::Deserializer::from_str(printed).into_iter::<Package>() {
         let package = package
             .map_err(|why| format!("`go list` printed something else than packages: {why}"))?;
@@ -148,6 +149,7 @@ fn own(printed: &str, vendor: Option<PathBuf>, found: &mut PassInputs) -> Result
         // `p.test` is the program of package `p`. Go writes its source itself.
         let generated = package.name == "main" && package.import_path.ends_with(".test");
         if !mine || generated {
+            releases.extend(package.module.iter().filter(|_| !mine).map(Module::release));
             continue;
         }
         let module = package.module.as_ref().map(Module::folder);
@@ -165,6 +167,8 @@ fn own(printed: &str, vendor: Option<PathBuf>, found: &mut PassInputs) -> Result
     if folders.is_empty() {
         return Err("`go list` named no package of this checkout".into());
     }
+    let releases = releases.into_iter().collect::<Vec<_>>().join("\n");
+    found.facts.push(("modules".to_owned(), releases));
     found.folders = folders.into_iter().collect();
     found.files = files.into_iter().collect();
     Ok(())

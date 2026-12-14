@@ -273,7 +273,7 @@ decide a result, so the pass counts for this run and is not stored, and the next
 target again. Most often the tests themselves write it, such as a log or a database. When no test \
 reads what an earlier run left there, name its folder in `[cache] exclude`. fastgate then reuses the \
 pass while nothing else changes.",
-    next: None,
+    next: Some("fastgate help config-files"),
 };
 
 pub const ALL: &[&Code] = &[

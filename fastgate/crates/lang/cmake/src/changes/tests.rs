@@ -105,13 +105,13 @@ fn a_file_that_changed_while_the_build_ran_is_not_known() {
     let system = system.to_str().expect("UTF-8").to_owned();
     put("changed.h", "22");
     let read = [kept.clone(), changed.clone(), system.clone()].into();
-    files.read(&read, now());
+    files.read(&read, now(), true);
     assert!(files.0[&kept].stamp.is_some() && files.0[&kept].compiled);
     assert_eq!(files.0[&changed].stamp, None);
     // It was written a moment before the build, so whether the build read this text is not sure.
     assert_eq!(files.0[&system].stamp, None);
     let mut later = Files::default();
-    later.read(&[system.clone()].into(), (now().0 + 60, 0));
+    later.read(&[system.clone()].into(), (now().0 + 60, 0), true);
     assert!(later.0[&system].stamp.is_some());
 }
 
@@ -131,8 +131,8 @@ fn a_checkout_gives_its_own_files_and_a_plain_folder_every_file() {
 /// What a build that read `paths` gives a pass, when none of them changed while it ran.
 fn after(files: &mut Files, paths: &[&str]) -> CompiledInputs {
     let paths = paths.iter().map(|path| (*path).to_owned()).collect();
-    files.read(&paths, (now().0 + 60, 0));
-    files.compiled(&paths)
+    files.read(&paths, (now().0 + 60, 0), true);
+    files.compiled(&paths, &BTreeSet::new())
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn a_pass_is_refused_when_a_file_the_compilers_read_is_not_known() {
     std::fs::write(&header, "1").expect("a header");
     let paths = [path.to_owned()].into();
     let mut files = Files::default();
-    files.read(&paths, (now().0 + 60, 0));
+    files.read(&paths, (now().0 + 60, 0), true);
     std::fs::write(&header, "22").expect("a header");
-    refused(files.compiled(&paths), path);
+    refused(files.compiled(&paths, &BTreeSet::new()), path);
 }

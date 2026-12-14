@@ -219,8 +219,14 @@ impl Builder<'_> {
             self.lines(argv, line).map_err(|why| why.cause)
         });
         let read = read.map_err(|why| self.fault(why))?;
-        record.files.read(&read, started);
-        let mut compiled = record.files.compiled(&read);
+        // The key holds CMake itself, so not each of the files that came with it.
+        let own = entries.get("CMAKE_ROOT").map(Path::new);
+        let known = [Some(self.ctx.root), Some(&*dir), own];
+        let known: Vec<&Path> = known.into_iter().flatten().collect();
+        let configured = deps::configured(&dir, &known);
+        record.files.read(&configured, started, false);
+        record.files.read(&read, started, true);
+        let mut compiled = record.files.compiled(&read, &configured);
         compiled.output_dirs.insert(dir);
         record.build = Build::Ended(now());
         folder.write(record).map_err(|why| self.fault(why))?;

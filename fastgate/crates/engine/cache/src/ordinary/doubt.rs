@@ -3,7 +3,7 @@
 //! two say that something decides the result that no key holds.
 
 use super::verdict::purge;
-use super::{Attempt, Results, read, unavailable, write_ordinary};
+use super::{Attempt, Results, VerdictKey, read, unavailable, write_ordinary};
 use crate::Unkeyable;
 use crate::maintenance::{LockMode, record_disable_locked, with_ordinary};
 use fastgate_base::fs::atomic;
@@ -34,6 +34,19 @@ impl Results {
             atomic::write_unflushed(&beside(marker, "moved-")?, b"").map_err(io::Error::other)
         };
         with_ordinary(&self.disabled(target), LockMode::Exclusive, forget)
+            .and_then(|done: io::Result<()>| done)
+            .map_err(unavailable)
+    }
+
+    /// Deletes the pass that `key` finds, if any, because a run over the same files failed. The
+    /// target's other passes stay, as they speak for other files.
+    pub fn drop_verdict(&self, target: &str, key: &VerdictKey) -> Result<(), Unkeyable> {
+        let pass = self.entry(&key.selector);
+        let gone = |_: &Path| match fs::remove_file(&pass) {
+            Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
+            _ => Ok(()),
+        };
+        with_ordinary(&self.disabled(target), LockMode::Exclusive, gone)
             .and_then(|done: io::Result<()>| done)
             .map_err(unavailable)
     }

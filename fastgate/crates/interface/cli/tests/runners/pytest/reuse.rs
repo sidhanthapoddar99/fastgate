@@ -104,3 +104,36 @@ fn another_package_in_the_environment_runs_the_suite_again() {
     ran.reused(false, "still from elsewhere");
     ran.says("outside the checkout");
 }
+
+/// pytest looks for its settings above the checkout when the checkout has none.
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn settings_above_the_checkout_count_until_it_has_its_own() {
+    let suite = Suite::new(&[("test_a.py", "def test_one():\n    pass\n")]);
+    let above = tempfile::tempdir().expect("a folder");
+    let tree = above.path().join("linked");
+    let path = tree.to_str().expect("a plain path");
+    let root = suite.0.dir.path();
+    git(root, &["worktree", "add", "-q", "--detach", path]);
+    let put = |path: &str, text: &str| fs::write(above.path().join(path), text).expect("written");
+    suite.run_in(&tree, &[]);
+    suite.run_in(&tree, &[]).reused(true, "nothing changed");
+    put("setup.cfg", "[flake8]\n");
+    suite
+        .run_in(&tree, &[])
+        .reused(true, "settings of another tool");
+    put("pytest.ini", "[pytest]\n");
+    suite.run_in(&tree, &[]).reused(false, "settings above");
+    put("conftest.py", "");
+    suite
+        .run_in(&tree, &[])
+        .reused(false, "what pytest loads beside them");
+    put("conftest.py", "raise ValueError\n");
+    assert_ne!(suite.run_in(&tree, &[]).exit, 0);
+    fs::write(tree.join("pytest.ini"), "[pytest]\n").expect("written");
+    suite.run_in(&tree, &[]).reused(false, "its own settings");
+    put("pytest.ini", "[pytest]\naddopts = --none\n");
+    suite
+        .run_in(&tree, &[])
+        .reused(true, "nobody reads those above now");
+}

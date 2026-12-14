@@ -29,7 +29,7 @@ pub use doubt::Distrust;
 #[cfg(target_os = "linux")]
 pub(crate) use doubt::remembered;
 pub use lookup::{BoundLookup, Lookup};
-pub use verdict::{KeyedRun, VerdictKey, VerdictPass, VerdictScope};
+pub use verdict::{KeyedRun, VerdictKey, VerdictPass, VerdictScope, of_the_system};
 pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
 
 const MAX_ENTRY: usize = 16 << 20;

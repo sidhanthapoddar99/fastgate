@@ -17,7 +17,7 @@ use crate::session::ReusedPass;
 use fastgate_cache::Unkeyable;
 use fastgate_cache::declared::{Listing, Whole};
 use fastgate_cache::ordinary::{
-    KeyedRun, Lookup, SampleRate, VerdictNote, VerdictPass, VerdictScope, VerdictState,
+    KeyedRun, Lookup, SampleRate, VerdictKey, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
@@ -29,7 +29,7 @@ use std::thread::Builder;
 /// Maximum scoped worker threads used for parallel target snapshots.
 const MAX_SNAPSHOT_THREADS: usize = 8;
 
-/// The most ignored folders that a note names. A person looks for one they know.
+/// The most ignored folders and files that a note names. A person looks for one they know.
 const UNWATCHED: usize = 20;
 
 /// A reused pass and the cases its runner reported as skipped.
@@ -46,9 +46,9 @@ pub struct Decided {
 
 /// Prepared inputs for taking one target's first snapshot without touching `self.store` from a
 /// worker thread.
-struct LookupJob {
-    target: String,
-    effective: Vec<(OsString, OsString)>,
+pub(super) struct LookupJob {
+    pub(super) target: String,
+    pub(super) effective: Vec<(OsString, OsString)>,
     launched: BTreeMap<String, String>,
 }
 
@@ -226,7 +226,10 @@ impl<'a> Run<'a> {
         digests
     }
 
-    fn prepare_jobs(&self, asked: &[(String, BTreeMap<String, String>)]) -> Vec<LookupJob> {
+    pub(super) fn prepare_jobs(
+        &self,
+        asked: &[(String, BTreeMap<String, String>)],
+    ) -> Vec<LookupJob> {
         asked
             .iter()
             .map(|(target, environment)| {
@@ -243,7 +246,7 @@ impl<'a> Run<'a> {
 
     /// The checkout now. A later decision of one run asks what moved since the one before, and
     /// shares its look when nothing did.
-    fn moment(&mut self) -> Result<Listing<'a>, Unkeyable> {
+    pub(super) fn moment(&mut self) -> Result<Listing<'a>, Unkeyable> {
         let place = Arc::clone(&self.place);
         let listing = match self.files.take() {
             None => Listing::look(place, until()),
@@ -254,7 +257,7 @@ impl<'a> Run<'a> {
     }
 
     /// The snapshot of each of `jobs`, side by side, at the moment of `listing`.
-    fn take(
+    pub(super) fn take(
         &mut self,
         jobs: &[LookupJob],
         listing: &Listing<'_>,
@@ -359,6 +362,39 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// The key of `target` as `before` finds it, and that of a build it shares with its group.
+    /// `None` for a target whose parts each keep their own.
+    pub(super) fn keys(
+        &self,
+        target: &str,
+        environment: &[(OsString, OsString)],
+        before: &Snapshot,
+    ) -> Option<(VerdictKey, Option<VerdictKey>)> {
+        let run = &self.loaded.config.runs[target];
+        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
+        let steps = around::steps(&self.loaded.config, above, run);
+        let keyed = |built| {
+            let action = action(self.loaded, target, &steps, built)?;
+            let scope = VerdictScope {
+                root: &self.loaded.root,
+                common_git_dir: &self.common_git_dir,
+                project_prefix: &self.place.repo.prefix,
+            };
+            let keyed = KeyedRun {
+                action: &action,
+                settings: &settings(run),
+                environment: &written_environment(self.loaded, target, environment),
+                configs: &self.configs,
+                inputs: before.inputs.stamps(),
+                whole: before.inputs.whole(),
+                facts: &before.facts,
+            };
+            Some(self.store.verdict_key(scope, target, keyed))
+        };
+        let grouped = Built::either(run).then(|| keyed(Built::Group)).flatten();
+        Some((keyed(Built::Alone)?, grouped))
+    }
+
     /// Keys one target's first snapshot and queries the store on the calling thread. A miss, or a
     /// match drawn for a sample outside shadow mode, is decided here.
     fn finish_lookup(
@@ -378,31 +414,9 @@ impl<'a> Run<'a> {
             Ok(before) => before,
             Err(why) => return Err((target, why.0)),
         };
-        let run = &self.loaded.config.runs[&target];
-        let above = self.above.get(&target).map_or(&[][..], Vec::as_slice);
-        let steps = around::steps(&self.loaded.config, above, run);
-        let keyed = |built| {
-            let action = action(self.loaded, &target, &steps, built)?;
-            let scope = VerdictScope {
-                root: &self.loaded.root,
-                common_git_dir: &self.common_git_dir,
-                project_prefix: &self.place.repo.prefix,
-            };
-            let keyed = KeyedRun {
-                action: &action,
-                settings: &settings(run),
-                environment: &written_environment(self.loaded, &target, &environment),
-                configs: &self.configs,
-                inputs: before.inputs.stamps(),
-                whole: before.inputs.whole(),
-                facts: &before.facts,
-            };
-            Some(self.store.verdict_key(scope, &target, keyed))
-        };
-        let Some(key) = keyed(Built::Alone) else {
+        let Some((key, grouped)) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
-        let grouped = Built::either(run).then(|| keyed(Built::Group)).flatten();
         snapshots.insert(target.clone(), before.digest());
         let sample = self.checks.rate(self.drawn.contains(&target));
         let (attempt, decision) = match self

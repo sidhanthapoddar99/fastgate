@@ -48,8 +48,12 @@ pub(super) struct Walk<'a> {
     repo: &'a Repo,
     pub(super) folders: Vec<Folder>,
     pub(super) packages: Packages,
-    /// Folders that nobody watches.
+    /// Folders and files that nobody watches.
     pub(super) unwatched: Vec<PathBuf>,
+    /// Every folder that counts and is empty or holds a file of its own, also one whose files do
+    /// not count. A test that writes into it fails in a checkout that lacks it. One that holds only
+    /// folders is there when they are, and says nothing when all of them are caches.
+    pub(super) counted: Vec<String>,
     /// How many entries the walk met in all.
     entries: usize,
 }
@@ -68,6 +72,7 @@ impl<'a> Walk<'a> {
             folders: Vec::new(),
             packages: Packages::default(),
             unwatched: Vec::new(),
+            counted: Vec::new(),
             entries: 0,
         }
     }
@@ -87,6 +92,16 @@ impl<'a> Walk<'a> {
                 }
                 Ok(())
             }
+        }
+    }
+
+    /// Takes a folder that holds no file and that Git does not ignore.
+    pub(super) fn empty_folder(&mut self, path: &str) {
+        let out = excluded(&self.look.exclude, Path::new(path));
+        let take = self.take(path, Take::Named);
+        let takes = take.is_some_and(|take| take != Take::Named);
+        if takes && !out && known(name(path)) != Some(Kind::Cache) {
+            self.counted.push(path.to_owned());
         }
     }
 
@@ -156,6 +171,10 @@ impl<'a> Walk<'a> {
             _ if self.globs.named(path) => Take::Whole,
             _ => Take::Named,
         };
+        let holds_a_file = children.iter().any(|child| !child.folder);
+        if take != Take::Named && (holds_a_file || children.is_empty()) {
+            self.counted.push(path.to_owned());
+        }
         self.children(path, take, children, next);
         Ok(())
     }

@@ -159,28 +159,37 @@ impl Files {
         now.0.iter().find(unseen).map(|(path, _)| path.as_str())
     }
 
-    /// Adds the files `paths` that compilers read in a build that started at `started`, after the
-    /// look that made these ones.
-    pub(crate) fn read(&mut self, paths: &BTreeSet<String>, started: Moment) {
+    /// Adds the files `paths` that a build read that started at `started`, after the look that made
+    /// these ones. `compiled` says that compilers read them, and not CMake.
+    pub(crate) fn read(&mut self, paths: &BTreeSet<String>, started: Moment, compiled: bool) {
         for path in paths {
             let now = Stamp::of(Path::new(path));
             let known = self.0.entry(path.clone()).or_insert_with(|| Known {
                 stamp: now.filter(|stamp| !stamp.touched_since(started)),
                 listed: false,
-                compiled: true,
+                compiled,
                 bytes: None,
             });
-            known.compiled = true;
+            known.compiled |= compiled;
             known.stamp = known.stamp.filter(|stamp| Some(*stamp) == now);
         }
     }
 
     /// Every file that the compilers read for what stands in the folder after a build that read
     /// `paths` itself: the project's own, the system's headers and the compilers'. A pass rests on
-    /// all of them, so one whose bytes are not known refuses the pass.
-    pub(crate) fn compiled(&mut self, paths: &BTreeSet<String>) -> CompiledInputs {
+    /// all of them, so one whose bytes are not known refuses the pass. It rests on the files in
+    /// `configured` too, which CMake read. CMake names all of those each time, so one that the
+    /// project no longer takes in stops counting.
+    pub(crate) fn compiled(
+        &mut self,
+        paths: &BTreeSet<String>,
+        configured: &BTreeSet<String>,
+    ) -> CompiledInputs {
         let mut inputs = CompiledInputs::default();
-        for (path, known) in self.0.iter_mut().filter(|(_, known)| known.compiled) {
+        let files = self.0.iter_mut();
+        for (path, known) in
+            files.filter(|(path, known)| known.compiled || configured.contains(*path))
+        {
             let file = Path::new(path);
             // Gone before this build, and nothing in it read the file, so no object needs it now.
             if known.stamp.is_none() && !paths.contains(path) && !file.exists() {
@@ -189,7 +198,7 @@ impl Files {
             match known.bytes(file) {
                 Some(bytes) => drop(inputs.files.insert(file.to_owned(), bytes)),
                 None => {
-                    let why = format!("{path}, which a compiler read, changed or cannot be read");
+                    let why = format!("{path}, which the build read, changed or cannot be read");
                     inputs.refusal = Some(why);
                 }
             }

@@ -26,11 +26,9 @@ pub(in crate::commands::run) fn moved(
 ) -> BTreeMap<String, Moved> {
     let _span = fastgate_base::trace::span("coordinator_reuse");
     let names: Vec<String> = leaves.iter().map(|(name, _)| name.clone()).collect();
-    let asked = leaves.into_iter().map(|(name, above)| {
-        let run = config.runs.get(&name)?;
-        let env = session::keyed_environment(config, languages, root, run, run.env.clone())?;
-        Some((name, env, above))
-    });
+    let asked = leaves
+        .into_iter()
+        .map(|leaf| keyed(leaf, (root, config, languages)));
     match (verdicts, asked.collect()) {
         (Some(verdicts), Some(asked)) => verdicts.moved(asked, since),
         // What cannot be looked at again proves nothing.
@@ -38,6 +36,38 @@ pub(in crate::commands::run) fn moved(
             .into_iter()
             .map(|name| (name, Moved::default()))
             .collect(),
+    }
+}
+
+/// `leaf` with the environment that its pass is keyed by, or `None` when nothing can key it.
+fn keyed(
+    (name, above): Leaf,
+    (root, config, languages): (&Path, &Config, &Languages<'_>),
+) -> Option<verdict_cache::Asked> {
+    let run = config.runs.get(&name)?;
+    let env = session::keyed_environment(config, languages, root, run, run.env.clone())?;
+    Some((name, env, above))
+}
+
+/// Deletes the pass of each target of `report` that failed although `asked` says that nobody
+/// looked for its pass. The next run would reuse it over the same files. A green run opens nothing.
+pub(in crate::commands::run) fn failed<'v>(
+    report: &Report,
+    place: (&Path, &Config, &Languages<'_>),
+    asked: impl Fn(&str) -> bool,
+    verdicts: impl FnOnce() -> Option<verdict_cache::Run<'v>>,
+) {
+    let failed = report.targets.iter().filter(|target| !asked(&target.name));
+    let leaves = failed.flat_map(|target| {
+        let run = place.1.runs.get(&target.name);
+        target.failed_leaves(run.map_or(&[][..], |run| &run.needs))
+    });
+    let leaves = leaves.map(|(name, above)| (name.to_owned(), above.to_vec()));
+    let failed: Vec<_> = leaves.filter_map(|leaf| keyed(leaf, place)).collect();
+    if !failed.is_empty()
+        && let Some(verdicts) = verdicts()
+    {
+        verdicts.failed(failed);
     }
 }
 

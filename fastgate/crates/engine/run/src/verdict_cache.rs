@@ -6,6 +6,7 @@ mod check;
 mod compiled;
 mod decide;
 mod key;
+mod outside;
 mod permit;
 mod proof;
 mod python;
@@ -15,7 +16,7 @@ mod shadow;
 mod snapshot;
 mod tools;
 
-pub use answered::{Answer, Answered, Moved};
+pub use answered::{Answer, Answered, Asked, Moved};
 pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
 pub use tools::SharedMetadata;

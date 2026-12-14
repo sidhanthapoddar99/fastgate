@@ -108,12 +108,18 @@ impl Tree {
 
     /// What Git ignores: files, and folders with a slash at their end. A folder that holds only
     /// ignored files is one folder, and nothing inside a folder is named again.
-    pub(super) fn ignored(&self, until: Instant) -> Result<Vec<String>, Stop> {
-        let flags = ["--others", "--ignored", "--exclude-standard", "--directory"];
-        let mut paths = self.ask(&flags).wait(until)?;
+    /// The second list holds each folder in which Git tracks nothing and that it does not ignore.
+    pub(super) fn ignored(&self, until: Instant) -> Result<(Vec<String>, Vec<String>), Stop> {
+        let flags = ["--others", "--exclude-standard", "--directory"];
+        let folders = self.ask(&flags);
+        let mut paths = self
+            .ask(&[&flags[..], &["--ignored"]].concat())
+            .wait(until)?;
         paths.sort_unstable();
         paths.dedup_by(|path, above| above.ends_with('/') && path.starts_with(above.as_str()));
-        Ok(paths)
+        let mut folders = folders.wait(until)?;
+        folders.retain(|path| path.ends_with('/'));
+        Ok((paths, folders))
     }
 
     /// Those of `paths` whose files Git says are not the blobs of its index.

@@ -18,7 +18,21 @@ const MARKERS: &[&str] = &[
     ".yarn-integrity",
     ".yarn-state.yml",
 ];
-/// Folders in `node_modules` that a tool generates from the project's own files.
+/// Folders in `node_modules` that hold the packages themselves or what a tool keeps for itself.
+/// Any other name with a dot is code that a tool generated from the project's own files.
+const KEPT: &[&str] = &[
+    ".bin",
+    ".bun",
+    ".deno",
+    ".ignored",
+    ".pnpm",
+    ".staging",
+    ".store",
+    ".tmp",
+    ".vite-temp",
+    ".vitest",
+];
+/// The one that pnpm puts beside a package and not in `node_modules` itself.
 const GENERATED: &str = ".prisma";
 
 /// The packages that Node finds in the `node_modules` at `path`, without those in `nearer`. Returns
@@ -55,17 +69,18 @@ pub(super) fn installed(
             found.name(format!("{path}/.bun/{}", package.name));
         }
     }
-    let mut homes = vec![path.to_owned()];
+    let dots = names(look, path)?.into_iter().map(|entry| entry.name);
+    let dots = dots.filter(|name| name.starts_with('.') && !KEPT.contains(&name.as_str()));
+    let mut generated: Vec<String> = dots.map(|name| format!("{path}/{name}")).collect();
     // pnpm keeps each package, with what is generated beside it, in a folder of its own.
     for package in names(look, &format!("{path}/.pnpm"))? {
         if package.name.starts_with("@prisma+client@") {
-            homes.push(format!("{path}/.pnpm/{}/node_modules", package.name));
+            let home = format!("{path}/.pnpm/{}/node_modules", package.name);
+            generated.push(format!("{home}/{GENERATED}"));
         }
     }
-    let generated = homes.iter().map(|home| format!("{home}/{GENERATED}"));
-    Ok(generated
-        .filter(|path| look.root.join(path).is_dir())
-        .collect())
+    generated.retain(|path| look.root.join(path).is_dir());
+    Ok(generated)
 }
 
 /// Node looks for a package in every folder above the checkout too, where the main checkout of a

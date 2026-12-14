@@ -326,15 +326,18 @@ fn a_pass_of_declared_inputs_is_none_of_the_whole_checkout() {
     project.fresh("the file counts again");
 }
 
-/// A Rust target looks at no ignored folder, so a person can ask which ones those are.
+/// A Rust target looks at no ignored file outside its packages, so a person can ask for those.
 #[test]
-fn why_names_the_ignored_folders_that_a_rust_target_does_not_look_at() {
+fn why_names_the_ignored_folders_and_files_that_a_rust_target_does_not_look_at() {
     let project = Project::rust_in_app(RUST);
-    project.write(".gitignore", "target/\n/web/\n");
+    project.write(".gitignore", "target/\n/web/\n/local.json\n*.log\n");
     project.write("web/dist/app.js", "one");
+    project.write("local.json", "one");
+    project.write("run.log", "one");
     let report = project.fresh_once("the first run");
     let named = target(&report, "t")["cache"]["unwatched"].to_string();
-    assert!(named.contains("\"web\""), "{report}");
+    assert!(named.contains("\"local.json\",\"web\""), "{report}");
+    assert!(!named.contains("run.log"), "{report}");
     let out = project.sample.kept_command().args(["why", "t"]).output();
     let text = crate::common::stdout(&out.expect("the binary runs"));
     assert!(text.contains("web. If a test reads one"), "{text}");

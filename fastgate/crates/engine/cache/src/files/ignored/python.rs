@@ -39,6 +39,10 @@ pub(super) fn environment(look: &Look, home: &Path, found: &mut Packages) -> Res
     }
     for site in sites {
         for entry in names(look, &site)? {
+            // A package that was copied here has no list, so its name alone says that it is there.
+            if entry.name != "__pycache__" {
+                found.name(format!("{site}/{}", entry.name));
+            }
             package(look, (home, &site), &entry.name, found)?;
         }
     }

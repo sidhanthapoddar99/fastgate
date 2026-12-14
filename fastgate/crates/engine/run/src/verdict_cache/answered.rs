@@ -14,6 +14,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+/// A target or a part, its environment, and the steps that run above it.
+pub type Asked = (String, BTreeMap<String, String>, Vec<String>);
+
 /// The settled targets of one run, and those that must run although a pass matches.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -102,16 +105,12 @@ impl Run<'_> {
     /// again would never let a run end.
     pub fn moved(
         mut self,
-        asked: Vec<(String, BTreeMap<String, String>, Vec<String>)>,
+        asked: Vec<Asked>,
         since: Option<(i64, i64)>,
     ) -> BTreeMap<String, Moved> {
         self.checks = Checks::Drawn;
         let names: Vec<String> = asked.iter().map(|(name, ..)| name.clone()).collect();
-        let mut alone = Vec::new();
-        for (name, environment, above) in asked {
-            self.above.insert(name.clone(), above);
-            alone.push((name, environment));
-        }
+        let alone = self.placed(asked);
         let still = self.decide_all(&alone).reused;
         let gone = names.into_iter().filter(|name| !still.contains_key(name));
         let told = gone.map(|name| {
@@ -135,6 +134,34 @@ impl Run<'_> {
             )
         });
         told.collect()
+    }
+
+    /// Deletes the pass that each of `asked` has for the files as they are now, because it failed
+    /// in a run that looked for none. One without a key has no pass that a later run could find.
+    pub fn failed(mut self, asked: Vec<Asked>) {
+        let asked = self.placed(asked);
+        let Ok(listing) = self.moment() else {
+            return;
+        };
+        let jobs = self.prepare_jobs(&asked);
+        let taken = self.take(&jobs, &listing);
+        for (job, before) in jobs.iter().zip(taken) {
+            let keys = before.ok();
+            let keys = keys.and_then(|before| self.keys(&job.target, &job.effective, &before));
+            for key in keys.into_iter().flat_map(|(own, group)| [Some(own), group]) {
+                // A store that cannot be written to keeps the pass, and stores no other either.
+                let _ = key.map(|key| self.store.drop_verdict(&job.target, &key));
+            }
+        }
+    }
+
+    /// Keeps the steps above each of `asked`, and gives the rest of it.
+    fn placed(&mut self, asked: Vec<Asked>) -> Vec<(String, BTreeMap<String, String>)> {
+        let placed = asked.into_iter().map(|(name, environment, above)| {
+            self.above.insert(name.clone(), above);
+            (name, environment)
+        });
+        placed.collect()
     }
 
     /// Why the pass of `target`, whose files stood still while it ran, is not stored all the same:

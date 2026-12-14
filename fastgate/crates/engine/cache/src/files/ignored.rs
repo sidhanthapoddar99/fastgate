@@ -75,7 +75,7 @@ pub struct Ignored {
     revisions: Digests,
     /// The ignored folders that were looked into.
     folders: Vec<String>,
-    /// Ignored folders that are not in the key, sorted.
+    /// Ignored folders and files that are not in the key, sorted.
     pub unwatched: Vec<PathBuf>,
     /// Credential files that count by size and time, because fastgate never opens one.
     pub unopened: Vec<PathBuf>,
@@ -85,7 +85,11 @@ type Digests = BTreeMap<String, [u8; 32]>;
 
 /// What Git ignored in a checkout at one moment, so that several questions about that moment ask
 /// Git once.
-pub struct Entries(Vec<Entry>);
+pub struct Entries {
+    ignored: Vec<Entry>,
+    /// Folders without any file that Git does not ignore. No list of files shows that one is there.
+    empty: Vec<String>,
+}
 
 struct Entry {
     /// Relative to the checkout's top.
@@ -96,9 +100,15 @@ struct Entry {
 impl Files {
     /// Asks Git what it ignores now.
     pub fn ignored_entries(&self, until: Instant) -> Result<Entries, Unkeyable> {
-        let mut entries = Vec::new();
+        let (mut entries, mut empty) = (Vec::new(), Vec::new());
         for tree in &self.trees {
-            for path in tree.ignored(until)? {
+            let (ignored, folders) = tree.ignored(until)?;
+            let folders = folders.into_iter().map(|path| tree.prefix.clone() + &path);
+            empty.extend(folders.filter(|path| {
+                let path = path.trim_end_matches('/');
+                !self.nested.contains(path) && !self.holds_folder(Path::new(path))
+            }));
+            for path in ignored {
                 let path = tree.prefix.clone() + &path;
                 let (path, folder) = match path.strip_suffix('/') {
                     Some(folder) => (folder.to_owned(), true),
@@ -108,7 +118,10 @@ impl Files {
                 entries.push(Entry { path, folder });
             }
         }
-        Ok(Entries(entries))
+        Ok(Entries {
+            ignored: entries,
+            empty,
+        })
     }
 
     /// The ignored state of this look's checkout, as `wanted` asks for it.
@@ -172,7 +185,7 @@ impl Ignored {
         digest(&self.installed)
     }
 
-    /// The digest of the build output and the loose files.
+    /// The digest of the build output, the loose files and the folders that can be empty.
     pub fn files(&self) -> [u8; 32] {
         digest(&self.files)
     }
@@ -186,7 +199,7 @@ impl Ignored {
 impl Entries {
     /// Whether Git ignores the folder at `path`, or one above it.
     pub fn hide(&self, path: &Path) -> bool {
-        let mut folders = self.0.iter().filter(|entry| entry.folder);
+        let mut folders = self.ignored.iter().filter(|entry| entry.folder);
         folders.any(|entry| path.starts_with(&entry.path))
     }
 }
@@ -207,15 +220,27 @@ fn collect(
 ) -> Result<Ignored, Stop> {
     let mut walk = Walk::new(look, (wanted, globs), repo);
     let mut loose = Vec::new();
-    for Entry { path, folder } in &entries.0 {
+    for Entry { path, folder } in &entries.ignored {
         if *folder {
             walk.ignored_folder(path)?;
             continue;
         }
-        let takes = globs.named(path) || wanted.seen.takes(path) && !noise(path);
+        let takes = globs.named(path) || wanted.seen.takes(path);
         let lifted = !excluded(&look.exclude, path.as_ref()) || globs.lifts(path, &look.exclude);
-        if takes && lifted && !globs.made(path) {
+        if !lifted || globs.made(path) || noise(path) && !globs.named(path) {
+            continue;
+        }
+        if takes {
             loose.push(path.clone());
+        } else {
+            walk.unwatched.push(path.into());
+        }
+    }
+    for path in entries.empty.iter().map(|path| path.trim_end_matches('/')) {
+        // Git names a folder here too that holds only ignored ones, which were walked above.
+        let mut ignored = entries.ignored.iter();
+        if !ignored.any(|entry| Path::new(&entry.path).starts_with(path)) {
+            walk.empty_folder(path);
         }
     }
     if wanted.node && !look.exclude.contains("node_modules") {
@@ -225,12 +250,16 @@ fn collect(
         folders,
         packages,
         mut unwatched,
+        counted,
         ..
     } = walk;
     unwatched.sort_unstable();
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     let output = Output { folders, loose };
-    let read = output.read(look, index)?;
+    let mut read = output.read(look, index)?;
+    // The slash keeps a folder apart from a file of the same name.
+    let counted = counted.into_iter().map(|path| (path + "/", [0; 32]));
+    read.files.extend(counted);
     let mut revisions = packages.revisions;
     revisions.extend(read.revisions);
     Ok(Ignored {

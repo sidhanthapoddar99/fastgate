@@ -101,7 +101,8 @@ fn a_runner_sees_only_what_it_asked_for() {
         (now.installed(), now.files()),
         (was.installed(), was.files())
     );
-    assert_eq!(now.unwatched, names(&["data", "dist", "node_modules"]));
+    let unwatched = names(&["data", "dist", "node_modules", "web/b.so"]);
+    assert_eq!(now.unwatched, unwatched, "and it says which it skipped");
     assert_eq!(ignored(&fixture, &all()).unwatched, names(&[]));
     fixture.write("src/c.so", "x");
     let beside = ignored(&fixture, &rust).files();
@@ -113,9 +114,40 @@ fn a_runner_sees_only_what_it_asked_for() {
         ..rust
     };
     let was = ignored(&fixture, &also);
-    assert_eq!(was.unwatched, names(&["dist", "node_modules"]));
+    assert_eq!(was.unwatched, names(&["dist", "node_modules", "web/b.so"]));
     fixture.write("data/a", "y");
     assert_ne!(ignored(&fixture, &also).files(), was.files());
+}
+
+/// A test that writes into a folder fails in a checkout without it, whatever the folder holds.
+#[test]
+fn a_folder_without_a_file_that_counts_is_there_or_not() {
+    let fixture = ignoring("dist/\n__pycache__/\n*.log\n");
+    let rust = Wanted {
+        seen: Where::Within(vec!["src".into()]),
+        ..Wanted::default()
+    };
+    let files = |wanted: &Wanted| ignored(&fixture, wanted).files();
+    let folder = |path: &str| fs::create_dir_all(fixture.root.join(path)).expect("a folder");
+    let none = (files(&all()), files(&rust));
+    fixture.write("gone/deep/__pycache__/a.pyc", "x");
+    folder("web/__pycache__");
+    assert_eq!((files(&all()), files(&rust)), none, "what a cache left");
+    for path in ["web/dist", "web/new"] {
+        folder(path);
+        assert_ne!(files(&all()), none.0, "{path}");
+        assert_eq!(files(&rust), none.1, "{path} is in no package of its own");
+        fs::remove_dir(fixture.root.join(path)).expect("removed");
+        assert_eq!(files(&all()), none.0, "{path} is gone");
+    }
+    for path in ["src/dist/deep", "src/new"] {
+        folder(path);
+        assert_ne!(files(&rust), none.1, "{path}");
+        fs::remove_dir(fixture.root.join(path)).expect("removed");
+    }
+    let empty = files(&rust);
+    fixture.write("src/dist/run.log", "x");
+    assert_eq!(files(&rust), empty, "a folder with only noise is a folder");
 }
 
 #[test]

@@ -9,9 +9,9 @@ impl Ignored {
     /// The first path that changed at or after the time `since`: a file, or else a folder, whose
     /// time says when it lost a name.
     pub fn changed_since(&self, root: &Path, since: (i64, i64)) -> Option<PathBuf> {
-        let mut paths = (self.files.keys())
-            .chain(self.installed.keys())
-            .chain(&self.folders);
+        // A folder's time moves with each name in it, so a file says more.
+        let files = self.files.keys().filter(|path| !path.ends_with('/'));
+        let mut paths = files.chain(self.installed.keys()).chain(&self.folders);
         let changed = |path: &&String| {
             let stamp = Stamp::at(&root.join(path)).ok().flatten();
             stamp.is_some_and(|(_, stamp)| stamp.newest() >= since)

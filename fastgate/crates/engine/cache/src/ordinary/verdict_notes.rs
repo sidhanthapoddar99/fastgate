@@ -21,8 +21,8 @@ pub struct VerdictNote {
     pub changed_environment: ChangedEnvironment,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
-    /// The first ignored folders whose files are not in the key, for a target keyed by the whole
-    /// checkout.
+    /// The first ignored folders and files that are not in the key, for a target keyed by the
+    /// whole checkout.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unwatched: Vec<String>,
 }
