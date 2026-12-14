@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo-light.svg" width="200" alt="A falcon in flight, the fastgate logo">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark-border.svg">
+    <img src="assets/logo-light-border.svg" width="200" alt="A falcon in flight, the fastgate logo">
   </picture>
 </p>
 
@@ -21,11 +21,26 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/ruff-dark.svg">
-    <img src="assets/ruff-light.svg" width="880" alt="Seconds to test ruff, cargo test against fastgate. Nothing changed: 46 s against 0.25 s. One small edit: 46 s against 2.1 s. New worktree: 298 s against 10 s. First run with nothing built: 292 s against 324 s.">
+    <img src="assets/ruff-light.svg" width="880" alt="Seconds to test ruff, cargo test against fastgate: Nothing changed 46 s against 0.25 s; One small edit 46 s against 2.1 s; New worktree 298 s against 10 s; First run, nothing built 292 s against 324 s. Bad tests caught: 1 of 5 against 5 of 5.">
   </picture>
 </p>
 
 fastgate runs your project's tests, linters and type checks with the tools you already use, and skips what your change cannot affect. One command covers Rust, Go, Python, JavaScript, TypeScript, C, C++ and C#. It is built for coding agents that work in many worktrees on one machine, and it works just as well for one person.
+
+## Supported languages
+
+<p>
+  <img src="https://img.shields.io/badge/Rust-CE412B?style=flat-square&logo=rust&logoColor=white" alt="Rust">
+  <img src="https://img.shields.io/badge/Go-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go">
+  <img src="https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python">
+  <img src="https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/JavaScript-F7DF1E?style=flat-square&logo=javascript&logoColor=black" alt="JavaScript">
+  <img src="https://img.shields.io/badge/C-A8B9CC?style=flat-square&logo=c&logoColor=black" alt="C">
+  <img src="https://img.shields.io/badge/C%2B%2B-00599C?style=flat-square&logo=cplusplus&logoColor=white" alt="C++">
+  <img src="https://img.shields.io/badge/C%23-512BD4?style=flat-square&logo=dotnet&logoColor=white" alt="C#">
+</p>
+
+Anything else runs as a plain command, such as a shell script or another test tool.
 
 ## Install
 
@@ -80,29 +95,22 @@ fastgate against each language's own test command, on real open source projects.
 
 **×** is how many times faster fastgate is. Under 2×, the table gives the time saved or added: **44% faster** takes 44% less time, and 12% slower takes 12% more. **≈** is within 3%.
 
-<details>
-<summary>The seconds behind the table</summary>
+**Small edit** changes code that little else uses. **Shared code edited** changes code that most of the project depends on, so almost everything has to be built and tested again.
 
-Each cell is the project's own command, then fastgate, in seconds.
+### Seconds for each project
 
-| Project | Language | Against | Nothing changed | Small edit | Shared code edited | New worktree | Four worktrees at once | First run |
-|---|---|---|---|---|---|---|---|---|
-| [ruff](https://github.com/astral-sh/ruff) | Rust | `cargo test` | 46.1 → 0.25 | 46.2 → 2.1 | 96.2 → 130 | 298 → 10.0 | – | 292 → 324 |
-| a private app, 17 crates | Rust | `cargo test` | 54.5 → 0.29 | 56.3 → 2.4 | 64.6 → 27.0 | 211 → 9.0 | 779 → 34.7 | 211 → 135 |
-| [prometheus](https://github.com/prometheus/prometheus) | Go | `go test` | 3.6 → 0.56 | 7.5 → 9.4 | 103 → 101 | 97.9 → 56.8 | 274 → 232 | 175 → 176 |
-| [pydantic](https://github.com/pydantic/pydantic) | Python | `pytest` | 74.1 → 0.18 | 74.3 → 21.6 | 74.1 → 22.2 | 90.0 → 28.9 | 95.3 → 125 | 89.5 → 39.6 |
-| [elysia](https://github.com/elysiajs/elysia) | TypeScript | `bun test` | 3.5 → 0.10 | 3.5 → 1.6 | 3.5 → 1.6 | 3.4 → 1.9 | – | 3.6 → 1.6 |
-| [vite](https://github.com/vitejs/vite) | TypeScript | `vitest run` | 3.3 → 0.20 | 3.3 → 4.0 | 3.3 → 4.2 | 3.9 → 4.9 | – | 3.9 → 4.4 |
-| [metro](https://github.com/facebook/metro) | JavaScript | `jest` | 12.7 → 0.09 | 12.8 → 13.2 | 12.7 → 13.2 | 19.8 → 20.7 | 58.3 → 81.9 | 19.7 → 20.0 |
-| [Polly](https://github.com/App-vNext/Polly) | C# | `dotnet test` | 37.5 → 0.07 | 39.9 → 41.6 | 102 → 108 | 107 → 106 | 288 → 437 | 115 → 110 |
-| [mbedtls](https://github.com/Mbed-TLS/mbedtls) | C | `ctest` | 13.6 → 0.11 | 13.6 → 14.1 | 26.2 → 24.7 | 27.0 → 26.9 | 71.9 → 108 | 27.2 → 27.5 |
-| [abseil](https://github.com/abseil/abseil-cpp) | C++ | `ctest` | 21.7 → 0.10 | 24.5 → 25.0 | 223 → 207 | 236 → 212 | – | 232 → 212 |
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/seconds-dark.svg">
+    <img src="assets/seconds-light.svg" width="880" alt="Seconds of each project's own test command, then of fastgate. Nothing changed: ruff 46.1 and 0.25, private app 54.5 and 0.29, prometheus 3.6 and 0.56, pydantic 74.1 and 0.18, elysia 3.5 and 0.1, vite 3.3 and 0.2, metro 12.7 and 0.09, Polly 37.5 and 0.07, mbedtls 13.6 and 0.11, abseil 21.7 and 0.1. Small edit: ruff 46.2 and 2.1, private app 56.3 and 2.4, prometheus 7.5 and 9.4, pydantic 74.3 and 21.6, elysia 3.5 and 1.6, vite 3.3 and 4, metro 12.8 and 13.2, Polly 39.9 and 41.6, mbedtls 13.6 and 14.1, abseil 24.5 and 25. Shared code edited: ruff 96.2 and 130, private app 64.6 and 27, prometheus 103 and 101, pydantic 74.1 and 22.2, elysia 3.5 and 1.6, vite 3.3 and 4.2, metro 12.7 and 13.2, Polly 102 and 108, mbedtls 26.2 and 24.7, abseil 223 and 207. New worktree: ruff 298 and 10, private app 211 and 9, prometheus 97.9 and 56.8, pydantic 90 and 28.9, elysia 3.4 and 1.9, vite 3.9 and 4.9, metro 19.8 and 20.7, Polly 107 and 106, mbedtls 27 and 26.9, abseil 236 and 212. Four worktrees at once: private app 779 and 34.7, prometheus 274 and 232, pydantic 95.3 and 125, metro 58.3 and 81.9, Polly 288 and 437, mbedtls 71.9 and 108. First run: ruff 292 and 324, private app 211 and 135, prometheus 175 and 176, pydantic 89.5 and 39.6, elysia 3.6 and 1.6, vite 3.9 and 4.4, metro 19.7 and 20, Polly 115 and 110, mbedtls 27.2 and 27.5, abseil 232 and 212.">
+  </picture>
+</p>
 
-</details>
+### How it was measured
 
-**How it was measured.** One EC2 m7a.2xlarge (8 cores, 32 GB), December 2026, with fastgate's default settings and one change: it may use all 8 cores, as the other commands do. By default it keeps a quarter of them free. Most cells are the middle of two to six runs. The first run, the new worktree and the four worktrees are often one run each, so read a difference of a few percent there as no difference. The versions were 0.1.284 to 0.2.1. fastgate builds Rust tests without debug info by default, and that is a large part of the gain on the private app's first run and shared edit. The scripts are in [`scripts/bench/`](scripts/bench/).
+One EC2 m7a.2xlarge (8 cores, 32 GB), December 2026, with fastgate's default settings and one change: it may use all 8 cores, as the other commands do. By default it keeps a quarter of them free. Most cells are the middle of two to six runs. The first run, the new worktree and the four worktrees are often one run each, so read a difference of a few percent there as no difference. The versions were 0.1.284 to 0.2.1. fastgate builds Rust tests without debug info by default, and that is a large part of the gain on the private app's first run and shared edit. The scripts are in [`scripts/bench/`](scripts/bench/).
 
-**Where it does not help:**
+### Where it does not help
 
 - **The first run** builds and tests everything, so it often takes about as long as your own command.
 - **After an edit, only Rust and Go run just what the edit can reach.** The other languages run the whole target again. pytest and Bun still finish sooner, because fastgate spreads their files over the cores. If your tool can pick the related tests itself, as `vitest --changed` does, that is faster there today.
@@ -119,6 +127,20 @@ A fast wrong answer is worse than a slow one. So fastgate reuses a pass only whe
 - **"Could not run" is never green.** It has its own exit code, 3.
 
 `fastgate why <target>` says why a test ran or was skipped, and `--no-cache` runs everything.
+
+### When a test misbehaves
+
+A lucky green is worse when a tool remembers it. So fastgate starts every Rust test in a process of its own, while `cargo test` runs all tests of a program in one. This is what each of them does with the same badly behaved test:
+
+| The test | `cargo test` | fastgate |
+|---|---|---|
+| passes only because another test ran first | green | **red**, and names the test |
+| crashes the whole process | red, and the program's other tests give no result | **only that test** has no result, and the run is not green |
+| never ends | waits until you stop it | **red**, and stopped at its time limit, 90 seconds by default |
+| leaves a program running behind it | green, and the program keeps running | **red**, and the program is stopped |
+| is misspelled on the command line | green, with 0 tests run | **an error**: no test matches |
+
+The price is small: about 2 seconds for ruff's 10,000 tests. Two tests that use the same file, port or database can still disturb each other, as with `cargo test`. Doctests run as Cargo runs them. The other languages keep their own tool's way of running tests.
 
 ## What you get
 

@@ -1,0 +1,369 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="954" viewBox="0 0 880 954" role="img" aria-label="Seconds of each project's own test command, then of fastgate. Nothing changed: ruff 46.1 and 0.25, private app 54.5 and 0.29, prometheus 3.6 and 0.56, pydantic 74.1 and 0.18, elysia 3.5 and 0.1, vite 3.3 and 0.2, metro 12.7 and 0.09, Polly 37.5 and 0.07, mbedtls 13.6 and 0.11, abseil 21.7 and 0.1. Small edit: ruff 46.2 and 2.1, private app 56.3 and 2.4, prometheus 7.5 and 9.4, pydantic 74.3 and 21.6, elysia 3.5 and 1.6, vite 3.3 and 4, metro 12.8 and 13.2, Polly 39.9 and 41.6, mbedtls 13.6 and 14.1, abseil 24.5 and 25. Shared code edited: ruff 96.2 and 130, private app 64.6 and 27, prometheus 103 and 101, pydantic 74.1 and 22.2, elysia 3.5 and 1.6, vite 3.3 and 4.2, metro 12.7 and 13.2, Polly 102 and 108, mbedtls 26.2 and 24.7, abseil 223 and 207. New worktree: ruff 298 and 10, private app 211 and 9, prometheus 97.9 and 56.8, pydantic 90 and 28.9, elysia 3.4 and 1.9, vite 3.9 and 4.9, metro 19.8 and 20.7, Polly 107 and 106, mbedtls 27 and 26.9, abseil 236 and 212. Four worktrees at once: private app 779 and 34.7, prometheus 274 and 232, pydantic 95.3 and 125, metro 58.3 and 81.9, Polly 288 and 437, mbedtls 71.9 and 108. First run: ruff 292 and 324, private app 211 and 135, prometheus 175 and 176, pydantic 89.5 and 39.6, elysia 3.6 and 1.6, vite 3.9 and 4.4, metro 19.7 and 20, Polly 115 and 110, mbedtls 27.2 and 27.5, abseil 232 and 212." font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
+<rect width="880" height="954" rx="12" fill="#0a0a0a"/>
+<text x="28" y="38" font-size="19" font-weight="600" text-anchor="start" fill="#efefef">Seconds for each project and situation</text>
+<text x="28" y="61" font-size="14" font-weight="400" text-anchor="start" fill="#9c9c9c">Further left is better. Each line to the right is ten times longer. 8-core server.</text>
+<circle cx="618" cy="33" r="5.5" fill="#6b6b6b"/>
+<text x="630" y="38" font-size="14" font-weight="400" text-anchor="start" fill="#9c9c9c">own command</text>
+<circle cx="752" cy="33" r="5.5" fill="#338ced"/>
+<text x="764" y="38" font-size="14" font-weight="400" text-anchor="start" fill="#9c9c9c">fastgate</text>
+<text x="28" y="98" font-size="15" font-weight="600" text-anchor="start" fill="#efefef">Nothing changed</text>
+<text x="428" y="98" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">own → fastgate</text>
+<path d="M129.7 110V322" stroke="#2b2b2b"/>
+<text x="129.7" y="337" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.1 s</text>
+<path d="M175.3 110V322" stroke="#2b2b2b"/>
+<text x="175.3" y="337" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1 s</text>
+<path d="M220.9 110V322" stroke="#2b2b2b"/>
+<text x="220.9" y="337" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">10 s</text>
+<path d="M266.4 110V322" stroke="#2b2b2b"/>
+<text x="266.4" y="337" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">100 s</text>
+<path d="M312.0 110V322" stroke="#2b2b2b"/>
+<text x="312" y="337" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1000 s</text>
+<text x="28" y="128" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">ruff</text>
+<path d="M251.1 124H147.9" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="251.1" cy="124" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="147.9" cy="124" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="128" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">46.1 → 0.25</text>
+<text x="28" y="149" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">private app</text>
+<path d="M254.4 145H150.8" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="254.4" cy="145" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="150.8" cy="145" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="149" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">54.5 → 0.29</text>
+<text x="28" y="170" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">prometheus</text>
+<path d="M200.6 166H163.8" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="200.6" cy="166" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="163.8" cy="166" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="170" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.6 → 0.56</text>
+<text x="28" y="191" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">pydantic</text>
+<path d="M260.5 187H141.4" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="260.5" cy="187" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="141.4" cy="187" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="191" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">74.1 → 0.18</text>
+<text x="28" y="212" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">elysia</text>
+<path d="M200.1 208H129.7" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="200.1" cy="208" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="129.7" cy="208" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="212" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.5 → 0.1</text>
+<text x="28" y="233" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">vite</text>
+<path d="M198.9 229H143.4" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="198.9" cy="229" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="143.4" cy="229" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="233" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.3 → 0.2</text>
+<text x="28" y="254" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">metro</text>
+<path d="M225.6 250H127.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="225.6" cy="250" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="127.6" cy="250" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="254" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">12.7 → 0.09</text>
+<text x="28" y="275" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">Polly</text>
+<path d="M247.0 271H122.7" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="247.0" cy="271" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="122.7" cy="271" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="275" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">37.5 → 0.07</text>
+<text x="28" y="296" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">mbedtls</text>
+<path d="M226.9 292H131.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="226.9" cy="292" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="131.6" cy="292" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="296" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">13.6 → 0.11</text>
+<text x="28" y="317" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">abseil</text>
+<path d="M236.2 313H129.7" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="236.2" cy="313" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="129.7" cy="313" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="317" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">21.7 → 0.1</text>
+<text x="452" y="98" font-size="15" font-weight="600" text-anchor="start" fill="#efefef">Small edit</text>
+<text x="852" y="98" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">own → fastgate</text>
+<path d="M553.7 110V322" stroke="#2b2b2b"/>
+<text x="553.7" y="337" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.1 s</text>
+<path d="M599.3 110V322" stroke="#2b2b2b"/>
+<text x="599.3" y="337" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1 s</text>
+<path d="M644.9 110V322" stroke="#2b2b2b"/>
+<text x="644.9" y="337" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">10 s</text>
+<path d="M690.4 110V322" stroke="#2b2b2b"/>
+<text x="690.4" y="337" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">100 s</text>
+<path d="M736.0 110V322" stroke="#2b2b2b"/>
+<text x="736" y="337" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1000 s</text>
+<text x="452" y="128" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">ruff</text>
+<path d="M675.1 124H614.0" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="675.1" cy="124" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="614.0" cy="124" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="128" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">46.2 → 2.1</text>
+<text x="452" y="149" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">private app</text>
+<path d="M679.1 145H616.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="679.1" cy="145" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="616.6" cy="145" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="149" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">56.3 → 2.4</text>
+<text x="452" y="170" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">prometheus</text>
+<path d="M639.2 166H643.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="639.2" cy="166" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="643.6" cy="166" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="170" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">7.5 → 9.4</text>
+<text x="452" y="191" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">pydantic</text>
+<path d="M684.6 187H660.1" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="684.6" cy="187" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="660.1" cy="187" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="191" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">74.3 → 21.6</text>
+<text x="452" y="212" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">elysia</text>
+<path d="M624.1 208H608.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="624.1" cy="208" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="608.6" cy="208" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="212" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.5 → 1.6</text>
+<text x="452" y="233" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">vite</text>
+<path d="M622.9 229H626.7" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="622.9" cy="229" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="626.7" cy="229" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="233" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.3 → 4</text>
+<text x="452" y="254" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">metro</text>
+<path d="M649.7 250H650.4" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="649.7" cy="250" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="650.4" cy="250" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="254" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">12.8 → 13.2</text>
+<text x="452" y="275" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">Polly</text>
+<path d="M672.2 271H673.1" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="672.2" cy="271" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="673.1" cy="271" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="275" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">39.9 → 41.6</text>
+<text x="452" y="296" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">mbedtls</text>
+<path d="M650.9 292H651.7" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="650.9" cy="292" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="651.7" cy="292" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="296" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">13.6 → 14.1</text>
+<text x="452" y="317" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">abseil</text>
+<path d="M662.6 313H663.0" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="662.6" cy="313" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="663.0" cy="313" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="317" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">24.5 → 25</text>
+<text x="28" y="388" font-size="15" font-weight="600" text-anchor="start" fill="#efefef">Shared code edited</text>
+<text x="428" y="388" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">own → fastgate</text>
+<path d="M129.7 400V612" stroke="#2b2b2b"/>
+<text x="129.7" y="627" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.1 s</text>
+<path d="M175.3 400V612" stroke="#2b2b2b"/>
+<text x="175.3" y="627" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1 s</text>
+<path d="M220.9 400V612" stroke="#2b2b2b"/>
+<text x="220.9" y="627" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">10 s</text>
+<path d="M266.4 400V612" stroke="#2b2b2b"/>
+<text x="266.4" y="627" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">100 s</text>
+<path d="M312.0 400V612" stroke="#2b2b2b"/>
+<text x="312" y="627" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1000 s</text>
+<text x="28" y="418" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">ruff</text>
+<path d="M265.7 414H271.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="265.7" cy="414" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="271.6" cy="414" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="418" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">96.2 → 130</text>
+<text x="28" y="439" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">private app</text>
+<path d="M257.8 435H240.5" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="257.8" cy="435" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="240.5" cy="435" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="439" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">64.6 → 27</text>
+<text x="28" y="460" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">prometheus</text>
+<path d="M267.0 456H266.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="267.0" cy="456" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="266.6" cy="456" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="460" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">103 → 101</text>
+<text x="28" y="481" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">pydantic</text>
+<path d="M260.5 477H236.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="260.5" cy="477" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="236.6" cy="477" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="481" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">74.1 → 22.2</text>
+<text x="28" y="502" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">elysia</text>
+<path d="M200.1 498H184.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="200.1" cy="498" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="184.6" cy="498" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="502" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.5 → 1.6</text>
+<text x="28" y="523" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">vite</text>
+<path d="M198.9 519H203.7" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="198.9" cy="519" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="203.7" cy="519" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="523" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.3 → 4.2</text>
+<text x="28" y="544" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">metro</text>
+<path d="M225.6 540H226.4" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="225.6" cy="540" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="226.4" cy="540" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="544" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">12.7 → 13.2</text>
+<text x="28" y="565" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">Polly</text>
+<path d="M266.8 561H268.0" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="266.8" cy="561" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="268.0" cy="561" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="565" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">102 → 108</text>
+<text x="28" y="586" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">mbedtls</text>
+<path d="M239.9 582H238.8" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="239.9" cy="582" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="238.8" cy="582" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="586" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">26.2 → 24.7</text>
+<text x="28" y="607" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">abseil</text>
+<path d="M282.3 603H280.8" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="282.3" cy="603" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="280.8" cy="603" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="607" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">223 → 207</text>
+<text x="452" y="388" font-size="15" font-weight="600" text-anchor="start" fill="#efefef">New worktree</text>
+<text x="852" y="388" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">own → fastgate</text>
+<path d="M553.7 400V612" stroke="#2b2b2b"/>
+<text x="553.7" y="627" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.1 s</text>
+<path d="M599.3 400V612" stroke="#2b2b2b"/>
+<text x="599.3" y="627" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1 s</text>
+<path d="M644.9 400V612" stroke="#2b2b2b"/>
+<text x="644.9" y="627" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">10 s</text>
+<path d="M690.4 400V612" stroke="#2b2b2b"/>
+<text x="690.4" y="627" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">100 s</text>
+<path d="M736.0 400V612" stroke="#2b2b2b"/>
+<text x="736" y="627" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1000 s</text>
+<text x="452" y="418" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">ruff</text>
+<path d="M712.0 414H644.9" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="712.0" cy="414" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="644.9" cy="414" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="418" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">298 → 10</text>
+<text x="452" y="439" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">private app</text>
+<path d="M705.2 435H642.8" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="705.2" cy="435" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="642.8" cy="435" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="439" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">211 → 9</text>
+<text x="452" y="460" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">prometheus</text>
+<path d="M690.0 456H679.2" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="690.0" cy="456" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="679.2" cy="456" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="460" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">97.9 → 56.8</text>
+<text x="452" y="481" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">pydantic</text>
+<path d="M688.3 477H665.9" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="688.3" cy="477" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="665.9" cy="477" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="481" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">90 → 28.9</text>
+<text x="452" y="502" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">elysia</text>
+<path d="M623.5 498H612.0" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="623.5" cy="498" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="612.0" cy="498" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="502" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.4 → 1.9</text>
+<text x="452" y="523" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">vite</text>
+<path d="M626.2 519H630.7" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="626.2" cy="519" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="630.7" cy="519" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="523" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.9 → 4.9</text>
+<text x="452" y="544" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">metro</text>
+<path d="M658.4 540H659.3" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="658.4" cy="540" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="659.3" cy="540" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="544" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">19.8 → 20.7</text>
+<text x="452" y="565" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">Polly</text>
+<path d="M691.8 561H691.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="691.8" cy="561" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="691.6" cy="561" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="565" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">107 → 106</text>
+<text x="452" y="586" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">mbedtls</text>
+<path d="M664.5 582H664.4" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="664.5" cy="582" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="664.4" cy="582" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="586" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">27 → 26.9</text>
+<text x="452" y="607" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">abseil</text>
+<path d="M707.4 603H705.3" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="707.4" cy="603" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="705.3" cy="603" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="607" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">236 → 212</text>
+<text x="28" y="678" font-size="15" font-weight="600" text-anchor="start" fill="#efefef">Four worktrees at once</text>
+<text x="428" y="678" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">own → fastgate</text>
+<path d="M129.7 690V902" stroke="#2b2b2b"/>
+<text x="129.7" y="917" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.1 s</text>
+<path d="M175.3 690V902" stroke="#2b2b2b"/>
+<text x="175.3" y="917" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1 s</text>
+<path d="M220.9 690V902" stroke="#2b2b2b"/>
+<text x="220.9" y="917" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">10 s</text>
+<path d="M266.4 690V902" stroke="#2b2b2b"/>
+<text x="266.4" y="917" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">100 s</text>
+<path d="M312.0 690V902" stroke="#2b2b2b"/>
+<text x="312" y="917" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1000 s</text>
+<text x="28" y="708" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">ruff</text>
+<text x="428" y="708" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">not measured</text>
+<text x="28" y="729" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">private app</text>
+<path d="M307.1 725H245.5" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="307.1" cy="725" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="245.5" cy="725" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="729" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">779 → 34.7</text>
+<text x="28" y="750" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">prometheus</text>
+<path d="M286.4 746H283.1" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="286.4" cy="746" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="283.1" cy="746" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="750" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">274 → 232</text>
+<text x="28" y="771" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">pydantic</text>
+<path d="M265.5 767H270.8" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="265.5" cy="767" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="270.8" cy="767" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="771" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">95.3 → 125</text>
+<text x="28" y="792" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">elysia</text>
+<text x="428" y="792" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">not measured</text>
+<text x="28" y="813" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">vite</text>
+<text x="428" y="813" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">not measured</text>
+<text x="28" y="834" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">metro</text>
+<path d="M255.8 830H262.5" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="255.8" cy="830" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="262.5" cy="830" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="834" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">58.3 → 81.9</text>
+<text x="28" y="855" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">Polly</text>
+<path d="M287.4 851H295.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="287.4" cy="851" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="295.6" cy="851" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="855" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">288 → 437</text>
+<text x="28" y="876" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">mbedtls</text>
+<path d="M259.9 872H268.0" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="259.9" cy="872" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="268.0" cy="872" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="428" y="876" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">71.9 → 108</text>
+<text x="28" y="897" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">abseil</text>
+<text x="428" y="897" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">not measured</text>
+<text x="452" y="678" font-size="15" font-weight="600" text-anchor="start" fill="#efefef">First run</text>
+<text x="852" y="678" font-size="12" font-weight="400" text-anchor="end" fill="#9c9c9c">own → fastgate</text>
+<path d="M553.7 690V902" stroke="#2b2b2b"/>
+<text x="553.7" y="917" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">0.1 s</text>
+<path d="M599.3 690V902" stroke="#2b2b2b"/>
+<text x="599.3" y="917" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1 s</text>
+<path d="M644.9 690V902" stroke="#2b2b2b"/>
+<text x="644.9" y="917" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">10 s</text>
+<path d="M690.4 690V902" stroke="#2b2b2b"/>
+<text x="690.4" y="917" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">100 s</text>
+<path d="M736.0 690V902" stroke="#2b2b2b"/>
+<text x="736" y="917" font-size="11" font-weight="400" text-anchor="middle" fill="#9c9c9c">1000 s</text>
+<text x="452" y="708" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">ruff</text>
+<path d="M711.6 704H713.7" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="711.6" cy="704" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="713.7" cy="704" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="708" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">292 → 324</text>
+<text x="452" y="729" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">private app</text>
+<path d="M705.2 725H696.4" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="705.2" cy="725" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="696.4" cy="725" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="729" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">211 → 135</text>
+<text x="452" y="750" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">prometheus</text>
+<path d="M701.5 746H701.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="701.5" cy="746" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="701.6" cy="746" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="750" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">175 → 176</text>
+<text x="452" y="771" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">pydantic</text>
+<path d="M688.2 767H672.1" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="688.2" cy="767" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="672.1" cy="767" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="771" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">89.5 → 39.6</text>
+<text x="452" y="792" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">elysia</text>
+<path d="M624.6 788H608.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="624.6" cy="788" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="608.6" cy="788" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="792" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.6 → 1.6</text>
+<text x="452" y="813" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">vite</text>
+<path d="M626.2 809H628.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="626.2" cy="809" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="628.6" cy="809" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="813" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">3.9 → 4.4</text>
+<text x="452" y="834" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">metro</text>
+<path d="M658.3 830H658.6" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="658.3" cy="830" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="658.6" cy="830" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="834" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">19.7 → 20</text>
+<text x="452" y="855" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">Polly</text>
+<path d="M693.2 851H692.3" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="693.2" cy="851" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="692.3" cy="851" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="855" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">115 → 110</text>
+<text x="452" y="876" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">mbedtls</text>
+<path d="M664.7 872H664.9" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="664.7" cy="872" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="664.9" cy="872" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="876" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">27.2 → 27.5</text>
+<text x="452" y="897" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">abseil</text>
+<path d="M707.1 893H705.3" stroke="#6b6b6b" stroke-width="2"/>
+<circle cx="707.1" cy="893" r="5.5" fill="#6b6b6b" stroke="#0a0a0a" stroke-width="2"/>
+<circle cx="705.3" cy="893" r="5.5" fill="#338ced" stroke="#0a0a0a" stroke-width="2"/>
+<text x="852" y="897" font-size="12" font-weight="400" text-anchor="end" fill="#efefef">232 → 212</text>
+</svg>
