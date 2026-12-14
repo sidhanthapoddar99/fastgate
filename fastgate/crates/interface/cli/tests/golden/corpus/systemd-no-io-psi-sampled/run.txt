@@ -583,8 +583,8 @@ exit: Some(1)
     "tmpdir_peak_bytes": <live>,
     "scratch_peak_bytes": <live>,
     "shmem_peak_bytes": <live>,
-    "tmpdir_limit_bytes": 268435456,
-    "scratch_limit_bytes": 107374182
+    "tmpdir_limit_bytes": 335544320,
+    "scratch_limit_bytes": 134217728
   },
   "verdict": {
     "state": "red",

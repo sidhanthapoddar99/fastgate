@@ -1085,8 +1085,9 @@ fn an_unreadable_tmpdir_subtree_preserves_the_command_verdict() {
     let root = path.trim();
     assert!(result["exec"].get("tmpfs").is_none(), "{result}");
     assert!(root.starts_with("/tmp/"), "{root}");
+    // Another run may take the folder's name at once, so only this run's own folder tells.
     assert!(
-        !std::path::Path::new(root).exists(),
+        !std::path::Path::new(root).join("private").exists(),
         "{root} survived retirement"
     );
 }
