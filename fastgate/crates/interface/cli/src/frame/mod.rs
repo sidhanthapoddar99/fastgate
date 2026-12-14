@@ -24,6 +24,7 @@ pub(crate) mod usage_error;
 pub(crate) mod worker;
 mod wrapper;
 
+use crate::commands::cache::old_builds::AfterAnswer;
 use clap::ArgMatches;
 use clap::error::ErrorKind;
 use emit::Printed;
@@ -34,7 +35,7 @@ pub(crate) use worker::{LogDirectory, TargetJob, WorkerPlan};
 
 use events::{Foreground, Mode};
 use spec::{Ctx, Failure};
-use std::{cell::OnceCell, ffi::OsString, panic::AssertUnwindSafe};
+use std::{cell::OnceCell, ffi::OsString, panic::AssertUnwindSafe, sync::OnceLock};
 
 /// Replay this invocation with the plan the queue admitted.
 pub(crate) fn worker_args(plan: &WorkerPlan) -> std::io::Result<Vec<OsString>> {
@@ -153,7 +154,7 @@ pub(crate) fn main() -> std::process::ExitCode {
     if is_worker {
         stopped_worker::report_on_stop();
     }
-    let stream = OnceCell::new();
+    let (stream, after_answer) = (OnceCell::new(), OnceLock::new());
     panic::set_json(wants_json(&args));
     panic::install();
     let (printed, panics) = panic::guard(AssertUnwindSafe(|| {
@@ -161,7 +162,7 @@ pub(crate) fn main() -> std::process::ExitCode {
             &args,
             run_worker,
             address.as_ref(),
-            &stream,
+            (&stream, &after_answer),
             Some(cli_parse),
         )
     }));
@@ -189,6 +190,13 @@ pub(crate) fn main() -> std::process::ExitCode {
             code
         }
     };
+    if let Some(cleanup) = after_answer.into_inner()
+        && exit != events::INTERRUPTED
+    {
+        // The answer is out, so not even a crash in here may change the exit.
+        let clean = AssertUnwindSafe(|| cleanup.clean(panic::json()));
+        let _ = panic::guard(clean);
+    }
     std::process::ExitCode::from(exit)
 }
 
@@ -217,7 +225,7 @@ fn invoke(
     args: &[OsString],
     run_worker: Option<WorkerPlan>,
     address: Option<&fastgate_link::events::Endpoint>,
-    stream: &OnceCell<Foreground>,
+    (stream, after_answer): (&OnceCell<Foreground>, &OnceLock<AfterAnswer>),
     mut cli_parse: Option<fastgate_base::trace::SpanGuard>,
 ) -> Printed {
     let root = tree::tree();
@@ -251,7 +259,8 @@ fn invoke(
                 let command = path.unwrap_or_default().join(" ");
                 return emit::result(json, &command, Err(failure));
             }
-            dispatch(&root, &m, json, run_worker, address, stream)
+            let cells = (stream, after_answer);
+            dispatch(&root, &m, json, run_worker, address, cells)
         }
         Err(e) => {
             let path = path::path_in_args(&root, &words);
@@ -328,7 +337,7 @@ fn dispatch(
     json: bool,
     run_worker: Option<WorkerPlan>,
     address: Option<&fastgate_link::events::Endpoint>,
-    stream: &OnceCell<Foreground>,
+    (stream, after_answer): (&OnceCell<Foreground>, &OnceLock<AfterAnswer>),
 ) -> Printed {
     let Some((name, sub)) = m.subcommand() else {
         return bare(root, json);
@@ -361,6 +370,7 @@ fn dispatch(
         run_config: run_config.as_ref(),
         insight_receipts: None,
         event_address: address,
+        after_answer: run_worker.is_none().then_some(after_answer),
         run_worker,
         path: leaf_path(name, sub),
         root,

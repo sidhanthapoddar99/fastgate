@@ -38,7 +38,7 @@ use wire::{base, json_document, write_live};
 const MAX_WAITS: usize = 64;
 /// The most lines of failures a report shows when `--max-output` does not say.
 pub(crate) const MAX_OUTPUT: usize = 30;
-const INTERRUPTED: u8 = 130;
+pub(super) const INTERRUPTED: u8 = 130;
 /// The lines waiting for the writer: every case of a busy run goes to the log, and a line that
 /// does not fit is dropped rather than holding the run.
 const QUEUED_LINES: usize = 1 << 16;

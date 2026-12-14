@@ -5,6 +5,7 @@ use super::{
     plan::{Inputs, Mode, Selection},
     report::{Kept, Report, Row, TESTS},
 };
+use crate::commands::cache::old_builds::AfterAnswer;
 use crate::commands::{queue, run};
 use crate::frame::spec::{Ctx, Failure};
 use crate::runview::{self, Picked};
@@ -219,6 +220,8 @@ fn supervise(
     let tests = locked.selection.tests.as_ref().ok();
     let binding = limits::bind(&inputs.binding(tests)?, mode, coordinator.admission.cap);
     let empty = runview::named(&inputs.loaded, &[])?;
+    let targets = tests.map_or(&[][..], |picked| &picked.targets);
+    AfterAnswer::leave(ctx, &inputs.loaded, targets, (&home, &project));
     coordinator.run(
         tests.unwrap_or(&empty),
         binding,

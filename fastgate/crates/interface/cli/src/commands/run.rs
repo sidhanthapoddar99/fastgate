@@ -4,6 +4,7 @@
 use super::load_args::{
     self, BUDGET_VAR, CONFIG_DIR_VAR, CONFIG_VAR, HOME_VAR, TIER_VAR, load_args, set_arg,
 };
+use crate::commands::cache::old_builds::AfterAnswer;
 use crate::commands::queue::project::Checkout;
 use crate::frame::spec::EnvVar;
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
@@ -558,6 +559,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     let _setup = fastgate_base::trace::span("run_setup");
                     checkout::hold(opened)?
                 };
+                AfterAnswer::leave(ctx, loaded, &picked.targets, (home, &project));
                 return machine::launch(ctx, home, &queue, warnings, &work(&run_id));
             }
         }

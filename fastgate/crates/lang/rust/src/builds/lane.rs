@@ -24,7 +24,7 @@
 
 mod key;
 mod reasons;
-mod search;
+pub(super) mod search;
 
 use fastgate_base::fs::{atomic, file, flock, regular};
 use fastgate_base::time::{millis, now_ms};
@@ -163,6 +163,12 @@ impl Lanes {
 
     pub fn numbers(&self) -> Vec<u32> {
         self.names(|name| name.parse().ok())
+    }
+
+    /// The folder of each lane.
+    pub(super) fn dirs(&self) -> Vec<PathBuf> {
+        let numbers = self.numbers().into_iter();
+        numbers.map(|number| self.dir(number)).collect()
     }
 
     /// What is left of lanes whose removal did not end.
@@ -407,7 +413,7 @@ impl Lanes {
 }
 
 /// The lock of the lane at `dir` with the lock file's identity, or `None` when a run has it.
-fn locked(dir: &Path) -> Option<(File, (u64, u64))> {
+pub(super) fn locked(dir: &Path) -> Option<(File, (u64, u64))> {
     let lock = flock::open_lock_file(&dir.join(LOCK)).ok()?;
     lock.try_lock().ok()?;
     let id = file::id_from_file(&lock).ok()?;
@@ -551,6 +557,13 @@ fn wrapper(dir: &Path, id: &str) -> Result<(), String> {
         Err(why) if why.kind() != io::ErrorKind::AlreadyExists => Err(why.to_string()),
         _ => Ok(()),
     }
+}
+
+/// The ID of the checkout that each part of the lane at `dir` was made for, by the part's path below
+/// the build folder. What the last run made is not there yet.
+pub(super) fn owners(dir: &Path) -> BTreeMap<PathBuf, String> {
+    let state: Option<State> = read(&dir.join(STATE));
+    state.unwrap_or_default().made
 }
 
 /// Cargo's build folder in the lane at `dir`.

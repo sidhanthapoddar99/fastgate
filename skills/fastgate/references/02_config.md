@@ -272,6 +272,7 @@ fastgate chooses how to build. Change these keys only for the reason in the last
 | `[rust.test] threads` | none | you want fewer cases side by side |
 | `[rust.test.profile] debug` | `0`: no debug info | `"line-tables-only"` gives backtraces line numbers. `"project"` uses the value in `Cargo.toml` |
 | `[rust.test.profile] opt-level`, `codegen-units`, `incremental`, `split-debuginfo` | the project's own | you tune build time. `.dependencies` and `.package.<name>` tables do the same for other crates |
+| `[retention] clean-old-builds`, in the global config only | `true`: once a day a run removes old incremental builds from `target/` and the shared build folders (Linux) | `false` keeps every build that Cargo ever made there |
 | `[ram] budget`, in the global config only | off | the machine's owner wants Rust builds in memory. Ask first, because it takes memory from every project |
 
 - In a shared build, a package can get features that another target turns on, as in one `cargo test` over the workspace. A target whose `features` would change another target's tests builds alone.

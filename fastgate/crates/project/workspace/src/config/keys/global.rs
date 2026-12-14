@@ -147,6 +147,11 @@ pub struct RetentionSection {
     pub max_pass_bytes: u64,
     /// Bytes of old history and check memos to keep per project. Zero drops all history.
     pub max_trace_bytes: u64,
+    /// After a run that built Rust, at most once a day, remove the old versions that the compiler
+    /// keeps for incremental builds in the checkout's target folder and in the project's build
+    /// lanes: those that no build wrote for two days, never the newest eight of a crate. Linux
+    /// only.
+    pub clean_old_builds: bool,
 }
 
 impl Default for RetentionSection {
@@ -154,6 +159,7 @@ impl Default for RetentionSection {
         Self {
             max_pass_bytes: 512 << 20,
             max_trace_bytes: 64 << 20,
+            clean_old_builds: true,
         }
     }
 }

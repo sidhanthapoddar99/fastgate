@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 
 mod by_default;
 mod mixes;
+mod old_builds;
 mod refusals;
 mod upkeep;
 

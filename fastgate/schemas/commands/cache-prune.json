@@ -46,6 +46,24 @@
               }
             }
           }
+        },
+        "incremental_builds": {
+          "type": "array",
+          "description": "The old versions of incremental Rust builds in the checkout around the current folder. Empty with --project.",
+          "items": {
+            "type": "object",
+            "required": ["folder", "bytes", "versions", "busy", "unfinished"],
+            "properties": {
+              "folder": { "type": "string" },
+              "bytes": { "type": "integer", "minimum": 0 },
+              "versions": { "type": "integer", "minimum": 0 },
+              "busy": {
+                "type": "boolean",
+                "description": "Whether a build held the folder, so that its old versions stayed."
+              },
+              "unfinished": { "type": "boolean" }
+            }
+          }
         }
       },
       "if": {
@@ -61,7 +79,8 @@
       "then": {
         "required": [
           "applied",
-          "projects"
+          "projects",
+          "incremental_builds"
         ]
       }
     }

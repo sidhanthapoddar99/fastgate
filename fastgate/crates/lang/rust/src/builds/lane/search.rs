@@ -165,7 +165,7 @@ pub(super) fn remove_unit(unit: &Path) -> Result<(), String> {
 }
 
 /// Removes the file or folder at `path`, closed folders too. It follows no link.
-pub(super) fn remove(path: &Path) -> Result<(), String> {
+pub(in crate::builds) fn remove(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "linux")]
     let removed = fastgate_base::fs::tree::remove(path);
     #[cfg(not(target_os = "linux"))]
@@ -174,7 +174,7 @@ pub(super) fn remove(path: &Path) -> Result<(), String> {
 }
 
 /// The bytes of the files under `dir`.
-pub(super) fn bytes(dir: &Path) -> u64 {
+pub(in crate::builds) fn bytes(dir: &Path) -> u64 {
     let size = |(_, path, meta): Entry| match meta.is_dir() {
         true => bytes(&path),
         false => meta.len(),

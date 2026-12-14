@@ -180,6 +180,19 @@ impl Config {
         workspace: &Path,
         explicit: Option<&str>,
     ) -> Result<Vec<PathBuf>, String> {
+        let home = self.home.clone();
+        let mut paths = self.build_paths(cwd, workspace, explicit)?;
+        paths.extend(home);
+        Ok(paths)
+    }
+
+    /// The target folder, and the build folder when Cargo has another one for that.
+    pub(super) fn build_paths(
+        self,
+        cwd: &Path,
+        workspace: &Path,
+        explicit: Option<&str>,
+    ) -> Result<Vec<PathBuf>, String> {
         let target = explicit
             .map(|path| cwd.join(path))
             .or_else(|| self.target.map(Setting::literal))
@@ -190,7 +203,6 @@ impl Config {
             .transpose()?;
         let mut paths = vec![target];
         paths.extend(build);
-        paths.extend(self.home);
         Ok(paths)
     }
 

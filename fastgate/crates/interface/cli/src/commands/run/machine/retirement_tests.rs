@@ -12,6 +12,7 @@ fn finished(report: &str, ended: Ended, interrupted: bool) -> (u8, String) {
         live: None,
         run_config: None,
         insight_receipts: None,
+        after_answer: None,
         event_address: None,
         json: false,
         run_worker: None,

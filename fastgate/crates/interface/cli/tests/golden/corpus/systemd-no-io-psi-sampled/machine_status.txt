@@ -435,6 +435,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "retention.clean-old-builds",
+          "value": "true",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "retention.max-pass-bytes",
           "value": "536870912",
           "source": "built-in default",

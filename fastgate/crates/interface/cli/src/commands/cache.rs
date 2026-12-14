@@ -1,6 +1,7 @@
 //! Inspect and maintain this fastgate home's reusable results, builds and run artifacts.
 
 mod inspect;
+pub(crate) mod old_builds;
 
 use super::load_args::HOME_VAR;
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
@@ -36,7 +37,7 @@ pub(crate) const SPEC: Spec = Spec {
             examples: &[
                 Example {
                     run: "fastgate cache status",
-                    does: "Show retained results, build lanes, CMake builds and run artifacts",
+                    does: "Show retained results, build lanes, CMake builds, run artifacts and old Rust builds",
                 },
                 Example {
                     run: "fastgate cache status --project example --json",

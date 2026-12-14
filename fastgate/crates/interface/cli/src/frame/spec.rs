@@ -150,6 +150,9 @@ pub(crate) struct Ctx<'a> {
     pub(crate) insight_receipts:
         Option<&'a std::sync::Mutex<Vec<fastgate_analytics::insights::MemorySample>>>,
     pub(crate) event_address: Option<&'a fastgate_link::events::Endpoint>,
+    /// Where a command leaves the cleanup that follows its answer.
+    pub(crate) after_answer:
+        Option<&'a std::sync::OnceLock<crate::commands::cache::old_builds::AfterAnswer>>,
     /// `--json` was given: the frame prints one JSON document.
     pub json: bool,
     /// This invocation is the worker of an outer run; it must already be inside a lease.

@@ -98,6 +98,7 @@ An agent does not work alone in one checkout anymore. Several share one machine,
 - **One queue for every agent.** Ten agents can start tests at the same time. One queue shares the machine's cores and memory between all runs, so none of them crashes the others. `fastgate queue why` says what a waiting run waits for.
 - **Suites by name and dated skips.** Slow suites that agents should run only when asked, such as an end-to-end suite, live in `.fastgate/targets/`. `.fastgate/skip.toml` leaves one test out until a date, with a reason, and every run says so (Rust, pytest, CMake and per-file commands).
 - **Tests, lint, type checks and clean databases.** fastgate runs each language with your project's own tool. `fastgate gate` runs lint (rustfmt, Clippy, Ruff, Oxlint), type checks (tsc, mypy and more) and tests for your uncommitted changes in one go. One shared PostgreSQL server gives every test case a clean copy.
+- **Old Rust builds clean themselves up.** Cargo never removes the old incremental builds in `target/`. Once a day, after a run has given its answer, fastgate removes those that no build has used for at least two days, and it always keeps the newest eight of each crate (Linux). `[retention] clean-old-builds = false` in the global config turns it off.
 
 ## One screen for the person watching over them
 

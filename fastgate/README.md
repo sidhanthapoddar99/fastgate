@@ -148,6 +148,14 @@ caps, and the build lanes no run holds. It keeps refusal records. A byte cap of 
 under `[retention]` drops every entry of its kind. A build lane that no run took for
 30 days goes by itself at the end of the next `fastgate run`.
 
+On Linux, a run or a gate that built Rust also cleans Cargo's `incremental` folders, at
+most once a day for each build folder: the checkout's own, when it lies in the checkout,
+and the project's build lanes. It removes a crate's version when no build wrote it for two
+days, the profile was built in on two later days, and eight newer versions of that crate are there.
+It starts after the answer is printed, takes Cargo's own locks without waiting, and stops
+after about two seconds. `fastgate cache prune --apply` does the checkout's at once, and
+`[retention] clean-old-builds = false` turns the daily cleanup off.
+
 ### Retry-aware JUnit reports
 
 For a command target with `junit = true`, fastgate fails the run as flaky

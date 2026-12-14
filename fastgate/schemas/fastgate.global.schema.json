@@ -113,7 +113,8 @@
       "description": "Retention of reusable cache entries.",
       "default": {
         "max-pass-bytes": 536870912,
-        "max-trace-bytes": 67108864
+        "max-trace-bytes": 67108864,
+        "clean-old-builds": true
       }
     },
     "db": {
@@ -790,6 +791,11 @@
           "minimum": 0,
           "description": "Bytes of old history and check memos to keep per project. Zero drops all history.",
           "default": 67108864
+        },
+        "clean-old-builds": {
+          "type": "boolean",
+          "description": "After a run that built Rust, at most once a day, remove the old versions that the compiler\nkeeps for incremental builds in the checkout's target folder and in the project's build\nlanes: those that no build wrote for two days, never the newest eight of a crate. Linux\nonly.",
+          "default": true
         }
       },
       "description": "`[retention]`: retention in the fastgate home. Sizes are in bytes."

@@ -1,6 +1,6 @@
 //! Inspect results, build lanes, CMake builds and run artifacts, and retain all but the last.
 
-use super::{fault, policy};
+use super::{fault, old_builds, policy};
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_cache::maintenance;
 use fastgate_lang_cmake::folders;
@@ -46,9 +46,14 @@ pub(super) fn status(home: Option<&Home>, project: Option<&ProjectId>) -> Result
         row["cmake_builds"] = json!(cmake);
         rows.push(row);
     }
+    let of_projects = projects
+        .iter()
+        .filter_map(|it| Some(lanes(home?, &it.project)));
+    let builds = old_builds::status(&mut text, of_projects);
     Ok(Outcome::new()
         .text(with_empty_status(text))
-        .field("projects", rows))
+        .field("projects", rows)
+        .field("incremental_builds", builds))
 }
 
 fn lanes(home: &Home, project: &ProjectId) -> Lanes {
@@ -138,10 +143,20 @@ pub(super) fn prune(
             text.push_str("  Kept artifacts in use or with unverified retirement.\n");
         }
     }
+    // The checkout around the current folder may be another project's than the one that was named.
+    let mut builds = match project {
+        None => old_builds::prune(&mut text, apply),
+        Some(_) => Vec::new(),
+    };
+    let faults = builds
+        .iter_mut()
+        .flat_map(|it| std::mem::take(&mut it.failed));
+    stayed.extend(faults.map(|why| fault("prune", io::Error::other(why))));
     Ok(Outcome::new()
         .text(with_empty_status(text))
         .field("applied", apply)
         .field("projects", rows)
+        .field("incremental_builds", builds)
         .diagnostics(global.warnings)
         .diagnostics(stayed))
 }

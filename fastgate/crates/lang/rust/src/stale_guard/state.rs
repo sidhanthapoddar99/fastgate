@@ -26,6 +26,12 @@ const MAX_EXTRA_INPUTS: usize = 4096;
 
 static MARKER_SEQ: AtomicU64 = AtomicU64::new(0);
 
+/// Whether fastgate itself had Cargo build in `output_dir`.
+pub(crate) fn has_records(output_dir: &Path) -> bool {
+    let store = fs::symlink_metadata(store_dir(output_dir));
+    store.is_ok_and(|meta| meta.is_dir())
+}
+
 /// Nanosecond Unix timestamp `(seconds, subsec_nanos)`.
 pub(super) type Timestamp = (i64, i64);
 

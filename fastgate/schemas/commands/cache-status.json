@@ -49,6 +49,25 @@
               }
             }
           }
+        },
+        "incremental_builds": {
+          "type": "array",
+          "description": "What Cargo keeps to build a workspace's own crates again faster, in the checkout around the current folder and in the build lanes.",
+          "items": {
+            "type": "object",
+            "required": ["folder", "bytes", "versions", "old_bytes", "old_versions"],
+            "properties": {
+              "folder": { "type": "string" },
+              "bytes": { "type": "integer", "minimum": 0 },
+              "versions": { "type": "integer", "minimum": 0 },
+              "old_bytes": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "What a cleanup would remove now."
+              },
+              "old_versions": { "type": "integer", "minimum": 0 }
+            }
+          }
         }
       },
       "if": {
@@ -63,7 +82,8 @@
       },
       "then": {
         "required": [
-          "projects"
+          "projects",
+          "incremental_builds"
         ]
       }
     }

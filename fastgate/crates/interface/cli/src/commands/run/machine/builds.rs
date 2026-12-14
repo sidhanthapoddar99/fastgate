@@ -3,6 +3,7 @@
 //! every target. A lane the run's starter took for it comes first, then RAM.
 
 use super::{Lease, Work};
+use crate::commands::cache::old_builds::cargo_runs;
 use crate::commands::queue::project::Checkout;
 use crate::frame::{WorkerPlan, worker::BuildFolder};
 use fastgate_diag::Diagnostic;
@@ -13,7 +14,7 @@ use fastgate_queue::Queue;
 use fastgate_queue::builds::{Budget, Cache};
 use fastgate_schedule::schedule::Reason;
 use fastgate_store::{Area, CacheShare, Home, logs};
-use fastgate_workspace::config::{Config, Loaded, Run, RunKind, ShareBuilds};
+use fastgate_workspace::config::{Config, Loaded, ShareBuilds};
 use std::path::Path;
 use std::time::Instant;
 
@@ -96,17 +97,6 @@ pub(super) fn not_shared(config: &Config, why: &str) -> Option<Diagnostic> {
     );
     let asked = config.rust.share_builds == ShareBuilds::Always;
     asked.then(|| Diagnostic::warning(&BUILDS_NOT_SHARED, cause))
-}
-
-/// The runs of `targets` and their parts that build with Cargo.
-fn cargo_runs<'a>(config: &'a Config, targets: &[String]) -> Vec<&'a Run> {
-    let runs = targets.iter().filter_map(|name| config.runs.get(name));
-    runs.flat_map(|run| match &run.kind {
-        RunKind::Parts(parts) => cargo_runs(config, parts),
-        _ => vec![run],
-    })
-    .filter(|run| fastgate_lang_rust::builds::native(run))
-    .collect()
 }
 
 /// The folder of a run's builds, and the claim on it when it is in RAM.
