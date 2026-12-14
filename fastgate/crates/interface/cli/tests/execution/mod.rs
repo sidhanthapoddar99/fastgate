@@ -13,6 +13,7 @@ mod session_environment;
 mod stage_timers;
 mod steps;
 mod terminal;
+mod time_cap;
 mod verdict_cache;
 
 mod db_live;

@@ -31,6 +31,8 @@ pub(crate) struct LinuxHome {
     grace: Duration,
     /// The checks that read each producer's units' kill evidence once they retired.
     checks: Mutex<Vec<UnitCheck>>,
+    /// What the checks of units this home stopped itself said just before it stopped them.
+    stopped: Mutex<Vec<String>>,
 }
 
 impl From<LinuxHome> for HomeOs {
@@ -45,6 +47,7 @@ impl LinuxHome {
             slice,
             grace,
             checks: Mutex::new(Vec::new()),
+            stopped: Mutex::new(Vec::new()),
         }
     }
 
@@ -215,6 +218,10 @@ impl LinuxHome {
 
     pub(super) fn kill(&self) -> Result<(), String> {
         if let Some(slice) = &self.slice {
+            // The manager removes a stopped slice with its counts, so they are read before. A
+            // kill for memory that made the tree hang until its cap is counted by then.
+            let said = self.unread_checks();
+            lock(&self.stopped).extend(said);
             return if slice.kill() {
                 Ok(())
             } else {
@@ -229,6 +236,12 @@ impl LinuxHome {
     }
 
     pub(crate) fn read_checks(&self) -> Vec<String> {
+        let mut said = std::mem::take(&mut *lock(&self.stopped));
+        said.extend(self.unread_checks());
+        said
+    }
+
+    fn unread_checks(&self) -> Vec<String> {
         std::mem::take(&mut *lock(&self.checks))
             .into_iter()
             .filter_map(|check| check().err())

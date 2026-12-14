@@ -14,7 +14,8 @@ a home whose second number is newer than it.
 Each entry has one owner crate, named in parentheses, and only it writes there. Files are written to a
 temporary name, flushed, then renamed, so a reader never sees half a file. A project's ID is
 `general.id`, else one derived from the repository's git common folder, so every worktree of a repo
-shares it. Cargo build folders stay beside each checkout. The Go runner shares its trimmed build
+shares it. The main checkout keeps its own Cargo build folder. Linked worktrees take turns on
+shared ones at cache/<project>/lanes in this home. The Go runner shares its trimmed build
 cache at cache/<project>/go in this home. The CMake runner builds at cache/<project>/cmake, in one
 folder for each checkout and each set of options.
 

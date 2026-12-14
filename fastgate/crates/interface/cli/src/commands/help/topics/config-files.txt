@@ -43,8 +43,8 @@ The packages array accepts Go package patterns and defaults to ["./..."].
 fastgate inventories Go's top-level tests, examples and fuzz targets. Use --filter
 for a substring or --case with the import path, a space and the test name.
 Subtests count towards their parent's result. A selected case needs a passing result.
-The runner keeps Go's vet settings and disables Go's test-result reuse. It trims source
-paths by default to share build artifacts across worktrees. Set trimpath = false to
+The runner keeps Go's vet settings, and Go reuses its own results for packages that did not
+change. --no-cache runs them fresh. It trims source paths by default to share build artifacts across worktrees. Set trimpath = false to
 keep absolute source paths. A -trimpath flag in target or inherited GOFLAGS takes
 precedence. Set GOCACHE in the target or process environment to choose another build
 cache. Run with --why to see the build cache and trimpath decisions.
