@@ -62,6 +62,13 @@ pub(crate) fn reason(r: &Reason) -> String {
             Some(from) => format!("{path}: Cargo package `{package}` depends on `{from}`"),
             None => format!("{path}: shared Cargo input reaches package `{package}`"),
         },
+        Why::CargoReader {
+            package, pattern, ..
+        } => format!(
+            "{path}: `data-readers` says that Cargo package `{package}` reads `{}`",
+            pattern.glob
+        ),
+        Why::CargoEvery { because } => format!("{path}: every package runs: {because}"),
         Why::CargoGraphUnavailable => {
             "Cargo metadata was unavailable, so the Rust target is included".into()
         }

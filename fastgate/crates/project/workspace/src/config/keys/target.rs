@@ -144,6 +144,16 @@ pub struct TargetDef {
     /// For a Rust runner: whether cases marked `#[ignore]` run.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_ignored: Option<RunIgnored>,
+    /// For a Rust target: which other packages read a data file of a package, each glob with its
+    /// readers. A reader is a package, as `"api"`, or one integration test of it, as
+    /// `"api --test fixtures"`. Set, even empty, it promises that every other file in a package is
+    /// read by that package and the packages built from it alone, so a run over a change that
+    /// holds such files leaves the others out. Without it, such a change runs every package.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schema", schemars(extend("additionalProperties" = {
+        "type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}
+    })))]
+    pub data_readers: Option<BTreeMap<String, Sourced<Vec<Sourced<String>>>>>,
     /// For a Rust runner: Cargo's build folder, relative to the project root. Defaults to
     /// what Cargo picks.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -104,6 +104,14 @@ pub enum Why {
         from: Option<String>,
         package: String,
     },
+    /// The Rust target says that `package` reads the changed data file, which `from` holds.
+    CargoReader {
+        from: Option<String>,
+        package: String,
+        pattern: Pattern,
+    },
+    /// The changed file takes every package of a Rust target that says who reads its data files.
+    CargoEvery { because: &'static str },
     /// Cargo's inventory could not be read, so include the automatic Rust target.
     CargoGraphUnavailable,
     /// No change set was given: the full run is every default target.

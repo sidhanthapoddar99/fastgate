@@ -2,26 +2,28 @@
 //! declared workspace dependencies, and the advisory hints from tracked manifests.
 
 mod catalog;
+mod dependencies;
 mod graph;
 pub mod hints;
 mod known;
+pub mod readers;
+mod scope;
 
 pub use known::{answers, receive};
+pub use scope::{Scopes, scope_changed, scoped_runs};
 
 use catalog::Catalog;
-use fastgate_workspace::config::{Loaded, Run, RunKind, RustBuild, RustScope};
+use fastgate_workspace::config::{Loaded, RunKind, RustBuild};
 use fastgate_workspace::select::{
     Changes, Outcome, Plan, Planned, Reason, Rung, SelectionKind, Why,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 struct ChangedPath<'a> {
     name: &'a str,
     absolute: PathBuf,
 }
-
-pub type Scopes = BTreeMap<String, RustScope>;
 
 pub fn widen(
     loaded: &Loaded,
@@ -66,64 +68,6 @@ impl<'a> Widen<'a> {
         }
         plan
     }
-}
-
-pub fn scope_changed(
-    loaded: &Loaded,
-    changes: &Changes,
-    outside: &Path,
-    mut plan: Plan,
-) -> (Plan, Scopes) {
-    let paths = changed_paths(&loaded.root, changes, Some(outside));
-    let Some(first) = paths.first().map(|change| change.name) else {
-        return (plan, Scopes::new());
-    };
-    // Any other input can change the recipe or reach an unmodeled dependency.
-    let narrow = paths.len() == changes.paths.len() + changes.outside.len()
-        && paths
-            .iter()
-            .all(|change| change.absolute.extension().is_some_and(|ext| ext == "rs"))
-        && loaded
-            .config
-            .runs
-            .values()
-            .any(|run| automatic_scope(run).is_some());
-    let mut catalog = Catalog::new(&loaded.root, paths, narrow);
-    widen_tests(loaded, &mut plan, &mut catalog, first);
-    let scopes = if narrow {
-        loaded
-            .config
-            .runs
-            .iter()
-            .filter_map(|(name, run)| {
-                let build = automatic_scope(run)?;
-                let (graph, manifest) = catalog.for_manifest(&build.manifest_declared, true);
-                Some((name.clone(), graph?.scope(&manifest)?))
-            })
-            .collect()
-    } else {
-        Scopes::new()
-    };
-    (plan, scopes)
-}
-
-fn automatic_scope(run: &Run) -> Option<&RustBuild> {
-    let RunKind::Rust(rust) = &run.kind else {
-        return None;
-    };
-    let build = &rust.build;
-    // Cargo interprets features and target selectors relative to the configured package
-    // set. Keep the exact selection when the user gives any of these options.
-    (build.packages.is_empty()
-        && build.features.is_empty()
-        && build.targets.is_default()
-        && !rust.doc_only
-        && rust.filter.is_none()
-        && run.cwd.is_none()
-        && run.env.is_empty()
-        && run.wrap.is_empty()
-        && run.needs.is_empty())
-    .then_some(build)
 }
 
 fn widen_tests(loaded: &Loaded, plan: &mut Plan, catalog: &mut Catalog<'_>, path: &str) {
@@ -241,6 +185,16 @@ fn changed_paths<'a>(
     changes: &'a Changes,
     outside: Option<&Path>,
 ) -> Vec<ChangedPath<'a>> {
+    let mut paths = all_paths(root, changes, outside);
+    paths.retain(|change| cargo_input(&change.absolute));
+    paths
+}
+
+fn all_paths<'a>(
+    root: &Path,
+    changes: &'a Changes,
+    outside: Option<&Path>,
+) -> Vec<ChangedPath<'a>> {
     changes
         .paths
         .iter()
@@ -252,14 +206,25 @@ fn changed_paths<'a>(
             let absolute = outside_path(root, Path::new(name), outside)?;
             Some(ChangedPath { name, absolute })
         }))
-        .filter(|change| cargo_input(&change.absolute))
         .map(|mut change| {
-            if let Ok(path) = fastgate_base::path::canonical(&change.absolute) {
-                change.absolute = path;
-            }
+            let resolved = if cargo_input(&change.absolute) {
+                fastgate_base::path::canonical(&change.absolute).ok()
+            } else {
+                in_real_folder(&change.absolute)
+            };
+            change.absolute = resolved.unwrap_or(change.absolute);
             change
         })
         .collect()
+}
+
+/// `path` with the links in its folders resolved. A link itself is the changed file, so it stays,
+/// and a removed folder has none.
+fn in_real_folder(path: &Path) -> Option<PathBuf> {
+    path.ancestors().skip(1).find_map(|folder| {
+        let real = fastgate_base::path::canonical(folder).ok()?;
+        Some(real.join(path.strip_prefix(folder).ok()?))
+    })
 }
 
 fn outside_path(root: &Path, mut path: &Path, git: Option<&Path>) -> Option<PathBuf> {
@@ -293,22 +258,4 @@ fn cargo_settings_dir(path: &Path) -> Option<&Path> {
             .and_then(Path::parent),
         _ => None,
     }
-}
-
-/// The runs of the leaves `scopes` narrows, each a copy of the config's run with its scope
-/// applied, for a run to use in place of the config's. Each keeps the target's whole build as its
-/// group, to take its tests from when the build folder already holds it.
-pub fn scoped_runs(runs: &BTreeMap<String, Run>, scopes: &Scopes) -> BTreeMap<String, Run> {
-    scopes
-        .iter()
-        .filter_map(|(name, scope)| {
-            let mut run = runs.get(name)?.clone();
-            if let RunKind::Rust(settings) = &mut run.kind {
-                let whole = crate::builds::group::whole(name, &settings.build);
-                scope.apply_to(&mut settings.build);
-                settings.build.group = Some(Box::new(whole));
-            }
-            Some((name.clone(), run))
-        })
-        .collect()
 }

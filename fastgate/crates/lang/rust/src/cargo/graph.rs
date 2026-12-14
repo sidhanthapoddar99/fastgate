@@ -1,10 +1,13 @@
-//! Package ownership and reverse dependency reach from Cargo's declarations.
+//! What a change reaches in one workspace: the targets and the packages to run.
 
-use super::{ChangedPath, cargo_settings_dir};
+use super::ChangedPath;
+use super::dependencies::{Dependencies, Integration, Reach, member};
+use super::scope::every;
 use crate::metadata::graph::{Metadata, Package};
-use fastgate_workspace::config::RustScope;
+use fastgate_diag::{Diagnostic, codes::select::DATA_READER_MISSING};
+use fastgate_workspace::config::{DataReaders, RustScope};
 use fastgate_workspace::select::{Reason, Why};
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 pub(super) struct Graph {
@@ -17,15 +20,31 @@ pub(super) struct Graph {
     integration: Option<Integration>,
 }
 
-#[derive(Clone)]
-struct Reach {
-    changed: String,
-    owner: Option<String>,
+/// What a target runs for a change, and why it runs more than Cargo's own graph asks for.
+#[derive(Default)]
+pub(super) struct Scoped {
+    /// `None` for every package.
+    pub(super) scope: Option<RustScope>,
+    pub(super) reasons: Vec<Reason>,
 }
 
-struct Integration {
-    package: String,
-    test: String,
+impl From<Option<RustScope>> for Scoped {
+    fn from(scope: Option<RustScope>) -> Self {
+        Self {
+            scope,
+            reasons: Vec::new(),
+        }
+    }
+}
+
+impl Scoped {
+    /// Every package, because of `path`.
+    pub(super) fn every(path: &str, because: &'static str) -> Self {
+        Self {
+            scope: None,
+            reasons: vec![every(path, because)],
+        }
+    }
 }
 
 impl Graph {
@@ -65,6 +84,7 @@ impl Graph {
                 Reach {
                     changed: changes[0].name.to_owned(),
                     owner: Some(package.name.clone()),
+                    reads: None,
                 },
             )]
             .into()
@@ -110,14 +130,8 @@ impl Graph {
             .iter()
             .filter(|package| self.configured(package, manifest, specs, workspace))
             .find_map(|package| {
-                let reach = self.reached.get(package.manifest_path.parent()?)?;
-                Some(Reason {
-                    path: Some(reach.changed.clone()),
-                    why: Why::CargoGraph {
-                        from: reach.owner.clone(),
-                        package: package.name.clone(),
-                    },
-                })
+                let reach = reaches(&self.reached, package)?;
+                Some(reason(package, reach))
             })
     }
 
@@ -137,16 +151,61 @@ impl Graph {
                 test: integration.test.clone(),
             });
         }
-        let packages: BTreeSet<_> = members
-            .filter(|package| {
-                package
-                    .manifest_path
-                    .parent()
-                    .is_some_and(|dir| self.reached.contains_key(dir))
-            })
-            .map(|package| package.name.clone())
+        packages(members.filter(|package| reaches(&self.reached, package).is_some()))
+    }
+
+    /// The same for a change that also holds `data` files, whose readers `readers` names.
+    pub(super) fn scope_with_data(
+        &self,
+        manifest: &Path,
+        data: &[ChangedPath<'_>],
+        readers: &DataReaders,
+    ) -> Scoped {
+        if !self.precise || (manifest == self.root_manifest && !self.has_root_defaults) {
+            return Scoped::default();
+        }
+        let Some(dependencies) = Dependencies::new(&self.inventory) else {
+            return Scoped::default();
+        };
+        let data = match dependencies.readers(&self.inventory, data, readers) {
+            Ok(data) => data,
+            Err(stray) => {
+                return Scoped::every(stray, "no Cargo package holds it, so it can reach them all");
+            }
+        };
+        let members: Vec<_> = self
+            .inventory
+            .packages
+            .iter()
+            .filter(|package| self.configured(package, manifest, &[], false))
             .collect();
-        (!packages.is_empty()).then(|| RustScope::Packages(packages.into_iter().collect()))
+        let reasons = members
+            .iter()
+            .filter(|package| reaches(&self.reached, package).is_none())
+            .filter_map(|package| Some(reason(package, reaches(&data, package)?)))
+            .collect();
+        let scope = packages(members.into_iter().filter(|package| {
+            reaches(&self.reached, package).is_some() || reaches(&data, package).is_some()
+        }));
+        Scoped { scope, reasons }
+    }
+
+    /// An error for each reader that names no member of the workspace, or no test of it.
+    pub(super) fn missing(&self, readers: &DataReaders) -> Vec<Diagnostic> {
+        let named = readers.entries().flat_map(|(_, readers)| readers);
+        named
+            .filter_map(|reader| {
+                let cause = match (member(&self.inventory, reader), &reader.test) {
+                    (None, _) => format!("the workspace has no package `{}`", reader.package),
+                    (Some(package), Some(test)) if !has_test(package, test) => {
+                        format!("the package `{}` has no test `{test}`", reader.package)
+                    }
+                    _ => return None,
+                };
+                let cause = format!("`data-readers` names a reader that is not there: {cause}");
+                Some(Diagnostic::error(&DATA_READER_MISSING, cause).at(reader.source.clone()))
+            })
+            .collect()
     }
 
     fn configured(
@@ -188,6 +247,35 @@ impl Graph {
     }
 }
 
+fn reaches<'a>(reached: &'a BTreeMap<PathBuf, Reach>, package: &Package) -> Option<&'a Reach> {
+    reached.get(package.manifest_path.parent()?)
+}
+
+fn reason(package: &Package, reach: &Reach) -> Reason {
+    let (from, package) = (reach.owner.clone(), package.name.clone());
+    Reason {
+        path: Some(reach.changed.clone()),
+        why: match reach.reads.clone() {
+            Some(pattern) => Why::CargoReader {
+                from,
+                package,
+                pattern,
+            },
+            None => Why::CargoGraph { from, package },
+        },
+    }
+}
+
+fn packages<'a>(chosen: impl Iterator<Item = &'a Package>) -> Option<RustScope> {
+    let names: BTreeSet<_> = chosen.map(|package| package.name.clone()).collect();
+    (!names.is_empty()).then(|| RustScope::Packages(names.into_iter().collect()))
+}
+
+fn has_test(package: &Package, test: &str) -> bool {
+    let mut targets = package.targets.iter();
+    targets.any(|target| target.name == test && target.kind.as_slice() == ["test"])
+}
+
 fn matches_spec(package: &Package, spec: &str) -> bool {
     spec == package.name
         || spec == package.id
@@ -215,192 +303,4 @@ fn normalize_paths(inventory: &mut Metadata) {
             canonicalize(&mut target.src_path);
         }
     }
-}
-
-#[derive(Default)]
-struct Dependencies<'a> {
-    owners: BTreeMap<&'a Path, &'a str>,
-    consumers: BTreeMap<&'a Path, Vec<&'a Path>>,
-    entry_points: BTreeMap<&'a Path, Vec<&'a Path>>,
-    package_roots: BTreeSet<&'a Path>,
-}
-
-impl<'a> Dependencies<'a> {
-    fn new(inventory: &'a Metadata) -> Option<Self> {
-        let paths: BTreeMap<_, _> = inventory
-            .packages
-            .iter()
-            .map(|p| Some((p.id.as_str(), p.manifest_path.parent()?)))
-            .collect::<Option<_>>()?;
-        let mut graph = Self::default();
-        for package in inventory
-            .packages
-            .iter()
-            .filter(|package| package.source.is_none())
-        {
-            let dir = paths[package.id.as_str()];
-            graph.owners.insert(dir, &package.name);
-            graph.package_roots.insert(dir);
-            for target in &package.targets {
-                graph
-                    .entry_points
-                    .entry(&target.src_path)
-                    .or_default()
-                    .push(dir);
-            }
-        }
-        if let Some(resolve) = &inventory.resolve {
-            // Resolve names and edges by Cargo's package IDs, including renamed dependencies,
-            // build/dev dependencies, and paths through non-workspace crates.
-            let nodes: BTreeSet<_> = resolve.nodes.iter().map(|node| node.id.as_str()).collect();
-            if !inventory
-                .workspace_members
-                .iter()
-                .all(|id| nodes.contains(id.as_str()))
-            {
-                return None;
-            }
-            for node in &resolve.nodes {
-                let dir = *paths.get(node.id.as_str())?;
-                for dependency in &node.dependencies {
-                    let path = *paths.get(dependency.as_str())?;
-                    graph.consumers.entry(path).or_default().push(dir);
-                }
-            }
-        } else {
-            let workspace: BTreeMap<_, _> = inventory
-                .packages
-                .iter()
-                .map(|package| (package.name.as_str(), paths[package.id.as_str()]))
-                .collect();
-            for package in &inventory.packages {
-                let dir = paths[package.id.as_str()];
-                for dep in &package.dependencies {
-                    if let Some(path) = dep
-                        .path
-                        .as_deref()
-                        .or_else(|| workspace.get(dep.name.as_str()).copied())
-                    {
-                        graph.owners.entry(path).or_insert(&dep.name);
-                        graph.consumers.entry(path).or_default().push(dir);
-                    }
-                }
-            }
-        }
-        Some(graph)
-    }
-
-    fn maps(&self, path: &Path) -> bool {
-        if !path.extension().is_some_and(|extension| extension == "rs") {
-            return false;
-        }
-        if self.entry_points.contains_key(path) {
-            return true;
-        }
-        // Stop at a nested Cargo package absent from the metadata rather than credit its
-        // changes to the nearest workspace ancestor.
-        path.ancestors()
-            .skip(1)
-            .find(|dir| self.package_roots.contains(dir) || dir.join("Cargo.toml").is_file())
-            .is_some_and(|dir| self.package_roots.contains(dir))
-    }
-
-    fn integration(
-        &self,
-        inventory: &Metadata,
-        changes: &[ChangedPath<'_>],
-    ) -> Option<Integration> {
-        let [path] = changes else {
-            return None;
-        };
-        let [dir] = self.entry_points.get(path.absolute.as_path())?.as_slice() else {
-            return None;
-        };
-        let package = inventory.packages.iter().find(|package| {
-            inventory.workspace_members.contains(&package.id)
-                && package.manifest_path.parent() == Some(*dir)
-        })?;
-        let target = package
-            .targets
-            .iter()
-            .find(|target| target.src_path == path.absolute)?;
-        if target.kind.as_slice() != ["test"] || !target.required_features.is_empty() {
-            return None;
-        }
-        Some(Integration {
-            package: package.id.clone(),
-            test: target.name.clone(),
-        })
-    }
-
-    fn affected(
-        &self,
-        inventory: &Metadata,
-        changes: &[ChangedPath<'_>],
-    ) -> BTreeMap<PathBuf, Reach> {
-        let mut reached = BTreeMap::new();
-        let root = &inventory.workspace_root;
-        for path in changes {
-            let owner = path
-                .absolute
-                .ancestors()
-                .find(|dir| self.owners.contains_key(dir));
-            let entry_points = self
-                .entry_points
-                .get(path.absolute.as_path())
-                .into_iter()
-                .flatten()
-                .copied();
-            let unknown_source = path.absolute.starts_with(root)
-                && path
-                    .absolute
-                    .extension()
-                    .is_some_and(|extension| extension == "rs")
-                && !self.maps(&path.absolute);
-            if unknown_source || shared_input(root, &path.absolute, owner.is_some()) {
-                for package in inventory
-                    .packages
-                    .iter()
-                    .filter(|package| inventory.workspace_members.contains(&package.id))
-                {
-                    let dir = package.manifest_path.parent().expect("verified manifest");
-                    reached.entry(dir.to_path_buf()).or_insert_with(|| Reach {
-                        changed: path.name.to_owned(),
-                        owner: None,
-                    });
-                }
-            } else {
-                for dir in owner.into_iter().chain(entry_points) {
-                    self.reach(dir, path.name, &mut reached);
-                }
-            }
-        }
-        reached
-    }
-
-    fn reach(&self, start: &Path, changed: &str, reached: &mut BTreeMap<PathBuf, Reach>) {
-        let mut pending = VecDeque::from([start]);
-        while let Some(dir) = pending.pop_front() {
-            let std::collections::btree_map::Entry::Vacant(slot) = reached.entry(dir.to_path_buf())
-            else {
-                continue;
-            };
-            slot.insert(Reach {
-                changed: changed.to_owned(),
-                owner: Some(self.owners[start].to_owned()),
-            });
-            pending.extend(self.consumers.get(dir).into_iter().flatten().copied());
-        }
-    }
-}
-
-fn shared_input(root: &Path, path: &Path, owned: bool) -> bool {
-    if path == root.join("Cargo.toml") || path == root.join("Cargo.lock") {
-        return true;
-    }
-    if !owned && path.starts_with(root) && path.ends_with("Cargo.toml") {
-        // A removed member's manifest can be absent from the current graph.
-        return true;
-    }
-    cargo_settings_dir(path).is_some_and(|folder| root.starts_with(folder))
 }

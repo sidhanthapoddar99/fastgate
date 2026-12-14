@@ -213,6 +213,7 @@ mod tests {
                 },
                 run_ignored: Default::default(),
                 threads: None,
+                data_readers: None,
                 doc_only: true,
                 filter: None,
                 case_wrap: Vec::new(),

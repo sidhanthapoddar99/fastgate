@@ -241,7 +241,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Each reaches step after the owner, ending with the target. For cargo-graph, this contains the reached Cargo package and owner names the changed package when known."
+          "description": "Each reaches step after the owner, ending with the target. For cargo-graph, this contains the reached Cargo package and owner names the changed package when known; it is empty when the path takes every package."
         },
         "pattern": {
           "oneOf": [
@@ -252,7 +252,7 @@
               "type": "null"
             }
           ],
-          "description": "The target's reads glob, for kind reads."
+          "description": "The target's reads glob, for kind reads, or the data-readers glob that names the package, for kind cargo-graph."
         }
       }
     },

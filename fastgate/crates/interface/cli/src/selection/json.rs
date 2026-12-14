@@ -76,6 +76,18 @@ pub(crate) fn reason(r: &Reason) -> Value {
                 std::slice::from_ref(package),
                 None,
             ),
+            Why::CargoReader {
+                from,
+                package,
+                pattern: p,
+            } => (
+                "cargo-graph",
+                None,
+                from.as_deref(),
+                std::slice::from_ref(package),
+                Some(pattern(p)),
+            ),
+            Why::CargoEvery { .. } => ("cargo-graph", None, None, &[], None),
             Why::CargoGraphUnavailable => ("cargo-graph-unavailable", None, None, &[], None),
             Why::FullRun => ("full-run", None, None, &[], None),
             Why::Follows { name } => ("follows", None, Some(name.as_str()), &[], None),

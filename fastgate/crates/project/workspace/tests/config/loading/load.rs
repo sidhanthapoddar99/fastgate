@@ -627,15 +627,15 @@ fn an_oxlint_lint_unit_refuses_type_check_only_mode() {
 /// Every key only some runners read, set on one target of each runner.
 #[test]
 fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
-    let every = "command = ['x']\nper-file = { files = ['x'], command = ['x', '{file}'] }\njunit = true\nmanifest = 'x'\npackages = ['x']\ntrimpath = true\nfeatures = ['x']\nfilter = 'x'\nrun-ignored = 'all'\ntarget-dir = 'x'\nwrap = ['x']\ncase-wrap = ['x']\ndatabase = 'x'\nenv = { X = 'x' }\nbudget = '1s'\ntimeout = '1m'\nneeds = ['x']\nparts = ['x']\nthreads = 1\nlib = true\nbins = true\ntests = true\ntest = ['x']\ndoc = true\nprofile = 'x'\ncwd = 'x'\nroot = 'x'\npaths = ['x']\nlauncher = ['x']\nexecutable = 'x'\nversion = '1.0.0'\nproject-file = 'x'\nargs = ['x']\n";
-    let tool = "command per-file junit manifest packages trimpath features filter run-ignored target-dir wrap case-wrap database env budget needs parts threads lib bins tests test doc profile";
+    let every = "command = ['x']\nper-file = { files = ['x'], command = ['x', '{file}'] }\njunit = true\nmanifest = 'x'\npackages = ['x']\ntrimpath = true\nfeatures = ['x']\nfilter = 'x'\nrun-ignored = 'all'\ndata-readers = { 'x' = ['x'] }\ntarget-dir = 'x'\nwrap = ['x']\ncase-wrap = ['x']\ndatabase = 'x'\nenv = { X = 'x' }\nbudget = '1s'\ntimeout = '1m'\nneeds = ['x']\nparts = ['x']\nthreads = 1\nlib = true\nbins = true\ntests = true\ntest = ['x']\ndoc = true\nprofile = 'x'\ncwd = 'x'\nroot = 'x'\npaths = ['x']\nlauncher = ['x']\nexecutable = 'x'\nversion = '1.0.0'\nproject-file = 'x'\nargs = ['x']\n";
+    let tool = "command per-file junit manifest packages trimpath features filter run-ignored data-readers target-dir wrap case-wrap database env budget needs parts threads lib bins tests test doc profile";
     let tools = [
         "ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt",
     ];
     let tests = [
         (
             "command",
-            "manifest packages features filter run-ignored target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap database profile",
+            "manifest packages features filter run-ignored data-readers target-dir root paths launcher executable version project-file args parts trimpath lib bins tests test doc case-wrap database profile",
         ),
         (
             "rust",
@@ -643,11 +643,11 @@ fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
         ),
         (
             "go",
-            "command junit manifest features filter run-ignored target-dir root paths launcher executable version project-file args parts per-file lib bins tests test doc case-wrap database profile",
+            "command junit manifest features filter run-ignored data-readers target-dir root paths launcher executable version project-file args parts per-file lib bins tests test doc case-wrap database profile",
         ),
         (
             "parts",
-            "command junit manifest packages features filter run-ignored target-dir wrap cwd env budget timeout threads root paths launcher executable version project-file args per-file trimpath lib bins tests test doc case-wrap database profile",
+            "command junit manifest packages features filter run-ignored data-readers target-dir wrap cwd env budget timeout threads root paths launcher executable version project-file args per-file trimpath lib bins tests test doc case-wrap database profile",
         ),
     ];
     for (runner, refused) in tests.into_iter().chain(tools.map(|name| (name, tool))) {
@@ -666,6 +666,37 @@ fn a_key_the_runner_does_not_read_is_refused_in_a_fixed_order() {
             .map(|fault| fault.cause.clone())
             .collect();
         assert_eq!(found, refused.split(' ').map(why).collect::<Vec<_>>());
+    }
+}
+
+#[test]
+fn a_data_reader_is_a_package_or_one_test_of_it() {
+    let load = |entry: &str| {
+        let text = format!("[target.t]\nrunner = 'rust'\n[target.t.data-readers]\n{entry}\n");
+        Setup::new(&[("fastgate.toml", &text)], &[]).load(&[], &[])
+    };
+    for entry in [
+        "",
+        "'a/data/**' = ['api']",
+        "'a/data/**' = ['api', 'web --test fixtures']",
+    ] {
+        assert!(load(entry).is_ok(), "{entry}");
+    }
+    for (entry, says) in [
+        ("'a/**' = []", "names at least one reader"),
+        ("'a/**' = ['']", "is no reader"),
+        ("'a/**' = ['--workspace']", "is no reader"),
+        ("'a/**' = ['api --test']", "is no reader"),
+        ("'a/**' = ['api --lib x']", "is no reader"),
+        ("'a/**' = ['api --test a b']", "is no reader"),
+        ("'a/[' = ['api']", "a/["),
+    ] {
+        let faults = load(entry).expect_err(entry);
+        let [fault] = &faults[..] else {
+            panic!("{entry}: {faults:#?}")
+        };
+        assert!(fault.cause.contains(says), "{entry}: {}", fault.cause);
+        assert_eq!(fault.location.as_ref().unwrap().line, Some(4), "{entry}");
     }
 }
 

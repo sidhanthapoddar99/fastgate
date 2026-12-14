@@ -106,6 +106,9 @@ pub(super) fn findings(
         .all(|note| note.severity != fastgate_diag::Severity::Error);
     diagnostics.extend(loaded.warnings.iter().cloned());
     diagnostics.extend(tree);
+    if git_ok {
+        diagnostics.extend(fastgate_lang_rust::cargo::readers::check(loaded, tracked));
+    }
     let mut hints = fastgate_lang_rust::cargo::hints::hints(&loaded.root, tracked);
     hints.extend(retry_hints(&loaded.config.runs));
     hints.extend(fastgate_workspace::select::without_rules(

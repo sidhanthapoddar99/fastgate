@@ -299,7 +299,8 @@ pub(super) fn changed_from(
         let (plan, scopes) = if rung == Rung::Test && inputs.is_empty() {
             only_go_source = changed.skipped_untracked == 0
                 && fastgate_lang_go::changes_only_source(&loaded.config, &changes);
-            fastgate_lang_rust::cargo::scope_changed(loaded, &changes, &repo.top, plan)
+            fastgate_lang_rust::cargo::scope_changed(loaded, &changes, &repo.top, tracked, plan)
+                .map_err(Failure)?
         } else {
             (
                 fastgate_lang_rust::cargo::widen(

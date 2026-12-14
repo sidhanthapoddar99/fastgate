@@ -182,7 +182,9 @@ fn planned(
             Why::Owner { .. }
             | Why::Selects { .. }
             | Why::Follows { .. }
-            | Why::CargoGraph { .. } => false,
+            | Why::CargoGraph { .. }
+            | Why::CargoReader { .. }
+            | Why::CargoEvery { .. } => false,
         });
     Ok(UnitPick::new(unit.name, full))
 }

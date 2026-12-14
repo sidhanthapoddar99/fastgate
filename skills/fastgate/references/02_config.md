@@ -112,7 +112,7 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 
 | `runner` | Runs | Keys you usually set |
 |---|---|---|
-| `rust` | Cargo tests, each case judged on its own | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `run-ignored`, `database`, `case-wrap` (a command before each case) |
+| `rust` | Cargo tests, each case judged on its own | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `run-ignored`, `database`, `case-wrap` (a command before each case), `data-readers` (§ Which packages a changed data file runs) |
 | `go` | `go test`, each top-level test, example and fuzz target judged on its own | `packages` (default `["./..."]`), `cwd`, `trimpath` |
 | `pytest` | the project's own pytest, in groups of test files side by side | `cwd`, `paths` (default: what pytest collects), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process |
 | `cmake` | a CMake project's CTest tests, built in a folder of fastgate's own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `args` (words for CTest, such as `["-LE", "slow"]`) |
@@ -284,6 +284,30 @@ fastgate chooses how to build. Change these keys only for the reason in the last
 - A run waits up to 15 minutes for a shared build folder, and then builds in its own. Its output names the run that holds the folder. `fastgate gate` does not wait for one.
 - Each target's row in `--json` says where it built in `build_placement` (`disk`, `ram`, `lane`, `mixed`), and why in `build_placement_reason`. `lane` is a shared folder.
 
+### Which packages a changed data file runs
+
+A run over a change runs the packages that an edit to Rust source reaches. A snapshot, a fixture or a page inside a package is not Rust source, and fastgate cannot see which tests read it. So such a change runs every package, until the target says who reads those files:
+
+```toml
+[target.rust]
+runner = "rust"
+
+[target.rust.data-readers]
+"crates/parser/fixtures/**" = ["formatter", "checker --test corpus"]
+```
+
+Each line is a glob, relative to the project root, and the packages that read those files. The table, even an empty one, is a promise: **every other file inside a package is read only by that package and the packages built from it.** A changed file in `crates/parser/` then runs `parser` and the packages that depend on it, and one in its `fixtures/` runs the readers too.
+
+- `"formatter"` adds the package and the packages that depend on it.
+- `"checker --test corpus"` says that only the integration test `corpus` of `checker` reads the files. It adds `checker` alone, because no package is built from a test. Use it when you can, because the packages that depend on a reader are often most of the test time.
+- Leave out a reader that already depends on the package with the files. It runs anyway.
+- Every package still runs for a change to `Cargo.toml`, `Cargo.lock`, the toolchain file or `.cargo/config.toml`, or to a file outside every package. To leave out a file outside them that no test reads, such as `docs/**`, give it an `ignore` rule.
+- Both names of a moved file count.
+- A glob that matches no file, and a package or a test that does not exist, stop the run and `fastgate check` with exit 2 (FG4015), because the readers of a moved file would be left out.
+- The setting does nothing on a target that sets `packages`, `features`, `filter`, `needs`, `env`, `wrap`, `cwd` or the tests to build. A run over a change runs all of such a target.
+
+To find the readers, search the packages for paths that leave their own folder: `../` in strings, `CARGO_MANIFEST_DIR`, `include_str!`, symlinks, and helpers that walk up to the workspace root. A reader that you miss is left out of runs over a change, so a test that the change breaks can stay unseen there. `04_reuse.md` § Runs over a change says what still finds it.
+
 ### A fresh database for each case
 
 `database = "<name>"` gives each case its own copy of a PostgreSQL database (Linux, with Docker):
@@ -340,6 +364,7 @@ Fix every warning before you trust selection, because each one means a run does 
 | FG4012 | the config has rules, and a tracked file matches none, so a change to it runs every default target | give it an owner, or an `ignore` rule |
 | FG4013 | an owner reaches no target a change can select | point its `reaches` at a default or affected target |
 | FG4014 | a `reads` glob matches no tracked file | fix the glob |
+| FG4015 | a target's `data-readers` does nothing, or Cargo could not list the packages to check its names. An entry that names something that is not there is an error, exit 2 | § Which packages a changed data file runs |
 
 Its hints are advice and no fault, such as a project with tests that no target covers.
 

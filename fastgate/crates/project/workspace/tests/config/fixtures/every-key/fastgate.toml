@@ -186,6 +186,7 @@ features = ["portable"]
 filter = "measure"
 case-wrap = ["fastgate", "wrap-db"]
 run-ignored = "default"
+data-readers = { "apps/agent-gateway/fixtures/**" = ["agent-gateway --test replay"] }
 target-dir = "apps/agent-gateway/target"
 selection = "opt-in"
 

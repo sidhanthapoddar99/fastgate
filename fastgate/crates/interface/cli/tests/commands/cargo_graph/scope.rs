@@ -56,7 +56,7 @@ fn changed_builds_follow_the_package_graph_and_named_test_source() {
     assert_builds(&calls, &[], None);
 }
 
-fn scoped_workspace() -> Sample {
+pub(super) fn scoped_workspace() -> Sample {
     let sample = workspace();
     let root = sample.dir.path();
     write(root, "provider/src/lib.rs", "pub fn value() -> u8 { 1 }\n");
@@ -86,7 +86,7 @@ fn scoped_workspace() -> Sample {
     sample
 }
 
-fn assert_builds(calls: &Path, packages: &[&str], test: Option<&str>) {
+pub(super) fn assert_builds(calls: &Path, packages: &[&str], test: Option<&str>) {
     let output = fs::read_to_string(calls).unwrap();
     let builds: Vec<Vec<_>> = output
         .lines()

@@ -184,6 +184,12 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 
 `gate` and `run --changed` run only the packages of a Rust target that an edit reaches, when the target names no `packages`. Such a pass answers only those packages, never a whole run. `[cache] reuse = "whole"` stores no such pass.
 
+A Rust target's `data-readers` (`02_config.md` § Which packages a changed data file runs) lets a change to a data file run only some packages too. It only chooses the packages:
+
+- No stored pass rests on it. The pass of a narrowed run still goes stale with any file of the target's, and it names the packages that ran. So a reader that the table misses is left out of that run, but nothing records that it passed.
+- The next whole `fastgate run` after the change starts the target again, and the missed reader fails there.
+- About one change in a hundred runs every package, to find a reader that the table misses. The files of the change decide which one, so the same change always gives the same answer. `fastgate plan --changed <ref>` then says so.
+
 Go answers an unchanged package from its own saved result, and the report counts it in `cached_by_go`. A package runs again each time when its tests can read a file that Go does not see. That is so when its code starts other programs (`os/exec`), loads plug-ins, calls C or the system directly, or names a path outside the module. The target's log says why. `--no-cache`, `--case`, a `wrap` on the target, and `-count`, `-exec` or `-coverprofile` in `GOFLAGS` also make Go run every test.
 
 In a run with `--changed`, such a Go package is left out when all of this holds:

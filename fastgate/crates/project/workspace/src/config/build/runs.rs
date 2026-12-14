@@ -3,6 +3,7 @@
 //! is an error, because a key that is read by nothing is a setting that silently does nothing.
 
 use super::duration;
+pub(in crate::config) mod data_readers;
 mod go;
 mod per_file;
 mod suite;
@@ -16,6 +17,7 @@ use crate::config::keys::target::{self, Runner, StepDef, TargetDef};
 use crate::config::tree::source::Source;
 use crate::select::Pattern;
 use crate::select::matcher::PatternSet;
+pub use data_readers::{DataReaders, Reader};
 use fastgate_base::env::RETIRED_SEED_ENV;
 use fastgate_diag::{Diagnostic, codes};
 pub use per_file::PerFile;
@@ -225,6 +227,9 @@ pub struct RustTest {
     pub filter: Option<String>,
     pub run_ignored: target::RunIgnored,
     pub threads: Option<NonZeroU32>,
+    /// Who reads the data files of the packages. `None` when the project does not say, so each such
+    /// file can reach every package.
+    pub data_readers: Option<DataReaders>,
 }
 
 /// A checked Cargo selection for an affected Rust target.
@@ -610,6 +615,10 @@ fn rust_kind(
         filter: def.filter.as_ref().map(|f| f.value.clone()),
         run_ignored: def.run_ignored.unwrap_or_default(),
         threads: def.threads.as_ref().map(|v| v.value),
+        data_readers: def
+            .data_readers
+            .as_ref()
+            .map(|entries| DataReaders::new(entries, &target.key, faults)),
     }))
 }
 
@@ -676,7 +685,7 @@ fn budget_of(
 
 /// The order a tool's unread keys are reported in. A test runner's go in the order of the list.
 const TOOL_KEYS: &str = "command per-file junit manifest packages trimpath features filter \
-    run-ignored target-dir wrap case-wrap database env container-images budget needs parts threads lib bins tests test doc \
+    run-ignored data-readers target-dir wrap case-wrap database env container-images budget needs parts threads lib bins tests test doc \
     profile split isolate source preset configure mode";
 
 /// An error for each key set on a target whose runner does not read it.
@@ -697,6 +706,7 @@ pub(super) fn foreign_keys(target: &Sourced<TargetDef>, faults: &mut Vec<Diagnos
         ("features", !def.features.is_empty(), rust),
         ("filter", def.filter.is_some(), rust),
         ("run-ignored", def.run_ignored.is_some(), rust),
+        ("data-readers", def.data_readers.is_some(), rust),
         ("target-dir", def.target_dir.is_some(), rust),
         ("wrap", def.wrap.is_some(), tests),
         ("cwd", def.cwd.is_some(), tests || tool),

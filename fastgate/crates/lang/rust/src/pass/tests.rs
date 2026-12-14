@@ -141,6 +141,7 @@ fn rust(packages: &[&str]) -> Run {
             filter: None,
             run_ignored: RunIgnored::Default,
             threads: None,
+            data_readers: None,
         }),
         cwd: None,
         wrap: Vec::new(),

@@ -113,6 +113,9 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
         run_ignored,
         // In the key's `settings` part.
         threads: _,
+        // It chooses the packages of a run over a change, and the key names those. What they prove
+        // does not depend on who chose them.
+        data_readers: _,
     } = rust;
     let RustBuild {
         manifest,

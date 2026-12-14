@@ -13,6 +13,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 
 | Code | Exit | When you see it | Do this |
 |---|---|---|---|
+| FG4015 | 2 | a `data-readers` entry names a file, a package or a test that is not there | The files or the test moved, or were removed. Correct the entry: `02_config.md` § Which packages a changed data file runs |
 | FG6020 | 3 | the cause quotes Cargo: `cannot create the lock file … because --locked was passed` | `Cargo.lock` is missing. Run `cargo generate-lockfile`, then `git add Cargo.lock` |
 | FG6021 | 3 | the runner wrote no report | Fix what the tool says at the end of the cause, such as a syntax error in its config. A `command` with `junit = true` must write its report to `{junit}`. One that runs far over its `budget` is stopped before it writes a report |
 | FG6022 | 3 | the runner failed, but every case passed | Something failed outside the cases, such as a crash after the report or a process left running. The cause ends with what the tool said |
@@ -36,7 +37,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 |---|---|---|
 | FG2026 | Git tracks `fastgate.local.toml` or a file in `.fastgate/local/`, or does not ignore that folder | `git rm --cached` the file, and let Git ignore it: `.fastgate/.gitignore` with the line `local/` |
 | FG2042 | a `[[skip]]` entry is over, so its case runs again | Remove the entry, or ask the user for a later day |
-| FG4010 to FG4014 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
+| FG4010 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
 | FG6016 | on a `pytest` or `cmake` target, a test passed only alone or in the project's order. On any other target this is an error, exit 1 | `07_flaky-and-slow.md` |
 | FG6035 | `share-builds = true`, but the run built in its own folder | Nothing. The result is right |
 | FG6039 | a `[[skip]]` entry names no case of its target | The test was renamed or removed. Correct the entry or remove it |

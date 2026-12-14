@@ -121,6 +121,18 @@ warning never changes the exit code.",
     next: Some("fastgate help selection"),
 };
 
+pub const DATA_READER_MISSING: Code = Code {
+    id: "FG4015",
+    exit: ExitClass::Usage,
+    title: "a `data-readers` entry names a file, a package or a test that is not there",
+    explain: "A Rust target's `data-readers` says which packages read a data file of another package, \
+and a run over a change leaves the other packages out. No tracked file matches the glob, or Cargo's \
+workspace has no such package, or the package has no such integration test. The files or the test may \
+have moved, and their readers would then be left out, so fastgate stops instead of passing without \
+them. Correct the entry, or remove it when nothing reads the files any more.",
+    next: Some("fastgate check"),
+};
+
 pub const NO_DEFAULT_TARGETS: Code = Code {
     id: "FG4020",
     exit: ExitClass::CouldNotRun,
@@ -154,6 +166,7 @@ pub const ALL: &[&Code] = &[
     &FILE_UNOWNED,
     &OWNER_REACHES_NOTHING,
     &READS_MATCHES_NOTHING,
+    &DATA_READER_MISSING,
     &NO_DEFAULT_TARGETS,
     &EXCLUDED_CHECK_TRIGGER,
 ];

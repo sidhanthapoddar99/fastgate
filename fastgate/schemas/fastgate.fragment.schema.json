@@ -1155,6 +1155,18 @@
           "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
           "$ref": "#/$defs/RunIgnored"
         },
+        "data-readers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "description": "For a Rust target: which other packages read a data file of a package, each glob with its\nreaders. A reader is a package, as `\"api\"`, or one integration test of it, as\n`\"api --test fixtures\"`. Set, even empty, it promises that every other file in a package is\nread by that package and the packages built from it alone, so a run over a change that\nholds such files leaves the others out. Without it, such a change runs every package."
+        },
         "target-dir": {
           "type": "string",
           "description": "For a Rust runner: Cargo's build folder, relative to the project root. Defaults to\nwhat Cargo picks."

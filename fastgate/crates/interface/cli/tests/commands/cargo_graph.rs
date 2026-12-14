@@ -3,6 +3,7 @@ use crate::common::{LIGHT_JOBS, Sample, commit, fixture, git, target, write};
 use serde_json::Value;
 use std::fs;
 
+mod data_readers;
 mod scope;
 
 #[test]
