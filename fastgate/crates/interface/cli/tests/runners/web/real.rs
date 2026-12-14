@@ -129,6 +129,32 @@ fn bun_passes_and_writes_nothing_into_the_checkout() {
     passes_and_writes_nothing("bun", "", import);
 }
 
+/// Bun's own report says nothing of a second try, so its printed lines must prove that each case ran
+/// once, also where a name holds a tab or a line break.
+#[test]
+#[ignore = "requires bun"]
+fn bun_reuses_its_pass_unless_a_case_ran_again() {
+    let file = |first: &str| {
+        format!(
+            "import {{ expect, test }} from 'bun:test';\nlet n = 0;\n\
+             test('two\\nlines', {first});\ntest('a tab\\there ', () => {{}});\n\
+             test.each([{{ a: 1 }}])('value %p', () => {{}});\n\
+             test.skip('later', () => {{}});\n"
+        )
+    };
+    let sample = project("bun", "", &[("a.test.js", &file("() => { n++; }"))]);
+    for state in ["fresh", "reused"] {
+        let (exit, .., doc) = run(&sample, &[]);
+        assert_eq!(exit, 0, "{doc:#}");
+        assert_eq!(doc["targets"][0]["cache"]["state"], state, "{doc:#}");
+    }
+    let again = file("() => { expect(++n).toBe(2); }, { retry: 3 }");
+    sample.write("a.test.js", &again);
+    let (exit, _, _, failures, doc) = run(&sample, &[]);
+    assert_eq!(exit, 1, "{doc:#}");
+    assert_eq!(failures["a.test.js two\nlines"], "flaky", "{doc:#}");
+}
+
 /// A failure, a second try, a skip, a pass, and a file that does not load.
 fn gives_each_kind_of_result(runner: &str, modules: &str, import: &str, flaky: &str) {
     let text = format!(

@@ -73,6 +73,25 @@ fn a_case_bun_did_not_print_leaves_every_pass_without_its_proof() {
     }
 }
 
+/// Bun prints a name with a line break over several lines, and its report keeps it whole.
+#[test]
+fn a_name_with_a_line_break_is_found_and_so_is_its_second_try() {
+    let one = "<testsuite name='a.test.ts' file='a.test.ts' tests='1'>\
+               <testcase name='value {&#10; a&#10;} end' time='0.1' file='a.test.ts'/></testsuite>";
+    for (text, want) in [
+        ("value {\n a\n} end [0.02ms]", 0),
+        ("value {\n a\n} end (attempt 2)\nits output (attempt 4)", 1),
+        ("value {\n a\n} end [0.02ms]\nits output (attempt 4)", 0),
+    ] {
+        let mut printed = Printed::default();
+        let text = format!("a.test.ts:\n(pass) {text}");
+        text.lines().for_each(|line| printed.line(line));
+        let mut rows = junit::parse_by_suite(one).expect("a report");
+        printed.count_tries(&mut rows);
+        assert_eq!(rows[0].retries, Some(want), "{text}");
+    }
+}
+
 #[test]
 fn an_error_between_the_cases_is_read_with_its_message() {
     let mut printed = Printed::default();

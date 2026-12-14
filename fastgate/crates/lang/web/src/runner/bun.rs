@@ -132,10 +132,26 @@ struct Printed {
 enum Line {
     /// Perhaps the name of the file whose cases follow.
     File(String),
-    Passed {
-        name: String,
-        tries: usize,
-    },
+    Passed(Passed),
+}
+
+/// A case that passed, under the first line of its name.
+struct Passed {
+    name: String,
+    tries: usize,
+    /// The next line that tells of a second try: the end of the name when it has a line break,
+    /// and otherwise something that a test printed.
+    more: Option<(String, usize)>,
+}
+
+impl Passed {
+    /// How often the case `id` was tried.
+    fn tries(&self, id: &str) -> usize {
+        let end = id.rsplit_once('\n').map(|(_, end)| end);
+        let more = self.more.as_ref();
+        let more = more.filter(|(line, _)| Some(line.as_str()) == end);
+        more.map_or(self.tries, |(_, tries)| *tries)
+    }
 }
 
 impl Printed {
@@ -148,7 +164,16 @@ impl Printed {
         {
             error.push_str(line);
         } else if let Some(case) = line.strip_prefix("(pass) ") {
-            self.lines.push(passed(case));
+            let (name, tries) = tried(case);
+            self.lines.push(Line::Passed(Passed {
+                name: name.to_owned(),
+                tries,
+                more: None,
+            }));
+        } else if let (end, tries @ 2..) = tried(line) {
+            if let Some(Line::Passed(case)) = self.lines.last_mut() {
+                case.more.get_or_insert((end.to_owned(), tries));
+            }
         } else if let Some(file) = line.strip_suffix(':') {
             self.lines.push(Line::File(file.to_owned()));
         }
@@ -164,9 +189,9 @@ impl Printed {
             match line {
                 Line::File(name) if files.contains(name.as_str()) => file = name,
                 Line::File(_) => {}
-                Line::Passed { name, tries: count } => {
-                    let id = format!("{file} {name}");
-                    tries.entry(id).or_default().push_back(*count);
+                Line::Passed(case) => {
+                    let id = format!("{file} {}", case.name);
+                    tries.entry(id).or_default().push_back(case);
                 }
             }
         }
@@ -175,8 +200,11 @@ impl Printed {
             .iter_mut()
             .filter(|row| row.reported == Reported::Passed)
         {
-            let count = tries.get_mut(&row.id.0).and_then(VecDeque::pop_front);
-            whole &= count.is_some();
+            let id = &row.id.0;
+            let first = id.split_once('\n').map_or(id.as_str(), |(first, _)| first);
+            let printed = tries.get_mut(first).and_then(VecDeque::pop_front);
+            whole &= printed.is_some();
+            let count = printed.map(|case| case.tries(id));
             row.retries = count.map(|count| count - 1);
             row.earlier = vec![None; row.retries.unwrap_or(0)];
         }
@@ -188,8 +216,9 @@ impl Printed {
     }
 }
 
-/// `name (attempt 3) [1.20ms]`, where the last two parts can be missing.
-fn passed(line: &str) -> Line {
+/// The name and the number of tries in `name (attempt 3) [1.20ms]`, where the last two parts can
+/// be missing.
+fn tried(line: &str) -> (&str, usize) {
     let timed = line
         .rsplit_once(" [")
         .filter(|(_, time)| time.ends_with("s]"));
@@ -198,11 +227,7 @@ fn passed(line: &str) -> Line {
         let (name, tries) = case.rsplit_once(" (attempt ")?;
         Some((name, tries.parse().ok().filter(|tries| *tries > 0)?))
     });
-    let (name, tries) = tried.unwrap_or((case, 1));
-    Line::Passed {
-        name: name.to_owned(),
-        tries,
-    }
+    tried.unwrap_or((case, 1))
 }
 
 #[cfg(test)]
