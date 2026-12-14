@@ -14,7 +14,7 @@ The commands do not share one default, so name the change set every time:
 | `fastgate lint` | the changes since `HEAD`, staged and unstaged | `--changed main` |
 | `fastgate typecheck` | the changes since `HEAD`, staged and unstaged | `--changed main` |
 
-`--changed <ref>` on `plan`, `run`, `lint` and `typecheck`, and `--delta <ref>` on `gate`, all mean the changes since the merge base of `<ref>` and `HEAD`, committed or not. Selection counts untracked files as changed too, so `git add` is not needed for a new file to be selected. `fastgate gate --all` checks every default and affected target.
+`--changed <ref>` on `plan`, `run`, `lint` and `typecheck`, and `--delta <ref>` on `gate`, all mean the changes since the merge base of `<ref>` and `HEAD`, committed or not. Selection counts untracked files as changed too, so `git add` is not needed for a new file to be selected. Only an untracked file that this command's own output goes to, as in `fastgate run --changed HEAD > out.txt`, is no change; fastgate cannot see the file of `| tee out.txt`, so put that one outside the project or in `.gitignore`. `fastgate gate --all` checks every default and affected target.
 
 ## `fastgate plan`
 

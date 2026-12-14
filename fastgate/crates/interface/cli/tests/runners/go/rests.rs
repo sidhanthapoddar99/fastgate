@@ -5,6 +5,7 @@ use super::{CONFIG, project, seed};
 use crate::common::{Sample, commit, document, target, write};
 use serde_json::Value;
 use std::fs;
+use std::process::Command;
 
 /// Starts its own program, which alone reads the files, so Go sees none of them.
 const SERVER: &str = r#"package server
@@ -54,14 +55,20 @@ impl Server {
         server
     }
 
-    fn run(&self, args: &[&str], exit: i32) -> Value {
+    fn command(&self, args: &[&str]) -> Command {
         let mut command = self.sample.kept_command();
         for name in ["GOCACHE", "GOCACHEPROG", "GOFLAGS"] {
             command.env_remove(name);
         }
         let cache = seed::suite_cache().map(|cache| ("GOCACHE", cache));
         let args = ["run", "--json"].iter().chain(args);
-        let out = command.envs(cache).args(args).output();
+        command.envs(cache).args(args);
+        command
+    }
+
+    fn run(&self, args: &[&str], exit: i32) -> Value {
+        let mut command = self.command(args);
+        let out = command.output();
         let (doc, code) = document(&out.expect("run fastgate"));
         assert_eq!(code, exit, "{args:?} {doc}", args = command.get_args());
         doc
@@ -209,4 +216,20 @@ fn a_package_without_a_case_never_rests() {
         !server.rested(CHANGED, 3),
         "it failed without a failed case"
     );
+}
+
+/// What fastgate itself writes is known, so the change still holds only Go source.
+#[test]
+fn the_run_s_own_output_in_the_checkout_lets_the_package_rest() {
+    let mut server = Server::new(CONFIG, SERVER);
+    server.edit_other();
+    let path = server.sample.dir.path().join("out.json");
+    let mut command = server.command(CHANGED);
+    let status = command
+        .stdout(fs::File::create(&path).expect("a file"))
+        .status();
+    assert!(status.expect("run fastgate").success());
+    let doc: Value = serde_json::from_slice(&fs::read(&path).expect("read")).expect("a report");
+    let why = target(&doc, "go")["cache"]["why"].as_str().expect("a note");
+    assert!(why.contains("can start programs rested"), "{why}");
 }

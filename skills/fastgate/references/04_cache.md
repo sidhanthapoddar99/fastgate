@@ -66,7 +66,10 @@ row leave the file as they found it:
 The key holds the whole checkout, also what lies above the project's own folder:
 
 - every file that Git tracks or would add, by its content. An untracked file that
-  Git does not ignore counts, so a new one makes the target run;
+  Git does not ignore counts, so a new one makes the target run. Only the file that
+  this command's own output goes to, as in `fastgate run > out.txt`, does not count.
+  The file of `| tee out.txt`, which fastgate cannot see, and one that `>>` adds to do
+  count, so put those outside the project or in `.gitignore`;
 - every folder and file that Git ignores, by content, whatever its name. Reports and
   state that tools keep for themselves do not count, such as `coverage`,
   `test-results`, `.cache`, `__pycache__`, `.pytest_cache`, `.turbo`, `.gradle`,

@@ -1,6 +1,7 @@
 //! The selected work a supervised worker may replay.
 
 use super::spec::Ctx;
+use fastgate_base::fs::file::FileId;
 use fastgate_link::{Link, report::Report};
 use fastgate_run::verdict_cache::Answered;
 use fastgate_schedule::model::Limits;
@@ -9,6 +10,16 @@ use fastgate_workspace::config::Loaded;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::io;
+
+/// What a command hands each worker it starts.
+#[derive(Serialize, Deserialize)]
+pub(super) struct Handed<P> {
+    #[serde(flatten)]
+    pub plan: P,
+    /// The files that the command a person started writes its own output to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub own_output: Vec<FileId>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "worker", content = "plan", rename_all = "snake_case")]

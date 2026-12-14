@@ -15,6 +15,7 @@ mod run;
 mod shallow;
 mod worktree;
 
+use fastgate_base::fs::own_output;
 use fastgate_diag::codes;
 pub use inherited::Inherited;
 use run::{fail, git, git_with, line, nul_paths, value};
@@ -263,7 +264,8 @@ impl Repo {
     }
 
     /// The tracked paths that differ from `base` in the index or the working tree, and the
-    /// untracked paths, relative to the top level, read from a copy of the index.
+    /// untracked paths, relative to the top level, read from a copy of the index. The file that
+    /// this command writes its own output to is no change of the project.
     fn changed_paths(
         &self,
         base: &str,
@@ -294,12 +296,13 @@ impl Repo {
         };
         let mut tracked = diff(&["--cached"])?;
         tracked.extend(diff(&[])?);
-        let untracked = nul_paths(&read(&[
+        let mut untracked = nul_paths(&read(&[
             "ls-files",
             "--others",
             "--exclude-standard",
             "-z",
         ])?)?;
+        untracked.retain(|path| !own_output::is_at(&self.top.join(path)));
         Ok((tracked, untracked, tracked_records))
     }
 

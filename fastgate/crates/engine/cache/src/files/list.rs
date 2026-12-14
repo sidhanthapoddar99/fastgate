@@ -5,6 +5,7 @@ use super::git::{Head, Tracked, Tree, submodule};
 use super::scan::Table;
 use super::seen::{Look, Seen};
 use super::stamp::{Stamp, unreadable};
+use fastgate_base::fs::own_output;
 use fastgate_workspace::git::Repo;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -71,7 +72,7 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
         }
         for path in others {
             let path = tree.prefix.clone() + &path;
-            if excluded(&look.exclude, path.as_ref()) {
+            if excluded(&look.exclude, path.as_ref()) || own_output::is_at(&look.root.join(&path)) {
                 continue;
             }
             if let Some(nested) = path.strip_suffix('/') {

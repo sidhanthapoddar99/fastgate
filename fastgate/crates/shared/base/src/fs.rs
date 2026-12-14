@@ -13,6 +13,7 @@ pub mod file;
 pub mod flock;
 pub mod inspect;
 pub mod link;
+pub mod own_output;
 pub mod record_lock;
 pub mod regular;
 #[cfg(target_os = "linux")]

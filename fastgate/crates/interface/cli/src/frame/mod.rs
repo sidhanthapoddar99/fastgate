@@ -26,7 +26,9 @@ mod wrapper;
 use clap::ArgMatches;
 use clap::error::ErrorKind;
 use emit::Printed;
+use fastgate_base::fs::own_output;
 use fastgate_diag::{Diagnostic, codes::cli as code};
+use worker::Handed;
 pub(crate) use worker::{LogDirectory, TargetJob, WorkerPlan};
 
 use events::{Foreground, Mode};
@@ -57,7 +59,10 @@ pub(crate) fn worker_args_for(
     args: impl IntoIterator<Item = OsString>,
 ) -> std::io::Result<Vec<OsString>> {
     let exe = std::env::current_exe()?;
-    let selected = serde_json::to_string(plan)?;
+    let selected = serde_json::to_string(&Handed {
+        plan,
+        own_output: own_output::files().to_vec(),
+    })?;
     let channel = live.map(serde_json::to_string).transpose()?;
     let (role, target) = match plan {
         WorkerPlan::Target(job) => (
@@ -121,7 +126,7 @@ pub(crate) fn main() -> std::process::ExitCode {
     }
     let cli_parse = fastgate_base::trace::span("cli_parse");
     let run_worker = if args.get(1).is_some_and(|arg| arg == "__run") {
-        let Some(targets) = args
+        let Some(Handed { plan, own_output }) = args
             .get(2)
             .and_then(|s| s.to_str())
             .and_then(|s| serde_json::from_str(s).ok())
@@ -129,8 +134,10 @@ pub(crate) fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(3);
         };
         args.drain(1..3);
-        Some(targets)
+        own_output::keep(own_output);
+        Some(plan)
     } else {
+        own_output::keep(own_output::of_this_process());
         None
     };
     let address = run_worker.as_ref().and_then(|_| worker_channel(&mut args));

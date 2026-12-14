@@ -8,6 +8,7 @@ mod holes;
 mod memory_cap;
 mod moved;
 mod narrowed;
+mod own_output;
 mod rooted;
 mod runners;
 mod rust;

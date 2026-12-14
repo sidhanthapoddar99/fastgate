@@ -7,7 +7,9 @@ use std::io;
 use std::path::Path;
 
 /// Device and inode on Unix, volume serial number and handle file index on Windows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct FileId {
     pub device: u64,
     pub inode: u64,
