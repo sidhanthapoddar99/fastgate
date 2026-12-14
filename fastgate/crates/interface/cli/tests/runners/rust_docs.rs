@@ -160,8 +160,17 @@ fn workspace() -> Sample {
 
 /// The exit code, the document and the target's log of a run over `sample`.
 fn run_all(sample: &Sample, env: &[(&str, &str)]) -> (i32, serde_json::Value, String) {
+    run_with(sample, &["run", "--json"], env)
+}
+
+/// The same for a run with these arguments, with the log of its first target.
+fn run_with(
+    sample: &Sample,
+    args: &[&str],
+    env: &[(&str, &str)],
+) -> (i32, serde_json::Value, String) {
     let home = sample.home.path().join("fastgate");
-    let output = fixture::run(sample.dir.path(), &home, &["run", "--json"], env);
+    let output = fixture::run(sample.dir.path(), &home, args, env);
     let json: serde_json::Value = serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|why| panic!("{why}: {}", stdout(&output)));
     let log = fs::read_to_string(json["targets"][0]["log"].as_str().unwrap()).unwrap();
@@ -210,40 +219,70 @@ fn a_failing_doctest_hides_no_other_package() {
     assert!(cause.contains("assertion failed"), "{cause}");
 }
 
-#[test]
-fn a_build_error_beside_another_packages_doctests_is_the_compilers() {
-    let sample = workspace();
-    let root = sample.dir.path();
-    let broken = |path: &str, text: &str| {
-        let whole = fs::read_to_string(root.join(path)).unwrap_or_default();
-        fs::create_dir_all(root.join(path).parent().unwrap()).unwrap();
-        fs::write(root.join(path), whole + text).unwrap();
-    };
-    broken("a/tests/prices.rs", "#[test]\nfn total() { let x = (1; }\n");
-    let errors = |json: &serde_json::Value| -> Vec<String> {
-        let all = json["diagnostics"].as_array().unwrap();
-        let all = all.iter().filter(|d| d["severity"] == "error");
-        all.map(|d| format!("{} {}", d["code"].as_str().unwrap(), d["cause"]))
-            .collect()
-    };
-    let (exit, json, _) = run_all(&sample, &[]);
-    assert_eq!(exit, 1, "{json}");
-    let told = errors(&json);
-    assert_eq!(told.len(), 1, "{told:?}");
-    assert!(
-        told[0].starts_with("FG6012") && told[0].contains("mismatched closing"),
-        "{told:?}"
-    );
-    assert_eq!(
-        json["diagnostics"][0]["location"]["file"], "a/tests/prices.rs",
-        "{json}"
-    );
+/// Adds `text` to the file at `path` of `sample`.
+fn add(sample: &Sample, path: &str, text: &str) {
+    let path = sample.dir.path().join(path);
+    let whole = fs::read_to_string(&path).unwrap_or_default();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, whole + text).unwrap();
+}
 
-    // An error in a library breaks the doctests' own build too, and is told once.
-    broken("b/src/lib.rs", "fn broken() { let y = (1; }\n");
-    let (exit, json, _) = run_all(&sample, &[]);
-    assert_eq!(exit, 1, "{json}");
-    assert_eq!(errors(&json).len(), 1, "{json}");
+/// What says that a target's doctests did not run.
+const NOT_RUN: &str = "the target's doctests did not run, because its tests did not build";
+
+/// The workspace with a test of package `a` that does not compile.
+fn broken() -> Sample {
+    let sample = workspace();
+    add(
+        &sample,
+        "a/tests/prices.rs",
+        "#[test]\nfn total() { let x = (1; }\n",
+    );
+    sample
+}
+
+#[test]
+fn tests_that_do_not_build_end_the_target_before_any_doctest() {
+    let sample = broken();
+    for args in [&["run", "--json"][..], &["run", "--json", "--no-fail-fast"]] {
+        let (exit, json, log) = run_with(&sample, args, &[]);
+        assert_eq!(exit, 1, "{json}");
+        let told = json["diagnostics"].as_array().unwrap();
+        assert_eq!(told.len(), 1, "{args:?}: {json}");
+        assert_eq!(told[0]["code"], "FG6012", "{json}");
+        assert_eq!(told[0]["location"]["file"], "a/tests/prices.rs", "{json}");
+        let cause = told[0]["cause"].as_str().unwrap();
+        assert!(cause.contains("mismatched closing"), "{json}");
+        assert_eq!(told[0]["notes"], serde_json::json!([NOT_RUN]), "{json}");
+        // The doctests of the packages that did build would pass.
+        assert_eq!(json["cases"]["selected"], 0, "{args:?}: {json}");
+        assert_eq!(json["cases"]["passed"], 0, "{args:?}: {json}");
+        assert!(!log.contains("Doc-tests"), "{args:?}: {log}");
+        assert!(log.contains(NOT_RUN), "{args:?}: {log}");
+    }
+}
+
+#[test]
+fn a_failed_build_leaves_the_doctests_of_another_target_alone() {
+    let sample = broken();
+    add(
+        &sample,
+        "fastgate.toml",
+        "packages = ['a']\n[target.good]\nrunner = 'rust'\nbudget = '20s'\npackages = ['b']\n",
+    );
+    let args = ["run", "--json", "--no-fail-fast"];
+    let (exit, json, log) = run_with(&sample, &args, &[]);
+    assert_ne!(exit, 0, "{json}");
+    let [broken, good] = [&json["targets"][0], &json["targets"][1]];
+    assert_eq!(broken["status"], "failed", "{json}");
+    assert_eq!(broken["cases"]["passed"], 0, "{json}");
+    assert!(!log.contains("Doc-tests"), "{log}");
+    // A failed build stops what the run's other targets have not finished, so `good` may not have
+    // run. When it did, its doctests did too.
+    match good["status"].as_str() {
+        Some("passed") => assert_eq!(good["cases"]["passed"], 3, "{json}"),
+        status => assert_eq!(status, Some("not_run"), "{json}"),
+    }
 }
 
 #[test]

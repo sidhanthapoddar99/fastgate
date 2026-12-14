@@ -509,12 +509,6 @@ fn evidence(
 }
 
 pub(super) fn append(ctx: &RunCtx<'_>, native: &mut Executed, mut docs: Executed) {
-    let own = native.faults.len();
-    // One error can break both builds. It is told once, as the tests' own.
-    if let Listing::Unbuilt(why) = &native.inventory {
-        docs.faults
-            .retain(|fault| fault.tool_error.is_none() || fault.tool_error != why.tool_error);
-    }
     native.faults.append(&mut docs.faults);
     native.warnings.append(&mut docs.warnings);
     merge_guard(&mut native.stale_guard, docs.stale_guard);
@@ -528,15 +522,9 @@ pub(super) fn append(ctx: &RunCtx<'_>, native: &mut Executed, mut docs: Executed
         }
         return;
     };
+    // No doctest runs after a build of the tests that failed, so the tests were listed.
     if let Listing::Cases(existing) = &mut native.inventory {
         existing.append(&mut ids);
-    } else if !ids.is_empty() {
-        // The doctests of other packages ran, so the failed build is a fault beside their cases.
-        match std::mem::replace(&mut native.inventory, Listing::Cases(ids)) {
-            Listing::Unbuilt(why) => native.faults.insert(own, why),
-            Listing::Unknown(why) => native.inventory = Listing::Unknown(why),
-            Listing::Missed(_) | Listing::Cases(_) => {}
-        }
     }
     let Some(docs_end) = docs.end else { return };
     let Some(native_end) = native.end.as_mut() else {

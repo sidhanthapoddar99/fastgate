@@ -7,7 +7,9 @@ use super::{
 };
 use fastgate_diag::Diagnostic;
 use fastgate_run::case::CaseId;
-use fastgate_run::contract::{BuiltBinary, Executed, Filter, ResultSink, RunCtx, Schedule};
+use fastgate_run::contract::{
+    BuiltBinary, Executed, Filter, Listing, ResultSink, RunCtx, Schedule,
+};
 use fastgate_run::session::Phase;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -138,7 +140,8 @@ impl RustRunner<'_> {
     }
 
     /// Runs the target's doctests after its cases, when it runs them and nothing failed to run, or
-    /// reports those that ran beside them.
+    /// reports those that ran beside them. After a failed build of the tests it runs none, as
+    /// `cargo test` does, and says so beside the build's error.
     #[allow(clippy::too_many_arguments)]
     fn doctests(
         &self,
@@ -151,11 +154,16 @@ impl RustRunner<'_> {
         native: &mut Executed,
         begun: Option<docs::Begun>,
     ) {
-        if !planned.automatic_docs
-            || !native.faults.is_empty()
-            || !matches!(phase, Phase::Running)
-            || planned.doc_packages.is_empty()
-        {
+        if !planned.automatic_docs || planned.doc_packages.is_empty() {
+            return;
+        }
+        if let Listing::Unbuilt(why) = &mut native.inventory {
+            let said = "the target's doctests did not run, because its tests did not build";
+            ctx.launcher.note(&format!("fastgate: {said}"));
+            why.notes.push(said.into());
+            return;
+        }
+        if !native.faults.is_empty() || !matches!(phase, Phase::Running) {
             return;
         }
         if begun.is_some() {
