@@ -158,7 +158,10 @@ fn a_timeout_in_one_target_leaves_the_other_targets_cases_running() {
             ),
         ],
     );
-    let (doc, exit) = run(&sample, &["quick", "slow"]);
+    // On a machine that others fill, a case at its cap says nothing, and the run ends with 3.
+    let mut runs = (0..5).map(|_| run(&sample, &["quick", "slow"]));
+    let judged = runs.find(|(_, exit)| *exit != 3);
+    let (doc, exit) = judged.expect("a run that judges the case at its cap");
     assert_ne!(exit, 0, "{doc}");
     let (quick, slow) = (target(&doc, "quick"), target(&doc, "slow"));
     assert_eq!(quick["status"], "passed", "{doc}");

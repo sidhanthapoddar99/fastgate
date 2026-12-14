@@ -136,8 +136,8 @@ impl Run<'_> {
         told.collect()
     }
 
-    /// Deletes the passes that each of `asked` has for the files as they are now, because it failed
-    /// in a run that looked for none. One without a key has no pass that a later run could find.
+    /// Remembers that each of `asked` failed over the files as they are now, in a run that looked
+    /// for no pass. One without a key has no pass that a later run could find.
     pub fn failed(mut self, asked: Vec<Asked>) {
         let asked = self.placed(asked);
         let Ok(listing) = self.moment() else {
@@ -148,15 +148,8 @@ impl Run<'_> {
         for (job, before) in jobs.iter().zip(taken) {
             let keys = before.ok();
             let keys = keys.and_then(|before| self.keys(&job.target, &job.effective, &before));
-            let Some(keys) = keys else {
-                continue;
-            };
-            if let Some(key) = keys.failure(&self.loaded.config.runs[&job.target]) {
-                self.store.remember_failure(key, self.run_id);
-            }
-            for key in [Some(keys.own), keys.grouped, keys.whole] {
-                // A store that cannot be written to keeps the pass, and stores no other either.
-                let _ = key.map(|key| self.store.drop_verdict(&job.target, &key));
+            if let Some(keys) = keys {
+                self.store.remember_failure(&keys.failed, self.run_id);
             }
         }
     }

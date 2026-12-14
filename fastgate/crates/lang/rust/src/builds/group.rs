@@ -24,8 +24,8 @@
 //! a run's selection.
 //!
 //! A run that selects two or more targets of a group builds the whole group once. A run that
-//! selects one builds it alone unless `[rust] one-target` is `"group"`, or is `"auto"` and the
-//! build folder already holds the group's build.
+//! selects one builds the whole group when the build folder already holds the group's build, and
+//! else that target alone. `[rust] one-target` fixes it to `"group"` or `"alone"`.
 //!
 //! A target that a run narrows to the packages an edit reaches has a group of its own too: its
 //! whole declared build, which it takes its tests from when the build folder already holds it.

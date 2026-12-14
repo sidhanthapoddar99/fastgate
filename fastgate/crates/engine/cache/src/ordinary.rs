@@ -68,6 +68,9 @@ struct Receipt {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     artifacts: Vec<InputStamp>,
     counts: PassCounts,
+    /// The checkout that made it. A record of an older version names none.
+    #[serde(default)]
+    checkout: String,
     /// The checkout this pass is bound to, when its build read a file outside it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     artifact_checkout: Option<String>,

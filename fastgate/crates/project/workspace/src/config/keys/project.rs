@@ -528,12 +528,12 @@ fn default_build_once() -> Sourced<bool> {
 #[serde(rename_all = "kebab-case")]
 pub enum OneTarget {
     /// The target's own packages, with their own features.
-    #[default]
     Alone,
     /// The whole group, with the features its packages get together.
     Group,
     /// The whole group when the build folder already holds its build, so Cargo compiles only what
     /// changed since; else the target's own packages, as with `alone`.
+    #[default]
     Auto,
 }
 

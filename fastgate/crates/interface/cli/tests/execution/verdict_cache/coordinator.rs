@@ -21,11 +21,12 @@ fn workspace() -> Sample {
     workspace_with(|_| String::new())
 }
 
-/// The workspace, with the settings `extra` gives each target added to its table.
+/// The workspace, with the settings `extra` gives each target added to its table. One target of it
+/// always builds alone, whatever the build folder holds, so a test says which build makes a pass.
 fn workspace_with(extra: impl Fn(&str) -> String) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    let mut config = String::new();
+    let mut config = "[rust]\none-target = 'alone'\n".to_owned();
     for name in NAMES {
         config.push_str(&format!(
             "[target.{name}]\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\

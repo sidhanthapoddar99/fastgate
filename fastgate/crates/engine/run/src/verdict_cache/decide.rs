@@ -20,6 +20,7 @@ use fastgate_cache::declared::{Listing, Whole};
 use fastgate_cache::ordinary::{
     KeyedRun, Lookup, SampleRate, VerdictNote, VerdictPass, VerdictScope, VerdictState,
 };
+use fastgate_workspace::config::RunKind;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsString;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -181,9 +182,9 @@ impl<'a> Run<'a> {
             }
         };
         let mut matched = self.look_up_all(asked, &lookups, &mut decided.snapshots);
-        // A run of a part cannot check a pass of the whole target, so no such pass is drawn.
-        let whole = matched.extract_if(.., |found| found.looked.pending.whole);
-        let whole: Vec<_> = whole.collect();
+        // A run cannot check a pass of more than it makes, so no such pass is drawn.
+        let more = matched.extract_if(.., |found| found.looked.pending.more);
+        let more: Vec<_> = more.collect();
         if self.shadow.is_none()
             && let Some(place) = self.checks.draw(matched.len())
         {
@@ -199,7 +200,7 @@ impl<'a> Run<'a> {
                 decided.sampled.insert(target.clone());
             }
         }
-        matched.extend(whole);
+        matched.extend(more);
         if !matched.is_empty() {
             between_looks();
             self.confirm_all(matched, lookups, &mut decided);
@@ -397,17 +398,18 @@ impl<'a> Run<'a> {
             Some(self.store.verdict_key(scope, target, keyed))
         };
         let part = self.scoped.get(target);
-        let grouped = Built::either(run).then(|| keyed(run, Built::Group));
-        let mut own = keyed(part.unwrap_or(run), Built::Alone)?;
-        let whole = part.and_then(|_| keyed(run, Built::Alone));
-        if let Some(whole) = &whole {
-            self.store.since_failure(&mut own, whole);
+        let either = part.is_none() && Built::either(run);
+        let mut keys = Keys {
+            own: keyed(part.unwrap_or(run), Built::Alone)?,
+            grouped: either.then(|| keyed(run, Built::Group)).flatten(),
+            whole: part.and_then(|_| keyed(run, Built::Alone)),
+            failed: keyed(run, Built::Any)?,
+        };
+        let own = std::iter::once(&mut keys.own);
+        for key in own.chain(&mut keys.grouped).chain(&mut keys.whole) {
+            self.store.since_failure(key, &keys.failed);
         }
-        Some(Keys {
-            own,
-            grouped: grouped.flatten(),
-            whole,
-        })
+        Some(keys)
     }
 
     /// Keys one target's first snapshot and queries the store on the calling thread. A miss, or a
@@ -432,15 +434,17 @@ impl<'a> Run<'a> {
         let Some(keys) = self.keys(&target, &environment, &before) else {
             return Err((target, "each part keeps its own pass".into()));
         };
-        let failure = keys.failure(&self.loaded.config.runs[&target]).cloned();
-        let grouped = keys.grouped.clone();
+        // Only a Rust target has passes of its parts and of more than one build. Any other runs when
+        // its one pass rests on files outside the checkout that moved, and they can move back.
+        let rust = matches!(self.loaded.config.runs[&target].kind, RunKind::Rust(_));
+        let (grouped, failed) = (keys.grouped.clone(), rust.then(|| keys.failed.clone()));
         snapshots.insert(target.clone(), before.digest());
         let sample = self.checks.rate(self.drawn.contains(&target));
         let Found {
             key,
             attempt,
             decision,
-            whole,
+            more,
         } = match self.find(&target, keys, listing.stamps(), sample) {
             Ok(found) => found,
             Err(why) => return Err((target, why)),
@@ -466,8 +470,8 @@ impl<'a> Run<'a> {
                 attempt,
                 key,
                 grouped,
-                whole,
-                failure,
+                more,
+                failed,
                 before,
                 environment,
                 launched,
@@ -539,7 +543,7 @@ impl<'a> Run<'a> {
         note.state = VerdictState::Reused;
         note.why = "the action, tools, environment and inputs match a verified pass".into();
         if let Some(part) = self.part(&target) {
-            note.why.push_str(&match pending.whole {
+            note.why.push_str(&match pending.more {
                 true => format!(" of the whole target, which covers {part}"),
                 false => format!(" of {part} alone, not of the whole target"),
             });

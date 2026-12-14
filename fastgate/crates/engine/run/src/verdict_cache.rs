@@ -161,10 +161,10 @@ struct Pending {
     /// The key of the same target built with its group, when the build folder decides which of the
     /// two the run makes.
     grouped: Option<VerdictKey>,
-    /// Whether `key` is the whole target's while the run makes only a part.
-    whole: bool,
-    /// The key that a failure is remembered under.
-    failure: Option<VerdictKey>,
+    /// Whether `key` is for more than the run makes: the whole target, or a group's build.
+    more: bool,
+    /// The key that a failure is remembered under, where the target can have other passes.
+    failed: Option<VerdictKey>,
     before: Snapshot,
     environment: Vec<(OsString, OsString)>,
     /// The environment the target runs with, which a language's own tools run in too.
@@ -319,7 +319,7 @@ impl<'a> Run<'a> {
                 continue;
             };
             if target.status == TargetStatus::Failed
-                && let Some(key) = &pending.failure
+                && let Some(key) = &pending.failed
             {
                 self.store.remember_failure(key, self.run_id);
             }

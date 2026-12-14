@@ -459,7 +459,7 @@ exit: Some(0)
         },
         {
           "key": "rust.test.one-target",
-          "value": "alone",
+          "value": "auto",
           "source": "built-in default",
           "overrides": 0
         },

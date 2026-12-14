@@ -38,35 +38,24 @@ impl Results {
             .map_err(unavailable)
     }
 
-    /// Deletes the pass that `key` finds, if any, because a run over the same files failed. The
-    /// target's other passes stay, as they speak for other files.
-    pub fn drop_verdict(&self, target: &str, key: &VerdictKey) -> Result<(), Unkeyable> {
-        let pass = self.entry(&key.selector);
-        let gone = |_: &Path| match fs::remove_file(&pass) {
-            Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
-            _ => Ok(()),
-        };
-        with_ordinary(&self.disabled(target), LockMode::Exclusive, gone)
-            .and_then(|done: io::Result<()>| done)
-            .map_err(unavailable)
-    }
-
     /// Remembers that the run `id` failed over the files of `key`, beside the passes and for as
-    /// long. A store that cannot be written to stores no pass either.
+    /// long. The target's passes for other files stay. A store that cannot be written to keeps
+    /// the passes of these too, and stores no other either.
     pub fn remember_failure(&self, key: &VerdictKey, id: &str) {
         if let Ok(id) = serde_json::to_vec(id) {
             let _ = write_ordinary(&self.failure(key), &id);
         }
     }
 
-    /// Makes `part`, the key of a part of the target that `whole` is for, one that finds no pass
-    /// from before the last failure over the same files: what failed can lie in this part too.
-    pub fn since_failure(&self, part: &mut VerdictKey, whole: &VerdictKey) {
-        let path = self.failure(whole);
+    /// Makes `key` find no pass from before the last failure that `failed` remembers, over the
+    /// same files. The failure can be one of another part or another build, and still lie in what
+    /// `key` is for.
+    pub fn since_failure(&self, key: &mut VerdictKey, failed: &VerdictKey) {
+        let path = self.failure(failed);
         let there = fs::symlink_metadata(&path);
         if !there.is_err_and(|why| why.kind() == io::ErrorKind::NotFound) {
             let id: String = read(&path).unwrap_or_default();
-            part.selector.push_str(&format!(" since {id}"));
+            key.selector.push_str(&format!(" since {id}"));
         }
     }
 

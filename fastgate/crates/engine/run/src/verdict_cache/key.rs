@@ -26,8 +26,11 @@ pub(super) fn settings(run: &Run) -> Vec<u8> {
 pub(super) enum Built {
     /// The target's own packages, as it declares them. Every run asks for this pass.
     Alone,
-    /// The whole group, whose pass answers a run that builds the group for certain.
+    /// The whole group, whose pass answers a run that builds the group for certain, and one of the
+    /// checkout that made it.
     Group,
+    /// Not said, for what speaks of each build alike.
+    Any,
 }
 
 impl Built {
@@ -127,7 +130,11 @@ fn rust_action_json(rust: &RustTest, built: Built) -> String {
         filter: filter.as_deref(),
         group: group
             .as_deref()
-            .filter(|group| !group.only_held || built == Built::Group)
+            .filter(|group| match built {
+                Built::Alone => !group.only_held,
+                Built::Group => true,
+                Built::Any => false,
+            })
             .map(RustGroupAction::from),
         manifest,
         manifest_declared,

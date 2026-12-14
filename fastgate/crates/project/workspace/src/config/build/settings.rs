@@ -360,7 +360,7 @@ pub(in crate::config) fn trail(
         S::RustOneTarget => (
             None,
             &[&["rust", "test", "one-target"]],
-            Some(json!("alone")),
+            Some(json!("auto")),
         ),
         S::RustProfileOptLevel
         | S::RustProfileDebug

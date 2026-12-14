@@ -3,7 +3,7 @@
 
 use super::rust_group::{SLOW_BUILD, calls, packages, recording, run};
 use crate::common::cargo::{generate_lockfile, write_crate, write_workspace};
-use crate::common::{Sample, assert_reused, commit, document, target, write};
+use crate::common::{Sample, assert_reused, commit, document, git, target, write};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -208,8 +208,8 @@ fn a_named_test_that_the_whole_build_leaves_out_is_built_alone() {
 }
 
 #[test]
-fn one_target_takes_its_groups_build_in_auto_only_where_the_folder_holds_it() {
-    let sample = workspace(&format!("[rust]\none-target = 'auto'\n{APART}"));
+fn one_target_takes_its_groups_build_only_where_the_folder_holds_it() {
+    let sample = workspace(APART);
     let root = sample.dir.path();
     edit(root, false, "nothing held");
     let cold = go(&sample, &["alpha"], "alpha");
@@ -242,16 +242,19 @@ fn one_target_takes_its_groups_build_in_auto_only_where_the_folder_holds_it() {
 }
 
 #[test]
-fn in_auto_a_pass_answers_only_a_run_that_could_not_build_otherwise() {
-    let sample = workspace(&format!("[rust]\none-target = 'auto'\n{APART}"));
+fn a_pass_of_the_group_answers_one_target_only_in_the_checkout_that_made_it() {
+    let sample = workspace(APART);
     let root = sample.dir.path();
-    let passes = |targets: &[&str]| {
+    let ends = |folder: &Path, targets: &[&str], ended: i32| {
         let mut run = sample.kept_command();
+        // A shell names the folder it runs in.
+        run.current_dir(folder).env("PWD", folder);
         let out = run.arg("run").args(targets).arg("--json").output();
         let (doc, exit) = document(&out.expect("run"));
-        assert_eq!(exit, 0, "{doc}");
+        assert_eq!(exit, ended, "{doc}");
         doc
     };
+    let passes = |targets: &[&str]| ends(root, targets, 0);
     // A source written too recently has a time that cannot be trusted yet.
     let settle = || std::thread::sleep(std::time::Duration::from_secs(3));
     edit(root, false, "nothing held");
@@ -262,12 +265,38 @@ fn in_auto_a_pass_answers_only_a_run_that_could_not_build_otherwise() {
     edit(root, true, "the group runs");
     settle();
     passes(&["alpha", "beta"]);
-    // The group's features may have made that pass, and only the folder says that they would again.
-    let doc = passes(&["alpha"]);
-    assert_eq!(target(&doc, "alpha")["rust_build"], "group", "{doc}");
-    let doc = passes(&["alpha"]);
-    assert!(target(&doc, "alpha")["reused"].is_null(), "{doc}");
+    assert_reused(&passes(&["alpha"]), &["alpha"]);
     assert_reused(&passes(&["alpha", "beta"]), &["alpha", "beta"]);
+
+    // Another checkout has no build of the group, and `alpha` alone lacks the feature.
+    commit(root, "the group's feature");
+    let other = tempfile::tempdir().expect("a folder");
+    let other = other.path().join("other");
+    let add = ["worktree", "add", "-q", other.to_str().expect("a path")];
+    git(root, &add);
+    let doc = ends(&other, &["alpha"], 1);
+    assert_eq!(target(&doc, "alpha")["rust_build"], "alone", "{doc}");
+}
+
+/// Every run of `alpha` by itself used to find the pass that it made before its group failed.
+#[test]
+fn a_failure_in_the_groups_build_takes_the_pass_that_one_target_made_alone() {
+    let sample = workspace(APART);
+    let root = sample.dir.path();
+    let ends = |targets: &[&str], ended: i32| {
+        let mut run = sample.kept_command();
+        let out = run.arg("run").args(targets).arg("--json").output();
+        let (doc, exit) = document(&out.expect("run"));
+        assert_eq!(exit, ended, "{doc}");
+        doc
+    };
+    edit(root, false, "only alone");
+    std::thread::sleep(std::time::Duration::from_secs(3));
+    ends(&["alpha"], 0);
+    assert_reused(&ends(&["alpha"], 0), &["alpha"]);
+    ends(&["alpha", "beta"], 1);
+    let doc = ends(&["alpha"], 1);
+    assert_eq!(target(&doc, "alpha")["rust_build"], "group", "{doc}");
 }
 
 #[test]

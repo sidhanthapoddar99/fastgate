@@ -96,7 +96,7 @@
       "default": {
         "test": {
           "build-once": true,
-          "one-target": "alone",
+          "one-target": "auto",
           "share-builds": "auto",
           "profile": {}
         },
@@ -508,7 +508,7 @@
           "description": "How Rust test targets of one Cargo workspace build and run.",
           "default": {
             "build-once": true,
-            "one-target": "alone",
+            "one-target": "auto",
             "share-builds": "auto",
             "profile": {}
           }
@@ -555,7 +555,7 @@
         "one-target": {
           "$ref": "#/$defs/OneTarget",
           "description": "What a run that selects exactly one of those targets builds: `alone`, its own packages with\ntheir own features; `group`, every target it agrees with, with the features they get\ntogether; or `auto`, the group when the build folder already holds its build, else alone.",
-          "default": "alone"
+          "default": "auto"
         },
         "share-builds": {
           "$ref": "#/$defs/ShareBuilds",

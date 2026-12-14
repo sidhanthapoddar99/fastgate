@@ -74,7 +74,7 @@ impl Default for RustBuilds {
     fn default() -> Self {
         Self {
             build_once: true,
-            one_target: project::OneTarget::Alone,
+            one_target: project::OneTarget::default(),
             share_builds: ShareBuilds::Auto,
         }
     }

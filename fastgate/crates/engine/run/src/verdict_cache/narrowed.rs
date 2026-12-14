@@ -11,7 +11,7 @@
 use super::Run;
 use fastgate_cache::declared::Stamps;
 use fastgate_cache::ordinary::{Attempt, Lookup, SampleRate, VerdictKey, VerdictPass};
-use fastgate_workspace::config::{Reuse, Run as TargetRun, RunKind};
+use fastgate_workspace::config::{Reuse, RunKind};
 
 /// The most packages that a note names.
 const NAMED: usize = 8;
@@ -20,19 +20,13 @@ const NAMED: usize = 8;
 pub(super) struct Keys {
     /// For what the run makes: the whole target, or a part of it.
     pub(super) own: VerdictKey,
-    /// For a build that the target shares with its group.
+    /// For a build that the target shares with its group, when the build folder decides.
     pub(super) grouped: Option<VerdictKey>,
     /// For the whole target, when the run makes only a part.
     pub(super) whole: Option<VerdictKey>,
-}
-
-impl Keys {
-    /// The key that a failure of the target, whole or in part, is remembered under. No part has a
-    /// pass of its own in another language.
-    pub(super) fn failure(&self, run: &TargetRun) -> Option<&VerdictKey> {
-        let rust = matches!(run.kind, RunKind::Rust(_));
-        rust.then(|| self.whole.as_ref().unwrap_or(&self.own))
-    }
+    /// For a failure of the target, in whole or in part and in whichever build. The three above
+    /// find no pass from before the last one.
+    pub(super) failed: VerdictKey,
 }
 
 /// The first look at a target's stored passes.
@@ -40,14 +34,15 @@ pub(super) struct Found {
     pub(super) key: VerdictKey,
     pub(super) attempt: Attempt,
     pub(super) decision: Lookup<VerdictPass>,
-    /// Whether `key` is the whole target's while the run makes only a part.
-    pub(super) whole: bool,
+    /// Whether `key` is for more than the run makes: the whole target, or a group's build.
+    pub(super) more: bool,
 }
 
 impl Run<'_> {
-    /// Looks for a pass of `target`: that of the whole target, which may answer a part, and then
-    /// that of what the run makes. A pass drawn for a check is one of the latter, because a part
-    /// cannot repeat what the whole target proved.
+    /// Looks for a pass of `target`: that of the whole target, which may answer a part, then that
+    /// of what the run makes, and then one that this checkout made with the target's group, whose
+    /// build its folder holds. A pass drawn for a check is of what the run makes, because the run
+    /// may not repeat what another one proved.
     pub(super) fn find(
         &self,
         target: &str,
@@ -55,8 +50,8 @@ impl Run<'_> {
         stamps: &Stamps,
         sample: SampleRate,
     ) -> Result<Found, String> {
+        let root = &self.loaded.root;
         let look = |key: &VerdictKey| {
-            let root = &self.loaded.root;
             let found = self.store.lookup_verdict(root, target, key, stamps, sample);
             found
                 .into_attempt()
@@ -69,18 +64,30 @@ impl Run<'_> {
                 key: whole,
                 attempt,
                 decision,
-                whole: true,
+                more: true,
             });
         }
         if self.scoped.contains_key(target) && self.loaded.config.reuse == Reuse::Whole {
             return Err("`[cache] reuse` is \"whole\", so no part keeps a pass".into());
         }
         let (attempt, decision) = look(&keys.own)?;
+        let grouped = keys.grouped.filter(|_| self.shadow.is_none());
+        if let Lookup::Miss(_) = decision
+            && let Some(grouped) = grouped.filter(|key| self.store.made_in(root, key))
+            && let (attempt, decision @ Lookup::Hit(_)) = look(&grouped)?
+        {
+            return Ok(Found {
+                key: grouped,
+                attempt,
+                decision,
+                more: true,
+            });
+        }
         Ok(Found {
             key: keys.own,
             attempt,
             decision,
-            whole: false,
+            more: false,
         })
     }
 

@@ -80,15 +80,12 @@ fn two_selected_members_build_the_whole_declared_group() {
 }
 
 #[test]
-fn one_selected_member_builds_alone_unless_the_mode_is_group() {
-    for (rust, selection) in [
-        ("", &["alpha", "solo"][..]),
-        ("[rust]\none-target = \"alone\"\n", &["alpha"]),
-    ] {
-        let project = loaded(rust, TARGETS);
-        let planned = loaded_for_run(&project, &names(selection));
-        assert!(matches!(planned, Cow::Borrowed(_)), "{rust}");
-        assert_eq!(group_of(&planned.config, "alpha"), None, "{rust}");
+fn one_selected_member_builds_alone_or_with_its_group_where_the_mode_says_so() {
+    let alone = loaded("[rust]\none-target = \"alone\"\n", TARGETS);
+    for selection in [&["alpha", "solo"][..], &["alpha"]] {
+        let planned = loaded_for_run(&alone, &names(selection));
+        assert!(matches!(planned, Cow::Borrowed(_)), "{selection:?}");
+        assert_eq!(group_of(&planned.config, "alpha"), None, "{selection:?}");
     }
 
     let group = loaded("[rust]\none-target = \"group\"\n", TARGETS);
@@ -100,8 +97,8 @@ fn one_selected_member_builds_alone_unless_the_mode_is_group() {
 }
 
 #[test]
-fn auto_leaves_one_member_to_what_its_build_folder_holds() {
-    let auto = loaded("[rust]\none-target = \"auto\"\n", TARGETS);
+fn one_member_goes_by_what_its_build_folder_holds_unless_the_config_says() {
+    let auto = loaded("", TARGETS);
     let one = loaded_for_run(&auto, &names(&["alpha"]));
     let built = group_of(&one.config, "alpha").expect("the whole group");
     assert_eq!(built.packages, names(&["alpha", "beta", "delta", "gamma"]));
@@ -120,10 +117,10 @@ fn build_once_off_gives_every_target_its_own_call() {
 }
 
 #[test]
-fn the_default_settings_build_once_and_alone_for_one_target() {
+fn the_default_settings_build_once_and_ask_the_folder_for_one_target() {
     let config = config("");
     assert!(config.rust.build_once);
-    assert_eq!(config.rust.one_target, OneTarget::Alone);
+    assert_eq!(config.rust.one_target, OneTarget::Auto);
 }
 
 #[test]
@@ -133,7 +130,8 @@ fn together_names_the_selected_members_of_each_group_that_builds_at_once() {
         together(&declared, &names(&["alpha", "gamma", "featured"])),
         [names(&["alpha", "featured", "gamma"])]
     );
-    assert!(together(&declared, &names(&["alpha", "solo"])).is_empty());
+    let alone = config("[rust]\none-target = \"alone\"\n");
+    assert!(together(&alone, &names(&["alpha", "solo"])).is_empty());
     let one = config("[rust]\none-target = \"group\"\n");
     assert_eq!(together(&one, &names(&["alpha"])), [names(&["alpha"])]);
 }

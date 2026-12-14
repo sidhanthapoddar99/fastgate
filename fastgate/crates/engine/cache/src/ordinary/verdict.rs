@@ -144,6 +144,7 @@ impl Results {
                     saved: SystemTime::now().max(UNIX_EPOCH),
                     artifacts,
                     counts: pass.counts,
+                    checkout: checkout_id(&physical),
                     artifact_checkout,
                     verdict: VerdictEvidence {
                         target: attempt.target.clone(),
@@ -153,6 +154,13 @@ impl Results {
             )
         })
         .map_err(unavailable)?
+    }
+
+    /// Whether the checkout at `root` made the pass that `key` finds.
+    pub fn made_in(&self, root: &Path, key: &VerdictKey) -> bool {
+        let made = self.receipt(&key.selector).map(|row| row.checkout);
+        made.zip(fastgate_base::path::canonical(root).ok())
+            .is_some_and(|(made, root)| made == checkout_id(&root))
     }
 
     pub fn verdict_cases<'a>(&self, cases: impl IntoIterator<Item = &'a str>) -> String {

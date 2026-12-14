@@ -282,6 +282,7 @@ fn a_record_is_reused_only_with_the_fields_every_pass_has() {
         "saved": written["saved"],
         "artifacts": [{"path": "report.xml", "kind": "native-content", "digest": digest(&v.report)}],
         "counts": {"passed": 1, "skipped": 0},
+        "checkout": written["checkout"],
         "verdict": {"target": "t", "cases": v.fixture.store.verdict_cases(["case"])},
     });
     assert_eq!(written, saved);

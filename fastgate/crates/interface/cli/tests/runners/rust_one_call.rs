@@ -331,14 +331,14 @@ const SOLO: &str =
     "[target.solo]\nrunner = 'rust'\npackages = ['dep']\ntarget-dir = 'target-solo'\n";
 
 /// The workspace with every target declaring its inputs, so passes are kept and reused, and with
-/// `solo`.
+/// `solo`. `alpha` beside `solo` always builds alone, also where the folder holds its group's build.
 fn cached() -> Sample {
     let sample = workspace("cache-inputs = 'declared'\n");
     let root = sample.dir.path();
     let config = fs::read_to_string(root.join("fastgate.toml")).expect("config");
     fs::write(
         root.join("fastgate.toml"),
-        format!("{config}{SOLO}cache-inputs = 'declared'\n"),
+        format!("[rust]\none-target = 'alone'\n{config}{SOLO}cache-inputs = 'declared'\n"),
     )
     .expect("solo");
     let dep = fs::read_to_string(root.join("dep/src/lib.rs")).expect("dep");
