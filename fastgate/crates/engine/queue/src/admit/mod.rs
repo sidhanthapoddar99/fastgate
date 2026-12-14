@@ -350,8 +350,15 @@ impl Queue {
         tickets.extend(scan.returned_tickets());
         tickets.push(own.clone());
         self.store.sample_child_rooms(&mut scan, &tickets);
-        let spare = tickets.iter().map(|t| t.policy.kept.threads).min();
-        let machine = self.measured(a, &mut scan, spare)?;
+        // A child's grant comes out of its parent's, so what else keeps the machine busy changes
+        // nothing for it, and a look at that can take a quarter second.
+        let machine = match own.allocation_parent() {
+            Some(_) => self.machine()?,
+            None => {
+                let spare = tickets.iter().map(|t| t.policy.kept.threads).min();
+                self.measured(a, &mut scan, spare)?
+            }
+        };
         if matches!(self.probe, Probe::Live) {
             self.store.observe_pressure(machine.memory_full10)?;
         }

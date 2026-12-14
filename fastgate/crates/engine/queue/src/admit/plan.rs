@@ -317,6 +317,33 @@ mod tests {
     }
 
     #[test]
+    fn only_a_run_of_its_own_measures_what_else_keeps_the_machine_busy() {
+        let dir = tempfile::tempdir().expect("temporary queue");
+        let mut queue = queue(dir.path(), 0);
+        queue.probe = Probe::Live;
+        let mut ticket = queue
+            .ticket(request("own", 1, dir.path()), None)
+            .expect("ticket");
+        let measures = |ticket: &_| {
+            let admission = queue.store.admission().expect("admission");
+            let disk = crate::disk::ProbeSet::default();
+            queue
+                .plan_with(&admission, ticket, &disk)
+                .expect("a live machine");
+            queue.store.root().join("cpu.json").exists()
+        };
+        let own = ticket.clone();
+        ticket.parent = Some(fastgate_schedule::model::Registration {
+            run: RunId::new("parent").expect("id"),
+            seq: 1,
+            ledger_root: None,
+        });
+        assert!(!measures(&ticket), "its parent's grant holds it");
+        // Only a host with CPU counters keeps readings.
+        assert_eq!(measures(&own), crate::machine::CPU_COUNTERS);
+    }
+
+    #[test]
     fn an_impossible_disk_floor_fails_before_the_ordinary_wait() {
         let dir = tempfile::tempdir().expect("temp");
         let mut queue = queue(dir.path(), 0);

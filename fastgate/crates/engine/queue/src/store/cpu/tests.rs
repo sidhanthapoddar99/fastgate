@@ -28,10 +28,10 @@ fn only_a_count_within_the_reserve_replaces_the_fresh_window() {
         let mut left = counts.iter().copied();
         few_running(spare, || left.next())
     };
-    assert_eq!(counted(2, &[1, 3, 1, 2, 1]), Some(2), "this thread is one");
-    assert_eq!(counted(2, &[1, 1, 1, 1, 4]), None, "the last count decides");
-    assert_eq!(counted(0, &[1; 5]), Some(0), "nothing else runs");
-    assert_eq!(counted(0, &[2]), None, "no reserve leaves room for none");
+    assert_eq!(counted(2, &[1, 3, 3, 2, 3]), Some(2), "this thread is one");
+    assert_eq!(counted(0, &[1, 4, 1, 1, 2]), Some(0), "two short bursts");
+    assert_eq!(counted(0, &[2, 1, 2, 1, 2]), None, "a thread that stays");
+    assert_eq!(counted(2, &[4, 1, 5, 4, 1]), None, "more than the reserve");
     assert_eq!(counted(8, &[1, 1]), None, "a count that cannot be read");
 }
 

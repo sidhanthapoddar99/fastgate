@@ -1,9 +1,9 @@
 //! The CPU sampler. Admission needs the CPU work outside fastgate as a rate over the last few
 //! seconds: the one-minute load average lags, and a reserve read from it can be overcommitted for
-//! a minute. So every admission reads `/proc/stat` and each running lease's cgroup CPU time, keeps
-//! the reading in a short ring in `cpu.json`, and measures against the newest reading at least a
-//! second old. With none old enough, it measures a fresh quarter second, unless so few threads run
-//! that the reserve already leaves room for them.
+//! a minute. So every admission of a run that has no parent reads `/proc/stat` and each running
+//! lease's cgroup CPU time, keeps the reading in a short ring in `cpu.json`, and measures against
+//! the newest reading at least a second old. With none old enough, it measures a fresh quarter
+//! second, unless so few threads run that the reserve already leaves room for them.
 
 use super::{Admission, Store, io};
 use crate::clock::boot_ms;
@@ -22,7 +22,7 @@ const MIN_MS: u64 = 200;
 /// The fresh window measured when the ring holds nothing old enough.
 const FRESH_MS: u64 = 250;
 /// How often the running threads are counted before that window is left out, and how far apart.
-const COUNTS: u32 = 5;
+const COUNTS: usize = 5;
 const APART: Duration = Duration::from_millis(2);
 /// Readings older than this are dropped.
 const KEEP_MS: u64 = 10_000;
@@ -211,21 +211,20 @@ impl CpuWindow {
     }
 }
 
-/// The most threads that ran beside this one in a few counts, when that is no more than `spare`.
-/// Other work shrinks the plan only by what it uses past the reserve, so a measured rate would
-/// change nothing then. Work that happens to pause during every count costs time, never a result.
+/// The threads that ran beside this one in the middle one of a few counts, when that is no more
+/// than `spare`. Other work shrinks the plan only by what it uses past the reserve, so a measured
+/// rate would change nothing then. A thread that only woke for a moment shows in few counts and is
+/// no load. Work that happens to pause during most counts costs time, never a result.
 fn few_running(spare: u32, mut count: impl FnMut() -> Option<u32>) -> Option<u32> {
-    let mut most = 0;
-    for n in 0..COUNTS {
+    let mut counts = [0; COUNTS];
+    for (n, running) in counts.iter_mut().enumerate() {
         if n > 0 {
             std::thread::sleep(APART);
         }
-        most = most.max(count()?.saturating_sub(1));
-        if most > spare {
-            return None;
-        }
+        *running = count()?.saturating_sub(1);
     }
-    Some(most)
+    counts.sort_unstable();
+    Some(counts[COUNTS / 2]).filter(|middle| *middle <= spare)
 }
 
 /// Measures against the ring's reference, or a fresh window when it has none, and keeps the
