@@ -103,6 +103,24 @@ An agent does not work alone in one checkout anymore. Several share one machine,
 
 When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It only reads. Its pages (Now, Runs, Errors, Speed, Disk, Improve and Setup) show what every agent runs now, what failed and why, and what is slow.
 
+**Now** shows every run on the machine, how far it is, and why one waits:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-now-dark.svg">
+    <img src="assets/tui-now-light.svg" width="880" alt="fastgate's live view, page Now: four runs from three projects work side by side in their own worktrees, a fifth waits for a free thread, and the last finished runs stand below, one of them failed.">
+  </picture>
+</p>
+
+**Open a run** to see where its time went, what failed and how to run only that test again:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-run-dark.svg">
+    <img src="assets/tui-run-light.svg" width="880" alt="fastgate's live view of one failed run of ruff: a time line of its three checks, the three failed tests with file and line, and the command that runs only the first failed test again.">
+  </picture>
+</p>
+
 ## Supported languages
 
 <p>
