@@ -14,6 +14,7 @@ use crate::folder::Producer;
 use crate::junit;
 use crate::process::{Ended, Launcher};
 use fastgate_base::env::JUNIT_ENV;
+use fastgate_base::process::ending::{crash, signal_name};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::RunKind;
 
@@ -197,7 +198,7 @@ fn capture_whole(
 }
 
 /// How a command with no report ended: one case named `id`, its own time, its exit status as its
-/// result, a signal's included.
+/// result. A command that crashed failed, and one that another signal ended has no result to trust.
 pub fn whole_end(id: &str, ended: &Ended) -> RunEnd {
     let reported = match (ended.killed, ended.exit) {
         (true, _) => Reported::TimedOut,
@@ -210,16 +211,27 @@ pub fn whole_end(id: &str, ended: &Ended) -> RunEnd {
     whole.retries = (reported == Reported::Passed).then_some(0);
     if reported != Reported::Passed {
         whole.message = Some(match ended.exit {
-            Some(c) => format!("the command exited {c}"),
             None if ended.killed => "the command was stopped at its time cap".to_owned(),
-            None => "the command was killed by a signal".to_owned(),
+            _ => how(ended),
         });
     }
     RunEnd {
         exit: ended.exit,
         killed: ended.killed,
         report: Report::Read(vec![whole]),
-        crashed: ended.exit.is_none() && !ended.killed,
+        crashed: ended.exit.is_none() && !ended.killed && crash(None, ended.signal).is_none(),
         no_cases: false,
+    }
+}
+
+/// How a command that failed ended: by a crash of its own, with a code, or by a signal.
+fn how(ended: &Ended) -> String {
+    if let Some(crash) = crash(ended.exit, ended.signal) {
+        return format!("the command crashed: it ended with {crash}");
+    }
+    match (ended.exit, ended.signal) {
+        (Some(code), _) => format!("the command exited {code}"),
+        (None, Some(signal)) => format!("the command was killed by {}", signal_name(signal)),
+        (None, None) => "the command was killed by a signal".to_owned(),
     }
 }

@@ -98,6 +98,14 @@ pub enum SuiteTool {
 }
 
 impl SuiteTool {
+    /// Whether a run of the tool compiles the project before it tests it.
+    pub fn builds(&self) -> bool {
+        match self {
+            Self::Pytest { .. } | Self::Vitest | Self::Jest | Self::Bun { .. } => false,
+            Self::Cmake { .. } | Self::Dotnet { .. } | Self::Unity { .. } => true,
+        }
+    }
+
     /// Every name [`Self::name`] gives.
     pub const NAMES: [&'static str; 7] = [
         "pytest", "vitest", "jest", "bun", "cmake", "dotnet", "unity",

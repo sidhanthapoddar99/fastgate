@@ -4,6 +4,7 @@ mod deps;
 mod errors;
 mod tools;
 
+use crate::asked::{self, Asked, Own};
 use crate::changes::{self, Configure, Moment, now, walk};
 use crate::folder::{Build, Folder, Record};
 use crate::project::Project;
@@ -149,7 +150,11 @@ impl Builder<'_> {
             configure = configure.max(Configure::Again);
         }
         record.files = seen;
-        Ok(configure)
+        let asked = match &record.asked {
+            Some(asked) if configure != Configure::FreshCache => asked.configure(self.ctx.root),
+            _ => Ok(Configure::Again),
+        };
+        Ok(configure.max(asked.map_err(|why| self.fault(why))?))
     }
 
     fn configure(
@@ -180,8 +185,23 @@ impl Builder<'_> {
         let kind = self.project.build_type;
         argv.extend(kind.map(|kind| format!("-DCMAKE_BUILD_TYPE={kind}")));
         argv.extend_from_slice(self.project.words);
-        self.work(&argv, "CMake could not configure the project")?;
-        let entries = cache(&dir).map_err(|why| self.fault(why))?;
+        let trace = folder.trace();
+        argv.extend(asked::trace_to(&trace));
+        let before = asked::tree(self.ctx.root).map_err(|why| self.fault(why))?;
+        let started = now();
+        let worked = self.work(&argv, "CMake could not configure the project");
+        let entries = cache(&dir).map_err(|why| self.fault(why));
+        let own = |entries: &Cache| entries.get("CMAKE_ROOT").map(PathBuf::from);
+        let cmake = entries.as_ref().ok().and_then(own);
+        let own = Own {
+            root: self.ctx.root,
+            build: &dir,
+            cmake: cmake.as_deref(),
+        };
+        record.asked = Asked::read(&trace, &own, started, before).ok();
+        let _ = std::fs::remove_file(&trace);
+        worked?;
+        let entries = entries?;
         record.compilers = compilers(&entries);
         record.made_with = self.made_with(record)?;
         record.configured = true;
@@ -223,7 +243,9 @@ impl Builder<'_> {
         let own = entries.get("CMAKE_ROOT").map(Path::new);
         let known = [Some(self.ctx.root), Some(&*dir), own];
         let known: Vec<&Path> = known.into_iter().flatten().collect();
-        let configured = deps::configured(&dir, &known);
+        let mut configured = deps::configured(&dir, &known);
+        let asked = record.asked.iter();
+        configured.extend(asked.flat_map(|asked| asked.outside(self.ctx.root).cloned()));
         record.files.read(&configured, started, false);
         record.files.read(&read, started, true);
         let mut compiled = record.files.compiled(&read, &configured);

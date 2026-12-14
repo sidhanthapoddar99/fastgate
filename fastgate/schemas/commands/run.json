@@ -297,7 +297,7 @@
         "test_ms": {
           "type": ["integer", "null"],
           "minimum": 0,
-          "description": "From the first test process's start to the last one's end: native cases, their listing calls and doctests; null when none ran."
+          "description": "The time in which at least one test process ran: native cases, their listing calls and doctests. A wait for a build between them is not in it. Null when none ran."
         },
         "lock_wait_ms": {
           "type": ["integer", "null"],

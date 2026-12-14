@@ -23,6 +23,8 @@ pub(super) struct Ready {
 #[derive(Default)]
 pub(crate) struct Ended {
     pub exit: Option<i32>,
+    /// The signal that ended it, by number.
+    pub signal: Option<i32>,
     /// It reached the target's time limit.
     pub killed: bool,
     /// Processes it had started outlived it.
@@ -63,6 +65,7 @@ impl Ready {
         )?;
         let ended = Ended {
             exit: ended.exit,
+            signal: ended.signal,
             killed: ended.killed,
             left: false,
             wall: ended.wall,
@@ -97,6 +100,7 @@ impl Ready {
             .join("\n");
         let end = Ended {
             exit: ended.exit,
+            signal: ended.signal,
             killed: ended.timed_out,
             left: ended.leaked || ended.survivors,
             wall: ended.wall,

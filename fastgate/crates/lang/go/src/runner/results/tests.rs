@@ -181,7 +181,53 @@ fn a_failure_in_any_run_of_a_case_stands() {
 }
 
 #[test]
-fn a_case_whose_second_run_never_ended_has_no_result() {
+fn a_case_whose_second_run_ended_its_program_failed() {
     let results = repeated(&[Some(("pass", 0.1)), None]);
-    assert!(results.rows.is_empty(), "its first run proves nothing");
+    assert_eq!(results.rows.len(), 1, "its first run proves nothing");
+    assert_eq!(results.rows[0].reported, Reported::Failed);
+}
+
+/// The events of package `p`, whose cases `TestA` and `TestB` run and do not end. `more` follows
+/// them.
+fn unended(more: &[&str]) -> Results {
+    let start = [
+        r#"{"Action":"start","Package":"p"}"#,
+        r#"{"Action":"run","Package":"p","Test":"TestA"}"#,
+        r#"{"Action":"pause","Package":"p","Test":"TestA"}"#,
+        r#"{"Action":"run","Package":"p","Test":"TestB"}"#,
+    ];
+    let end = r#"{"Action":"fail","Package":"p"}"#;
+    read(&[&start[..], more, &[end]].concat()).0
+}
+
+#[test]
+fn a_crash_fails_the_case_that_ran_and_not_the_one_that_waited() {
+    let signal = |name: &str| {
+        format!(r#"{{"Action":"output","Package":"p","Test":"TestB","Output":"signal: {name}\n"}}"#)
+    };
+    for more in [vec![], vec![signal("segmentation fault (core dumped)")]] {
+        let more: Vec<&str> = more.iter().map(String::as_str).collect();
+        let results = unended(&more);
+        assert_eq!(results.rows.len(), 1, "{:?}", results.rows);
+        assert_eq!(results.rows[0].id.0, "p TestB");
+        assert_eq!(results.rows[0].reported, Reported::Failed);
+        assert_eq!(results.cut, [CaseId("p TestA".into())]);
+        assert!(results.unexplained_failure().is_none());
+    }
+    let results = unended(&[&signal("killed")]);
+    assert!(results.rows.is_empty(), "{:?}", results.rows);
+    assert_eq!(results.cases.len(), 2);
+    assert_eq!(results.unexplained_failure(), Some("p"));
+}
+
+#[test]
+fn a_panic_is_the_case_that_go_names() {
+    let results = unended(&[
+        r#"{"Action":"cont","Package":"p","Test":"TestA"}"#,
+        r#"{"Action":"output","Package":"p","Test":"TestB","Output":"panic: here\n"}"#,
+        r#"{"Action":"fail","Package":"p","Test":"TestB","Elapsed":0.1}"#,
+    ]);
+    assert_eq!(results.rows.len(), 1, "{:?}", results.rows);
+    assert_eq!(results.rows[0].id.0, "p TestB");
+    assert_eq!(results.cut, [CaseId("p TestA".into())]);
 }

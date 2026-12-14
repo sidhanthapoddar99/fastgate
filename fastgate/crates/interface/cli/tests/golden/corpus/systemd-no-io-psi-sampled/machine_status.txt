@@ -525,6 +525,12 @@ exit: Some(0)
           "overrides": 0
         },
         {
+          "key": "target.fail.container-images",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
           "key": "target.fail.covered-by",
           "value": "[]",
           "source": "built-in default",
@@ -634,6 +640,12 @@ exit: Some(0)
         },
         {
           "key": "target.pass.configure",
+          "value": "[]",
+          "source": "built-in default",
+          "overrides": 0
+        },
+        {
+          "key": "target.pass.container-images",
           "value": "[]",
           "source": "built-in default",
           "overrides": 0

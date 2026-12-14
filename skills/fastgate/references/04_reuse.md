@@ -84,7 +84,7 @@ One file does not count: the file that this command's own output goes to, as in 
 - the settings in the home of `git`, `go`, `cargo`, `npm`, `pnpm`, `yarn` and `bun`, when the command mentions the program. They count by size and time, and fastgate never opens them;
 - for Go, each file that its packages are built from, and the version of each other module;
 - for pytest, its settings file and the `conftest.py` files above the checkout, when the checkout has no settings of its own;
-- for CMake, each file that a compiler or CMake itself read, also outside the checkout.
+- for CMake, each file that a compiler, CMake itself or the project's `file()` calls read, also outside the checkout.
 
 **To leave something out**
 
@@ -216,7 +216,7 @@ You need not name these, because fastgate finds them itself:
 
 - for Rust: the packages the target tests, every local package they reach by path, the workspace's `Cargo.toml` and `Cargo.lock`, Cargo's configs and the `rust-toolchain` file;
 - every file that the compiler or a build script read, also an ignored one;
-- for CMake: every file that its compilers and CMake itself read;
+- for CMake: every file that its compilers, CMake itself and the project's `file()` calls read;
 - the files behind a link to a folder inside a package.
 
 No pass is stored, and the reason names the cause, when:

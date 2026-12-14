@@ -2,6 +2,7 @@
 //! folder it keeps for each checkout and each set of options, the build, CTest's list and its
 //! report, and what a pass depends on. The CLI registers [`Cmake`] with the run.
 
+mod asked;
 mod build;
 mod changes;
 mod clashes;

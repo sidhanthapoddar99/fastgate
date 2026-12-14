@@ -2,7 +2,7 @@
 
 use super::{argv, argv_with_report};
 use crate::case::{CaseId, CaseResult, Reported};
-use crate::command::{REPORT, capture_whole, read_report};
+use crate::command::{REPORT, capture_whole, how, read_report};
 use crate::contract::{Listing, Report, RunEnd};
 use crate::folder::Producer;
 use crate::judge::evidence::Evidence;
@@ -10,6 +10,7 @@ use crate::process::Launcher;
 use crate::verdict::{self, TargetStatus};
 use fastgate_base::env::JUNIT_ENV;
 use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_base::process::ending::crash;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::process::Retire;
 use fastgate_exec::process::writes::Usage;
@@ -128,23 +129,28 @@ impl Launch<'_> {
             row.message = Some("the command was stopped at its time cap".into());
             return Ok(row);
         }
+        if crash(None, ended.signal).is_some() {
+            let id = CaseId(self.file.to_owned());
+            let mut row = CaseResult::new(id, Reported::Failed, Some(ended.wall));
+            row.message = Some(how(&ended));
+            return Ok(row);
+        }
         let report = read_report(&producer, &self.folder, &self.launcher, &shown);
         junit_result(self.file, &self.launcher, report, ended.exit, ended.wall)
     }
 }
 
 fn no_junit(file: &str, end: RunEnd) -> fastgate_diag::Result<CaseResult> {
-    if end.crashed {
-        return Err(Diagnostic::error(
-            &code::EXIT_DISAGREES,
-            format!("file {file:?}: its command was killed by a signal"),
-        )
-        .into());
-    }
     let Report::Read(mut rows) = end.report else {
         return Err(Diagnostic::error(&code::NO_REPORT, "the command has no file result").into());
     };
     let mut row = rows.pop().expect("one whole command row");
+    if end.crashed {
+        let how = row.message.unwrap_or_default();
+        return Err(
+            Diagnostic::error(&code::EXIT_DISAGREES, format!("file {file:?}: {how}")).into(),
+        );
+    }
     row.whole = false;
     row.retries = Some(0);
     Ok(row)

@@ -18,6 +18,22 @@ module.exports = class FastgateReporter {
     this.put("start", { v: 1, tool: "jest", version: version(), root: this.root });
   }
 
+  // Jest runs a few files in its own process. A crash there ends this reporter too, so it says
+  // beforehand what runs. A worker's crash is the result of its file.
+  onTestFileStart(test) {
+    this.now(test);
+  }
+
+  onTestCaseStart(test, { ancestorTitles, title }) {
+    this.now(test, [...ancestorTitles, title].join(" > "));
+  }
+
+  now(test, name) {
+    if (process.env.JEST_WORKER_ID === undefined) return;
+    const file = relative(this.root, test.path).replaceAll(sep, "/");
+    this.put("now", { file, project: test.context.config.displayName?.name, name });
+  }
+
   onTestFileResult(test, result) {
     const file = relative(this.root, test.path).replaceAll(sep, "/");
     const project = test.context.config.displayName?.name;

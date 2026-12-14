@@ -101,6 +101,7 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
     let [stdout, stderr] = seen.take_captured();
     Ok(Finished {
         exit: seen.exit,
+        signal: None,
         wall: seen.wall.unwrap_or_else(|| started.elapsed()),
         timed_out,
         leaked,

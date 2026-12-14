@@ -1,6 +1,7 @@
 //! What one pytest process reported, read while it runs and judged against how it ended.
 
 use super::child::Ended;
+use fastgate_base::process::ending::{crash, signal_name};
 use fastgate_run::events::{CaseKey, End, Event, Events, Fault};
 use fastgate_run::{CaseId, CaseResult, Reported};
 use std::collections::BTreeMap;
@@ -161,8 +162,8 @@ impl Ran {
                 return Outcome::Whole;
             }
             (_, Some(BAD_USAGE)) => "did not take its arguments or settings".to_owned(),
-            (Some(Err(fault)), _) => format!("{}: {fault}", how(exit)),
-            _ => format!("{}, and {failed} of its cases failed", how(exit)),
+            (Some(Err(fault)), _) => format!("{}: {fault}", how(&self.ended)),
+            _ => format!("{}, and {failed} of its cases failed", how(&self.ended)),
         };
         let last: Vec<_> = self.ended.said.lines().rev().take(12).collect();
         let last: String = last
@@ -189,7 +190,7 @@ impl Ran {
             ),
             None => (
                 Reported::Failed,
-                format!("pytest {} while this case ran", how(self.ended.exit)),
+                format!("pytest {} while this case ran", how(&self.ended)),
             ),
         };
         let mut row = CaseResult::new(case.id(), reported, None);
@@ -200,10 +201,13 @@ impl Ran {
     }
 }
 
-fn how(exit: Option<i32>) -> String {
-    exit.map_or("was ended by a signal".to_owned(), |exit| {
-        format!("exited {exit}")
-    })
+fn how(ended: &Ended) -> String {
+    let code = || ended.exit.map(|exit| format!("exited {exit}"));
+    crash(ended.exit, ended.signal)
+        .map(|crash| format!("crashed with {crash}"))
+        .or_else(|| Some(format!("was ended by {}", signal_name(ended.signal?))))
+        .or_else(code)
+        .unwrap_or_else(|| "was ended by a signal".to_owned())
 }
 
 #[cfg(test)]

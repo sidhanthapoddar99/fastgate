@@ -34,6 +34,44 @@ fn a_panic_gives_its_place_and_message() {
     );
 }
 
+/// A library that panics in its own file, with what else the case printed around it.
+fn library_panic(before: &str, after: &str) -> Option<String> {
+    let root = tempfile::tempdir().expect("a project");
+    std::fs::create_dir(root.path().join("src")).expect("a folder");
+    std::fs::write(root.path().join("src/lib.rs"), "").expect("a file");
+    let root = root.path();
+    let panic =
+        "thread 'x' panicked at /home/.cargo/registry/src/i/insta-1.49.0/src/runtime.rs:7:13:";
+    let mut result = fastgate_run::CaseResult::new(
+        fastgate_run::CaseId("p x".into()),
+        fastgate_run::Reported::Failed,
+        None,
+    );
+    result.output = format!("src/lib.rs:1 is only talk\n{before}{panic}\nit differs\n{after}");
+    case_cause(
+        &result,
+        Folders { root, cwd: root },
+        Some(Why::Failed),
+        None,
+    )
+    .0
+}
+
+#[test]
+fn a_panic_in_a_library_points_at_its_caller() {
+    let frames = "stack backtrace:\n   4: insta::assert\n             at /home/i/src/runtime.rs:9:1\n   \
+                  5: f::x\n             at ./src/lib.rs:4:5\n   6: f::x::{closure#0}\n             \
+                  at ./src/lib.rs:2:10\n";
+    assert_eq!(library_panic("", frames).as_deref(), Some("src/lib.rs:4:5"));
+    let source = library_panic("Snapshot: x\nSource: src/lib.rs:4\n", "");
+    assert_eq!(source.as_deref(), Some("src/lib.rs:4"));
+    let second = "thread 'main' panicked at src/lib.rs:9:3:\nthe worker died\n";
+    assert_eq!(library_panic("", second).as_deref(), Some("src/lib.rs:9:3"));
+    // Nothing names the caller, so the library's own place is all there is.
+    let alone = library_panic("", "").expect("a place");
+    assert!(alone.ends_with("runtime.rs:7:13"), "{alone}");
+}
+
 #[test]
 fn the_text_is_capped() {
     let f = Failure {

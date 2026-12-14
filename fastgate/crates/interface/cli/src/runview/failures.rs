@@ -165,7 +165,10 @@ fn case_cause(
         false => format!("{message}\n{}", result.output),
     };
     let (panicked, mut lines, mut cut) = cause(&text, why);
-    let location = panicked.map(|place| from_root(&place, folders));
+    let location = panicked.map(|place| {
+        let own = own_place(&text, folders).map(|own| crate::frame::render::location(&own));
+        own.unwrap_or_else(|| from_root(&place, folders))
+    });
     let location = location.or_else(|| {
         let place = folders.place(&text, result.id.group())?;
         Some(crate::frame::render::location(&place))
@@ -280,6 +283,26 @@ fn cause(text: &str, why: Option<Why>) -> (Option<String>, Vec<String>, bool) {
     (location, cause, cut)
 }
 
+/// The project's own place behind a panic. A library can panic in its own file for what its caller
+/// did, and then another panic, a frame of the backtrace or the line insta gives its assertion
+/// names the caller. `None` when nothing does.
+fn own_place(text: &str, folders: Folders<'_>) -> Option<fastgate_diag::Location> {
+    let place = |named: Vec<&str>| folders.place(&named.join("\n"), None);
+    let panics = text
+        .lines()
+        .filter_map(|line| line.split_once("panicked at "));
+    let trace = text
+        .lines()
+        .skip_while(|line| line.trim() != "stack backtrace:");
+    let frames = trace.filter_map(|line| line.trim_start().strip_prefix("at "));
+    let sources = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("Source: "));
+    place(panics.map(|(_, place)| place).collect())
+        .or_else(|| place(frames.collect()))
+        .or_else(|| place(sources.collect()))
+}
+
 /// A panic's `file:line:column` with the file as a path from the project's root.
 fn from_root(place: &str, folders: Folders<'_>) -> String {
     let Some((at, _)) = place.match_indices(':').rev().nth(1) else {
@@ -324,7 +347,8 @@ fn is_harness_noise(line: &str) -> bool {
     let l = line.trim();
     l.starts_with("running ")
         || l.starts_with("test result:")
-        || l.starts_with("test ") && (l.ends_with("... FAILED") || l.ends_with("... ok"))
+        // A test that ended its process leaves this line without its outcome.
+        || l.starts_with("test ") && ["... FAILED", "... ok", " ..."].iter().any(|end| l.ends_with(end))
         || l == "failures:"
         || l.starts_with("---- ")
         || l == "● Test suite failed to run"

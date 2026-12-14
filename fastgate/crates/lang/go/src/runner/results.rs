@@ -9,6 +9,19 @@ use std::{
 };
 
 const OUTPUT_LIMIT: usize = 8 * 1024;
+/// How Go names the signals that a test program gets for what it did itself. Any other can come
+/// from outside, such as the kill of a machine out of memory.
+const OWN_SIGNALS: [&str; 9] = [
+    "abort trap",
+    "aborted",
+    "bad system call",
+    "bus error",
+    "floating point exception",
+    "illegal instruction",
+    "segmentation fault",
+    "trace/BPT trap",
+    "trace/breakpoint trap",
+];
 
 #[derive(Default)]
 pub(super) struct Results {
@@ -19,6 +32,9 @@ pub(super) struct Results {
     pub fault: Option<String>,
     /// Packages that passed although their test program ran no case and did not say so.
     pub silent: Vec<String>,
+    /// The cases that a crash of their package kept from a result, where a failed case explains
+    /// the crash.
+    pub cut: Vec<CaseId>,
     /// The packages that have started and not ended.
     open: BTreeMap<String, Open>,
     /// The cases of packages that Go answered from an earlier run, until that answer is taken.
@@ -36,6 +52,12 @@ pub(super) struct Results {
 #[derive(Default)]
 struct Open {
     running: BTreeSet<CaseId>,
+    /// The cases that called `t.Parallel` and wait for the others.
+    paused: BTreeSet<CaseId>,
+    /// Go named the case that panicked, so no other one is to blame.
+    panicked: bool,
+    /// The signal that Go names as the last thing its cases said.
+    signal: Option<String>,
     ended: BTreeMap<CaseId, CaseResult>,
     failed: BTreeSet<CaseId>,
     ran_a_case: bool,
@@ -49,6 +71,9 @@ impl Open {
     /// Keeps one run of a case, or gives back the row of its first failure.
     fn end(&mut self, row: CaseResult) -> Option<CaseResult> {
         self.running.remove(&row.id);
+        self.paused.remove(&row.id);
+        self.panicked |= row.reported == Reported::Failed
+            && row.output.lines().any(|line| line.starts_with("panic: "));
         self.ran_a_case = true;
         if row.reported == Reported::Failed {
             self.ended.remove(&row.id);
@@ -66,7 +91,7 @@ impl Open {
 
     /// The cases with a run that never ended and no failure, and the results of the others.
     fn close(mut self) -> (Vec<CaseId>, Vec<CaseResult>) {
-        let unfinished: Vec<CaseId> = (self.running.into_iter())
+        let unfinished: Vec<CaseId> = (self.running.into_iter().chain(self.paused))
             .filter(|case| !self.failed.contains(case))
             .collect();
         self.ended.retain(|case, _| !unfinished.contains(case));
@@ -124,6 +149,8 @@ impl Results {
         let id = CaseId(format!("{} {top}", event.package));
         if event.action == "output" {
             let text = redact(&event.output);
+            let signal = text.trim_end().strip_prefix("signal: ").map(str::to_owned);
+            self.open.entry(event.package).or_default().signal = signal;
             self.output.entry(id).or_default().push(&text);
             return Ok(());
         }
@@ -138,6 +165,15 @@ impl Results {
                 let open = self.open.entry(event.package).or_default();
                 open.ran_a_case = true;
                 open.running.insert(id);
+                return Ok(());
+            }
+            "pause" | "cont" => {
+                let open = self.open.entry(event.package).or_default();
+                let (from, to) = match event.action.as_str() {
+                    "pause" => (&mut open.running, &mut open.paused),
+                    _ => (&mut open.paused, &mut open.running),
+                };
+                to.extend(from.take(&id));
                 return Ok(());
             }
             _ => return Ok(()),
@@ -169,8 +205,9 @@ impl Results {
     }
 
     fn package_end(&mut self, event: &Event, sink: &mut dyn ResultSink) -> Result<(), String> {
-        let open = self.open.remove(&event.package).unwrap_or_default();
+        let mut open = self.open.remove(&event.package).unwrap_or_default();
         let passed = event.action == "pass";
+        let crashed = !passed && self.crashed(&mut open, &event.package, sink);
         if passed && !open.ran_a_case && !open.no_tests {
             self.silent.push(event.package.clone());
         }
@@ -181,7 +218,12 @@ impl Results {
         } else {
             self.take(ended, sink);
         }
-        self.cases.extend(unfinished.iter().cloned());
+        let left = if crashed {
+            &mut self.cut
+        } else {
+            &mut self.cases
+        };
+        left.extend(unfinished.iter().cloned());
         match unfinished.first() {
             Some(case) if passed => Err(format!(
                 "Go passed package {} and gave no final result for its case {}",
@@ -190,6 +232,47 @@ impl Results {
             )),
             _ => Ok(()),
         }
+    }
+
+    /// Whether a failed case explains why the test program of a failed package ended before all its
+    /// cases did. The cases that ran at that moment fail, unless Go named the one that panicked or
+    /// something outside may have ended the program.
+    fn crashed(&mut self, open: &mut Open, package: &str, sink: &mut dyn ResultSink) -> bool {
+        let signal = open.signal.take();
+        let own = |signal: &String| OWN_SIGNALS.iter().any(|name| signal.starts_with(name));
+        if signal.as_ref().is_some_and(|signal| !own(signal)) {
+            return false;
+        }
+        if open.panicked {
+            return true;
+        }
+        let mut running = std::mem::take(&mut open.running);
+        running.retain(|id| !open.failed.contains(id));
+        let how = signal.map_or(String::new(), |signal| {
+            format!(" with the signal `{signal}`")
+        });
+        let beside = match running.len() {
+            0 | 1 => String::new(),
+            cases => format!(", beside {} others", cases - 1),
+        };
+        let mut rows = Vec::new();
+        for id in running {
+            let mut row = CaseResult::new(id, Reported::Failed, None);
+            row.retries = Some(0);
+            row.message = Some(format!(
+                "the test program ended{how} while this case ran{beside}"
+            ));
+            let output = self.output.remove(&row.id).unwrap_or_default();
+            (row.output, row.output_bytes_dropped) = output.finish();
+            // A run of it before this one may have passed.
+            rows.extend(open.end(row));
+        }
+        let crashed = !rows.is_empty();
+        if crashed {
+            self.failed.insert(package.to_owned());
+        }
+        self.take(rows, sink);
+        crashed
     }
 
     fn take(&mut self, rows: Vec<CaseResult>, sink: &mut dyn ResultSink) {

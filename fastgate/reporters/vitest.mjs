@@ -13,6 +13,7 @@ export default class FastgateReporter {
   #names = new Map();
   #logs = new Map();
   #ended = new Set();
+  #files = new Map();
 
   onInit(vitest) {
     // Tests run in child processes and threads, which copy the environment later.
@@ -28,6 +29,7 @@ export default class FastgateReporter {
   onTestRunStart(files) {
     this.began = Date.now();
     this.#left = files.length;
+    for (const file of files) this.#files.set(fileKey(file), this.#place(file));
   }
 
   onUserConsoleLog({ taskId, content }) {
@@ -54,6 +56,7 @@ export default class FastgateReporter {
 
   onTestModuleEnd(module) {
     const { file, project } = this.#place(module);
+    this.#files.delete(fileKey(module));
     const tests = [...module.children.allTests()];
     // A cancelled or skipped case can end without an event of its own.
     const left = tests.filter((test) => !this.onTestCaseResult(test)).length;
@@ -68,6 +71,10 @@ export default class FastgateReporter {
   onTestRunEnd(modules, errors, reason) {
     if (!this.vitest.config.dangerouslyIgnoreUnhandledErrors)
       for (const error of errors) this.#put("fault", { message: `${error.type ?? "Unhandled error"}: ${failure([error]).output}` });
+    // A worker that crashed takes the results of its file with it, and Vitest names no file.
+    if (errors.length && reason !== "interrupted")
+      for (const { file, project } of this.#files.values())
+        this.#put("case", { file, project, outcome: "failed", attempts: 1, message: `this file did not end: ${failure(errors).message}` });
     for (const module of modules) this.#loaded(module);
     const left = reason === "interrupted" ? Math.max(this.#left, 1) : this.#left;
     this.#put("end", { lines: this.#lines, left });
@@ -113,6 +120,10 @@ export default class FastgateReporter {
     if (writeSync(this.fd, line) !== line.length) throw new Error("fastgate's event file took only a part of a line");
     this.#lines++;
   }
+}
+
+function fileKey({ moduleId, project }) {
+  return `${project.name}\0${moduleId}`;
 }
 
 function attempts(test) {

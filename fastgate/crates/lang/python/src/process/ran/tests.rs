@@ -29,6 +29,7 @@ fn ran(lines: &[&str], whole: bool, exit: Option<i32>) -> Ran {
     let mut ran = Ran::default();
     let ended = Ended {
         exit,
+        signal: None,
         killed: false,
         left: false,
         wall: Duration::from_secs(1),

@@ -4,7 +4,7 @@
 use super::report::Results;
 use super::{OLDEST_JEST, OLDEST_VITEST, Start, stopped};
 use crate::{Folder, install};
-use fastgate_run::events::{EVENTS_ENV, Event, Events, Fault, ROOT_ENV};
+use fastgate_run::events::{CaseKey, EVENTS_ENV, Event, Events, Fault, ROOT_ENV};
 use fastgate_run::process::Ended;
 use fastgate_workspace::config::SuiteTool;
 use std::cell::RefCell;
@@ -40,6 +40,7 @@ pub(super) fn run(
         events: Events::follow(&events),
         results,
         read: Instant::now(),
+        now: None,
     });
     let ended = ctx.launcher.run_observed(
         &start.argv(&program, ours),
@@ -52,7 +53,8 @@ pub(super) fn run(
         &mut |_| seen.borrow_mut().look(),
     )?;
     let retired = ctx.launcher.freeze().map_err(|fault| fault.cause);
-    seen.into_inner().finish(retired.err());
+    let tool = start.suite.tool.name();
+    seen.into_inner().finish(retired.err(), tool, &ended);
     Ok(ended)
 }
 
@@ -119,20 +121,31 @@ struct Seen<'r, 'a> {
     events: Events,
     results: &'r mut Results<'a>,
     read: Instant,
+    /// What runs now in the tool's own process.
+    now: Option<CaseKey>,
 }
 
 impl Seen<'_, '_> {
     /// Reads what is new. A fault stays and is told at the end.
     fn look(&mut self) {
         if self.read.elapsed() >= PAUSE {
-            let _ = self.events.more(&mut |event| take(self.results, event));
+            let (results, now) = (&mut *self.results, &mut self.now);
+            let _ = self.events.more(&mut |event| take(results, now, event));
             self.read = Instant::now();
         }
     }
 
     /// Reads the rest. `unretired` says why a process of the tool may still write.
-    fn finish(mut self, unretired: Option<String>) {
-        let end = self.events.finish(&mut |event| take(self.results, event));
+    fn finish(mut self, unretired: Option<String>, tool: &str, ended: &Ended) {
+        let (results, now) = (&mut *self.results, &mut self.now);
+        let end = self.events.finish(&mut |event| take(results, now, event));
+        if unretired.is_none()
+            && matches!(end, Err(Fault::NoEnd))
+            && let Some(now) = &self.now
+            && self.results.died(now.id(), tool, ended)
+        {
+            return;
+        }
         let fault = match end {
             Ok(_) => None,
             // The errors the tool reported are told one by one.
@@ -147,8 +160,10 @@ impl Seen<'_, '_> {
     }
 }
 
-fn take(results: &mut Results<'_>, event: Event) {
+fn take(results: &mut Results<'_>, now: &mut Option<CaseKey>, event: Event) {
     match event {
+        Event::Now(key) => *now = Some(key),
+        Event::File(_) => *now = None,
         Event::Start(start) => results.tool = Some(format!("{} {}", start.tool, start.version)),
         Event::Case(case) => results.case(case.result()),
         Event::Fault { message } => results.errors.push(message),

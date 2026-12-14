@@ -129,5 +129,17 @@ fn warnings(target: &str, options: &Options, results: &Results) -> Vec<Diagnosti
             ),
         )
     });
-    overruled.into_iter().chain(silent).collect()
+    let cut = results.cut.first().map(|first| {
+        let more = match results.cut.len() - 1 {
+            0 => String::new(),
+            more => format!(" and {more} more"),
+        };
+        Diagnostic::warning(
+            &code::NOT_RUN,
+            format!(
+                "target `{target}`: a crash ended a test program, so `{first}`{more} gave no result"
+            ),
+        )
+    });
+    overruled.into_iter().chain(silent).chain(cut).collect()
 }

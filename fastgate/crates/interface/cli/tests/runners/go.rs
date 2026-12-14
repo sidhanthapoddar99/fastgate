@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 mod cached;
 mod cases;
+mod crashed;
 mod folders;
 mod headers;
 mod rests;

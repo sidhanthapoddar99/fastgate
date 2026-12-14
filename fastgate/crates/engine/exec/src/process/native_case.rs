@@ -47,6 +47,8 @@ const CLEANUP: Duration = Duration::from_secs(6);
 
 pub struct Finished {
     pub exit: Option<i32>,
+    /// The signal that ended the case, by number. Windows has none.
+    pub signal: Option<i32>,
     pub wall: Duration,
     pub timed_out: bool,
     pub leaked: bool,
@@ -174,8 +176,10 @@ fn run_alone(request: Request<'_>) -> io::Result<Finished> {
 #[cfg(unix)]
 fn finished(outcome: Outcome, stdout: Vec<u8>, stderr: Vec<u8>) -> Finished {
     use std::os::unix::process::ExitStatusExt;
+    let status = std::process::ExitStatus::from_raw(outcome.raw_status);
     Finished {
-        exit: std::process::ExitStatus::from_raw(outcome.raw_status).code(),
+        exit: status.code(),
+        signal: status.signal(),
         wall: outcome.wall,
         timed_out: outcome.timed_out,
         leaked: outcome.leaked,

@@ -370,7 +370,7 @@ fn a_case_that_dies_leaves_no_copy_behind() {
         "src/lib.rs",
         &SOURCE.replace("{ case(\"b\") }", "{ case(\"b\"); std::process::abort() }"),
     );
-    project.run(3);
+    project.run(1);
     assert_eq!(project.ran(), ["a", "b"]);
     project.assert_nothing_left();
 }

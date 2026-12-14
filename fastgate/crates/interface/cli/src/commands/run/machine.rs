@@ -743,17 +743,19 @@ pub(super) fn selected_leaves<'a>(
         .map(|name| (name.as_str(), &runs[name].kind))
 }
 
-/// Serial targets share one lease, so the widest explicit command must fit.
+/// Serial targets share one lease, so the widest explicit command must fit, and no thread is worth
+/// asking for that none of them can use.
 pub(super) fn serial_width(work: &Work<'_>, ask: &mut Ask) {
-    let mut all_explicit = !work.picked.targets.is_empty();
+    let mut most = (!work.picked.targets.is_empty()).then_some(1);
     for (_, kind) in selected_leaves(&work.loaded.config, &work.picked.targets) {
-        match kind.command_width() {
-            Some(width) => ask.threads_min = ask.threads_min.max(width),
-            None => all_explicit = false,
+        if let Some(width) = kind.command_width() {
+            ask.threads_min = ask.threads_min.max(width);
         }
+        let own = kind.most_threads().map(std::num::NonZeroU32::get);
+        most = most.zip(own).map(|(most, own)| most.max(own));
     }
-    if all_explicit {
-        ask.threads_max = ask.threads_min;
+    if let Some(most) = most {
+        ask.threads_max = most.max(ask.threads_min);
     }
 }
 

@@ -11,6 +11,9 @@ pub enum Event {
     Start(Start),
     /// A case started. Jest reports none.
     Begin(CaseKey),
+    /// What runs now in the tool's own process, whose crash would leave no other word of it. It
+    /// needs no end: the next one replaces it. Only Jest reports these.
+    Now(CaseKey),
     Case(Case),
     File(FileEnd),
     /// A session fixture was set up, for the file that asked for it first.

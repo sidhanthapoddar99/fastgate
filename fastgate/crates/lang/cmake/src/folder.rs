@@ -9,6 +9,7 @@
 
 pub mod upkeep;
 
+use crate::asked::Asked;
 use crate::changes::{Files, Moment, Stamp};
 use fastgate_base::fs::{atomic, file, flock, regular};
 use fastgate_exec::process::owned;
@@ -49,6 +50,10 @@ pub(crate) struct Record {
     /// What `Folder::generated` gave after that call.
     #[serde(default)]
     pub generated: Option<Stamp>,
+    /// What that call read without naming it to the build tool. `None` when that is not known, so
+    /// the next run configures again.
+    #[serde(default)]
+    pub asked: Option<Asked>,
     /// Every built file must go before the next build.
     pub clean: bool,
     pub build: Build,
@@ -103,6 +108,11 @@ impl Folder {
 
     pub(crate) fn build(&self) -> PathBuf {
         self.dir.join("build")
+    }
+
+    /// Where CMake writes what a configure call does, until it is read.
+    pub(crate) fn trace(&self) -> PathBuf {
+        self.dir.join("trace.json")
     }
 
     pub(crate) fn record(&self) -> Option<Record> {

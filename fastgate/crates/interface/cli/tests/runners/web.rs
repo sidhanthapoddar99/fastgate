@@ -6,6 +6,8 @@ use serde_json::Value;
 use std::path::PathBuf;
 
 mod bun;
+mod crashed;
+mod lease;
 mod real;
 mod said;
 

@@ -11,6 +11,7 @@ mod listing;
 #[cfg(target_os = "linux")]
 mod pooled;
 mod reporting;
+mod tested;
 mod unbuilt;
 mod width;
 

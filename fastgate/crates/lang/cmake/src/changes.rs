@@ -30,12 +30,22 @@ pub(crate) struct Stamp(u64, Moment, Option<Moment>);
 impl Stamp {
     /// The stamp of the file at `path`, links followed, or `None` when there is none.
     pub(crate) fn of(path: &Path) -> Option<Self> {
-        let meta = fs::metadata(path).ok()?;
-        let written = moment(meta.modified().ok()?);
-        Some(Self(meta.len(), written, file::changed(&meta)))
+        Self::of_meta(&fs::metadata(path).ok()?)
     }
 
-    fn touched_since(self, moment: Moment) -> bool {
+    /// A folder's times move with every file in it, so a folder only is there or is not.
+    pub(crate) fn of_meta(meta: &fs::Metadata) -> Option<Self> {
+        if meta.is_dir() {
+            return Some(Self(0, (0, 0), None));
+        }
+        let written = moment(meta.modified().ok()?);
+        Some(Self(meta.len(), written, file::changed(meta)))
+    }
+
+    /// The stamp of a file that changed while it was read. No file has it.
+    pub(crate) const UNKNOWN: Self = Self(u64::MAX, (0, 0), None);
+
+    pub(crate) fn touched_since(self, moment: Moment) -> bool {
         since(self.1, moment) || self.2.is_some_and(|changed| since(changed, moment))
     }
 }

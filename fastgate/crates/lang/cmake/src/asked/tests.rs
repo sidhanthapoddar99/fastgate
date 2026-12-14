@@ -1,0 +1,168 @@
+use super::trace::Seen;
+use super::*;
+use std::fs;
+
+/// What the lines `lines` ask for, each written as the file, its depth, the command and its words.
+fn seen(root: &Path, lines: &[(&str, usize, &str, &[&str])]) -> Seen {
+    let mut text = "{\"version\":{\"major\":1,\"minor\":2}}\n".to_owned();
+    for (file, depth, cmd, args) in lines {
+        let file = root.join(file);
+        let line = serde_json::json!({
+            "args": args, "cmd": cmd, "file": file, "frame": depth, "global_frame": depth,
+            "line": 1, "time": 1.5,
+        });
+        text.push_str(&format!("{line}\n"));
+    }
+    let trace = root.join("trace.json");
+    fs::write(&trace, text).expect("a trace");
+    trace::read(&trace, root, Some(Path::new("/opt/cmake"))).expect("a trace it can read")
+}
+
+fn folder() -> tempfile::TempDir {
+    tempfile::tempdir().expect("a folder")
+}
+
+/// Another machine's compiler keeps its libraries elsewhere, and its pass is the same.
+#[test]
+fn what_cmakes_own_scripts_ask_of_the_system_is_not_the_projects() {
+    let dir = folder();
+    let root = dir.path();
+    let own = "/opt/cmake/Modules/Compiler.cmake";
+    let value = root.join("value").display().to_string();
+    let asks: &[&str] = &["EXISTS", "/etc/release"];
+    let seen = seen(
+        root,
+        &[
+            (own, 1, "if", asks),
+            (own, 1, "file", &["READ", &value, "found"]),
+            ("CMakeLists.txt", 1, "if", &["EXISTS", "/etc/hosts"]),
+        ],
+    );
+    let read = [Path::new("/etc/hosts").to_owned(), root.join("value")];
+    assert_eq!(seen.read, BTreeSet::from(read));
+}
+
+#[test]
+fn a_short_path_is_read_from_the_projects_folder_and_not_the_functions() {
+    let dir = folder();
+    let root = dir.path();
+    fs::create_dir(root.join("part")).expect("a folder");
+    for file in ["part/value", "value"] {
+        fs::write(root.join(file), "1").expect("a file");
+    }
+    let seen = seen(
+        root,
+        &[
+            ("CMakeLists.txt", 1, "add_subdirectory", &["part"]),
+            ("part/CMakeLists.txt", 2, "read_value", &["value"]),
+            (
+                "cmake/read.cmake",
+                3,
+                "FILE",
+                &["STRINGS", "value", "found"],
+            ),
+        ],
+    );
+    assert_eq!(seen.read, BTreeSet::from([root.join("part/value")]));
+    assert!(!seen.starts);
+}
+
+#[test]
+fn only_what_reads_counts() {
+    let dir = folder();
+    let root = dir.path();
+    for file in ["main.c", "out.h", "a.txt"] {
+        fs::write(root.join(file), "1").expect("a file");
+    }
+    let whole = |name: &str| root.join(name).display().to_string();
+    let (out, gone, text) = (whole("out.h"), whole("gone"), whole("a.txt"));
+    let list = "CMakeLists.txt";
+    let seen = seen(
+        root,
+        &[
+            (list, 1, "add_executable", &["main", "main.c"]),
+            (list, 1, "file", &["WRITE", &out, "1"]),
+            (list, 1, "if", &[&text, "STREQUAL", "1"]),
+            (list, 1, "if", &["NOT", "EXISTS", &gone]),
+            (list, 1, "include", &["CTest"]),
+            (list, 1, "include", &["user.cmake", "OPTIONAL"]),
+            (list, 1, "execute_process", &["COMMAND", "uname", "-m"]),
+        ],
+    );
+    let want = BTreeSet::from([root.join("gone"), root.join("user.cmake")]);
+    assert_eq!(seen.read, want);
+    assert_eq!(seen.written, BTreeSet::from([root.join("out.h")]));
+    assert!(!seen.starts);
+}
+
+#[test]
+fn a_pattern_lists_the_folder_before_its_first_sign() {
+    let dir = folder();
+    let root = dir.path();
+    let deep = root.join("src/*/x.c").display().to_string();
+    let list = "CMakeLists.txt";
+    let seen = seen(
+        root,
+        &[
+            (list, 1, "file", &["GLOB", "found", "tests/*.c", &deep]),
+            (list, 1, "file", &["GLOB_RECURSE", "all", "lib/*.c"]),
+        ],
+    );
+    let want = [("lib", true), ("src", true), ("tests", false)];
+    let want = want.map(|(name, deep)| (root.join(name), deep));
+    assert_eq!(seen.listed, BTreeMap::from(want));
+}
+
+#[test]
+fn a_started_program_counts_once_it_is_pointed_at_the_checkout() {
+    let dir = folder();
+    let root = dir.path();
+    let place = root.display().to_string();
+    let args = ["COMMAND", "git", "describe", "WORKING_DIRECTORY", &place];
+    assert!(seen(root, &[("CMakeLists.txt", 1, "execute_process", &args)]).starts);
+}
+
+#[test]
+fn a_trace_that_is_cut_off_is_no_answer() {
+    let dir = folder();
+    let trace = dir.path().join("trace.json");
+    fs::write(&trace, "{\"version\":{}}\n{\"args\":[\"a\"").expect("a trace");
+    assert!(trace::read(&trace, dir.path(), None).is_err());
+}
+
+/// Such as a header that the project writes into its own source tree at each configure.
+#[test]
+fn what_the_call_wrote_itself_does_not_ask_for_the_next_one() {
+    let dir = folder();
+    let root = dir.path().join("project");
+    fs::create_dir(&root).expect("a folder");
+    let (made, edited) = (root.join("made.h"), root.join("value"));
+    fs::write(&edited, "1").expect("a file");
+    let before = tree(&root).expect("the files");
+    let started = crate::changes::now();
+    fs::write(&made, "1").expect("a file");
+    let trace = dir.path().join("trace.json");
+    let args = |args: &[&str], cmd: &str| {
+        let file = root.join("CMakeLists.txt");
+        serde_json::json!({ "args": args, "cmd": cmd, "file": file, "global_frame": 1 })
+    };
+    let made_path = made.display().to_string();
+    let lines = [
+        args(&[], "version"),
+        args(&["WRITE", &made_path, "1"], "file"),
+        args(&["EXISTS", &made_path], "if"),
+        args(&["COMMAND", "sh", &made_path], "execute_process"),
+    ];
+    fs::write(&trace, lines.map(|line| line.to_string()).join("\n")).expect("a trace");
+    let own = Own {
+        root: &root,
+        build: &dir.path().join("build"),
+        cmake: None,
+    };
+    let asked = Asked::read(&trace, &own, started, before).expect("an answer");
+    assert_eq!(asked.configure(&root), Ok(Configure::Keep));
+    fs::write(&edited, "22").expect("an edit");
+    assert_eq!(asked.configure(&root), Ok(Configure::Again));
+    fs::write(&made, "22").expect("an edit");
+    assert_eq!(asked.configure(&root), Ok(Configure::FreshCache));
+}

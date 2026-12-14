@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 /// A project with the packages of `modules`, a `node_modules` folder that is copied by links.
-fn project(runner: &str, modules: &str, files: &[(&str, &str)]) -> Sample {
+pub(super) fn project(runner: &str, modules: &str, files: &[(&str, &str)]) -> Sample {
     let sample = Sample::new();
     sample.write(
         "fastgate.toml",
@@ -41,7 +41,10 @@ fn status(dir: &Path) -> String {
 }
 
 /// Each case that did not pass with its reason, and how many passed and were skipped.
-fn run(sample: &Sample, args: &[&str]) -> (i32, u64, u64, BTreeMap<String, String>, Value) {
+pub(super) fn run(
+    sample: &Sample,
+    args: &[&str],
+) -> (i32, u64, u64, BTreeMap<String, String>, Value) {
     let args = [&["run", "web", "--no-fail-fast"], args].concat();
     let (doc, out) = sample.json_env(&args, &[LIGHT_JOBS]);
     let failures = doc["failures"].as_array().into_iter().flatten();

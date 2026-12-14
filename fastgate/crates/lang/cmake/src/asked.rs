@@ -1,0 +1,163 @@
+//! What a configure call read and CMake tells no build tool: the lines a project takes from a file,
+//! a file it looks for, the names a pattern finds, and all that a program it starts may read. A
+//! change there calls for a new configure, which neither Make nor Ninja would ask for.
+
+mod trace;
+
+use crate::changes::{Configure, Moment, Stamp, walk};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+/// The arguments that make CMake write each command it runs to `file`.
+pub(crate) fn trace_to(file: &Path) -> [String; 3] {
+    [
+        "--trace-expand".to_owned(),
+        "--trace-format=json-v1".to_owned(),
+        format!("--trace-redirect={}", file.display()),
+    ]
+}
+
+/// Every file below a checkout, with its stamp.
+pub(crate) type Tree = BTreeMap<PathBuf, Option<Stamp>>;
+
+pub(crate) fn tree(root: &Path) -> Result<Tree, String> {
+    let mut files = Tree::new();
+    walk(root, &mut |path, meta| {
+        files.insert(path, Stamp::of_meta(&meta));
+    })?;
+    Ok(files)
+}
+
+/// What one configure call asked for, as it found it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct Asked {
+    /// Each file or folder, `None` when there was none.
+    files: BTreeMap<String, Option<Stamp>>,
+    /// The hash of the names below a folder, and whether those of its folders count too.
+    names: BTreeMap<String, (bool, String)>,
+    /// The hash of the whole checkout, when a program that the project starts was pointed at it.
+    tree: Option<String>,
+    /// The files that the call wrote itself, which `tree` leaves out.
+    written: BTreeSet<PathBuf>,
+}
+
+/// The folders whose files are not the project's input: its build folder, and CMake's own files,
+/// which a change of CMake replaces.
+pub(crate) struct Own<'a> {
+    pub root: &'a Path,
+    pub build: &'a Path,
+    pub cmake: Option<&'a Path>,
+}
+
+impl Own<'_> {
+    fn counts(&self, path: &Path) -> bool {
+        let machine = ["/proc", "/sys", "/dev"];
+        !path.starts_with(self.build)
+            && !self.cmake.is_some_and(|cmake| path.starts_with(cmake))
+            && !machine.iter().any(|folder| path.starts_with(folder))
+    }
+}
+
+impl Asked {
+    /// What the call asked for that started at `started` and wrote `trace`. `before` are the
+    /// checkout's files as they were then.
+    pub(crate) fn read(
+        trace: &Path,
+        own: &Own<'_>,
+        started: Moment,
+        mut before: Tree,
+    ) -> Result<Self, String> {
+        let seen = trace::read(trace, own.root, own.cmake)?;
+        let mut asked = Self::default();
+        for path in seen.read.iter().filter(|path| own.counts(path)) {
+            let stamp = Stamp::of(path);
+            // Changed while the call ran, so which of its contents the call read is not known.
+            let late = stamp.is_some_and(|stamp| stamp.touched_since(started));
+            let known = if late && !seen.written.contains(path) {
+                Some(Stamp::UNKNOWN)
+            } else {
+                stamp
+            };
+            asked.files.extend(text(path).map(|path| (path, known)));
+        }
+        for (folder, deep) in seen.listed.iter().filter(|(folder, _)| own.counts(folder)) {
+            let names = (*deep, names(folder, *deep));
+            asked.names.extend(text(folder).map(|path| (path, names)));
+        }
+        if seen.starts {
+            before.retain(|path, _| !seen.written.contains(path));
+            asked.tree = Some(hash_tree(&before));
+            asked.written = seen.written;
+        }
+        Ok(asked)
+    }
+
+    /// What the files as they are now ask of the next configure call.
+    pub(crate) fn configure(&self, root: &Path) -> Result<Configure, String> {
+        let moved = |(path, then): (&String, &Option<Stamp>)| Stamp::of(Path::new(path)) != *then;
+        // The cache keeps what the project set from the old contents.
+        if self.files.iter().any(moved) {
+            return Ok(Configure::FreshCache);
+        }
+        let renamed = |(folder, (deep, then)): (&String, &(bool, String))| {
+            names(Path::new(folder), *deep) != *then
+        };
+        if self.names.iter().any(renamed) {
+            return Ok(Configure::Again);
+        }
+        if let Some(then) = &self.tree {
+            let mut now = tree(root)?;
+            now.retain(|path, _| !self.written.contains(path));
+            if hash_tree(&now) != *then {
+                return Ok(Configure::Again);
+            }
+        }
+        Ok(Configure::Keep)
+    }
+
+    /// The files outside the checkout that the call read, which a pass rests on too.
+    pub(crate) fn outside(&self, root: &Path) -> impl Iterator<Item = &String> {
+        self.files
+            .keys()
+            .filter(move |path| !Path::new(path).starts_with(root) && Path::new(path).is_file())
+    }
+}
+
+/// A name that is not UTF-8 cannot stand in a trace.
+fn text(path: &Path) -> Option<String> {
+    path.to_str().map(str::to_owned)
+}
+
+/// The hash of the names in `folder`, with those below its folders when `deep`.
+fn names(folder: &Path, deep: bool) -> String {
+    let mut names: BTreeSet<OsString> = BTreeSet::new();
+    if deep {
+        let _ = walk(folder, &mut |path, _| {
+            names.insert(path.into());
+        });
+    } else if let Ok(entries) = fs::read_dir(folder) {
+        names.extend(entries.flatten().map(|entry| entry.file_name()));
+    }
+    let mut hash = Sha256::new();
+    for name in names {
+        hash.update(name.as_encoded_bytes());
+        hash.update([0]);
+    }
+    fastgate_base::hex::encode(hash.finalize())
+}
+
+fn hash_tree(tree: &Tree) -> String {
+    let mut hash = Sha256::new();
+    for (path, stamp) in tree {
+        hash.update(path.as_os_str().as_encoded_bytes());
+        hash.update(format!("\0{stamp:?}\0"));
+    }
+    fastgate_base::hex::encode(hash.finalize())
+}
+
+#[cfg(test)]
+mod tests;

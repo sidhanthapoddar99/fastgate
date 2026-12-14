@@ -1,6 +1,7 @@
 //! What one start of a tool left, and what it adds up to. A pass needs a whole report, a clean
 //! exit and no error outside the cases.
 
+use fastgate_base::process::ending::crash;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
     Executed, Filter, Listing, Report, ResultSink, RunCtx, RunEnd, ToolObservation,
@@ -8,7 +9,7 @@ use fastgate_run::contract::{
 use fastgate_run::judge::said::Folders;
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::process::Ended;
-use fastgate_run::{CaseResult, Reported};
+use fastgate_run::{CaseId, CaseResult, Reported};
 
 /// What the tool reported so far.
 pub(super) struct Results<'a> {
@@ -21,6 +22,8 @@ pub(super) struct Results<'a> {
     pub errors: Vec<String>,
     /// Why the report is no evidence.
     pub fault: Option<String>,
+    /// The tool ran a test in its own process, and the test ended it.
+    pub died: bool,
     pub warning: Option<String>,
 }
 
@@ -33,6 +36,7 @@ impl<'a> Results<'a> {
             tool: None,
             errors: Vec::new(),
             fault: None,
+            died: false,
             warning: None,
         }
     }
@@ -44,6 +48,26 @@ impl<'a> Results<'a> {
             self.sink.case(row.clone());
             self.rows.push(row);
         }
+    }
+}
+
+impl Results<'_> {
+    /// Fails the case or file `id`, which ran in the tool's own process when that ended. Says
+    /// whether it did: a signal from outside, or an end without an error, is no test's failure.
+    pub(super) fn died(&mut self, id: CaseId, tool: &str, ended: &Ended) -> bool {
+        let crash = crash(ended.exit, ended.signal).map(|crash| format!("crashed with {crash}"));
+        let code = ended.exit.filter(|code| *code != 0);
+        let exited = || code.map(|code| format!("exited {code}"));
+        let Some(how) = crash.or_else(exited).filter(|_| !ended.killed) else {
+            return false;
+        };
+        let mut row = CaseResult::new(id, Reported::Failed, None);
+        row.message = Some(format!(
+            "{tool} {how} while this ran in its own process, so nothing after it ran"
+        ));
+        self.died = true;
+        self.case(row);
+        true
     }
 }
 
@@ -72,7 +96,7 @@ pub(super) fn executed(
     let end = RunEnd {
         exit,
         killed: ended.killed,
-        crashed: ended.exit.is_none() && !ended.killed,
+        crashed: ended.exit.is_none() && !ended.killed && !results.died,
         no_cases: silent,
         report: match results.fault {
             Some(why) => Report::Unreadable(why),
@@ -92,7 +116,7 @@ pub(super) fn executed(
 
 /// The cases that must give a result. One that skips itself is counted apart, unless the run asks
 /// for it by name, because then nothing else proves what was asked.
-fn judged(filter: Option<&Filter>, rows: &[CaseResult]) -> Vec<fastgate_run::CaseId> {
+fn judged(filter: Option<&Filter>, rows: &[CaseResult]) -> Vec<CaseId> {
     let by_name = matches!(filter, Some(Filter::Case(_)));
     rows.iter()
         .filter(|row| by_name || row.reported != Reported::Skipped)

@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 pub struct Phases {
     /// The build calls' wall time, summed.
     pub build: Option<Duration>,
-    /// From the first test process's start to the last one's end.
+    /// The time in which at least one test process ran. A target can test what its build has
+    /// finished and then wait for the rest of it, which other targets may share.
     pub test: Option<Duration>,
     /// How long the build tool said it waited on a file lock, summed over the calls a runner
     /// watched; zero when it watched and the tool never waited.
@@ -77,8 +78,10 @@ struct Record {
     activity: Activity,
     build: Option<Duration>,
     lock_wait: Option<Duration>,
-    first_test: Option<Instant>,
-    last_test: Option<Instant>,
+    tests_live: u64,
+    /// When the first of the live test processes started.
+    testing_since: Option<Instant>,
+    tested: Option<Duration>,
 }
 
 impl Work {
@@ -94,10 +97,7 @@ impl Work {
         let r = self.record();
         Phases {
             build: r.build,
-            test: r
-                .first_test
-                .zip(r.last_test)
-                .map(|(first, last)| last.saturating_duration_since(first)),
+            test: r.tested,
             lock_wait: r.lock_wait,
         }
     }
@@ -121,12 +121,18 @@ impl Work {
 
     pub(super) fn test_started(&self, at: Instant) {
         let mut r = self.record();
-        r.first_test = Some(r.first_test.map_or(at, |first| first.min(at)));
+        r.tests_live += 1;
+        r.testing_since.get_or_insert(at);
     }
 
     pub(super) fn test_ended(&self, at: Instant) {
         let mut r = self.record();
-        r.last_test = Some(r.last_test.map_or(at, |last| last.max(at)));
+        r.tests_live = r.tests_live.saturating_sub(1);
+        if r.tests_live == 0
+            && let Some(since) = r.testing_since.take()
+        {
+            r.tested = Some(r.tested.unwrap_or_default() + at.saturating_duration_since(since));
+        }
     }
 
     pub(super) fn case_started(&self, at: Instant) {
@@ -164,7 +170,7 @@ mod tests {
     }
 
     #[test]
-    fn builds_and_lock_waits_sum_and_tests_span_first_start_to_last_end() {
+    fn builds_and_lock_waits_sum_and_tests_that_overlap_count_once() {
         let work = Work::default();
         let t0 = Instant::now();
         work.build_started();
@@ -187,6 +193,18 @@ mod tests {
         assert_eq!(activity.cases_started, 2);
         assert_eq!(activity.case_usec, 1_950_000);
         assert_eq!(activity.case_unknown, 0);
+    }
+
+    /// The first binary of a build can run its tests long before the last one is linked.
+    #[test]
+    fn a_wait_between_tests_is_no_testing() {
+        let work = Work::default();
+        let t0 = Instant::now();
+        work.case_started(t0);
+        work.case_ended(t0 + ms(20), None);
+        work.case_started(t0 + ms(6_000));
+        work.case_ended(t0 + ms(6_030), None);
+        assert_eq!(work.phases().test, Some(ms(50)));
     }
 
     #[test]

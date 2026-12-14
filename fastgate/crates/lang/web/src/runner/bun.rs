@@ -5,7 +5,7 @@ use super::Start;
 use super::report::Results;
 use fastgate_run::case::junit;
 use fastgate_run::process::Ended;
-use fastgate_run::{CaseResult, Reported};
+use fastgate_run::{CaseId, CaseResult, Reported};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
@@ -90,7 +90,14 @@ fn take(
         }
         // Bun writes no file when every test file failed to load.
         Err(_) if !ended.killed && ended.exit == Some(1) && !printed.errors.is_empty() => {}
-        Err(why) => results.fault = Some(why),
+        Err(why) => {
+            let file = printed.last_file(start.cwd).filter(|_| !printed.own_crash);
+            let mut row = file.map(|file| CaseResult::new(CaseId(file), Reported::Failed, None));
+            in_project(start.ctx.root, start.cwd, row.as_mut_slice());
+            if !row.is_some_and(|row| results.died(row.id, "Bun", ended)) {
+                results.fault = Some(why);
+            }
+        }
     }
     if ended.exit != Some(0) {
         results.errors = printed.errors;
@@ -129,6 +136,8 @@ fn in_project(root: &Path, cwd: &Path, rows: &mut [CaseResult]) {
 struct Printed {
     lines: Vec<Line>,
     errors: Vec<String>,
+    /// Bun took the blame for its crash.
+    own_crash: bool,
 }
 
 enum Line {
@@ -157,7 +166,17 @@ impl Passed {
 }
 
 impl Printed {
+    /// The test file that Bun named last, which it does before it runs the file.
+    fn last_file(&self, cwd: &Path) -> Option<String> {
+        let named = |line: &Line| match line {
+            Line::File(file) if cwd.join(file).is_file() => Some(file.clone()),
+            _ => None,
+        };
+        self.lines.iter().rev().find_map(named)
+    }
+
     fn line(&mut self, line: &str) {
+        self.own_crash |= line.starts_with("oh no: Bun has crashed");
         if line == OUTSIDE {
             self.errors.push(String::new());
         } else if line.starts_with("error: ")

@@ -36,13 +36,14 @@ enum Kind {
     Tested,
 }
 
+/// The stages that count as a part of the run, by the names the runners give them. A runner whose
+/// stage is missing here has no bar in a run's time line.
 fn kind(name: &str) -> Option<Kind> {
     match name {
         "queue_admission" => Some(Kind::Waited),
-        "build_compile_link" => Some(Kind::Built),
-        "test_discover" | "test_run" | "doctest" | "go_test" | "command_run" | "check_run" => {
-            Some(Kind::Tested)
-        }
+        "build_compile_link" | "cmake_build" => Some(Kind::Built),
+        "test_discover" | "test_run" | "doctest" | "go_test" | "pytest" | "web_test" | "ctest"
+        | "dotnet_test" | "command_run" | "check_run" => Some(Kind::Tested),
         _ => None,
     }
 }
@@ -147,6 +148,25 @@ mod tests {
         let parts = split(&spans, whole);
         assert_eq!(ms(parts), [20, 10, 110, 60, 6]);
         assert_eq!(parts.total(), whole);
+    }
+
+    #[test]
+    fn every_runners_stage_is_a_part_of_the_run() {
+        let tested = [
+            "test_run",
+            "go_test",
+            "pytest",
+            "web_test",
+            "ctest",
+            "dotnet_test",
+            "command_run",
+        ];
+        let whole = Duration::from_millis(100);
+        for name in tested {
+            let spans = [span("cmake_build", 10.0, 30.0), span(name, 30.0, 90.0)];
+            assert_eq!(ms(split(&spans, whole)), [0, 10, 20, 60, 10], "{name}");
+            assert!(extent(&spans[1..]).is_some(), "{name} has no bar");
+        }
     }
 
     #[test]

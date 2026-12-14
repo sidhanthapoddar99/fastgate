@@ -1,5 +1,6 @@
 mod build_lanes;
 mod cmake;
+mod crashes;
 mod dotnet;
 mod fail_fast;
 mod fixtures;

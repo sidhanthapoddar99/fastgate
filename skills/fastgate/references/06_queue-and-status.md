@@ -39,7 +39,7 @@ So when a run stops for memory (FG8024, FG8027), read the message and do what it
 |---|---|
 | `[share] cpu` and `[share] memory` | the most that all worktrees of this project may hold at once, such as `cpu = "50%"` or `memory = "32GiB"`. Without them, a project may use everything fastgate may use |
 | `threads` on a `command` target | the exact number of threads it reserves. The command reads it from `FASTGATE_LEASE_THREADS` |
-| `threads` on another test target | the most test threads |
+| `threads` on another test target | the most test threads. A run of pytest, Vitest, Jest or Bun targets alone reserves no more than its widest one may use. A target that builds first may reserve more, for its build |
 
 fastgate fills in only `{junit}` and `{file}` in a command, so read the variable through a shell: `command = ["sh", "-c", "exec mytool --jobs \"$FASTGATE_LEASE_THREADS\""]`.
 

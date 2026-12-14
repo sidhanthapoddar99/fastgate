@@ -122,6 +122,7 @@ impl<'a> Bench<'a> {
         if beside {
             self.ctx.launcher.authorize_native_cases(self.until)?;
         }
+        let _run = fastgate_base::trace::target_span("pytest", self.ctx.target);
         let ready = jobs.iter().map(|job| self.ready(job));
         let ready = ready.collect::<Result<Vec<_>, _>>()?;
         let bench = self;

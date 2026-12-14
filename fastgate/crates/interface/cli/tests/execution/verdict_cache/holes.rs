@@ -412,7 +412,7 @@ fn a_failure_in_a_run_that_reuses_nothing_deletes_that_pass_alone() {
         "{COMMAND}selection = 'opt-in'\n[target.all]\nrunner = 'parts'\nparts = ['t']\n"
     ));
     command.write("note", &format!("{NOTE}[ ! -e 'GIT/fail' ]\n"));
-    // A process that a signal ends leaves no result, and says as much against the pass.
+    // A process that something else kills leaves no result, and says as much against the pass.
     let killed = Project::command(COMMAND);
     killed.write(
         "note",
@@ -432,7 +432,7 @@ fn a_failure_in_a_run_that_reuses_nothing_deletes_that_pass_alone() {
         (&command, &parts, 1),
         (&rust, &filtered, 1),
         (&killed, &whole, 3),
-        (&aborted, &whole, 3),
+        (&aborted, &whole, 1),
     ] {
         project.write("data/input.txt", "two");
         project.fresh("another state of the files");

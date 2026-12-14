@@ -55,7 +55,7 @@ Runs targets and judges each case against its time limit. A case with no result 
 - Choose the output with one flag. `--agent` prints a short summary and is the default through a pipe. `--json` prints one document. `--events` streams JSON Lines. `--headless` prints nothing and leaves the verdict to the exit code.
 - Every run writes a log, and `--agent` and `--json` name it. `--log <path>` picks the file, which must lie below `logs/` in fastgate's home.
 
-Exit 1 means that a case failed, ran over its limit, or that a build failed. Exit 3 means that something has no result, or that `--changed` found no change (FG6026). When a Rust target's tests do not build, its doctests do not run either, also with `--no-fail-fast`, and the target's log and the `notes` of the error in `--json` say so.
+Exit 1 means that a case failed, crashed or ran over its limit, or that a build failed. A case whose process something else killed, such as the kernel when memory is short, has no result. Exit 3 means that something has no result, or that `--changed` found no change (FG6026). When a Rust target's tests do not build, its doctests do not run either, also with `--no-fail-fast`, and the target's log and the `notes` of the error in `--json` say so.
 
 ## `fastgate gate`
 

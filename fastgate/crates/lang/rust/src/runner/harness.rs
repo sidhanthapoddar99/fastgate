@@ -1,5 +1,6 @@
 //! Parse the inventory and the completed single-case transcript emitted by libtest.
 
+mod died;
 mod libtest;
 mod mimic;
 mod parallel;
@@ -365,7 +366,7 @@ impl Case {
         let captures = Captured {
             end: fastgate_run::process::Ended {
                 exit: output.exit,
-                signal: None,
+                signal: output.signal,
                 killed: output.timed_out,
                 wall: output.wall,
             },
@@ -420,8 +421,14 @@ impl Case {
             Some(Ok(report)) => stdout + report,
             _ => stdout,
         };
+        let died = match output.end.killed {
+            true => None,
+            false => died::itself(&self.name, &stdout, &record, &output.end),
+        };
         let (reported, duration) = if output.end.killed {
             (Reported::TimedOut, Some(wall))
+        } else if died.is_some() {
+            (Reported::Failed, Some(wall))
         } else {
             let judged = match report {
                 Some(report) => report
@@ -432,7 +439,8 @@ impl Case {
             };
             let (reported, summary) = judged.map_err(|why| {
                 let details = retained(&stdout, stderr).0;
-                incomplete(ctx, format!("test {}: {why}\n{details}", self.id))
+                let by = died::by(&output.end);
+                incomplete(ctx, format!("test {}: {why}{by}\n{details}", self.id))
             })?;
             let budget = match reported {
                 Reported::Passed if !forced_retirement => ctx.run.budget,
@@ -442,6 +450,7 @@ impl Case {
             (reported, duration)
         };
         let mut row = CaseResult::new(self.id.clone(), reported, duration);
+        row.message = died;
         row.retries = Some(0);
         row.within_budget =
             reported == Reported::Passed && ctx.run.budget.is_some_and(|budget| wall <= budget);

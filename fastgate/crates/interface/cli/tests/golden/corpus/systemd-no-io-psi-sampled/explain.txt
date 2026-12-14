@@ -143,6 +143,7 @@ Every error code, its exit code and its title:
   FG4012  2  a tracked file matches no rule
   FG4013  2  an owner reaches no target a change can select
   FG4014  2  a `reads` glob matches no tracked file
+  FG4015  2  a `data-readers` entry names a file, a package or a test that is not there
   FG4020  3  the plan must run every default target, and there is none
   FG4021  3  an owner exception kept a check unit out of the plan
   FG5001  2  FASTGATE_HOME is set but empty

@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 
 mod early;
 mod groups;
+mod measured;
 mod order;
 mod reuse;
 mod settings;

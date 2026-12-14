@@ -112,6 +112,16 @@ impl RunKind {
         }
     }
 
+    /// The most threads a leaf can use at any moment. A build may use more than the declared cap,
+    /// which then bounds the tests alone, so only a leaf that builds nothing has such a limit.
+    pub fn most_threads(&self) -> Option<NonZeroU32> {
+        match self {
+            Self::Command { threads, .. } | Self::PerFile(PerFile { threads, .. }) => *threads,
+            Self::Suite(suite) if !suite.tool.builds() => suite.threads,
+            _ => None,
+        }
+    }
+
     /// The suite, when one test tool runs it.
     pub fn suite(&self) -> Option<&Suite> {
         match self {
