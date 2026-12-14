@@ -1,4 +1,4 @@
-use crate::model::{Ask, Budget, Cap};
+use crate::model::{Ask, Budget, Cap, Growth};
 use fastgate_base::amount::Amount;
 
 const GIB: u64 = 1 << 30;
@@ -32,6 +32,22 @@ fn leaves_share_the_room_one_per_thread() {
     let mut ask = Ask::resources(8, GIB);
     ask.fund_leaves(4, 4, 3 * GIB);
     assert_eq!(ask.memory, 3 * GIB);
+}
+
+/// Eight threads and 25 GiB: the whole room would never be free, so the run waits for one leaf.
+#[test]
+fn an_ask_that_may_grow_waits_for_one_leaf_and_grows_to_all() {
+    let grown = |leaves| {
+        let mut ask = Ask::resources(8, 4 * GIB);
+        ask.grow = Some(Growth {
+            per_thread: 2 * GIB,
+            most: 25 * GIB,
+        });
+        ask.fund_leaves(leaves, 8, 25 * GIB);
+        (ask.memory, ask.grow.unwrap().per_thread)
+    };
+    assert_eq!(grown(2), (4 * GIB, 2 * GIB));
+    assert_eq!(grown(17), (4 * GIB, 4 * GIB + (32 << 20)));
 }
 
 #[test]

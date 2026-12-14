@@ -6,7 +6,7 @@ fastgate is one program, `fastgate`, for Linux, macOS and Windows on x86_64 and 
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh
-curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh -s -- --version 0.2.0 --to ~/bin
+curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh -s -- --version 0.2.1 --to ~/bin
 ```
 
 The script checks the file against the release's `SHA256SUMS`, starts it once and only then puts it in `~/.local/bin`, or in the folder after `--to`. A failed install leaves the old program as it was. On Windows, run it in Git Bash. There is no file for a Linux with musl, such as Alpine.

@@ -28,14 +28,21 @@ impl Ask {
     }
 
     /// Funds up to `leaves` leaves side by side, one per thread of `threads`, each with the memory
-    /// asked now, plus 256 MiB, and never more than `room`.
+    /// asked now, plus 256 MiB, and never more than `room`. An ask that may grow still waits only
+    /// for what one leaf needs, because the whole of `room` is rarely free at once.
     pub fn fund_leaves(&mut self, leaves: usize, threads: u32, room: u64) {
         let parallel = (leaves as u64).min(u64::from(threads)).max(1);
-        self.memory = self
+        let funded = self
             .memory
             .saturating_mul(parallel)
-            .saturating_add(256 << 20)
-            .min(room);
+            .saturating_add(256 << 20);
+        if let Some(growth) = &mut self.grow {
+            let each = funded.div_ceil(u64::from(threads).max(1));
+            growth.per_thread = growth.per_thread.max(each);
+            self.memory = self.memory.min(room);
+        } else {
+            self.memory = funded.min(room);
+        }
     }
 }
 

@@ -2,7 +2,7 @@
 # Installs fastgate from its GitHub Releases, or updates it.
 #
 #   curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh
-#   curl -fsSL … | sh -s -- --version 0.2.0 --to ~/bin
+#   curl -fsSL … | sh -s -- --version 0.2.1 --to ~/bin
 #
 # It picks the file for this system, checks it against the release's SHA256SUMS, starts it once, and
 # only then puts it in place. So a failed download or a wrong file leaves an installed fastgate as it was.

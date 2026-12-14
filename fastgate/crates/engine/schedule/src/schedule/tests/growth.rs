@@ -123,3 +123,26 @@ fn a_child_keeps_the_share_it_asked_for() {
     let plan = run(&machine(), &[live(outer, 8)], vec![inner]);
     assert_eq!(grants(&plan), [(8, 4)]);
 }
+
+/// An idle machine of 8 threads and 32 GiB, where the system itself holds 1 GiB. An ask for the
+/// whole budget takes what is free, and waits when that is only half of it.
+#[test]
+fn an_ask_for_the_whole_budget_starts_while_the_system_holds_a_little() {
+    let with = |available| Machine::fixed(8, 32 * GIB, available);
+    let most = budget(&with(32 * GIB)).memory;
+    let kept = 32 * GIB - most;
+    let mut whole = growing("a", (1, 8), 0);
+    whole.ask.memory = most;
+    whole.policy.kept = budget(&with(32 * GIB)).kept();
+    let start = |available, ticket: &Ticket| run(&with(available), &[], vec![ticket.clone()]);
+    let plan = start(31 * GIB, &whole);
+    let granted = |plan: &Plan| match plan.entries[0].1 {
+        Verdict::Granted { memory, .. } => Some(memory),
+        Verdict::Waits { .. } => None,
+    };
+    assert_eq!(granted(&plan), Some(31 * GIB - kept));
+    assert_eq!(granted(&start(kept + most / 2, &whole)), None);
+    // A person's own number is never lowered.
+    whole.ask.grow = None;
+    assert_eq!(granted(&start(31 * GIB, &whole)), None);
+}

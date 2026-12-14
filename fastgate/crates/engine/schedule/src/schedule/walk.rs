@@ -95,7 +95,7 @@ impl Walk<'_> {
     /// takes no more than it asked for, because the rest is what the earlier one waits for.
     fn grant_memory(&self, w: &Waiter, threads: u32) -> u64 {
         if self.passing {
-            return w.ticket.ask.memory;
+            return self.room.settled(&w.ticket);
         }
         let bounds = w.bounds.iter().map(|b| {
             let spent = self.spent.get(&b.dir).copied().unwrap_or_default();

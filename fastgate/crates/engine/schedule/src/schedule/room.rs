@@ -164,8 +164,8 @@ impl Room {
         if let Some(p) = self.pressure.filter(|p| *p >= PRESSURE_STOP) {
             return Err(Reason::Pressure { full10: p });
         }
-        let need = as_i64(t.ask.memory);
-        let demand = as_i64(t.admission_memory());
+        let need = as_i64(self.settled(t));
+        let demand = as_i64(t.admission_memory()).min(need);
         if self.live - demand < self.floor {
             return Err(Reason::Floor {
                 available: self.live.max(0) as u64,

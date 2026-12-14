@@ -95,9 +95,10 @@ pub(super) fn after_stop(
     }
     let most = queue.most_memory(asked).ok()?;
     let recorded = history.and_then(|history| history.record_stop(cap).ok());
-    if cap >= most {
+    // A run starts with a little less than the most when other programs hold the rest.
+    if cap >= most - most / 8 {
         return Some(format!(
-            "the run already had {}, the most its limits allow. Run it on fewer threads \
+            "the run already had {}, about the most its limits allow. Run it on fewer threads \
              (`threads` on the target, or `[share] cpu`), or allow it more with a larger \
              `[share] memory`",
             bytes(cap)

@@ -470,12 +470,7 @@ pub(super) fn launch(
     if let Some(graph) = &graph {
         request.ask.threads_max = jobs::max_width(work, graph).max(request.ask.threads_min);
         let (threads, memory) = queue.stable_capacity(&request)?;
-        let jobs = graph.nodes().count() as u64;
-        request.ask.memory = request
-            .ask
-            .memory
-            .saturating_mul(jobs.min(u64::from(threads)).max(1))
-            .min(memory);
+        (request.ask).fund_leaves(graph.nodes().count(), threads, memory);
     }
     let (history, asked, interrupt, lane, mut lease) = {
         let sizing = fastgate_base::trace::span("run_setup");

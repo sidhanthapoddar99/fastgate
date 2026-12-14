@@ -23,13 +23,28 @@ impl Free {
 }
 
 impl Room {
+    /// The memory `t` starts with at least: its ask, or what is free when that is at least three
+    /// quarters of an ask fastgate sized itself. Such an ask can be the whole budget, and other
+    /// programs always hold some of the machine's memory, so the rest of it may never be free.
+    pub(in crate::schedule) fn settled(&self, t: &Ticket) -> u64 {
+        let asked = t.ask.memory;
+        if t.ask.grow.is_none() || t.parent.is_some() {
+            return asked;
+        }
+        let free = u64::try_from(self.memory.min(self.live.saturating_sub(self.floor)));
+        match free {
+            Ok(free) if free >= asked - asked / 4 => asked.min(free),
+            _ => asked,
+        }
+    }
+
     /// The memory `t` gets with `threads`: what it asked for, or more when its ask may grow. Each
     /// granted thread brings its own memory, but at every level no more than its equal part of
     /// what is free there, so the threads that stay free keep memory for the next run. `bound` is
     /// the least room a cgroup above the run leaves. A child keeps what it asked for, because its
     /// enclosing grant is what its peers share.
     pub(in crate::schedule) fn grown(&self, t: &Ticket, threads: u32, bound: Option<u64>) -> u64 {
-        let asked = t.ask.memory;
+        let asked = self.settled(t);
         let Some(growth) = t.ask.grow.filter(|_| t.parent.is_none()) else {
             return asked;
         };
