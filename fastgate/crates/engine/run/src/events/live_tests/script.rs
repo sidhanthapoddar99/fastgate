@@ -82,6 +82,32 @@ fn an_error_that_belongs_to_no_vitest_case_is_a_fault() {
     assert!(ran.running == ["a.test.js a"] || four && ran.running.is_empty());
 }
 
+/// Vitest tells the starts in batches that can come after the ends they belong to.
+#[test]
+#[ignore = "requires node"]
+fn a_vitest_case_whose_start_is_told_after_its_end_has_ended() {
+    let script = format!(
+        r#"import Reporter from "{REPORTERS}/vitest.mjs";
+const vitest = {{ version: "5.1.2", viteConfig: {{ cacheDir: "." }}, config: {{ snapshotOptions: {{}} }} }};
+const module = {{ moduleId: process.env.{ROOT_ENV} + "/a.test.js", project: {{ name: "" }}, diagnostic: () => ({{}}), errors: () => [] }};
+const test = {{ id: "1", fullName: "late", module, options: {{}}, result: () => ({{ state: "passed" }}), diagnostic: () => ({{ duration: 1 }}) }};
+module.children = {{ allTests: () => [test], allSuites: () => [] }};
+const reporter = new Reporter();
+reporter.onInit(vitest);
+reporter.onTestRunStart([module]);
+reporter.onTestModuleEnd(module);
+reporter.onTestCaseReady(test);
+reporter.onTestRunEnd([module], [], "passed");
+"#
+    );
+    let project = Project::new(&[("late.mjs", &script)]);
+    let events = project.0.path().join("events");
+    let mut command = Command::new("node");
+    command.arg("late.mjs").env(ROOT_ENV, project.root());
+    let ran = ended((project.start(command, &events), events));
+    assert_eq!((ran.end, ran.success), (Ok(ran_end(&ran.events)), true));
+}
+
 #[test]
 #[ignore = "requires node and FG_EVENTS_VITEST, a node_modules folder with Vitest 3 or newer"]
 fn vitest_projects_keep_the_cases_of_one_file_apart() {

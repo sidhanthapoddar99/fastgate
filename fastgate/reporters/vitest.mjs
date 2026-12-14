@@ -36,7 +36,8 @@ export default class FastgateReporter {
   }
 
   onTestCaseReady(test) {
-    this.#put("begin", this.#key(test));
+    // Vitest can tell a case's start after its end, and nothing would end that start.
+    if (!this.#ended.has(test)) this.#put("begin", this.#key(test));
   }
 
   onTestCaseResult(test) {

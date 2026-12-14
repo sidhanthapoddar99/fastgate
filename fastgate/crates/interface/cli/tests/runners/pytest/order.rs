@@ -106,6 +106,62 @@ fn a_true_failure_is_looked_at_twice_at_most_once() {
     assert!(!second.log.contains("once more"), "{}", second.log);
 }
 
+/// The first run guesses by size and puts `test_c.py` after `test_a.py`. Their times then part them.
+fn parted(test: &str) -> Suite {
+    let code = |size: usize, seconds: f64, test: &str| {
+        heavy(
+            size,
+            &format!("import os, time\n\n{test}\n    time.sleep({seconds})\n"),
+        )
+    };
+    let pass = "def test_ok():";
+    let set = "def test_a():\n    os.environ['FG_READY'] = '1'";
+    let suite = Suite::new(&[
+        ("test_a.py", &code(3, 1.6, set)),
+        ("test_b.py", &code(4, 0.1, pass)),
+        ("test_c.py", &code(2, 1.0, test)),
+        ("test_d.py", &code(4, 0.1, pass)),
+    ]);
+    suite.run(&[]).is(0, 3).cases(4, &[]);
+    let groups = &suite.records()["groups"];
+    assert!(
+        groups.to_string().contains(r#"["test_a.py","test_c.py"]"#),
+        "{groups}"
+    );
+    suite
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_failure_in_another_group_is_red_without_the_whole_suite_again() {
+    let suite = parted("def test_ok():");
+    suite.write("test_c.py", "def test_ok(): assert 1 == 2\n");
+    let ran = suite.run(&[]);
+    assert_eq!(ran.exit, 1, "{:#}\n{}", ran.doc, ran.log);
+    ran.cases(3, &["test_c.py test_ok"]);
+    assert!(
+        ran.log.contains("the files they last passed with"),
+        "{}",
+        ran.log
+    );
+    assert!(!ran.log.contains("once more in one process"), "{}", ran.log);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_file_that_lost_the_one_it_needs_to_another_group_is_green() {
+    let suite = parted("def test_ok():\n    assert os.environ.get('FG_READY')");
+    let ran = suite.run(&["--no-cache"]);
+    assert_eq!(ran.exit, 0, "{:#}\n{}", ran.doc, ran.log);
+    ran.cases(4, &[])
+        .says("test_c.py failed in its group and passes after test_a.py");
+    assert!(
+        ran.log.contains("the files they last passed with"),
+        "{}",
+        ran.log
+    );
+}
+
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn a_file_that_passed_beside_the_same_files_is_red_after_one_attempt() {

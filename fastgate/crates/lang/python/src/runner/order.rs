@@ -1,13 +1,15 @@
 //! A file that fails in a group while plain pytest passes: it misses a file that ran before it, or
-//! it and another process want one thing, such as a port. The file runs once more in the project's
-//! own order, and what that shows is kept, so the next run needs no second attempt.
+//! it and another process want one thing, such as a port. The file runs once more, first with the
+//! files it last passed with and then in the project's own order. What that shows is kept, so the
+//! next run needs no second attempt.
 
 use super::{Done, Tally};
+use crate::groups::parts;
 use crate::process::{Bench, Job, Outcome, Ran};
-use crate::records::Records;
+use crate::records::{FileRecord, Records};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::{CaseResult, Reported};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// More files than this that pass only in one process mean that groups do not suit the suite.
 const MOST: usize = 5;
@@ -31,6 +33,9 @@ pub(super) fn settle(
         }
     }
     // A run that is broken already gives no pass, so a second look could change nothing.
+    if tally.faults.is_empty() {
+        fails_as_before(bench, records, done, &mut unsure)?;
+    }
     if !unsure.is_empty() && tally.faults.is_empty() {
         bench.ctx.launcher.note(&format!(
             "{} run once more in one process",
@@ -54,6 +59,39 @@ pub(super) fn settle(
         records.files.entry(file.clone()).or_default().own = true;
         rows.into_iter().for_each(|row| tally.row(row.clone()));
     }
+    Ok(())
+}
+
+/// Takes the files out of `unsure` that fail again with the files they last passed with: the failure
+/// is their own, and the whole suite in one process could only say it later. The last run's groups
+/// run side by side, each up to its last file in doubt.
+fn fails_as_before(
+    bench: &Bench<'_>,
+    records: &Records,
+    done: &[Done],
+    unsure: &mut Vec<String>,
+) -> fastgate_diag::Result<()> {
+    let here: BTreeSet<_> = done.iter().flat_map(|(_, ran)| &ran.order).collect();
+    let passed = |file: &String| records.files.get(file).is_some_and(|record| record.passed);
+    let asked = |file: &String| unsure.contains(file) && passed(file);
+    let up_to_last = |group: &Vec<String>| {
+        let last = group.iter().rposition(asked)?;
+        let files = group[..=last].iter().filter(|file| here.contains(file));
+        Some(Job::only(files.cloned().collect()))
+    };
+    let jobs: Vec<_> = records.groups.iter().filter_map(up_to_last).collect();
+    if jobs.is_empty() {
+        return Ok(());
+    }
+    bench.ctx.launcher.note(&format!(
+        "{} run once more with the files they last passed with",
+        unsure.join(", ")
+    ));
+    let again = bench.run(&jobs, true, &mut |_| {})?;
+    unsure.retain(|file| {
+        let mut ran = again.iter().filter(|ran| ran.files.contains_key(file));
+        ran.all(|ran| ran.passes(file))
+    });
     Ok(())
 }
 
@@ -117,7 +155,7 @@ fn remember(
     for file in cured {
         let record = records.files.entry(file.clone()).or_default();
         let need = match record.needs.is_none() && cured.len() <= MOST {
-            true => needed(bench, width, again.before(file), file)?,
+            true => needed(bench, width, again, file)?,
             false => None,
         };
         if let Some(need) = need {
@@ -137,39 +175,45 @@ fn remember(
     Ok(())
 }
 
-/// The one file of `before` that `file` passes after. The last one is the likeliest, and alone
-/// with it nothing else takes what the file wants. Then all of them run in parts side by side, and
-/// the part that cures the file is cut again.
+/// The one file that `file` passes after, of those `again` ran before it. The last one is the
+/// likeliest, and alone with it nothing else takes what the file wants. Then all of them run in even
+/// parts side by side, and the part that cures the file is cut again.
 fn needed(
     bench: &Bench<'_>,
     width: u32,
-    before: &[String],
+    again: &Ran,
     file: &String,
 ) -> fastgate_diag::Result<Option<String>> {
-    let mut parts: Vec<_> = before
+    let before = again.before(file);
+    let mut cut: Vec<_> = before
         .last()
-        .map(std::slice::from_ref)
+        .map(|last| vec![last.clone()])
         .into_iter()
         .collect();
-    let mut left = before;
-    while !parts.is_empty() {
-        let jobs: Vec<_> = parts
-            .iter()
-            .map(|part| Job::only(part.iter().chain([file]).cloned().collect()))
-            .collect();
+    let cost = |name: &String| {
+        let ms = again.files.get(name).copied().unwrap_or_default();
+        (
+            name.clone(),
+            FileRecord {
+                ms,
+                ..FileRecord::default()
+            },
+        )
+    };
+    let mut left: BTreeMap<_, _> = before.iter().rev().skip(1).map(cost).collect();
+    while !cut.is_empty() {
+        let with = |part: &Vec<String>| Job::only(part.iter().chain([file]).cloned().collect());
+        let jobs: Vec<_> = cut.iter().map(with).collect();
         let ran = bench.run(&jobs, true, &mut |_| {})?;
         let cures = |ran: &Ran| ran.outcome() == Outcome::Whole && ran.passes(file);
-        let cure = parts.iter().zip(&ran).find(|(_, ran)| cures(ran));
-        left = match cure {
-            Some(([one], _)) => return Ok(Some(one.clone())),
-            Some((part, _)) => part,
+        match cut.iter().zip(&ran).find(|(_, ran)| cures(ran)) {
+            Some((part, _)) if part.len() == 1 => return Ok(part.first().cloned()),
+            Some((part, _)) => left.retain(|name, _| part.contains(name)),
             // Only the last file was asked yet.
-            None if left.len() == before.len() && parts.len() == 1 => &before[..before.len() - 1],
+            None if cut.len() == 1 && cut[0].first() == before.last() => {}
             None => break,
-        };
-        parts = left
-            .rchunks(left.len().div_ceil(width as usize).max(1))
-            .collect();
+        }
+        cut = parts(&left, width);
     }
     Ok(None)
 }

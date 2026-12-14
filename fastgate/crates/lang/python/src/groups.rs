@@ -66,6 +66,14 @@ pub(crate) fn groups(
         .collect()
 }
 
+/// `files` in at most `width` parts that take about the same time.
+pub(crate) fn parts(files: &BTreeMap<String, FileRecord>, width: u32) -> Vec<Vec<String>> {
+    let units = units(files);
+    let count = (width as usize).min(units.len());
+    let parts = spread(&units, vec![Group::default(); count]).into_iter();
+    parts.map(|part| part.files.into_iter().collect()).collect()
+}
+
 fn slowest(split: &[Group]) -> f64 {
     split.iter().map(|group| group.ms).fold(0.0, f64::max)
 }

@@ -95,3 +95,17 @@ fn the_groups_of_the_last_run_stay_until_they_cost_too_much() {
     assert!(same("test_02.py", 2300.0));
     assert!(!same("test_01.py", 6000.0));
 }
+
+#[test]
+fn parts_hold_every_file_once_and_take_about_as_long() {
+    let files = files([("a", 9.0), ("b", 5.0), ("c", 4.0), ("d", 1.0)]);
+    let cut = parts(&files, 2);
+    let mut all: Vec<_> = cut.iter().flatten().cloned().collect();
+    all.sort_unstable();
+    assert_eq!(all, ["a", "b", "c", "d"]);
+    assert!(
+        cut.contains(&vec!["b".to_owned(), "c".to_owned()]),
+        "{cut:?}"
+    );
+    assert_eq!(parts(&files, 9).len(), 4);
+}
