@@ -13,7 +13,7 @@ pub(super) fn run(
     ctx: &RunCtx<'_>,
     options: &Options,
     selection: &Selection,
-    trust: Trust,
+    (trust, only_source): (Trust, bool),
     (results, sink): (&mut Results, &mut dyn ResultSink),
 ) -> fastgate_diag::Result<Ran> {
     let started = Instant::now();
@@ -28,7 +28,7 @@ pub(super) fn run(
     let wide = wide.unwrap_or_else(|_| Err("the packages could not be read".into()));
     let stopped = end.exit.is_none() || end.killed;
     look_again(ctx, trust, stopped || results.saved());
-    let again = withdrawn(ctx, results, &wide);
+    let again = withdrawn(ctx, only_source, results, &wide);
     results.settle(sink);
     let left = ctx.run.timeout.saturating_sub(started.elapsed());
     if again.is_empty() || stopped || left == Duration::ZERO {
@@ -70,19 +70,28 @@ fn look_again(ctx: &RunCtx<'_>, trust: Trust, saved: bool) {
 
 /// Takes back each saved result that does not stand and names its package, with why in the log. A
 /// case over its budget is measured again, because the machine may have been over-full when Go
-/// saved its time.
-fn withdrawn(ctx: &RunCtx<'_>, results: &mut Results, wide: &Result<Wide, String>) -> Vec<String> {
+/// saved its time. With `only_source`, Go's answer for a wide package says that no source it is
+/// built from changed, and the change holds nothing else that it reads, so the package rests.
+fn withdrawn(
+    ctx: &RunCtx<'_>,
+    only_source: bool,
+    results: &mut Results,
+    wide: &Result<Wide, String>,
+) -> Vec<String> {
     if let Err(why) = wide {
         ctx.launcher.note(&format!(
             "no saved result counts, because what the tests are built from is not known: {why}"
         ));
     }
+    let rests = |wide: &Wide, package: &str| {
+        only_source && wide.reads_no_other_source(package) && results.answers_a_case(package)
+    };
     let again: Vec<_> = results
         .replayed()
         .filter_map(|(package, slowest)| {
             let why = match wide {
                 Err(_) => "it is not known what its tests read".to_owned(),
-                Ok(wide) => match wide.why(package) {
+                Ok(wide) => match wide.why(package).filter(|_| !rests(wide, package)) {
                     Some(why) => format!("its tests can read what Go does not see: {why}"),
                     None if ctx.run.budget.is_some_and(|budget| slowest > budget) => {
                         "its saved time is over the budget".to_owned()
@@ -97,6 +106,16 @@ fn withdrawn(ctx: &RunCtx<'_>, results: &mut Results, wide: &Result<Wide, String
         ctx.launcher
             .note(&format!("{package} runs again, because {why}"));
         results.withdraw(package);
+    }
+    let rested =
+        results.rest(|package| wide.as_ref().is_ok_and(|wide| wide.why(package).is_some()));
+    if !rested.is_empty() {
+        ctx.launcher.note(&format!(
+            "{} of its packages that can start programs rested, because the change holds only Go source \
+             that they are not built from: {}",
+            rested.len(),
+            rested.join(", ")
+        ));
     }
     again.into_iter().map(|(package, _)| package).collect()
 }

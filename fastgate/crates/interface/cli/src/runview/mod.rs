@@ -46,6 +46,8 @@ pub(crate) struct Picked {
     pub base: Option<String>,
     pub reasons: BTreeMap<String, Vec<fastgate_workspace::select::Reason>>,
     pub(crate) rust_scopes: BTreeMap<String, fastgate_workspace::config::RustScope>,
+    /// Whether the run is over a change that holds Go source alone.
+    pub(crate) only_go_source: bool,
 }
 
 /// Every automatic test target in a whole test rung.
@@ -99,6 +101,7 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
         base: None,
         reasons: BTreeMap::new(),
         rust_scopes: BTreeMap::new(),
+        only_go_source: false,
     })
 }
 
@@ -135,6 +138,7 @@ pub(crate) fn from_plan(
         selection: Some(plan.outcome),
         base,
         rust_scopes: BTreeMap::new(),
+        only_go_source: false,
         reasons: plan
             .run
             .iter()
@@ -319,6 +323,7 @@ pub(crate) fn log_place(
 pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -> Picked {
     let mut picked = from_plan(loaded, &made.plan, made.header, made.base);
     picked.rust_scopes = made.rust_scopes;
+    picked.only_go_source = made.only_go_source;
     picked.rust_scopes.retain(|leaf, _| {
         let contains = |target: &String| {
             let run = &loaded.config.runs[target];
@@ -442,6 +447,7 @@ mod tests {
             base: None,
             reasons: BTreeMap::new(),
             rust_scopes: BTreeMap::new(),
+            only_go_source: false,
         };
         assert_eq!(
             nothing_to_run(&picked(Vec::new(), Some(Outcome::AllIgnored))),

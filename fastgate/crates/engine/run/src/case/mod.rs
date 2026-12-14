@@ -91,6 +91,10 @@ pub struct CaseResult {
     /// judged on it, and no history counts it again.
     #[serde(skip)]
     pub replayed: bool,
+    /// The tool's earlier result stands only because the run is over a change that cannot reach the
+    /// case. It proves nothing of the files as they are, so no pass of the target rests on it.
+    #[serde(skip)]
+    pub rested: bool,
 }
 
 impl CaseResult {
@@ -142,6 +146,7 @@ impl CaseResult {
             retry_count_unknown: false,
             whole: false,
             replayed: false,
+            rested: false,
         }
     }
 }

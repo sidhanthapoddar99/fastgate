@@ -179,6 +179,8 @@ pub(crate) struct Made {
     /// The merge base, with --changed.
     pub(crate) base: Option<String>,
     pub(crate) rust_scopes: fastgate_lang_rust::cargo::Scopes,
+    /// Whether the change is known and holds Go source alone.
+    pub(crate) only_go_source: bool,
     /// Untracked paths `selection.ignore-untracked` left out, with --changed.
     skipped_untracked: Option<usize>,
     /// How many folders the project root sits below the git top level.
@@ -194,6 +196,7 @@ fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Fa
         header: "with no change set".to_owned(),
         base: None,
         rust_scopes: Default::default(),
+        only_go_source: false,
         skipped_untracked: None,
         depth: 0,
     })
@@ -284,6 +287,7 @@ pub(super) fn changed_from(
         paths: changed.paths,
         outside: changed.outside,
     };
+    let mut only_go_source = false;
     let (plan, rust_scopes) = if let Some(link) = &changed.tracked_link {
         (
             fastgate_workspace::select::for_changed_link(compiled, &changes, rung, link)?,
@@ -293,6 +297,8 @@ pub(super) fn changed_from(
         let inputs = selection::inputs::unverified_with_tracked(loaded, tracked, &changes);
         let plan = select(compiled, &changes)?;
         let (plan, scopes) = if rung == Rung::Test && inputs.is_empty() {
+            only_go_source = changed.skipped_untracked == 0
+                && fastgate_lang_go::changes_only_source(&loaded.config, &changes);
             fastgate_lang_rust::cargo::scope_changed(loaded, &changes, &repo.top, plan)
         } else {
             (
@@ -316,6 +322,7 @@ pub(super) fn changed_from(
         header: format!("for the changes since {reference}"),
         base: Some(changed.base),
         rust_scopes,
+        only_go_source,
         skipped_untracked: Some(changed.skipped_untracked),
         depth: repo.prefix.matches('/').count(),
     })

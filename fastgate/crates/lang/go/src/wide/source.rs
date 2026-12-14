@@ -15,12 +15,19 @@ const CALLS: [&str; 9] = [
     "Syscall(",
 ];
 
+/// Tools that can build or read Go source: the Go tool, and what can start it from a script.
+const BUILD_TOOLS: [&str; 5] = ["go", "gofmt", "make", "sh", "bash"];
+/// What follows `go ` in a string that has the Go tool read source.
+const GO_VERBS: [&str; 7] = ["build", "run", "test", "vet", "list", "generate", "install"];
+
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Source {
     /// The first of [`CALLS`] found.
     pub call: Option<&'static str>,
     /// The most folders that one path in the text goes up.
     pub up: usize,
+    /// Whether a string names a tool that can build or read Go source.
+    pub build_tool: bool,
 }
 
 impl Source {
@@ -34,10 +41,12 @@ impl Source {
                 Err(_) => Self {
                     call: None,
                     up: usize::MAX,
+                    build_tool: true,
                 },
             };
             all.call = all.call.or(one.call);
             all.up = all.up.max(one.up);
+            all.build_tool |= one.build_tool;
         }
         all
     }
@@ -47,8 +56,23 @@ impl Source {
         Self {
             call: CALLS.into_iter().find(|call| words.contains(call)),
             up: up(text),
+            build_tool: names_build_tool(&words),
         }
     }
+}
+
+/// Whether a string in `text` names one of [`BUILD_TOOLS`], by its name or its full path, or a
+/// command of the Go tool. What stands between two strings is looked at too, and at worst it has a
+/// package run that could have rested.
+fn names_build_tool(text: &str) -> bool {
+    let names = |said: &str| {
+        let full = said.starts_with('/').then(|| said.rsplit('/').next());
+        let name = full.flatten().unwrap_or(said);
+        let verb = said.strip_prefix("go ");
+        BUILD_TOOLS.contains(&name)
+            || verb.is_some_and(|said| GO_VERBS.iter().any(|verb| said.starts_with(verb)))
+    };
+    ['"', '`'].iter().any(|quote| text.split(*quote).any(names))
 }
 
 /// The most folders that one path in `text` goes up from where it starts, written as one string
@@ -122,6 +146,32 @@ mod tests {
             (r#""/foo/graph?/../../bar""#, 0),
         ] {
             assert_eq!(up(text.as_bytes()), folders, "{text}");
+        }
+    }
+
+    #[test]
+    fn finds_a_string_that_names_the_build_tool() {
+        for text in [
+            r#"exec.Command("go", "build")"#,
+            "run(`gofmt`)",
+            r#"sh("go test ./...")"#,
+            "sh(`go generate`)",
+            r#"exec.Command("make", "server")"#,
+            r#"exec.Command("bash", "build.sh")"#,
+            r#"exec.Command("/bin/sh", "-c", script)"#,
+            r#"exec.Command("/usr/local/go/bin/go", "build")"#,
+        ] {
+            assert!(Source::of(text.as_bytes()).build_tool, "{text}");
+        }
+        for text in [
+            r#"import "go/token""#,
+            r#"import "example.com/make""#,
+            r#"t.Log("make sure")"#,
+            r#"t.Log("go on")"#,
+            "; go build()",
+            "// go vet",
+        ] {
+            assert!(!Source::of(text.as_bytes()).build_tool, "{text}");
         }
     }
 

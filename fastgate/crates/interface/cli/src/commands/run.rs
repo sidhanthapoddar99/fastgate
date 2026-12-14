@@ -371,6 +371,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     if filter.is_some() {
         // An explicit case can live outside the default affected crate or test executable.
         picked.rust_scopes.clear();
+        picked.only_go_source = false;
     }
     let target_job = ctx
         .run_worker
@@ -917,7 +918,8 @@ fn targets(
     let folder = |share| run.home.cache_dir(share, run.project).map(|(path, _)| path);
     let go_cache = || folder(fastgate_store::CacheShare::Go);
     let go_temp = || folder(fastgate_store::CacheShare::GoTemp);
-    let go = fastgate_lang_go::Go::new(&go_cache, &go_temp, run.fresh);
+    let go = fastgate_lang_go::Go::new(&go_cache, &go_temp, run.fresh)
+        .over_change(picked.only_go_source);
     let cmake_builds = || folder(fastgate_store::CacheShare::Cmake);
     let cmake = fastgate_lang_cmake::Cmake::new(&cmake_builds);
     let jest_cache = || folder(fastgate_store::CacheShare::Jest);

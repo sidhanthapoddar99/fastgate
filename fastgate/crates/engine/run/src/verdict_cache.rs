@@ -379,6 +379,13 @@ impl<'a> Run<'a> {
                 .decisions
                 .entry(target.name.clone())
                 .or_insert_with(|| (None, fresh(unpermitted_reason_for(loaded, &target.name))));
+            if target.rested() > 0 {
+                note.why.push_str(&format!(
+                    ". {} of its packages that can start programs rested, because the change holds only \
+                     source that they are not built from",
+                    target.rested()
+                ));
+            }
             if let Some(result) = publication {
                 note.why.push_str(". ");
                 match result {
@@ -458,6 +465,9 @@ impl<'a> Run<'a> {
         let written = pending.before.inputs.written(&after.inputs);
         if written != known {
             self.store.keep_rewrites(&target.name, &written);
+        }
+        if target.status == TargetStatus::Passed && target.rested() > 0 {
+            return Ok("so no pass of the whole target is stored or checked");
         }
         let proved = pass.as_ref().map(|(pass, _)| pass);
         // A red check deletes the pass although the run moved a file, because the files as they

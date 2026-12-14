@@ -27,6 +27,8 @@ pub(crate) struct GoRunner<'a> {
     shared_cache: Folder<'a>,
     /// Whether the run reuses nothing.
     fresh: bool,
+    /// Whether the run is over a change that holds Go source alone.
+    only_source: bool,
 }
 
 /// Every process of the target that ended, as one end.
@@ -37,12 +39,17 @@ struct Ran {
 }
 
 impl<'a> GoRunner<'a> {
-    pub(crate) fn of(kind: &'a RunKind, shared_cache: Folder<'a>, fresh: bool) -> Option<Self> {
+    pub(crate) fn of(
+        kind: &'a RunKind,
+        shared_cache: Folder<'a>,
+        (fresh, only_source): (bool, bool),
+    ) -> Option<Self> {
         if let RunKind::Go(go) = kind {
             return Some(Self {
                 go,
                 shared_cache,
                 fresh,
+                only_source,
             });
         }
         None
@@ -80,7 +87,10 @@ impl Runner for GoRunner<'_> {
         let ran = {
             let _run = fastgate_base::trace::target_span("go_test", ctx.target);
             match self.trust(ctx, filter, &options, &selection) {
-                Some(trust) => saved::run(ctx, &options, &selection, trust, (&mut results, sink)),
+                Some(trust) => {
+                    let trust = (trust, self.only_source);
+                    saved::run(ctx, &options, &selection, trust, (&mut results, sink))
+                }
                 None => {
                     let argv = options.test(&selection, None);
                     go_test(ctx, &options, &argv, ctx.target_cap(), &mut results, sink).map(|end| {

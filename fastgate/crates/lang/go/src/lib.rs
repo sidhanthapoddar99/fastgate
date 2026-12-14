@@ -13,7 +13,8 @@ use cache::Source;
 use fastgate_run::contract::{Runner, Schedule};
 use fastgate_run::language::{Ask, Language, PassInputs};
 use fastgate_run::machine::Share;
-use fastgate_workspace::config::{Run, RunKind};
+use fastgate_workspace::config::{Config, Run, RunKind};
+use fastgate_workspace::select::Changes;
 use runner::GoRunner;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -27,6 +28,7 @@ pub struct Go<'a> {
     /// Where Go links test programs.
     temp: Folder<'a>,
     fresh: bool,
+    only_source: bool,
 }
 
 impl<'a> Go<'a> {
@@ -36,8 +38,30 @@ impl<'a> Go<'a> {
             shared_cache,
             temp,
             fresh,
+            only_source: false,
         }
     }
+
+    /// For a run over a change. `only_source` is what [`changes_only_source`] says of it.
+    pub fn over_change(self, only_source: bool) -> Self {
+        Self {
+            only_source,
+            ..self
+        }
+    }
+}
+
+/// Whether `changes` hold Go source alone, so what else the tests read is as it is in the base.
+/// Source below a `testdata` folder is data of a test. A step can build a program from source that
+/// Go does not see a test start, so no Go target may have one.
+pub fn changes_only_source(config: &Config, changes: &Changes) -> bool {
+    let source = |path: &String| {
+        path.ends_with(".go") && !path.split('/').any(|folder| folder == "testdata")
+    };
+    let mut paths = changes.paths.iter().chain(&changes.outside).peekable();
+    let stepped =
+        |run: &Run| matches!(run.kind, RunKind::Go(_) | RunKind::Parts(_)) && !run.needs.is_empty();
+    paths.peek().is_some() && paths.all(source) && !config.runs.values().any(stepped)
 }
 
 impl Language for Go<'_> {
@@ -46,7 +70,7 @@ impl Language for Go<'_> {
     }
 
     fn runner<'a>(&'a self, run: &'a Run, _schedule: Schedule<'a>) -> Option<Box<dyn Runner + 'a>> {
-        GoRunner::of(&run.kind, self.shared_cache, self.fresh)
+        GoRunner::of(&run.kind, self.shared_cache, (self.fresh, self.only_source))
             .map(|runner| Box::new(runner) as Box<dyn Runner + 'a>)
     }
 
@@ -76,5 +100,45 @@ impl Language for Go<'_> {
         ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
         self.runs(run).then(|| pass::inputs(root, run, ask))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastgate_workspace::config::{Find, LoadOptions, load};
+
+    fn only_source(config: &str, inside: &[&str], outside: &[&str]) -> bool {
+        let dir = tempfile::tempdir().expect("project");
+        let path = dir.path().join("fastgate.toml");
+        std::fs::write(&path, config).expect("config");
+        let loaded = load(&LoadOptions::files_only(Find::File(path))).expect("loads");
+        let owned = |paths: &[&str]| paths.iter().map(|&path| path.into()).collect();
+        let changes = Changes {
+            paths: owned(inside),
+            outside: owned(outside),
+        };
+        changes_only_source(&loaded.config, &changes)
+    }
+
+    #[test]
+    fn only_go_files_outside_testdata_are_source() {
+        let only = |inside: &[&str], outside: &[&str]| {
+            only_source("[target.go]\nrunner = 'go'\n", inside, outside)
+        };
+        assert!(only(&["a/b.go", "mytestdata/c.go"], &["other/d.go"]));
+        assert!(!only(&["a/b.go", "a/data.txt"], &[]));
+        assert!(!only(&["a/b.go"], &["go.mod"]));
+        assert!(!only(&["a/b.go", "a/testdata/c.go"], &[]));
+        assert!(!only(&[], &[]), "no change says nothing of what moved");
+    }
+
+    #[test]
+    fn a_step_of_a_go_target_can_build_what_go_does_not_see() {
+        let step = "[step.build]\ncommand = ['go', 'build', './server']\n";
+        let go = "[target.go]\nrunner = 'go'\n";
+        assert!(only_source(&format!("{go}{step}"), &["a.go"], &[]));
+        let needs = format!("{go}needs = ['build']\n{step}");
+        assert!(!only_source(&needs, &["a.go"], &[]));
     }
 }

@@ -232,6 +232,27 @@ impl Results {
         self.packages.reopen(package);
     }
 
+    /// Whether Go's answer for `package` holds a case, which can show that the package rested.
+    pub(super) fn answers_a_case(&self, package: &str) -> bool {
+        let rows = self.replayed.get(package);
+        rows.is_some_and(|rows| !rows.is_empty())
+    }
+
+    /// Marks the answers of the packages that `wide` names as not proved by this run, and names
+    /// those packages.
+    pub(super) fn rest(&mut self, wide: impl Fn(&str) -> bool) -> Vec<String> {
+        let rested = self
+            .replayed
+            .iter_mut()
+            .filter(|(package, _)| wide(package));
+        rested
+            .map(|(package, rows)| {
+                rows.iter_mut().for_each(|row| row.rested = true);
+                package.clone()
+            })
+            .collect()
+    }
+
     /// Takes the answers that are left. Each case keeps the time of its real run.
     pub(super) fn settle(&mut self, sink: &mut dyn ResultSink) {
         for mut rows in std::mem::take(&mut self.replayed).into_values() {

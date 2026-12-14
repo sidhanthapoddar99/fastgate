@@ -19,6 +19,22 @@ second time starts nothing. That pass rests on the files of the whole target, ne
 answers a whole run or other packages, and `fastgate why <target>` names the packages
 it is for. `[cache] reuse = "whole"` keeps no such pass.
 
+A Go package whose tests can start programs runs again each time, because Go does not see
+what such a program reads. In a run over a change (`--changed`) it rests when Go has its
+result and all of this holds:
+
+- the change holds only `.go` files, none of them below a `testdata` folder. A change
+  with any other file, or with an untracked one that `ignore-untracked` leaves out, runs
+  the package;
+- none of the code that its tests are built from has a string that names a tool that can
+  build Go source (`"go"`, `"gofmt"`, `"make"`, `"sh"`, `"bash"` or a command such as
+  `"go build ./x"`), or a path outside the module;
+- no Go target, and no target with parts, has a step in `needs`.
+
+The target's log names the packages that rested, and the target's note counts them. Such a
+run says whether the change broke something. It does not say that every file is right, so
+it stores no pass of the whole target. A plain `fastgate run` runs those packages.
+
 About one run in a hundred checks reuse itself: it starts one of the targets that
 match and compares the two. When the fresh run gives another result, that result
 counts, FG6037 says so, and every stored pass of the target is deleted. After a
@@ -172,6 +188,16 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
   environment;
 - a checkout with more than 5,000 files whose sizes and times a tool keeps equal while
   it changes their content.
+
+A Go package that rested in a run over a change can hide a failure when:
+
+- a file that is no Go source, or a variable, broke what the started program reads, and the
+  change does not hold it: it was committed before the base, or Git ignores it;
+- a started program reads Go source or builds it, and no string in the code names one of
+  those tools. Examples are a script that the test starts by its own name, and a program in
+  an ignored `bin/` that a person built again from the changed source.
+
+Run `fastgate run` without `--changed` to rule this out.
 
 ## Declared inputs (`cache-inputs = "declared"`)
 

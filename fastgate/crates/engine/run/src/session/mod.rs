@@ -32,7 +32,7 @@ use fastgate_diag::{Code, Diagnostic, codes::run as code};
 use fastgate_exec::process::guard::{self, Guard};
 use fastgate_exec::process::owned;
 use fastgate_workspace::config::Config;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -187,6 +187,13 @@ impl TargetReport {
         let own = own.map(|_| (self.name.as_str(), &[][..]));
         let parts = self.parts.iter().filter(|part| part.reused().is_some());
         own.chain(parts.map(move |part| (part.name(), needs)))
+    }
+
+    /// How many packages rested, because the change that the run is over cannot reach them.
+    pub(crate) fn rested(&self) -> usize {
+        let rested = self.cases.iter().filter(|case| case.result.rested);
+        let packages: BTreeSet<_> = rested.map(|case| case.result.id.group()).collect();
+        packages.len()
     }
 
     /// Whether the target's tests started and did not pass: one failed, or a process ended before

@@ -104,3 +104,22 @@ fn an_answer_that_is_not_whole_is_an_error() {
     assert!(read(dir.path(), json!({"Imports": ["lib"]}), &[]).is_err());
     assert!(Wide::read("go: no such package").is_err());
 }
+
+#[test]
+fn only_a_package_whose_code_cannot_have_other_source_read_may_rest() {
+    let dir = tempfile::tempdir().expect("module");
+    std::fs::create_dir(dir.path().join("p")).expect("package");
+    let rests = |text: &str, files: &str| {
+        std::fs::write(dir.path().join("p/p.go"), text).expect("source");
+        let tested = json!({"Imports": ["os/exec"], files: ["p.go"]});
+        let wide = read(dir.path(), tested, &[]).expect("packages");
+        assert!(wide.why("m/p").is_some(), "{text}");
+        wide.reads_no_other_source("m/p")
+    };
+    for files in ["GoFiles", "CgoFiles"] {
+        assert!(rests("exec.Command(os.Args[0])", files));
+        // Each stands behind the first reason, which is that the package starts programs.
+        assert!(!rests("exec.Command(\"go\", \"build\")", files));
+        assert!(!rests("os.ReadFile(\"../../main.go\")", files));
+    }
+}

@@ -103,8 +103,10 @@ impl Package {
     }
 
     fn source(&self) -> &Source {
-        self.source
-            .get_or_init(|| Source::read(self.go_files.iter().map(|file| self.dir.join(file))))
+        self.source.get_or_init(|| {
+            let files = self.go_files.iter().chain(&self.cgo_files);
+            Source::read(files.map(|file| self.dir.join(file)))
+        })
     }
 
     /// How many folders below its module's root the tests run in.
@@ -116,7 +118,14 @@ impl Package {
 }
 
 /// The wide packages of one target, each with why.
-pub(crate) struct Wide(BTreeMap<String, String>);
+pub(crate) struct Wide(BTreeMap<String, Reason>);
+
+struct Reason {
+    why: String,
+    /// Whether its tests may read Go source that they are not built from: their code names a
+    /// tool that can build or read source, or a path outside the module.
+    reads_source: bool,
+}
 
 impl Wide {
     /// Reads what `go list` printed. An error means that no package is known to be safe.
@@ -147,7 +156,14 @@ impl Wide {
 
     /// Why the package's tests run again each time, when they do.
     pub(crate) fn why(&self, package: &str) -> Option<&str> {
-        self.0.get(package).map(String::as_str)
+        self.0.get(package).map(|reason| reason.why.as_str())
+    }
+
+    /// Whether the package's tests read no Go source but what they are built from.
+    pub(crate) fn reads_no_other_source(&self, package: &str) -> bool {
+        self.0
+            .get(package)
+            .is_none_or(|reason| !reason.reads_source)
     }
 }
 
@@ -156,7 +172,8 @@ fn reason(
     program: &Package,
     tested: &Package,
     packages: &BTreeMap<&str, &Package>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Reason>, String> {
+    let (mut found, mut reads_source) = (None, false);
     let mut seen = BTreeSet::new();
     let mut left = vec![program.import_path.as_str()];
     let depth = tested.depth();
@@ -170,17 +187,16 @@ fn reason(
         if package.standard {
             continue;
         }
-        let why = if package.import_path == program.import_path {
-            None
-        } else {
-            itself(package, depth)
-        };
-        if let Some(why) = why {
-            return Ok(Some(format!("{path} {why}")));
+        if package.import_path != program.import_path {
+            let why = || itself(package, depth).map(|why| format!("{path} {why}"));
+            found = found.or_else(why);
+            let source = package.own().then(|| package.source());
+            reads_source |= source.is_some_and(|source| source.build_tool || source.up > depth);
         }
         left.extend(package.imports.iter().map(String::as_str));
     }
-    Ok(helper(tested, packages))
+    let why = found.or_else(|| helper(tested, packages));
+    Ok(why.map(|why| Reason { why, reads_source }))
 }
 
 /// What `package` does that Go does not see, in tests that run `depth` folders below their
