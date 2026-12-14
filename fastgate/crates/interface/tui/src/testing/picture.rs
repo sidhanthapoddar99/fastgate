@@ -54,6 +54,8 @@ const SHOTS: &[(&str, &str, (u16, u16), Scheme)] = &[
     ("now-80", "", (80, 24), Scheme::Violet),
     ("now-160", "", (160, 48), Scheme::Violet),
     ("runs", "2", (120, 36), Scheme::Violet),
+    ("runs-80", "2", (80, 24), Scheme::Violet),
+    ("runs-160", "2", (160, 48), Scheme::Violet),
     ("errors", "3", (120, 36), Scheme::Violet),
     ("speed", "4", (120, 36), Scheme::Violet),
     ("disk", "5", (120, 36), Scheme::Violet),
