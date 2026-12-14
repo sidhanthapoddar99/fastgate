@@ -11,37 +11,6 @@ const REPORTERS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../reporters
 mod review;
 
 #[test]
-#[ignore = "requires user systemd and FG_RETRY_PYTHON with pinned pytest, rerunfailures and xdist"]
-fn pytest_reports_a_retry_in_serial_and_on_workers() {
-    let python = std::env::var("FG_RETRY_PYTHON").expect("the pinned fixture Python path");
-    let fixture = Sample::new();
-    write(&fixture, ".gitignore", "/__pycache__/\n/.pytest_cache/\n");
-    write(
-        &fixture,
-        "test_retry.py",
-        include_str!("retry_reporters/pytest_fixture.py"),
-    );
-    copy_reporter(&fixture, "fastgate_pytest_retries.py");
-    let mut args = vec![
-        python.as_str(),
-        "-m",
-        "pytest",
-        "-p",
-        "fastgate_pytest_retries",
-        "--junitxml={junit}",
-        "--fail-on-flaky",
-    ];
-    configure(&fixture, &args);
-    flakes_run_again(&fixture, "test_retry", 2);
-    args.extend(["-n", "2"]);
-    configure(&fixture, &args);
-    flakes_run_again(&fixture, "test_retry", 2);
-    args.extend(["-k", "test_clean"]);
-    configure(&fixture, &args);
-    a_clean_pass_proves_zero_retries(&fixture);
-}
-
-#[test]
 #[ignore = "requires user systemd, node and FG_RETRY_VITEST_MODULES from a pinned Vitest install"]
 fn vitest_reports_a_retry_and_distinguishes_repeats() {
     let fixture = vitest_project();

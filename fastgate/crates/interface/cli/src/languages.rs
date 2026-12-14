@@ -14,10 +14,11 @@ use fastgate_run::language::Languages;
 static LINT: Rust = Rust::new();
 
 /// The languages a run dispatches to, and the crate that places their build outputs. `go` holds
-/// the run's project's shared Go build cache, `web` its Jest cache, `cmake` its folder of CMake
-/// builds, and `rust` how widely a Rust group build may run.
+/// the run's project's shared Go build cache, `python` where its test times are kept, `web` its
+/// Jest cache, `cmake` its folder of CMake builds, and `rust` how widely a Rust group build may run.
 pub(crate) fn run<'a>(
     go: &'a Go<'a>,
+    python: &'a Python<'a>,
     web: &'a Web<'a>,
     cmake: &'a Cmake<'a>,
     rust: &'a Rust,
@@ -25,7 +26,7 @@ pub(crate) fn run<'a>(
     Languages::new()
         .with(rust)
         .with(go)
-        .with(&Python)
+        .with(python)
         .with(web)
         .with(cmake)
         .with(&Dotnet)
@@ -50,9 +51,10 @@ mod tests {
     fn the_loader_takes_a_suite_exactly_when_its_language_can_run_it() {
         let folder = || unreachable!("no target runs");
         let go = Go::new(&folder, &folder, false);
+        let python = Python::new(&folder);
         let web = Web::new(&folder, false);
         let cmake = Cmake::new(&folder);
-        let languages = run(&go, &web, &cmake, &LINT);
+        let languages = run(&go, &python, &web, &cmake, &LINT);
         for tool in SuiteTool::NAMES {
             let dir = tempfile::tempdir().expect("project folder");
             let file = dir.path().join("fastgate.toml");

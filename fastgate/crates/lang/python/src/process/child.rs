@@ -1,0 +1,108 @@
+//! Starts one pytest process and waits for its end.
+
+use fastgate_base::fs::claimed::Claimed;
+use fastgate_exec::process::capture::MAX_OUTPUT;
+use fastgate_run::process::{Launcher, NativeCase};
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+/// How many of the last bytes of a process's output are kept to explain its end.
+const KEPT: usize = 16 << 10;
+
+/// One process that is ready to start.
+pub(super) struct Ready {
+    pub argv: Vec<String>,
+    pub env: Vec<(String, String)>,
+    pub events: PathBuf,
+}
+
+/// How one process ended.
+#[derive(Default)]
+pub(crate) struct Ended {
+    pub exit: Option<i32>,
+    /// It reached the target's time limit.
+    pub killed: bool,
+    /// Processes it had started outlived it.
+    pub left: bool,
+    pub wall: Duration,
+    /// The end of what it printed.
+    pub said: String,
+}
+
+/// A variable of the environment the target's processes get.
+pub(crate) fn variable(launcher: &Launcher, name: &str) -> Option<String> {
+    let own = launcher.configured_environment(name).map(str::to_owned);
+    own.or_else(|| std::env::var(name).ok().filter(|_| !launcher.is_isolated()))
+}
+
+pub(super) type Done = fastgate_diag::Result<(Ended, String)>;
+
+impl Ready {
+    /// The one process of the target, whose output goes to the log as it comes.
+    pub(super) fn alone(&self, launcher: &Launcher, cap: Duration) -> Done {
+        let said = RefCell::new(String::new());
+        let keep = |line: &str| {
+            let mut said = said.borrow_mut();
+            said.push_str(line);
+            said.push('\n');
+            if said.len() > 2 * KEPT {
+                *said = end_of(&said).to_owned();
+            }
+            true
+        };
+        let mut errors = |line: &str| _ = keep(line);
+        let ended = launcher.run_observed(
+            &self.argv,
+            &self.env,
+            Some(cap),
+            &mut |line| keep(line),
+            &mut errors,
+        )?;
+        let ended = Ended {
+            exit: ended.exit,
+            killed: ended.killed,
+            left: false,
+            wall: ended.wall,
+            said: said.into_inner(),
+        };
+        Ok((ended, String::new()))
+    }
+
+    /// One process of several. Each has a process tree of its own, so one that is killed or
+    /// crashes leaves the others alone. Its output goes to the log when all have ended.
+    pub(super) fn beside(
+        &self,
+        launcher: &Launcher,
+        folder: &Claimed,
+        cwd: &Path,
+        cap: Duration,
+    ) -> Done {
+        let ended = launcher.native_case(NativeCase {
+            cwd,
+            folder: &launcher.native_case_folder(folder, "pytest")?,
+            argv: &self.argv,
+            extra_env: &self.env,
+            cap,
+            bytes: MAX_OUTPUT,
+            stop: None,
+            pooled: false,
+        })?;
+        // A line that a crash cut off must not run into the first one of the other stream.
+        let output = [&ended.stdout, &ended.stderr]
+            .map(|text| String::from_utf8_lossy(text))
+            .join("\n");
+        let end = Ended {
+            exit: ended.exit,
+            killed: ended.timed_out,
+            left: ended.leaked || ended.survivors,
+            wall: ended.wall,
+            said: end_of(&output).to_owned(),
+        };
+        Ok((end, output))
+    }
+}
+
+fn end_of(text: &str) -> &str {
+    &text[text.ceil_char_boundary(text.len().saturating_sub(KEPT))..]
+}

@@ -139,10 +139,12 @@ pub enum CacheShare {
     Lanes,
     /// CMake build folders, one for each checkout and each set of options.
     Cmake,
+    /// What each pytest target's test files cost and need, one small file per target.
+    Pytest,
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 7] = [
+    pub const ALL: [CacheShare; 8] = [
         Self::Lint,
         Self::Results,
         Self::Go,
@@ -150,6 +152,7 @@ impl CacheShare {
         Self::Jest,
         Self::Lanes,
         Self::Cmake,
+        Self::Pytest,
     ];
 
     /// The subfolder's name inside the project's cache folder.
@@ -162,6 +165,7 @@ impl CacheShare {
             Self::Jest => "jest",
             Self::Lanes => "lanes",
             Self::Cmake => "cmake",
+            Self::Pytest => "pytest",
         }
     }
 
@@ -175,6 +179,7 @@ impl CacheShare {
             Self::Jest => "fastgate-lang-web",
             Self::Lanes => "fastgate-lang-rust",
             Self::Cmake => "fastgate-lang-cmake",
+            Self::Pytest => "fastgate-lang-python",
         }
     }
 }

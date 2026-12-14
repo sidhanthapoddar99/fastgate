@@ -24,6 +24,10 @@ pub enum Event {
         file: Option<String>,
         paths: Vec<String>,
     },
+    /// Why the project's own settings need all its tests in one process.
+    Alone {
+        why: String,
+    },
     /// An error that belongs to no case, such as a crash in the tool or an unhandled rejection.
     Fault {
         message: String,

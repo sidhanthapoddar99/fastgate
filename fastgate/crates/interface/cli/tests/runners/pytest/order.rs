@@ -1,0 +1,142 @@
+//! Files that fail in a group while plain pytest passes, and files that truly fail.
+
+use super::{Suite, heavy};
+
+/// `test_b.py` passes only after `test_a.py`, and no guess puts the two together.
+fn needy() -> Suite {
+    let a = heavy(
+        2,
+        "import os, pathlib\n\ndef test_a(): os.environ['FG_READY'] = '1'\n",
+    );
+    let b = heavy(
+        2,
+        "import os\n\ndef test_b(): assert os.environ.get('FG_READY')\n",
+    );
+    let c = heavy(2, "def test_c(): pass\n");
+    Suite::new(&[("test_a.py", &a), ("test_b.py", &b), ("test_c.py", &c)])
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_file_that_needs_another_is_green_with_a_warning_and_then_runs_after_it() {
+    let suite = needy();
+    let first = suite.run(&[]);
+    first
+        .is(0, 3)
+        .says("test_b.py failed in its group and passes after test_a.py");
+    assert!(
+        first.log.contains("test_b.py run once more"),
+        "{}",
+        first.log
+    );
+    first.cases(3, &[]);
+    let second = suite.run(&[]);
+    assert_eq!(second.exit, 0, "{:#}", second.doc);
+    assert!(!second.log.contains("once more"), "{}", second.log);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_file_that_needs_more_than_the_file_before_it_gets_one_process() {
+    let suite = needy();
+    // Now the file before `test_b.py` is not the one it needs, and two groups would pay.
+    let slow = "import time\n\ndef test_ab(): time.sleep(1)\n";
+    suite.write("test_ab.py", &heavy(2, slow));
+    suite.write("test_d.py", &heavy(2, slow));
+    let first = suite.run(&[]);
+    first.cases(5, &[]).says("Set `split = false`");
+    assert_eq!(first.exit, 0, "{:#}", first.doc);
+    suite.run(&[]).is(0, 1).cases(5, &[]);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_true_failure_is_looked_at_twice_at_most_once() {
+    let pass = heavy(2, "def test_ok(): pass\n");
+    let fail = heavy(2, "def test_ok(): assert 1 == 2\n");
+    let suite = Suite::new(&[
+        ("test_a.py", &pass),
+        ("test_b.py", &pass),
+        ("test_c.py", &fail),
+    ]);
+    let first = suite.run(&[]);
+    first.is(1, 3).cases(2, &["test_c.py test_ok"]);
+    assert!(
+        first.log.contains("test_c.py run once more"),
+        "{}",
+        first.log
+    );
+    let second = suite.run(&[]);
+    second.cases(2, &["test_c.py test_ok"]);
+    assert!(!second.log.contains("once more"), "{}", second.log);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_file_that_passed_beside_the_same_files_is_red_after_one_attempt() {
+    let slow = |check: &str| {
+        heavy(
+            2,
+            &format!("import time\n\ndef test_ok():\n    time.sleep(0.6)\n    assert {check}\n"),
+        )
+    };
+    let pass = slow("True");
+    let suite = Suite::new(&[
+        ("test_a.py", &pass),
+        ("test_b.py", &pass),
+        ("test_c.py", &pass),
+    ]);
+    suite.run(&[]).is(0, 3);
+    suite.write("test_c.py", &slow("False"));
+    let ran = suite.run(&[]);
+    ran.is(1, 3).cases(2, &["test_c.py test_ok"]);
+    assert!(!ran.log.contains("once more"), "{}", ran.log);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn files_that_want_one_port_stop_running_side_by_side() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+    let port = free.local_addr().expect("an address").port();
+    drop(free);
+    let code = heavy(
+        2,
+        &format!(
+            "import socket, time\n\ndef test_ok():\n    s = socket.socket()\n    \
+             s.bind(('127.0.0.1', {port}))\n    time.sleep(1)\n    s.close()\n"
+        ),
+    );
+    let suite = Suite::new(&[("test_a.py", &code), ("test_b.py", &code)]);
+    // Either file may lose the port. What it teaches is one process both ways.
+    suite.run(&[]).is(0, 2).says("from now on");
+    let second = suite.run(&[]);
+    second.is(0, 1).cases(2, &[]);
+    assert!(!second.log.contains("once more"), "{}", second.log);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_case_that_fails_in_the_projects_own_order_is_never_a_pass() {
+    // `test_c.py` breaks `test_d.py`, which a group of its own does not show. `test_e.py` needs the
+    // first file, so the project's own order runs and shows it.
+    let set = "import os\n\ndef test_a(): os.environ['FG_READY'] = '1'\n";
+    let breaks = "import os\n\ndef test_c(): os.environ['FG_BROKEN'] = '1'\n";
+    let broken = "import os\n\ndef test_d(): assert 'FG_BROKEN' not in os.environ\n";
+    let needs = "import os\n\ndef test_e(): assert os.environ.get('FG_READY')\n";
+    let files = [set, breaks, broken, needs].map(|code| heavy(2, code));
+    let names = ["test_a.py", "test_c.py", "test_d.py", "test_e.py"];
+    let files: Vec<_> = names
+        .into_iter()
+        .zip(files.iter().map(String::as_str))
+        .collect();
+    let suite = Suite::new(&files);
+    let config = std::fs::read_to_string(suite.0.dir.path().join("fastgate.toml")).expect("config");
+    suite.write(
+        "fastgate.toml",
+        &config.replace("threads = 3", "threads = 4"),
+    );
+    let first = suite.run(&[]);
+    assert_eq!(first.exit, 3, "{:#}\n{}", first.doc, first.log);
+    first.says("fails in the project's own order");
+    suite.run(&[]).is(1, 1).cases(3, &["test_d.py test_d"]);
+}

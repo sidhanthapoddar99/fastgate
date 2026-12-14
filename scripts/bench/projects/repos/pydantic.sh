@@ -21,13 +21,12 @@ BREAK_LINE[name-validate-call]='{note}'
 BREAK_CASE[name-validate-call]=test_validate_call
 
 # `make install` without pre-commit: the dev venv with every group and extra, pydantic-core built.
-# fastgate's own pytest runner needs nothing in the checkout. The long config names fastgate's plugin.
+# fastgate's own pytest runner needs nothing in the checkout.
 repo_setup() {          # $1 = checkout, $2 = tool
   cd "$1" || return
   uv sync --frozen --all-groups --no-group pyodide-build --all-packages --all-extras
   [[ $2 != testmon ]] || uv run --frozen --with pytest-testmon python -c 'import testmon'
-  if is_long "$2"; then install_config "$1" "$(config_name pydantic "$2")" fastgate_pytest_retries.py
-  else install_config "$1" "$(config_name pydantic "$2")"; fi
+  install_config "$1" "$(config_name pydantic "$2")"
 }
 
 tool_env() {            # $1 = tool, $2 = cache home

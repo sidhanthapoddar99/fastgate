@@ -80,7 +80,9 @@ impl Work<'_> {
         let jest_cache = || folder(fastgate_store::CacheShare::Jest);
         let web = fastgate_lang_web::Web::new(&jest_cache, false);
         let rust = fastgate_lang_rust::language::Rust::with_funding(None);
-        let languages = crate::languages::run(&go, &web, &cmake, &rust);
+        let pytest = || folder(fastgate_store::CacheShare::Pytest);
+        let python = fastgate_lang_python::Python::new(&pytest);
+        let languages = crate::languages::run(&go, &python, &web, &cmake, &rust);
         // A reused pass is keyed by the run's Cargo plan, which a worker reads from the whole
         // selection too, so a pass built with a group and one built alone never share a key.
         let planned =

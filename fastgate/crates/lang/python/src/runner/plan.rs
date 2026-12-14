@@ -1,0 +1,108 @@
+//! Which pytest processes a run starts.
+
+use super::PytestRunner;
+use crate::groups::groups;
+use crate::process::Job;
+use crate::records::{FileRecord, Records};
+use fastgate_run::contract::{Filter, RunCtx};
+use fastgate_run::width::test_width;
+use fastgate_workspace::git::Repo;
+use std::collections::BTreeMap;
+use std::path::Path;
+
+/// What a first run takes for the time of one pytest process, and for each byte of a test file, in
+/// milliseconds. It measures both for the next run.
+const GUESSED_START: f64 = 500.0;
+const GUESSED_PER_BYTE: f64 = 0.01;
+
+/// The job of a run of some cases.
+pub(super) fn filtered(root: &Path, filter: &Filter) -> Job {
+    let id = match filter {
+        Filter::Holds(text) => {
+            return Job {
+                holds: Some(text.clone()),
+                ..Job::default()
+            };
+        }
+        Filter::Case(id) => &id.0,
+    };
+    // A file's own name may hold a space, so the part before one is the file only when that file is
+    // there. Without a file pytest finds no case, and the filter takes none.
+    let mut cuts = id
+        .match_indices(' ')
+        .map(|(at, _)| (&id[..at], &id[at + 1..]));
+    let found = cuts.find(|(file, _)| root.join(file).is_file());
+    let (file, name) = found.unwrap_or((id, ""));
+    Job {
+        case: Some((file.to_owned(), name.to_owned())),
+        ..Job::only(vec![file.to_owned()])
+    }
+}
+
+/// One job per group. The first takes every file that no other has, so a file that nobody listed
+/// still runs.
+fn split(groups: Vec<Vec<String>>) -> Vec<Job> {
+    let count = groups.len();
+    let others = groups.iter().skip(1).flatten().cloned().collect();
+    let mut jobs: Vec<_> = groups.into_iter().map(Job::only).collect();
+    jobs[0] = Job {
+        others,
+        ..Job::default()
+    };
+    for (index, job) in jobs.iter_mut().enumerate() {
+        job.worker = Some((index, count));
+    }
+    jobs
+}
+
+impl PytestRunner<'_> {
+    /// The processes of a run of every case, side by side. One plain pytest when groups save
+    /// nothing or do not work for the project.
+    pub(super) fn plan(&self, ctx: &RunCtx<'_>, records: &Records) -> Vec<Job> {
+        let width = test_width(self.suite.threads, ctx.width);
+        let whole = vec![Job::default()];
+        if !self.split || width < 2 || records.alone.is_some() || records.clash.is_some() {
+            return whole;
+        }
+        let groups = match records.files.is_empty() {
+            true => groups(&self.guess(ctx), GUESSED_START, width, &[]),
+            false => groups(&records.files, records.start, width, &records.groups),
+        };
+        if groups.len() < 2 {
+            whole
+        } else {
+            split(groups)
+        }
+    }
+
+    /// The files that look like tests, before any run has said which are. A wrong guess costs
+    /// balance alone.
+    fn guess(&self, ctx: &RunCtx<'_>) -> BTreeMap<String, FileRecord> {
+        let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
+        let places: Vec<_> = self.suite.paths.iter().map(|path| cwd.join(path)).collect();
+        let files = Repo::open(ctx.root).and_then(|repo| repo.files());
+        let mut costs = BTreeMap::new();
+        for name in files.unwrap_or_default() {
+            let (path, last) = (
+                ctx.root.join(&name),
+                name.rsplit('/').next().unwrap_or(&name),
+            );
+            let test =
+                last.starts_with("test_") && last.ends_with(".py") || last.ends_with("_test.py");
+            let asked = places.is_empty() && path.starts_with(cwd)
+                || places.iter().any(|place| path.starts_with(place));
+            if test && asked {
+                let bytes = std::fs::metadata(&path).map_or(0, |found| found.len());
+                let ms = bytes as f64 * GUESSED_PER_BYTE;
+                costs.insert(
+                    name,
+                    FileRecord {
+                        ms,
+                        ..FileRecord::default()
+                    },
+                );
+            }
+        }
+        costs
+    }
+}

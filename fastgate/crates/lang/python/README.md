@@ -1,14 +1,40 @@
 # fastgate-lang-python
 
-Holds everything fastgate knows about pytest, behind the run crate's `Language` hook, so the run crate never names it. It recognises its targets and has no runner yet, so the config loader refuses them with `FG2040`.
+Holds everything fastgate knows about pytest, behind the run crate's `Language` hook, so the run crate never names it.
 
 ## Public API
 
 | Item | What it gives |
 |---|---|
-| `Python` | the run's `Language` for the tests of a Python project. The CLI registers it |
+| `Python` | the run's `Language` for the tests of a Python project. `Python::new` takes the project's folder in fastgate's home for what past runs taught. The CLI registers it |
+| `Folder` | the type of that folder's maker |
+
+## How a target runs
+
+| Module | Its job |
+|---|---|
+| `env` | finds the Python: `executable`, `UV_PROJECT_ENVIRONMENT`, the project's `.venv` or `venv`, Poetry's environment, an active one, then the system's when no lock file is there. It never installs, and names the command that does |
+| `runner/plan`, `groups` | one process, or groups of files over the run's cores: the fewest that end within 5% of the best split. The first group takes every file that no other lists, so a new file still runs |
+| `process` | starts `reporters/pytest/run.py` and reads its private event stream. A process proves something only when its end line, its exit and its cases agree |
+| `runner/order` | looks once more, in the project's own order, at a file that failed in its group, and keeps what that shows |
+| `records` | the times and the order of the last run. It places files and spares a second look. It never answers for a test |
+| `facts` | the interpreter, the installed packages and the plugins, for the key of a stored pass |
+
+pytest itself says when a project needs one process: its own xdist, a conftest with the hooks of an xdist controller, coverage, or a report in one file. The runner then starts one pytest with the project's own arguments. A run of some cases is always one process, and it teaches the record nothing.
+
+A file that passes only on its second look is green with a warning, and no pass of that run is stored. With the file before it alone it passes too, or the whole target runs in one process from then on.
 
 ## Depends on
 
-- `fastgate-run`, for the `Language` trait this crate fills and the runner contract.
-- `fastgate-workspace`, for the typed run config: `Run`, `Suite` and `SuiteTool`.
+- `fastgate-run`, for the `Language` trait this crate fills, the runner contract, the event stream and the process launcher.
+- `fastgate-workspace`, for the typed run config and the files Git lists.
+- `fastgate-exec`, for how a group of processes ended.
+- `fastgate-base`, for atomic file writes.
+- `fastgate-diag`, for the diagnostics a run reports.
+- serde and serde_json write a process's job and the record.
+- sha2 names the content of the installed packages.
+- tempfile makes the tests' short temporary folder.
+
+## Tests
+
+Unit tests sit beside the code (`cargo test -p fastgate-lang-python`). The end-to-end tests are the CLI's, in `crates/interface/cli/tests/runners/pytest.rs`. They drive a real pytest and need `FG_PYTEST_PYTHON`, a Python with pytest and pytest-xdist, so plain runs skip them.

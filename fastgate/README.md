@@ -156,14 +156,8 @@ Use a reporter that writes a `fastgate.retries` property on each testcase.
 Its value is the number of retries that ran, including zero for a
 first-attempt pass. Fastgate also recognizes the `flakyFailure`,
 `flakyError`, `rerunFailure` and `rerunError` elements for retried cases.
-If pytest supplies invalid retry metadata, fastgate fails the case as
-flaky and reports that the count is unknown.
 
-- For pytest, put [fastgate_pytest_retries.py](reporters/fastgate_pytest_retries.py)
-  where Python can import it. Pass `-p fastgate_pytest_retries --junitxml={junit}`
-  to `python -m pytest` in the target's command. The adapter supports
-  pytest-rerunfailures 16.7. If another plugin or conftest controls retries,
-  the report omits retry counts.
+- For pytest, use `runner = "pytest"`, which needs no report and sees every retry itself.
 - For Vitest 5.1, copy [vitest-retries.mjs](reporters/vitest-retries.mjs)
   into the project. Pass `--reporter=./vitest-retries.mjs` to `vitest run`.
   It writes only when `FASTGATE_JUNIT` supplies a path.
@@ -171,9 +165,7 @@ flaky and reports that the count is unknown.
 Fastgate runs each Rust case once. For command
 targets without JUnit, fastgate uses the whole command's exit status.
 
-To run the live reporter fixtures, set `FG_RETRY_PYTHON` to the Python
-environment with pytest 9.2.0, pytest-rerunfailures 16.7 and pytest-xdist
-3.8.0. Set `FG_RETRY_VITEST_MODULES` to the `node_modules` directory of a
+To run the live reporter fixtures, set `FG_RETRY_VITEST_MODULES` to the `node_modules` directory of a
 Vitest 5.1.2 npm install with its lockfile and put Node on PATH.
 
 ```sh

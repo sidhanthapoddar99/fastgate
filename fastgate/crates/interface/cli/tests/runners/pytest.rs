@@ -1,0 +1,155 @@
+//! Real pytest suites through the guarded CLI. `FG_PYTEST_PYTHON` names a Python with pytest and
+//! pytest-xdist, because fastgate installs neither.
+
+use crate::common::{Sample, code, git, stdout, write};
+use fastgate_store::{CacheShare, Home, Located, ProjectId, Source};
+use serde_json::Value;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+mod groups;
+mod order;
+mod reuse;
+mod settings;
+
+const NEEDS: &str = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist";
+
+/// A committed project whose target may use three processes.
+struct Suite(Sample);
+
+/// One run: its report, its exit and the target's log.
+struct Ran {
+    doc: Value,
+    exit: i32,
+    log: String,
+}
+
+impl Suite {
+    fn new(files: &[(&str, &str)]) -> Self {
+        Self::with("", files)
+    }
+
+    /// `keys` are more lines of the target.
+    fn with(keys: &str, files: &[(&str, &str)]) -> Self {
+        let python = std::env::var("FG_PYTEST_PYTHON").expect(NEEDS);
+        let shared = "threads = 3\nbudget = '5s'\n";
+        Self::of(&format!("{shared}executable = '{python}'\n{keys}\n"), files)
+    }
+
+    /// A target with no key of its own, so fastgate looks for the Python.
+    fn plain(files: &[(&str, &str)]) -> Self {
+        Self::of("", files)
+    }
+
+    fn of(keys: &str, files: &[(&str, &str)]) -> Self {
+        let home = tempfile::tempdir().expect("a home on disk");
+        let suite = Self(Sample::with_home(home));
+        let config = format!("[target.py]\nrunner = 'pytest'\n{keys}");
+        suite.write("fastgate.toml", &config);
+        suite.write(".gitignore", "__pycache__/\n");
+        for (name, text) in files {
+            suite.write(name, text);
+        }
+        git(suite.0.dir.path(), &["add", "."]);
+        git(suite.0.dir.path(), &["commit", "-qm", "a suite"]);
+        suite
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        write(self.0.dir.path(), name, text);
+    }
+
+    fn run(&self, args: &[&str]) -> Ran {
+        self.run_in(self.0.dir.path(), args)
+    }
+
+    /// A run in another worktree, with the same home.
+    fn run_in(&self, root: &Path, args: &[&str]) -> Ran {
+        let mut fastgate = self.0.kept_command();
+        let words = ["run", "py", "--json", "--no-fail-fast"];
+        let fastgate = fastgate.current_dir(root).args(words).args(args);
+        let out = fastgate.output().expect("fastgate");
+        let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|why| {
+            panic!(
+                "{why}: {} {}",
+                stdout(&out),
+                String::from_utf8_lossy(&out.stderr)
+            )
+        });
+        let log = doc["targets"][0]["log"].as_str().map(PathBuf::from);
+        Ran {
+            exit: code(&out),
+            log: log
+                .and_then(|path| fs::read_to_string(path).ok())
+                .unwrap_or_default(),
+            doc,
+        }
+    }
+
+    /// What the target's runs have taught fastgate.
+    fn records(&self) -> Value {
+        let located = Located {
+            path: self.0.home.path().join("fastgate"),
+            source: Source::Variable,
+        };
+        let home = Home::open(&located).expect("home");
+        let git = self
+            .0
+            .dir
+            .path()
+            .join(".git")
+            .canonicalize()
+            .expect("a repo");
+        let project = ProjectId::from_git_common_dir(&git);
+        let (folder, _) = home
+            .cache_dir(CacheShare::Pytest, &project)
+            .expect("records");
+        serde_json::from_slice(&fs::read(folder.join("py.json")).expect("a record")).expect("JSON")
+    }
+}
+
+impl Ran {
+    #[track_caller]
+    fn is(&self, exit: i32, processes: usize) -> &Self {
+        assert_eq!(self.exit, exit, "{:#}\n{}", self.doc, self.log);
+        let told = format!("in {processes} pytest processes");
+        assert!(self.log.contains(&told), "{told}\n{}", self.log);
+        self
+    }
+
+    /// How many cases passed, and which failed.
+    #[track_caller]
+    fn cases(&self, passed: usize, failed: &[&str]) -> &Self {
+        assert_eq!(
+            self.doc["cases"]["passed"], passed,
+            "{:#}\n{}",
+            self.doc, self.log
+        );
+        let rows = self.doc["failures"].as_array().expect("failures");
+        let mut names: Vec<_> = rows
+            .iter()
+            .map(|row| row["case"].as_str().expect("an ID"))
+            .collect();
+        names.sort_unstable();
+        assert_eq!(names, failed, "{}", self.log);
+        self
+    }
+
+    #[track_caller]
+    fn says(&self, text: &str) -> &Self {
+        assert!(
+            self.doc.to_string().contains(text),
+            "{text}\n{:#}",
+            self.doc
+        );
+        self
+    }
+}
+
+/// Filler that makes a first run take a file for `seconds` of work.
+fn heavy(seconds: usize, code: &str) -> String {
+    format!(
+        "{code}\n{}",
+        format!("#{}\n", "x".repeat(98)).repeat(1000 * seconds)
+    )
+}

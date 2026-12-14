@@ -26,14 +26,14 @@ fastgate treats a test that needs a retry, or that grows slow, as a failure, bec
 A case that failed once and then passed fails the run with FG6016 (exit 1), and its pass is never stored for reuse. Do not hide the retry: find out why the first attempt failed.
 
 - Fastgate gives each built-in Rust test case one attempt.
+- For a `pytest` target, a file that fails beside other processes may run once more in the project's own order. When it passes there, the case passes with a warning, and that pass is not stored. A retry by a plugin of the project counts as a retry.
 - For a command target with `junit = true`, fastgate reads retries from the JUnit report. A case counts as retried when it carries a `fastgate.retries` property above zero, or a `flakyFailure`, `flakyError`, `rerunFailure` or `rerunError` element.
 - A JUnit report can prove zero retries by recording `fastgate.retries = 0` for each passing case.
 
-fastgate's source ships two reporters that write `fastgate.retries` on every case, under `fastgate/reporters/`. Ask the user for a fastgate checkout to copy them from:
+A `pytest` target sees every retry itself and needs no reporter. For Vitest, fastgate's source ships a reporter that writes `fastgate.retries` on every case, under `fastgate/reporters/`. Ask the user for a fastgate checkout to copy it from:
 
 | Reporter | Use |
 |---|---|
-| `fastgate_pytest_retries.py` | put it where Python can import it, then add `-p fastgate_pytest_retries --junitxml={junit}` to `python -m pytest` in the target's command |
 | `vitest-retries.mjs` | copy it into the project, then pass `--reporter=./vitest-retries.mjs` to `vitest run`. It writes only when fastgate supplies `FASTGATE_JUNIT` |
 
 ## A case that ran over its budget

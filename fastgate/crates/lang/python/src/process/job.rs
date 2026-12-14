@@ -1,0 +1,74 @@
+//! The job file of one pytest process, as `run.py` and its plugin read it.
+
+use serde_json::json;
+use std::path::Path;
+use std::time::Duration;
+
+/// Which tests one process runs. With no list at all it runs everything, as plain pytest does.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(crate) struct Job {
+    /// The files it runs. With `None` it takes every file that is not in `others`, so a file that
+    /// nobody listed still runs.
+    pub mine: Option<Vec<String>>,
+    pub others: Vec<String>,
+    /// It stops after the last of these files, when there are any.
+    pub until: Vec<String>,
+    /// The one case to run, by its file and the rest of its ID.
+    pub case: Option<(String, String)>,
+    /// The text that a case's name must hold.
+    pub holds: Option<String>,
+    /// Its place among the processes beside it, and their number.
+    pub worker: Option<(usize, usize)>,
+}
+
+impl Job {
+    /// One process for `files` alone.
+    pub(crate) fn only(files: Vec<String>) -> Self {
+        Self {
+            mine: Some(files),
+            ..Self::default()
+        }
+    }
+
+    /// `cap` is how long one case may take before its process ends itself.
+    pub(super) fn text(&self, root: &Path, cap: Option<Duration>, run: &str) -> String {
+        let worker = self.worker.map(|(index, count)| {
+            json!({"workerid": format!("gw{index}"), "workercount": count, "testrunuid": run})
+        });
+        json!({
+            "root": root, "cap": cap.map(|cap| cap.as_secs_f64()), "worker": worker,
+            "mine": self.mine, "others": self.others, "until": self.until,
+            "cases": self.case.as_ref().map(|case| [case]), "holds": self.holds,
+        })
+        .to_string()
+    }
+
+    /// The names that pytest-xdist gives a worker. A project reads them to give each process a
+    /// database or a port of its own.
+    pub(super) fn variables(&self, run: &str) -> Vec<(String, String)> {
+        let names = self.worker.map(|(index, count)| {
+            [
+                ("PYTEST_XDIST_WORKER", format!("gw{index}")),
+                ("PYTEST_XDIST_WORKER_COUNT", count.to_string()),
+                ("PYTEST_XDIST_TESTRUNUID", run.to_owned()),
+            ]
+        });
+        let names = names.into_iter().flatten();
+        names
+            .map(|(name, value)| (name.to_owned(), value))
+            .collect()
+    }
+
+    /// The same process again without the files in `done`, or `None` when it has no other.
+    pub(crate) fn without(&self, done: &[String]) -> Option<Self> {
+        let mut next = self.clone();
+        match &mut next.mine {
+            Some(mine) => mine.retain(|file| !done.contains(file)),
+            None => next.others.extend_from_slice(done),
+        }
+        next.mine
+            .as_ref()
+            .is_none_or(|mine| !mine.is_empty())
+            .then_some(next)
+    }
+}

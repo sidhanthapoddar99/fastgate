@@ -1,5 +1,6 @@
 """Gives a pytest process its own files and reports each case to fastgate as it ends."""
 
+import faulthandler
 import json
 import os
 import sys
@@ -12,6 +13,7 @@ clock, dumps, pid, real, write = perf_counter, json.dumps, os.getpid, os.path.re
 MESSAGE, OUTPUT = 8 << 10, 64 << 10
 # Plugins that run a case again without a report of each attempt.
 SILENT = ("flaky", "pytest_retry", "pytest-retry")
+CONTROLLER = ("pytest_configure_node", "pytest_testnodedown")
 
 
 class Case:
@@ -29,6 +31,8 @@ class Plugin:
         self.mine = None if job.get("mine") is None else set(job["mine"])
         self.others = set(job.get("others") or ())
         self.cases, self.worker = job.get("cases"), job.get("worker")
+        self.holds, self.until, self.cap = job.get("holds"), set(job.get("until") or ()), job.get("cap")
+        self.stderr = os.dup(2)  # pytest puts a file in the place of the first one.
         self.numbers, self.keys, self.open, self.origins = {}, {}, {}, set()
         # Per file: planned cases that have not ended, seconds spent, fixture names its cases use.
         self.left, self.spent, self.uses = {}, {}, {}
@@ -60,12 +64,31 @@ class Plugin:
     def pytest_sessionstart(self, session):
         self.plugins, self.base = session.config.pluginmanager, str(session.config.rootpath)
         self.controller = self.plugins.hasplugin("dsession")
+        why = self.alone(session.config.option)
+        if why:
+            self.send("alone", why=why)
+            if self.worker:
+                raise pytest.UsageError("fastgate runs these tests in one process: " + why)
         if self.controller and (self.mine is not None or self.others or self.cases is not None):
             raise pytest.UsageError("fastgate cannot choose files or cases under pytest-xdist")
         # Code that asks for its worker finds it here, as under xdist. Not before: a plugin that
         # looks while pytest is configured would also expect entries that only xdist can give.
         if self.worker:
             session.config.workerinput = dict(self.worker)
+
+    def alone(self, option):
+        """Why the tests need one pytest process, as the project's own settings have it."""
+        if self.controller:
+            return "pytest-xdist runs them"
+        for plugin in self.plugins.get_plugins():
+            if os.path.basename(getattr(plugin, "__file__", None) or "") == "conftest.py":
+                if any(hasattr(plugin, hook) for hook in CONTROLLER):
+                    return "a conftest.py has a hook for pytest-xdist's controller"
+        if getattr(option, "cov_source", None) and not getattr(option, "no_cov", False):
+            return "pytest-cov measures them together"
+        if getattr(option, "xmlpath", None) or getattr(option, "htmlpath", None):
+            return "pytest writes one report file"
+        return None
 
     def pytest_ignore_collect(self, collection_path):
         # pytest 7 makes a package from its `__init__.py`; cases in it are left out later.
@@ -104,6 +127,11 @@ class Plugin:
             mine = [(key, item) for key, item in mine if key in asked]
             for file, name in sorted(asked - {key for key, _ in mine}):
                 self.send("fault", message="pytest found no case %s in %s" % (name, file))
+        if self.holds is not None:
+            # The name a filter reads is all after the first space of an ID.
+            mine = [pair for pair in mine if self.holds in ("%s %s" % pair[0]).partition(" ")[2]]
+        if self.until:
+            mine = mine[: max((n for n, (key, _) in enumerate(mine, 1) if key[0] in self.until), default=0)]
         items[:] = [item for _, item in mine]
 
     def key(self, item):
@@ -152,6 +180,9 @@ class Plugin:
         case = self.open[nodeid] = Case(*(self.keys.get(nodeid) or self.split(nodeid)))
         self.file = case.file
         self.send("begin", file=case.file, name=case.name)
+        # Every thread's stack goes to the log, then the process ends and the case has no result.
+        if self.cap and not self.controller:
+            faulthandler.dump_traceback_later(self.cap, exit=True, file=self.stderr)
 
     def pytest_runtest_logreport(self, report):
         if report.nodeid not in self.open:
@@ -172,6 +203,7 @@ class Plugin:
         case = self.open.get(nodeid)
         if case is None or case.outcome is None:
             return
+        faulthandler.cancel_dump_traceback_later()
         del self.open[nodeid]
         output = case.output if case.outcome == "failed" else ""
         self.send(

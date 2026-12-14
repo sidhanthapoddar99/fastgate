@@ -113,6 +113,12 @@ impl Project {
     }
 
     fn start(&self, mut command: Command, events: &Path) -> Child {
+        // The shell's own settings for fastgate are none of the reporter's doing.
+        for (name, _) in std::env::vars_os() {
+            if name.to_string_lossy().starts_with("FASTGATE_") {
+                command.env_remove(name);
+            }
+        }
         command.current_dir(self.root()).env(EVENTS_ENV, events);
         command
             .stdin(Stdio::null())

@@ -5,6 +5,9 @@ import json
 import os
 import sys
 
+# Exits that pytest never gives. fastgate answers them with the command that installs pytest.
+MISSING, TOO_OLD = 97, 98
+
 
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
@@ -14,7 +17,14 @@ def main():
     # `python -m pytest` puts the working folder where a script's own folder stands now.
     if not getattr(sys.flags, "safe_path", False):
         sys.path[0] = os.getcwd()
-    import pytest
+    try:
+        import pytest
+    except ModuleNotFoundError as error:
+        if error.name != "pytest":
+            raise
+        return MISSING
+    if not hasattr(pytest, "version_tuple"):  # New in 7.0, like the hooks the plugin needs.
+        return TOO_OLD
 
     sys.argv[:] = [os.path.join(os.path.dirname(pytest.__file__), "__main__.py"), *args]
     # The plugin stays out of `sys.modules`, so no test and no time or file mock finds it there.

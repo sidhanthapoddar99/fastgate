@@ -58,10 +58,8 @@ follows = ["web"]
 # --- services/api: Python with uv and pytest -----------------------------------
 
 [target.api]
-runner = "command"
+runner = "pytest"
 cwd = "services/api"
-command = ["uv", "run", "--frozen", "python", "-m", "pytest", "--junitxml={junit}"]
-junit = true
 owns = ["services/api/**"]
 description = "The API's pytest cases"
 

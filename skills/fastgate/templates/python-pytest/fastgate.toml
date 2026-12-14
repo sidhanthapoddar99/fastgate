@@ -13,11 +13,10 @@
 # `fastgate gate` exit 3. When they do, prove a change with `fastgate run` and
 # `fastgate check`, and keep running ruff and mypy in the project's own gate.
 
-# The test suite. With `junit = true`, fastgate judges each test case on its own.
+# The test suite, with the project's own environment (`.venv`) and pytest settings.
+# fastgate judges each test case on its own.
 [target.pytest]
-runner = "command"
-command = ["uv", "run", "--frozen", "python", "-m", "pytest", "--junitxml={junit}"]
-junit = true
+runner = "pytest"
 owns = ["src/**", "tests/**", "conftest.py", "pyproject.toml", "uv.lock"]
 description = "Every pytest case"
 

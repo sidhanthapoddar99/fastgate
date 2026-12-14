@@ -1,0 +1,158 @@
+//! What one pytest process reported, read while it runs and judged against how it ended.
+
+use super::child::Ended;
+use fastgate_run::events::{CaseKey, End, Event, Events, Fault};
+use fastgate_run::{CaseResult, Reported};
+use std::collections::BTreeMap;
+
+/// pytest's own exits.
+const FAILED: i32 = 1;
+const BAD_USAGE: i32 = 4;
+const NO_CASES: i32 = 5;
+/// The exits of `run.py` when there is no pytest to start, or one older than 7.0.
+const MISSING: i32 = 97;
+const TOO_OLD: i32 = 98;
+/// How Python opens the stacks it prints when it dies, and when a case is past its cap.
+const DIED: &str = "Fatal Python error";
+const PAST_CAP: &str = "Timeout (";
+
+#[derive(Default)]
+pub(crate) struct Ran {
+    /// Each file in the order its first case started.
+    pub order: Vec<String>,
+    /// Each file that ended, with the milliseconds it took.
+    pub files: BTreeMap<String, f64>,
+    /// Every case that passed or skipped itself.
+    pub good: Vec<CaseResult>,
+    /// Each case that failed, with its file.
+    pub failed: Vec<(String, CaseResult)>,
+    /// Why the project's settings need one process.
+    pub alone: Option<String>,
+    pub version: Option<String>,
+    pub ended: Ended,
+    /// What its stream ended with, and the cases that had not.
+    end: Option<Result<End, Fault>>,
+    running: Vec<CaseKey>,
+}
+
+/// How a process ended, as far as its own results go.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Outcome {
+    /// Its end line, its exit and its cases agree.
+    Whole,
+    /// It died while these cases ran. The files it had finished stand.
+    Crashed(Vec<CaseKey>),
+    NoPytest(&'static str),
+    /// Its results are no evidence.
+    Broken(String),
+}
+
+impl Ran {
+    /// The process has ended, so its whole stream is there to be judged.
+    pub(super) fn finish(
+        &mut self,
+        mut events: Events,
+        ended: Ended,
+        live: &mut dyn FnMut(CaseResult),
+    ) {
+        self.end = Some(events.finish(&mut |event| self.take(event, live)));
+        self.running = events.running().cloned().collect();
+        self.ended = ended;
+    }
+
+    pub(super) fn take(&mut self, event: Event, live: &mut dyn FnMut(CaseResult)) {
+        match event {
+            Event::Start(start) => self.version = Some(format!("{} {}", start.tool, start.version)),
+            Event::Begin(key) if !self.order.contains(&key.file) => self.order.push(key.file),
+            Event::Case(case) => {
+                let file = case.key.file.clone();
+                let result = case.result();
+                if result.reported == Reported::Failed {
+                    self.failed.push((file, result));
+                } else {
+                    live(result.clone());
+                    self.good.push(result);
+                }
+            }
+            Event::File(end) if end.finished => drop(self.files.insert(end.file, end.ms)),
+            Event::Alone { why } => self.alone = Some(why),
+            _ => {}
+        }
+    }
+
+    /// The milliseconds of the process beside its files.
+    pub(crate) fn start(&self) -> f64 {
+        let wall = self.ended.wall.as_secs_f64() * 1000.0;
+        (wall - self.files.values().sum::<f64>()).max(0.0)
+    }
+
+    /// The files whose first case started before that of `file`.
+    pub(crate) fn before(&self, file: &str) -> &[String] {
+        let place = self.order.iter().position(|name| name == file);
+        &self.order[..place.unwrap_or(0)]
+    }
+
+    /// Whether every case that `file` had ran here and none failed.
+    pub(crate) fn passes(&self, file: &str) -> bool {
+        self.files.contains_key(file) && self.failed.iter().all(|(failed, _)| failed != file)
+    }
+
+    /// Reads the end line, the exit and the cases against each other. A process proves something
+    /// only when all three agree.
+    pub(crate) fn outcome(&self) -> Outcome {
+        let exit = self.ended.exit;
+        let (failed, all) = (self.failed.len(), self.failed.len() + self.good.len());
+        let why = match (&self.end, exit) {
+            _ if self.ended.killed => "reached the target's time limit".to_owned(),
+            _ if self.ended.left => "left processes running, and fastgate ended them".to_owned(),
+            (_, Some(MISSING)) => return Outcome::NoPytest("has no pytest"),
+            (_, Some(TOO_OLD)) => return Outcome::NoPytest("has a pytest older than 7.0"),
+            (Some(Err(Fault::NoEnd)), _) if !self.running.is_empty() => {
+                return Outcome::Crashed(self.running.clone());
+            }
+            (Some(Ok(_)), Some(0)) if failed == 0 => return Outcome::Whole,
+            (Some(Ok(_)), Some(FAILED)) if failed > 0 => return Outcome::Whole,
+            (Some(Ok(_)), Some(NO_CASES)) if all == 0 => return Outcome::Whole,
+            (_, Some(BAD_USAGE)) => "did not take its arguments or settings".to_owned(),
+            (Some(Err(fault)), _) => format!("{}: {fault}", how(exit)),
+            _ => format!("{}, and {failed} of its cases failed", how(exit)),
+        };
+        let last: Vec<_> = self.ended.said.lines().rev().take(12).collect();
+        let last: String = last
+            .into_iter()
+            .rev()
+            .map(|line| format!("\n  {line}"))
+            .collect();
+        Outcome::Broken(format!("pytest {why}{last}"))
+    }
+
+    /// The row of a case that was running when the process died.
+    pub(crate) fn died(&self, case: &CaseKey) -> CaseResult {
+        let said = &self.ended.said;
+        let slow = said.rfind(PAST_CAP);
+        let (reported, why) = match slow {
+            Some(_) => (
+                Reported::TimedOut,
+                "the case ran longer than three times its budget".to_owned(),
+            ),
+            None => (
+                Reported::Failed,
+                format!("pytest {} while this case ran", how(self.ended.exit)),
+            ),
+        };
+        let mut row = CaseResult::new(case.id(), reported, None);
+        row.retries = Some(0);
+        row.message = Some(why);
+        row.output = said[slow.or_else(|| said.rfind(DIED)).unwrap_or(0)..].to_owned();
+        row
+    }
+}
+
+fn how(exit: Option<i32>) -> String {
+    exit.map_or("was ended by a signal".to_owned(), |exit| {
+        format!("exited {exit}")
+    })
+}
+
+#[cfg(test)]
+mod tests;

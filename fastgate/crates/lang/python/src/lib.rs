@@ -1,25 +1,79 @@
-//! Everything fastgate knows about pytest, behind the run's `Language` hook. The CLI registers
-//! [`Python`] with the run. It has no runner yet, so the config loader refuses its targets.
+//! Everything fastgate knows about pytest, behind the run's `Language` hook: which Python runs the
+//! tests, how the files spread over the run's cores, and what each process reported. The CLI
+//! registers [`Python`] with the run.
 
+mod env;
+mod facts;
+mod groups;
+mod process;
+mod records;
+mod runner;
+
+use env::Search;
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::Language;
-use fastgate_workspace::config::{Run, SuiteTool};
+use fastgate_run::language::{Ask, CaseMemory, Language, PassInputs, ToolQuery};
+use fastgate_workspace::config::{Run, Suite, SuiteTool};
+use runner::PytestRunner;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// A folder of the project in fastgate's home, made when first asked for.
+pub type Folder<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
 
 /// The language of a Python project's tests.
-pub struct Python;
+pub struct Python<'a> {
+    records: Folder<'a>,
+}
 
-impl Language for Python {
+impl<'a> Python<'a> {
+    /// `records` holds what past runs taught about the project's test files.
+    pub fn new(records: Folder<'a>) -> Self {
+        Self { records }
+    }
+}
+
+/// The target's pytest suite, and whether its files may run in groups.
+fn suite(run: &Run) -> Option<(&Suite, bool)> {
+    let suite = run.kind.suite()?;
+    match suite.tool {
+        SuiteTool::Pytest { split } => Some((suite, split)),
+        _ => None,
+    }
+}
+
+impl Language for Python<'_> {
     fn runs(&self, run: &Run) -> bool {
-        run.kind
-            .suite()
-            .is_some_and(|suite| matches!(suite.tool, SuiteTool::Pytest { .. }))
+        suite(run).is_some()
     }
 
-    fn runner<'a>(
-        &'a self,
-        _run: &'a Run,
-        _schedule: Schedule<'a>,
-    ) -> Option<Box<dyn Runner + 'a>> {
-        None
+    fn runner<'a>(&'a self, run: &'a Run, _schedule: Schedule<'a>) -> Option<Box<dyn Runner + 'a>> {
+        let (suite, split) = suite(run)?;
+        Some(Box::new(PytestRunner {
+            suite,
+            split,
+            records: self.records,
+        }))
+    }
+
+    fn case_memory(&self) -> Option<CaseMemory> {
+        Some(CaseMemory {
+            bytes: 1 << 30,
+            what: "pytest process",
+        })
+    }
+
+    fn pass_inputs(
+        &self,
+        root: &Path,
+        run: &Run,
+        env: &BTreeMap<String, String>,
+        ask: &Ask<'_>,
+    ) -> Option<Result<PassInputs, String>> {
+        let (suite, _) = suite(run)?;
+        let var = |name: &str| env.get(name).cloned().or_else(|| std::env::var(name).ok());
+        let ask = |query: &ToolQuery| ask(query);
+        let search = Search::of(suite, run, root, &var, &ask);
+        let python = search.find();
+        Some(python.and_then(|python| facts::inputs(root, &python, env)))
     }
 }
