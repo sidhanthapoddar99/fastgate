@@ -90,6 +90,7 @@ pub fn inputs(
         files: found.files.into_iter().collect(),
         facts,
         ignored: Ignored::OwnPackages,
+        ..PassInputs::default()
     })
 }
 

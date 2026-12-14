@@ -50,3 +50,57 @@ fn an_unchanged_suite_is_answered_from_its_pass_in_every_worktree() {
     let ran = suite.run_in(&tree, &[]);
     ran.reused(true, "another worktree");
 }
+
+/// Copies a folder, with each link as what it leads to.
+fn copy(from: &Path, to: &Path) {
+    fs::create_dir_all(to).expect("a folder");
+    for entry in fs::read_dir(from).expect("a folder") {
+        let entry = entry.expect("an entry");
+        let (from, to) = (entry.path(), to.join(entry.file_name()));
+        if from.is_dir() {
+            copy(&from, &to);
+        } else {
+            fs::copy(&from, &to).expect("a copy");
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn another_package_in_the_environment_runs_the_suite_again() {
+    let python = PathBuf::from(std::env::var("FG_PYTEST_PYTHON").expect(NEEDS));
+    // Beside the checkout, as Poetry and others keep it, so no look at the checkout finds it.
+    let beside = tempfile::tempdir().expect("a folder");
+    let home = beside.path().join("venv");
+    let given = python.ancestors().nth(2).expect("an environment");
+    copy(&given.join("lib"), &home.join("lib"));
+    fs::copy(given.join("pyvenv.cfg"), home.join("pyvenv.cfg")).expect("a copy");
+    fs::create_dir(home.join("bin")).expect("a folder");
+    let real = python.canonicalize().expect("a Python");
+    std::os::unix::fs::symlink(real, home.join("bin/python")).expect("a link");
+    let keys = format!("executable = '{}'\n", home.join("bin/python").display());
+    let suite = Suite::of(&keys, &[("test_a.py", "def test_one():\n    pass\n")]);
+    let lib = fs::read_dir(home.join("lib")).expect("a folder").next();
+    let site = lib
+        .expect("a version")
+        .expect("an entry")
+        .path()
+        .join("site-packages");
+
+    suite.run(&[]).reused(false, "the first run");
+    suite.run(&[]).reused(true, "nothing changed");
+    let package = site.join("added-1.0.dist-info");
+    fs::create_dir(&package).expect("a folder");
+    fs::write(package.join("RECORD"), "added.py,sha256=aa,1\n").expect("a file");
+    suite.run(&[]).reused(false, "a new package");
+    suite.run(&[]).reused(true, "nothing changed since");
+    // An edit there would leave no sign, so no run is answered.
+    let away = tempfile::tempdir().expect("a folder");
+    let away = away.path().canonicalize().expect("a path");
+    fs::write(site.join("away.pth"), format!("{}\n", away.display())).expect("a file");
+    suite.run(&[]).reused(false, "code from elsewhere");
+    let ran = suite.run(&[]);
+    ran.reused(false, "still from elsewhere");
+    ran.says("outside the checkout");
+}

@@ -103,11 +103,7 @@ impl Place<'_> {
     fn state_of(&self, found: Found, until: Instant) -> Result<Vec<(String, String)>, Unkeyable> {
         let mut facts = Vec::new();
         for home in &found.environments {
-            let state = self.files.python_environment(home, until)?;
-            facts.push((
-                format!("packages of {}", self.shown(home)),
-                hex::encode(state),
-            ));
+            facts.push(self.packages(home, until)?);
         }
         if !found.system.is_empty() {
             let programs: Vec<_> = found.system.into_iter().collect();
@@ -121,6 +117,17 @@ impl Place<'_> {
             facts.push(("packages of the system's Python".into(), hex::encode(state)));
         }
         Ok(facts)
+    }
+
+    /// What the environment in `home` has installed.
+    pub(super) fn packages(
+        &self,
+        home: &Path,
+        until: Instant,
+    ) -> Result<(String, String), Unkeyable> {
+        let state = self.files.python_environment(home, until)?;
+        let name = format!("packages of {}", self.shown(home));
+        Ok((name, hex::encode(state)))
     }
 
     /// Finds the Python that runs `program`: the one it is, the one whose environment holds it, or

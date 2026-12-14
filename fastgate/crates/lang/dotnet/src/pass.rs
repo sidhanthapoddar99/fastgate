@@ -4,7 +4,7 @@
 
 use crate::project::{is, is_project};
 use crate::sdk;
-use fastgate_run::language::{Ignored, PassInputs};
+use fastgate_run::language::PassInputs;
 use std::collections::BTreeMap;
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
@@ -45,8 +45,7 @@ pub(crate) fn inputs(root: &Path, env: &BTreeMap<String, String>) -> Result<Pass
     let mut inputs = PassInputs {
         folders: vec![root.to_owned()],
         files: vec![program],
-        facts: Vec::new(),
-        ignored: Ignored::Everything,
+        ..PassInputs::default()
     };
     let other = get("DOTNET_ROOT").map(PathBuf::from);
     let other = other.filter(|other| *other != install && other.is_dir());

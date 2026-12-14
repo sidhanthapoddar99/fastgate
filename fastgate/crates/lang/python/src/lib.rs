@@ -74,6 +74,6 @@ impl Language for Python<'_> {
         let ask = |query: &ToolQuery| ask(query);
         let search = Search::of(suite, run, root, &var, &ask);
         let python = search.find();
-        Some(python.and_then(|python| facts::inputs(root, &python, env)))
+        Some(python.and_then(|python| facts::inputs(root, &python)))
     }
 }

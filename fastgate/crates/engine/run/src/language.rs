@@ -42,6 +42,8 @@ pub struct PassInputs {
     /// Named values no file holds, such as the compiler's version report or the settings files
     /// found absent, in a stable order.
     pub facts: Vec<(String, String)>,
+    /// The folder of the virtual environment whose packages the target loads.
+    pub python: Option<PathBuf>,
     /// Which files that Git ignores the target can read.
     pub ignored: Ignored,
 }

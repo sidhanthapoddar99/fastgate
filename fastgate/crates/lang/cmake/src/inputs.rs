@@ -2,7 +2,7 @@
 //! made, so a new worktree can ask too.
 
 use crate::project::{COMPILERS, Project, compiler, read_env};
-use fastgate_run::language::{Ask, Ignored, PassInputs, ToolQuery};
+use fastgate_run::language::{Ask, PassInputs, ToolQuery};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -54,7 +54,7 @@ pub(crate) fn of(
         folders: vec![root.to_owned()],
         files,
         facts,
-        ignored: Ignored::Everything,
+        ..PassInputs::default()
     })
 }
 

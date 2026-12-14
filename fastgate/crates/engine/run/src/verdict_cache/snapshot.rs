@@ -141,6 +141,7 @@ impl Reader<'_> {
             folders,
             files,
             mut facts,
+            python,
             ignored,
         } = self
             .derived(target, environment, launched)?
@@ -181,6 +182,11 @@ impl Reader<'_> {
                 which: &*which,
             };
             let ask = |query: &ToolQuery| self.answers.ask(query, environment, launched);
+            facts.extend(
+                python
+                    .map(|home| place.packages(&home, until()))
+                    .transpose()?,
+            );
             facts.extend(self.reached(run, &steps, (&place, &beside.required, &ask), listing)?);
         }
         let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;

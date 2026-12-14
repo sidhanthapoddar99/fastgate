@@ -270,6 +270,7 @@ impl Language for StubRust {
             files: Vec::new(),
             facts: vec![("rustc".into(), version)],
             ignored: Ignored::OwnPackages,
+            ..PassInputs::default()
         }))
     }
 }
