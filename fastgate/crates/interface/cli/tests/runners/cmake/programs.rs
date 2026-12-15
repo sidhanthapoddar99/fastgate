@@ -215,7 +215,18 @@ fn a_test_that_writes_into_another_s_folder_keeps_it_from_storing_a_pass() {
         "  fclose(ran);\n  fclose(fopen(\"../b/left\", \"a\"));\n",
     );
     programs.edit("test_a.c", &writes);
-    assert_eq!(programs.ran(&[]), ["a", "b"]);
+    let (doc, _) = programs.run(&[]);
+    assert_eq!(programs.said(), ["a", "b"], "{doc:#}");
+    let log = std::fs::read_to_string(doc["targets"][0]["log"].as_str().expect("a log"))
+        .expect("the log");
+    let why = log
+        .lines()
+        .find(|line| line.contains("changed while the tests ran"))
+        .unwrap_or_default();
+    assert!(
+        why.contains("<build>/b") && why.contains("left"),
+        "the log names the file: {log}"
+    );
     for folder in programs.project.folders() {
         let _ = fs::remove_file(folder.join("build/b/left"));
     }

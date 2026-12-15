@@ -32,6 +32,8 @@ FG_RESULTS moves the results folder alone, so several plans on one machine stay 
 Scenarios beyond the six standard cells:
   shared-edit-code     a warm run after the adapter's CODE_EDIT line, with {note} replaced by the
                        sample's note, is appended to SHARED: code that changes, not a comment.
+  docs-edit            a warm run after one plain line is appended to the adapter's DOCS file, a page no
+                       test reads, so a tool that keeps passes by what the tests read runs nothing.
   fresh-worktree-full  a new worktree with no edit, so every tool runs in full, on a machine whose
                        tool checkout has already built the repo at another path.
   broken-edit          fastgate tools only. After a warm pass, each of the adapter's BREAKS breaks one file
@@ -101,7 +103,8 @@ def canary(repo, tool, max_crates):
 
 
 def scenario_warm(repo, tools, scenario):
-    which = {"leaf-edit": "LEAF", "shared-edit": "SHARED", "shared-edit-code": "SHARED"}.get(scenario)
+    which = {"leaf-edit": "LEAF", "shared-edit": "SHARED", "shared-edit-code": "SHARED",
+             "docs-edit": "DOCS"}.get(scenario)
     for tool in tools:
         warm_up(repo, tool, tool_dir(repo, tool), scenario)
     for index, tool in turns(scenario, tools):
@@ -204,6 +207,7 @@ SCENARIOS = {
     "leaf-edit": lambda repo, tools: scenario_warm(repo, tools, "leaf-edit"),
     "shared-edit": lambda repo, tools: scenario_warm(repo, tools, "shared-edit"),
     "shared-edit-code": lambda repo, tools: scenario_warm(repo, tools, "shared-edit-code"),
+    "docs-edit": lambda repo, tools: scenario_warm(repo, tools, "docs-edit"),
     "fresh-worktree": scenario_fresh,
     "fresh-worktree-full": lambda repo, tools: scenario_fresh(repo, tools, "fresh-worktree-full", edit=False),
     "four-worktrees": scenario_four,

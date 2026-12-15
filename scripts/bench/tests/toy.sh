@@ -8,6 +8,7 @@ LANGUAGE=Toy
 TOOLS=(own fastgate)
 LEAF=data/a
 SHARED=data/b
+DOCS=README.md
 COMMENT='#'
 CODE_EDIT='note = {note}'
 BREAKS=(child-data dist-built)

@@ -50,6 +50,7 @@ class Lab(unittest.TestCase):
             folder.mkdir(parents=True)
         for name in ("a", "b", "child"):
             (source / "data" / name).write_text("fine\n")
+        (source / "README.md").write_text("# toy\n")
         (source / ".gitignore").write_text("data/dist\n")
         for words in (["init", "-q"], ["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.invalid",
                                                     "commit", "-q", "--no-verify", "-m", "toy"]):
@@ -122,6 +123,13 @@ class Cells(Lab):
     def test_edits_change_code_and_are_put_back(self):
         self.run_plan(["leaf-edit"])
         self.assertEqual((self.lab / "tools/toy/fastgate/data/a").read_text(), "fine\n")
+        self.assertEqual(list((self.lab / "bench/edits").iterdir()), [])
+
+    def test_a_docs_edit_appends_to_the_page_and_puts_it_back(self):
+        events = self.run_plan(["docs-edit"])
+        self.assertTrue(any(event.get("scenario") == "docs-edit" and event.get("event") == "sample" for event in events),
+                        events)
+        self.assertEqual((self.lab / "tools/toy/fastgate/README.md").read_text(), "# toy\n")
         self.assertEqual(list((self.lab / "bench/edits").iterdir()), [])
 
     def test_an_adapter_without_breaks_still_runs(self):

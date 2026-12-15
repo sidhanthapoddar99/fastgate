@@ -226,3 +226,33 @@ fn a_working_folder_counts_what_its_links_lead_to_but_what_it_skips() {
     std::os::unix::fs::symlink(&work, data.join("back")).expect("a loop");
     assert!(folder(&work, &skip, &hash).is_err());
 }
+
+#[test]
+fn a_key_names_the_parts_that_changed() {
+    let before = Facts::default();
+    let mut after = before.clone();
+    after.folder = [1; 32];
+    after.named.push(("<build>/x".to_owned(), None));
+    assert_eq!(
+        after.changed_from(&before),
+        ["its working folder", "the paths it names"]
+    );
+    assert!(before.changed_from(&before).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_s_files_say_which_came_went_or_changed() {
+    use super::files;
+    let dir = tempfile::tempdir().expect("a folder");
+    std::fs::write(dir.path().join("kept"), "1").expect("write");
+    std::fs::write(dir.path().join("edited"), "1").expect("write");
+    std::fs::write(dir.path().join("gone"), "1").expect("write");
+    let before = files(dir.path(), &|_| false, &hash).expect("files");
+    std::fs::write(dir.path().join("edited"), "2").expect("write");
+    std::fs::remove_file(dir.path().join("gone")).expect("remove");
+    std::fs::write(dir.path().join("new"), "1").expect("write");
+    let after = files(dir.path(), &|_| false, &hash).expect("files");
+    assert_eq!(after.changed_from(&before), ["edited", "gone", "new"]);
+    assert_ne!(after.digest(), before.digest());
+}

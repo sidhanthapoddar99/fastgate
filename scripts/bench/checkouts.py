@@ -46,7 +46,11 @@ def git_status(checkout):
 
 def edit_file(repo, checkout, which, note, code=None):
     """Append this sample's line to LEAF or SHARED: a comment, or with `code` the adapter's CODE_EDIT, so
-    that the build output changes. LEAF_CODE_EDIT and SHARED_CODE_EDIT replace it for one file."""
+    that the build output changes. LEAF_CODE_EDIT and SHARED_CODE_EDIT replace it for one file. DOCS gets
+    a plain line, because a page is text that no build reads."""
+    if which == "DOCS":
+        (rel,) = adapter_value(repo, '"${DOCS:?the adapter sets no DOCS}"')
+        return broken.append(Path(checkout) / rel, f"fastgate benchmark {note}")
     code = jobs.BLOCK.as_user if code is None else code
     if not code:
         rel, comment = adapter_value(repo, f'"${which}" "$COMMENT"')

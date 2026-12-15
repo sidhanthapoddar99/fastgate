@@ -173,3 +173,40 @@ fn a_path_is_named_by_where_it_lies_and_a_climb_to_nothing_is_unsure() {
         Ok(Spot::Inside("<build>/gone".to_owned()))
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn a_changed_key_names_its_parts_and_the_files_of_its_folder() {
+    use fastgate_reuse::program::{Facts, files};
+    use std::collections::BTreeMap;
+    let dir = tempfile::tempdir().expect("a folder");
+    use sha2::{Digest, Sha256};
+    let hash = |path: &std::path::Path| {
+        std::fs::read(path)
+            .ok()
+            .map(|bytes| Sha256::digest(bytes).into())
+    };
+    std::fs::write(dir.path().join("data.txt"), "1").expect("write");
+    let old = files(dir.path(), &|_| false, &hash).expect("files");
+    std::fs::write(dir.path().join("key.psa_its"), "k").expect("write");
+    let new = files(dir.path(), &|_| false, &hash).expect("files");
+    let before = Facts {
+        folder: old.digest(),
+        ..Facts::default()
+    };
+    let after = Facts {
+        folder: new.digest(),
+        ..Facts::default()
+    };
+    let unchanged = before.clone();
+    let folders = |files| BTreeMap::from([("<build>/tests".to_owned(), files)]);
+    let pairs = [(&before, &after), (&unchanged, &unchanged)];
+    let lines = super::changed::lines(pairs.into_iter(), &folders(old), &folders(new));
+    assert_eq!(
+        lines,
+        [
+            "kept no pass of 1 test(s) whose key changed while they ran: its working folder (1)",
+            "<build>/tests changed while the tests ran: key.psa_its",
+        ]
+    );
+}

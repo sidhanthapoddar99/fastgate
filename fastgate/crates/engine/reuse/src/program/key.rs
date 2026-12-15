@@ -34,6 +34,23 @@ impl Key {
 }
 
 impl Facts {
+    /// The parts that differ from `before`, by name, in the order the key holds them.
+    pub fn changed_from(&self, before: &Facts) -> Vec<&'static str> {
+        let parts = [
+            ("its program", self.program != before.program),
+            ("the libraries it loads", self.loads != before.loads),
+            ("its working folder", self.folder != before.folder),
+            ("the paths it names", self.named != before.named),
+            ("what its reads entry names", self.reads != before.reads),
+            ("its definition", self.definition != before.definition),
+        ];
+        parts
+            .iter()
+            .filter(|(_, differs)| *differs)
+            .map(|(name, _)| *name)
+            .collect()
+    }
+
     pub fn key(&self) -> Key {
         let mut hash = Sha256::new();
         let mut word = |bytes: &[u8]| {

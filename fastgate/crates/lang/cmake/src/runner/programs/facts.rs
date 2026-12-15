@@ -54,6 +54,7 @@ pub(super) fn gather(place: &Place<'_>, dir: &Path, ids: &[CaseId]) -> Option<Ga
         checkout: &checkout,
         hash: &hash,
         folders: RefCell::new(BTreeMap::new()),
+        listed: RefCell::new(BTreeMap::new()),
     };
     let mut found: BTreeMap<CaseId, Result<Facts, String>> = BTreeMap::new();
     let (mut started, mut unnamed) = (Vec::new(), BTreeSet::new());
@@ -94,7 +95,12 @@ pub(super) fn gather(place: &Place<'_>, dir: &Path, ids: &[CaseId]) -> Option<Ga
         }
     }
     index.borrow().keep(dir);
-    Some(Gathered { found, unnamed })
+    let folders = gathered.listed.into_inner();
+    Some(Gathered {
+        found,
+        unnamed,
+        folders,
+    })
 }
 
 /// The facts of each test, or why it can keep no pass, and the names of the programs whose
@@ -102,6 +108,8 @@ pub(super) fn gather(place: &Place<'_>, dir: &Path, ids: &[CaseId]) -> Option<Ga
 pub(super) struct Gathered {
     pub found: BTreeMap<CaseId, Result<Facts, String>>,
     pub unnamed: BTreeSet<String>,
+    /// The files of each working folder that a key holds, by the folder's name.
+    pub folders: BTreeMap<String, program::Files>,
 }
 
 /// How the system's loader starts one program: with which loader, which variables and in which
@@ -151,6 +159,8 @@ struct Gathering<'a> {
     hash: program::Hasher<'a>,
     /// The digest of each working folder, which every test in it shares.
     folders: RefCell<BTreeMap<PathBuf, Result<Hash, String>>>,
+    /// The files of each working folder that could be told, by its name.
+    listed: RefCell<BTreeMap<String, program::Files>>,
 }
 
 impl Gathering<'_> {
@@ -217,14 +227,19 @@ impl Gathering<'_> {
             Ok(Spot::Outside(_)) => {
                 Err("it runs in a folder outside the build and the checkout".to_owned())
             }
-            Ok(Spot::Inside(_)) => {
+            Ok(Spot::Inside(name)) => {
                 let programs = self.place.tests.programs(&self.place.built.dir);
                 let programs: Vec<String> = programs
                     .iter()
                     .filter_map(|path| path.strip_prefix(folder).ok().and_then(slashed))
                     .collect();
                 let skip = |path: &str| cmake_own(path) || programs.iter().any(|it| it == path);
-                program::folder(folder, &skip, self.hash)
+                let files = program::files(folder, &skip, self.hash);
+                files.map(|files| {
+                    let digest = files.digest();
+                    self.listed.borrow_mut().insert(name, files);
+                    digest
+                })
             }
         };
         self.folders

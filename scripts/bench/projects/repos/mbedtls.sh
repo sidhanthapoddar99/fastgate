@@ -8,6 +8,7 @@ LANGUAGE=C
 TOOLS=(ctest fastgate ccache)
 LEAF=tests/suites/test_suite_base64.function   # only test_suite_base64 is made from it
 SHARED=include/mbedtls/build_info.h            # every file includes it
+DOCS=docs/architecture/testing/test-framework.md   # a page that no build and no test reads
 COMMENT='//'
 # `used` keeps the text in every object, and so in every test program; an unused constant would leave them
 # as they were. A header is read more than once in one compile, so there the line guards itself. A .function

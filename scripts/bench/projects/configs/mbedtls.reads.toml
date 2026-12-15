@@ -13,3 +13,8 @@
   "include/psa/crypto_values.h",
   "tests/suites/test_suite_psa_crypto_metadata.data",
 ]
+# Every test program keeps a pass of its own. Besides its program, the libraries it loads, its working folder
+# build/tests and the paths its command names, which fastgate counts itself, each suite opens
+# ../framework/data_files/... through the build's link to that folder of the submodule; no suite opens
+# another file by a name of its own (grep of tests/suites/*.data and *.function).
+"*" = ["framework/data_files/**"]

@@ -5,6 +5,7 @@
 //! like its program or `"*"`, because a program may start other programs and load libraries that
 //! no word of its command names. Any other test runs as before.
 
+mod changed;
 mod facts;
 mod loader;
 mod named;
@@ -13,7 +14,7 @@ mod places;
 use super::apart::Again;
 use super::call::Place;
 use crate::folder::PASSES;
-use fastgate_reuse::program::{Key, Look, Mode, Passes, storable};
+use fastgate_reuse::program::{Facts, Files, Key, Look, Mode, Passes, storable};
 use fastgate_run::{CaseId, CaseResult, Replay, Reported};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -23,6 +24,9 @@ pub(super) struct Decided {
     passes: Passes,
     /// The key each looked-at test runs under, and whether it runs to check a kept pass.
     keys: BTreeMap<CaseId, (Key, bool)>,
+    /// The facts of each looked-at test before CTest ran, and the files of their working folders.
+    before: BTreeMap<CaseId, Facts>,
+    folders: BTreeMap<String, Files>,
 }
 
 /// Takes each test whose kept pass answers out of `chosen`, and gives its passing row.
@@ -35,12 +39,17 @@ pub(super) fn decide(
     };
     let dir = passes_dir(place);
     let ids: Vec<CaseId> = chosen.iter().map(|id| (*id).clone()).collect();
-    let Some(facts::Gathered { found, unnamed }) = facts::gather(place, &dir, &ids) else {
+    let Some(facts::Gathered {
+        found,
+        unnamed,
+        folders,
+    }) = facts::gather(place, &dir, &ids)
+    else {
         return (None, Vec::new());
     };
     crate::folder::unnamed::keep(&dir, &unnamed);
     let passes = Passes::open(&dir);
-    let (mut keys, mut rows) = (BTreeMap::new(), Vec::new());
+    let (mut keys, mut rows, mut before) = (BTreeMap::new(), Vec::new(), BTreeMap::new());
     let mut not = BTreeMap::<String, usize>::new();
     for (id, facts) in found {
         let facts = match facts {
@@ -56,11 +65,9 @@ pub(super) fn decide(
                 chosen.remove(&id);
                 rows.push(kept(id));
             }
-            Look::Check => {
-                keys.insert(id, (key, true));
-            }
-            Look::Run => {
-                keys.insert(id, (key, false));
+            look => {
+                keys.insert(id.clone(), (key, look == Look::Check));
+                before.insert(id, facts);
             }
         }
     }
@@ -69,7 +76,13 @@ pub(super) fn decide(
         .ctx
         .launcher
         .note(&told(programs.mode, rows.len(), checked, &not));
-    (Some(Decided { passes, keys }), rows)
+    let decided = Decided {
+        passes,
+        keys,
+        before,
+        folders,
+    };
+    (Some(decided), rows)
 }
 
 /// After CTest ran: stores the pass of each test that passed on its first attempt while its key
@@ -78,7 +91,12 @@ pub(super) fn decide(
 /// the working folders are removed, so the folders after the run no longer show what the tests
 /// that passed beside it may have read.
 pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], again: Again) {
-    let Decided { passes, keys } = decided;
+    let Decided {
+        passes,
+        keys,
+        before: old,
+        folders,
+    } = decided;
     let mut passed = Vec::new();
     for row in rows {
         let Some((key, checked)) = keys.get(&row.id) else {
@@ -101,18 +119,55 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], a
         place.ctx.launcher.note(line);
         return;
     }
-    let Some(after) = facts::gather(place, &passes_dir(place), &passed) else {
-        return;
-    };
+    if let Some(after) = facts::gather(place, &passes_dir(place), &passed) {
+        store(place, &passes, &keys, &old, &folders, after);
+    }
+}
+
+/// Store the pass of each test whose key is the same after the run as before it, and say why the
+/// others kept none.
+fn store(
+    place: &Place<'_>,
+    passes: &Passes,
+    keys: &BTreeMap<CaseId, (Key, bool)>,
+    old: &BTreeMap<CaseId, Facts>,
+    folders: &BTreeMap<String, Files>,
+    after: facts::Gathered,
+) {
     let mut stored = 0;
-    for (id, facts) in after.found {
-        let Some((before, _)) = keys.get(&id) else {
+    let mut unread = BTreeMap::<String, usize>::new();
+    for (id, facts) in &after.found {
+        let Some((before, _)) = keys.get(id) else {
             continue;
         };
-        let now = facts.ok().map(|facts| facts.key());
+        let now = match facts {
+            Ok(facts) => Some(facts.key()),
+            Err(why) => {
+                *unread.entry(why.clone()).or_default() += 1;
+                None
+            }
+        };
         if storable(true, before, now.as_ref()) && passes.store(before).is_ok() {
             stored += 1;
         }
+    }
+    let pairs = after
+        .found
+        .iter()
+        .filter_map(|(id, facts)| Some((old.get(id)?, facts.as_ref().ok()?)));
+    for line in changed::lines(pairs, folders, &after.folders) {
+        place.ctx.launcher.note(&line);
+    }
+    told_after(place, stored, unread);
+}
+
+/// The lines after a run: the tests whose key could not be read again, and how many stored.
+fn told_after(place: &Place<'_>, stored: usize, unread: BTreeMap<String, usize>) {
+    for (why, count) in unread {
+        let line = format!(
+            "kept no pass of {count} test(s) whose key could not be read after the run: {why}"
+        );
+        place.ctx.launcher.note(&line);
     }
     if stored > 0 {
         let plural = if stored == 1 { "" } else { "s" };

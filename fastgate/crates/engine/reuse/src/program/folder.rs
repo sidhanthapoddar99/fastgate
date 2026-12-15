@@ -14,6 +14,11 @@ const MOST: usize = 200_000;
 /// the build tool's own or another program's. An error when a file cannot be read or a link loops,
 /// because the folder cannot then be told.
 pub fn folder(dir: &Path, skip: &dyn Fn(&str) -> bool, hash: Hasher<'_>) -> Result<Hash, String> {
+    files(dir, skip, hash).map(|files| files.digest())
+}
+
+/// Every file below `dir` that [`folder`] counts, each by its path from `dir` and its content.
+pub fn files(dir: &Path, skip: &dyn Fn(&str) -> bool, hash: Hasher<'_>) -> Result<Files, String> {
     let mut walk = Walk {
         skip,
         hash,
@@ -22,13 +27,49 @@ pub fn folder(dir: &Path, skip: &dyn Fn(&str) -> bool, hash: Hasher<'_>) -> Resu
     };
     walk.enter(dir, "")?;
     walk.files.sort_unstable();
-    let mut sum = Sha256::new();
-    for (path, content) in &walk.files {
-        sum.update((path.len() as u64).to_le_bytes());
-        sum.update(path.as_bytes());
-        sum.update(content);
+    Ok(Files(walk.files))
+}
+
+/// The files of a folder, sorted by path, each with its content.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Files(Vec<(String, Hash)>);
+
+impl Files {
+    /// The digest the key holds: each path with its length and its content.
+    pub fn digest(&self) -> Hash {
+        let mut sum = Sha256::new();
+        for (path, content) in &self.0 {
+            sum.update((path.len() as u64).to_le_bytes());
+            sum.update(path.as_bytes());
+            sum.update(content);
+        }
+        sum.finalize().into()
     }
-    Ok(sum.finalize().into())
+
+    /// The paths that came, went or changed from `before` to these, in order.
+    pub fn changed_from(&self, before: &Files) -> Vec<String> {
+        let (old, new) = (index(before), index(self));
+        let mut changed: Vec<String> = new
+            .iter()
+            .filter(|(path, content)| old.get(*path) != Some(*content))
+            .map(|(path, _)| (*path).to_owned())
+            .collect();
+        changed.extend(
+            old.keys()
+                .filter(|path| !new.contains_key(*path))
+                .map(|path| (*path).to_owned()),
+        );
+        changed.sort_unstable();
+        changed
+    }
+}
+
+fn index(files: &Files) -> std::collections::BTreeMap<&str, &Hash> {
+    files
+        .0
+        .iter()
+        .map(|(path, content)| (path.as_str(), content))
+        .collect()
 }
 
 struct Walk<'a> {

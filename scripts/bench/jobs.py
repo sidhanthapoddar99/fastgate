@@ -20,10 +20,10 @@ import sweep
 MEASURE = SCRIPTS / "measure.py"
 ACCOUNTING = ["-p", "IOAccounting=yes", "-p", "MemoryAccounting=yes", "-p", "CPUAccounting=yes"]
 SAMPLES = {"cold": 3, "unchanged": 5, "leaf-edit": 5, "shared-edit": 5, "shared-edit-code": 5,
-           "fresh-worktree": 3, "fresh-worktree-full": 3, "four-worktrees": 3, "broken-edit": 1}
+           "docs-edit": 5,            "fresh-worktree": 3, "fresh-worktree-full": 3, "four-worktrees": 3, "broken-edit": 1}
 # Well above the longest healthy run of any project so far, so that reaching one means "stuck".
 LIMITS = {"setup": 3600, "warm-up": 1800, "cold": 1200, "canary": 1200, "unchanged": 600, "leaf-edit": 900,
-          "shared-edit": 1200, "shared-edit-code": 1200, "fresh-worktree": 1200, "fresh-worktree-full": 1200,
+          "shared-edit": 1200, "shared-edit-code": 1200, "docs-edit": 900, "fresh-worktree": 1200, "fresh-worktree-full": 1200,
           "four-worktrees": 2700, "broken-edit": 1200}
 BATCH_MEMORY = "28G"
 

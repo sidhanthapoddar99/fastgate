@@ -9,7 +9,7 @@ mod key;
 mod passes;
 mod reads;
 
-pub use folder::folder;
+pub use folder::{Files, files, folder};
 pub use key::{Facts, Key};
 pub use passes::{Look, Mode, Passes, storable};
 pub use reads::checkout;
