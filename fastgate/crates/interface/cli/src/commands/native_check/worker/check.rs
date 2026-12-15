@@ -134,10 +134,17 @@ pub(in crate::commands::native_check) fn check(
     let whole = scheduled.fresh_work && answered.is_empty();
     observed.fresh_work.set(whole);
     let fresh = scheduled.results;
-    let settled = settle(answers, &fresh);
     if loaded.config.reuse == Reuse::Nothing {
         Ground::failed(loaded, &jobs, observed, scope, repo, &fresh);
     }
+    // A pass is kept only once the files every tool read are known to have held still until the
+    // tools ended. A failure here gives the command FG9013 and keeps nothing.
+    let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded);
+    let held = observed.receipts.check(verify);
+    // A window that could not be read, with no change seen, only warns, and the starter says so
+    // at the command's end.
+    let _unread = held.map_err(|why| super::super::scan_failed(&why, loaded))??;
+    let settled = settle(answers, &fresh);
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
         ground.look_again(&mut answered);
     }

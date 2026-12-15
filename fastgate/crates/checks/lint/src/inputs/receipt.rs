@@ -23,6 +23,10 @@ pub struct FileReceipt {
     window: Option<Window>,
     /// A check took the version an earlier check's probe gave.
     kept_version: bool,
+    /// What the window said, from the first check of it: whether it met a FIFO. That check comes
+    /// once every tool has ended and before any pass is kept, and anything added after it drops
+    /// the answer.
+    answer: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -90,8 +94,19 @@ impl FileReceipt {
         self.window.is_some()
     }
 
-    /// Checks the scan window after a fresh check. Incidental FIFOs prevent a tool from
-    /// sharing its invocation with another rung.
+    /// Checks the scan window the first time, and answers from that check after, so one command
+    /// scans its tree once. The first call comes once every tool has ended, before a pass is kept.
+    pub fn verify_window(&mut self) -> io::Result<bool> {
+        if let Some(fifo) = self.answer {
+            return Ok(fifo);
+        }
+        let fifo = self.window_has_fifo()?;
+        self.answer = self.window.is_some().then_some(fifo);
+        Ok(fifo)
+    }
+
+    /// Checks the scan window now, however long after the check. Incidental FIFOs prevent a tool
+    /// from sharing its invocation with another rung.
     pub fn window_has_fifo(&self) -> io::Result<bool> {
         if let Some(window) = &self.window {
             self.ancestors.verify(window)?;
@@ -159,6 +174,7 @@ impl FileReceipts {
             .all
             .lock()
             .map_err(|_| invalid("native input receipts were interrupted"))?;
+        all.answer = None;
         all.ancestors.record(&roots)?;
         all.roots.add(roots);
         Ok(())
@@ -192,6 +208,9 @@ impl FileReceipts {
         if all.window.is_some() && receipt.window.is_some() {
             return Err(invalid("native checks supplied two scan windows"));
         }
+        // A window's answer covers only what its check saw, so it holds only over nothing before.
+        let first = all.is_empty() && all.roots.is_empty();
+        all.answer = receipt.answer.filter(|_| first);
         if let Some(window) = receipt.window {
             all.window = Some(window);
         }
@@ -200,6 +219,15 @@ impl FileReceipts {
         all.files.extend(receipt.files);
         all.kept_version |= receipt.kept_version;
         Ok(())
+    }
+
+    /// Runs `check` over everything gathered so far.
+    pub fn check<T>(&self, check: impl FnOnce(&mut FileReceipt) -> T) -> io::Result<T> {
+        let mut all = self
+            .all
+            .lock()
+            .map_err(|_| invalid("native input receipts were interrupted"))?;
+        Ok(check(&mut all))
     }
 
     pub fn finish(self) -> io::Result<FileReceipt> {

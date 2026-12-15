@@ -117,8 +117,11 @@ pub(super) fn run(kind: Kind, ctx: &Ctx<'_>, m: &ArgMatches) -> Result<Outcome, 
     ))
 }
 
+/// Fails unless the checked files held still while the command checked them. The worker calls it
+/// once its tools have ended, before it keeps a pass, and the window answers from that check at
+/// the command's end.
 fn verify_receipt(
-    receipt: &fastgate_lint::inputs::receipt::FileReceipt,
+    receipt: &mut fastgate_lint::inputs::receipt::FileReceipt,
     loaded: &Loaded,
 ) -> Result<Option<Diagnostic>, Failure> {
     let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
@@ -127,19 +130,25 @@ fn verify_receipt(
             "could not verify a native input after the check: {why}"
         )))
     })?;
-    match receipt.window_has_fifo() {
+    match receipt.verify_window() {
         Ok(_) => Ok(None),
         // A kept tool version has no other guard for a version file no receipt binds.
         Err(why)
             if why.kind() == std::io::ErrorKind::InvalidData || receipt.used_kept_version() =>
         {
-            Err(probe::drift(redactor.apply(&scan_refusal(&why))))
+            Err(scan_failed(&why, loaded))
         }
         Err(why) => Ok(Some(Diagnostic::warning(
             &fastgate_diag::codes::home::HOME_IO,
             redactor.apply(&scan_refusal(&why)),
         ))),
     }
+}
+
+/// FG9013 for a scan window that saw a change, or whose receipts could not be read.
+fn scan_failed(why: &std::io::Error, loaded: &Loaded) -> Failure {
+    let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
+    probe::drift(redactor.apply(&scan_refusal(why)))
 }
 
 fn scan_refusal(why: &std::io::Error) -> String {

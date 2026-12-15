@@ -2,7 +2,7 @@
 
 use crate::common::{Project, codes, run_one};
 use fastgate_diag::findings::{Status, UnitResult};
-use fastgate_lint::inputs::receipt::FileReceipts;
+use fastgate_lint::inputs::receipt::{FileReceipt, FileReceipts};
 use fastgate_lint::{Control, Ctx};
 use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeSet;
@@ -172,4 +172,28 @@ fn without_a_scan_window_each_unit_asks_its_tool() {
     assert!(results.iter().all(|r| r.status() == Status::Passed));
     assert_eq!(probes(&p), 2, "{}", p.calls());
     assert!(!receipts.finish().expect("receipt").used_kept_version());
+}
+
+#[test]
+fn a_scan_window_answers_from_its_first_check_until_something_is_added() {
+    let mut p = formatter();
+    // A file's stamp can trail the coarse clock a window starts from by a tick.
+    std::thread::sleep(Duration::from_millis(50));
+    let receipts = scanning(&p);
+    let held = |receipts: &FileReceipts| receipts.check(|all| all.verify_window().is_ok());
+    assert!(held(&receipts).unwrap(), "nothing changed");
+    p.put("app/src/a.ts", "const a = 2;\n");
+    assert!(held(&receipts).unwrap(), "the answer of the first check");
+    let now = receipts.check(|all| all.window_has_fifo().is_err());
+    assert!(now.unwrap(), "a scan now sees the edit");
+    let carried = FileReceipts::default();
+    carried.add(receipts.finish().unwrap()).unwrap();
+    assert!(
+        held(&carried).unwrap(),
+        "the answer travels with its window"
+    );
+    let bound = p.root().join("app/src/b.ts");
+    let bound = FileReceipt::take([bound.to_str().unwrap()]).unwrap();
+    carried.add(bound).unwrap();
+    assert!(!held(&carried).unwrap(), "a receipt added after drops it");
 }

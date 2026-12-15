@@ -5,6 +5,7 @@ mod keys;
 mod links;
 mod outside;
 mod top;
+mod window;
 
 use crate::common::{Sample, commit, document, git, guard_off, stdout};
 use serde_json::Value;

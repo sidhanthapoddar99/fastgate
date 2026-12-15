@@ -98,6 +98,13 @@ impl Roots {
         Ok(())
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.trees.is_empty()
+            && self.entries.is_empty()
+            && self.anchors.is_empty()
+            && self.candidates.is_empty()
+    }
+
     pub(crate) fn add(&mut self, other: Self) {
         self.trees.extend(other.trees);
         self.entries.extend(other.entries);

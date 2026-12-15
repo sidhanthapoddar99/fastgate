@@ -65,8 +65,8 @@ pub(in crate::commands) fn borrowed_rung(
         ));
     }
 
-    let evidence = observed.finish()?;
-    let warning = verify_receipt(&evidence.live, loaded)?;
+    let mut evidence = observed.finish()?;
+    let warning = verify_receipt(&mut evidence.live, loaded)?;
     if warning.is_none()
         && evidence.live.has_window()
         && let Some((binding, clippy)) = binding.zip(clippy)

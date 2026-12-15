@@ -32,11 +32,11 @@ pub(super) fn execute(
     }
     observed.confirm(m, reference, &loaded, &pick, !no_work)?;
     let measured = observed.history.get_mut().take();
-    let receipt = observed.finish()?;
+    let mut receipt = observed.finish()?;
     if ctx.run_worker.is_some() {
         return Ok((report, receipt));
     }
-    let mut warnings: Vec<_> = verify_receipt(&receipt.live, &loaded)?
+    let mut warnings: Vec<_> = verify_receipt(&mut receipt.live, &loaded)?
         .into_iter()
         .collect();
     if report.exit_code(ctx.json) == 0 && warnings.is_empty() {
