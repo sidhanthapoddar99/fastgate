@@ -376,13 +376,21 @@ impl<'a> Run<'a> {
             .zip(afters)
             .map(|((index, pending), after)| (index, (pending, after)))
             .collect();
+        // One config check after every after-snapshot covers each target's run.
+        let config = !ready.is_empty() && self.config_matches();
         for (index, target) in ended_targets.iter().enumerate() {
             let publication = if let Some(reason) = skipped.remove(&index) {
                 Some(Ok(reason))
             } else {
                 ready.remove(&index).map(|(pending, after)| {
                     after
-                        .and_then(|after| self.publish(target, pending, after))
+                        .and_then(|after| {
+                            if config {
+                                self.publish(target, pending, after)
+                            } else {
+                                Ok("config changed during the run")
+                            }
+                        })
                         .map(Cow::Borrowed)
                 })
             };
@@ -460,9 +468,6 @@ impl<'a> Run<'a> {
         pending: Pending,
         after: Snapshot,
     ) -> Result<&'static str, Unkeyable> {
-        if !self.config_matches() {
-            return Ok("config changed during the run");
-        }
         if proof::built_other_than_keyed(
             self.loaded.config.runs.get(&target.name),
             target.build_mode,

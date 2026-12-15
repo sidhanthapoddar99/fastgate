@@ -1,7 +1,7 @@
 //! Parallel decision invariants: editing a file between looks refuses only its readers,
 //! multi-target parallel decisions match a single-threaded decision in every result and note,
-//! many targets sharing one language tool query run it once, and a panicking snapshot worker never
-//! turns into a reused pass.
+//! many targets sharing one language tool query run it once, a panicking snapshot worker never
+//! turns into a reused pass, and a finish checks the config once for every target it stores.
 
 use super::{Run, Scope};
 use crate::contract::{Runner, Schedule};
@@ -9,9 +9,10 @@ use crate::language::{Ask, Ignored, Language, Languages, PassInputs, ToolQuery};
 use crate::session::{Report, TargetReport};
 use crate::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus};
 use fastgate_base::fs::claimed::Claimed as Folder;
-use fastgate_cache::ordinary::{SampleRate, VerdictState};
+use fastgate_cache::ordinary::{SampleRate, VerdictNote, VerdictState};
 use fastgate_store::{Home, ProjectId};
 use fastgate_workspace::config::{Find, LoadOptions, Loaded, Run as TargetConfig, RunKind, load};
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::Path;
@@ -189,6 +190,19 @@ impl Checkout {
         languages: &'a Languages<'a>,
     ) -> Run<'a> {
         let options = self.loaded.options.clone();
+        let reload = Box::new(move || Some(options.clone()));
+        self.run_with(scoped, home, dir, languages, reload)
+    }
+
+    /// A run that narrows the targets in `scoped` and asks `reload` for the config's load options.
+    fn run_with<'a>(
+        &'a self,
+        scoped: &'a BTreeMap<String, TargetConfig>,
+        home: &'a Home,
+        dir: &'a Folder,
+        languages: &'a Languages<'a>,
+        reload: super::Reload<'a>,
+    ) -> Run<'a> {
         let mut run = Run::new(
             Scope {
                 loaded: &self.loaded,
@@ -200,7 +214,7 @@ impl Checkout {
                 languages,
                 shadow: false,
             },
-            Box::new(move || Some(options.clone())),
+            reload,
         )
         .expect("verdict cache run");
         run.checks = super::check::Checks::Drawn;
@@ -361,6 +375,52 @@ fn a_run_checks_one_of_its_matches_and_reuses_the_others() {
     assert!(run.decisions[drawn].1.state == VerdictState::Sampled);
     let later = run.decide_all(&checkout.asked(&checkout.names[3..]));
     assert_eq!((later.sampled.len(), later.reused.len()), (0, 1));
+}
+
+/// The notes of a run that decides every target of `checkout` and finishes it with each passing,
+/// asking `reload` for the config's load options and calling `decided` between the two.
+fn decide_and_finish<'a>(
+    checkout: &'a Checkout,
+    reload: super::Reload<'a>,
+    decided: impl FnOnce(),
+) -> super::Notes {
+    let (lang, dir) = (StubRust::default(), checkout.claim("finish"));
+    let languages = Languages::new().with(&lang);
+    let mut run = checkout.run_with(&NONE, &checkout.home, &dir, &languages, reload);
+    let first = run.decide_all(&checkout.asked(&checkout.names));
+    assert!(first.reused.is_empty());
+    decided();
+    run.finish(&passing_report(&checkout.names), Ok(())).notes
+}
+
+#[test]
+fn one_config_check_covers_every_target_a_finish_stores() {
+    let checkout = Checkout::new(names("t", 4), |_| "shared.txt");
+    let (calls, options) = (Cell::new(0_usize), checkout.loaded.options.clone());
+    let reload = Box::new(|| {
+        calls.set(calls.get() + 1);
+        Some(options.clone())
+    });
+    let mut before = 0;
+    let notes = decide_and_finish(&checkout, reload, || before = calls.get());
+    assert_eq!(calls.get() - before, 1, "the finish checks the config once");
+    let stored = |note: &VerdictNote| note.why.contains("a verified pass was stored");
+    assert!(notes.len() == 4 && notes.values().all(stored), "{notes:?}");
+}
+
+#[test]
+fn a_config_change_during_the_run_stores_no_target() {
+    let checkout = Checkout::new(names("t", 4), |_| "shared.txt");
+    let (changed, options) = (Cell::new(false), checkout.loaded.options.clone());
+    let reload = Box::new(|| (!changed.get()).then(|| options.clone()));
+    let notes = decide_and_finish(&checkout, reload, || changed.set(true));
+    let refused = |note: &VerdictNote| note.why.contains("config changed during the run");
+    assert!(notes.len() == 4 && notes.values().all(refused), "{notes:?}");
+    let (lang, dir) = (StubRust::default(), checkout.claim("again"));
+    let languages = Languages::new().with(&lang);
+    let mut again = checkout.run(&checkout.home, &dir, &languages);
+    let later = again.decide_all(&checkout.asked(&checkout.names));
+    assert!(later.reused.is_empty(), "a refused finish stores no pass");
 }
 
 #[test]
