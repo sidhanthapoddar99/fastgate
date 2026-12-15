@@ -11,6 +11,20 @@ pub(in crate::runview) fn is(target: &Value) -> bool {
     target["reused"]["origin"].is_string()
 }
 
+/// The split coordinator can spend wall time looking up passes even when no
+/// part started a workload. A missing CPU sample then leaves no work uncounted.
+pub(crate) fn idle_split(target: &Value) -> bool {
+    target["cpu_ms"].is_null()
+        && target["status"] == "passed"
+        && is(target)
+        && target["parts"].as_array().is_some_and(|parts| {
+            !parts.is_empty()
+                && parts.iter().all(|part| {
+                    part["status"] == "passed" && is(part) && part["wall_ms"].as_f64() == Some(0.0)
+                })
+        })
+}
+
 /// `reused from the last pass, so nothing ran, …` or `2 of 3 targets reused, …`, over the targets of
 /// a report. `None` when each of them ran.
 pub(crate) fn text(targets: &Value) -> Option<String> {

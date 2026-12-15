@@ -44,7 +44,7 @@ The fields of `run` in detail:
 | `next_action` | the next move, when there is one. `kind` is `fix` (with `location`), `rerun` (with `command`), `wait` or `setup` |
 | `targets[]` | each target's `name`, `status`, `cases`, `log`, and `cache.why` for why it was reused or ran |
 
-In a gate, the `details` of the test rung hold the fields of `run`. `verdict` and `next_action` are there only when the rung did not pass. Measurements such as `phases` and `effective_width` can be null.
+In a gate, the `details` of the test rung hold the fields of `run`. `verdict` and `next_action` are there only when the rung did not pass. Measurements such as `phases` and `effective_width` can be null. For a split target, `effective_width` counts the CPU time of the parts that ran. A reused part adds no work. If every part reused its pass or a part ran without a CPU reading, the target’s width is unknown.
 
 ## The event stream
 

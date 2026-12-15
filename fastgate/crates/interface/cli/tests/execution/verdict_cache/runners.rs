@@ -173,7 +173,7 @@ fn each_part_keeps_its_own_pass_and_the_shared_step_waits_for_a_miss() {
 fn parts_that_run_side_by_side_reuse_their_passes_too() {
     let config = PARTS.replace("needs = ['s']\n", "");
     let project = Project::new(&config);
-    project.run(0);
+    let first = project.run(0);
     let report = project.run(0);
     assert_eq!(target(&report, "t")["reused"]["passed"], 2, "{report}");
     project.0.write("files/b.txt", "two");
@@ -183,6 +183,11 @@ fn parts_that_run_side_by_side_reuse_their_passes_too() {
     assert!(mixed["reused"].is_null(), "{report}");
     assert_eq!(mixed["cases"]["passed"], 2, "{report}");
     assert_eq!(mixed["parts"][0]["reused"]["passed"], 1, "{report}");
+    if target(&first, "t")["cpu_ms"].is_number() {
+        assert!(mixed["cpu_ms"].is_number(), "{report}");
+        assert!(mixed["effective_width"].is_number(), "{report}");
+        assert!(report["effective_width"].is_number(), "{report}");
+    }
     let cache = &mixed["parts"][1]["cache"];
     assert_eq!(
         cache["changed"],

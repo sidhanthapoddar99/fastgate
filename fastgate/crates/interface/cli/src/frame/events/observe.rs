@@ -87,7 +87,7 @@ pub(super) fn run_busy(doc: &Value, elapsed_ms: u64) -> (Option<f64>, Option<f64
         let Some(ran_ms) = t["wall_ms"].as_f64() else {
             return (None, None);
         };
-        if ran_ms <= 0.0 {
+        if ran_ms <= 0.0 || crate::runview::reused::idle_split(t) {
             continue;
         }
         cpu = cpu.zip(t["cpu_ms"].as_f64()).map(|(sum, ms)| sum + ms);

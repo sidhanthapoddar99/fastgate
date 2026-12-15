@@ -110,6 +110,21 @@ fn a_split_target_gives_the_run_its_cpu_but_leaves_the_waiting_unknown() {
 }
 
 #[test]
+fn a_fully_reused_split_has_no_cpu_sample_to_add_to_a_measured_run() {
+    let cached = json!({"name": "suite", "status": "passed", "wall_ms": 30.0,
+                        "reused": {"origin": "first", "passed": 1}, "cpu_ms": null,
+                        "parts": [{"status": "passed", "wall_ms": 0.0,
+                                   "reused": {"origin": "first", "passed": 1}}]});
+    let fresh = json!({"name": "unit", "wall_ms": 2_000.0, "cpu_ms": 1_000, "waiting_ms": 200});
+    let mut doc = json!({"targets": [cached]});
+    assert_eq!(observe::run_busy(&doc, 2_000), (None, None));
+    doc["targets"] = json!([cached, fresh]);
+    assert_eq!(observe::run_busy(&doc, 2_000), (Some(0.5), Some(0.1)));
+    doc["targets"][0]["parts"][0]["wall_ms"] = json!(1);
+    assert_eq!(observe::run_busy(&doc, 2_000), (None, None));
+}
+
+#[test]
 fn a_target_that_ran_unmeasured_makes_the_run_unknown_and_one_that_never_ran_does_not() {
     let measured = json!({"name": "unit", "status": "passed", "wall_ms": 4_000.0,
                           "cpu_ms": 2_000, "waiting_ms": 1_000});

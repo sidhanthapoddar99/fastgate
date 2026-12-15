@@ -473,6 +473,9 @@ impl Merge {
 
     fn measure(&mut self, packet: &reports::Packet) {
         let target = &packet.worker.document["targets"][0];
+        if packet.exit == 0 && crate::runview::reused::idle_split(target) {
+            return;
+        }
         self.phases.push(target["phases"].clone());
         match target["cpu_ms"].as_u64() {
             Some(ms) => {
@@ -817,6 +820,33 @@ mod tests {
             panic!("settled report was displaced")
         };
         assert_eq!(first.worker.document["failure_output"]["bytes_dropped"], 16);
+    }
+
+    #[test]
+    fn a_reused_part_does_not_hide_the_cpu_of_a_running_sibling() {
+        let mut reused = part(0, false, 1);
+        let target = &mut reused.worker.document["targets"][0];
+        // The worker spends time looking up the receipt, but starts no workload.
+        target["wall_ms"] = json!(12);
+        target["parts"][0]["wall_ms"] = json!(0.0);
+        target["status"] = json!("passed");
+        target["reused"] = json!({"origin":"prior","passed":1});
+        target["parts"][0]["reused"] = target["reused"].clone();
+        let mut merged = Merge::default();
+        merged.judged(reused).unwrap();
+        assert_eq!(merged.cpu(), None, "no work was measured");
+        let mut fresh = part(0, false, 1);
+        fresh.worker.document["targets"][0]["cpu_ms"] = json!(1_500);
+        merged.judged(fresh).unwrap();
+        let mut row = json!({});
+        measured(&mut row, &merged, Duration::from_secs(2));
+        assert_eq!(row["cpu_ms"], 1_500);
+        assert_eq!(row["effective_width"], 0.8);
+        // Zero wall time by itself does not prove reuse.
+        let mut unknown = part(0, false, 1);
+        unknown.worker.document["targets"][0]["parts"][0]["wall_ms"] = json!(0.0);
+        merged.judged(unknown).unwrap();
+        assert_eq!(merged.cpu(), None);
     }
 
     #[test]
