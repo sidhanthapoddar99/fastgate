@@ -55,7 +55,8 @@ pub struct PassInputs {
     /// counts these in place of `folders`, because the table names what the tests read beyond
     /// them. Empty where `folders` are the packages' own.
     pub packages: Vec<PathBuf>,
-    /// Absolute files that exist, read whole wherever they live.
+    /// Absolute files, read whole wherever they live. One that is not there counts by its absence,
+    /// so a file that appears while the target runs keeps no pass.
     pub files: Vec<PathBuf>,
     /// Named values no file holds, such as the compiler's version report or the settings files
     /// found absent, in a stable order.

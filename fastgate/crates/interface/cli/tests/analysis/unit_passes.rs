@@ -54,6 +54,7 @@ exit $exit
 const TY: &str = r#"
 if [ "$1" = "--version" ]; then echo 'ty 1.0.0'; exit 0; fi
 echo check >> ../.git/ty.calls
+sh ../.git/during 2>/dev/null
 log() { printf '2026-01-01 12:00:00.000 %s\n' "$*" >&2; }
 if [ -e ../.git/read ]; then log "DEBUG Adding new file root '$(cat ../.git/read)' of kind SearchPath"; fi
 log 'INFO Indexed 1 file(s) in 0.001s'

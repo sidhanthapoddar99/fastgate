@@ -1,7 +1,7 @@
 //! What in the checkout makes a pass old, and what does not.
 
 use super::{ALL, Project};
-use crate::common::git;
+use crate::common::{document, git};
 use std::fs;
 
 /// A Rust edit must not start tsc, and a Python edit no more.
@@ -182,4 +182,41 @@ fn a_broken_config_elsewhere_stops_no_unit_and_still_counts() {
         cause.contains("`web/tsconfig.json`: invalid TypeScript config"),
         "{cause}"
     );
+}
+
+/// ty reads the ignore rules that every worktree shares, from a linked worktree too, so that file
+/// counts even while it is absent: one that appears while ty checks leaves no pass.
+#[test]
+fn an_ignore_file_that_appears_while_ty_checks_a_linked_worktree_leaves_no_pass() {
+    let project = Project::new();
+    let linked = tempfile::tempdir().unwrap();
+    let place = linked.path().join("linked");
+    project.worktree(&place);
+    // `.git` is a file in the worktree, so its ty logs and acts through paths outside it.
+    let outside = tempfile::tempdir().unwrap();
+    let (calls, during) = (outside.path().join("calls"), outside.path().join("during"));
+    let ty = fs::read_to_string(place.join("app/ty")).unwrap();
+    let ty = ty.replace(
+        ": ty.calls",
+        &format!("echo check >> '{}'", calls.display()),
+    );
+    let ty = ty.replace("sh ../.git/during", &format!("sh '{}'", during.display()));
+    fs::write(place.join("app/ty"), ty).unwrap();
+    let exclude = project.root().join(".git/info/exclude");
+    fs::remove_file(&exclude).unwrap();
+    fs::write(&during, format!("echo 'out/' > '{}'\n", exclude.display())).unwrap();
+    let check = || {
+        let mut command = project.sample.kept_command();
+        command.args(["typecheck", "ty", "--changed", "HEAD~1", "--json"]);
+        document(&command.current_dir(&place).output().unwrap())
+    };
+    let (doc, exit) = check();
+    assert_eq!(exit, 3, "{doc}");
+    fs::write(&during, "true\n").unwrap();
+    fs::remove_file(&exclude).unwrap();
+    let ran = || fs::read_to_string(&calls).map_or(0, |calls| calls.lines().count());
+    let before = ran();
+    let (doc, exit) = check();
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(ran(), before + 1, "the tool runs again: {doc}");
 }

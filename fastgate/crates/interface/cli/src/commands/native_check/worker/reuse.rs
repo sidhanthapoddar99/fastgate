@@ -141,7 +141,8 @@ impl<'a> Ground<'a> {
         let configs = observed.baseline().configs.get(name);
         let basis = configs.and_then(|configs| basis(job.unit, root, configs));
         if let Some(mut basis) = basis {
-            if job.unit.tool == Tool::Ty && self.exclude.is_file() {
+            if job.unit.tool == Tool::Ty {
+                // Its absence counts too, so one that appears while ty checks keeps no pass.
                 basis.files.push(self.exclude.clone());
             }
             let (run, check) = keyed(basis, job.unit.cwd(root));
