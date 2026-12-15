@@ -227,6 +227,12 @@ When agents run the tests on their own, you still need to see what the whole mac
   </picture>
 </p>
 
+The view has nine colour themes, three of them on pure black. Here is Now in `onyx`:
+
+<p align="center">
+  <img src="assets/tui-now-onyx.svg" width="880" alt="fastgate's live view, page Now, in the theme onyx: silver text on a pure black ground, with thin grey edges around the side menu and each box. Three runs work, one past its usual time, two wait in line, and the six last finished runs stand below.">
+</p>
+
 The pictures show sample data.
 
 ## Commands and config

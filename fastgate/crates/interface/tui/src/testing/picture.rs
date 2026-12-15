@@ -5,7 +5,8 @@
 //!
 //! Each shot is drawn dark, in its theme, and light, as `<name>-light.svg`: the `terminal` theme
 //! on the light colours of a terminal, since no theme of its own is light. `FASTGATE_PICTURE=readme`
-//! draws the README's pictures as `tui-<page>-dark.svg` and `tui-<page>-light.svg`.
+//! draws the README's pictures as `tui-<page>-dark.svg` and `tui-<page>-light.svg`, and
+//! `tui-now-onyx.svg`, a pure black theme, dark only.
 
 use super::{Stage, story};
 use crate::theme::{Scheme, Theme};
@@ -24,6 +25,10 @@ const README: &[(&str, &str, (u16, u16))] = &[
     ("tui-runs", "2", (120, 36)),
     ("tui-analytics", "6 v", (120, 36)),
 ];
+
+/// The README's picture of a pure black theme, drawn only dark, since its point is the black.
+const README_BLACK: (&str, &str, (u16, u16), Scheme) =
+    ("tui-now-onyx", "", (120, 36), Scheme::Onyx);
 
 /// The 16 colours of a light terminal, as the README's other pictures of a terminal have them:
 /// black, red, green, yellow, blue, magenta, cyan and white, then their bright forms.
@@ -80,6 +85,14 @@ const SHOTS: &[(&str, &str, (u16, u16), Scheme)] = &[
     ),
     ("analytics-80", "6 v", (80, 24), Scheme::Violet),
     ("analytics-160", "6 v", (160, 48), Scheme::Violet),
+    ("onyx-now", "", (120, 36), Scheme::Onyx),
+    ("onyx-runs", "2", (120, 36), Scheme::Onyx),
+    ("abyss-now", "", (120, 36), Scheme::Abyss),
+    ("abyss-runs", "2", (120, 36), Scheme::Abyss),
+    ("ember-now", "", (120, 36), Scheme::Ember),
+    ("ember-runs", "2", (120, 36), Scheme::Ember),
+    ("remote-ci", "8 tab", (120, 36), Scheme::Violet),
+    ("slop-guard", "8 tab tab", (120, 36), Scheme::Violet),
 ];
 
 #[test]
@@ -126,6 +139,9 @@ fn pictures() {
             Some(&LIGHT),
         );
     }
+    let (name, keys, size, scheme) = README_BLACK;
+    let black = Theme::exact(scheme);
+    draw(folder, &format!("{name}.svg"), keys, size, black, None);
 }
 
 /// One picture: the story after these keys, at this size, in this theme. `ansi` gives the

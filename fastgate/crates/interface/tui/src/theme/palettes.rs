@@ -11,7 +11,8 @@ pub(super) struct Palette {
     pub(super) bg: Rgb,
     /// Behind the selected row.
     pub(super) raised: Shade,
-    /// Inside a box and the side menu, a step above the ground.
+    /// Inside a box and the side menu: a step above the ground, or the ground itself in the
+    /// pure black themes, where only the edges part the boxes.
     pub(super) panel: Shade,
     /// The edge of a box, and the empty part of a thin bar.
     pub(super) border: Shade,
@@ -150,8 +151,8 @@ pub(super) const GREY: Palette = Palette {
 pub(super) const ONYX: Palette = Palette {
     bg: (0, 0, 0),
     raised: Shade((38, 38, 38), 235),
-    panel: Shade((10, 10, 10), 232),
-    border: Shade((56, 56, 56), 237),
+    panel: Shade((0, 0, 0), 16),
+    border: Shade((76, 76, 76), 239),
     text: (228, 228, 228),
     dim: (160, 160, 160),
     faint: (100, 100, 100),
@@ -174,8 +175,8 @@ pub(super) const ONYX: Palette = Palette {
 pub(super) const ABYSS: Palette = Palette {
     bg: (0, 0, 0),
     raised: Shade((18, 34, 50), 235),
-    panel: Shade((6, 10, 16), 232),
-    border: Shade((30, 52, 74), 236),
+    panel: Shade((0, 0, 0), 16),
+    border: Shade((40, 72, 100), 238),
     text: (214, 228, 242),
     dim: (140, 162, 186),
     faint: (84, 102, 124),
@@ -198,8 +199,8 @@ pub(super) const ABYSS: Palette = Palette {
 pub(super) const EMBER: Palette = Palette {
     bg: (0, 0, 0),
     raised: Shade((46, 34, 26), 235),
-    panel: Shade((14, 10, 8), 232),
-    border: Shade((70, 52, 40), 237),
+    panel: Shade((0, 0, 0), 16),
+    border: Shade((96, 72, 54), 239),
     text: (238, 228, 216),
     dim: (172, 156, 140),
     faint: (112, 100, 88),
