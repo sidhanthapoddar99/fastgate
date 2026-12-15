@@ -182,12 +182,13 @@ fn a_link_to_a_folder_named_like_a_log_file_counts_what_it_leads_to() {
 }
 
 /// Package `a` reads the tracked `seeds/value.txt` through the link at `link`, which Git ignores
-/// as `ignored`, and which leads to `to`.
+/// as `ignored`, and which leads to `to`. The tracked `other/value.txt` beside it says `bad`.
 #[cfg(unix)]
 fn reads_through_a_link(ignored: &str, (link, to): (&str, &str)) -> Sample {
     project_with(Some(TABLE), |dir| {
         ignore(dir, ignored);
         write(dir, "seeds/value.txt", "ok\n");
+        write(dir, "other/value.txt", "bad\n");
         fs::create_dir_all(dir.join(link).parent().unwrap()).unwrap();
         self::link(dir, link, to);
         let body = format!(
@@ -210,6 +211,25 @@ fn a_link_to_a_folder_named_like_a_cache_counts_what_it_leads_to() {
         ran(&sample);
         kept(&sample);
         sample.write("seeds/value.txt", "bad\n");
+        fails_with(&sample, "left: \"bad\"");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_named_like_a_cache_that_leads_elsewhere_runs_the_target() {
+    // Neither folder changes, only the link's text.
+    for (ignored, (at, to)) in [
+        ("/crates/a/gen/", ("crates/a/gen/.cache", "../../../")),
+        ("/crates/a/.cache", ("crates/a/.cache", "../../")),
+    ] {
+        let sample = reads_through_a_link(ignored, (at, &format!("{to}seeds")));
+        ran(&sample);
+        kept(&sample);
+        let dir = sample.dir.path();
+        fs::remove_file(dir.join(at)).unwrap();
+        link(dir, at, &format!("{to}other"));
+        fails_with(&sample, "left: \"bad\"");
         fails_with(&sample, "left: \"bad\"");
     }
 }

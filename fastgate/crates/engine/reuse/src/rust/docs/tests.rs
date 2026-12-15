@@ -1,4 +1,4 @@
-use super::{Macro, Named, mentions, named, names_a_file_macro};
+use super::{Base, MADE, Macro, Named, mentions, named, names_a_file_macro};
 
 fn read(source: &str) -> Named {
     named(source).expect("lexes")
@@ -19,7 +19,7 @@ pub fn f() -> &'static str { r#include_str!{r"raw.txt"} }
         (Macro::Bytes, "data.bin"),
         (Macro::Text, "raw.txt"),
     ];
-    let found = found.map(|(kind, path)| (kind, path.to_owned()));
+    let found = found.map(|(kind, path)| (kind, Base::Source, path.to_owned()));
     assert_eq!(read(source).files, found);
     assert_eq!(read(source).unsure, None);
 }
@@ -28,15 +28,39 @@ pub fn f() -> &'static str { r#include_str!{r"raw.txt"} }
 fn a_path_is_read_with_its_escapes_and_past_a_comment() {
     let source = "include_str! /* data */ (\"d\\x61ta.txt\");\ninclude_bytes!(\"a\\u{62}.bin\");";
     let files = read(source).files;
-    let paths: Vec<&str> = files.iter().map(|(_, path)| path.as_str()).collect();
+    let paths: Vec<&str> = files.iter().map(|(_, _, path)| path.as_str()).collect();
     assert_eq!(paths, ["data.txt", "ab.bin"]);
 }
 
 #[test]
-fn a_path_no_plain_string_gives_is_none() {
-    let source = "include_str!(concat!(\"a\", \"b\"));\ninclude!(env!(\"OUT\"));\n\
-                  include_bytes!(b\"x\");\nlet include = 1;\nmacro_rules! m { ($p:expr) => { include_str!($p) }; }";
-    assert_eq!(read(source), Named::default());
+fn a_path_from_the_package_s_folder_counts_and_a_fixed_one_below_out_dir_needs_nothing() {
+    let source = "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/guide.md\"));\n\
+                  include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n\
+                  include!(concat!(env!(\"OUT_DIR\"), \"/\", \"more/gen.rs\",));\nlet include = 1;";
+    let found = (Macro::Text, Base::Package, "../../docs/guide.md".to_owned());
+    assert_eq!(read(source).files, [found]);
+    assert_eq!(read(source).unsure, None);
+}
+
+#[test]
+fn any_other_path_a_macro_makes_or_a_string_that_does_not_decode_makes_the_source_unsure() {
+    for source in [
+        "include_str!(concat!(\"a\", \"b\"));",
+        "include!(env!(\"OUT\"));",
+        "include_bytes!(b\"x\");",
+        "include_str!(\"\\q.txt\");",
+        "macro_rules! m { ($p:expr) => { include_str!($p) }; }",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/../gen.rs\"));",
+        "include!(concat!(env!(\"OUT_DIR\"), \"gen.rs\"));",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/\"));",
+        "include!(concat!(env!(\"HOME\"), \"/gen.rs\"));",
+        "include!(concat!(env!(\"OUT_DIR\"), \"/gen\", env!(\"X\")));",
+        "include!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"src/gen.rs\"));",
+    ] {
+        assert_eq!(read(source).unsure, Some(MADE), "{source}");
+        assert_eq!(read(source).files, [], "{source}");
+    }
+    assert_eq!(read("fn include() {}\nlet include = 1;"), Named::default());
 }
 
 #[test]
@@ -73,6 +97,8 @@ fn a_file_macro_is_named_as_a_word() {
         "r#include!",
         "std::include as x",
         "= include\n",
+        "include /* source */ !(",
+        "include // source",
     ] {
         assert!(names_a_file_macro(text), "{text}");
     }

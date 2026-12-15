@@ -122,6 +122,29 @@ fn a_read_and_the_folder_behind_a_link_count_also_when_git_ignores_them() {
     assert_ne!(parts(), linked);
 }
 
+/// A link to a folder counts by its text even where the walk takes it for a cache, so one that
+/// leads elsewhere changes the key though neither folder changed.
+#[test]
+fn a_link_named_like_a_cache_counts_by_its_text() {
+    let checkout = Checkout::new("");
+    checkout.write(".git/info/exclude", "gen/\n");
+    let app = fastgate_base::path::canonical(checkout.dir.path().join("app")).unwrap();
+    let parts = || {
+        let inputs = checkout.inputs(Sees::Folders, &[app.join("src")]);
+        inputs.unwrap().whole().unwrap().parts()
+    };
+    checkout.write("app/src/gen/kept.txt", "one");
+    checkout.write("app/one/x.txt", "one");
+    checkout.write("app/two/x.txt", "one");
+    let link = app.join("src/gen/.cache");
+    fastgate_base::fs::link::symlink("../../one".as_ref(), &link).unwrap();
+    let first = parts();
+    assert_eq!(parts(), first);
+    fs::remove_file(&link).unwrap();
+    fastgate_base::fs::link::symlink("../../two".as_ref(), &link).unwrap();
+    assert_ne!(parts(), first);
+}
+
 #[test]
 fn an_ignore_rule_takes_a_file_out_until_the_target_reads_it() {
     let rule = "[[rule]]\npaths = [\"docs/**\"]\nignore = true\n";

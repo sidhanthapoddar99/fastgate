@@ -6,6 +6,8 @@ use crate::common::Sample;
 use std::fs;
 use std::path::Path;
 
+mod paths;
+
 fn write(dir: &Path, path: &str, text: &str) {
     let path = dir.join(path);
     fs::create_dir_all(path.parent().unwrap()).unwrap();

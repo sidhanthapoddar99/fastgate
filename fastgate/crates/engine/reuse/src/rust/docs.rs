@@ -1,9 +1,10 @@
-//! The files that a Rust source names by a plain path in `include!`, `include_str!` or
-//! `include_bytes!`, anywhere in its code, as `#[doc = include_str!("../README.md")]` does, and the
-//! modules it places with `#[path]`. Only rustdoc expands such a call under `#[cfg(doctest)]` or
-//! `#[cfg_attr(doc, ..)]`, and it records no file that it reads. Doc text is the code of the
-//! doctests, and the scan cannot follow a file macro there, nor one under another name, so either
-//! makes the source unsure. A path that a macro makes is not named in the text at all.
+//! The files that a Rust source names in `include!`, `include_str!` or `include_bytes!`, anywhere
+//! in its code, as `#[doc = include_str!("../README.md")]` does, and the modules it places with
+//! `#[path]`. Only rustdoc expands such a call under `#[cfg(doctest)]` or `#[cfg_attr(doc, ..)]`,
+//! and it records no file that it reads. Doc text is the code of the doctests, and the scan cannot
+//! follow a file macro there, nor one under another name, nor a path that a macro makes, so each
+//! makes the source unsure. Two made paths are known: one below the package's folder, which names
+//! its file, and a fixed one below `OUT_DIR`, which the build script writes.
 
 use super::lexer::{Kind, Token, tokens};
 use std::ops::Range;
@@ -17,6 +18,9 @@ const IN_TEXT: &str = "names a file macro in doc text or a string, where a docte
 /// Why a source that gives a file macro another name is unsure.
 const RENAMED: &str = "gives a file macro another name";
 
+/// Why a source whose file macro takes a path the scan cannot work out is unsure.
+const MADE: &str = "gives a file macro a path the scan cannot work out";
+
 /// How a file macro brings in its file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Macro {
@@ -28,12 +32,21 @@ pub enum Macro {
     Bytes,
 }
 
+/// The folder that a file macro's path begins in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Base {
+    /// The source's own folder, for a plain string. An absolute path begins nowhere.
+    Source,
+    /// The package's folder, for `concat!(env!("CARGO_MANIFEST_DIR"), "/..")`.
+    Package,
+}
+
 /// What one source says about the files that rustdoc reads for it.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Named {
-    /// Each plain path that a file macro gives, as written, relative to the source's folder
-    /// unless absolute.
-    pub files: Vec<(Macro, String)>,
+    /// Each path that a file macro gives, with the folder it begins in. A fixed file below
+    /// `OUT_DIR` is not among them, because the build script that writes it stands for it.
+    pub files: Vec<(Macro, Base, String)>,
     /// Each plain path that a `path` attribute gives a module, as written.
     pub modules: Vec<String>,
     /// Why the source may bring in a file that no path above names.
@@ -49,8 +62,8 @@ pub fn mentions(source: &str) -> bool {
 }
 
 /// Whether `text` names a file macro: `include_str` or `include_bytes` as a word, or `include`
-/// before `!` or `as`, or at the end of a line, where the next line of a doc comment can go on with
-/// `!`. The word `include` inside a sentence does not.
+/// before `!`, `as` or a comment, or at the end of a line, where the next line of a doc comment can
+/// go on with `!`. The word `include` inside a sentence does not.
 pub fn names_a_file_macro(text: &str) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     text.match_indices("include").any(|(at, name)| {
@@ -75,7 +88,8 @@ pub fn names_a_file_macro(text: &str) -> bool {
         let renamed = rest
             .strip_prefix("as")
             .is_some_and(|after| !after.starts_with(word));
-        rest.starts_with('!') || renamed || ends_a_line
+        let commented = rest.starts_with("/*") || rest.starts_with("//");
+        rest.starts_with('!') || renamed || commented || ends_a_line
     })
 }
 
@@ -117,10 +131,14 @@ impl Code<'_> {
                 Some(name) if MACROS.contains(&name) && self.ident(at + 1) == Some("as") => {
                     named.unsure = Some(RENAMED);
                 }
-                Some(name) if MACROS.contains(&name) => {
-                    let called = self.punct(at + 1, '!') && self.opens(at + 2);
-                    let file = self.path(at + 3).filter(|_| called);
-                    named.files.extend(file.map(|file| (kind(name), file)));
+                Some(name) if MACROS.contains(&name) && self.called(at) => {
+                    match self.place(at + 3) {
+                        Some(Place::Named(base, path)) => {
+                            named.files.push((kind(name), base, path))
+                        }
+                        Some(Place::Built) => {}
+                        None => named.unsure = Some(MADE),
+                    }
                 }
                 Some("path") if attributes.iter().any(|range| range.contains(&at)) => {
                     let module = self.path(at + 2).filter(|_| self.punct(at + 1, '='));
@@ -165,11 +183,67 @@ impl Code<'_> {
         ['(', '[', '{'].into_iter().any(|c| self.punct(at, c))
     }
 
+    fn closes(&self, at: usize) -> bool {
+        [')', ']', '}'].into_iter().any(|c| self.punct(at, c))
+    }
+
+    /// Whether the name at `at` is called as a macro.
+    fn called(&self, at: usize) -> bool {
+        self.punct(at + 1, '!') && self.opens(at + 2)
+    }
+
+    /// Where the path at `at`, a file macro's first argument, leads: a plain string, or `concat!`
+    /// of `env!("CARGO_MANIFEST_DIR")` or `env!("OUT_DIR")` and plain strings that begin with `/`.
+    /// Below `OUT_DIR` the path must stay there. `None` for any other, a string that does not
+    /// decode among them.
+    fn place(&self, at: usize) -> Option<Place> {
+        if self
+            .tokens
+            .get(at)
+            .is_some_and(|it| it.kind == Kind::Literal)
+        {
+            return Some(Place::Named(Base::Source, self.path(at)?));
+        }
+        let made = self.ident(at) == Some("concat") && self.called(at);
+        if !made
+            || self.ident(at + 3) != Some("env")
+            || !self.called(at + 3)
+            || !self.closes(at + 7)
+        {
+            return None;
+        }
+        let variable = self.path(at + 6)?;
+        let (mut child, mut next) = (String::new(), at + 8);
+        while self.punct(next, ',') && !self.closes(next + 1) {
+            child.push_str(&self.path(next + 1)?);
+            next += 2;
+        }
+        next += usize::from(self.punct(next, ','));
+        let below = child.strip_prefix('/').filter(|_| self.closes(next))?;
+        match variable.as_str() {
+            "CARGO_MANIFEST_DIR" => Some(Place::Named(
+                Base::Package,
+                below.trim_start_matches('/').into(),
+            )),
+            "OUT_DIR" if !below.is_empty() && below.split('/').all(|part| part != "..") => {
+                Some(Place::Built)
+            }
+            _ => None,
+        }
+    }
+
     /// The value of the plain string at `at`.
     fn path(&self, at: usize) -> Option<String> {
         let token = self.tokens.get(at).filter(|it| it.kind == Kind::Literal)?;
         cooked(token.text(self.source))
     }
+}
+
+/// Where a file macro's path leads.
+enum Place {
+    Named(Base, String),
+    /// A fixed file below `OUT_DIR`.
+    Built,
 }
 
 fn kind(name: &str) -> Macro {

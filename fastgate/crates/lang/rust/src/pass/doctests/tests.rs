@@ -53,17 +53,33 @@ fn unsure_of(root: &Path, path: &str) {
 }
 
 #[test]
-fn the_files_a_library_names_outside_its_package_are_found_in_every_source() {
+fn the_files_a_library_names_are_found_in_every_source_and_inside_its_package_too() {
     let lib = "#![cfg_attr(doctest, doc = include_str!(\"../../../docs/x.txt\"))]\npub mod deep;\n";
     let (_dir, root) = checkout(lib);
     let deep = "#[cfg(doctest)]\ninclude!(\"items.rs\");\n\
-                const OWN: &str = include_str!(\"items.rs\");\nconst GONE: &str = include_str!(\"gone.txt\");\n\
-                const DATA: &[u8] = include_bytes!(\"../../../docs/y.bin\");\n";
+                const OWN: &str = include_str!(\"../guide.log\");\nconst GONE: &str = include_str!(\"gone.txt\");\n\
+                const DATA: &[u8] = include_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/y.bin\"));\n\
+                include!(concat!(env!(\"OUT_DIR\"), \"/gen.rs\"));\n";
     fs::write(root.join("crates/a/src/deep.rs"), deep).expect("deep");
     fs::write(root.join("crates/a/src/items.rs"), "").expect("items");
+    fs::write(root.join("crates/a/guide.log"), "words").expect("guide");
     fs::write(root.join("docs/y.bin"), "include!").expect("y");
-    let found = BTreeSet::from([root.join("docs/x.txt"), root.join("docs/y.bin")]);
+    let found = [
+        "docs/x.txt",
+        "docs/y.bin",
+        "crates/a/src/items.rs",
+        "crates/a/guide.log",
+    ];
+    let found = BTreeSet::from(found.map(|path| root.join(path)));
     assert_eq!(reach_of(&root), Ok(found));
+}
+
+#[test]
+fn a_path_a_macro_makes_makes_it_unsure() {
+    let lib =
+        "#![cfg_attr(doctest, doc = include_str!(concat!(\"../\", env!(\"CARGO_PKG_NAME\"))))]\n";
+    let (_dir, root) = checkout(lib);
+    unsure_of(&root, "crates/a/src/lib.rs");
 }
 
 #[test]

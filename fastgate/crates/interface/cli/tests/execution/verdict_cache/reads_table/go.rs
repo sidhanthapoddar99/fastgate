@@ -88,10 +88,10 @@ fn kept(sample: &Sample) {
 
 /// After an edit that breaks a test, a run starts the tests and fails, for `because` alone.
 #[track_caller]
-fn broke_with(sample: &Sample, because: &str) {
+fn broke(sample: &Sample, because: &str) {
     let (exit, doc, reused) = run(sample);
     assert!(!reused, "a pass was kept after an edit a test reads: {doc}");
-    assert_eq!(exit, 1, "{doc}");
+    assert!(matches!(exit, 1 | 3), "{doc}");
     let log = target(&doc, "go")["log"]
         .as_str()
         .map(std::fs::read_to_string);
@@ -100,14 +100,6 @@ fn broke_with(sample: &Sample, because: &str) {
         said.contains(because),
         "the run did not fail because of `{because}`: {said}"
     );
-}
-
-/// After an edit that breaks a test, a run starts the tests and fails.
-#[track_caller]
-fn broke(sample: &Sample) {
-    let (exit, doc, reused) = run(sample);
-    assert!(!reused, "a pass was kept after an edit a test reads: {doc}");
-    assert_ne!(exit, 0, "{doc}");
 }
 
 #[test]
@@ -143,12 +135,12 @@ fn a_file_a_go_test_reads_outside_its_package_counts_when_the_table_names_it() {
     sample.write("docs/notes.md", "other notes\n");
     kept(&sample);
     sample.write("data/input.txt", "broken\n");
-    broke(&sample);
+    broke(&sample, "input.txt broken");
     // Undone, the edit leaves the checkout as a pass proved it.
     sample.write("data/input.txt", "ok\n");
     kept(&sample);
     sample.write("fixtures/gen.txt", "broken\n");
-    broke(&sample);
+    broke(&sample, "gen.txt broken");
 }
 
 #[test]
@@ -193,7 +185,7 @@ fn an_ignored_file_a_package_embeds_counts_by_content() {
     sample.write("docs/notes.md", "other notes\n");
     kept(&sample);
     sample.write("e/dist/app.txt", "bad\n");
-    broke(&sample);
+    broke(&sample, "e_test.go:3: bad");
     sample.write("e/dist/app.txt", "good\n");
     kept(&sample);
 }
@@ -248,7 +240,7 @@ fn a_profile_that_goflags_names_counts_by_content() {
     sample.write("docs/notes.md", "other notes\n");
     kept(&sample);
     sample.write("profiles/cpu.pprof", "not a profile\n");
-    broke(&sample);
+    broke(&sample, "error parsing profile");
 }
 
 /// Package `a` fails unless Go stamped its program with a checkout that has no edits.
@@ -276,7 +268,7 @@ fn a_go_target_whose_programs_hold_the_git_state_never_keeps_its_pass() {
     });
     ran(&sample);
     sample.write("docs/notes.md", "other notes\n");
-    broke(&sample);
+    broke(&sample, "vcs.modified true");
 }
 
 /// Package `a` reads `seeds/value.txt`, which Git ignores, through a link to its folder: a link
@@ -299,8 +291,31 @@ fn an_ignored_file_a_test_reads_through_a_link_to_its_folder_counts_by_content()
         ran(&sample);
         kept(&sample);
         sample.write("seeds/value.txt", "broken\n");
-        broke(&sample);
+        broke(&sample, "value.txt broken");
     }
+}
+
+/// Package `a` reads `seeds/value.txt` through a link named like a cache folder, in a folder of the
+/// package that Git ignores, and the link then leads to `other`, whose file says `broken`.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_named_like_a_cache_that_leads_elsewhere_runs_the_target() {
+    let sample = project(Some(TABLE), |dir| {
+        ignore(dir, "/a/gen/");
+        write(dir, "seeds/value.txt", "ok\n");
+        write(dir, "other/value.txt", "broken\n");
+        std::fs::create_dir_all(dir.join("a/gen")).unwrap();
+        std::os::unix::fs::symlink("../../seeds", dir.join("a/gen/.cache")).unwrap();
+        let reads = a_test(&["../data/input.txt", "gen/.cache/value.txt"]);
+        write(dir, "a/a_test.go", &reads);
+    });
+    ran(&sample);
+    kept(&sample);
+    let link = sample.dir.path().join("a/gen/.cache");
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink("../../other", &link).unwrap();
+    broke(&sample, "value.txt broken");
+    broke(&sample, "value.txt broken");
 }
 
 /// Package `a` reads the tracked `seeds/value.txt` through a link to its folder, named like a log
@@ -322,7 +337,7 @@ fn a_link_to_a_folder_named_like_a_log_file_counts_what_it_leads_to() {
     ran(&sample);
     kept(&sample);
     sample.write("seeds/value.txt", "broken\n");
-    broke_with(&sample, "value.txt broken");
+    broke(&sample, "value.txt broken");
 }
 
 /// As above, through a link named like a cache folder, which the walk skips as one.
@@ -343,7 +358,7 @@ fn a_link_to_a_folder_named_like_a_cache_counts_what_it_leads_to() {
     ran(&sample);
     kept(&sample);
     sample.write("seeds/value.txt", "broken\n");
-    broke_with(&sample, "value.txt broken");
+    broke(&sample, "value.txt broken");
 }
 
 #[test]
@@ -359,7 +374,7 @@ fn a_command_whose_import_path_ends_in_test_counts_by_content() {
     kept(&sample);
     let wrong = "package main\nvar _ int = \"wrong\"\nfunc main() {}\n";
     sample.write("cmd/demo.test/main.go", wrong);
-    broke(&sample);
+    broke(&sample, "(untyped string constant) as int value");
 }
 
 #[test]
@@ -380,5 +395,5 @@ fn an_ignored_file_the_table_names_counts_while_the_table_narrows_nothing() {
     ran(&sample);
     kept(&sample);
     sample.write("fixtures/gen.txt", "broken\n");
-    broke(&sample);
+    broke(&sample, "gen.txt broken");
 }

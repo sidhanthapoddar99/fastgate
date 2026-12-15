@@ -1,6 +1,6 @@
 //! Go packages built with C code, and the compilers and the `go` program a pass rests on.
 
-use super::{TABLE, broke, config, kept, project, ran, run, with_cgo};
+use super::{TABLE, broke, config, kept, project, ran, with_cgo};
 use crate::common::write;
 use std::path::Path;
 
@@ -35,11 +35,9 @@ fn a_released_cgo_package_keeps_no_pass() {
     ran(&sample);
     ran(&sample);
     sample.write("include/project_value.h", "#error changed\n");
-    let (_, doc, reused) = run(&sample);
-    assert!(
-        !reused,
-        "a pass was kept after an edit to the header: {doc}"
-    );
+    // Go's build cache does not see the header either, so the run passes on the old build. What
+    // counts here is that no pass answers for it.
+    ran(&sample);
 }
 
 #[cfg(target_os = "linux")]
@@ -103,8 +101,9 @@ fn the_c_compiler_go_finds_counts_and_not_a_file_before_it_that_is_no_program() 
     );
     ran(&sample);
     kept(&sample);
-    executable(tools.path(), "second/gcc", &wrapper("exit 1"));
-    broke(&sample);
+    let refuses = "echo 'the stand-in compiler refuses' >&2\nexit 1";
+    executable(tools.path(), "second/gcc", &wrapper(refuses));
+    broke(&sample, "the stand-in compiler refuses");
 }
 
 #[cfg(unix)]
@@ -124,8 +123,9 @@ fn the_go_program_on_the_path_counts_by_content() {
     });
     ran(&sample);
     kept(&sample);
-    sample.write("tools/go", &shim("[ \"$1\" = test ] && exit 3\n"));
-    broke(&sample);
+    let refuses = "[ \"$1\" = test ] && { echo 'the stand-in go refuses' >&2; exit 3; }\n";
+    sample.write("tools/go", &shim(refuses));
+    broke(&sample, "the stand-in go refuses");
 }
 
 #[cfg(target_os = "linux")]
@@ -141,9 +141,6 @@ fn go_s_own_c_code_under_a_compiler_setting_with_arguments_keeps_no_pass() {
     ran(&sample);
     ran(&sample);
     sample.write("include/pwd.h", "#error changed\n");
-    let (_, doc, reused) = run(&sample);
-    assert!(
-        !reused,
-        "a pass was kept after an edit to the header: {doc}"
-    );
+    // Go's build cache does not see the header either, so the run passes on the old build.
+    ran(&sample);
 }

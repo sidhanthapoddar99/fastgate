@@ -1,17 +1,18 @@
-//! The files a Rust target's doctests may read by a plain path, so that one Git ignores counts too.
-//! rustdoc builds the crate and each example as programs of their own and records no file they
-//! read, so a target that runs doctests leaves the reads table nothing to narrow by, and its key
-//! counts every tracked file by content. Git-ignored files count only in the packages and where
-//! fastgate is told, so the files below join the key as they are: each plain path that
-//! `include!`, `include_str!` or `include_bytes!` names in a local library's sources, as
-//! `#[doc = include_str!("../README.md")]` does. The scan reads every Rust source in the folder of
-//! each library's root. Where it cannot be sure that it saw every such path, it says why, and the
-//! target keeps no pass: a folder or a link there it does not read, a module or an `include!` file
-//! outside what it reads, and a file macro in doc text, which is the code of the doctests. A path
-//! that a macro makes is not in the text; such a file counts as any build's read does.
+//! The files a Rust target's doctests may read by a path in their sources, so that one Git ignores
+//! counts too. rustdoc builds the crate and each example as programs of their own and records no
+//! file they read, so a target that runs doctests leaves the reads table nothing to narrow by, and
+//! its key counts every tracked file by content. Git-ignored files count only in the packages and
+//! where fastgate is told, and not even there when fastgate takes them for logs, so the files below
+//! join the key as they are: each path that `include!`, `include_str!` or `include_bytes!` names in
+//! a local library's sources, as `#[doc = include_str!("../README.md")]` does. The scan reads every
+//! Rust source in the folder of each library's root. Where it cannot be sure that it saw every such
+//! path, it says why, and the target keeps no pass: a folder or a link there it does not read, a
+//! module or an `include!` file outside what it reads, a path that a macro makes, and a file macro
+//! in doc text, which is the code of the doctests. A fixed file below `OUT_DIR` counts as the build
+//! script that writes it says.
 
 use crate::metadata::graph::Package;
-use fastgate_reuse::rust::docs::{self, Macro};
+use fastgate_reuse::rust::docs::{self, Base, Macro};
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
@@ -21,8 +22,8 @@ pub(crate) const UNLISTED: &str = "rustdoc records no file that a doctest reads"
 /// The kinds of target that can export macros to another package's doctests.
 const LIBRARIES: [&str; 4] = ["lib", "rlib", "dylib", "proc-macro"];
 
-/// The files outside the packages that the libraries of `local`, each package with its folder,
-/// name by a plain path, when any of them runs doctests. Every library among them is read, because
+/// The files that the libraries of `local`, each package with its folder, name for rustdoc, when
+/// any of them runs doctests. Every library among them is read, because
 /// a macro one exports can bring a file into another's docs. An error says why the scan cannot be
 /// sure that it found every one.
 pub(crate) fn scan(local: &[(&Package, PathBuf)]) -> Result<BTreeSet<PathBuf>, String> {
@@ -92,10 +93,10 @@ fn walk(at: &Path, sources: &mut BTreeSet<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds each file that `source` names by a plain path, and that lies outside `folder`, whose
-/// files count already, to `files`, where it really lies. A file that is not there adds nothing,
-/// because the build fails without it. A module or an `include!` file that the walk of `top` did
-/// not read, and a file macro in doc text, are errors.
+/// Adds each file that `source` names to `files`, where it really lies, also in the package's
+/// `folder`, where Git may ignore it. A file that is not there adds nothing, because the build
+/// fails without it. A module or an `include!` file that the walk of `top` did not read, a path
+/// the scan cannot work out, and a file macro in doc text, are errors.
 fn named(
     (folder, top): (&Path, &Path),
     source: &Path,
@@ -119,8 +120,12 @@ fn named(
             ));
         }
     }
-    for (kind, path) in &named.files {
-        let at = lexical(&base.join(path));
+    for (kind, from, path) in &named.files {
+        let begins = match from {
+            Base::Source => base,
+            Base::Package => folder,
+        };
+        let at = lexical(&begins.join(path));
         if *kind == Macro::Code && !read(&at) {
             return Err(unsure(
                 source,
@@ -136,7 +141,7 @@ fn named(
                 "is text with a file macro, which can be doc text",
             ));
         }
-        if real.is_file() && !fastgate_base::forbidden(&real) && !real.starts_with(folder) {
+        if real.is_file() && !fastgate_base::forbidden(&real) {
             files.insert(real);
         }
     }

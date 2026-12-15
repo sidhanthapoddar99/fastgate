@@ -263,6 +263,9 @@ fn collect(
         ..
     } = walk;
     unwatched.sort_unstable();
+    // A link to a folder counts by its text wherever the walk took it, a cache's name included, so
+    // a link that leads elsewhere changes the key though neither folder changed.
+    loose.extend(folder_links.iter().cloned());
     let looked = folders.iter().map(|folder| folder.path.clone()).collect();
     let output = Output { folders, loose };
     let mut read = output.read(look, index, wanted.opens.as_ref())?;
