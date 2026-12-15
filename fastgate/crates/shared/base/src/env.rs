@@ -224,10 +224,14 @@ pub const ALL: [&str; 35] = [
     DOCTEST_PACKAGES_ENV,
 ];
 
+/// Whether this platform reads a variable's name without regard to case, as Windows does. Code
+/// that may not fork on the platform passes it to [`lookup_on`], so one test there can drive both.
+pub const NAMES_FOLD_CASE: bool = cfg!(windows);
+
 /// A variable name in the one spelling the platform compares: Windows reads names without regard
 /// to case, so they are kept in upper case there; elsewhere a name is kept as written.
 pub fn fold_name(name: String) -> String {
-    fold_name_on(name, cfg!(windows))
+    fold_name_on(name, NAMES_FOLD_CASE)
 }
 
 /// [`fold_name`] as Windows folds a name when `windows` is set, so a test on any host can build the
@@ -245,7 +249,7 @@ pub fn fold_name_on(name: String, windows: bool) -> String {
 /// value of a map that [`fold_name`] folded, or of one spelled as a user wrote it; elsewhere only
 /// the exact name does. The exact name wins when both are present.
 pub fn lookup<'a>(env: &'a BTreeMap<String, String>, name: &str) -> Option<&'a str> {
-    lookup_on(env, name, cfg!(windows))
+    lookup_on(env, name, NAMES_FOLD_CASE)
 }
 
 /// [`lookup`] with names compared as Windows compares them when `windows` is set, so a test on any

@@ -188,7 +188,13 @@ impl Launcher {
 
     /// A variable the child processes get from this launcher, by its name in any case on Windows.
     pub fn configured_environment(&self, key: &str) -> Option<&str> {
-        fastgate_base::env::lookup(&self.env, key)
+        self.configured_as(key, fastgate_base::env::NAMES_FOLD_CASE)
+    }
+
+    /// [`Self::configured_environment`] with names compared without regard to case when
+    /// `fold_case` is set, as Windows compares them, so one test on any host drives both.
+    pub(crate) fn configured_as(&self, key: &str, fold_case: bool) -> Option<&str> {
+        fastgate_base::env::lookup_on(&self.env, key, fold_case)
     }
 
     /// Whether this launcher isolates child processes to its configured environment alone.
