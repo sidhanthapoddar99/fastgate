@@ -115,7 +115,9 @@ main() {
   have=$(sum_of "$work/$archive")
   [ "$have" = "$want" ] || die "$archive is not the file the release names: its SHA-256 is $have, not $want"
   case $archive in
-    *.zip) unzip -q "$work/$archive" "$program" -d "$work" || die "could not unpack $archive" ;;
+    # Only Windows gets a zip, and every supported Windows has its own tar.exe, which reads zip.
+    *.zip) "$(cygpath -u "${SYSTEMROOT:-C:\\Windows}")/System32/tar.exe" -xf "$work/$archive" -C "$work" "$program" ||
+      die "could not unpack $archive" ;;
     *) tar -xzf "$work/$archive" -C "$work" "$program" || die "could not unpack $archive" ;;
   esac
 

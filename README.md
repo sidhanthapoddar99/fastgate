@@ -302,7 +302,7 @@ You can also take a file from the [releases](https://github.com/sidhanthapoddar9
 
 | System | x86_64 | arm64 | State |
 |---|---|---|---|
-| Linux, glibc 2.28 or newer | ✓ | ✓ | Used every day. Needs a systemd user session, as a normal login has |
+| Linux with systemd 254 or newer, such as Ubuntu 24.04 or newer | ✓ | ✓ | Used every day. Needs a systemd user session, as a normal login has |
 | macOS 13 or newer | ✓ | ✓ | New. Each release is tried on a real Mac |
 | Windows 10 or newer | ✓ | ✓ | New. Each release is tried on a real Windows |
 

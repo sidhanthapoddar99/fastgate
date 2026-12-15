@@ -42,7 +42,7 @@ have=$(fastgate --version --json | jq -r .version)
 
 | Need | Why | Without it |
 |---|---|---|
-| On Linux, a user systemd manager (`systemd-run --user --scope` works) | fastgate runs every target in a systemd user scope with swap off, so a build cannot exhaust the machine | exit 3, FG6031. On a CI container with no user systemd, follow `09_wiring.md` § In CI |
+| On Linux, a user systemd manager of systemd 254 or newer, such as Ubuntu 24.04 or newer (`systemd-run --user --scope` works) | fastgate runs every target in a systemd user scope with swap off, so a build cannot exhaust the machine | exit 3, FG6031. On a CI container with no user systemd, follow `09_wiring.md` § In CI |
 | Git | selection reads the changed paths from Git | FG3001 outside a Git work tree, FG3004 when Git fails |
 | The project's own tools (cargo, go, bun, uv, the linters) on `PATH` or named by `executable` | fastgate's built-in Rust runner uses the project's Cargo and libtest | the target or unit cannot start: FG6024 or FG9002 |
 
