@@ -133,6 +133,19 @@ them. Correct the entry, or remove it when nothing reads the files any more.",
     next: Some("fastgate check"),
 };
 
+pub const READS_TABLE_BAD: Code = Code {
+    id: "FG4016",
+    exit: ExitClass::Usage,
+    title: "the reads table `.fastgate/reads.toml` does not fit the project",
+    explain: "The reads table says what each test program reads beyond its own package's folder, \
+so an edit that no program reads keeps every pass. A table fastgate cannot read, or an entry that \
+names no program or matches no tracked file, may leave out a file that a program reads, so the check \
+stops on it. Until it is fixed, a run counts every file of the checkout, as without a table. Correct \
+the entry that the message names, or remove it when nothing reads those files any more. A program \
+whose reads nobody can list gets `reads = [\"**\"]`.",
+    next: Some("fastgate check"),
+};
+
 pub const NO_DEFAULT_TARGETS: Code = Code {
     id: "FG4020",
     exit: ExitClass::CouldNotRun,
@@ -167,6 +180,7 @@ pub const ALL: &[&Code] = &[
     &OWNER_REACHES_NOTHING,
     &READS_MATCHES_NOTHING,
     &DATA_READER_MISSING,
+    &READS_TABLE_BAD,
     &NO_DEFAULT_TARGETS,
     &EXCLUDED_CHECK_TRIGGER,
 ];

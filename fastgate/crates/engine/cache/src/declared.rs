@@ -55,6 +55,11 @@ pub enum Over {
     Declared,
     /// Every file that Git tracks or would add, and the ignored state that the target can see.
     Whole(Sees),
+    /// As `Whole`, but only the files that `Declared` lists count by content, with every file
+    /// below the folders its language derives; any other file counts by its name. For a target
+    /// whose language names what its programs are built from and a table names what they read.
+    /// Where `Declared` cannot list its files, the target is keyed as `Whole`.
+    Narrowed(Sees),
 }
 
 /// Which ignored files a target can read.
@@ -242,7 +247,12 @@ pub fn collect_shared_verdict(
     let (paths, whole) = match request.over {
         Over::Declared => (declared(request, derived, listing, until)?, None),
         Over::Whole(sees) => {
-            let whole = Whole::of(request, (derived, sees), listing, until)?;
+            let whole = Whole::of(request, (derived, sees), listing, until, None)?;
+            (BTreeSet::new(), Some(whole))
+        }
+        Over::Narrowed(sees) => {
+            let opened = narrowed(request, derived, listing, until);
+            let whole = Whole::of(request, (derived, sees), listing, until, opened)?;
             (BTreeSet::new(), Some(whole))
         }
     };
@@ -260,6 +270,24 @@ pub fn collect_shared_verdict(
     let inputs = content.chain(exact).chain(programs::tools(request)?);
     let stamps = stamps::snapshot(inputs, request.root, listing, until)?;
     Ok(RunInputs { stamps, whole })
+}
+
+/// What counts by content for a target keyed `Narrowed`: the files `Declared` lists, and every
+/// file below the folders its language derives, ignored ones too. `None` where they cannot be
+/// listed, so the whole checkout counts.
+fn narrowed(
+    request: &Request<'_>,
+    derived: &Derived<'_>,
+    listing: &Listing<'_>,
+    until: Instant,
+) -> Option<Opens> {
+    let files = declared(request, derived, listing, until).ok()?;
+    let folders = inside(listing.root(), derived.folders).ok()?;
+    let within = crate::files::Within::new(&listing.place.repo.prefix, folders, files);
+    Some(Opens {
+        within: Some(within),
+        ..Opens::default()
+    })
 }
 
 /// The files that the target declares, and those its language derives, relative to the project.

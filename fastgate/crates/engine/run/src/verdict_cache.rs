@@ -117,6 +117,9 @@ pub struct Run<'a> {
     /// Targets that used another target's build after their own inputs or compiler changed from
     /// the starting snapshot.
     stale_shared_build: Vec<(String, StaleSharedBuild)>,
+    /// The project's reads table: `None` when it has none, an error when it could not be read, in
+    /// which case each target counts the whole checkout as it would without one.
+    reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
     #[cfg(test)]
     snapshot_threads: Option<usize>,
 }
@@ -220,6 +223,7 @@ impl<'a> Run<'a> {
             starting_snapshots: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
+            reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             #[cfg(test)]
             snapshot_threads: None,
         })

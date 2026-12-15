@@ -109,6 +109,7 @@ pub(super) fn findings(
     if git_ok {
         diagnostics.extend(fastgate_lang_rust::cargo::readers::check(loaded, tracked));
     }
+    reads_table(loaded, git_ok, tracked, &mut diagnostics);
     let mut hints = fastgate_lang_rust::cargo::hints::hints(&loaded.root, tracked);
     hints.extend(retry_hints(&loaded.config.runs));
     hints.extend(fastgate_workspace::select::without_rules(
@@ -117,6 +118,30 @@ pub(super) fn findings(
     ));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
     (diagnostics, hints)
+}
+
+/// What does not fit in the reads table: an entry that cannot be read, a glob that matches no
+/// tracked file, or a program the project does not build.
+fn reads_table(
+    loaded: &fastgate_workspace::config::Loaded,
+    git_ok: bool,
+    tracked: &[String],
+    diagnostics: &mut Vec<Diagnostic>,
+) {
+    use fastgate_reuse::table::{Language, Table};
+    let table = match Table::load(&loaded.root) {
+        Ok(Some(table)) => table,
+        Ok(None) => return,
+        Err(faults) => return diagnostics.extend(faults),
+    };
+    if git_ok {
+        diagnostics.extend(table.unmatched(tracked));
+    }
+    if let Some(rust) = table.section(Language::Rust) {
+        diagnostics.extend(fastgate_lang_rust::cargo::readers::check_table(
+            loaded, rust,
+        ));
+    }
 }
 
 fn retry_hints(

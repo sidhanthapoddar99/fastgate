@@ -614,6 +614,7 @@ dependencies = [
  "fastgate-link",
  "fastgate-lint",
  "fastgate-queue",
+ "fastgate-reuse",
  "fastgate-run",
  "fastgate-schedule",
  "fastgate-slop",
@@ -809,6 +810,7 @@ dependencies = [
  "fastgate-diag",
  "fastgate-exec",
  "fastgate-lint",
+ "fastgate-reuse",
  "fastgate-run",
  "fastgate-workspace",
  "rustc-stable-hash",
@@ -899,6 +901,17 @@ name = "fastgate-remote"
 version = "0.0.0"
 
 [[package]]
+name = "fastgate-reuse"
+version = "0.0.0"
+dependencies = [
+ "fastgate-base",
+ "fastgate-diag",
+ "sha2",
+ "tempfile",
+ "toml",
+]
+
+[[package]]
 name = "fastgate-review"
 version = "0.0.0"
 
@@ -910,6 +923,7 @@ dependencies = [
  "fastgate-cache",
  "fastgate-diag",
  "fastgate-exec",
+ "fastgate-reuse",
  "fastgate-store",
  "fastgate-workspace",
  "quick-xml",

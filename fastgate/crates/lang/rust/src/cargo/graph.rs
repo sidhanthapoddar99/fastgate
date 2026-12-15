@@ -4,7 +4,10 @@ use super::ChangedPath;
 use super::dependencies::{Dependencies, Integration, Reach, member};
 use super::scope::every;
 use crate::metadata::graph::{Metadata, Package};
-use fastgate_diag::{Diagnostic, codes::select::DATA_READER_MISSING};
+use fastgate_diag::{
+    Diagnostic, codes::select::DATA_READER_MISSING, codes::select::READS_TABLE_BAD,
+};
+use fastgate_reuse::table::{Section, Selector};
 use fastgate_workspace::config::{DataReaders, RustScope};
 use fastgate_workspace::select::{Reason, Why};
 use std::collections::{BTreeMap, BTreeSet};
@@ -208,6 +211,30 @@ impl Graph {
             .collect()
     }
 
+    /// An error for each entry of the reads table that names a package the workspace does not
+    /// hold, or a program the package does not have.
+    pub(super) fn unknown(&self, section: &Section) -> Vec<Diagnostic> {
+        let entries = section.entries().iter();
+        entries
+            .filter_map(|entry| {
+                let name = entry.program.package()?;
+                let mut packages = self.inventory.packages.iter();
+                let found = packages.find(|package| {
+                    package.name == name && self.inventory.workspace_members.contains(&package.id)
+                });
+                let cause = match found {
+                    None => format!("the workspace has no package `{name}`"),
+                    Some(package) if !has_program(package, &entry.program) => {
+                        format!("the package `{name}` has no program `{}`", entry.program)
+                    }
+                    Some(_) => return None,
+                };
+                let cause = format!("`{}`: {cause}", fastgate_reuse::table::FILE);
+                Some(Diagnostic::error(&READS_TABLE_BAD, cause).at(entry.source.clone()))
+            })
+            .collect()
+    }
+
     fn configured(
         &self,
         package: &Package,
@@ -269,6 +296,23 @@ fn reason(package: &Package, reach: &Reach) -> Reason {
 fn packages<'a>(chosen: impl Iterator<Item = &'a Package>) -> Option<RustScope> {
     let names: BTreeSet<_> = chosen.map(|package| package.name.clone()).collect();
     (!names.is_empty()).then(|| RustScope::Packages(names.into_iter().collect()))
+}
+
+/// Whether `package` builds the program that `selector` names, or any, for a whole package.
+fn has_program(package: &Package, selector: &Selector) -> bool {
+    let Selector::Program { program, .. } = selector else {
+        return true;
+    };
+    let library = |kind: &String| {
+        ["lib", "rlib", "dylib", "cdylib", "staticlib", "proc-macro"].contains(&kind.as_str())
+    };
+    let mut targets = package.targets.iter();
+    match program.split_once('/') {
+        None => targets.any(|target| target.kind.iter().any(library)),
+        Some((kind, name)) => {
+            targets.any(|target| target.name == name && target.kind.as_slice() == [kind])
+        }
+    }
 }
 
 fn has_test(package: &Package, test: &str) -> bool {

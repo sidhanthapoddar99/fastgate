@@ -23,6 +23,7 @@ members = [
   "crates/lang/dotnet",
   "crates/lang/unity",
   "crates/engine/schedule",
+  "crates/engine/reuse",
   "crates/engine/queue",
   "crates/engine/remote",
   "crates/data/status",
@@ -72,6 +73,7 @@ fastgate-lang-cmake = { path = "crates/lang/cmake" }
 fastgate-lang-dotnet = { path = "crates/lang/dotnet" }
 fastgate-lang-unity = { path = "crates/lang/unity" }
 fastgate-queue = { path = "crates/engine/queue" }
+fastgate-reuse = { path = "crates/engine/reuse" }
 fastgate-run = { path = "crates/engine/run" }
 fastgate-schedule = { path = "crates/engine/schedule" }
 fastgate-slop = { path = "crates/checks/slop" }

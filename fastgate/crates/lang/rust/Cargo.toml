@@ -12,6 +12,7 @@ fastgate-diag.workspace = true
 fastgate-exec.workspace = true
 fastgate-lint.workspace = true
 fastgate-run.workspace = true
+fastgate-reuse.workspace = true
 fastgate-workspace.workspace = true
 rustc-stable-hash.workspace = true
 serde.workspace = true

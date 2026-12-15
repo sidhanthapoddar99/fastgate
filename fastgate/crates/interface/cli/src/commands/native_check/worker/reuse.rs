@@ -272,6 +272,7 @@ fn keyed(basis: Basis, cwd: PathBuf) -> (Run, Check) {
             names: reads.names,
             node: reads.node,
             python: !reads.node,
+            within: None,
         },
     };
     (run, check)

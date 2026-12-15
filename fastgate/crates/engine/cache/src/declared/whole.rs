@@ -42,12 +42,16 @@ pub struct Whole {
 }
 
 impl Whole {
+    /// `opened`, when given, names the only files that count by content, for a target that no
+    /// check tool's own list describes.
     pub(super) fn of(
         request: &Request<'_>,
         (derived, sees): (&Derived<'_>, Sees),
         listing: &Listing<'_>,
         until: Instant,
+        opened: Option<Opens>,
     ) -> Result<Self, Unkeyable> {
+        let opens = request.around.opens.cloned().or(opened);
         let kept = kept(request, listing)?;
         let mut refused = listing.files().refused();
         if let Some((_, why)) = refused.find(|(path, _)| kept.holds(path)) {
@@ -55,10 +59,10 @@ impl Whole {
         }
         // A folder outside the checkout is refused, because no file there is keyed.
         let folders = super::inside(listing.files().root(), derived.folders)?;
-        let wanted = wanted(request, listing, (folders, sees), until)?;
-        let opens = request.around.opens.map(|opens| {
-            let digest = kept.files.digest_opening(&|_| true, Some(opens));
-            (opens.clone(), digest)
+        let wanted = wanted(request, listing, (folders, sees), opens.as_ref(), until)?;
+        let opens = opens.map(|opens| {
+            let digest = kept.files.digest_opening(&|_| true, Some(&opens));
+            (opens, digest)
         });
         Ok(Self {
             opens,
@@ -246,6 +250,7 @@ fn wanted(
     request: &Request<'_>,
     listing: &Listing<'_>,
     (folders, sees): (Vec<PathBuf>, Sees),
+    opens: Option<&Opens>,
     until: Instant,
 ) -> Result<Wanted, Unkeyable> {
     let target = |name: &&str| request.project.target.get(*name);
@@ -259,9 +264,10 @@ fn wanted(
             source: source.ok_or_else(|| refusal("an `include-ignored` value has no place"))?,
         })
     });
-    let opens = request.around.opens;
-    // Cargo's programs and vendored packages are nothing that a check tool opens.
-    let every = matches!(sees, Sees::Everything) && opens.is_none();
+    // Cargo's programs and vendored packages are nothing that a check tool opens. A target keyed
+    // by what it reads sees them as a target keyed by the whole checkout does.
+    let tool = request.around.opens;
+    let every = matches!(sees, Sees::Everything) && tool.is_none();
     // A link that Git tracks leads its readers to the folder behind it, ignored or not.
     let linked = listing
         .whole
@@ -273,8 +279,8 @@ fn wanted(
         .cloned()
         .partition(|folder| entries.hide(folder));
     Ok(Wanted {
-        node: every || opens.is_some_and(|opens| opens.node),
-        python: every || opens.is_some_and(|opens| opens.python),
+        node: every || tool.is_some_and(|tool| tool.node),
+        python: every || tool.is_some_and(|tool| tool.python),
         vendor: every,
         programs: every,
         seen: match sees {

@@ -9,7 +9,11 @@ use fastgate_cache::{
     declared::{self, Around, Derived, Listing, Over, RunInputs, Sees},
     files::Files,
 };
+use fastgate_diag::Location;
+use fastgate_reuse::table::{Language, Table};
+use fastgate_reuse::whole::{Reads, looked};
 use fastgate_workspace::config::{Loaded, RunKind, Step, keys::target::CacheInputs};
+use fastgate_workspace::select::Pattern;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -132,6 +136,8 @@ pub(super) struct Reader<'a> {
     configs: &'a [PathBuf],
     above: &'a BTreeMap<String, Vec<String>>,
     checked: &'a BTreeMap<String, Check>,
+    /// The project's reads table, when it has one that could be read.
+    reads: Option<&'a Table>,
 }
 
 impl<'a> Run<'a> {
@@ -143,6 +149,7 @@ impl<'a> Run<'a> {
             configs: &self.configs,
             above: &self.above,
             checked: &self.checked,
+            reads: self.reads.as_ref().ok().and_then(Option::as_ref),
         }
     }
 }
@@ -186,6 +193,22 @@ impl Reader<'_> {
                 .derived(target, (environment, launched), listing.files())?
                 .unwrap_or_default(),
         };
+        let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
+        let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
+        beside_it.extend(hooks(loaded, run));
+        let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
+        // Only the target's own program runs, so what its programs read is all it reads.
+        let alone = check.is_none() && auto && beside_it.is_empty() && run.wrap.is_empty();
+        let table = self.reads.filter(|_| alone);
+        let narrowed = table.is_some_and(|table| {
+            narrow(
+                table,
+                loaded,
+                &run.kind,
+                &ignored,
+                (&mut beside, &mut facts),
+            )
+        });
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let which = around::which(self.answers, cwd, (environment, launched));
         let request = declared::Request {
@@ -206,6 +229,7 @@ impl Reader<'_> {
             },
             over: match ignored {
                 _ if declares => Over::Declared,
+                Ignored::OwnPackages if narrowed => Over::Narrowed(Sees::Folders),
                 Ignored::Everything => Over::Whole(Sees::Everything),
                 Ignored::OwnPackages => Over::Whole(Sees::Folders),
             },
@@ -214,9 +238,6 @@ impl Reader<'_> {
             folders: &folders,
             files: &files,
         };
-        let words = |(_, step): &(_, &Step)| step.wrap.iter().chain(&step.argv).cloned().collect();
-        let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
-        beside_it.extend(hooks(loaded, run));
         let images = definition.map_or(&[][..], |target| &target.value.container_images);
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
         let mut engines = Engines::new();
@@ -324,4 +345,40 @@ impl Reader<'_> {
             .map(Some)
             .map_err(Unkeyable)
     }
+}
+
+/// Narrows the key of a target of `kind` to what the reads table says its programs read: their
+/// globs join the target's reads, and what they look for joins its facts. Whether it narrowed.
+fn narrow(
+    table: &Table,
+    loaded: &Loaded,
+    kind: &RunKind,
+    ignored: &Ignored,
+    (beside, facts): (&mut Beside, &mut Vec<(String, String)>),
+) -> bool {
+    let Some(read) = table_reads(table, kind, ignored) else {
+        return false;
+    };
+    let pattern = |(glob, source): &(String, Option<&Location>)| Pattern {
+        glob: glob.clone(),
+        source: source
+            .cloned()
+            .unwrap_or_else(|| Location::file(&loaded.root)),
+    };
+    beside.reads.extend(read.globs.iter().map(pattern));
+    facts.push(("looks".into(), looked(&loaded.root, &read.looks)));
+    true
+}
+
+/// What the reads table says a target of `kind` reads, when its language names what its programs
+/// are built from and keeps each program to its own packages' ignored files. A target with a test
+/// database also reads what builds the database, which the table does not describe.
+fn table_reads<'t>(table: &'t Table, kind: &RunKind, ignored: &Ignored) -> Option<Reads<'t>> {
+    let language = match kind {
+        RunKind::Rust(rust) if rust.database.is_none() => Language::Rust,
+        _ => return None,
+    };
+    matches!(ignored, Ignored::OwnPackages)
+        .then(|| fastgate_reuse::whole::reads(table, language))
+        .flatten()
 }

@@ -111,6 +111,7 @@ Run `fastgate why <target>`. Its `cache:` line names the cause, most often a fil
 | `x` was written and holds what it held before | Run once more, and the pass is kept |
 | the target's command starts Docker or Podman | Name its images in `container-images`, if its containers start fresh or their data changes no result (`references/04_reuse.md` § Containers) |
 | the target's command uses SSH or `kubectl` | Nothing: fastgate cannot see that input, so it runs the target each time |
+| a Rust target's files changed, after an edit outside its packages that no test reads, such as `docs/` | Write a reads table that lists what its tests do read there (`references/04_reuse.md` § The reads table), then run `fastgate check` |
 
 Then run twice to confirm. One target that writes a file into a shared folder can make other targets run again too, so fix the writer. Never exclude a file that a test reads, because a change to it would then be reused as a pass.
 

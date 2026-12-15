@@ -7,6 +7,7 @@ fastgate stores each pass with everything that can decide it. While none of that
 - A target runs every time?
 - What is reused
 - What counts as a change
+- The reads table (`.fastgate/reads.toml`)
 - Targets that always run
 - Typecheck units
 - What fastgate does not see
@@ -62,7 +63,7 @@ Look at the other targets too. A target that writes into a shared folder makes e
 
 ## What counts as a change
 
-By default (`cache-inputs = "auto"`) the whole checkout counts, also what lies above the project's own folder. An edit to any of it makes the target run. When you undo the edit, the old pass holds again.
+By default (`cache-inputs = "auto"`) the whole checkout counts, also what lies above the project's own folder. An edit to any of it makes the target run. When you undo the edit, the old pass holds again. A Rust target counts less once the project has a reads table: § The reads table.
 
 **Files in Git.** Every file that Git tracks or would add counts by its content. A new untracked file counts too, unless Git ignores it.
 
@@ -93,10 +94,43 @@ One file does not count: the file that this command's own output goes to, as in 
 | What | Write |
 |---|---|
 | files that no test reads, such as docs | a rule with `ignore = true`. A target that names such a file in `reads` still counts it |
+| files outside its packages that no Rust test reads | a reads table, § The reads table |
 | a file or folder name that tests or editors write, and that Git does not track | `[cache] exclude = ["report.xml"]` |
 | credential files | `[cache] exclude = [".env"]` |
 
 fastgate never opens a `.env` file. A tracked, unchanged one counts by Git's ID of its content. Any other one counts by path, size and time, so another worktree runs the target again until `exclude` names it.
+
+## The reads table (`.fastgate/reads.toml`)
+
+By default every file of the checkout counts, so a Rust target runs again after an edit that none of its tests can see, such as a page in `docs/`. A reads table says what the tests read beyond their own package's folder. While it has a `[rust]` section, an edit counts for a Rust target only when it is to:
+
+- a file of a package that the target tests, or of a local package they depend on, also one that Git ignores;
+- a file that the compiler or a build script read, such as one that `include_str!` names;
+- a file that the table or the target's own `reads` names;
+- Cargo's files: the workspace's `Cargo.toml` and `Cargo.lock`, its `.cargo/config.toml` files, the toolchain file, and the table itself.
+
+Every other file counts by its name alone, so adding, removing or renaming one still runs the target. An edit to `README.md`, a page in `docs/` or a web app's code keeps the pass, and the target answers at once.
+
+```toml
+# .fastgate/reads.toml
+[rust]
+"mdtest" = ["crates/linter/resources/**"]
+"cli --test integration" = { reads = ["docs/**"], looks = [".git", "pyproject.toml"] }
+"*" = { looks = [".insta.yaml"] }
+```
+
+- One entry for each program: `"*"` for every program, a package as `"api"`, or one of its programs as `"api --lib"`, `"api --test fixtures"`, `"api --bin tool"`, `"api --bench speed"` or `"api --example demo"`.
+- `reads` are globs, relative to the project's folder. A file they match counts by content. A folder's name counts every file below it.
+- `looks` are paths where only whether something is there counts, and what kind of thing: a config file that the tests look for, or `.git`.
+- A program whose reads nobody can list gets `reads = ["**"]`. Then every file counts again for every Rust target.
+- These targets keep counting every file: one with `wrap`, `needs` or `database`. A target with `cache-inputs = "declared"` keeps its own rule.
+- A table that cannot be read changes nothing: every file counts, as without one, and `fastgate check` says why.
+
+The table is a promise, like `cache-inputs = "declared"`: a file that a test reads and the table leaves out can change, and the target keeps its pass. Find the readers as `02_config.md` § Which packages a changed data file runs says. fastgate checks the promise three ways:
+
+- `fastgate check` stops with FG4016 on an entry that names a package or a program the workspace does not have, or a glob that matches no tracked file.
+- In about one run in a hundred, fastgate runs a reused target again and compares (FG6037).
+- `--no-cache` runs everything.
 
 ## Targets that always run
 

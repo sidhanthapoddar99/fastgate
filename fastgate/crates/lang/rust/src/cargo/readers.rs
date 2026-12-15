@@ -3,7 +3,10 @@
 use super::ChangedPath;
 use super::catalog::Catalog;
 use super::scope::{automatic_scope, data_readers};
-use fastgate_diag::{Diagnostic, codes::select::DATA_READER_MISSING};
+use fastgate_diag::{
+    Diagnostic, codes::select::DATA_READER_MISSING, codes::select::READS_TABLE_BAD,
+};
+use fastgate_reuse::table::Section;
 use fastgate_workspace::config::{DataReaders, Loaded};
 use sha2::{Digest, Sha256};
 use std::fs::File;
@@ -51,6 +54,35 @@ pub fn check(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
         }
     }
     found
+}
+
+/// What `fastgate check` finds in the reads table's Rust section: entries that name a package or
+/// a program that the workspace of some Rust target does not hold.
+pub fn check_table(loaded: &Loaded, section: &Section) -> Vec<Diagnostic> {
+    let mut catalog = Catalog::new(&loaded.root, Vec::new(), false);
+    let manifests: std::collections::BTreeSet<_> = loaded
+        .config
+        .runs
+        .values()
+        .filter_map(|run| match &run.kind {
+            fastgate_workspace::config::RunKind::Rust(rust) => Some(&rust.build.manifest_declared),
+            _ => None,
+        })
+        .collect();
+    let Some(manifest) = manifests.first() else {
+        return Vec::new();
+    };
+    match catalog.for_manifest(manifest, true).0 {
+        Some(graph) => graph.unknown(section),
+        None => vec![Diagnostic::warning(
+            &READS_TABLE_BAD,
+            format!(
+                "the programs in the `[rust]` section of `{}` were not checked, because Cargo did \
+                 not list the packages",
+                fastgate_reuse::table::FILE
+            ),
+        )],
+    }
 }
 
 /// An error for each glob that matches no tracked and no changed file. A change that removes the

@@ -10,6 +10,7 @@ mod memory_cap;
 mod moved;
 mod narrowed;
 mod own_output;
+mod reads_table;
 mod rooted;
 mod runners;
 mod rust;

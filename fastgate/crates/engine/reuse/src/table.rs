@@ -1,0 +1,316 @@
+//! The reads table, `.fastgate/reads.toml`: what each test program reads when it runs, beyond its
+//! own package's folder. One section per language, one entry per program:
+//!
+//! ```toml
+//! [rust]
+//! "mdtest" = ["crates/linter/resources/**"]
+//! "cli --test integration" = { reads = ["docs/**"], looks = [".git", "pyproject.toml"] }
+//! "*" = { looks = [".insta.yaml"] }
+//! ```
+//!
+//! `reads` count by content, `looks` only by whether something is there. The table is the one
+//! promise this crate relies on: a file a program reads and the table leaves out can change without
+//! the program running again. So a table that cannot be read is an error, never an empty table.
+
+mod selector;
+
+use fastgate_diag::{Diagnostic, Location, codes::select::READS_TABLE_BAD};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Component, Path, PathBuf};
+
+pub use selector::Selector;
+
+/// Where the table lives, relative to the project's folder.
+pub const FILE: &str = ".fastgate/reads.toml";
+
+/// The longest table read: far above any real one, and small enough to read at every run.
+const MAX_BYTES: usize = 1024 * 1024;
+
+/// A glob that names every file, for a program whose reads nobody can list.
+pub const EVERYTHING: &str = "**";
+
+/// The languages whose builds name their programs' inputs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Language {
+    Rust,
+    Go,
+    Cmake,
+    Dotnet,
+}
+
+impl Language {
+    pub const ALL: [Self; 4] = [Self::Rust, Self::Go, Self::Cmake, Self::Dotnet];
+
+    /// The section's name in the table.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Rust => "rust",
+            Self::Go => "go",
+            Self::Cmake => "cmake",
+            Self::Dotnet => "dotnet",
+        }
+    }
+}
+
+/// The whole table, by language.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Table {
+    sections: BTreeMap<Language, Section>,
+}
+
+/// One language's entries, in the order the file gives them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Section {
+    entries: Vec<Entry>,
+}
+
+/// What one program, or every program it selects, reads and looks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entry {
+    pub program: Selector,
+    /// Globs relative to the project's folder.
+    pub reads: Vec<String>,
+    /// Paths relative to the project's folder.
+    pub looks: Vec<String>,
+    /// Where the entry is written, for a message about it.
+    pub source: Location,
+}
+
+impl Table {
+    /// The table of the project at `root`, `None` when it has none.
+    pub fn load(root: &Path) -> Result<Option<Self>, Vec<Diagnostic>> {
+        let path = root.join(FILE);
+        let fault = |cause: String| vec![bad(&path, None, cause)];
+        let bytes = match fastgate_base::fs::regular::read(&path, MAX_BYTES) {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return Ok(None),
+            Err(why) => return Err(fault(format!("it could not be read: {why:?}"))),
+        };
+        let text = std::str::from_utf8(&bytes).map_err(|_| fault("it is not UTF-8".into()))?;
+        Self::parse(text, &path).map(Some)
+    }
+
+    /// The table that `text`, the file at `path`, holds.
+    pub fn parse(text: &str, path: &Path) -> Result<Self, Vec<Diagnostic>> {
+        let document: toml::Table =
+            toml::from_str(text).map_err(|why| vec![bad(path, None, why.message().to_owned())])?;
+        let mut faults = Vec::new();
+        let mut sections = BTreeMap::new();
+        for (name, value) in &document {
+            let Some(language) = Language::ALL.into_iter().find(|it| it.name() == name) else {
+                let known = Language::ALL.map(Language::name).join("`, `");
+                let cause = format!("`{name}` is no language; the sections are `{known}`");
+                faults.push(bad(path, Some(name), cause));
+                continue;
+            };
+            let Some(entries) = value.as_table() else {
+                faults.push(bad(
+                    path,
+                    Some(name),
+                    "a section is a table of programs".into(),
+                ));
+                continue;
+            };
+            let section = entries
+                .iter()
+                .filter_map(|(key, value)| entry(path, language, key, value, &mut faults))
+                .collect();
+            sections.insert(language, Section { entries: section });
+        }
+        faults.is_empty().then_some(Self { sections }).ok_or(faults)
+    }
+
+    /// The section of `language`, when the table has one.
+    pub fn section(&self, language: Language) -> Option<&Section> {
+        self.sections.get(&language)
+    }
+
+    /// An error for each `reads` glob that matches none of the `tracked` files, relative to the
+    /// project's folder. The files may have moved, and their readers then read files that the
+    /// table does not name.
+    pub fn unmatched(&self, tracked: &[String]) -> Vec<Diagnostic> {
+        let entries = self.sections.values().flat_map(|section| &section.entries);
+        let globs = entries.flat_map(|entry| entry.reads.iter().map(move |glob| (entry, glob)));
+        globs
+            .filter(|(_, glob)| !matches_any(glob, tracked))
+            .map(|(entry, glob)| {
+                let cause = format!("`{FILE}`: the glob `{glob}` matches no tracked file");
+                Diagnostic::error(&READS_TABLE_BAD, cause).at(entry.source.clone())
+            })
+            .collect()
+    }
+}
+
+/// Whether `glob`, or every file below the folder it names, matches one of `paths`.
+fn matches_any(glob: &str, paths: &[String]) -> bool {
+    let below = format!("{}/**", glob.trim_end_matches('/'));
+    let compiled = [glob, below.as_str()]
+        .into_iter()
+        .filter_map(|glob| fastgate_base::glob::path(glob).ok())
+        .map(|glob| glob.compile_matcher())
+        .collect::<Vec<_>>();
+    paths
+        .iter()
+        .any(|path| compiled.iter().any(|glob| glob.is_match(path)))
+}
+
+impl Section {
+    pub fn entries(&self) -> &[Entry] {
+        &self.entries
+    }
+
+    /// Every glob that any program reads.
+    pub fn reads(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .iter()
+            .flat_map(|entry| &entry.reads)
+            .map(String::as_str)
+    }
+
+    /// Every path that any program looks for.
+    pub fn looks(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .iter()
+            .flat_map(|entry| &entry.looks)
+            .map(String::as_str)
+    }
+
+    /// Whether some program may read any file, so nothing is narrower than the whole checkout.
+    pub fn reads_everything(&self) -> bool {
+        self.reads().any(|glob| glob == EVERYTHING)
+    }
+
+    /// A digest of what the section says, apart from where it says it.
+    pub fn digest(&self) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        for entry in &self.entries {
+            let words = [entry.program.to_string()].into_iter();
+            let words = words.chain(entry.reads.iter().map(|glob| format!("reads {glob}")));
+            for word in words.chain(entry.looks.iter().map(|path| format!("looks {path}"))) {
+                hash.update((word.len() as u64).to_le_bytes());
+                hash.update(word.as_bytes());
+            }
+        }
+        hash.finalize().into()
+    }
+}
+
+/// One entry, or `None` with its faults added.
+fn entry(
+    path: &Path,
+    language: Language,
+    key: &str,
+    value: &toml::Value,
+    faults: &mut Vec<Diagnostic>,
+) -> Option<Entry> {
+    let place = format!("{}.\"{key}\"", language.name());
+    let mut fault = |cause: String| faults.push(bad(path, Some(&place), cause));
+    let program = Selector::parse(language, key).map_err(&mut fault).ok()?;
+    let (reads, looks) = match value {
+        toml::Value::Array(_) => (Some(value), None),
+        toml::Value::Table(table) => {
+            if let Some(other) = table
+                .keys()
+                .find(|key| !["reads", "looks"].contains(&key.as_str()))
+            {
+                fault(format!(
+                    "`{other}` is no key of an entry; write `reads` and `looks`"
+                ));
+                return None;
+            }
+            (table.get("reads"), table.get("looks"))
+        }
+        _ => {
+            fault("an entry is a list of globs, or a table with `reads` and `looks`".into());
+            return None;
+        }
+    };
+    let reads = words(reads, "reads", glob);
+    let looks = words(looks, "looks", look);
+    match (reads, looks) {
+        (Ok(reads), Ok(looks)) if reads.is_empty() && looks.is_empty() => {
+            fault(
+                "the entry names nothing; remove it, because its program reads only its own folder"
+                    .into(),
+            );
+            None
+        }
+        (Ok(reads), Ok(looks)) => Some(Entry {
+            program,
+            reads,
+            looks,
+            source: Location::file(path).key(place.clone()),
+        }),
+        (Err(why), _) | (_, Err(why)) => {
+            fault(why);
+            None
+        }
+    }
+}
+
+/// The strings of a list, each one that `check` accepts, empty when the list is absent.
+fn words(
+    value: Option<&toml::Value>,
+    name: &str,
+    check: fn(&str) -> Result<(), String>,
+) -> Result<Vec<String>, String> {
+    let Some(value) = value else {
+        return Ok(Vec::new());
+    };
+    let list = value
+        .as_array()
+        .ok_or(format!("`{name}` is a list of strings"))?;
+    let strings = list.iter().map(|word| word.as_str().map(str::to_owned));
+    let strings = strings
+        .collect::<Option<Vec<_>>>()
+        .ok_or(format!("`{name}` is a list of strings"))?;
+    strings.iter().try_for_each(|word| check(word))?;
+    Ok(strings)
+}
+
+/// A glob in the one path dialect, relative to the project's folder and staying inside it.
+fn glob(text: &str) -> Result<(), String> {
+    inside(text)?;
+    fastgate_base::glob::path(text)
+        .map(drop)
+        .map_err(|why| format!("`{text}` is no glob: {why}"))
+}
+
+/// A path to look for: a plain path, relative to the project's folder and staying inside it.
+fn look(text: &str) -> Result<(), String> {
+    inside(text)?;
+    if text.contains(['*', '?', '[', ']', '{', '}']) {
+        return Err(format!("`{text}` is a glob; `looks` names plain paths"));
+    }
+    Ok(())
+}
+
+fn inside(text: &str) -> Result<(), String> {
+    let path = PathBuf::from(text);
+    let outside = text.is_empty()
+        || text.starts_with("./")
+        || path.is_absolute()
+        || path
+            .components()
+            .any(|part| !matches!(part, Component::Normal(_)));
+    if outside {
+        return Err(format!(
+            "`{text}` does not name a place below the project's folder; write it relative to the \
+             folder, without `./` or `..`"
+        ));
+    }
+    Ok(())
+}
+
+fn bad(path: &Path, key: Option<&str>, cause: String) -> Diagnostic {
+    let location = Location::file(path);
+    let location = match key {
+        Some(key) => location.key(key),
+        None => location,
+    };
+    Diagnostic::error(&READS_TABLE_BAD, format!("`{FILE}`: {cause}")).at(location)
+}
+
+#[cfg(test)]
+mod tests;

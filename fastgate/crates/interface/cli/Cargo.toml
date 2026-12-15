@@ -43,6 +43,7 @@ fastgate-exec.workspace = true
 fastgate-link.workspace = true
 fastgate-queue.workspace = true
 fastgate-run.workspace = true
+fastgate-reuse.workspace = true
 fastgate-schedule.workspace = true
 fastgate-slop.workspace = true
 fastgate-status.workspace = true

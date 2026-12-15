@@ -14,6 +14,7 @@ test-scratch = ["fastgate-exec/test-scratch", "fastgate-store/test-home"]
 [dependencies]
 fastgate-base.workspace = true
 fastgate-cache.workspace = true
+fastgate-reuse.workspace = true
 fastgate-workspace.workspace = true
 fastgate-diag.workspace = true
 fastgate-store.workspace = true
