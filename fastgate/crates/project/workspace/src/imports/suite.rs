@@ -1,6 +1,8 @@
 //! A whole suite's additional inputs under a declared reads promise. Unlike ordering,
 //! reuse gets no later report of modules loaded by library code. Check that code too.
 
+mod plain;
+
 use super::{Sources, file_name, js, python};
 use std::collections::BTreeSet;
 
@@ -39,7 +41,7 @@ impl Suite {
             }
             if self.reads(path) {
                 let text = std::str::from_utf8((*bytes)?).ok()?;
-                if !self.plain(path, text) {
+                if !self.plain(sources, path, text) {
                     return None;
                 }
                 if self.code(path) {
@@ -63,7 +65,13 @@ impl Suite {
         // TypeScript source beside emitted JS, or a directory index). Cover them all,
         // including those a graph built for ordering did not choose.
         let named = sources.files.keys().filter(|path| possible(path, &names));
-        files.extend(named.cloned());
+        for path in named {
+            // A require can execute a file without a suffix. The scan has no bytes for it.
+            if matches!(self, Self::Web) && !file_name(path).contains('.') {
+                return None;
+            }
+            files.insert(path.clone());
+        }
         Some(files)
     }
 
@@ -80,27 +88,30 @@ impl Suite {
         if self.reads(&lower) && !self.reads(path) {
             return true;
         }
+        if self.parent_config(name) && !matches!(name, "package.json" | "pyproject.toml") {
+            return true;
+        }
         match self {
             Self::Python => {
-                matches!(
-                    name,
-                    "conftest.py"
-                        | "sitecustomize.py"
-                        | "usercustomize.py"
-                        | "pytest.toml"
-                        | ".pytest.toml"
-                        | ".pytest.ini"
-                        | "pytest.ini"
-                        | "setup.cfg"
-                        | "tox.ini"
-                ) || name.ends_with(".pth")
+                matches!(name, "setup.py" | "sitecustomize.py" | "usercustomize.py")
+                    || name.ends_with(".pth")
                     || name.starts_with("test") && name.ends_with(".txt")
             }
             Self::Web => {
-                js::is_config(&lower) && name != "package.json"
-                    || name.starts_with("setup")
-                    || name.starts_with("preload")
-                    || name.contains(".setup.")
+                name.starts_with("setup") || name.starts_with("preload") || name.contains(".setup.")
+            }
+        }
+    }
+
+    /// Files discovered by walking up from the checkout. An ancestor manifest has
+    /// no scanned bytes, so even one with ordinary settings vetoes narrowing.
+    pub fn parent_config(self, name: &str) -> bool {
+        let lower = name.to_ascii_lowercase();
+        let name = lower.as_str();
+        match self {
+            Self::Python => name == "conftest.py" || python::CONFIGS.contains(&name),
+            Self::Web => {
+                js::is_config(name)
                     || name.starts_with(".babelrc")
                     || name.starts_with("tsconfig")
                     || name.starts_with("jsconfig")
@@ -108,12 +119,12 @@ impl Suite {
         }
     }
 
-    fn plain(self, path: &str, text: &str) -> bool {
+    fn plain(self, sources: &Sources<'_>, path: &str, text: &str) -> bool {
         match self {
             Self::Python if !self.code(path) => {
                 !contains(text, &["pytest", "addopts", "plugin", "entry-point", "\\"])
             }
-            Self::Python => plain_python(text),
+            Self::Python => plain::python(sources, path, text),
             Self::Web if file_name(path) == "package.json" => {
                 let Ok(serde_json::Value::Object(map)) = serde_json::from_str(text) else {
                     return false;
@@ -132,7 +143,7 @@ impl Suite {
                 .any(|key| map.contains_key(*key))
             }
             Self::Web if !self.code(path) => false,
-            Self::Web => plain_web(text),
+            Self::Web => plain::web(text),
         }
     }
 }
@@ -160,114 +171,6 @@ fn possible(path: &str, names: &BTreeSet<String>) -> bool {
 
 fn contains(text: &str, words: &[&str]) -> bool {
     words.iter().any(|word| text.contains(word))
-}
-
-// Check even comments and library code. A false alarm costs only a fresh run.
-#[rustfmt::skip]
-const PYTHON_DYNAMIC: &[&str] = &[
-    "importlib", "__import__", "import_module", "importorskip", "plugin", "open", "pathlib",
-    "read_", "load", "exec", "eval", "getattr", "subprocess", "runpy", "pkgutil", "pkg_resources",
-    "sys.", "os.", "get_data", "listdir", "scandir", "glob", "walk", "__file__", "coding:", "coding=",
-];
-
-#[rustfmt::skip]
-const WEB_DYNAMIC: &[&str] = &[
-    "Bun", "child_process", "Worker", "spawn", "exec", "plugin", "eval", "Function",
-    "readFile", "getBuiltinModule", "Snapshot", "URL", "import.meta", "glob", "readdir",
-    "createRequire", "__dirname", "__filename", "mock", "require.resolve", "fetch(",
-];
-
-fn plain_python(text: &str) -> bool {
-    // Even an aliased file API still names its module at the import site.
-    let file_api = |word| {
-        matches!(
-            word,
-            "os" | "io"
-                | "sys"
-                | "builtins"
-                | "sqlite3"
-                | "zipfile"
-                | "tarfile"
-                | "shutil"
-                | "numpy"
-                | "pandas"
-                | "fileinput"
-                | "ctypes"
-                | "inspect"
-        )
-    };
-    if contains(text, PYTHON_DYNAMIC) || import_words(text).any(file_api) {
-        return false;
-    }
-    text.lines().all(|line| {
-        !line.contains("import") || !line.contains(['\\', '(', '*', ';', '\x0c']) && line.is_ascii()
-    })
-}
-
-fn plain_web(text: &str) -> bool {
-    if contains(text, WEB_DYNAMIC) {
-        return false;
-    }
-    text.lines().all(plain_statement)
-}
-
-fn plain_statement(line: &str) -> bool {
-    let line = line.trim_start();
-    let statement = line.starts_with("import") || line.starts_with("export");
-    if line.contains("import")
-        && (!line.starts_with("import")
-            || line.matches("import").count() != 1
-            || line.contains("require"))
-    {
-        return false;
-    }
-    if !statement && !line.contains("require") && !line.contains("from") {
-        return true;
-    }
-    if !line.is_ascii() || line.contains(['\\', '`']) || line.contains("/*") {
-        return false;
-    }
-    if line.contains("require") {
-        return line.matches("require").count() == 1
-            && line.split_once("require").is_some_and(|(_, after)| {
-                after
-                    .trim_start()
-                    .strip_prefix('(')
-                    .is_some_and(|arg| plain_spec(arg, true))
-            });
-    }
-    if !line.contains("from") && line.starts_with("export") {
-        return true;
-    }
-    let spec = line
-        .split_once("from")
-        .map(|(_, spec)| spec)
-        .or_else(|| line.strip_prefix("import"));
-    statement && spec.is_some_and(|spec| plain_spec(spec, false))
-}
-
-/// Accept only a plain module name. A loader, URL, alias, or import of data can read
-/// files outside the graph of code.
-fn plain_spec(text: &str, call: bool) -> bool {
-    let text = text.trim_start();
-    let Some(quote) = text.chars().next().filter(|c| matches!(c, '\'' | '"')) else {
-        return false;
-    };
-    let Some((spec, rest)) = text[1..].split_once(quote) else {
-        return false;
-    };
-    let simple = if call {
-        rest.trim_start().starts_with(')')
-    } else {
-        matches!(rest.trim(), "" | ";")
-    };
-    let local = spec.starts_with("./") || spec.starts_with("../");
-    simple
-        && spec.len() < 300
-        && (matches!(spec, "bun:test" | "vitest" | "@jest/globals")
-            || local
-                && !spec.contains(['?', '#', '%', ':'])
-                && (!file_name(spec).contains('.') || js::is_code(spec)))
 }
 
 /// An ignored source or config could load listed files that no scanned source names.

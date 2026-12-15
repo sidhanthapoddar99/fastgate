@@ -213,3 +213,109 @@ fn reads_table_plain_test_names_always_count() {
         assert!(suite.test(file), "{file}");
     }
 }
+
+#[test]
+fn reads_table_only_accepts_local_python_imports_and_plain_web_calls() {
+    let mut missed = Vec::new();
+    for (suite, file, cases) in [
+        (
+            Python,
+            "test_a.py",
+            &[
+                "from configparser import ConfigParser",
+                "import xml.etree.ElementTree as et",
+                "import linecache",
+                "import doctest",
+                "import unittest",
+                "from logging.config import fileConfig",
+                "import my_unknown_package",
+                "from helpers import unknown",
+                "compile('x', '', 'exec')",
+                "globals()",
+                "vars()",
+                "locals()",
+                "from pytest import main",
+            ][..],
+        ),
+        (
+            Web,
+            "a.test.ts",
+            &[
+                "jest.createMockFromModule(variable)",
+                "jest.genMockFromModule(variable)",
+                "jest.setMock(path, factory)",
+                "module.constructor._load(path, module)",
+                "process.dlopen(module, path)",
+                "fetch ('file:///path')",
+                "const f = fetch; f(file)",
+                "globalThis['fetch'](file)",
+                "vi.doMock(variable)",
+                "new UnknownLoader(path)",
+                "unknownGlobal(input)",
+                "const read = unknownGlobal",
+            ][..],
+        ),
+    ] {
+        for code in cases {
+            if suite.inputs(&tree(&[(file, *code)]).sources()).is_some() {
+                missed.push(*code);
+            }
+        }
+    }
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
+#[test]
+fn reads_table_setup_can_register_pytest11() {
+    let sources = tree(&[
+        ("test_a.py", "def test_a(): pass"),
+        (
+            "setup.py",
+            "from setuptools import setup\nsetup(entry_points={'pytest11':['h = app.hooks']})",
+        ),
+    ])
+    .sources();
+    assert!(Python.inputs(&sources).is_none());
+}
+
+#[test]
+fn reads_table_reexports_and_python_formatted_strings_cannot_hide_calls() {
+    let mut missed = Vec::new();
+    for (suite, file, code) in [
+        (
+            Python,
+            "test_a.py",
+            r#"def test_a(): assert f"{open('x').read()}""#,
+        ),
+        (Python, "test_a.py", "value = f'{unknown()}'"),
+        (
+            Web,
+            "a.test.ts",
+            "export {fetch} from './dep';\nfetch('local');",
+        ),
+        (
+            Web,
+            "a.test.ts",
+            "import {load} from 'vitest';\nload('name');",
+        ),
+    ] {
+        let tree = tree(&[
+            (file, code),
+            ("dep.ts", "export const fetch = 1;"),
+            ("package.json", r#"{"dependencies":{"vitest":"*"}}"#),
+        ]);
+        if suite.inputs(&tree.sources()).is_some() {
+            missed.push(code);
+        }
+    }
+    assert!(missed.is_empty(), "{missed:?}");
+}
+
+#[test]
+fn reads_table_does_not_treat_an_extensionless_script_as_plain_data() {
+    let files = tree(&[
+        ("a.test.js", "const val = require('./raw');"),
+        ("raw", "module.exports = process.env.X;"),
+    ]);
+    assert!(Web.inputs(&files.sources()).is_none());
+}

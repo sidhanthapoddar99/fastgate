@@ -31,13 +31,7 @@ pub(super) fn environment(look: &Look, home: &Path, found: &mut Packages) -> Res
         }
         Some(false) => {}
     }
-    let mut sites = vec![format!("{shown}/Lib/site-packages")];
-    for python in names(look, &format!("{shown}/lib"))? {
-        if python.name.starts_with("python") || python.name.starts_with("pypy") {
-            sites.push(format!("{shown}/lib/{}/site-packages", python.name));
-        }
-    }
-    for site in sites {
+    for site in environment_sites(look, &shown)? {
         for entry in names(look, &site)? {
             // A package that was copied here has no list, so its name alone says that it is there.
             if entry.name != "__pycache__" {
@@ -47,6 +41,65 @@ pub(super) fn environment(look: &Look, home: &Path, found: &mut Packages) -> Res
         }
     }
     Ok(())
+}
+
+fn environment_sites(look: &Look, shown: &str) -> Result<Vec<String>, Stop> {
+    let mut sites = vec![format!("{shown}/Lib/site-packages")];
+    for python in names(look, &format!("{shown}/lib"))? {
+        if python.name.starts_with("python") || python.name.starts_with("pypy") {
+            sites.push(format!("{shown}/lib/{}/site-packages", python.name));
+        }
+    }
+    Ok(sites)
+}
+
+/// Startup hooks and plugin entry points can import a checkout file before any test
+/// does. The installed package digest alone says nothing about what those hooks load.
+pub(super) fn plain(look: &Look, home: &Path) -> Result<bool, Stop> {
+    let mut known = false;
+    for site in environment_sites(look, &home.to_string_lossy())? {
+        for entry in names(look, &site)? {
+            if std::time::Instant::now() >= look.until {
+                return Ok(false);
+            }
+            let lower = entry.name.to_ascii_lowercase();
+            if entry.link
+                || placed(&lower)
+                || lower.starts_with("sitecustomize")
+                || lower.starts_with("usercustomize")
+                || lower.ends_with(".egg-info")
+            {
+                return Ok(false);
+            }
+            if lower.ends_with(".dist-info") {
+                known = true;
+                let path = format!("{site}/{}/entry_points.txt", entry.name);
+                if !plain_entry_points(look, &path) {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(known)
+}
+
+fn plain_entry_points(look: &Look, path: &str) -> bool {
+    let path = look.root.join(path);
+    match path.symlink_metadata() {
+        Err(why) => return why.kind() == std::io::ErrorKind::NotFound,
+        Ok(meta) if !meta.is_file() => return false,
+        Ok(_) => {}
+    }
+    let Ok(real) = fastgate_base::path::canonical(&path) else {
+        return false;
+    };
+    if fastgate_base::forbidden(&path) || fastgate_base::forbidden(&real) {
+        return false;
+    }
+    let Ok(Some(bytes)) = fastgate_base::fs::regular::read(&real, 1 << 20) else {
+        return false;
+    };
+    std::str::from_utf8(&bytes).is_ok_and(|text| !text.to_ascii_lowercase().contains("pytest11"))
 }
 
 /// What a Python outside any environment finds. A system's package manager writes no list of its

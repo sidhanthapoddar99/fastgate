@@ -211,8 +211,9 @@ impl Reader<'_> {
         // nobody can list leave the table nothing to narrow by.
         let alone = beside_it.is_empty() && run.wrap.is_empty() && unlisted.is_none();
         let mut narrowed = alone && spoken.unwrap_or(false);
-        if narrowed && let RunKind::Suite(suite) = &run.kind {
-            if let Some(extra) = super::suites::inputs(suite, listing, launched) {
+        if narrowed && run.kind.suite().is_some() {
+            if let Some(extra) = super::suites::inputs(run, listing, environment, python.as_deref())
+            {
                 files.extend(extra);
                 // pytest otherwise declares the whole project as its source folder.
                 folders.clear();

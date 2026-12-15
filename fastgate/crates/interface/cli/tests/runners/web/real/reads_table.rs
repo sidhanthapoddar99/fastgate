@@ -158,3 +158,76 @@ fn a_table_edit_takes_effect_and_only_the_matching_target_can_narrow() {
     sample.write("notes.md", "not covered");
     state(&sample, "fresh");
 }
+
+#[test]
+#[ignore = "requires node and FG_WEB_JEST"]
+fn jest_global_can_load_a_computed_name() {
+    let sample = project(
+        "jest",
+        "FG_WEB_JEST",
+        &[
+            (
+                "a.test.js",
+                "const { load } = require('./helper');\ntest('m', () => expect(typeof load('dep').ok).toBe('function'));",
+            ),
+            (
+                "helper.js",
+                "exports.load = n => jest.createMockFromModule('./' + n);",
+            ),
+            ("dep.js", "exports.ok = () => true;"),
+            (TABLE, "[web]\nweb=[]"),
+        ],
+    );
+    state(&sample, "fresh");
+    state(&sample, "reused");
+    sample.write("dep.js", "exports.no = () => true;");
+    let (exit, .., doc) = run(&sample, &[]);
+    assert_eq!(exit, 1, "{doc}");
+}
+
+#[test]
+#[ignore = "requires bun"]
+fn custom_ts_project_and_working_directory_keep_the_web_key_broad() {
+    for option in ["env = { TS_NODE_PROJECT = 'custom.json' }", "cwd = 'app'"] {
+        let sample = bun(TEST, "[web]\nweb=[]");
+        sample.write(
+            "fastgate.toml",
+            &format!("[target.web]\nrunner='bun'\n{option}\n"),
+        );
+        sample.write(
+            "app/test.test.ts",
+            "import { test } from 'bun:test';\ntest('ok', () => {});",
+        );
+        state(&sample, "fresh");
+        sample.write("notes.md", "other");
+        state(&sample, "fresh");
+    }
+}
+
+#[test]
+#[ignore = "requires bun"]
+fn ancestor_settings_veto_web_narrowing() {
+    for name in [
+        "package.json",
+        "tsconfig.json",
+        "bunfig.toml",
+        "vitest.config.ts",
+        ".babelrc",
+    ] {
+        let parent = tempfile::tempdir().unwrap();
+        let sample = Sample::on_disk_at(parent.path());
+        let contents = if name.ends_with("json") { "{}" } else { "" };
+        std::fs::write(parent.path().join(name), contents).unwrap();
+        sample.write("fastgate.toml", "[target.web]\nrunner='bun'\n");
+        sample.write(
+            "x.test.ts",
+            "import { test } from 'bun:test';\ntest('ok', () => {});",
+        );
+        sample.write(TABLE, "[web]\nweb=[]");
+        sample.write("notes.md", "one");
+        state(&sample, "fresh");
+        state(&sample, "reused");
+        sample.write("notes.md", "two");
+        state(&sample, "fresh");
+    }
+}

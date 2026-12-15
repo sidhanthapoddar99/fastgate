@@ -4,18 +4,8 @@
 use crate::env::Python;
 use fastgate_base::path::canonical;
 use fastgate_run::language::PassInputs;
+use fastgate_workspace::imports::python::CONFIGS;
 use std::path::{Path, PathBuf};
-
-/// The files that pytest takes its settings from in a folder, the first found first.
-const CONFIGS: [&str; 7] = [
-    "pytest.toml",
-    ".pytest.toml",
-    "pytest.ini",
-    ".pytest.ini",
-    "pyproject.toml",
-    "tox.ini",
-    "setup.cfg",
-];
 
 /// The settings in the folders above the checkout at `root`, which pytest takes when no folder from
 /// `cwd` up to there has any, and the `conftest.py` files that it then loads from there too.

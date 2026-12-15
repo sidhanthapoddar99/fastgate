@@ -5,12 +5,13 @@ use fastgate_cache::{declared::Listing, files::Kind};
 use fastgate_diag::{Diagnostic, codes::select::READS_TABLE_BAD};
 use fastgate_reuse::table::{Language, Table};
 use fastgate_workspace::{
-    config::{Loaded, Suite, SuiteTool},
+    config::{Loaded, Run, Suite, SuiteTool},
     imports::{Sources, suite::Suite as Scan},
 };
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
+    ffi::OsString,
     path::{Path, PathBuf},
 };
 
@@ -46,17 +47,30 @@ pub fn check_suite_reads(loaded: &Loaded, table: &Table) -> Vec<Diagnostic> {
 /// A scan never follows links, reads private files, or mixes sources from two snapshots.
 /// A project below the checkout root cannot account for imports from above it.
 pub(super) fn inputs(
-    suite: &Suite,
+    run: &Run,
     listing: &Listing<'_>,
-    env: &BTreeMap<String, String>,
+    env: &[(OsString, OsString)],
+    python: Option<&Path>,
 ) -> Option<Vec<PathBuf>> {
+    let suite = run.kind.suite()?;
     let scan = match language(suite)? {
         Language::Python => Scan::Python,
         Language::Web => Scan::Web,
         _ => return None,
     };
     let root = listing.root();
-    if root != listing.files().root() || !standard(suite, env) {
+    if root != listing.files().root()
+        || run.cwd.as_deref().is_some_and(|cwd| cwd != root)
+        || !standard(suite, env)
+        || !plain_parents(root, scan)
+    {
+        return None;
+    }
+    if matches!(scan, Scan::Python)
+        && !listing
+            .files()
+            .plain_pytest(python?, super::snapshot::until())
+    {
         return None;
     }
     let bytes = contents(scan, listing)?;
@@ -110,23 +124,40 @@ fn contents<'a>(scan: Scan, listing: &'a Listing<'_>) -> Option<BTreeMap<&'a Str
     Some(bytes)
 }
 
-/// A launcher, custom collection, or a preload can add arbitrary code to the suite.
-fn standard(suite: &Suite, env: &BTreeMap<String, String>) -> bool {
-    let custom = [
-        "NODE_OPTIONS",
-        "NODE_PATH",
-        "BUN_OPTIONS",
-        "BUN_CONFIG",
-        "PYTEST_ADDOPTS",
-        "PYTEST_PLUGINS",
-        "PYTHONPATH",
-        "PYTHONSTARTUP",
-    ];
+/// An ancestor may supply a config that changes discovery without changing the
+/// checkout. Look only at directory entry names. An unreadable folder is uncertain.
+fn plain_parents(root: &Path, scan: Scan) -> bool {
+    root.ancestors().skip(1).all(|parent| {
+        let Ok(mut entries) = std::fs::read_dir(parent) else {
+            return false;
+        };
+        entries.all(|entry| {
+            entry.is_ok_and(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|name| !scan.parent_config(name))
+            })
+        })
+    })
+}
+
+/// The key's environment includes target variables as well as inherited ones. Runtime
+/// options can change discovery and install loaders before any source is read.
+fn standard(suite: &Suite, env: &[(OsString, OsString)]) -> bool {
+    let runtime: &[&str] = match suite.tool {
+        SuiteTool::Pytest { .. } => &["PYTHON", "PYTEST_"],
+        _ => &[
+            "NODE_", "BUN_", "TS_NODE_", "TSX_", "JEST_", "VITE_", "VITEST_", "BABEL_",
+        ],
+    };
     suite.launcher.is_empty()
         && suite.args.is_empty()
         && suite.paths.is_empty()
         && (suite.executable.is_none() || matches!(suite.tool, SuiteTool::Pytest { .. }))
-        && !env.iter().any(|(key, value)| {
-            !value.is_empty() && custom.iter().any(|name| name.eq_ignore_ascii_case(key))
+        && env.iter().all(|(key, _)| {
+            let key = key.to_ascii_uppercase();
+            key.to_str()
+                .is_some_and(|name| !runtime.iter().any(|prefix| name.starts_with(prefix)))
         })
 }

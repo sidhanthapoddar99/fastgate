@@ -65,28 +65,32 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
-#[cfg(unix)]
-#[test]
-#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
-fn another_package_in_the_environment_runs_the_suite_again() {
+/// A copy of the runner fixture where a test can change installed packages.
+fn copy_environment(home: &Path) -> PathBuf {
     let python = PathBuf::from(std::env::var("FG_PYTEST_PYTHON").expect(NEEDS));
-    // Beside the checkout, as Poetry and others keep it, so no look at the checkout finds it.
-    let beside = tempfile::tempdir().expect("a folder");
-    let home = beside.path().join("venv");
     let given = python.ancestors().nth(2).expect("an environment");
     copy(&given.join("lib"), &home.join("lib"));
     fs::copy(given.join("pyvenv.cfg"), home.join("pyvenv.cfg")).expect("a copy");
     fs::create_dir(home.join("bin")).expect("a folder");
     let real = python.canonicalize().expect("a Python");
     std::os::unix::fs::symlink(real, home.join("bin/python")).expect("a link");
-    let keys = format!("executable = '{}'\n", home.join("bin/python").display());
-    let suite = Suite::of(&keys, &[("test_a.py", "def test_one():\n    pass\n")]);
     let lib = fs::read_dir(home.join("lib")).expect("a folder").next();
-    let site = lib
-        .expect("a version")
+    lib.expect("a version")
         .expect("an entry")
         .path()
-        .join("site-packages");
+        .join("site-packages")
+}
+
+#[cfg(unix)]
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn another_package_in_the_environment_runs_the_suite_again() {
+    // Beside the checkout, as Poetry and others keep it, so no look at the checkout finds it.
+    let beside = tempfile::tempdir().expect("a folder");
+    let home = beside.path().join("venv");
+    let site = copy_environment(&home);
+    let keys = format!("executable = '{}'\n", home.join("bin/python").display());
+    let suite = Suite::of(&keys, &[("test_a.py", "def test_one():\n    pass\n")]);
 
     suite.run(&[]).reused(false, "the first run");
     suite.run(&[]).reused(true, "nothing changed");
@@ -138,85 +142,4 @@ fn settings_above_the_checkout_count_until_it_has_its_own() {
         .reused(true, "nobody reads those above now");
 }
 
-#[test]
-#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
-fn reads_table_counts_transitive_imports_and_package_initializers() {
-    let suite = Suite::new(&[
-        (".fastgate/reads.toml", "[python]\npy = []\n"),
-        (
-            "test_a.py",
-            "from app.api import value\ndef test_value(): assert value == 1\n",
-        ),
-        ("app/__init__.py", ""),
-        ("app/api.py", "from .value import value\n"),
-        ("app/value.py", "value = 1\n"),
-        ("unused.py", "value = 2\n"),
-        ("notes.md", "old"),
-    ]);
-    suite.run(&[]).reused(false, "a fresh pass");
-    suite.write("notes.md", "new");
-    suite.write("unused.py", "value = 3\n");
-    suite.run(&[]).reused(true, "no test reaches the edit");
-    suite.write("app/__init__.py", "flag = True\n");
-    suite.run(&[]).reused(false, "an initializer");
-    suite.write("app/value.py", "value = 100\n");
-    assert_eq!(suite.run(&[]).exit, 1);
-}
-
-#[test]
-#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
-fn reads_table_never_hides_a_data_read_behind_an_import() {
-    let suite = Suite::new(&[
-        (".fastgate/reads.toml", "[python]\n'*' = []\n"),
-        (
-            "test_a.py",
-            "from app import read\ndef test_data(): assert read() == 'ok'\n",
-        ),
-        ("app.py", "def read(): return open('data.txt').read()\n"),
-        ("data.txt", "ok"),
-        ("notes.md", "old"),
-    ]);
-    suite.run(&[]).reused(false, "a fresh pass");
-    suite.run(&[]).reused(true, "no change");
-    suite.write("notes.md", "new");
-    suite.run(&[]).reused(false, "an uncertain read");
-    suite.write("data.txt", "broken");
-    assert_eq!(suite.run(&[]).exit, 1);
-}
-
-#[test]
-#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
-fn reads_table_keeps_pytest_text_doctests() {
-    let suite = Suite::new(&[
-        (".fastgate/reads.toml", "[python]\npy = []\n"),
-        ("test_a.py", "def test_a(): pass\n"),
-        ("test-example.txt", ">>> 1 + 1\n2\n"),
-    ]);
-    suite.run(&[]).reused(false, "a fresh pass");
-    suite.run(&[]).reused(true, "unchanged");
-    suite.write("test-example.txt", ">>> 1 + 1\n3\n");
-    let ran = suite.run(&[]);
-    assert_eq!(ran.exit, 1, "{}", ran.doc);
-}
-
-#[test]
-#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
-fn reads_table_plugin_environment_can_load_another_file() {
-    let suite = Suite::with(
-        "env = { PYTEST_PLUGINS = 'helper' }",
-        &[
-            (".fastgate/reads.toml", "[python]\npy = []\n"),
-            ("test_a.py", "def test_a(): pass\n"),
-            ("helper.py", "def pytest_sessionstart(session): pass\n"),
-            ("notes.md", "old"),
-        ],
-    );
-    suite.run(&[]).reused(false, "a fresh pass");
-    suite.write("notes.md", "new");
-    suite.run(&[]).reused(false, "custom plugin");
-    suite.write(
-        "helper.py",
-        "def pytest_sessionstart(session): raise Exception('broken')\n",
-    );
-    assert_ne!(suite.run(&[]).exit, 0);
-}
+mod reads_table;

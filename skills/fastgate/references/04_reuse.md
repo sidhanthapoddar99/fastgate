@@ -204,7 +204,9 @@ An entry promises that the suite, including its dependencies and installed plugi
 
 The import scan can add files to that list. It counts default test names across the checkout, their imports, possible matches for ambiguous names, package settings and lockfiles. An edit to an existing unrelated source file or document can then leave the whole pass in place. File names still count everywhere. Git-ignored files keep their usual checks.
 
-This applies to simple suites using default discovery and `cache-inputs = "auto"`. A wrapper, step, launcher, custom arguments or explicit test paths keep the whole checkout counting. So do setup files, custom test configuration, path aliases, dynamic imports, apparent file reads, unsupported import syntax, links, ignored sources or an incomplete scan. A warning sign anywhere in the project's sources can be enough, even in a comment. No test is skipped individually.
+Narrowing applies to a small subset of suites using default discovery at the checkout root and `cache-inputs = "auto"`. The scan accepts plain local Python imports, simple definitions, assignments and assertions without calls. For web tests it accepts static imports, simple constants and basic test and expectation calls. Other syntax, even in an unrelated source, keeps every file counting.
+
+The whole checkout also counts with a wrapper, prerequisite step, launcher, custom arguments or test paths, another working directory, runtime environment overrides, links, ignored sources, incomplete input or a setup file. The scan checks parent directories for settings that can change discovery. A Python environment with a path hook or a `pytest11` plugin, including pytest-xdist, keeps every file counting. No test is skipped individually.
 
 ## Targets that always run
 

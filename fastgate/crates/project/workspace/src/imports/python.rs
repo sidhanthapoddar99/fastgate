@@ -16,6 +16,17 @@ use text::wide;
 mod names;
 mod text;
 
+/// The files that pytest takes its settings from in a folder, the first found first.
+pub const CONFIGS: [&str; 7] = [
+    "pytest.toml",
+    ".pytest.toml",
+    "pytest.ini",
+    ".pytest.ini",
+    "pyproject.toml",
+    "tox.ini",
+    "setup.cfg",
+];
+
 const TEST_FOLDERS: [&str; 2] = ["test", "tests"];
 
 /// Whether the scan needs the bytes of this file.
