@@ -27,8 +27,6 @@ pub struct Ctx<'a> {
     /// Every file git tracks or would add under the root, relative to it. A listed file that is
     /// gone from disk is left out of every run.
     pub project_files: &'a [String],
-    /// Every tracked name, including tracked files absent from disk.
-    pub tracked_files: &'a [String],
     /// The cores this unit's tool may use.
     pub threads: usize,
     /// How long one tool process may run.
@@ -246,16 +244,12 @@ impl Watch {
             configs,
             names,
         } = WatchPaths::of(unit, ctx.root, paths, ctx.project_files)?;
-        let before = Snapshot::take(
-            ctx.root,
-            ctx.tracked_files.iter().chain(&names).chain(
-                crate::tools::reads_project_files(unit.tool)
-                    .then_some(ctx.project_files)
-                    .into_iter()
-                    .flatten(),
-            ),
-        )
-        .map_err(|why| invoke::unreadable(unit, &why))?;
+        // A unit watches only what it names, or every project file when its tool reads them all.
+        // The command's baseline holds every tracked file, and the command compares them all again
+        // after its last unit, so an edit elsewhere still stops its verdict.
+        let every = crate::tools::reads_project_files(unit.tool).then_some(ctx.project_files);
+        let before = Snapshot::take(ctx.root, names.iter().chain(every.into_iter().flatten()))
+            .map_err(|why| invoke::unreadable(unit, &why))?;
         if let Some(baseline) = ctx.control.publication_baseline
             && (baseline.units.get(&unit.name) != Some(&names)
                 || !before.changed_since(&baseline.identities).is_empty())
@@ -303,16 +297,25 @@ impl Watch {
     }
 
     /// `Err` when a file the tool read, or a config it reads for them, was not seen before it
-    /// started.
+    /// started: by the unit, or by the command's baseline, which the command compares again after
+    /// its last unit.
     pub fn require(&self, unit: &Unit, ctx: &Ctx<'_>, files: &[String]) -> invoke::Result<()> {
         let configs = if whole_inputs_known(unit.tool) {
             BTreeSet::new()
         } else {
             observed_configs(unit, ctx.root, files)?
         };
-        if files.iter().any(|file| !self.before.has_file(file))
-            || configs.iter().any(|config| !self.before.contains(config))
-        {
+        let baseline = ctx
+            .control
+            .publication_baseline
+            .map(|seen| &seen.identities);
+        let file = |file: &String| {
+            self.before.has_file(file) || baseline.is_some_and(|seen| seen.has_file(file))
+        };
+        let config = |config: &String| {
+            self.before.contains(config) || baseline.is_some_and(|seen| seen.contains(config))
+        };
+        if !files.iter().all(file) || !configs.iter().all(config) {
             return Err(invoke::unreadable(
                 unit,
                 "a native input had no pre-launch observation",

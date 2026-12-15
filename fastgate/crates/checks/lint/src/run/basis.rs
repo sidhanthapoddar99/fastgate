@@ -70,7 +70,6 @@ fn words(unit: &Unit, root: &Path, programs: &[PathBuf]) -> Option<Vec<String>> 
     let ctx = Ctx {
         root,
         project_files: &[],
-        tracked_files: &[],
         threads: 1,
         limit: Duration::ZERO,
         control: Control::default(),

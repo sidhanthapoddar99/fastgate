@@ -764,7 +764,6 @@ fn individually_small_oxlint_batches_can_exhaust_the_combined_report_budget() {
         Ctx {
             root: p.root(),
             project_files: &p.files,
-            tracked_files: &p.files,
             threads: 1,
             limit: std::time::Duration::from_secs(30),
             control: Control {

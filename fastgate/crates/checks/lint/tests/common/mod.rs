@@ -111,7 +111,6 @@ impl Project {
             Ctx {
                 root: self.root(),
                 project_files: &self.files,
-                tracked_files: &self.files,
                 threads: 1,
                 limit,
                 control: Default::default(),
@@ -124,7 +123,6 @@ impl Project {
         let ctx = Ctx {
             root: self.root(),
             project_files: &self.files,
-            tracked_files: &self.files,
             threads: cores,
             limit: Duration::from_secs(30),
             control: Default::default(),

@@ -257,7 +257,6 @@ fn change_during_mypy_authorization(
         Ctx {
             root: p.root(),
             project_files: &p.files,
-            tracked_files: &p.files,
             threads: 1,
             limit: std::time::Duration::from_secs(30),
             control: Control {
@@ -269,4 +268,22 @@ fn change_during_mypy_authorization(
     );
     assert_eq!(handoffs.into_inner(), 2);
     (p, result)
+}
+
+/// A unit looks only at the files it names. Every other tracked file is the command's to watch.
+#[test]
+fn a_unit_looks_at_no_tracked_file_outside_its_names() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut p = Project::new(Tool::Ruff, &[("app/pkg/a.py", "x = 1\n")]);
+    p.put("docs/closed/note.md", "one\n");
+    let closed = p.root().join("docs/closed");
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::read_dir(&closed).is_ok() {
+        // This user reads through the closed mode, so no lookup there can fail.
+        std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let result = p.run(&p.unit(Tool::Ruff, &["pkg"], &[]));
+    std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
 }

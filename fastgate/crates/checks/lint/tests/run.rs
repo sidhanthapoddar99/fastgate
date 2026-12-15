@@ -100,7 +100,6 @@ fn in_one_command(p: &Project, units: &[&Unit], receipts: &FileReceipts) -> Vec<
     let ctx = Ctx {
         root: p.root(),
         project_files: &p.files,
-        tracked_files: &p.files,
         threads: 1,
         limit: Duration::from_secs(30),
         control: Control {

@@ -32,3 +32,16 @@ fn a_check_that_ends_fg9013_leaves_no_pass_for_the_next_one() {
     fs::set_permissions(&log, fs::Permissions::from_mode(0o644)).unwrap();
     project.settled("py", "the window could not be read");
 }
+
+/// A unit watches only the files it names. A tracked file that no unit names, edited while one
+/// runs, still stops the verdict, and that check keeps no pass.
+#[test]
+fn a_tracked_file_outside_every_unit_that_changes_while_one_runs_stops_the_verdict() {
+    let project = Project::new();
+    project.write(".git/during", "echo two >> ../notes.md\n");
+    let (doc, exit) = project.check("ts");
+    assert_eq!(exit, 3, "{doc}");
+    assert_eq!(doc["diagnostics"][0]["code"], "FG9013", "{doc}");
+    project.write(".git/during", "true\n");
+    project.settled("ts", "a file outside every unit changed during the check");
+}

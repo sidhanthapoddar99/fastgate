@@ -295,7 +295,6 @@ fn check_context<'a>(
     fastgate_lint::Ctx {
         root: &loaded.root,
         project_files: &pick.files,
-        tracked_files: &pick.tracked,
         threads,
         limit: fastgate_workspace::config::DEFAULT_TIMEOUT,
         control: fastgate_lint::Control {
