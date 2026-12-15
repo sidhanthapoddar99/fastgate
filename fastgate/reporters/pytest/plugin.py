@@ -34,7 +34,7 @@ class Plugin:
         self.cases, self.worker = job.get("cases"), job.get("worker")
         self.skip = set(job.get("skip") or ())
         self.holds, self.until, self.cap = job.get("holds"), set(job.get("until") or ()), job.get("cap")
-        self.ends, self.told = job.get("ends"), None
+        self.ends, self.told, self.near = job.get("ends"), None, job.get("near")
         self.stderr = os.dup(2)  # pytest puts a file in the place of the first one.
         self.numbers, self.keys, self.open, self.origins = {}, {}, {}, set()
         # Per file: planned cases that have not ended, seconds spent, fixture names its cases use.
@@ -132,7 +132,7 @@ class Plugin:
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(self, config, items):
         mine = [(self.key(item), item) for item in items]
-        mine = [(key, item) for key, item in mine if self.owns(key[0])]
+        mine = self.nearest_first([(key, item) for key, item in mine if self.owns(key[0])])
         if self.cases is not None:
             asked = {tuple(case) for case in self.cases}
             config.hook.pytest_deselected(items=[item for key, item in mine if key not in asked])
@@ -151,6 +151,12 @@ class Plugin:
         if self.until:
             mine = mine[: max((n for n, (key, _) in enumerate(mine, 1) if key[0] in self.until), default=0)]
         items[:] = [item for _, item in mine]
+
+    def nearest_first(self, mine):
+        """The files nearest the change first, when fastgate's scan has said which. The sort is
+        stable, so files as near as each other, and those it does not reach, keep their order."""
+        steps = nearest(self.near) if self.near else {}
+        return sorted(mine, key=lambda pair: steps.get(pair[0][0], float("inf"))) if steps else mine
 
     def key(self, item):
         """The file and the rest of the ID, from pytest's own nodes and never by a cut at `::`."""
@@ -324,6 +330,20 @@ class Plugin:
             self.end_file(file, False)
         self.modules(None)
         self.send("end", lines=self.lines, left=left)
+
+
+def nearest(path):
+    """The steps from each test file to the change, once fastgate's scan has said them. A file it
+    has not said yet, or cannot read, orders nothing, because the order only makes a failure show
+    sooner."""
+    try:
+        with opened(path, encoding="utf-8") as file:
+            steps = loads(file.read())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(steps, dict):
+        return {}
+    return {file: n for file, n in steps.items() if isinstance(n, int)}
 
 
 def origin(module):

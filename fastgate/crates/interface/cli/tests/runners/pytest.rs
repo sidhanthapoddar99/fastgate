@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 mod early;
 mod groups;
 mod measured;
+mod near;
 mod order;
 mod reuse;
 mod settings;
@@ -77,10 +78,19 @@ impl Suite {
         self.start(self.0.dir.path(), args)
     }
 
+    /// A run of the targets that the changes since `base` reach.
+    fn changed(&self, base: &str) -> Ran {
+        let words = ["run", "--json", "--no-fail-fast", "--changed", base];
+        self.launch(self.0.dir.path(), &words)
+    }
+
     fn start(&self, root: &Path, args: &[&str]) -> Ran {
+        self.launch(root, &[&["run", "py", "--json"], args].concat())
+    }
+
+    fn launch(&self, root: &Path, words: &[&str]) -> Ran {
         let mut fastgate = self.0.kept_command();
-        let words = ["run", "py", "--json"];
-        let fastgate = fastgate.current_dir(root).args(words).args(args);
+        let fastgate = fastgate.current_dir(root).args(words);
         let out = fastgate.output().expect("fastgate");
         let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|why| {
             panic!(

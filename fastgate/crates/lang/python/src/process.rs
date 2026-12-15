@@ -148,6 +148,11 @@ impl<'a> Bench<'a> {
         Ok(all)
     }
 
+    /// Where a scan of the run's change writes how near each test file stands.
+    pub(crate) fn near(&self) -> PathBuf {
+        self.files.path().join("near")
+    }
+
     fn ready(&self, job: &Job) -> fastgate_diag::Result<Ready> {
         let index = self.started.replace(self.started.get() + 1);
         let file = |kind: &str| self.files.path().join(format!("{kind}-{index}"));

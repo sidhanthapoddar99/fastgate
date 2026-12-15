@@ -127,10 +127,11 @@ impl PytestRunner<'_> {
         let install = search.installs_pytest(&python);
         let bench = Bench::new(ctx, self.suite, python)?;
         let mut records = Records::load(self.records, ctx.target);
-        let mut jobs = match (self.schedule, filter) {
-            (Schedule::Around(cases), _) => vec![plan::around(ctx.root, cases)],
-            (_, Some(filter)) => vec![plan::filtered(ctx.root, filter)],
-            (_, None) => self.plan(ctx, &records),
+        // The scan of the change ends with the run, before the bench's folder goes.
+        let (mut jobs, _near) = match (self.schedule, filter) {
+            (Schedule::Around(cases), _) => (vec![plan::around(ctx.root, cases)], None),
+            (_, Some(filter)) => (vec![plan::filtered(ctx.root, filter)], None),
+            (_, None) => self.plan(ctx, &records, &bench.near()),
         };
         let mut split = jobs.len() > 1;
         let (mut done, mut watched) = self.processes(&bench, &records, jobs, tally)?;

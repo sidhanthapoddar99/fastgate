@@ -15,13 +15,14 @@ Reads a project's and the machine's config, finds its targets in its manifests, 
 | `git` | `Repo` (`open`, `changed`, `changed_since`, `changed_inventory`, `tracked`, `files`, `ignores`, `common_dir`, `linked`, `head`, `merge_base`), `in_a_checkout`, `Changed`, `Inventory`, `Inherited`, and `Worktree` and `Target`, what a `--git` name means. git runs as a child, so its answers match a person's |
 | `init` | `targets`, `Target`, `TargetConfig`: targets found in Cargo, Node and Python manifests without running any tool |
 | `check` | `Unit`, `Tool`, `Mode`, `Discovery` and `paths`: one lint, format or typecheck unit, which arguments fastgate keeps for itself, and its declared path operands |
+| `imports` | `Sources`, `python::scan`, `js::scan` and `Reach`: which code files each Python or JavaScript test file can reach, read from the text of the files the caller gives, with no parser and no I/O. `Reach::chain` gives a shortest way from a test to a file and `Reach::nearest` its steps. It may name too many files, never too few, and a test it cannot follow reaches everything |
 
 ## Depends on
 
 - `fastgate-base`, for the amount and duration parsers and their schema patterns, the `FASTGATE_*` variable names, file identities for the folders an include glob walks, the path glob dialect, the secret-name rule, and `launch`, which starts git.
 - `fastgate-diag`, because every config, selection and git fault is a `Diagnostic` with a stable code.
 - `globset`, the one glob engine for rules, includes and path operands; path globs compile through `fastgate_base::glob::path`.
-- `toml`, `jsonc-parser` and `serde_json`, for the TOML files, the strict JSON extra file and the JSON views.
+- `toml`, `jsonc-parser` and `serde_json`, for the TOML files, the strict JSON extra file, the JSON views and the `package.json` and `tsconfig.json` files the import scan reads.
 - `serde` and `schemars`, to read the typed keys and generate the JSON Schemas from them. schemars, and `config::explain` and `config::schema` with it, build only with the `schema` feature. It is on by default for this crate's own tests; the workspace takes this crate without it, and the CLI turns it on.
 - `tempfile`, for the copy of the index that git reads, so the checkout's own index is never written.
 - `libc` and `rustix` (Unix), to open a config file or manifest without waiting on a pipe or following a link.

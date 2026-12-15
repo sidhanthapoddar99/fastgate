@@ -2,6 +2,8 @@
 
 use super::PytestRunner;
 use crate::groups::groups;
+use crate::is_test_file;
+use crate::near::{Change, Near};
 use crate::process::Job;
 use crate::records::{FileRecord, Records};
 use fastgate_run::CaseId;
@@ -58,8 +60,8 @@ fn file_and_name<'a>(root: &Path, id: &'a str) -> (&'a str, &'a str) {
 }
 
 /// One job per group. The first takes every file that no other has, so a file that nobody listed
-/// still runs.
-fn split(groups: Vec<Vec<String>>) -> Vec<Job> {
+/// still runs. `near` is the file each reads its order from, when the run has a change.
+fn split(groups: Vec<Vec<String>>, near: Option<&Path>) -> Vec<Job> {
     let count = groups.len();
     let others = groups.iter().skip(1).flatten().cloned().collect();
     let mut jobs: Vec<_> = groups.into_iter().map(Job::only).collect();
@@ -69,16 +71,39 @@ fn split(groups: Vec<Vec<String>>) -> Vec<Job> {
     };
     for (index, job) in jobs.iter_mut().enumerate() {
         job.worker = Some((index, count));
+        job.near = near.map(Path::to_owned);
     }
     jobs
 }
 
+/// Starts the scan that places the test files of `groups` against the run's change.
+fn scan(ctx: &RunCtx<'_>, records: &Records, groups: &[Vec<String>], file: &Path) -> Option<Near> {
+    if ctx.changed.is_empty() {
+        return None;
+    }
+    let needs = records.files.iter();
+    let needs = needs.filter_map(|(file, record)| Some((file.clone(), record.needs.clone()?)));
+    let change = Change {
+        root: ctx.root.to_owned(),
+        changed: ctx.changed.to_vec(),
+        tests: groups.iter().flatten().cloned().collect(),
+        needs: needs.collect(),
+    };
+    Some(Near::start(change, file.to_owned()))
+}
+
 impl PytestRunner<'_> {
     /// The processes of a run of every case, side by side. One plain pytest when groups save
-    /// nothing or do not work for the project.
-    pub(super) fn plan(&self, ctx: &RunCtx<'_>, records: &Records) -> Vec<Job> {
+    /// nothing or do not work for the project. Groups start the test files nearest the run's
+    /// change first, from the scan this starts, which writes its answer to `near`.
+    pub(super) fn plan(
+        &self,
+        ctx: &RunCtx<'_>,
+        records: &Records,
+        near: &Path,
+    ) -> (Vec<Job>, Option<Near>) {
         let width = test_width(self.suite.threads, ctx.width);
-        let whole = vec![Job::default()];
+        let whole = (vec![Job::default()], None);
         if !self.split || width < 2 || records.alone.is_some() || records.clash.is_some() {
             return whole;
         }
@@ -87,10 +112,11 @@ impl PytestRunner<'_> {
             false => groups(&records.files, records.start, width, &records.groups),
         };
         if groups.len() < 2 {
-            whole
-        } else {
-            split(groups)
+            return whole;
         }
+        let scan = scan(ctx, records, &groups, near);
+        let file = scan.as_ref().map(|_| near);
+        (split(groups, file), scan)
     }
 
     /// The files that look like tests, before any run has said which are. A wrong guess costs
@@ -101,12 +127,8 @@ impl PytestRunner<'_> {
         let files = Repo::open(ctx.root).and_then(|repo| repo.files());
         let mut costs = BTreeMap::new();
         for name in files.unwrap_or_default() {
-            let (path, last) = (
-                ctx.root.join(&name),
-                name.rsplit('/').next().unwrap_or(&name),
-            );
-            let test =
-                last.starts_with("test_") && last.ends_with(".py") || last.ends_with("_test.py");
+            let path = ctx.root.join(&name);
+            let test = is_test_file(&name);
             let asked = places.is_empty() && path.starts_with(cwd)
                 || places.iter().any(|place| path.starts_with(place));
             if test && asked {

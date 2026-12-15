@@ -1,0 +1,287 @@
+//! The graph of one scan and what each test reaches in it.
+
+use super::{Paths, Sources};
+use std::collections::{BTreeMap, HashSet, VecDeque};
+use std::fmt;
+
+/// Why one file leads to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Why {
+    /// An import statement or call.
+    Import,
+    /// A text that names the file, a folder above it, or its module.
+    Names,
+    /// Python runs a package's `__init__.py` before anything in it.
+    Package,
+    /// pytest loads each `conftest.py` above a test.
+    Conftest,
+    /// The test tool loads it for every test below it, such as a config or setup file.
+    Setup,
+    /// A test starts a program, which can be any code of its package and of what that depends on.
+    Starts,
+    /// The package's entry is a build output, so the code behind it counts.
+    Builds,
+}
+
+impl fmt::Display for Why {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Import => "imports",
+            Self::Names => "names",
+            Self::Package => "is in the package of",
+            Self::Conftest => "runs under",
+            Self::Setup => "is set up by",
+            Self::Starts => "starts a program, so it can run",
+            Self::Builds => "loads a build of",
+        })
+    }
+}
+
+/// One step of the way from a test to a file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    pub from: String,
+    /// The line that says so, or 0 when a rule does.
+    pub line: usize,
+    pub why: Why,
+    pub to: String,
+}
+
+#[derive(Clone, Copy)]
+struct Edge {
+    to: usize,
+    line: usize,
+    why: Why,
+}
+
+/// A place whose files nobody can name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wide {
+    pub file: String,
+    pub line: usize,
+    pub why: &'static str,
+}
+
+/// Nodes are the files by number, and after them the groups of files that a rule joins.
+pub(crate) struct Graph {
+    edges: Vec<Vec<Edge>>,
+    known: HashSet<(usize, usize)>,
+    wide: BTreeMap<usize, (usize, &'static str)>,
+    /// The build output that stands behind a group.
+    built: BTreeMap<usize, String>,
+    groups: Vec<String>,
+}
+
+impl Graph {
+    pub(super) fn new(nodes: usize) -> Self {
+        Self {
+            edges: vec![Vec::new(); nodes],
+            known: HashSet::new(),
+            wide: BTreeMap::new(),
+            built: BTreeMap::new(),
+            groups: Vec::new(),
+        }
+    }
+
+    pub(super) fn edge(&mut self, from: usize, to: usize, line: usize, why: Why) {
+        if from != to && self.known.insert((from, to)) {
+            self.edges[from].push(Edge { to, line, why });
+        }
+    }
+
+    pub(super) fn widen(&mut self, node: usize, line: usize, why: &'static str) {
+        self.wide.entry(node).or_insert((line, why));
+    }
+
+    pub(super) fn build(&mut self, node: usize, output: String) {
+        self.built.insert(node, output);
+    }
+
+    /// A node for a group of files, which a person sees as `name`.
+    pub(super) fn group(&mut self, name: String) -> usize {
+        self.groups.push(name);
+        self.edges.push(Vec::new());
+        self.edges.len() - 1
+    }
+
+    /// Every node that `starts` lead to, each with the edge it was first found by.
+    fn walk(&self, starts: &[usize]) -> Vec<Option<(usize, Edge)>> {
+        let mut found: Vec<Option<(usize, Edge)>> = vec![None; self.edges.len()];
+        let mut next: VecDeque<usize> = starts.iter().copied().collect();
+        for &at in starts {
+            found[at] = Some((
+                at,
+                Edge {
+                    to: at,
+                    line: 0,
+                    why: Why::Import,
+                },
+            ));
+        }
+        while let Some(from) = next.pop_front() {
+            for edge in &self.edges[from] {
+                if found[edge.to].is_none() {
+                    found[edge.to] = Some((from, *edge));
+                    next.push_back(edge.to);
+                }
+            }
+        }
+        found
+    }
+}
+
+/// What each test file reaches.
+pub struct Reach {
+    paths: Paths,
+    graph: Graph,
+    code: Vec<bool>,
+    tests: BTreeMap<String, Reached>,
+    always: Reached,
+}
+
+struct Reached {
+    start: Vec<usize>,
+    /// One bit per file.
+    files: Vec<u64>,
+    wide: Option<Wide>,
+    built: Vec<String>,
+}
+
+impl Reach {
+    pub(super) fn new(sources: &Sources<'_>, paths: Paths, graph: Graph, code: Vec<bool>) -> Self {
+        let mut reach = Self {
+            always: Reached {
+                start: Vec::new(),
+                files: Vec::new(),
+                wide: None,
+                built: Vec::new(),
+            },
+            tests: BTreeMap::new(),
+            paths,
+            graph,
+            code,
+        };
+        reach.always = reach.reached(sources.always.iter().collect());
+        for test in &sources.tests {
+            let starts = std::iter::once(test).chain(&sources.always).collect();
+            reach.tests.insert(test.clone(), reach.reached(starts));
+        }
+        reach
+    }
+
+    fn reached(&self, starts: Vec<&String>) -> Reached {
+        let at = |path: &&String| self.paths.at(path);
+        let unknown = starts.iter().find(|path| at(path).is_none());
+        let unknown = unknown.map(|path| Wide {
+            file: (*path).clone(),
+            line: 0,
+            why: "the file is not known",
+        });
+        let start: Vec<usize> = starts.iter().filter_map(at).collect();
+        let found = self.graph.walk(&start);
+        let hit = |node: &usize| found[*node].is_some();
+        let mut wide = self.graph.wide.iter().filter(|(node, _)| hit(node));
+        let wide = wide.next().map(|(node, (line, why))| Wide {
+            file: self.paths.names[*node].clone(),
+            line: *line,
+            why,
+        });
+        let wide = unknown.or(wide);
+        let mut files = vec![0; self.code.len().div_ceil(64)];
+        for at in (0..self.code.len()).filter(|at| self.code[*at] && hit(at)) {
+            files[at / 64] |= 1 << (at % 64);
+        }
+        let built = self
+            .graph
+            .built
+            .iter()
+            .filter(|(node, _)| hit(node))
+            .map(|(_, out)| out.clone());
+        Reached {
+            start,
+            files,
+            wide,
+            built: built.collect(),
+        }
+    }
+
+    /// The code files that a change to which must run the test again. A test that no scan knows,
+    /// or that is wide, gets all of them.
+    pub fn files(&self, test: &str) -> impl Iterator<Item = &str> {
+        let reached = self.tests.get(test);
+        let bits = reached
+            .filter(|reached| reached.wide.is_none())
+            .map(|reached| &reached.files);
+        self.among(bits)
+    }
+
+    /// The files that every test loads. They belong to all tests, also when one test names them.
+    pub fn everywhere(&self) -> impl Iterator<Item = &str> {
+        self.among((self.always.wide.is_none()).then_some(&self.always.files))
+    }
+
+    fn among(&self, bits: Option<&Vec<u64>>) -> impl Iterator<Item = &str> {
+        let bits = bits.cloned();
+        let taken = move |at: usize| {
+            bits.as_ref()
+                .is_none_or(|bits| bits[at / 64] >> (at % 64) & 1 == 1)
+        };
+        let code = self
+            .code
+            .iter()
+            .enumerate()
+            .filter(move |(at, code)| **code && taken(*at));
+        code.map(|(at, _)| self.paths.names[at].as_str())
+    }
+
+    /// Why the test reaches everything, when it does.
+    pub fn wide(&self, test: &str) -> Option<&Wide> {
+        self.tests.get(test)?.wide.as_ref()
+    }
+
+    /// Build outputs the test loads. Git ignores them, so their content joins the test's key.
+    pub fn built(&self, test: &str) -> &[String] {
+        self.tests.get(test).map_or(&[], |reached| &reached.built)
+    }
+
+    /// A shortest way from a test to a file, for the person who asks why the test ran.
+    pub fn chain(&self, test: &str, file: &str) -> Option<Vec<Step>> {
+        let found = self.graph.walk(&self.tests.get(test)?.start);
+        let files = self.paths.names.len();
+        let name = |node: usize| match node.checked_sub(files) {
+            Some(group) => self.graph.groups[group].clone(),
+            None => self.paths.names[node].clone(),
+        };
+        let back = back(&found, self.paths.at(file)?)?;
+        let steps = back.into_iter().rev().map(|(from, edge)| Step {
+            from: name(from),
+            line: edge.line,
+            why: edge.why,
+            to: name(edge.to),
+        });
+        Some(steps.collect())
+    }
+
+    /// The fewest steps from a test to one of `files` along the ways the scan knows, with 0 for the
+    /// test itself. Nothing when the test is not known or no known way leads to any of them.
+    pub fn nearest<'f>(
+        &self,
+        test: &str,
+        files: impl IntoIterator<Item = &'f str>,
+    ) -> Option<usize> {
+        let found = self.graph.walk(&self.tests.get(test)?.start);
+        let steps = |file: &str| Some(back(&found, self.paths.at(file)?)?.len());
+        files.into_iter().filter_map(steps).min()
+    }
+}
+
+/// The edges of the way a walk found to `at`, from `at` back to where the walk began, or nothing
+/// when the walk did not reach it.
+fn back(found: &[Option<(usize, Edge)>], mut at: usize) -> Option<Vec<(usize, Edge)>> {
+    let mut edges = Vec::new();
+    while let Some((from, edge)) = found[at].filter(|(from, _)| *from != at) {
+        edges.push((from, edge));
+        at = from;
+    }
+    found[at].map(|_| edges)
+}
