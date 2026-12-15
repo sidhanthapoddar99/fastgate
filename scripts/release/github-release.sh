@@ -3,11 +3,12 @@
 # workflow ends with it after its publish step, so a tag exists only for a version that was published
 # (the project-release skill).
 #
-#   bash scripts/release/github-release.sh <part> [--changelog <file>] [--not-latest] [<file to attach>…]
+#   bash scripts/release/github-release.sh <part> [--changelog <file>] [--notes-add <file>] [--not-latest] [<file to attach>…]
 #
 # The tag is `versions.sh --tag <part>`, on the commit RELEASE_SHA names. The new-release path
 # also runs the full uncached gate on that exact checkout. The text is the version's
-# section of the changelog (notes.sh), or the notes GitHub writes from the commits when it has none.
+# section of the changelog (notes.sh), or the notes GitHub writes from the commits when it has none;
+# --notes-add puts a file's text before either, such as which systems the release covers.
 # A release that already exists is left as it is, and its files are not looked for, so a rerun
 # changes nothing. --not-latest keeps the repository's "Latest" badge where it is, for a part that is
 # not the main product, and a version lower than one the part has tagged already never takes it, so
@@ -22,14 +23,16 @@ source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/../common/_lib.sh"; 
 source "$CTL_ROOT/scripts/worktree/_git.sh"
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 
-part="" changelog="" latest=1 files=()
+part="" changelog="" add="" latest=1 files=()
 while (( $# )); do case "$1" in
   --changelog) [[ -n ${2:-} ]] || die "--changelog needs a file"; changelog="$2"; shift ;;
+  --notes-add) [[ -n ${2:-} ]] || die "--notes-add needs a file"; add="$2"; shift ;;
   --not-latest) latest=0 ;;
   -*) die "unknown flag $1" ;;
   *) if [[ -z $part ]]; then part="$1"; else files+=("$1"); fi ;;
 esac; shift; done
-[[ -n $part ]] || die "usage: github-release.sh <part> [--changelog <file>] [--not-latest] [<file>…]"
+[[ -n $part ]] || die "usage: github-release.sh <part> [--changelog <file>] [--notes-add <file>] [--not-latest] [<file>…]"
+[[ -z $add || -f $add ]] || die "$add does not exist, so the notes would lack it"
 for v in GITHUB_REPOSITORY RELEASE_SHA; do [[ -n ${!v:-} ]] || die "$v is not set; the workflow gives RELEASE_SHA the commit the gate passed"; done
 [[ $RELEASE_SHA =~ ^[0-9a-f]{40}$ ]] || die "RELEASE_SHA is not a full commit: $RELEASE_SHA"
 [[ -n ${GH_TOKEN:-} ]] || die "GH_TOKEN is not set; give the step GH_TOKEN: \${{ github.token }} and the job contents: write"
@@ -69,7 +72,13 @@ if [[ -n $changelog ]] || (( $(bash "$here/versions.sh" --parts | wc -l) == 1 ))
   bash "$here/notes.sh" "$version" ${changelog:+"$changelog"} > "$notes"
 fi
 args=(release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$RELEASE_SHA" --title "$part $version")
-if [[ -s $notes ]]; then args+=(--notes-file "$notes"); else args+=(--generate-notes); fi
+if [[ -s $notes ]]; then
+  if [[ -n $add ]]; then { cat "$add"; echo; cat "$notes"; } > "$notes.all"; mv "$notes.all" "$notes"; fi
+  args+=(--notes-file "$notes")
+else
+  # gh puts the text of --notes before the notes it generates.
+  args+=(--generate-notes ${add:+--notes "$(cat "$add")"})
+fi
 (( latest )) || args+=(--latest=false)
 gh "${args[@]}" ${files[@]+"${files[@]}"} >/dev/null || die "gh could not create the release $tag"
 ok "released $tag on $(cut -c1-12 <<<"$RELEASE_SHA")${files[*]:+ with ${#files[@]} files}"

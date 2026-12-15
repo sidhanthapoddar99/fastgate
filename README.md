@@ -317,6 +317,8 @@ cd fastgate/fastgate && cargo build --release --locked
 
 You can also take a file from the [releases](https://github.com/sidhanthapoddar99/fastgate/releases) and check it against `SHA256SUMS`.
 
+A release ships Linux, macOS and Windows as three groups, each on x86_64 and arm64. A group whose build or try failed is left out of that release, and its notes say which job failed. `install.sh` then says so in one line and installs the newest release that has a file for your system, still checked against its `SHA256SUMS`. With `--version`, a version that has no file for your system fails instead.
+
 | System | x86_64 | arm64 | State |
 |---|---|---|---|
 | Linux with systemd 254 or newer, such as Ubuntu 24.04 or newer | ✓ | ✓ | Used every day. Needs a systemd user session, as a normal login has |

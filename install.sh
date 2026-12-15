@@ -6,10 +6,12 @@
 #
 # It picks the file for this system, checks it against the release's SHA256SUMS, starts it once, and
 # only then puts it in place. So a failed download or a wrong file leaves an installed fastgate as it was.
+# A release can lack a system whose build failed; then it installs the newest release that has one.
 # Then, on a terminal, it runs `fastgate setup`, where the person picks the theme and a few settings.
 set -eu
 
 REPO=https://github.com/sidhanthapoddar99/fastgate
+API="https://api.github.com/repos/sidhanthapoddar99/fastgate/releases?per_page=100"
 
 usage() {
   cat <<'H'
@@ -17,9 +19,10 @@ Installs fastgate, or updates it.
 
 Usage: install.sh [--version X.Y.Z] [--to FOLDER] [--yes]
 
-  --version X.Y.Z  the version to install  (default: the newest release)
+  --version X.Y.Z  the version to install  (default: the newest release with a file for this system)
   --to FOLDER      the folder for the program  (default: ~/.local/bin)
-  --from URL       a folder that holds the release's files, in place of GitHub
+  --from URL       a folder laid out as GitHub's releases, in place of GitHub: download/v<version>/
+                   and latest/download/ with the files, and list.json, the list GitHub's API gives
   -y, --yes        ask nothing: skip `fastgate setup`, which keeps the recommended settings
   -h, --help       show this help
 
@@ -69,11 +72,88 @@ fetch() { # <url> <file>
   curl -fsSL --retry 3 -o "$2" "$1" || die "could not download $1"
 }
 
+# 0 when the file came, 1 when the server says it is not there (HTTP 404, or no such local file);
+# any other failure stops the install, because a release that cannot be read is not a missing one.
+probe() { # <url> <file>
+  code=$(curl -sL --retry 3 -w '%{http_code}' -o "$2" "$1") && status=0 || status=$?
+  case $status:$code in
+    0:200|0:000) return 0 ;;
+    0:404|37:*) return 1 ;;
+  esac
+  die "could not download $1"
+}
+
+# The system's family, as the release notes name it.
+family() { # <target>
+  case $1 in *linux*) echo Linux ;; *darwin*) echo macOS ;; *) echo Windows ;; esac
+}
+
+# The folder of one release's files.
+base_of() { # <tag>
+  echo "$releases/download/$1"
+}
+
+# Whether a SHA256SUMS file names the archive.
+names() { # <SHA256SUMS> <archive>
+  awk -v name="$2" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' "$1"
+}
+
+# Every release's tag, the highest version first, from GitHub's list of releases or, with --from,
+# the file `releases` that holds the same list. Only x.y.z tags count, because a tag with a
+# suffix is a try that publishes nothing.
+tags() {
+  if [ -n "$from" ]; then
+    fetch "$from/list.json" "$work/releases"
+  elif [ -n "${GITHUB_TOKEN:-}" ]; then
+    curl -fsSL --retry 3 -H "Authorization: Bearer $GITHUB_TOKEN" -o "$work/releases" "$API" ||
+      die "could not list the releases at $API"
+  else
+    curl -fsSL --retry 3 -o "$work/releases" "$API" ||
+      die "could not list the releases at $API; with GITHUB_TOKEN set, GitHub allows more requests"
+  fi
+  # One JSON token a line, strings whole, so a brace or a key inside a string or a nested object is
+  # never read as a release's own. A release's own keys sit at depth 1; a draft or a prerelease is
+  # left out, whatever the order of its keys.
+  grep -oE '"([^"\\]|\\.)*"|[][{}:]|true|false|null|-?[0-9][0-9.eE+-]*' "$work/releases" | awk '
+    $0 == "{" { depth++; if (depth == 1) { tag = ""; skip = 0 } want = ""; next }
+    $0 == "}" { if (depth == 1 && tag != "" && !skip) print tag; depth--; want = ""; next }
+    $0 == ":" { if (depth == 1) want = key; next }
+    want != "" {
+      if (want == "\"tag_name\"") tag = $0
+      else if ((want == "\"draft\"" || want == "\"prerelease\"") && $0 == "true") skip = 1
+      want = ""; next
+    }
+    { key = $0 }' |
+    sed -n 's/^"v\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\)"$/\1/p' |
+    sort -u -t . -k 1,1nr -k 2,2nr -k 3,3nr | sed 's/^/v/'
+}
+
+# Sets base and version to the newest release whose SHA256SUMS names the archive, and says so when
+# that is not the newest release.
+walk_back() {
+  tags > "$work/tags"
+  list=$(cat "$work/tags")
+  [ -n "$list" ] || die "found no release of fastgate"
+  newest=''
+  for tag in $list; do
+    # A release with no SHA256SUMS is not one this installer can check, so it does not count.
+    probe "$(base_of "$tag")/SHA256SUMS" "$work/SHA256SUMS" || continue
+    [ -n "$newest" ] || newest=$tag
+    if names "$work/SHA256SUMS" "$archive"; then
+      base=$(base_of "$tag") version=${tag#v}
+      [ "$tag" = "$newest" ] ||
+        say "fastgate ${newest#v} has no $(family "$target") build; installing $version"
+      return
+    fi
+  done
+  die "no release of fastgate has a file for $target; build it from the source: $REPO"
+}
+
 sum_of() { # <file>
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1"
-  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 < "$1"
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum < "$1" | cut -d ' ' -f 1
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 < "$1" | cut -d ' ' -f 1
   else die "neither sha256sum nor shasum is here, so the download cannot be checked"
-  fi | cut -d ' ' -f 1
+  fi
 }
 
 main() {
@@ -90,11 +170,8 @@ main() {
   done
   command -v curl >/dev/null 2>&1 || die "curl is not here"
   [ -n "$to" ] || to=${HOME:?HOME is not set, so give a folder with --to}/.local/bin
-  if [ -z "$from" ]; then
-    if [ -n "$version" ]; then from=$REPO/releases/download/v${version#v}
-    else from=$REPO/releases/latest/download
-    fi
-  fi
+  from=${from%/} releases=${from:-$REPO/releases}
+  releases=${releases%/}
 
   target=$(system)
   case $target in
@@ -107,9 +184,19 @@ main() {
   trap 'rm -rf "$work"; [ -z "$new" ] || rm -f "$new"' EXIT
   trap 'exit 130' INT TERM HUP
 
+  if [ -n "$version" ]; then
+    version=${version#v} base=$(base_of "v${version#v}")
+    probe "$base/SHA256SUMS" "$work/SHA256SUMS" || die "there is no release $version with a SHA256SUMS at $base"
+    names "$work/SHA256SUMS" "$archive" ||
+      die "fastgate $version has no $(family "$target") build ($archive); pick another version with --version"
+  elif probe "$releases/latest/download/SHA256SUMS" "$work/SHA256SUMS" && names "$work/SHA256SUMS" "$archive"; then
+    base=$releases/latest/download
+  else
+    walk_back
+  fi
+
   say "downloading $archive"
-  fetch "$from/SHA256SUMS" "$work/SHA256SUMS"
-  fetch "$from/$archive" "$work/$archive"
+  fetch "$base/$archive" "$work/$archive"
   want=$(awk -v name="$archive" '$2 == name || $2 == "*" name { print $1 }' "$work/SHA256SUMS")
   [ -n "$want" ] || die "SHA256SUMS does not name $archive"
   have=$(sum_of "$work/$archive")

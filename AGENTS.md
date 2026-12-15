@@ -46,7 +46,7 @@ These bind every agent on every change.
 | Gate ladder | `lint typecheck test check` |
 | Optional pieces added | none |
 | Package stage | published program: prebuilt binaries on GitHub Releases; `publish = false` for crates.io |
-| CI and releases | `.github/workflows/release-fastgate.yml`, part `fastgate`: a version tag `v<x.y.z>` builds six systems, tries each file on its own kind of machine and publishes a GitHub Release; `v<x.y.z>-<name>` does the same and publishes nothing. Nothing else starts a build. `install.sh` at the root installs a release. `scripts/release/try-binary.sh` is the try |
+| CI and releases | `.github/workflows/release-fastgate.yml`, part `fastgate`: a version tag `v<x.y.z>` builds six systems, tries each file on its own kind of machine and publishes the OS groups whose files all passed; `v<x.y.z>-<name>` does the same and publishes nothing. Nothing else starts a build. `install.sh` at the root installs a release. `scripts/release/try-binary.sh` is the try |
 | Versioned parts | `fastgate` from `fastgate/VERSION`. The CLI and libraries keep Cargo version `0.0.0`. Release builds embed the product version. Dev and test binaries look it up at runtime. A version raise keeps their bytes. |
 | Licence | MIT: `LICENSE` at the root, `license` in the workspace |
 | Docs home | `../fastgate-docs/`, its own unpublished repo beside this one: the agent-ks tracker, committed on its `main` |

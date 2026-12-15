@@ -9,7 +9,7 @@ curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/ins
 curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh -s -- --version 0.2.1 --to ~/bin
 ```
 
-The script checks the file against the release's `SHA256SUMS`, starts it once and only then puts it in `~/.local/bin`, or in the folder after `--to`. A failed install leaves the old program as it was. On Windows, run it in Git Bash. On Linux it needs glibc 2.28 or newer, so there is no file for a Linux with musl, such as Alpine.
+The script checks the file against the release's `SHA256SUMS`, starts it once and only then puts it in `~/.local/bin`, or in the folder after `--to`. A failed install leaves the old program as it was. A release can leave out a system whose build failed, as its notes say; then the script names that release in one line and installs the newest one with a file for the system, while `--version` with such a release fails. On Windows, run it in Git Bash. On Linux it needs glibc 2.28 or newer, so there is no file for a Linux with musl, such as Alpine.
 
 On a terminal, the script then runs `fastgate setup`: one screen of choices, the live view's theme and a few machine-wide settings, each saying what it does and what it costs, with the recommended option, fastgate's default, already picked. With `--yes`, or with no terminal, it asks nothing and changes nothing. An agent that installs fastgate for the user passes `--yes` and leaves the choices to the user, who can run `fastgate setup` at any time. `fastgate setup --json` lists the choices and what is set.
 

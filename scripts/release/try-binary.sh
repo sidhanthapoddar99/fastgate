@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # release/try-binary.sh — try a built fastgate as a new user would, on the system it is for.
 #
-#   bash scripts/release/try-binary.sh <folder with the release's files> <version>
+#   bash scripts/release/try-binary.sh <folder with the archive for this system> <version>
 #
-# It installs the file for this system with install.sh, then uses it on a new Rust project: a first run
+# It lays the folder's archives out as a release of <version>, with their SHA256SUMS, installs the one
+# for this system from there with install.sh, then uses it on a new Rust project: a first run
 # passes, an unchanged one answers from its last pass, and a broken test fails. It exits 1 at the first
 # step that does not. Needs git, curl and cargo. With TRY_WORK set, it works in that folder and keeps it.
 set -euo pipefail
@@ -11,10 +12,6 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 files=$(cd "$1" && pwd) version=$2
 die() { printf '✗ %s\n' "$*" >&2; exit 1; }
-
-# curl on Windows wants a drive letter in a file URL.
-url=file://$files
-! command -v cygpath >/dev/null || url=file:///$(cygpath -m "$files")
 
 # TRY_WORK names an empty or new folder to work in and keep, so a failed try's logs can be read.
 if [[ -n ${TRY_WORK:-} ]]; then
@@ -25,6 +22,16 @@ if [[ -n ${TRY_WORK:-} ]]; then
 else
   work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 fi
+# The release as install.sh finds it on GitHub: download/v<version>/ with the files and their SHA256SUMS.
+release=$work/from/download/v$version
+mkdir -p "$release"
+cp "$files"/fastgate-* "$release/"
+if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+(cd "$release" && "${sum[@]}" fastgate-* > SHA256SUMS)
+# curl on Windows wants a drive letter in a file URL.
+url=file://$work/from
+! command -v cygpath >/dev/null || url=file:///$(cygpath -m "$work/from")
+
 export PATH="$work/bin:$PATH" FASTGATE_HOME="$work/home"
 ! command -v cygpath >/dev/null || FASTGATE_HOME=$(cygpath -m "$work/home")
 sh "$root/install.sh" --from "$url" --version "$version" --to "$work/bin"

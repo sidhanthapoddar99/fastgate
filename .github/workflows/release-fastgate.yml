@@ -2,6 +2,9 @@
 # one GitHub Release. Only a version tag starts it:
 #   v0.2.0       builds, tries and publishes; fastgate/VERSION must say 0.2.0
 #   v0.2.0-rc.1  builds and tries the same way, and publishes nothing
+# The systems ship in three groups, Linux, macOS and Windows, each on x86_64 and arm64. A group ships
+# only when both its files built and passed their try. A group that did not stays on an earlier
+# version, the release notes say why, and install.sh finds that version; the others ship without it.
 name: release fastgate
 
 on:
@@ -29,6 +32,10 @@ jobs:
       sha: ${{ steps.plan.outputs.sha }}
       version: ${{ steps.plan.outputs.version }}
       state: ${{ steps.plan.outputs.state }}
+      # Artifacts outlive an attempt, so each carries the attempt of the plan it builds for. "Re-run all
+      # jobs" plans again and sees none of the last attempt's files or marks; "Re-run failed jobs" keeps
+      # the plan, so the legs that passed still count beside the ones run again.
+      attempt: ${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -108,36 +115,27 @@ jobs:
           esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: fastgate-${{ matrix.target }}
+          name: fastgate-${{ needs.plan.outputs.attempt }}-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
           retention-days: 7
-
-  sums:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: fastgate-*
-          path: dist
-          merge-multiple: true
-      - run: cd dist && test "$(ls | wc -l)" = 6 && sha256sum fastgate-* > SHA256SUMS && cat SHA256SUMS
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-files
-          path: dist/*
-          if-no-files-found: error
-          retention-days: 7
+          overwrite: true
 
   try:
-    needs: [plan, sums]
+    needs: [plan, build]
+    # A failed build fails only its own try, so the other groups still ship.
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm, macos-15-intel, macos-15, windows-2025, windows-11-arm]
-    name: try on ${{ matrix.runner }}
+        include:
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+          - { target: x86_64-apple-darwin, runner: macos-15-intel }
+          - { target: aarch64-apple-darwin, runner: macos-15 }
+          - { target: x86_64-pc-windows-msvc, runner: windows-2025 }
+          - { target: aarch64-pc-windows-msvc, runner: windows-11-arm }
+    name: try ${{ matrix.target }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     defaults:
@@ -150,7 +148,7 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-files
+          name: fastgate-${{ needs.plan.outputs.attempt }}-${{ matrix.target }}
           path: dist
       - name: A user systemd manager, as on a normal login
         if: runner.os == 'Linux'
@@ -166,14 +164,68 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: try-logs-${{ matrix.runner }}
+          name: try-logs-${{ needs.plan.outputs.attempt }}-${{ matrix.target }}
           path: ${{ runner.temp }}/fastgate-try/home/logs
           if-no-files-found: warn
           retention-days: 7
+          overwrite: true
+      # Only a try that got here marks its file, so a missing mark is a failed try. The mark holds the
+      # SHA-256 of the archive it tried, so after "Re-run all jobs" an old mark never vouches for new bytes.
+      - env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          mkdir tried
+          if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
+          "${sum[@]}" < "dist/fastgate-$TARGET".* | cut -d ' ' -f 1 > "tried/$TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tried-${{ needs.plan.outputs.attempt }}-${{ matrix.target }}
+          path: tried/*
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  groups:
+    needs: [plan, try]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      any: ${{ steps.groups.outputs.any }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: fastgate-${{ needs.plan.outputs.attempt }}-*
+          path: ${{ runner.temp }}/built
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: tried-${{ needs.plan.outputs.attempt }}-*
+          path: ${{ runner.temp }}/tried
+          merge-multiple: true
+      - id: groups
+        run: |
+          bash scripts/release/groups.sh "$RUNNER_TEMP/built" "$RUNNER_TEMP/tried" "$RUNNER_TEMP/release" >> "$GITHUB_OUTPUT"
+          cat "$RUNNER_TEMP/release/systems.md" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/release/systems.md"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ needs.plan.outputs.attempt }}
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   publish:
-    needs: [plan, try]
-    if: ${{ !contains(github.ref_name, '-') && needs.plan.outputs.state == 'new' }}
+    needs: [plan, groups]
+    # It ships when at least one group passed; a failed group does not hold the others back.
+    if: >-
+      ${{ !cancelled() && needs.groups.result == 'success' && needs.groups.outputs.any == 'true'
+      && !contains(github.ref_name, '-') && needs.plan.outputs.state == 'new' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -188,10 +240,12 @@ jobs:
       - run: *linger
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-files
-          path: ${{ runner.temp }}/dist
+          name: release-${{ needs.plan.outputs.attempt }}
+          path: ${{ runner.temp }}/release
       # It runs the whole gate on this commit first, so a red commit is never published.
       - env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ needs.plan.outputs.sha }}
-        run: bash scripts/release/github-release.sh "$PART" "$RUNNER_TEMP"/dist/*
+        run: |
+          bash scripts/release/github-release.sh "$PART" --notes-add "$RUNNER_TEMP/release/systems.md" \
+            "$RUNNER_TEMP"/release/files/*
