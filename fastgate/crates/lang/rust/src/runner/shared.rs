@@ -635,12 +635,7 @@ pub(super) fn resolve_compiler(
         .collect();
     crate::toolchain::resolve_cargo_compiler(
         cwd,
-        |name| {
-            ctx.launcher
-                .configured_environment(name)
-                .map(OsString::from)
-                .or_else(|| std::env::var_os(name))
-        },
+        |name| ctx.launcher.variable_os(name),
         &extra_env,
         known,
     )

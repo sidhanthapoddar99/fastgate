@@ -667,11 +667,17 @@ fn prefers_dynamic(ctx: &RunCtx<'_>) -> bool {
         "CARGO_BUILD_RUSTFLAGS",
     ]
     .into_iter()
-    .any(|name| configured(ctx, name).is_some_and(|value| value.contains("prefer-dynamic")))
+    .any(|name| {
+        let value = ctx.launcher.variable(name);
+        value.is_some_and(|value| value.contains("prefer-dynamic"))
+    })
 }
 
 fn runtime_libdir(ctx: &RunCtx<'_>, deadline: Instant) -> fastgate_diag::Result<PathBuf> {
-    let rustc = configured(ctx, "RUSTC").unwrap_or_else(|| "rustc".into());
+    let rustc = ctx
+        .launcher
+        .variable("RUSTC")
+        .unwrap_or_else(|| "rustc".into());
     let output = capture(
         ctx,
         &[rustc, "--print".into(), "target-libdir".into()],
@@ -687,17 +693,6 @@ fn runtime_libdir(ctx: &RunCtx<'_>, deadline: Instant) -> fastgate_diag::Result<
         })
         .map(Path::to_owned)
         .ok_or_else(|| incomplete(ctx, "could not locate Rust's dynamic runtime libraries"))
-}
-
-fn configured(ctx: &RunCtx<'_>, name: &str) -> Option<String> {
-    ctx.launcher
-        .configured_environment(name)
-        .map(str::to_owned)
-        .or_else(|| {
-            (!ctx.launcher.is_isolated())
-                .then(|| std::env::var(name).ok())
-                .flatten()
-        })
 }
 
 #[derive(Default, Clone)]

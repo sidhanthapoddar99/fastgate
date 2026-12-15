@@ -29,10 +29,7 @@ pub(super) fn environment(
     packages: &[DocPackage],
 ) -> Option<[(String, String); 2]> {
     let cwd = ctx.run.cwd.as_deref().unwrap_or(ctx.root);
-    let get = |name: &str| {
-        let own = ctx.launcher.configured_environment(name);
-        own.map(OsString::from).or_else(|| std::env::var_os(name))
-    };
+    let get = |name: &str| ctx.launcher.variable_os(name);
     if names_rustdoc(cwd, get) {
         return None;
     }

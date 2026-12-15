@@ -197,14 +197,15 @@ impl Launcher {
     }
 
     /// A variable of the environment the child processes get: the configured one, else
-    /// fastgate's own unless the launcher isolates them from it.
+    /// fastgate's own unless the launcher isolates them from it. `None` for one that is not UTF-8.
     pub fn variable(&self, name: &str) -> Option<String> {
-        let own = self.configured_environment(name).map(str::to_owned);
-        own.or_else(|| {
-            std::env::var(name)
-                .ok()
-                .filter(|_| !self.isolated_environment)
-        })
+        self.variable_os(name)?.into_string().ok()
+    }
+
+    /// [`Self::variable`] with its value as the child processes get it, UTF-8 or not.
+    pub fn variable_os(&self, name: &str) -> Option<std::ffi::OsString> {
+        let own = self.configured_environment(name).map(Into::into);
+        own.or_else(|| std::env::var_os(name).filter(|_| !self.isolated_environment))
     }
 
     /// The environment a tool sees before a command wrapper can change it.

@@ -119,15 +119,7 @@ fn variable(
     } else {
         "LD_LIBRARY_PATH"
     };
-    let previous = ctx
-        .launcher
-        .configured_environment(key)
-        .map(Into::into)
-        .or_else(|| {
-            (!ctx.launcher.is_isolated())
-                .then(|| std::env::var_os(key))
-                .flatten()
-        });
+    let previous = ctx.launcher.variable_os(key);
     let combined = std::env::join_paths(
         paths.into_iter().chain(
             previous
