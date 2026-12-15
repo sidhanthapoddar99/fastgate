@@ -11,8 +11,8 @@
  │ 7     │ │▌✗ failing     new 14:24  timed out after 3…  ● harbor      14:24 │
  │ 8 !1  │ │ ✗ failing     new 13:12  create returns 20…  ● harbor      14:02 │
  │ ?     │ │ ! not run     new 13:48  uv was not found …  ● lumen       13:48 │
- │       │ │ ~ sometimes   2 Dec      deadline passed w…  ● fastgate    11:08 │
- │       │ │ ~ sometimes   9 Dec      could not bind 12…  ● lumen         Thu │
+ │ ·     │ │ ~ sometimes   2 Dec      deadline passed w…  ● fastgate    11:08 │
+ │ ·     │ │ ~ sometimes   9 Dec      could not bind 12…  ● lumen         Thu │
  │       │ │ ✓ passes now  11 Dec     rename returns 20…  ● harbor        Fri │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ timed out after 30s waiting for .sidebar ───────────── met once ─╮
@@ -39,8 +39,8 @@
  │ Setup         !1 8 │ │ ~ 2 Dec     deadline passed … ● fastgate   11:08 │ │ In        tests/sidebar.spec.ts:31:5 · │
  │ Help             ? │ │ ~ 9 Dec     could not bind 1… ● lumen        Thu │ │           web                          │
  │                    │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │ slot-3    failed 14:24, and no pass is │
- │                    │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           kept                         │
- │                    │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      timed out after 30s waiting  │
+ │ Remote CI        · │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           kept                         │
+ │ Slop guard       · │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      timed out after 30s waiting  │
  │                    │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           for .sidebar                 │
  │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │ Tests     sidebar: keeps its width     │
  │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │ Log       …b/1a24177b0c5-42d1e/web.log │
@@ -80,8 +80,8 @@
  │ Setup         !1 8 │ │ ~ sometimes   2 Dec      deadline passed while t…  ● fastgate    11:08 │ │ Run it    fastgate run --no-fail-fast web --case         │
  │ Help             ? │ │ ~ sometimes   9 Dec      could not bind 127.0.0.…  ● lumen         Thu │ │           'sidebar: keeps its width'  c copies           │
  │                    │ │ ✓ passes now  11 Dec     rename returns 200 (lef…  ● harbor        Fri │ │                                                          │
- │                    │ │ ✓ passes now  11 Dec     unused variable: `grant`  ● fastgate      Fri │ │                                                          │
- │                    │ │ ✓ passes now  7 Dec      connection refused (os …  ● harbor        Fri │ │                                                          │
+ │ Remote CI        · │ │ ✓ passes now  11 Dec     unused variable: `grant`  ● fastgate      Fri │ │                                                          │
+ │ Slop guard       · │ │ ✓ passes now  7 Dec      connection refused (os …  ● harbor        Fri │ │                                                          │
  │                    │ │ ✓ passes now  11 Dec     left 3, right 4           ● fastgate      Fri │ │                                                          │
  │                    │ │ ✓ passes now  10 Dec     expected `u64`, found `…  ● harbor        Thu │ │                                                          │
  │                    │ │ ✓ passes now  10 Dec     no space left on device   ● docs-site     Thu │ │                                                          │
@@ -129,8 +129,8 @@
  │ Setup         !1 8 │ │ ! new 13:48 uv was not found… ● lumen      13:48 │ │ In        crates/core/src/lib.rs:12:5  │
  │ Help             ? │ │ ~ 2 Dec     deadline passed … ● fastgate   11:08 │ │           · api, web, worker and cli   │
  │                    │ │ ~ 9 Dec     could not bind 1… ● lumen        Thu │ │ slot-2    passed 12:40 at commit       │
- │                    │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │           4be19c2, failed 14:27, and   │
- │                    │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           not passed since             │
+ │ Remote CI        · │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │           4be19c2, failed 14:27, and   │
+ │ Slop guard       · │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           not passed since             │
  │                    │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │ Says      error[E0425]: cannot find    │
  │                    │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           value `limit` in this scope  │
  │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │              |                         │
@@ -170,8 +170,8 @@
  │ Setup         !1 8 │ │ ~ 2 Dec     deadline passed … ● fastgate   11:08 │ │ In        crates/api/tests/projects.rs │
  │ Help             ? │ │ ~ 9 Dec     could not bind 1… ● lumen        Thu │ │           :118:9 · api                 │
  │                    │ │ ✓ 11 Dec    rename returns 2… ● harbor       Fri │ │ slot-2    passed 12:40 at commit       │
- │                    │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           4be19c2, failed 14:02, and   │
- │                    │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │           not passed since             │
+ │ Remote CI        · │ │ ✓ 11 Dec    unused variable:… ● fastgate     Fri │ │           4be19c2, failed 14:02, and   │
+ │ Slop guard       · │ │ ✓ 7 Dec     connection refus… ● harbor       Fri │ │           not passed since             │
  │                    │ │ ✓ 11 Dec    left 3, right 4   ● fastgate     Fri │ │           Some tests passed since      │
  │                    │ │ ✓ 10 Dec    expected `u64`, … ● harbor       Thu │ │           (14:07), but no full run     │
  │                    │ │ ✓ 10 Dec    no space left on… ● docs-site    Thu │ │           has.                         │
@@ -208,8 +208,8 @@
  │ 7     │ │                                                                  │
  │ 8     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -233,8 +233,8 @@
  │ 7     │ │ project.                                                         │
  │ 8 !1  │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │

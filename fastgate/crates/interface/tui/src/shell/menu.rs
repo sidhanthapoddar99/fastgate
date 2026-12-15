@@ -22,8 +22,8 @@ pub(crate) enum Entry {
     Help,
 }
 
-/// What goes on now, the numbers over time, and what to do about them.
-const GROUPS: [&[Entry]; 3] = [
+/// What goes on now, the numbers over time, what to do about them, and what comes next.
+const GROUPS: [&[Entry]; 4] = [
     &[
         Entry::Page(Page::Now),
         Entry::Page(Page::Runs),
@@ -39,6 +39,7 @@ const GROUPS: [&[Entry]; 3] = [
         Entry::Page(Page::Setup),
         Entry::Help,
     ],
+    &[Entry::Page(Page::RemoteCi), Entry::Page(Page::SlopGuard)],
 ];
 
 impl Entry {
@@ -51,7 +52,7 @@ impl Entry {
 
     fn key(self) -> String {
         match self {
-            Self::Page(page) => page.key().to_string(),
+            Self::Page(page) => page.key().map_or_else(|| "·".into(), String::from),
             Self::Help => "?".into(),
         }
     }

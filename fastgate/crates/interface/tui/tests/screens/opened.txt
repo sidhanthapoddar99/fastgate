@@ -11,8 +11,8 @@
  │ 7     │ ╭ Time line ───────────────────────────────────────────────────────╮
  │ 8 !1  │ │                 0s            3m 26s      Took  Result           │
  │ ?     │ │ ▌ api              ▓▓▓▓▓▓▓▓▓▓███████    2m 56s  ✗ 3 of 1,212     │
- │       │ │   and 2 more    web, lint                       ✓ all passed     │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ │   and 2 more    web, lint                       ✓ all passed     │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Log of api ────────────────────── lines 4,096 to 4,100 of 4,188 ─╮
  │       │ │                                                                  │
  │       │ │    ---- projects::rename_returns_200 ----                        │
@@ -39,8 +39,8 @@
  │ Setup         !1 8 │ │               c copies it                                                                   │
  │ Help             ? │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │                 0s                         2m 00s        3m 26s      Took  Result           │
- │                    │ │   waited        ····                                                  18s  for memory       │
+ │ Remote CI        · │ │                 0s                         2m 00s        3m 26s      Took  Result           │
+ │ Slop guard       · │ │   waited        ····                                                  18s  for memory       │
  │                    │ │   got ready         ░░                                                 8s                   │
  │                    │ │ ▌ api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████     2m 56s  ✗ 3 of 1,212     │
  │                    │ │   web                 ▓▓▓▓▓███████                                    52s  ✓ 183 passed     │
@@ -80,8 +80,8 @@
  │ Setup         !1 8 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Help             ? │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │                    │ │                   0s                   1m 00s               2m 00s          usual ▾ 3m 26s      Took    Written  Result             │
- │                    │ │   waited          ······                                                                         18s             for memory         │
- │                    │ │   got ready             ░░░                                                                       8s                                │
+ │ Remote CI        · │ │   waited          ······                                                                         18s             for memory         │
+ │ Slop guard       · │ │   got ready             ░░░                                                                       8s                                │
  │                    │ │ ▌ api                      ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████████████     2m 56s     9.6 GB  ✗ 3 of 1,212       │
  │                    │ │   web                      ▓▓▓▓▓▓▓███████████                                                    52s     1.7 GB  ✓ 183 passed       │
  │                    │ │   lint                     ███                                                                    9s     100 MB  ✓ passed           │
@@ -126,8 +126,8 @@
  │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ Time line ───────────────────────────────────────────────────────╮
  │ ?     │ │                 0s            3m 12s      Took  Result           │
- │       │ │   waited, rea…  ····░                      44s  37s for memory   │
- │       │ │ ▌ fastgate           ▓▓▓▓▓▓▓▓██████     2m 21s  ✓ 2,310 passed   │
+ │ ·     │ │   waited, rea…  ····░                      44s  37s for memory   │
+ │ ·     │ │ ▌ fastgate           ▓▓▓▓▓▓▓▓██████     2m 21s  ✓ 2,310 passed   │
  │       │ │   and 2 more    typecheck, lint                 ✓ all passed     │
  │       │ │   reused        cli, docs, tui, sta…         —  ✓ saved 2m 19s   │
  │       │ │ ▌ fastgate   ▓ built 1m 20s   █ tested 1m 01s   wrote 4.9 GB     │
@@ -151,8 +151,8 @@
  │ 7     │ │   uv was not found on PATH                                       │
  │ 8 !1  │ │ Run it again  fastgate gate                          c copies it │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Time line ───────────────────────────────────────────────────────╮
- │       │ │                 0s                6s      Took  Result           │
+ │ ·     │ ╭ Time line ───────────────────────────────────────────────────────╮
+ │ ·     │ │                 0s                6s      Took  Result           │
  │       │ │   got ready     ░░░░░░░░░░░░░░░░░░░░        6s                   │
  │       │ │ ▌ gate                                       —  ! not run        │
  │       │ │ ▌ gate   it never started                                        │
@@ -176,8 +176,8 @@
  │ 7     │ ╰──────────────────────────────────────────────────────────────────╯
  │ 8 !1  │ ╭ Time line ───────────────────────────────────────────────────────╮
  │ ?     │ │                 0s               14s      Took  Result           │
- │       │ │   got ready     ░░░░░░░░░░░░░░░░           11s                   │
- │       │ │   finished up                   ▒▒▒▒        3s                   │
+ │ ·     │ │   got ready     ░░░░░░░░░░░░░░░░           11s                   │
+ │ ·     │ │   finished up                   ▒▒▒▒        3s                   │
  │       │ │   reused        web, vector, db-mig…         —  ✓ saved 6m 00s+  │
  │       │ │                                                                  │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
@@ -204,8 +204,8 @@
  │ Setup         !1 8 │ │    test billing::case_4103 ... ok                                                           │
  │ Help             ? │ │    test billing::case_4104 ... ok                                                           │
  │                    │ │    test billing::case_4105 ... ok                                                           │
- │                    │ │    test billing::case_4106 ... ok                                                           │
- │                    │ │    test billing::case_4107 ... ok                                                           │
+ │ Remote CI        · │ │    test billing::case_4106 ... ok                                                           │
+ │ Slop guard       · │ │    test billing::case_4107 ... ok                                                           │
  │                    │ │    test billing::case_4108 ... ok                                                           │
  │                    │ │    test billing::case_4109 ... ok                                                           │
  │                    │ │    test billing::case_4110 ... ok                                                           │
@@ -245,8 +245,8 @@
  │ Setup         !1 8 │ ╭ Log of rust ────────────────────────────────────────────────────────────────────────────────╮
  │ Help             ? │ │   This log is no longer on disk.                                                            │
  │                    │ │                                                                                             │
- │                    │ │                                                                                             │
- │                    │ │                                                                                             │
+ │ Remote CI        · │ │                                                                                             │
+ │ Slop guard       · │ │                                                                                             │
  │                    │ │                                                                                             │
  │                    │ │                                                                                             │
  │                    │ │                                                                                             │

@@ -11,8 +11,8 @@
  │ 7     │ │▌14:27      ✓   ● harbor    gate                          2m 41s  │
  │ 8 !1  │ │ 14:24      ✗   ● harbor    web                              58s  │
  │ ?     │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
- │       │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
- │       │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
+ │ ·     │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
+ │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
  │       │ │ 13:55      ✓   ● notebook  gate                             24s  │
  │       │ │ 13:48      !   ● lumen     gate                              6s  │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
@@ -39,8 +39,8 @@
  │ Setup         !1 8 │ │ 14:11     ✓  ● fastgate fastgate         2m 52s  │ │              404, right 200)           │
  │ Help             ? │ │ 14:02     ✗  ● harbor   api              2m 20s  │ │              …pi/tests/projects.rs:161 │
  │                    │ │ 13:55     ✓  ● notebook gate                24s  │ │ Time         24s more than the usual   │
- │                    │ │ 13:48     !  ● lumen    gate                 6s  │ │              2m 44s + 18s wait         │
- │                    │ │ 13:40     ✓  ● docs-si… gate                11s  │ │ Result       ✗ failed !                │
+ │ Remote CI        · │ │ 13:48     !  ● lumen    gate                 6s  │ │              2m 44s + 18s wait         │
+ │ Slop guard       · │ │ 13:40     ✓  ● docs-si… gate                11s  │ │ Result       ✗ failed !                │
  │                    │ │ 13:31     ✓  ● harbor   gate                14s  │ │ Time went    3 of 1,395: rename retur… │
  │                    │ │ 13:12     ✗  ● harbor   api              2m 31s  │ │              · waited in line          │
  │                    │ │ Fri 18:20 ✓  ● harbor   vector           1m 44s  │ │              ░ got ready  ▓ built      │
@@ -80,8 +80,8 @@
  │ Setup         !1 8 │ │ 14:11      ✓   ● fastgate  fastgate                            2m 52s  │ │ Result       ✗ failed !                                  │
  │ Help             ? │ │ 14:02      ✗   ● harbor    api                                 2m 20s  │ │ Time went    3 of 1,395: rename returns 200 (left 404, … │
  │                    │ │ 13:55      ✓   ● notebook  gate                                   24s  │ │              · waited in line  ░ got ready  ▓ built      │
- │                    │ │ 13:48      !   ● lumen     gate                                    6s  │ │              █ tested  ▒ finished up                     │
- │                    │ │ 13:40      ✓   ● docs-si…  gate                                   11s  │ │ Wrote        11.4 GB                                     │
+ │ Remote CI        · │ │ 13:48      !   ● lumen     gate                                    6s  │ │              █ tested  ▒ finished up                     │
+ │ Slop guard       · │ │ 13:40      ✓   ● docs-si…  gate                                   11s  │ │ Wrote        11.4 GB                                     │
  │                    │ │ 13:31      ✓   ● harbor    gate                                   14s  │ │ Reused       3 of 5                                      │
  │                    │ │ 13:12      ✗   ● harbor    api                                 2m 31s  │ │ Run it again fastgate gate                      c copies │
  │                    │ │ Fri 18:20  ✓   ● harbor    vector                              1m 44s  │ │                                                          │
@@ -129,8 +129,8 @@
  │ Setup         !1 8 │ │ 14:11      ✓ passed    fastgate   fastgate    2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒    5.9 GB │ │ Reused       3 of 5                                                        │
  │ Help             ? │ │ 14:02      ✗ failed    harbor     api         2m 20s   3 of 1,212: create returns…    6.9 GB │ │ Run it again fastgate gate                                     c copies it │
  │                    │ │ 13:55      ✓ passed    notebook   gate           24s   ░░░███████████████████████▒    300 MB │ │ Bars         · waited in line  ░ got ready  ▓ built  █ tested              │
- │                    │ │ 13:48      ! not run   lumen      gate            6s   uv was not found on PATH            — │ │              ▒ finished up                                                 │
- │                    │ │ 13:40      ✓ passed    docs-site  gate           11s   ░░░░░████████████████████▒▒    1.0 GB │ │                                                                            │
+ │ Remote CI        · │ │ 13:48      ! not run   lumen      gate            6s   uv was not found on PATH            — │ │              ▒ finished up                                                 │
+ │ Slop guard       · │ │ 13:40      ✓ passed    docs-site  gate           11s   ░░░░░████████████████████▒▒    1.0 GB │ │                                                                            │
  │                    │ │ 13:31      ✓ passed    harbor     gate           14s   ░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒         — │ │                                                                            │
  │                    │ │ 13:12      ✗ failed    harbor     api         2m 31s   3 of 1,212: create returns…    7.3 GB │ │                                                                            │
  │                    │ │ Fri 18:20  ✓ passed    harbor     vector      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒    6.2 GB │ │                                                                            │
@@ -173,8 +173,8 @@
  │ 7     │ │                                                                  │
  │ 8     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -198,8 +198,8 @@
  │ 7     │ │                                                                  │
  │ 8 !1  │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │

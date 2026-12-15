@@ -10,6 +10,7 @@ mod now;
 pub(crate) mod opened;
 mod runs;
 mod setup;
+mod soon;
 mod speed;
 pub(crate) use act::{Copied, Enter};
 
@@ -29,10 +30,12 @@ pub enum Page {
     Analytics,
     Improve,
     Setup,
+    RemoteCi,
+    SlopGuard,
 }
 
 impl Page {
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 10] = [
         Page::Now,
         Page::Runs,
         Page::Errors,
@@ -41,6 +44,8 @@ impl Page {
         Page::Analytics,
         Page::Improve,
         Page::Setup,
+        Page::RemoteCi,
+        Page::SlopGuard,
     ];
 
     pub fn title(self) -> &'static str {
@@ -53,6 +58,8 @@ impl Page {
             Self::Analytics => "Analytics",
             Self::Improve => "Improve",
             Self::Setup => "Setup",
+            Self::RemoteCi => "Remote CI",
+            Self::SlopGuard => "Slop guard",
         }
     }
 
@@ -67,6 +74,8 @@ impl Page {
             Self::Analytics => "How much is tested, at what cost, and by whom?",
             Self::Improve => "What should I change first?",
             Self::Setup => "What is fastgate using here?",
+            Self::RemoteCi => "Where else will these checks run?",
+            Self::SlopGuard => "Is agent-written code getting worse?",
         }
     }
 
@@ -91,9 +100,10 @@ impl Page {
         Self::ALL.iter().position(|p| *p == self).unwrap_or(0)
     }
 
-    /// The digit that opens it, in the order of the side menu.
-    pub(crate) fn key(self) -> char {
-        match self {
+    /// The digit that opens it, in the order of the side menu. A page that is coming soon has
+    /// none, because `0` beside a name reads as a count; Tab reaches it.
+    pub(crate) fn key(self) -> Option<char> {
+        Some(match self {
             Page::Now => '1',
             Page::Runs => '2',
             Page::Errors => '3',
@@ -102,7 +112,8 @@ impl Page {
             Page::Analytics => '6',
             Page::Improve => '7',
             Page::Setup => '8',
-        }
+            Page::RemoteCi | Page::SlopGuard => return None,
+        })
     }
 
     /// The page this many places on, round the end.
@@ -395,5 +406,6 @@ pub(crate) fn model(page: Page, cx: &Cx<'_>) -> (Fixed, Box<dyn PageModel>) {
         Page::Improve => improve::model(cx),
         Page::Setup => setup::model(cx),
         Page::Analytics => analytics::model(cx),
+        Page::RemoteCi | Page::SlopGuard => soon::model(page),
     }
 }

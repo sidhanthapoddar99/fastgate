@@ -419,6 +419,7 @@ pub(crate) fn detail_rows(page: Page, height: u16) -> u16 {
         Page::Analytics => (3, 12),
         Page::Improve => (4, 15),
         Page::Setup => (2, 4),
+        Page::RemoteCi | Page::SlopGuard => (2, 4),
     };
     small + (large - small) * height.clamp(30, 40).saturating_sub(30) / 10
 }

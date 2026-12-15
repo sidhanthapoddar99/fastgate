@@ -11,8 +11,8 @@
  │ 7     │ │▌● harbor                             902 GB+   6.3 GB+    148 GB │
  │ 8 !1  │ │ ● fastgate                            411 GB    3.3 GB     51 GB │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ This disk ───────────────────────────────────────────────────────╮
- │       │ │   everything else                  ~3,468 GB         —         — │
+ │ ·     │ ╭ This disk ───────────────────────────────────────────────────────╮
+ │ ·     │ │   everything else                  ~3,468 GB         —         — │
  │       │ │   the whole disk                    4,870 GB         —         — │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ harbor wrote at least 902 GB in 7 days, at least 128 GB a day ───╮
@@ -39,8 +39,8 @@
  │ Setup         !1 8 │ │ ● lumen                  22 GB   956 MB   4.0 GB │ │ Folders      ! slot-4 31 GB unused for │
  │ Help             ? │ │ ● docs-site             6.0 GB   500 MB   1.0 GB │ │              9 days, 3 more, 117 GB    │
  │                    │ ╰──────────────────────────────────────────────────╯ │              together                  │
- │                    │ ╭ This disk ───────────────────────────────────────╮ │ By target    5 more, 902 GB+ together  │
- │                    │ │   everything else    ~3,468 GB        —        — │ │ By worktree  3 more, 902 GB+ together  │
+ │ Remote CI        · │ ╭ This disk ───────────────────────────────────────╮ │ By target    5 more, 902 GB+ together  │
+ │ Slop guard       · │ │   everything else    ~3,468 GB        —        — │ │ By worktree  3 more, 902 GB+ together  │
  │                    │ │   the whole disk      4,870 GB        —        — │ │                                        │
  │                    │ │                                                  │ │ Day     harbor  fastgate  Whole disk   │
  │                    │ │                                                  │ │ Sun     136 GB    214 GB      702 GB   │
@@ -80,8 +80,8 @@
  │ Setup         !1 8 │ │ ● lumen               3.0 GB      22 GB      42 GB    956 MB    4.0 GB │ │ By target    api 498 GB+, 4 more, 404 GB together        │
  │ Help             ? │ │ ● docs-site           1.0 GB     6.0 GB    11.2 GB    500 MB    1.0 GB │ │ By worktree  slot-2 421 GB, 2 more, 481 GB+ together     │
  │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
- │                    │ ╭ This disk ─────────────────────────────────────────────────────────────╮ │ Day     harbor  fastgate  █ fastgate  ━ eve…  Whole disk │
- │                    │ │   everything else    ~429 GB  ~3,468 GB    unknown         —         — │ │ Sun     136 GB    214 GB  █████━━━━━━━━━━━        702 GB │
+ │ Remote CI        · │ ╭ This disk ─────────────────────────────────────────────────────────────╮ │ Day     harbor  fastgate  █ fastgate  ━ eve…  Whole disk │
+ │ Slop guard       · │ │   everything else    ~429 GB  ~3,468 GB    unknown         —         — │ │ Sun     136 GB    214 GB  █████━━━━━━━━━━━        702 GB │
  │                    │ │   the whole disk      611 GB   4,870 GB  4,870 GB+         —         — │ │ Mon    154 GB+   241 GB+  █████━━━━━━━━━━━━━      811 GB │
  │                    │ │                                                                        │ │ Tue     143 GB    223 GB  █████━━━━━━━━━━━━       764 GB │
  │                    │ │                                                                        │ │ Wed    125 GB+   196 GB+  ████━━━━━━━━━━━         690 GB │
@@ -129,8 +129,8 @@
  │ Setup         !1 8 │ ╭ This disk ───────────────────────────────────────╮ │ By worktree  slot-2 18.2 GB+           │
  │ Help             ? │ │   everything else      unknown        —        — │ │ Folders      2 more, 123 GB together   │
  │                    │ │   the whole of nvme… 1,313 GB+        —        — │ │                                        │
- │                    │ │                                                  │ │ Day     harbor  fastgate  █ fastgate   │
- │                    │ │                                                  │ │ Tue          —         —               │
+ │ Remote CI        · │ │                                                  │ │ Day     harbor  fastgate  █ fastgate   │
+ │ Slop guard       · │ │                                                  │ │ Tue          —         —               │
  │                    │ │                                                  │ │ Wed          —         —               │
  │                    │ │                                                  │ │ Thu          —         —               │
  │                    │ │                                                  │ │ Fri          —         —               │
@@ -167,8 +167,8 @@
  │ 7     │ │                                                                  │
  │ 8     │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -192,8 +192,8 @@
  │ 7     │ │ Start one in a project with  fastgate run                        │
  │ 8 !1  │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -217,8 +217,8 @@
  │ 7     │ │ ● harbor                             902 GB+   6.3 GB+    148 GB │
  │ 8 !1  │ │ ● fastgate                            411 GB    3.3 GB     51 GB │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ This disk ───────────────────────────────────────────────────────╮
- │       │ │   everything else                  ~3,468 GB         —         — │
+ │ ·     │ ╭ This disk ───────────────────────────────────────────────────────╮
+ │ ·     │ │   everything else                  ~3,468 GB         —         — │
  │       │ │▌  the whole disk                    4,870 GB         —         — │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ The whole disk took 4,870 GB in 7 days, 695 GB a day ────────────╮
@@ -242,8 +242,8 @@
  │ 7     │ │▌● harbor                              90 MB+   639 kB+    148 GB │
  │ 8 !1  │ │ ● fastgate                             41 MB    336 kB     51 GB │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ This disk ───────────────────────────────────────────────────────╮
- │       │ │   everything else                  ~4,869 GB         —         — │
+ │ ·     │ ╭ This disk ───────────────────────────────────────────────────────╮
+ │ ·     │ │   everything else                  ~4,869 GB         —         — │
  │       │ │   the whole disk                    4,870 GB         —         — │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ harbor wrote at least 90 MB in 7 days, at least 12 MB a day ─────╮
@@ -270,8 +270,8 @@
  │ Setup         !1 8 │ │ ● lumen                 3.0 GB   750 MB   4.0 GB │ │              together                  │
  │ Help             ? │ │ ● docs-site             1.0 GB   500 MB   1.0 GB │ │ By target    4 more, 121 GB together   │
  │                    │ ╰──────────────────────────────────────────────────╯ │ By worktree  3 more, 121 GB together   │
- │                    │ ╭ This disk ───────────────────────────────────────╮ │                                        │
- │                    │ │   everything else      unknown        —        — │ │ Day         harbor  fastgate    Disk   │
+ │ Remote CI        · │ ╭ This disk ───────────────────────────────────────╮ │                                        │
+ │ Slop guard       · │ │   everything else      unknown        —        — │ │ Day         harbor  fastgate    Disk   │
  │                    │ │   the whole disk        611 GB        —        — │ │ Sun         136 GB    214 GB  702 GB   │
  │                    │ │                                                  │ │ Mon        154 GB+   241 GB+  811 GB   │
  │                    │ │                                                  │ │ Tue         143 GB    223 GB  764 GB   │

@@ -1,0 +1,84 @@
+//! The pages of what fastgate will do next: each says what it will be, and reads nothing.
+
+use crate::cx::Cx;
+use crate::pages::{Column, Copied, Detail, Enter, Fixed, Page, PageModel, Room, Section, Tile};
+use crate::theme::Role;
+use crate::widgets::wrapped;
+use ratatui::text::Line;
+
+struct Soon {
+    page: Page,
+}
+
+pub(super) fn model(page: Page) -> (Fixed, Box<dyn PageModel>) {
+    let fixed = Fixed {
+        items: Vec::new(),
+        sorts: &[],
+        words: &[],
+        about: ABOUT,
+    };
+    (fixed, Box::new(Soon { page }))
+}
+
+const ABOUT: &str = "A page for what fastgate will do next. It shows nothing that is measured yet.";
+
+/// What the page will do, in a few plain lines.
+fn plan(page: Page) -> &'static [&'static str] {
+    match page {
+        Page::RemoteCi => &[
+            "Run fastgate's checks in CI and on your other machines over ssh, under the same \
+             rules as here.",
+            "Passes and builds are shared both ways: CI starts from what your worktrees already \
+             proved, and a worktree from what CI proved.",
+        ],
+        Page::SlopGuard => &[
+            "Catch what agent-written code tends to get wrong: tests weakened until they pass, \
+             the same fix tried again and again, code that grows harder to follow, and state \
+             hidden in flags.",
+            "Each finding names the file and the change that caused it.",
+        ],
+        _ => &[],
+    }
+}
+
+impl PageModel for Soon {
+    fn tiles(&self, _: &Cx<'_>) -> Vec<Tile> {
+        Vec::new()
+    }
+
+    fn sections(&self, _: &Cx<'_>) -> Vec<Section> {
+        let title = Some(self.page.title().to_owned());
+        vec![Section::new(title, false, vec![Column::rest("What")])]
+    }
+
+    fn row(&self, _: &Cx<'_>, _: usize, _: &[u16]) -> Vec<Line<'static>> {
+        Vec::new()
+    }
+
+    fn empty(&self, cx: &Cx<'_>) -> Vec<Line<'static>> {
+        let width = cx.wide.clamp(20, 76);
+        let mut lines = Vec::new();
+        for text in plan(self.page) {
+            lines.extend(wrapped(cx.theme, Role::Text, text, width));
+            lines.push(Line::default());
+        }
+        lines.push(Line::from(cx.theme.span(Role::Accent, "Coming soon")));
+        lines
+    }
+
+    fn detail(&self, cx: &Cx<'_>, _: usize, _: Room) -> Detail {
+        Detail::new(cx, self.page.title(), "", Vec::new())
+    }
+
+    fn enter(&self, _: &Cx<'_>, _: Option<usize>) -> Enter {
+        Enter::Nothing
+    }
+
+    fn copy(&self, _: &Cx<'_>, _: usize) -> Copied {
+        Copied::Nothing("Nothing to copy yet: this page is coming soon.".into())
+    }
+
+    fn explain(&self, _: &Cx<'_>, _: Option<usize>) -> Vec<(String, String)> {
+        Vec::new()
+    }
+}

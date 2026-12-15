@@ -11,8 +11,8 @@
  │ 7     │ │ ✓ on       4 more are on                                         │
  │▌8 !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ?     │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │       │ │ violet, 1 of 6   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒                         │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒                         │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Config ──────────────────────────────────────────────── 1 of 63 ─╮
  │       │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN       │
  │       │ │ database.main.build-env.API_TOKEN  hidden           …ate.toml:31 │
@@ -39,8 +39,8 @@
  │▌Setup         !1 8 │ │ ✓ on      How worn the disk is                   │ │               fastgate writes. The     │
  │ Help             ? │ ╰──────────────────────────────────────────────────╯ │               total of each run still  │
  │                    │ ╭ Theme ───────────────────────────────────────────╮ │               works.                   │
- │                    │ │ violet, 1 of 6   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒         │ │ Turn it on    fastgate doctor --fix    │
- │                    │ ╰──────────────────────────────────────────────────╯ │               io-accounting            │
+ │ Remote CI        · │ │ violet, 1 of 9   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒         │ │ Turn it on    fastgate doctor --fix    │
+ │ Slop guard       · │ ╰──────────────────────────────────────────────────╯ │               io-accounting            │
  │                    │ ╭ Config ─────────────────────────────── 18 of 63 ─╮ │               c copies it              │
  │                    │ │ SETTING, CHANGED ONES FIRST       VALUE          │ │               It asks before it        │
  │                    │ │ database.main.build-env.API_TOKEN hidden         │ │               changes anything, and    │
@@ -80,8 +80,8 @@
  │▌Setup         !1 8 │ │ ✓ on       How worn the disk is                                        │ │ Turn it on    fastgate doctor --fix io-accounting        │
  │ Help             ? │ ╰────────────────────────────────────────────────────────────────────────╯ │               c copies it                                │
  │                    │ ╭ Theme ─────────────────────────────────────────────────────────────────╮ │               It asks before it changes anything, and    │
- │                    │ │ violet, 1 of 6   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒   Enter takes the next one    │ │               works after a restart.                     │
- │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
+ │ Remote CI        · │ │ violet, 1 of 9   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒   Enter takes the next one    │ │               works after a restart.                     │
+ │ Slop guard       · │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
  │                    │ ╭ Config ───────────────────────────────────────────────────── 26 of 63 ─╮ │                                                          │
  │                    │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN             │ │                                                          │
  │                    │ │ database.main.build-env.API_TOKEN  hidden           fastgate.toml:31   │ │                                                          │
@@ -126,8 +126,8 @@
  │ 7     │ │▌test.budget                        1s               …gate.toml:6 │
  │▌8 !1  │ │                                                                  │
  │ ?     │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -151,13 +151,13 @@
  │ 7     │ │ ✓ on       4 more are on                                         │
  │▌8 !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ?     │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │       │ │▌violet, 1 of 6   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒                         │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ │▌violet, 1 of 9   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒                         │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Config ──────────────────────────────────────────────── 1 of 63 ─╮
  │       │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN       │
  │       │ │ database.main.build-env.API_TOKEN  hidden           …ate.toml:31 │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Theme: violet, 1 of 6 ──────────────────── violet on blue-black ─╮
+ │       │ ╭ Theme: violet, 1 of 9 ──────────────────── violet on blue-black ─╮
  │       │ │ Enter         takes the next one, blue                           │
  │       │ │ Saved in      tui.toml in fastgate's home, for every project     │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -176,8 +176,8 @@
  │ 7     │ │ ? unknown  Bytes a run is writing right now                      │
  │▌8     │ │ ? unknown  Hold new runs when memory is short                    │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │       │ │ violet, 1 of 6   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒                         │
+ │ ·     │ ╭ Theme ───────────────────────────────────────────────────────────╮
+ │ ·     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒                         │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ The settings could not be read ──────────────────────────────────╮
  │       │ │ ! the store is locked                                            │

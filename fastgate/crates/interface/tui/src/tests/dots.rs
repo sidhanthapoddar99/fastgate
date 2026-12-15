@@ -31,7 +31,11 @@ fn dots(buffer: &Buffer) -> Vec<(String, Color)> {
 
 #[test]
 fn a_project_has_one_colour_on_every_page() {
-    let mut keys: Vec<String> = Page::ALL.iter().map(|p| p.key().to_string()).collect();
+    let mut keys: Vec<String> = Page::ALL
+        .iter()
+        .filter_map(|p| p.key())
+        .map(String::from)
+        .collect();
     keys.extend(
         [
             "2 s s",

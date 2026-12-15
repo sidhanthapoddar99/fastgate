@@ -11,8 +11,8 @@
  │ 7     │ │    notebook                      44 runs    37 minutes ago       │
  │ 8 !1  │ │    lumen                         23 runs    44 minutes ago       │
  │ ?     │ │    docs-site                     12 runs    52 minutes ago       │
- │       │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -36,8 +36,8 @@
  │ 7     │ │                   numbers count every one.                       │
  │ 8 !1  │ │ Stopped runs      5 runs were stopped by someone. The key number │
  │▌?     │ │                   counts only runs that came to a result.        │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Keys, the same on every page ────────────────────────────────────╮
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Keys, the same on every page ────────────────────────────────────╮
  │       │ │ 1 to 8     go to a page                                          │
  │       │ │ Tab        the next page, and Shift+Tab the one before           │
  │       │ │ ↑↓         select a row, also j and k                            │
@@ -64,8 +64,8 @@
  │ Setup         !1 8 │ │ One row is one command, such as one `fastgate    │ │ 1 to 8     go to a page                │
  │▌Help             ? │ │ gate`, newest first. Every bar has the same      │ │ Tab        the next page, and          │
  │                    │ │ length, so it shows what a run spent its time    │ │            Shift+Tab the one before    │
- │                    │ │ on, and the number beside it says how long that  │ │ ↑↓         select a row, also j and k  │
- │                    │ │ was. A run that broke says there what broke.     │ │ PgUp PgDn  one screen up or down       │
+ │ Remote CI        · │ │ on, and the number beside it says how long that  │ │ ↑↓         select a row, also j and k  │
+ │ Slop guard       · │ │ was. A run that broke says there what broke.     │ │ PgUp PgDn  one screen up or down       │
  │                    │ │                                                  │ │ Home End   the first or the last, also │
  │                    │ │ Result            ✓ passed, ✗ failed, ! could    │ │            g and G                     │
  │                    │ │                   not run, – someone stopped it. │ │ Enter      open the selected row, if   │
@@ -102,8 +102,8 @@
  │ 7     │ │▌14:24      ✗   ● harbor    web                              58s  │
  │ 8 !1  │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
  │ ?     │ │ 13:12      ✗   ● harbor    api                           2m 31s  │
- │       │ │ Fri 16:48  ✗!  ● harbor    gate                          3m 26s  │
- │       │ │ Fri 15:21  ✗   ● fastgate  lint                             21s  │
+ │ ·     │ │ Fri 16:48  ✗!  ● harbor    gate                          3m 26s  │
+ │ ·     │ │ Fri 15:21  ✗   ● fastgate  lint                             21s  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
@@ -127,8 +127,8 @@
  │ 7     │ │▌14:27      ✓   ● harbor    gate                          2m 41s  │
  │ 8 !1  │ │ 14:24      ✗   ● harbor    web                              58s  │
  │ ?     │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
- │       │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
- │       │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
+ │ ·     │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
+ │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
  │       │ │ 13:55      ✓   ● notebook  gate                             24s  │
  │       │ │ 13:48      !   ● lumen     gate                              6s  │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
@@ -152,8 +152,8 @@
  │ 7     │ │ ⠦  ● notebook   rust      main     41s of ~30s        ! 11s over │
  │ 8 !1  │ │ ⠦  ● harbor     api       slot-3   1m 52s of ~2m 20s        ~28s │
  │ ?     │ │ ⠦  ● fastgate   gate      slot-4   34s of ~3m 10s        ~2m 36s │
- │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ Waiting ──────────────────────────────────────────────── 1 of 2 ─╮
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Waiting ──────────────────────────────────────────────── 1 of 2 ─╮
  │       │ │                                   WHY IT WAITS          EARLIEST │
  │       │ │▌○  ● harbor     web       slot-2  48s for memory         in ~28s │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
@@ -177,8 +177,8 @@
  │ 7     │
  │ 8     │
  │ ?     │
- │       │
- │       │
+ │ ·     │
+ │ ·     │
  │       │
  │       │
  │       │

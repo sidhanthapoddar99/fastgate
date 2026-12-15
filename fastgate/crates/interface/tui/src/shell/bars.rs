@@ -157,6 +157,7 @@ fn scope(app: &App, cx: &Cx<'_>) -> Line<'static> {
         (Page::Now, Some(old)) => t.span(Role::Warn, format!("read {} ago", fmt::took(old))),
         (Page::Now, None) => t.span(Role::Dim, "Right now"),
         (Page::Improve, _) => t.span(Role::Dim, since(cx, Range::Week)),
+        (Page::RemoteCi | Page::SlopGuard, _) => t.span(Role::Dim, "coming soon"),
         (Page::Analytics, _) if row_width(app) < 100 => {
             t.span(Role::Dim, cx.scope.look.days.short())
         }

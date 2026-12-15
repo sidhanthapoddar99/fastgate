@@ -86,8 +86,8 @@ pub(crate) const NO_TUI_VAR: EnvVar = EnvVar {
     default: None,
 };
 
-const KEYS: &str = "Pages: 1 Now, 2 Runs, 3 Errors, 4 Speed, 5 Disk, 6 Improve, 7 Setup. Keys: 1 to \
-7 or Tab to change page, arrows or j and k to select a row, Enter to open it, Esc to go back, / to \
+const KEYS: &str = "Pages: 1 Now, 2 Runs, 3 Errors, 4 Speed, 5 Disk, 6 Analytics, 7 Improve, 8 \
+Setup, and Remote CI and Slop guard, which are coming soon. Keys: 1 to 8 or Tab to change page, arrows or j and k to select a row, Enter to open it, Esc to go back, / to \
 find, s to sort, p to show one project, t to change the time range, c to copy the command that the \
 row stands for, r to read everything again, ? to explain the page, q to quit.";
 

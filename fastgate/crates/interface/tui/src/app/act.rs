@@ -200,6 +200,7 @@ impl App {
             Page::Now => "Now shows this moment.",
             Page::Improve => "Improve always looks at 7 days, because one day holds too few runs.",
             Page::Setup => "Setup has no time range.",
+            Page::RemoteCi | Page::SlopGuard => "This page is coming soon and has no time range.",
             _ => {
                 self.scope.range = self.scope.range.next();
                 self.need = Need::Person;
