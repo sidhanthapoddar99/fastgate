@@ -209,7 +209,8 @@ impl Reader<'_> {
             let target = (&run.kind, &ignored, promised.as_slice());
             narrow(table, loaded, target, (&mut beside, &mut facts))
         });
-        if narrowed && !packages.is_empty() {
+        let wide = (narrowed && !packages.is_empty()).then(|| folders.clone());
+        if wide.is_some() {
             // The table names what the tests read beyond their packages, so those are the folders.
             folders = packages;
         }
@@ -241,6 +242,7 @@ impl Reader<'_> {
         let derived = Derived {
             folders: &folders,
             files: &files,
+            wide: wide.as_deref(),
         };
         let images = definition.map_or(&[][..], |target| &target.value.container_images);
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();

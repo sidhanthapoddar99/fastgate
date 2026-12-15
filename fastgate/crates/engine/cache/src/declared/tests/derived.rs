@@ -56,6 +56,7 @@ impl Checkout {
         let derived = Derived {
             folders: &folders,
             files: &files,
+            wide: None,
         };
         let request = request_for_project(&self.project, &self.root, &[]);
         let inputs = verdict(&request, &derived).unwrap();
@@ -229,6 +230,7 @@ fn a_folder_outside_the_checkout_is_refused() {
     let derived = Derived {
         folders: &folders,
         files: &[],
+        wide: None,
     };
     let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
     let refused = verdict(&request, &derived);
@@ -284,6 +286,7 @@ fn refusal(fixture: &Fixture, folder: &str) -> String {
     let derived = Derived {
         folders: &folders,
         files: &[],
+        wide: None,
     };
     let request = request_for_project(&fixture.main.project, &fixture.main.root, &[]);
     match verdict(&request, &derived) {
@@ -370,6 +373,7 @@ fn hints_are_written_once_and_read_by_the_next_run() {
         let derived = Derived {
             folders: &[],
             files: &files,
+            wide: None,
         };
         verdict(&request, &derived).unwrap()
     };

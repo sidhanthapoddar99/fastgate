@@ -4,28 +4,15 @@
 //! modules build, and the folder of each package, which a key that the reads table narrows counts
 //! in place of the whole module. Whatever this cannot place is an error, so the target runs fresh.
 
-use crate::{goflags, listed};
+use crate::goflags;
+use crate::listed::{self, Listed};
+use crate::settings::Settings;
+use fastgate_base::executable::candidates;
 use fastgate_run::language::{Ask, Ignored, PassInputs, Settles, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-
-/// Settings that change no result: where Go keeps its files, and one that holds a new temporary
-/// folder each time.
-const WITHOUT: [&str; 5] = [
-    "GOCACHE",
-    "GOGCCFLAGS",
-    "GOTELEMETRY",
-    "GOTELEMETRYDIR",
-    "GOTMPDIR",
-];
-
-/// Flags in `GOFLAGS` that name a file with other sources or other modules, which no key holds.
-const ELSEWHERE: [&str; 2] = ["modfile", "overlay"];
-
-/// Flags in `GOFLAGS` that name a program Go starts around its tools or the tests. It can read any
-/// file, so no reads table can say what the tests read.
-const AROUND: [&str; 2] = ["toolexec", "exec"];
 
 /// The questions of Go's release and of its settings.
 const VERSION: [&str; 1] = ["version"];
@@ -59,32 +46,90 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
         unlisted: settings.unlisted(),
         ..PassInputs::default()
     };
-    let mut files = settings.work();
-    files.extend(compilers(&settings, cwd, &question, &mut found.facts));
-    own(&printed?, (settings.vendor(), files), &mut found)?;
+    let files = beside(&settings, (cwd, run), &question, &mut found);
+    let listed = listed::read(&printed?)?;
+    let foreign = foreign_c(&listed, &settings, &run.env);
+    found.unlisted = found.unlisted.take().or(foreign);
+    own(listed, (settings.vendor(), files), &mut found)?;
     Ok(found)
+}
+
+/// The files beside the checkout's that set how the programs build: the workspace's, the C
+/// compilers' and the profile that `-pgo` names. A profile that is no file leaves the reads of the
+/// build unlisted.
+fn beside(
+    settings: &Settings,
+    (cwd, run): (&Path, &Run),
+    question: &Question<'_>,
+    found: &mut PassInputs,
+) -> Vec<PathBuf> {
+    let search = run.env.get("PATH").map_or_else(
+        || std::env::var_os("PATH").unwrap_or_default(),
+        OsString::from,
+    );
+    let mut files = settings.work();
+    files.extend(compilers(
+        settings,
+        (cwd, &search),
+        question,
+        &mut found.facts,
+    ));
+    match settings.profile(cwd) {
+        Ok(profile) => files.extend(profile),
+        Err(why) => found.unlisted = found.unlisted.take().or(Some(why)),
+    }
+    files
+}
+
+/// Why C code of a package that is not the person's own may read files of the checkout that no
+/// tool names: a released or vendored package with C, SWIG or assembly code, whose flags can name
+/// any folder, or Go's own C code built with flags or include paths that someone set.
+fn foreign_c(
+    listed: &Listed,
+    settings: &Settings,
+    env: &BTreeMap<String, String>,
+) -> Option<String> {
+    if let Some(why) = &listed.foreign {
+        return Some(why.clone());
+    }
+    let package = listed.standard_cgo.as_ref()?;
+    let changed = settings.c_changed(env)?;
+    Some(format!(
+        "`{changed}` is set, and Go's own `{package}` builds C code with it, which can read files \
+         that no tool names"
+    ))
 }
 
 /// Asks a program of Go's environment, with its arguments, and gives what it printed.
 type Question<'a> = dyn Fn(&str, &[&str]) -> Result<String, String> + 'a;
 
-/// The version report of each C compiler that Go calls, as a fact, and the file of each one named
-/// by its path, which can be a script of the checkout that no fact holds.
+/// The version report of each C compiler that Go calls, as a fact, and the file of each word of
+/// its setting that names a program, by its path or found on `search`, Go's `PATH`: a script of
+/// the checkout can change what it builds and report the same version. The words are split as Go
+/// splits them.
 fn compilers(
     settings: &Settings,
-    cwd: &Path,
+    (cwd, search): (&Path, &OsStr),
     question: &Question<'_>,
     facts: &mut Vec<(String, String)>,
 ) -> Vec<PathBuf> {
     let mut files = Vec::new();
     for compiler in settings.compilers() {
-        let mut words = compiler.split_whitespace().chain(["--version"]);
-        let program = words.next().unwrap_or_default();
-        let told = question(program, &words.collect::<Vec<_>>());
+        let words: Vec<String> = goflags::words(compiler.as_bytes())
+            .map(|word| String::from_utf8_lossy(word).into_owned())
+            .collect();
+        let Some((program, args)) = words.split_first() else {
+            continue;
+        };
+        let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
+        args.push("--version");
+        let told = question(program, &args);
         // Without one, Go builds no C code and says so.
         facts.push((compiler.to_owned(), told.unwrap_or_default()));
-        let named = program.contains('/').then(|| cwd.join(program));
-        files.extend(named.filter(|path| path.is_file()));
+        for word in &words {
+            let found = candidates(cwd, search, word).find(|path| path.is_file());
+            files.extend(found.and_then(|path| fastgate_base::path::canonical(path).ok()));
+        }
     }
     files
 }
@@ -138,97 +183,16 @@ fn counted_settings(printed: &str) -> String {
     fact.unwrap_or_else(|_| printed.to_owned())
 }
 
-/// Go's settings, also those of its own settings file.
-struct Settings(BTreeMap<String, String>);
-
-impl Settings {
-    fn read(printed: &str) -> Result<Self, String> {
-        let settings: BTreeMap<String, String> = serde_json::from_str(printed)
-            .map_err(|why| format!("`go env` printed something else than settings: {why}"))?;
-        let settings = Self(settings);
-        let flags = settings.get("GOFLAGS").as_bytes();
-        match ELSEWHERE
-            .iter()
-            .find(|flag| goflags::last(flags, flag).is_some())
-        {
-            Some(flag) => Err(format!("`GOFLAGS` has `-{flag}`, whose file no key holds")),
-            None => Ok(settings),
-        }
-    }
-
-    fn get(&self, name: &str) -> &str {
-        self.0.get(name).map_or("", String::as_str)
-    }
-
-    /// One setting a line, so a path of the checkout in one reads alike in every worktree.
-    fn fact(&self) -> (String, String) {
-        let kept = self.0.iter();
-        let kept = kept.filter(|(name, _)| !WITHOUT.contains(&name.as_str()));
-        let lines: Vec<_> = kept
-            .map(|(name, value)| format!("{name}={value}"))
-            .collect();
-        ("go env".to_owned(), lines.join("\n"))
-    }
-
-    fn compilers(&self) -> impl Iterator<Item = &str> {
-        let names = ["CC", "CXX"].into_iter();
-        let names = names.filter(|_| self.get("CGO_ENABLED") == "1");
-        names
-            .map(|name| self.get(name))
-            .filter(|name| !name.is_empty())
-    }
-
-    /// Why Go may start a program that can read any file: one that `GOFLAGS` names.
-    fn unlisted(&self) -> Option<String> {
-        let flags = self.get("GOFLAGS").as_bytes();
-        let flag = AROUND
-            .iter()
-            .find(|flag| goflags::last(flags, flag).is_some())?;
-        Some(format!(
-            "`GOFLAGS` has `-{flag}`, whose program can read files that no tool names"
-        ))
-    }
-
-    /// The workspace file, when Go reads one.
-    fn workspace(&self) -> Option<&Path> {
-        let work = Some(self.get("GOWORK")).filter(|work| !matches!(*work, "" | "off"));
-        work.map(Path::new)
-    }
-
-    /// The workspace file and its sums, which say which modules the tests are built from.
-    fn work(&self) -> Vec<PathBuf> {
-        let Some(work) = self.workspace() else {
-            return Vec::new();
-        };
-        let mut sums = work.as_os_str().to_owned();
-        sums.push(".sum");
-        [work.to_owned(), sums.into()]
-            .into_iter()
-            .filter(|path| path.is_file())
-            .collect()
-    }
-
-    /// The list of the vendored modules, which Go checks them against. It lies beside the file
-    /// that names the main modules.
-    fn vendor(&self) -> Option<PathBuf> {
-        let main = self
-            .workspace()
-            .unwrap_or_else(|| Path::new(self.get("GOMOD")));
-        Some(main.parent()?.join("vendor/modules.txt")).filter(|list| list.is_file())
-    }
-}
-
 /// The folders of the person's own modules that the tests are built from, the folder of each of
 /// their packages and the files that they are built from, with each module's `go.mod`, and those
 /// of them that need an entry of their own in the reads table. `beside` are files that set how
 /// they build. Vendored code is built from the folder of the `vendor` list, which is then a
 /// package of its own.
 fn own(
-    printed: &str,
+    listed: Listed,
     (vendor, beside): (Option<PathBuf>, Vec<PathBuf>),
     found: &mut PassInputs,
 ) -> Result<(), String> {
-    let listed = listed::read(printed)?;
     let mut folders = BTreeSet::new();
     let mut packages: BTreeSet<PathBuf> = vendor
         .iter()

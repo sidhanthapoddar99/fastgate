@@ -139,8 +139,10 @@ A `[go]` section narrows a Go target the same way, under the same conditions: `c
 - a file in the folder of a package that the target's tests are built from, or below that folder, in the person's own modules: the main module, each module of `go.work`, and a module that `replace` takes from a local folder;
 - the `vendor` folder, when Go builds from it;
 - a file that Go names for a package, such as an embedded file, also one that Git ignores;
+- a file that Git ignores in the folder of a package, and in the whole module while a link to a folder lies in the folder of a package, because the link can lead anywhere there;
 - each own module's `go.mod`, the `go.work` and `go.work.sum` that Go reads, and every `go.sum`;
-- a C compiler that `CC` or `CXX` names by its path, such as `./tools/cc`, while cgo is on;
+- each program that `CC` or `CXX` names, by its path or by a name that Go finds on its `PATH`, such as `./tools/cc` or `ccache gcc`, while cgo is on;
+- the profile that `-pgo` in `GOFLAGS` names, such as `-pgo=profiles/cpu.pprof`;
 - a file that the table or the target's own `reads` names, also one that Git ignores;
 - the table itself.
 
@@ -157,8 +159,9 @@ Every other file counts by its name alone, as for Rust. A module from the module
 - An entry names a package by its import path, as `go list` prints it, or `"*"` for every package. Name a test file's package, such as `store_test`, by the package it tests, `example.com/app/store`. A folder, such as `"store"`, names nothing: `fastgate check` says which import path the folder holds.
 - A package's folder counts with everything below it, also the folders of other packages and of none. So a package in the module's top folder makes every file of the module count, and the table narrows nothing for a target that builds it.
 - A test runs in its package's folder. A file it opens outside that folder, such as `../../testdata/golden.json`, needs a glob in the table. So does every file that a program the test starts reads, such as `go run ../cmd/tool` or `exec.Command("./scripts/seed.sh")`.
-- A package that uses cgo or SWIG, or has assembly (`.s`) files, needs an entry of its own, even `"example.com/app/native" = []`. Its C code and assembly can include a file from any folder, such as `#cgo CFLAGS: -I${SRCDIR}/../include`, and Go names only the files of the package's own folder. The entry promises everything the package reads outside its folder. Until it has one, the table narrows no target that builds the package, and `fastgate check` names it. Only the person's own packages need one: a module from the module cache is fixed by its version.
-- `GOFLAGS` with `-toolexec` or `-exec` starts a program that can read any file, so the table narrows nothing for the target, and no entry changes that.
+- A package that uses cgo or SWIG, or has assembly (`.s`) files, needs an entry of its own, even `"example.com/app/native" = []`. Its C code and assembly can include a file from any folder, such as `#cgo CFLAGS: -I${SRCDIR}/../include`, and Go names only the files of the package's own folder. The entry promises everything the package reads outside its folder. Until it has one, the table narrows no target that builds the package, and `fastgate check` names it. Only the person's own packages can have one, so a released or vendored package with cgo, SWIG or assembly, whose own flags or `CGO_CFLAGS` can name a folder of the checkout, keeps the table from narrowing the targets that build it. So does C code of Go's own, such as `runtime/cgo`, while a `CGO_*FLAGS` setting differs from Go's default or `CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH` or `OBJC_INCLUDE_PATH` is set.
+- `GOFLAGS` with `-toolexec` or `-exec` starts a program that can read any file, so the table narrows nothing for the target, and no entry changes that. Nor does it with any flag beside these, which name no file: `-a`, `-asan`, `-bench`, `-benchmem`, `-benchtime`, `-buildvcs=false` or `auto`, `-count`, `-cover`, `-covermode`, `-cpu`, `-failfast`, `-fullpath`, `-json`, `-mod`, `-modcacherw`, `-msan`, `-n`, `-p`, `-parallel`, `-pgo`, `-race`, `-run`, `-short`, `-shuffle`, `-skip`, `-tags`, `-timeout`, `-trimpath`, `-v`, `-vet`, `-work` and `-x`. A flag such as `-gcflags`, `-ldflags`, `-asmflags` or `-coverpkg` can name files that no tool reports.
+- A target keeps no pass while `GOFLAGS` asks Go to stamp the tests with the Git state, with `-buildvcs` or `-buildvcs=true`, because a commit or an edit anywhere changes what the tests see.
 - Go's own build cache does not see a header outside the package's folder. After an edit to one, the target runs again, but Go may build with the old header. `--no-cache` compiles such a package again.
 
 The table is a promise, like `cache-inputs = "declared"`: a file that a test reads and the table leaves out can change, and the target keeps its pass. Find the readers as `02_config.md` § Which packages a changed data file runs says. fastgate checks the promise three ways:
@@ -179,7 +182,7 @@ The table is a promise, like `cache-inputs = "declared"`: a file that a test rea
 - it has a `case-wrap`, or an `[external]` tree feeds it;
 - it runs through `conda`, `mamba` or `hatch`, whose environment fastgate cannot find. Name its Python instead;
 - `PYTHONPATH` or `NODE_PATH` names a folder outside the checkout and the system's own folders;
-- a Go module comes from a folder outside the checkout, or `GOFLAGS` has `-modfile` or `-overlay`;
+- a Go module comes from a folder outside the checkout, or `GOFLAGS` has `-modfile`, `-overlay` or `-buildvcs=true`;
 - an installed package is a link to a folder outside the checkout, or a Python environment reads code from outside, as an editable install does;
 - the checkout holds another Git repository that is no submodule. Let Git ignore it, or name it in `exclude`;
 - a file that counts cannot be read, or is a link to a folder outside the checkout;

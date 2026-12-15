@@ -45,6 +45,7 @@ impl Checkout {
         let derived = Derived {
             folders,
             files: &[],
+            wide: None,
         };
         verdict(&request, &derived)
     }

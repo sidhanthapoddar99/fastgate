@@ -229,6 +229,10 @@ pub struct Derived<'a> {
     /// Absolute files read whole wherever they live, such as Cargo's manifest, lockfile and
     /// configs. Each must exist; a language names an absent one in its facts instead.
     pub files: &'a [PathBuf],
+    /// The folders that a key no reads table narrows watches, where `folders` holds narrower ones,
+    /// such as Go's modules in place of its packages. A narrowed key that falls back to the whole
+    /// checkout watches their ignored files, as the key without a table does.
+    pub wide: Option<&'a [PathBuf]>,
 }
 
 /// The inputs of a portable verdict, with what the language derived, as `listing` shows them.

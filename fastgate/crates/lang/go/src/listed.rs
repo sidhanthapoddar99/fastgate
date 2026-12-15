@@ -68,6 +68,11 @@ pub(crate) struct Listed {
     /// The release of each module that is not the person's own. A released module is known by its
     /// version and its sum.
     pub(crate) releases: BTreeSet<String>,
+    /// Why a package that is neither the person's own nor Go's may read files that no tool names:
+    /// its C, SWIG or assembly code, whose own flags and the person's can name any folder.
+    pub(crate) foreign: Option<String>,
+    /// A package of Go's own that builds C code, with the C flags that the person may set.
+    pub(crate) standard_cgo: Option<String>,
 }
 
 /// The packages in what `go list` printed.
@@ -86,6 +91,7 @@ pub(crate) fn read(printed: &str) -> Result<Listed, String> {
             listed
                 .releases
                 .extend(package.module.iter().map(Module::release));
+            listed.foreign_code(&package);
         } else if !generated {
             listed.own.push(package.own()?);
         }
@@ -93,13 +99,44 @@ pub(crate) fn read(printed: &str) -> Result<Listed, String> {
     Ok(listed)
 }
 
-impl Package {
-    fn own(self) -> Result<Own, String> {
-        let some = |list: &str| {
-            let names = self.files.get(list).and_then(serde_json::Value::as_array);
-            names.is_some_and(|names| !names.is_empty())
+impl Listed {
+    /// Notes the code of `package`, which is not the person's own, that a C compiler or Go's
+    /// assembler builds.
+    fn foreign_code(&mut self, package: &Package) {
+        let path = || {
+            package
+                .import_path
+                .split(" [")
+                .next()
+                .unwrap_or_default()
+                .to_owned()
         };
-        let promise = INCLUDING.iter().find(|(list, _)| some(list));
+        if package.standard {
+            if package.has("CgoFiles") {
+                self.standard_cgo.get_or_insert_with(path);
+            }
+        } else if let Some(why) = package.including() {
+            self.foreign
+                .get_or_insert_with(|| format!("`{}` {why}", path()));
+        }
+    }
+}
+
+impl Package {
+    /// Whether the list of files `list` names any.
+    fn has(&self, list: &str) -> bool {
+        let names = self.files.get(list).and_then(serde_json::Value::as_array);
+        names.is_some_and(|names| !names.is_empty())
+    }
+
+    /// Why the package can read files of any folder, when it can.
+    fn including(&self) -> Option<&'static str> {
+        let found = INCLUDING.iter().find(|(list, _)| self.has(list));
+        found.map(|(_, why)| *why)
+    }
+
+    fn own(self) -> Result<Own, String> {
+        let promise = self.including();
         let mut files = Vec::new();
         for names in self.files.into_values() {
             let names: Vec<String> = serde_json::from_value(names)
@@ -114,7 +151,7 @@ impl Package {
             module: module.map_or(self.dir.as_path(), Module::folder).to_owned(),
             go_mod: module.and_then(Module::go_mod).map(Path::to_owned),
             files,
-            promise: promise.map(|(_, why)| *why),
+            promise,
             dir: self.dir,
         })
     }

@@ -9,7 +9,7 @@ fn settings(own: &[(&str, &str)]) -> Result<Settings, String> {
 
 fn found(printed: &str) -> Result<PassInputs, String> {
     let mut found = PassInputs::default();
-    own(printed, (None, Vec::new()), &mut found).map(|()| found)
+    own(listed::read(printed)?, (None, Vec::new()), &mut found).map(|()| found)
 }
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -193,7 +193,12 @@ fn each_module_s_go_mod_and_the_vendored_code_count() {
     let mut found = PassInputs::default();
     let vendor = Some(PathBuf::from("/w/vendor/modules.txt"));
     let beside = paths(&["/w/go.work"]);
-    own(printed, (vendor, beside), &mut found).expect("read");
+    own(
+        listed::read(printed).expect("listed"),
+        (vendor, beside),
+        &mut found,
+    )
+    .expect("read");
     assert_eq!(found.folders, paths(&["/w"]));
     assert_eq!(found.packages, paths(&["/w/a", "/w/vendor"]));
     let files = [
@@ -233,4 +238,115 @@ fn the_workspace_file_and_its_sums_count_where_go_reads_them() {
     assert_eq!(named(shown), [work, folder.path().join("go.work.sum")]);
     assert!(named("off").is_empty());
     assert!(named("").is_empty());
+}
+
+#[test]
+fn a_flag_that_may_name_a_file_or_is_no_flag_leaves_nothing_to_narrow_by() {
+    let unlisted = |flags: &str| settings(&[("GOFLAGS", flags)]).expect("read").unlisted();
+    for plain in [
+        "-race -count=1 -tags=a,b -mod=vendor",
+        "'-run=^A B$' -test.short -pgo=auto",
+    ] {
+        assert_eq!(unlisted(plain), None, "{plain}");
+    }
+    for flags in [
+        "-gcflags=-I=/inc",
+        "-coverpkg=./...",
+        "-asmflags=-I.",
+        "-race stray",
+        "-pgo",
+    ] {
+        assert!(unlisted(flags).is_some(), "{flags}");
+    }
+}
+
+#[test]
+fn a_profile_that_pgo_names_counts_and_one_that_is_no_file_cannot() {
+    let folder = tempfile::tempdir().expect("folder");
+    std::fs::write(folder.path().join("cpu.pprof"), "").expect("profile");
+    let profile = |flags: &str| {
+        let read = settings(&[("GOFLAGS", flags)]).expect("read");
+        read.profile(folder.path())
+    };
+    assert_eq!(profile("-pgo=off"), Ok(None));
+    assert_eq!(profile("-pgo=auto"), Ok(None));
+    assert_eq!(
+        profile("-pgo=cpu.pprof"),
+        Ok(Some(folder.path().join("cpu.pprof")))
+    );
+    assert!(profile("-pgo=gone.pprof").is_err());
+}
+
+#[test]
+fn a_flag_that_stamps_the_git_state_gives_no_key() {
+    for off in [
+        "-buildvcs=false",
+        "-buildvcs=auto",
+        "-buildvcs=",
+        "-buildvcs=0",
+        "-race",
+    ] {
+        assert!(settings(&[("GOFLAGS", off)]).is_ok(), "{off}");
+    }
+    for on in [
+        "-buildvcs",
+        "-buildvcs=true",
+        "-buildvcs=1",
+        "-buildvcs=T",
+        "-buildvcs=maybe",
+    ] {
+        let why = settings(&[("GOFLAGS", on)]).err();
+        assert!(why.is_some_and(|why| why.contains("Git state")), "{on}");
+    }
+}
+
+#[test]
+fn c_code_that_is_not_the_person_s_own_leaves_nothing_to_narrow_by_where_it_can_read_the_checkout()
+{
+    let released = r#"{"ImportPath":"dep","Name":"dep","Dir":"/mod/dep@v1","Module":{"Dir":"/mod/dep@v1","Version":"v1.0.0"},"CgoFiles":["dep.go"]}"#;
+    let standard = r#"{"ImportPath":"runtime/cgo","Name":"cgo","Dir":"/go/src/runtime/cgo","Standard":true,"CgoFiles":["cgo.go"]}"#;
+    let defaults = [
+        ("CGO_CFLAGS", "-O2 -g"),
+        ("CGO_CPPFLAGS", ""),
+        ("CGO_CXXFLAGS", "-O2 -g"),
+        ("CGO_FFLAGS", "-O2 -g"),
+        ("CGO_LDFLAGS", "-O2 -g"),
+    ];
+    let why = |printed: &str, own: &[(&str, &str)]| {
+        let mut all = defaults.to_vec();
+        all.extend(own.iter().copied());
+        let read = settings(&all).expect("read");
+        let env = BTreeMap::from([("CPATH".to_owned(), String::new())]);
+        foreign_c(&listed::read(printed).expect("listed"), &read, &env)
+    };
+    assert!(why(released, &[]).is_some_and(|why| why.contains("`dep` uses cgo")));
+    assert_eq!(why(standard, &[]), None);
+    let flags = why(standard, &[("CGO_CFLAGS", "-I/w/include")]);
+    assert!(flags.is_some_and(|why| why.contains("CGO_CFLAGS")));
+}
+
+#[test]
+fn each_word_of_a_c_compiler_that_names_a_program_counts_by_content() {
+    let folder = tempfile::tempdir().expect("folder");
+    let tools = folder.path().join("my tools");
+    std::fs::create_dir_all(&tools).expect("tools");
+    for name in ["wrap", "mycc"] {
+        std::fs::write(tools.join(name), "#!/bin/sh\n").expect("script");
+    }
+    let read = settings(&[
+        ("CGO_ENABLED", "1"),
+        ("CC", "wrap mycc -m64"),
+        ("CXX", "'my tools/wrap' -x"),
+    ])
+    .expect("read");
+    let asked = |_: &str, _: &[&str]| Ok(String::new());
+    let mut facts = Vec::new();
+    let found = compilers(
+        &read,
+        (folder.path(), tools.as_os_str()),
+        &asked,
+        &mut facts,
+    );
+    let real = |name: &str| fastgate_base::path::canonical(tools.join(name)).expect("real");
+    assert_eq!(found, [real("wrap"), real("mycc"), real("wrap")]);
 }

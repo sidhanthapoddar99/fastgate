@@ -233,3 +233,134 @@ fn the_check_names_an_entry_that_is_no_package_and_a_package_without_its_promise
     let promise = "`example.test/m/c` uses cgo";
     assert!(says("warning", None, promise), "{found:?}");
 }
+
+/// The target's settings with `goflags` and the further settings `more` of its environment.
+fn config(goflags: &str, more: &str) -> String {
+    let config = CONFIG.replace("GOFLAGS = ''", &format!("GOFLAGS = '{goflags}'"));
+    format!("{config}{more}")
+}
+
+#[test]
+fn a_profile_that_goflags_names_counts_by_content() {
+    let sample = project(Some(TABLE), |dir| {
+        write(dir, "fastgate.toml", &config("-pgo=profiles/cpu.pprof", ""));
+        // Go reads an empty file as a profile with no samples.
+        write(dir, "profiles/cpu.pprof", "");
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/notes.md", "other notes\n");
+    kept(&sample);
+    sample.write("profiles/cpu.pprof", "not a profile\n");
+    broke(&sample);
+}
+
+/// Package `a` fails unless Go stamped its program with a checkout that has no edits.
+const CLEAN_TEST: &str = r#"package a
+import ("runtime/debug"; "testing")
+func TestClean(t *testing.T) {
+    info, ok := debug.ReadBuildInfo()
+    if !ok { t.Fatal("no build info") }
+    stamped := false
+    for _, setting := range info.Settings {
+        if setting.Key == "vcs.modified" {
+            stamped = true
+            if setting.Value != "false" { t.Fatal(setting) }
+        }
+    }
+    if !stamped { t.Fatal("no Git stamp") }
+}
+"#;
+
+#[test]
+fn a_go_target_whose_programs_hold_the_git_state_never_keeps_its_pass() {
+    let sample = project(Some(TABLE), |dir| {
+        write(dir, "fastgate.toml", &config("-buildvcs=true", ""));
+        write(dir, "a/a_test.go", CLEAN_TEST);
+    });
+    ran(&sample);
+    sample.write("docs/notes.md", "other notes\n");
+    broke(&sample);
+}
+
+#[test]
+fn a_released_cgo_package_that_includes_a_header_of_the_checkout_narrows_nothing() {
+    let sample = project(Some(TABLE), |dir| {
+        let include = dir.join("include");
+        let flags = format!("CGO_CFLAGS = '-I{}'\n", include.display());
+        write(dir, "fastgate.toml", &config("", &flags));
+        write(dir, "include/project_value.h", "#define PROJECT_VALUE 1\n");
+        let module = "module example.test/m\n\ngo 1.24\n\nrequire example.test/dep v1.0.0\n";
+        write(dir, "go.mod", module);
+        let list = "# example.test/dep v1.0.0\n## explicit; go 1.24\nexample.test/dep\n";
+        write(dir, "vendor/modules.txt", list);
+        let dep = "package dep\n// #include <project_value.h>\nimport \"C\"\n\
+                   func Value() int { return int(C.PROJECT_VALUE) }\n";
+        write(dir, "vendor/example.test/dep/dep.go", dep);
+        let test = "package b\nimport (\"testing\"; \"example.test/dep\")\n\
+                    func TestValue(t *testing.T) { if dep.Value() != 1 { t.Fatal(dep.Value()) } }\n";
+        write(dir, "b/b_test.go", test);
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("include/project_value.h", "#error changed\n");
+    let (_, doc, reused) = run(&sample);
+    assert!(
+        !reused,
+        "a pass was kept after an edit to the header: {doc}"
+    );
+}
+
+/// Package `a` reads `seeds/value.txt`, which Git ignores, through a link to its folder: a link
+/// inside a folder of the package that Git ignores, or one that Git tracks.
+#[cfg(unix)]
+#[test]
+fn an_ignored_file_a_test_reads_through_a_link_to_its_folder_counts_by_content() {
+    for (link, to, read) in [
+        ("a/in", "../seeds", "in/value.txt"),
+        ("a/gen/in", "../../seeds", "gen/in/value.txt"),
+    ] {
+        let sample = project(Some(TABLE), |dir| {
+            ignore(dir, "/seeds/");
+            ignore(dir, "/a/gen/");
+            write(dir, "seeds/value.txt", "ok\n");
+            std::fs::create_dir_all(dir.join(link).parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(to, dir.join(link)).unwrap();
+            write(dir, "a/a_test.go", &a_test(&["../data/input.txt", read]));
+        });
+        ran(&sample);
+        kept(&sample);
+        sample.write("seeds/value.txt", "broken\n");
+        broke(&sample);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_c_compiler_found_on_the_path_in_the_checkout_counts_by_content() {
+    use std::os::unix::fs::PermissionsExt;
+    let table = format!("{TABLE}\"example.test/m/c\" = []\n");
+    let sample = project(Some(&table), |dir| {
+        let tools = dir.join("tools");
+        let path = std::env::var("PATH").unwrap();
+        let more = format!("CC = 'mycc'\nPATH = '{}:{path}'\n", tools.display());
+        write(dir, "fastgate.toml", &config("", &more));
+        write(dir, "tools/mycc", "#!/bin/sh\nexec cc -DFG_V=1 \"$@\"\n");
+        let script = dir.join("tools/mycc");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let code = "package c\n// static int fg_value(void) { return FG_V; }\nimport \"C\"\n\
+                    func V() int { return int(C.fg_value()) }\n";
+        write(dir, "c/c.go", code);
+        let test = "package c\nimport \"testing\"\n\
+                    func TestV(t *testing.T) { if V() != 1 { t.Fatal(V()) } }\n";
+        write(dir, "c/c_test.go", test);
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("tools/mycc", "#!/bin/sh\nexec cc -DFG_V=2 \"$@\"\n");
+    let (_, doc, reused) = run(&sample);
+    assert!(
+        !reused,
+        "a pass was kept after an edit to the compiler: {doc}"
+    );
+}

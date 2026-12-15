@@ -8,6 +8,7 @@ mod goflags;
 mod listed;
 mod pass;
 mod runner;
+mod settings;
 pub mod table;
 mod trust;
 mod wide;

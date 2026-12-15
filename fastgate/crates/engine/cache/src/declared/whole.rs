@@ -45,6 +45,8 @@ impl Whole {
     /// `opened`, when given, names the only files that count by content, for a target that no
     /// check tool's own list describes. Where a link to a folder lies among the ignored files the
     /// target sees, it leads to files that `opened` may count by name alone, so every file counts.
+    /// Without `opened`, the ignored files that count are those of the folders a key with no table
+    /// watches, which can be wider than the narrowed ones.
     pub(super) fn of(
         request: &Request<'_>,
         (derived, sees): (&Derived<'_>, Sees),
@@ -57,11 +59,23 @@ impl Whole {
         if let Some((_, why)) = refused.find(|(path, _)| kept.holds(path)) {
             return Err(Unkeyable(why.into()));
         }
-        // A folder outside the checkout is refused, because no file there is keyed.
-        let folders = super::inside(listing.files().root(), derived.folders)?;
-        let wanted = wanted(request, listing, (folders, sees), until)?;
-        let ignored = ignored(listing, wanted, until)?;
-        let opened = opened.filter(|_| ignored.folder_links.is_empty());
+        let walk = |folders: &[PathBuf]| {
+            // A folder outside the checkout is refused, because no file there is keyed.
+            let folders = super::inside(listing.files().root(), folders)?;
+            let wanted = wanted(request, listing, (folders, sees), until)?;
+            ignored(listing, wanted, until)
+        };
+        let wide = derived.wide.unwrap_or(derived.folders);
+        let (ignored, opened) = match opened {
+            Some(opened) => {
+                let narrow = walk(derived.folders)?;
+                match narrow.folder_links.is_empty() {
+                    true => (narrow, Some(opened)),
+                    false => (walk(wide)?, None),
+                }
+            }
+            None => (walk(wide)?, None),
+        };
         let opens = request.around.opens.cloned().or(opened).map(|opens| {
             let digest = kept.files.digest_opening(&|_| true, Some(&opens));
             (opens, digest)
