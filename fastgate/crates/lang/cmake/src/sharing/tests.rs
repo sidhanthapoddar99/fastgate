@@ -97,3 +97,24 @@ fn the_build_says_how_its_compiles_went() {
     fs::write(&log, "").expect("an empty log");
     assert!(counted(&log).is_none());
 }
+
+#[test]
+fn the_build_says_how_its_links_went_apart_from_its_compiles() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let log = dir.path().join("compiles.log");
+    let lines = "kept\nlink hit\nlink alone: `-Wl,-Map=t.map` is not taken\n";
+    fs::write(&log, lines).expect("a log");
+    let line = counted(&log).expect("a line");
+    assert!(
+        line.starts_with("compiles: 0 from the store, 1 compiled and kept,"),
+        "{line}"
+    );
+    let links = "links: 1 from the store, 0 linked and kept, 0 linked and not kept, 1 without the store, 0 failed; first alone: `-Wl,-Map=t.map` is not taken";
+    assert!(line.ends_with(links), "{line}");
+    fs::write(&log, "link kept\n").expect("a log of links");
+    let line = counted(&log).expect("a line");
+    assert!(
+        line.starts_with("links: 0 from the store, 1 linked"),
+        "{line}"
+    );
+}

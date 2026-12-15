@@ -16,7 +16,7 @@ fn a_kept_file_comes_out_as_a_file_of_its_own() {
     let hash = <Hash>::from(Sha256::digest(b"object"));
     store.put(&made, &hash).expect("kept");
     let out = dir.path().join("b.o");
-    assert!(store.take(&hash, &out).expect("taken"));
+    assert!(store.take(&hash, &out, 0o644).expect("taken"));
     assert_eq!(fs::read(&out).expect("its bytes"), b"object");
     let ino = |path: &Path| fs::metadata(path).expect("a file").ino();
     assert_ne!(ino(&out), ino(&store.object(&hash)));
@@ -32,7 +32,7 @@ fn a_kept_file_that_was_changed_in_place_is_dropped() {
     // A tool that writes the build's object in place writes the store's too, when they are one.
     fs::write(store.object(&hash), "objecz").expect("a write in place");
     let out = dir.path().join("b.o");
-    assert!(!store.take(&hash, &out).expect("no file"));
+    assert!(!store.take(&hash, &out, 0o644).expect("no file"));
     assert!(!out.exists());
     assert!(!store.object(&hash).exists());
 }

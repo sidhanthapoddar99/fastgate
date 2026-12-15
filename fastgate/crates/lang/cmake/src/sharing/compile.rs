@@ -11,13 +11,11 @@ mod cache;
 #[cfg(unix)]
 mod includes;
 #[cfg(unix)]
-mod looks;
+pub(crate) mod looks;
 #[cfg(unix)]
-mod probe;
+pub(crate) mod probe;
 #[cfg(unix)]
-mod settled;
-#[cfg(unix)]
-mod words;
+pub(crate) mod words;
 
 use super::paths::{LINK, Place};
 #[cfg(unix)]
@@ -32,6 +30,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
 pub(crate) const COMPILE: &str = "__compile";
+pub(crate) const LINK_CALL: &str = "__link";
+
+/// What one call of the launcher does.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Compile,
+    Link,
+}
 
 /// What one build tells each of its compiler calls. It lies beside the link to the checkout.
 #[derive(Debug, Serialize, Deserialize)]
@@ -57,11 +63,13 @@ struct Ended {
 /// Does the work of this process when it was started as a compiler call, and gives its status.
 pub fn stand_in() -> Option<ExitCode> {
     let mut words = std::env::args_os().skip(1);
-    if words.next()? != COMPILE {
-        return None;
-    }
+    let kind = match words.next()? {
+        word if word == COMPILE => Kind::Compile,
+        word if word == LINK_CALL => Kind::Link,
+        _ => return None,
+    };
     let words: Vec<OsString> = words.collect();
-    let status = compile(&words).unwrap_or_else(|why| {
+    let status = compile(kind, &words).unwrap_or_else(|why| {
         eprintln!("fastgate: the compiler could not be started: {why}");
         ExitCode::FAILURE
     });
@@ -69,7 +77,7 @@ pub fn stand_in() -> Option<ExitCode> {
 }
 
 /// `<settings> <compiler> <its words>`.
-fn compile(words: &[OsString]) -> io::Result<ExitCode> {
+fn compile(kind: Kind, words: &[OsString]) -> io::Result<ExitCode> {
     let [settings, compiler, words @ ..] = words else {
         return Err(io::Error::other("no compiler is named"));
     };
@@ -85,7 +93,7 @@ fn compile(words: &[OsString]) -> io::Result<ExitCode> {
         let ended = alone(compiler, words, "the build's settings cannot be read")?;
         return Ok(code(ended.code));
     };
-    let ended = cached(&known, dir, compiler, words)?;
+    let ended = cached(kind, &known, dir, compiler, words)?;
     if ended.code == Some(0)
         && let Some(list) = after(words, "-MF")
     {
@@ -95,50 +103,64 @@ fn compile(words: &[OsString]) -> io::Result<ExitCode> {
         super::replace(list, listed.as_bytes())?;
     }
     say(&place, &ended)?;
-    note(&known.log, &ended.how);
+    match kind {
+        Kind::Compile => note(&known.log, &ended.how),
+        Kind::Link => note(&known.log, &format!("link {}", ended.how)),
+    }
     Ok(code(ended.code))
 }
 
 /// The call through the store, or alone with the reason.
 #[cfg(unix)]
 fn cached(
+    kind: Kind,
     known: &Settings,
     dir: &Path,
-    compiler: &OsString,
+    tool: &OsString,
     words: &[OsString],
 ) -> io::Result<Ended> {
-    let cwd = std::env::current_dir()?;
-    let call = words::call(words, dir, &cwd);
-    let identity = known.compilers.get(&*compiler.to_string_lossy());
-    let (call, identity) = match (call, identity) {
-        (Ok(call), Some(identity)) => (call, identity),
-        (Err(why), _) => return alone(compiler, words, &why),
-        (_, None) => return alone(compiler, words, "a compiler this build did not name"),
+    let Some(identity) = known.compilers.get(&*tool.to_string_lossy()) else {
+        return alone(tool, words, "a compiler this build did not name");
     };
+    let cwd = std::env::current_dir()?;
     let store = Store::at(known.store.clone());
-    let all = dir.parent().unwrap_or(dir);
     let env = |name: &str| std::env::var_os(name);
-    let at = cache::At {
+    let at = crate::sharing::kept::At {
         store: &store,
         folder: dir,
-        all,
+        all: dir.parent().unwrap_or(dir),
         cwd: &cwd,
         identity,
         env: &env,
     };
-    match cache::compile(&at, compiler, &call) {
+    let ended = match kind {
+        Kind::Compile => {
+            words::call(words, dir, &cwd).and_then(|call| cache::compile(&at, tool, &call))
+        }
+        Kind::Link => {
+            let call = crate::sharing::link::words::read(words);
+            call.and_then(|call| crate::sharing::link::cache::link(&at, tool, &call))
+        }
+    };
+    match ended {
         Ok(ended) => Ok(Ended {
             code: ended.code,
             stdout: ended.stdout,
             stderr: ended.stderr,
             how: ended.how,
         }),
-        Err(why) => alone(compiler, words, &why),
+        Err(why) => alone(tool, words, &why),
     }
 }
 
 #[cfg(not(unix))]
-fn cached(_: &Settings, _: &Path, compiler: &OsString, words: &[OsString]) -> io::Result<Ended> {
+fn cached(
+    _: Kind,
+    _: &Settings,
+    _: &Path,
+    compiler: &OsString,
+    words: &[OsString],
+) -> io::Result<Ended> {
     alone(compiler, words, "no store on this system")
 }
 

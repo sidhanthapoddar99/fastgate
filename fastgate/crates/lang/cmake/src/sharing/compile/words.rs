@@ -140,7 +140,7 @@ const VALUED: [&str; 31] = [
     "-finline-limit=",
 ];
 /// Words that never change an object, or change it the same way in every worktree.
-const PLAIN: [&str; 12] = [
+pub(crate) const PLAIN: [&str; 12] = [
     "-c",
     "-MD",
     "-MP",
@@ -349,7 +349,7 @@ fn finish(mut call: Call, words: &[String], sources: usize) -> Result<Call, Stri
     Ok(call)
 }
 
-fn refused(word: &str) -> Option<&str> {
+pub(crate) fn refused(word: &str) -> Option<&str> {
     let sanitizer_file = word.starts_with("-fsanitize-")
         && ["list", "blacklist"].iter().any(|end| word.contains(end));
     let long =
@@ -368,7 +368,7 @@ fn refused(word: &str) -> Option<&str> {
     }
 }
 
-fn keyed(word: &str) -> bool {
+pub(crate) fn keyed(word: &str) -> bool {
     word.starts_with("-stdlib=")
         || word.starts_with("--target=")
         || word.starts_with("--param=")

@@ -48,7 +48,7 @@ fn the_skip_list_leaves_one_test_out_in_each_worktree() {
             "kept" => shared.main(),
             _ => shared.other(),
         };
-        shared.did(&[did, did]);
+        shared.did(&[did, did, &format!("link {did}")]);
         assert_eq!(exit, 0, "{doc:#}");
         assert_eq!(doc["cases"]["passed"], 1, "{doc:#}");
         assert_eq!(doc["cases"]["skipped"], 1, "{doc:#}");

@@ -107,7 +107,17 @@ impl Builder<'_> {
         for compiler in &record.compilers {
             let program = compiler.display().to_string();
             let mut said = vec![self.ask(&[program.clone(), "--version".to_owned()])?];
-            for name in ["cc1", "cc1plus", "as"] {
+            // GCC runs the LTO programs in a link of objects compiled for it, even without `-flto`.
+            let named = [
+                "cc1",
+                "cc1plus",
+                "as",
+                "collect2",
+                "ld",
+                "lto1",
+                "lto-wrapper",
+            ];
+            for name in named.into_iter().chain(["liblto_plugin.so"]) {
                 let asked = [program.clone(), format!("-print-prog-name={name}")];
                 said.push(self.ask(&asked)?);
             }

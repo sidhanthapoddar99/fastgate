@@ -122,9 +122,9 @@ impl Shared {
 fn a_second_worktree_compiles_nothing() {
     let Some(shared) = Shared::new() else { return };
     passes(&shared.main());
-    shared.did(&["kept", "kept"]);
+    shared.did(&["kept", "kept", "link kept"]);
     passes(&shared.other());
-    shared.did(&["hit", "hit"]);
+    shared.did(&["hit", "hit", "link hit"]);
     // An unchanged build asks nothing, and a changed header reaches what includes it.
     passes(&shared.other());
     shared.did(&[]);
@@ -132,7 +132,7 @@ fn a_second_worktree_compiles_nothing() {
     fs::write(header, "#define LIMIT 11\nint limit();\n").expect("a header");
     let (doc, exit) = shared.other();
     assert_eq!(exit, 1, "{doc:#}");
-    shared.did(&["kept", "kept"]);
+    shared.did(&["kept", "kept", "link kept"]);
     passes(&shared.main());
     shared.did(&[]);
 }
@@ -205,12 +205,12 @@ fn a_target_that_turns_sharing_off_or_has_a_launcher_uses_no_store() {
 fn a_changed_or_unusable_store_changes_no_result() {
     let Some(shared) = Shared::new() else { return };
     passes(&shared.main());
-    shared.did(&["kept", "kept"]);
+    shared.did(&["kept", "kept", "link kept"]);
     let folder = shared.project.folders().pop().expect("the build folder");
     let object = folder.join("build/lib/CMakeFiles/limit.dir/limit.cpp.o");
     fs::write(&object, "not an object").expect("an object changed in place");
     passes(&shared.other());
-    shared.did(&["hit", "kept"]);
+    shared.did(&["hit", "kept", "link hit"]);
     // A store fastgate cannot write leaves every compile to the compiler alone.
     let store = shared.store();
     fs::remove_dir_all(&store).expect("the store goes");
@@ -240,9 +240,9 @@ int main() { return limit() == 10 && std::strstr(where(), \"fastgate-checkout/in
         return;
     };
     passes(&shared.main());
-    shared.did(&["kept", "kept"]);
+    shared.did(&["kept", "kept", "link kept"]);
     passes(&shared.other());
-    shared.did(&["hit", "hit"]);
+    shared.did(&["hit", "hit", "link hit"]);
 }
 
 /// CMake takes the `..` after the link away by its letters, so only the plain folder finds these.
@@ -291,6 +291,6 @@ include_directories(${beside})",
         let text = "#include \"limit.h\"\nint limit() { return LIMIT; }\n";
         shared.project.write("lib/limit.cpp", text);
         passes(&shared.main());
-        shared.did(&["kept", "kept"]);
+        shared.did(&["kept", "kept", "link kept"]);
     }
 }

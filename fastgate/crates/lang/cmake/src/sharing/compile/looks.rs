@@ -64,6 +64,19 @@ impl Looks {
             .all(|(found, place)| there(cwd, place) == *found)
     }
 
+    /// The looks for `names` alone, in `folders`, such as the libraries a link asks for.
+    pub(crate) fn names(folders: Vec<String>, names: BTreeSet<String>, cwd: &Path) -> Self {
+        let names = names
+            .into_iter()
+            .map(|name| (bits_of(&folders, &name, cwd), name))
+            .collect();
+        Self {
+            folders,
+            names,
+            places: Vec::new(),
+        }
+    }
+
     /// The folders whose entries decide what the looks found.
     pub(crate) fn listed(&self) -> BTreeSet<String> {
         let mut listed = BTreeSet::new();

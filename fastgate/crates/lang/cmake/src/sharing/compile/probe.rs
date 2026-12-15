@@ -1,8 +1,8 @@
 //! The folders a compiler searches of its own, as it says itself, kept in the store for each
 //! compiler and each set of words that changes them.
 
-use super::cache::{At, KEYED};
 use super::words::Call;
+use crate::sharing::kept::{At, KEYED};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;

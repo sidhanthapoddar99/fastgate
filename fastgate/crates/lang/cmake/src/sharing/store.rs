@@ -21,6 +21,7 @@ use serde::de::DeserializeOwned;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io;
+use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -77,8 +78,9 @@ impl Store {
     }
 
     /// Writes the kept file with the hash `hash` at `to`, as a file of its own. `false` when the
-    /// store has no such file, or one whose bytes no longer have that hash, which then goes.
-    pub(crate) fn take(&self, hash: &Hash, to: &Path) -> io::Result<bool> {
+    /// store has no such file, or one whose bytes no longer have that hash, which then goes. The
+    /// file gets the permission bits `mode`.
+    pub(crate) fn take(&self, hash: &Hash, to: &Path, mode: u32) -> io::Result<bool> {
         let from = self.object(hash);
         let bytes = match fs::read(&from) {
             Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(false),
@@ -88,7 +90,8 @@ impl Store {
             let _ = fs::remove_file(&from);
             return Ok(false);
         }
-        super::replace(to, &bytes)?;
+        let moded = |temp: &Path| fs::set_permissions(temp, fs::Permissions::from_mode(mode));
+        super::replace_then(to, &bytes, moded)?;
         Ok(true)
     }
 

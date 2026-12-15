@@ -163,9 +163,9 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 
 - A target whose CTest lists no test fails. Many projects build tests only with an option on, so turn it on: `configure = ["-DSHOP_BUILD_TESTS=ON"]`.
 - CTest tests run side by side. One that fails beside others and passes alone gives a warning (FG6016) and no stored pass. Set `RESOURCE_LOCK` or `RUN_SERIAL` on such tests in CMake.
-- Worktrees share compiled C and C++ files through a store of fastgate's own, at `cache/<project>/cmake/compiled` in the home. An object is taken only when every file its compile read has the same bytes and no header would now be found first elsewhere. Nothing is downloaded.
-- A call the store does not understand, such as one with `-flto`, a precompiled header or `__TIME__`, compiles as usual. The target's log counts the calls the store answered and names the first reason one was not kept.
-- A compiler launcher of the project's own wins: in `configure`, a preset, a toolchain file, the top `CMakeLists.txt` or `CMAKE_CXX_COMPILER_LAUNCHER`.
+- Worktrees share compiled C and C++ files and linked programs through a store of fastgate's own, at `cache/<project>/cmake/compiled` in the home. An object or a program is taken only when every file its call read has the same bytes and no header or library would now be found first elsewhere. Nothing is downloaded.
+- A call the store does not understand, such as a compile with `-flto`, a precompiled header or `__TIME__`, or a link with a linker script or a map file, runs as usual. The target's log counts the compiles and the links the store answered and names the first reason one was not kept.
+- A launcher of the project's own wins: in `configure`, a preset, a toolchain file, the top `CMakeLists.txt`, `CMAKE_CXX_COMPILER_LAUNCHER` or `CMAKE_CXX_LINKER_LAUNCHER`.
 - In a shared build a header's `__FILE__` is a relative path, such as `../fastgate-checkout/include/log.h`, with the store or without it. A test that opens files through it may not find them, and fails. Set `share-compiles = false` on that target. A source file that names `__FILE__` itself keeps its whole path.
 
 ### Vitest, Jest and Bun

@@ -7,6 +7,10 @@
 //! `../fastgate-checkout/…` in every worktree ([`paths`]).
 
 pub(crate) mod compile;
+#[cfg(unix)]
+pub(crate) mod kept;
+#[cfg(unix)]
+pub(crate) mod link;
 pub(crate) mod paths;
 #[cfg(unix)]
 pub(crate) mod store;
@@ -38,8 +42,10 @@ pub(crate) fn wanted(
 
 fn own_launcher(project: &Project<'_>, root: &Path, env: &dyn Fn(&str) -> Option<String>) -> bool {
     let named = COMPILERS.iter().any(|(language, ..)| {
-        let name = format!("CMAKE_{language}_COMPILER_LAUNCHER");
-        project.entry(&name).is_some() || env(&name).is_some()
+        ["COMPILER", "LINKER"].iter().any(|tool| {
+            let name = format!("CMAKE_{language}_{tool}_LAUNCHER");
+            project.entry(&name).is_some() || env(&name).is_some()
+        })
     });
     let wraps = |program: PathBuf| {
         let real = fastgate_base::path::canonical(&program).unwrap_or(program);
@@ -57,7 +63,8 @@ fn own_launcher(project: &Project<'_>, root: &Path, env: &dyn Fn(&str) -> Option
         files.push(project.source(root).join("CMakeLists.txt"));
         files.iter().any(|file| {
             let text = fs::read(file).unwrap_or_default();
-            String::from_utf8_lossy(&text).contains("COMPILER_LAUNCHER")
+            let text = String::from_utf8_lossy(&text);
+            text.contains("COMPILER_LAUNCHER") || text.contains("LINKER_LAUNCHER")
         })
     };
     named || compilers.any(wraps) || in_files()
@@ -98,14 +105,24 @@ impl Sharing {
     /// The variables that make CMake start its compilers through fastgate. A launcher the project
     /// sets in its own files wins over them, as CMake's manual says.
     pub(crate) fn launchers(folder: &Folder) -> Vec<(String, String)> {
-        let words = [
-            folder.fastgate().display().to_string(),
-            compile::COMPILE.to_owned(),
-            folder.settings().display().to_string(),
-        ];
-        let words = words.join(";");
-        let names = COMPILERS.map(|(language, ..)| format!("CMAKE_{language}_COMPILER_LAUNCHER"));
-        names.map(|name| (name, words.clone())).into()
+        let launcher = |command: &str| {
+            let words = [
+                folder.fastgate().display().to_string(),
+                command.to_owned(),
+                folder.settings().display().to_string(),
+            ];
+            words.join(";")
+        };
+        let mut all = Vec::new();
+        for (language, ..) in COMPILERS {
+            let compiles = format!("CMAKE_{language}_COMPILER_LAUNCHER");
+            all.push((compiles, launcher(compile::COMPILE)));
+            all.push((
+                format!("CMAKE_{language}_LINKER_LAUNCHER"),
+                launcher(compile::LINK_CALL),
+            ));
+        }
+        all
     }
 
     /// Writes what `fastgate __compile` needs for the next build, and keeps the store in shape.
@@ -199,8 +216,8 @@ pub(crate) fn compiler_identity(
     Err("no store on this system".to_owned())
 }
 
-/// What the calls of one build noted, in one line: how many objects came from the store, how many
-/// were compiled and kept, and why the first one that was not kept was not.
+/// What the calls of one build noted, in one line: how many objects and programs came from the
+/// store, how many were made and kept, and why the first one that was not kept was not.
 pub(crate) fn counted(log: &Path) -> Option<String> {
     let text = fs::read_to_string(log).ok()?;
     let mut counts = BTreeMap::new();
@@ -211,38 +228,55 @@ pub(crate) fn counted(log: &Path) -> Option<String> {
         first.entry(how).or_insert(why);
     }
     let count = |how: &str| counts.get(how).copied().unwrap_or(0);
-    if counts.is_empty() {
-        return None;
-    }
-    let mut line = format!(
-        "compiles: {} from the store, {} compiled and kept, {} compiled and not kept, {} without the store, {} failed",
-        count("hit"),
-        count("kept"),
-        count("compiled"),
-        count("alone"),
-        count("failed")
-    );
-    for how in ["compiled", "alone"] {
-        if let Some(why) = first.get(how) {
-            line.push_str(&format!("; first {how}: {why}"));
+    let mut parts = Vec::new();
+    for (kind, prefix, made) in [("compiles", "", "compiled"), ("links", "link ", "linked")] {
+        let hows =
+            ["hit", "kept", "compiled", "alone", "failed"].map(|how| format!("{prefix}{how}"));
+        if hows.iter().all(|how| count(how) == 0) {
+            continue;
         }
+        let mut part = format!(
+            "{kind}: {} from the store, {} {made} and kept, {} {made} and not kept, {} without the store, {} failed",
+            count(&hows[0]),
+            count(&hows[1]),
+            count(&hows[2]),
+            count(&hows[3]),
+            count(&hows[4])
+        );
+        for (how, word) in [(&hows[2], made), (&hows[3], "alone")] {
+            if let Some(why) = first.get(how.as_str()) {
+                part.push_str(&format!("; first {word}: {why}"));
+            }
+        }
+        parts.push(part);
     }
-    Some(line)
+    (!parts.is_empty()).then(|| parts.join("; "))
 }
 
 /// Writes `bytes` at `to` as a file of its own: beside it first, then renamed over it, so a link
 /// or a hard link at `to` is replaced and never written through, and a reader never sees half.
 pub(crate) fn replace(to: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    replace_then(to, bytes, |_| Ok(()))
+}
+
+/// As [`replace`], with `ready` done to the new file before it takes the place.
+pub(crate) fn replace_then(
+    to: &Path,
+    bytes: &[u8],
+    ready: impl FnOnce(&Path) -> std::io::Result<()>,
+) -> std::io::Result<()> {
     let name = to.file_name().unwrap_or_default().to_string_lossy();
     let temp = to.with_file_name(format!(".{name}.{}", unique()));
-    fs::write(&temp, bytes)?;
-    fs::rename(&temp, to).inspect_err(|_| {
-        let _ = fs::remove_file(&temp);
-    })
+    let written = fs::write(&temp, bytes).and_then(|()| ready(&temp));
+    written
+        .and_then(|()| fs::rename(&temp, to))
+        .inspect_err(|_| {
+            let _ = fs::remove_file(&temp);
+        })
 }
 
 /// A name no other process or call of this one uses.
-fn unique() -> String {
+pub(crate) fn unique() -> String {
     use std::sync::atomic::{AtomicU32, Ordering};
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let n = NEXT.fetch_add(1, Ordering::Relaxed);
