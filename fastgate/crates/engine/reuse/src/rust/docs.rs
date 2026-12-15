@@ -2,8 +2,9 @@
 //! in its code, as `#[doc = include_str!("../README.md")]` does, and the modules it places with
 //! `#[path]`. Only rustdoc expands such a call under `#[cfg(doctest)]` or `#[cfg_attr(doc, ..)]`,
 //! and it records no file that it reads. Doc text is the code of the doctests, and the scan cannot
-//! follow a file macro there, nor one under another name, nor a path that a macro makes, so each
-//! makes the source unsure. Two made paths are known: one below the package's folder, which names
+//! follow a file macro there, nor one under another name, nor a path that a macro makes, nor a
+//! macro called through a macro's argument, `$read!`, which can be a file macro, so each makes the
+//! source unsure. Two made paths are known: one below the package's folder, which names
 //! its file, and a fixed one below `OUT_DIR`, which the build script writes.
 
 use super::lexer::{Kind, Token, tokens};
@@ -17,6 +18,10 @@ const IN_TEXT: &str = "names a file macro in doc text or a string, where a docte
 
 /// Why a source that gives a file macro another name is unsure.
 const RENAMED: &str = "gives a file macro another name";
+
+/// Why a source is unsure that calls a macro through a macro's argument, `$read!`, which can be a
+/// file macro that reads a path the scan never sees, while the call shows another.
+const THROUGH: &str = "calls a macro through a macro's argument, which can be a file macro";
 
 /// Why a source whose file macro takes a path the scan cannot work out is unsure.
 const MADE: &str = "gives a file macro a path the scan cannot work out";
@@ -56,7 +61,7 @@ pub struct Named {
 /// Whether `source` could name a file at all: the cheap test before the lexer runs. An escape in
 /// a string can spell any name.
 pub fn mentions(source: &str) -> bool {
-    ["include", "path", "\\x", "\\u{"]
+    ["include", "path", "$", "\\x", "\\u{"]
         .iter()
         .any(|it| source.contains(it))
 }
@@ -127,6 +132,9 @@ impl Code<'_> {
         let attributes = self.attributes();
         let mut named = Named::default();
         for at in 0..self.tokens.len() {
+            if self.punct(at, '$') && self.called(at + 1) {
+                named.unsure = Some(THROUGH);
+            }
             match self.ident(at) {
                 Some(name) if MACROS.contains(&name) && self.ident(at + 1) == Some("as") => {
                     named.unsure = Some(RENAMED);

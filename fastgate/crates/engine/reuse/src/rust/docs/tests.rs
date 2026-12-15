@@ -1,4 +1,4 @@
-use super::{Base, MADE, Macro, Named, mentions, named, names_a_file_macro};
+use super::{Base, MADE, Macro, Named, THROUGH, mentions, named, names_a_file_macro};
 
 fn read(source: &str) -> Named {
     named(source).expect("lexes")
@@ -68,6 +68,22 @@ fn a_module_path_counts_only_in_an_attribute() {
     let source = "#[path = \"../shared/a.rs\"]\nmod a;\n#[cfg_attr(unix, path = r\"unix.rs\")]\nmod b;\n\
                   #![doc = \"x\"]\nfn f() { let path = \"/elsewhere.rs\"; g(path = \"x\"); }";
     assert_eq!(read(source).modules, ["../shared/a.rs", "unix.rs"]);
+}
+
+#[test]
+fn a_macro_called_through_a_macro_s_argument_makes_the_source_unsure_wherever_it_stands() {
+    // `$read` can be `include_str`, reading a path the scan never sees, while the call shows another.
+    for source in [
+        "macro_rules! m { ($read:ident) => { #[doc = $read!(\"x.md\")] pub fn f() {} }; }",
+        "macro_rules! m { ($get:ident) => { const A: &str = $get!(\"X\"); }; }",
+    ] {
+        assert!(mentions(source), "{source}");
+        assert_eq!(read(source).unsure, Some(THROUGH), "{source}");
+    }
+    assert_eq!(
+        read("macro_rules! m { ($x:expr) => { $crate::f($x) }; }").unsure,
+        None
+    );
 }
 
 #[test]

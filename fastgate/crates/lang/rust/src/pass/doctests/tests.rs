@@ -83,6 +83,34 @@ fn a_path_a_macro_makes_makes_it_unsure() {
 }
 
 #[test]
+fn a_file_macro_called_through_a_macro_s_argument_makes_it_unsure() {
+    // The call shows a file that counts, and rustdoc reads the one the body names.
+    let body = "#[cfg(doctest)]\nmacro_rules! guide {\n    ($read:ident ! ($unused:literal)) => {\n        \
+                #[doc = $read!(\"../../../docs/actual.md\")]\n        pub struct Guide;\n    };\n}\n";
+    let call = "#[cfg(doctest)]\nguide!(include_str!(\"../../../docs/x.txt\"));\n";
+    let (_dir, root) = checkout(&format!("{body}{call}"));
+    unsure_of(&root, "crates/a/src/lib.rs");
+    // The macro in a source of its own, which names no file macro.
+    let lib = format!("#[macro_use]\nmod guide;\n{call}");
+    fs::write(root.join("crates/a/src/lib.rs"), lib).expect("lib");
+    fs::write(root.join("crates/a/src/guide.rs"), body).expect("guide");
+    unsure_of(&root, "crates/a/src/guide.rs");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_source_with_a_credential_name_is_unsure_before_it_is_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_dir, root) = checkout("pub fn f() {}\n");
+    let path = root.join("crates/a/src/.env.rs");
+    fs::write(&path, "").expect("source");
+    // A read would fail, so only a check before it says what the file is.
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o000)).expect("mode");
+    let why = reach_of(&root).expect_err("unsure");
+    assert!(why.contains("is a credential file"), "{why}");
+}
+
+#[test]
 fn a_folder_the_scan_skips_makes_it_unsure() {
     for (folder, marker) in [
         ("crates/a/src/target", "CACHEDIR.TAG"),

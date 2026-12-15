@@ -7,9 +7,10 @@
 //! a local library's sources, as `#[doc = include_str!("../README.md")]` does. The scan reads every
 //! Rust source in the folder of each library's root. Where it cannot be sure that it saw every such
 //! path, it says why, and the target keeps no pass: a folder or a link there it does not read, a
-//! module or an `include!` file outside what it reads, a path that a macro makes, and a file macro
-//! in doc text, which is the code of the doctests. A fixed file below `OUT_DIR` counts as the build
-//! script that writes it says.
+//! module or an `include!` file outside what it reads, a path that a macro makes, a macro called
+//! through a macro's argument, which can be a file macro, and a file macro in doc text, which is
+//! the code of the doctests. A fixed file below `OUT_DIR` counts as the build script that writes it
+//! says. A source with a credential's name is an error before anything reads it.
 
 use crate::metadata::graph::Package;
 use fastgate_reuse::rust::docs::{self, Base, Macro};
@@ -48,7 +49,8 @@ pub(crate) fn scan(local: &[(&Package, PathBuf)]) -> Result<BTreeSet<PathBuf>, S
         let mut sources = BTreeSet::new();
         walk(top, &mut sources)?;
         for source in &sources {
-            named((folder, top), source, &mut files)?;
+            let text = read(source)?;
+            named((folder, top), (source, &text), &mut files)?;
         }
     }
     Ok(files)
@@ -99,14 +101,13 @@ fn walk(at: &Path, sources: &mut BTreeSet<PathBuf>) -> Result<(), String> {
 /// the scan cannot work out, and a file macro in doc text, are errors.
 fn named(
     (folder, top): (&Path, &Path),
-    source: &Path,
+    (source, text): (&Path, &str),
     files: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
-    let text = std::fs::read_to_string(source).map_err(|_| unsure(source, "cannot be read"))?;
-    if !docs::mentions(&text) {
+    if !docs::mentions(text) {
         return Ok(());
     }
-    let named = docs::named(&text).ok_or_else(|| unsure(source, "is not Rust that lexes"))?;
+    let named = docs::named(text).ok_or_else(|| unsure(source, "is not Rust that lexes"))?;
     if let Some(why) = named.unsure {
         return Err(unsure(source, why));
     }
@@ -146,6 +147,21 @@ fn named(
         }
     }
     Ok(())
+}
+
+/// The text of the source at `source`. A credential file, by the name it is spelled with or the
+/// one it resolves to, is an error before anything reads it.
+fn read(source: &Path) -> Result<String, String> {
+    let credential = || unsure(source, "is a credential file, which fastgate never opens");
+    if fastgate_base::forbidden(source) {
+        return Err(credential());
+    }
+    let real = fastgate_base::path::canonical(source);
+    let real = real.map_err(|_| unsure(source, "cannot be read"))?;
+    if fastgate_base::forbidden(&real) {
+        return Err(credential());
+    }
+    std::fs::read_to_string(&real).map_err(|_| unsure(source, "cannot be read"))
 }
 
 /// Whether the text at `path` names no file macro, which a doctest in it could run.

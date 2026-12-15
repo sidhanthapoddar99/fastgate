@@ -1,7 +1,7 @@
 //! The paths that a doctest target's sources give their file macros. A plain path counts wherever
 //! it leads, inside the package too, and so does one from the package's folder. A fixed file the
-//! build script writes below `OUT_DIR` keeps the pass, and any other path a macro makes, or a file
-//! macro in doc text past a comment, keeps no pass.
+//! build script writes below `OUT_DIR` keeps the pass, and any other path a macro makes, a macro
+//! called through a macro's argument, or a file macro in doc text past a comment, keeps no pass.
 
 use super::{
     BROKEN_GUIDE, FALSE, GUIDE, append, doctested, fails_once_changed, keeps_no_pass, kept,
@@ -54,6 +54,22 @@ fn a_guide_named_by_a_path_a_macro_makes_otherwise_keeps_no_pass() {
         });
         keeps_no_pass(&sample, ("docs/a.md", BROKEN_GUIDE.1), FALSE);
     }
+}
+
+#[test]
+fn a_file_macro_called_through_a_macro_s_argument_keeps_no_pass() {
+    // The call shows the tracked decoy, and rustdoc reads the ignored guide the body names.
+    let sample = doctested(|dir| {
+        std::fs::remove_file(dir.join(".fastgate/reads.toml")).unwrap();
+        append(dir, ".gitignore", "/docs/actual.md\n");
+        write(dir, "docs/decoy.md", "decoy\n");
+        write(dir, "docs/actual.md", GUIDE);
+        let top = "#[cfg(doctest)]\nmacro_rules! guide {\n    ($read:ident ! ($unused:literal)) => {\n        \
+                   #[doc = $read!(\"../../../docs/actual.md\")]\n        pub struct Guide;\n    };\n}\n\
+                   #[cfg(doctest)]\nguide!(include_str!(\"../../../docs/decoy.md\"));";
+        package(dir, "a", top, "");
+    });
+    keeps_no_pass(&sample, ("docs/actual.md", BROKEN_GUIDE.1), FALSE);
 }
 
 #[test]
