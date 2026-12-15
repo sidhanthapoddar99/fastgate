@@ -3,13 +3,14 @@
 use super::PytestRunner;
 use crate::groups::groups;
 use crate::is_test_file;
-use crate::near::{Change, Near};
+use crate::near::{self, Change};
 use crate::process::Job;
 use crate::records::{FileRecord, Records};
 use fastgate_run::CaseId;
 use fastgate_run::contract::{Filter, RunCtx};
 use fastgate_run::width::test_width;
 use fastgate_workspace::git::Repo;
+use fastgate_workspace::near::Near;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -89,7 +90,7 @@ fn scan(ctx: &RunCtx<'_>, records: &Records, groups: &[Vec<String>], file: &Path
         tests: groups.iter().flatten().cloned().collect(),
         needs: needs.collect(),
     };
-    Some(Near::start(change, file.to_owned()))
+    Some(near::start(change, file.to_owned()))
 }
 
 impl PytestRunner<'_> {

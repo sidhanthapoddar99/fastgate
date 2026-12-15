@@ -3,6 +3,7 @@
 //! target depends on beside the checkout's files. The CLI registers [`Web`] with the run.
 
 mod install;
+mod near;
 mod pass;
 mod runner;
 

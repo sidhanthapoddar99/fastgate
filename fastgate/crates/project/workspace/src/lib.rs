@@ -5,4 +5,5 @@ pub mod config;
 pub mod git;
 pub mod imports;
 pub mod init;
+pub mod near;
 pub mod select;

@@ -116,7 +116,7 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 | `go` | `go test`, each top-level test, example and fuzz target judged on its own | `packages` (default `["./..."]`), `cwd`, `trimpath` |
 | `pytest` | the project's own pytest, in groups of test files side by side. In a run over a change, each group starts the files that import the changed code first; every file still runs | `cwd`, `paths` (default: what pytest collects), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process |
 | `cmake` | a CMake project's CTest tests, built in a folder of fastgate's own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `share-compiles = false` (no ccache and no download), `args` (words for CTest, such as `["-LE", "slow"]`) |
-| `vitest`, `jest`, `bun` | the project's own installed tool, once | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate` (Bun) |
+| `vitest`, `jest`, `bun` | the project's own installed tool, once. In a run over a change, Vitest and Jest start the files that import the changed code first, after those that failed last time, unless the project names its own sequencer; every file still runs | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate` (Bun) |
 | `dotnet` | `dotnet test`, once over one solution or project | `project-file` (default: the only one in `cwd`), `profile` (the configuration), `args`, `threads`, `cwd` |
 | `command` | one command, or one per test file | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
 | `parts` | named opt-in targets in a fixed order, as one target | `parts` |

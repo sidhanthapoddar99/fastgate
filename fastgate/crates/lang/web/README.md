@@ -27,6 +27,7 @@ A pass needs a whole report, a clean exit, one passed case and no error outside 
 | `install` | finds the tool, and what tells one install from another |
 | `pass` | lists what a pass depends on beside the checkout's files |
 | `runner` | starts the tool; `chosen` turns a filter into a file and a pattern, `node` and `bun` read the results, and `report` adds them up |
+| `near` | in a run of every file over a change, ranks the test files so Vitest and Jest start those nearest the change first. A thread scans the imports of the checkout's JavaScript and TypeScript files while the tool starts, through `fastgate_workspace::near`, and writes a rank for each test file: 0 for a file with a case that failed on fastgate's last run, one more than its steps for a file the change reaches. `FASTGATE_NEAR` names the answer. Jest gets `--testSequencer` with `reporters/jest-sequencer.cjs`, which extends Jest's own default sequencer; Vitest's reporter puts a subclass of its `BaseSequencer` in `sequence.sequencer` from `onInit`, before Vitest builds the sequencer, and keeps each project and group together. Both sort the tool's own order stably with `reporters/near.cjs`, so a file Jest marks as failed stays first, unranked files keep the tool's order, and nothing is added or dropped. An answer that is not there yet keeps the tool's order. A project that names its own Jest sequencer (in its arguments, a `--config` file, a `jest.config.*` or a `package.json` up to the top of the checkout), or a Vitest sequencer or shuffle of its own, keeps its order. Bun has no hook and keeps its order |
 
 ## What fastgate reuses
 
@@ -54,7 +55,7 @@ Jest starts several test files in one process, one after another. A test that ch
 ## Depends on
 
 - `fastgate-run`, for the `Language` trait this crate fills, the runner contract, the reporters' event reader and the JUnit reader.
-- `fastgate-workspace`, for the typed run config: `Run`, `Suite` and `SuiteTool`.
+- `fastgate-workspace`, for the typed run config (`Run`, `Suite` and `SuiteTool`), the import scan and the thread that ranks the test files against a change.
 - `fastgate-diag`, for the diagnostics a run reports.
 - `fastgate-base`, for paths, hex text and trace spans.
 - serde and serde_json read `package.json`.
@@ -62,4 +63,4 @@ Jest starts several test files in one process, one after another. A test that ch
 
 ## Tests
 
-Unit tests sit beside the code (`cargo test -p fastgate-lang-web`). The end-to-end tests are the CLI's, in `crates/interface/cli/tests/runners/web.rs`, with a stand-in for each tool. The ignored ones in `web/real.rs` start the real tools: `FG_WEB_VITEST` and `FG_WEB_JEST` each name a `node_modules` folder.
+Unit tests sit beside the code (`cargo test -p fastgate-lang-web`). The end-to-end tests are the CLI's, in `crates/interface/cli/tests/runners/web.rs`, with a stand-in for each tool. The ignored ones in `web/real.rs` and `web/near.rs` start the real tools: `FG_WEB_VITEST` and `FG_WEB_JEST` each name a `node_modules` folder.

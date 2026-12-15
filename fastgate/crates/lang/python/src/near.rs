@@ -1,21 +1,12 @@
-//! How many steps each test file stands from the run's change, read from the imports of the
-//! checkout's Python files, so each group starts the nearest files first and a failure shows
-//! sooner. It only orders: a file the scan cannot place keeps its place, and every file still runs.
-//!
-//! The scan runs on a thread of its own while the processes start, so a run never waits for it. A
-//! process reads its answer once it has collected its files. One that collects before the answer
-//! is there keeps its order.
+//! Python's part of starting the test files nearest the run's change first in each group: which
+//! files to place, the scan of their imports, and the files that another one needs. The thread,
+//! its answer file and the steps themselves are `fastgate_workspace::near`'s.
 
 use crate::is_test_file;
-use fastgate_base::fs::atomic;
-use fastgate_workspace::git::Repo;
 use fastgate_workspace::imports::{Sources, python};
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, PoisonError};
-
-/// Steps from a test file to the nearest changed file, with 0 for a changed test file.
-pub(crate) type Steps = BTreeMap<String, usize>;
+use fastgate_workspace::near::{Near, Steps, placed};
+use std::collections::BTreeSet;
+use std::path::PathBuf;
 
 /// The change, and the test files to place against it.
 pub(crate) struct Change {
@@ -28,83 +19,26 @@ pub(crate) struct Change {
     pub needs: Vec<(String, String)>,
 }
 
-/// A scan that runs beside the processes. Dropping it closes its file, so a scan that ends after
-/// the run writes nothing into a folder that is being removed.
-pub(crate) struct Near {
-    open: Arc<Mutex<bool>>,
-}
-
-impl Near {
-    /// Starts the scan, which writes its answer to `file` as JSON when it places any test file.
-    pub(crate) fn start(change: Change, file: PathBuf) -> Self {
-        let open = Arc::new(Mutex::new(true));
-        let still = Arc::clone(&open);
-        let scan = move || {
-            let steps = steps(&change);
-            let open = still.lock().unwrap_or_else(PoisonError::into_inner);
-            if *open && !steps.is_empty() {
-                let text = serde_json::to_vec(&steps).unwrap_or_default();
-                // A process that finds no answer keeps its order, which is all a failure costs.
-                let _ = atomic::write_unflushed(&file, &text);
-            }
-        };
-        let thread = std::thread::Builder::new().name("fastgate-near".to_owned());
-        // A thread that cannot start leaves every process in its own order.
-        let _ = thread.spawn(scan);
-        Self { open }
-    }
-}
-
-impl Drop for Near {
-    fn drop(&mut self) {
-        *self.open.lock().unwrap_or_else(PoisonError::into_inner) = false;
-    }
-}
-
-/// The answer for the checkout as it is on disk, or none when Git cannot list its files.
-fn steps(change: &Change) -> Steps {
-    let Some(files) = checkout(&change.root) else {
-        return Steps::new();
-    };
-    let mut tests = change.tests.clone();
-    // A changed test file is the nearest of all, also a new one that no earlier run has placed.
-    let new = change.changed.iter().filter(|file| is_test_file(file));
-    tests.extend(new.cloned());
-    let sources = Sources {
-        files: files
-            .iter()
-            .map(|(name, bytes)| (name.clone(), bytes.as_deref()))
-            .collect(),
-        tests,
-        ..Sources::default()
-    };
-    let mut steps = placed(&sources, &change.changed);
-    keep_needs(&mut steps, &change.needs);
-    steps
-}
-
-/// Every file Git lists under the root, with the bytes of those the scan reads.
-fn checkout(root: &Path) -> Option<BTreeMap<String, Option<Vec<u8>>>> {
-    let files = Repo::open(root).and_then(|repo| repo.files()).ok()?;
-    let read = |name: &String| {
-        let wanted = python::reads(name);
-        wanted
-            .then(|| std::fs::read(root.join(name)).ok())
-            .flatten()
-    };
-    let files = files.into_iter().map(|name| (read(&name), name));
-    Some(files.map(|(bytes, name)| (name, bytes)).collect())
+/// Starts the scan beside the run. Its answer goes to `file`, and dropping what this gives closes
+/// that file.
+pub(crate) fn start(change: Change, file: PathBuf) -> Near {
+    let root = change.root.clone();
+    Near::start(root, python::reads, file, move |mut sources| {
+        // A changed test file is the nearest of all, also a new one that no earlier run has placed.
+        let new = change.changed.iter().filter(|file| is_test_file(file));
+        sources.tests = change.tests.iter().chain(new).cloned().collect();
+        let mut steps = steps(&sources, &change.changed);
+        keep_needs(&mut steps, &change.needs);
+        steps
+    })
 }
 
 /// The test files of `sources` that a known way leads from to a changed file, with its steps.
-pub(crate) fn placed(sources: &Sources<'_>, changed: &[String]) -> Steps {
+pub(crate) fn steps(sources: &Sources<'_>, changed: &[String]) -> Steps {
     if changed.is_empty() {
         return Steps::new();
     }
-    let reach = python::scan(sources);
-    let changed = || changed.iter().map(String::as_str);
-    let near = |test: &String| Some((test.clone(), reach.nearest(test, changed())?));
-    sources.tests.iter().filter_map(near).collect()
+    placed(&python::scan(sources), &sources.tests, changed)
 }
 
 /// A file that another passes only after is placed no later than that one. The project's own order

@@ -1,18 +1,24 @@
 //! Vitest and Jest: Node starts the tool from the project's own `node_modules`, and fastgate's
 //! reporter writes each case to a file of this start alone.
 
+use super::chosen::Chosen;
 use super::report::Results;
 use super::{OLDEST_JEST, OLDEST_VITEST, Start, stopped};
+use crate::near::{self, own_jest_sequencer};
 use crate::{Folder, install};
+use fastgate_base::env::NEAR_ENV;
 use fastgate_run::events::{CaseKey, EVENTS_ENV, Event, Events, Fault, ROOT_ENV};
 use fastgate_run::process::Ended;
 use fastgate_workspace::config::SuiteTool;
+use fastgate_workspace::near::Near;
 use std::cell::RefCell;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
 const VITEST: &str = include_str!("../../../../../reporters/vitest.mjs");
 const JEST: &str = include_str!("../../../../../reporters/jest.cjs");
+const NEAR: &str = include_str!("../../../../../reporters/near.cjs");
+const SEQUENCER: &str = include_str!("../../../../../reporters/jest-sequencer.cjs");
 /// How often new results are read while the tool prints.
 const PAUSE: Duration = Duration::from_millis(50);
 
@@ -28,7 +34,7 @@ pub(super) fn run(
         SuiteTool::Vitest => None,
         _ => Some(jest_cache()?),
     };
-    let (program, ours) = match &cache {
+    let (program, mut ours) = match &cache {
         None => vitest(start)?,
         Some(cache) => jest(start, cache, fresh)?,
     };
@@ -42,6 +48,8 @@ pub(super) fn run(
     if fresh {
         env.push(("VITEST_FS_MODULE_CACHE".to_owned(), "false".to_owned()));
     }
+    // The scan of the change ends with this start, before its folder goes.
+    let _near = near(start, &mut env, &mut ours)?;
     let seen = RefCell::new(Seen {
         events: Events::follow(&events),
         results,
@@ -96,6 +104,37 @@ fn jest(start: &Start<'_>, cache: &Path, fresh: bool) -> fastgate_diag::Result<C
     ];
     ours.extend(fresh.then(|| "--no-cache".to_owned()));
     Ok((program, ours))
+}
+
+/// Starts the scan that ranks the test files against the run's change, and tells the tool where its
+/// answer goes. Only a run of every file over a change has one, and Jest only where the project
+/// names no sequencer of its own.
+fn near(
+    start: &Start<'_>,
+    env: &mut Vec<(String, String)>,
+    ours: &mut Vec<String>,
+) -> fastgate_diag::Result<Option<Near>> {
+    let ctx = start.ctx;
+    if ctx.changed.is_empty() || *start.chosen != Chosen::default() {
+        return Ok(None);
+    }
+    match start.suite.tool {
+        SuiteTool::Vitest => {}
+        SuiteTool::Jest if !own_jest_sequencer(ctx.root, start.cwd, &start.suite.args) => {
+            let sequencer = reporter(start, "jest-sequencer.cjs", SEQUENCER)?;
+            ours.push(format!("--testSequencer={sequencer}"));
+        }
+        _ => return Ok(None),
+    }
+    reporter(start, "near.cjs", NEAR)?;
+    let answer = start.folder.join("near");
+    env.push((NEAR_ENV.to_owned(), answer.to_string_lossy().into_owned()));
+    Ok(Some(near::start(
+        ctx.root,
+        ctx.changed,
+        ctx.case_order,
+        answer,
+    )))
 }
 
 /// The target's own program, or Node with the tool's script.

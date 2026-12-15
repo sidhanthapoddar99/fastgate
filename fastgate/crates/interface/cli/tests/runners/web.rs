@@ -8,6 +8,7 @@ use std::path::PathBuf;
 mod bun;
 mod crashed;
 mod lease;
+mod near;
 mod real;
 mod said;
 

@@ -23,6 +23,10 @@ pub const MEMORY_ENV: &str = "FASTGATE_LEASE_MEMORY";
 /// The variable that names the lease one native test case runs under.
 pub const CASE_LEASE_ENV: &str = "FASTGATE_LEASE_CASE";
 
+/// The variable that names the file a test tool's own sequencer reads to start the test files
+/// nearest the run's change first.
+pub const NEAR_ENV: &str = "FASTGATE_NEAR";
+
 /// Build-tool variables supplied with the verified width unless a command config overrides one.
 pub const TOOL_WIDTH_ENV_NAMES: [&str; 4] = [
     "CARGO_BUILD_JOBS",

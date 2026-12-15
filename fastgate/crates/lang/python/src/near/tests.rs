@@ -32,7 +32,7 @@ const SHOP: [(&str, &str); 7] = [
 
 #[test]
 fn a_test_that_reaches_the_change_is_placed_by_its_fewest_steps() {
-    let steps = placed(&sources(&SHOP), &changed(&["shop/price.py"]));
+    let steps = steps(&sources(&SHOP), &changed(&["shop/price.py"]));
     let expected = [("tests/test_cart.py", 2), ("tests/test_price.py", 1)];
     let expected: Steps = expected.map(|(file, n)| (file.to_owned(), n)).into();
     assert_eq!(steps, expected);
@@ -41,7 +41,7 @@ fn a_test_that_reaches_the_change_is_placed_by_its_fewest_steps() {
 #[test]
 fn a_changed_test_is_nearest_and_the_nearest_change_counts() {
     let edits = changed(&["tests/test_edited.py", "shop/cart.py", "shop/price.py"]);
-    let steps = placed(&sources(&SHOP), &edits);
+    let steps = steps(&sources(&SHOP), &edits);
     assert_eq!(steps["tests/test_edited.py"], 0);
     assert_eq!(steps["tests/test_cart.py"], 1);
     assert_eq!(steps["tests/test_price.py"], 1);
@@ -51,16 +51,16 @@ fn a_changed_test_is_nearest_and_the_nearest_change_counts() {
 
 #[test]
 fn a_run_with_no_change_or_a_change_no_test_reaches_places_nothing() {
-    assert_eq!(placed(&sources(&SHOP), &[]), Steps::new());
+    assert_eq!(steps(&sources(&SHOP), &[]), Steps::new());
     let elsewhere = changed(&["README.md", "gone.py"]);
-    assert_eq!(placed(&sources(&SHOP), &elsewhere), Steps::new());
+    assert_eq!(steps(&sources(&SHOP), &elsewhere), Steps::new());
 }
 
 #[test]
 fn a_test_whose_file_was_not_read_is_placed_by_what_is_known() {
     let mut sources = sources(&SHOP);
     sources.files.insert("tests/test_cart.py".to_owned(), None);
-    let steps = placed(&sources, &changed(&["shop/price.py"]));
+    let steps = steps(&sources, &changed(&["shop/price.py"]));
     // Its own imports are unknown, so no way leads from it, and it keeps its place.
     assert!(!steps.contains_key("tests/test_cart.py"));
     assert_eq!(steps["tests/test_price.py"], 1);

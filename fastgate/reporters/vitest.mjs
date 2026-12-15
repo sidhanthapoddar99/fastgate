@@ -1,5 +1,6 @@
 // Reports each Vitest case to fastgate as it ends. For Vitest 3 and newer.
 import { existsSync, openSync, readFileSync, writeSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join, relative, resolve, sep } from "node:path";
 
 const MESSAGE = 8 << 10;
@@ -22,6 +23,7 @@ export default class FastgateReporter {
     this.vitest = vitest;
     // A missing snapshot fails, and none is written. The workers read this setting when they start.
     vitest.config.snapshotOptions.updateSnapshot = "none";
+    nearFirstFiles(vitest, this.#root);
     this.fd = openSync(this.#events, "a");
     this.#put("start", { v: 1, tool: "vitest", version: vitest.version, root: this.#root });
     this.opened = globalThis[Symbol.for("fastgate.opened")];
@@ -123,6 +125,35 @@ export default class FastgateReporter {
     if (writeSync(this.fd, line) !== line.length) throw new Error("fastgate's event file took only a part of a line");
     this.#lines++;
   }
+}
+
+// Starts the test files nearest fastgate's change first. Vitest builds its sequencer from the
+// config after `onInit`. Only Vitest's own order changes: a project's own sequencer, or a shuffle,
+// keeps its order. The files of each project and each group stay together, as Vitest runs them.
+function nearFirstFiles(vitest, root) {
+  const answer = process.env.FASTGATE_NEAR;
+  delete process.env.FASTGATE_NEAR;
+  const sequence = vitest.config.sequence;
+  const Own = sequence?.sequencer;
+  if (!answer || Own?.name !== "BaseSequencer" || sequence.shuffle) return;
+  const { nearFirst } = createRequire(import.meta.url)("./near.cjs");
+  sequence.sequencer = class FastgateSequencer extends Own {
+    async sort(files) {
+      const sorted = await super.sort(files);
+      let part = 0;
+      const together = (spec, at) => (at && !sameRun(spec, sorted[at - 1]) ? ++part : part);
+      return nearFirst(sorted, answer, root, (spec) => spec.moduleId, together);
+    }
+  };
+}
+
+function sameRun(a, b) {
+  const [one, two] = [a.project, b.project];
+  return (
+    one.name === two.name &&
+    one.config.sequence?.groupOrder === two.config.sequence?.groupOrder &&
+    one.config.isolate === two.config.isolate
+  );
 }
 
 function fileKey({ moduleId, project }) {
