@@ -92,6 +92,18 @@ impl Drop for Owned {
     }
 }
 
+impl Owned {
+    /// Draws one frame that `paint` fills, for a screen other than the live view's.
+    pub(crate) fn draw_with(
+        &mut self,
+        paint: impl FnOnce(&mut ratatui::buffer::Buffer),
+    ) -> std::io::Result<()> {
+        queue!(self.terminal.backend_mut(), BeginSynchronizedUpdate)?;
+        self.terminal.draw(|frame| paint(frame.buffer_mut()))?;
+        execute!(self.terminal.backend_mut(), EndSynchronizedUpdate)
+    }
+}
+
 impl Screen for Owned {
     fn draw(&mut self, app: &App) -> std::io::Result<()> {
         if GIVEN_BACK.load(Ordering::SeqCst) {

@@ -20,7 +20,7 @@ pub(crate) fn saved_theme(root: &Path) -> fastgate_diag::Result<Option<String>> 
 
 /// Saves `name` as the theme in `home`'s settings file and returns the file. Its comments and every
 /// other key are kept. The write is atomic, keeps the file's mode and refuses a link.
-pub(super) fn save_theme(home: &Home, name: &str) -> fastgate_diag::Result<PathBuf> {
+pub(crate) fn save_theme(home: &Home, name: &str) -> fastgate_diag::Result<PathBuf> {
     let path = home.path(Area::Tui);
     let text = settings::with_theme(read(&path)?, name).map_err(|why| unusable(&path, &why))?;
     // The write has landed even when its folder flush failed; a theme lost to a power cut is only

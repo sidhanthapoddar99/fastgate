@@ -29,6 +29,7 @@ pub(crate) mod plan;
 pub(crate) mod queue;
 pub(crate) mod run;
 pub(crate) mod schema;
+pub(crate) mod setup;
 pub(crate) mod status;
 pub(crate) mod times;
 pub(crate) mod tui;
@@ -57,6 +58,7 @@ pub(crate) const ALL: &[&Spec] = &[
     &config::SPEC,
     &doctor::SPEC,
     &home::SPEC,
+    &setup::SPEC,
     &cache::SPEC,
     &db::SPEC,
     &wrap_db::SPEC,

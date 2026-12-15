@@ -6,6 +6,7 @@
 #
 # It picks the file for this system, checks it against the release's SHA256SUMS, starts it once, and
 # only then puts it in place. So a failed download or a wrong file leaves an installed fastgate as it was.
+# Then, on a terminal, it runs `fastgate setup`, where the person picks the theme and a few settings.
 set -eu
 
 REPO=https://github.com/sidhanthapoddar99/fastgate
@@ -14,11 +15,12 @@ usage() {
   cat <<'H'
 Installs fastgate, or updates it.
 
-Usage: install.sh [--version X.Y.Z] [--to FOLDER]
+Usage: install.sh [--version X.Y.Z] [--to FOLDER] [--yes]
 
   --version X.Y.Z  the version to install  (default: the newest release)
   --to FOLDER      the folder for the program  (default: ~/.local/bin)
   --from URL       a folder that holds the release's files, in place of GitHub
+  -y, --yes        ask nothing: skip `fastgate setup`, which keeps the recommended settings
   -h, --help       show this help
 
 Systems: Linux (glibc 2.28 or newer), macOS and Windows (from Git Bash), each on x86_64 and arm64.
@@ -54,6 +56,15 @@ system() {
   esac
 }
 
+# Runs `fastgate setup` on the terminal, also under `curl | sh`, whose stdin is the download. With
+# --yes, with no terminal, or with a release older than setup, it asks nothing and says how to.
+choose() { # <program>
+  if [ -z "$yes" ] && (: </dev/tty) 2>/dev/null && "$1" setup --help >/dev/null 2>&1; then
+    "$1" setup </dev/tty >/dev/tty 2>&1 && return
+  fi
+  say "Run \`fastgate setup\` to pick the theme and settings; the recommended ones are in use."
+}
+
 fetch() { # <url> <file>
   curl -fsSL --retry 3 -o "$2" "$1" || die "could not download $1"
 }
@@ -66,12 +77,13 @@ sum_of() { # <file>
 }
 
 main() {
-  version='' to='' from=''
+  version='' to='' from='' yes=''
   while [ $# -gt 0 ]; do
     case $1 in
       --version) version=${2:?--version needs a version}; shift 2 ;;
       --to) to=${2:?--to needs a folder}; shift 2 ;;
       --from) from=${2:?--from needs a URL}; shift 2 ;;
+      -y|--yes) yes=1; shift ;;
       -h|--help) usage; exit 0 ;;
       *) usage >&2; die "unknown option $1" ;;
     esac
@@ -121,6 +133,7 @@ main() {
   say "installed $said in $to"
   # The program is in place, so a home that cannot be made now is a note: the first run makes it.
   "$to/$program" home init || say "Run \`fastgate home init\` once the message above is solved."
+  choose "$to/$program"
 
   found=$(command -v fastgate 2>/dev/null || true)
   case $found in

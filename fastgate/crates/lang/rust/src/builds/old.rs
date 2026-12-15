@@ -300,6 +300,10 @@ fn of_cargo(build: &Path) -> bool {
     tag.starts_with(TAG_STARTS) && tag.contains(TAG_OF_CARGO)
 }
 
+/// Whether this system can remove old versions at all. Only Linux tells a network file system,
+/// where Cargo takes no lock, from a local one.
+pub const CLEANS: bool = cfg!(target_os = "linux");
+
 /// Whether versions can be removed from `build` on this system. Cargo takes no lock on a network
 /// file system, so nobody can tell there whether a build runs.
 fn removable(build: &Path) -> bool {

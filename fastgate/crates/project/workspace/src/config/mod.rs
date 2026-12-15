@@ -10,6 +10,7 @@
 
 pub mod build;
 pub mod de;
+pub mod edit;
 pub mod keys;
 pub mod load;
 pub mod migrate;

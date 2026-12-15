@@ -80,7 +80,7 @@ Anything else runs as a plain command, such as a shell script or another test to
 curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/install.sh | sh
 ```
 
-It picks the file for your system, checks its SHA-256 and puts one program in `~/.local/bin`. Run it again to update. On Windows, run it in Git Bash. [More ways to install](#other-ways-to-install).
+It picks the file for your system, checks its SHA-256 and puts one program in `~/.local/bin`. On a terminal it then opens `fastgate setup`, where you pick the colour theme and a few settings, each saying how it helps, with the recommended ones already picked; `--yes` skips it. Run it again to update. On Windows, run it in Git Bash. [More ways to install](#other-ways-to-install).
 
 Then, in your project:
 

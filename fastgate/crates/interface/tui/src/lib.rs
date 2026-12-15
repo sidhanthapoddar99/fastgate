@@ -19,6 +19,7 @@ pub mod run;
 mod say;
 mod screen;
 pub mod settings;
+pub mod setup;
 mod shell;
 mod theme;
 mod widgets;

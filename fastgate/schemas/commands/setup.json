@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate setup --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "asked": {
+          "type": "string",
+          "enum": [
+            "saved",
+            "left",
+            "yes",
+            "not-asked"
+          ],
+          "description": "How the picks were made: `saved` and `left` on the terminal's screen, `yes` with `--yes`, `not-asked` with no terminal or with `--json` alone, which changes nothing."
+        },
+        "choices": {
+          "type": "array",
+          "description": "Every choice this system offers, in the order the screen asks them.",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string",
+                "description": "Where it is kept: `theme` in `tui.toml`, or a key of the global `fastgate.toml`, such as `reserve.cpu`."
+              },
+              "title": {
+                "type": "string"
+              },
+              "helps": {
+                "type": "string",
+                "description": "What it does for the person and what it costs."
+              },
+              "options": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "The options as the screen shows them. A value set in the file that is none of them is added, marked `(set now)`."
+              },
+              "recommended": {
+                "type": "string",
+                "description": "The recommended option, which is fastgate's default."
+              },
+              "picked": {
+                "type": "string",
+                "description": "The option picked: what the file sets, else the recommended one, or what the person saved."
+              },
+              "set": {
+                "oneOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "What the file sets now, as a person reads it; null when it sets nothing."
+              }
+            },
+            "required": [
+              "key",
+              "title",
+              "helps",
+              "options",
+              "recommended",
+              "picked",
+              "set"
+            ]
+          }
+        },
+        "written": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "One line for each setting written, such as `fastgate.toml: reserve.cpu = \"50%\"`; empty when nothing was."
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The files written."
+        },
+        "skill": {
+          "type": "string",
+          "description": "How to teach a coding agent fastgate. Setup never edits an agent's settings."
+        }
+      }
+    }
+  ]
+}

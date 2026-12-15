@@ -1,0 +1,163 @@
+//! What the setup choices hold now, what the picks would change, and the writing of those changes
+//! into the home's `fastgate.toml` and `tui.toml`. Only a pick that differs from the file is
+//! written, and a setting the file leaves unset stays unset while its pick is the recommended
+//! option, so a later fastgate's better default still reaches it.
+
+use super::choices::{Def, Spot, label};
+use crate::commands::tui::settings;
+use crate::frame::spec::Failure;
+use fastgate_base::fs::atomic;
+use fastgate_base::fs::regular::{self, Refused};
+use fastgate_diag::{Diagnostic, Location, codes::config as code};
+use fastgate_store::{Home, Located};
+use fastgate_workspace::config::edit::{self, Edit, Setting};
+use fastgate_workspace::config::global::GLOBAL_FILE;
+use fastgate_workspace::config::load_global;
+use std::path::{Path, PathBuf};
+
+/// The longest global settings file read; one that a person writes is far shorter.
+const MAX_BYTES: usize = 1 << 20;
+
+/// What the home's two settings files hold now.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Now {
+    /// `theme` in `tui.toml`, as written.
+    pub(super) theme: Option<String>,
+    /// The text of the global `fastgate.toml`, empty when there is none.
+    pub(super) global: String,
+}
+
+impl Now {
+    /// Reads the home at `root`. The global file must load as fastgate reads it, so a pick is
+    /// never made over a file that fastgate would refuse.
+    pub(super) fn read(root: &Path) -> Result<Self, Failure> {
+        let theme = settings::saved_theme(root)?;
+        load_global(root).map_err(Failure)?;
+        let path = root.join(GLOBAL_FILE);
+        let global = match regular::read(&path, MAX_BYTES) {
+            Ok(bytes) => String::from_utf8(bytes.unwrap_or_default())
+                .map_err(|_| unusable(&path, "it is not UTF-8"))?,
+            Err(Refused::TooLong) => return Err(unusable(&path, "it is longer than 1 MiB").into()),
+            Err(Refused::NotRegular(what)) => {
+                return Err(fastgate_store::fault::wrong_kind(&path, what).into());
+            }
+            Err(Refused::Failed(e)) => return Err(unusable(&path, &e.to_string()).into()),
+        };
+        Ok(Self { theme, global })
+    }
+
+    /// The value the files give `spot`, or `None` when they set none.
+    pub(super) fn value(&self, spot: Spot) -> Result<Option<Setting>, String> {
+        match spot {
+            Spot::View => Ok(self.theme.clone().map(Setting::Text)),
+            Spot::Global(key) => edit::value(&self.global, key),
+        }
+    }
+}
+
+/// One setting to write: `to` is `None` to remove it, so fastgate's default holds again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Change {
+    pub(super) spot: Spot,
+    pub(super) to: Option<Setting>,
+}
+
+impl Change {
+    /// One line of the plan, such as `fastgate.toml: reserve.cpu = "50%"`.
+    pub(super) fn line(&self) -> String {
+        let file = match self.spot {
+            Spot::View => "tui.toml",
+            Spot::Global(_) => GLOBAL_FILE,
+        };
+        match &self.to {
+            Some(to) => format!("{file}: {} = {to}", self.spot.name()),
+            None => format!("{file}: remove {}, so the default holds", self.spot.name()),
+        }
+    }
+}
+
+/// What `picked`, one option for each of `defs`, changes in the files that hold `now`.
+pub(super) fn changes(defs: &[Def], picked: &[usize], now: &[Option<Setting>]) -> Vec<Change> {
+    defs.iter()
+        .zip(picked)
+        .zip(now)
+        .filter_map(|((def, &picked), now)| {
+            let to = def.options.get(picked)?.1.clone();
+            let recommended = &def.options[def.recommended].1;
+            let same = to == *now || (now.is_none() && to == *recommended);
+            (!same).then_some(Change { spot: def.spot, to })
+        })
+        .collect()
+}
+
+/// The plan's lines, or one line that says nothing changes.
+pub(super) fn plan(changes: &[Change]) -> Vec<String> {
+    if changes.is_empty() {
+        return vec!["nothing: every choice stays as it is".to_owned()];
+    }
+    changes.iter().map(Change::line).collect()
+}
+
+/// Writes `changes` into the home, creating it on first use, and returns the files written. The
+/// new global file is loaded before it replaces the old one, and again after, so a file that
+/// fastgate would refuse is never left behind.
+pub(super) fn write(
+    located: &Located,
+    now: &Now,
+    changes: &[Change],
+) -> Result<Vec<PathBuf>, Failure> {
+    if changes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let home = Home::open(located)?;
+    let mut files = Vec::new();
+    let edits: Vec<Edit<'_>> = changes
+        .iter()
+        .filter_map(|c| match c.spot {
+            Spot::Global(key) => Some(Edit {
+                key,
+                to: c.to.clone(),
+            }),
+            Spot::View => None,
+        })
+        .collect();
+    if !edits.is_empty() {
+        let path = home.root().join(GLOBAL_FILE);
+        let text = edit::edited(&now.global, &edits).map_err(|why| unusable(&path, &why))?;
+        loads(&text)?;
+        // The write has landed even when its folder flush failed; a setting lost to a power cut
+        // is only chosen again.
+        let _landed = atomic::write(&path, text.as_bytes())?;
+        load_global(home.root()).map_err(Failure)?;
+        files.push(path);
+    }
+    for change in changes {
+        if let (Spot::View, Some(to)) = (change.spot, &change.to) {
+            files.push(settings::save_theme(&home, &label(to))?);
+        }
+    }
+    Ok(files)
+}
+
+/// Whether `text` loads as a global settings file, tried in a folder of its own.
+fn loads(text: &str) -> Result<(), Failure> {
+    let failed = |e: std::io::Error| {
+        Failure::from(Diagnostic::error(
+            &code::UNREADABLE,
+            format!("the new settings could not be tried: {e}"),
+        ))
+    };
+    let trial = tempfile::tempdir().map_err(failed)?;
+    std::fs::write(trial.path().join(GLOBAL_FILE), text).map_err(failed)?;
+    load_global(trial.path()).map(|_| ()).map_err(Failure)
+}
+
+/// The global settings file at `path` cannot be used, and why.
+fn unusable(path: &Path, why: &str) -> Box<Diagnostic> {
+    Diagnostic::error(
+        &code::UNREADABLE,
+        format!("{} cannot be used: {why}", path.display()),
+    )
+    .at(Location::file(path))
+    .boxed()
+}

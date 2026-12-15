@@ -1,0 +1,237 @@
+use super::choices::{Machine, Spot, defs, ram_gib};
+use super::write::{Now, changes, plan, write};
+use super::*;
+use fastgate_store::{Located, Source};
+use fastgate_tui::Scheme;
+use fastgate_tui::setup::Move;
+use fastgate_workspace::config::load_global;
+
+const EVERYTHING: Machine = Machine {
+    cleans_builds: true,
+    ram_gib: Some(4),
+};
+
+fn located(dir: &std::path::Path) -> Located {
+    Located {
+        path: dir.join("home"),
+        source: Source::Variable,
+    }
+}
+
+/// The defs and the form over the home at `located`, as `run` makes them.
+fn read(located: &Located, machine: Machine) -> (Vec<Def>, Now, Form, Vec<Option<Setting>>) {
+    let now = Now::read(&located.path).expect("read");
+    let mut defs = defs(machine);
+    let (form, set) = form(&mut defs, &now).expect("form");
+    (defs, now, form, set)
+}
+
+fn at(form: &Form, key: &str) -> usize {
+    form.choices
+        .iter()
+        .position(|c| c.key == key)
+        .expect("choice")
+}
+
+#[test]
+fn every_choice_recommends_fastgates_default_and_the_theme_offers_every_scheme() {
+    let defaults = fastgate_workspace::config::global::GlobalFile::default();
+    let defs = defs(EVERYTHING);
+    let keys: Vec<String> = defs.iter().map(|d| d.spot.name()).collect();
+    assert_eq!(
+        keys,
+        [
+            "theme",
+            "reserve.cpu",
+            "general.show-insights",
+            "retention.max-pass-bytes",
+            "retention.clean-old-builds",
+            "ram.budget"
+        ]
+    );
+    let recommended = |key: &str| {
+        let def = defs.iter().find(|d| d.spot.name() == key).expect("def");
+        def.options[def.recommended].1.clone()
+    };
+    assert_eq!(
+        recommended("theme"),
+        Some(Setting::Text(Scheme::Violet.name().into()))
+    );
+    let theme = &defs[0];
+    assert_eq!(theme.options.len(), Scheme::ALL.len(), "read from the code");
+    assert_eq!(
+        recommended("general.show-insights"),
+        Some(Setting::Flag(
+            defaults.general.show_insights.is_none_or(|s| s.value)
+        ))
+    );
+    assert_eq!(
+        recommended("retention.clean-old-builds"),
+        Some(Setting::Flag(defaults.retention.clean_old_builds))
+    );
+    assert_eq!(recommended("ram.budget"), None, "off: builds stay on disk");
+    assert!(defs.iter().all(|d| !d.helps.is_empty()));
+}
+
+#[test]
+fn a_system_without_the_feature_is_not_offered_it() {
+    let keys: Vec<String> = defs(Machine {
+        cleans_builds: false,
+        ram_gib: None,
+    })
+    .iter()
+    .map(|d| d.spot.name())
+    .collect();
+    assert!(
+        !keys
+            .iter()
+            .any(|k| k == "ram.budget" || k == "retention.clean-old-builds")
+    );
+    assert_eq!(
+        ram_gib(7 << 30),
+        None,
+        "a quarter under 2 GiB offers nothing"
+    );
+    assert_eq!(ram_gib(8 << 30), Some(2));
+    assert_eq!(ram_gib(1 << 40), Some(16), "at most 16 GiB");
+}
+
+#[test]
+fn an_empty_home_picks_every_recommendation_and_taking_them_writes_nothing() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = located(dir.path());
+    let (defs, now, form, set) = read(&located, EVERYTHING);
+    assert!(form.choices.iter().all(|c| c.picked == c.recommended));
+    assert!(set.iter().all(Option::is_none));
+    let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
+    let none = changes(&defs, &picked, &set);
+    assert!(none.is_empty());
+    assert_eq!(plan(&none), ["nothing: every choice stays as it is"]);
+    assert!(write(&located, &now, &none).expect("write").is_empty());
+    assert!(!located.path.exists(), "the home is not even made");
+}
+
+#[test]
+fn a_changed_pick_writes_only_that_key_keeping_comments_and_the_theme_goes_to_tui_toml() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = located(dir.path());
+    std::fs::create_dir_all(&located.path).expect("home");
+    let global = located.path.join("fastgate.toml");
+    std::fs::write(&global, "# mine\n[reserve]\n# keep\nmemory = \"8GiB\"\n").expect("seed");
+    let (defs, now, mut form, set) = read(&located, EVERYTHING);
+    form.step(Move::Next);
+    for _ in 0..at(&form, "reserve.cpu") {
+        form.step(Move::Down);
+    }
+    form.step(Move::Next);
+    for _ in at(&form, "reserve.cpu")..at(&form, "general.show-insights") {
+        form.step(Move::Down);
+    }
+    form.step(Move::Next);
+    let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
+    let made = changes(&defs, &picked, &set);
+    let second = Scheme::ALL[(defs[0].recommended + 1) % Scheme::ALL.len()].name();
+    assert_eq!(
+        plan(&made),
+        [
+            format!("tui.toml: theme = \"{second}\""),
+            "fastgate.toml: reserve.cpu = \"50%\"".to_owned(),
+            "fastgate.toml: general.show-insights = false".to_owned(),
+        ]
+    );
+    let files = write(&located, &now, &made).expect("write");
+    assert_eq!(files, [global.clone(), located.path.join("tui.toml")]);
+    let text = std::fs::read_to_string(&global).expect("read");
+    assert!(
+        text.starts_with("# mine\n[reserve]\n# keep\nmemory = \"8GiB\"\ncpu = \"50%\"\n"),
+        "{text}"
+    );
+    let loaded = load_global(&located.path).expect("loads");
+    assert_eq!(
+        loaded.global.general.show_insights.map(|s| s.value),
+        Some(false)
+    );
+    assert_eq!(
+        crate::commands::tui::settings::saved_theme(&located.path)
+            .expect("theme")
+            .as_deref(),
+        Some(second)
+    );
+    let (defs, _, form, set) = read(&located, EVERYTHING);
+    let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
+    assert!(
+        changes(&defs, &picked, &set).is_empty(),
+        "read back, nothing more to write"
+    );
+}
+
+#[test]
+fn a_set_value_is_kept_even_when_it_is_no_option_and_turning_ram_off_removes_its_key() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = located(dir.path());
+    std::fs::create_dir_all(&located.path).expect("home");
+    let global = located.path.join("fastgate.toml");
+    std::fs::write(
+        &global,
+        "[reserve]\ncpu = \"3\"\n\n[ram]\nbudget = \"4GiB\"\n",
+    )
+    .expect("seed");
+    let (defs, now, mut form, set) = read(&located, EVERYTHING);
+    let cpu = &form.choices[at(&form, "reserve.cpu")];
+    assert_eq!(cpu.picked_label(), "3 (set now)");
+    assert_eq!(
+        form.choices[at(&form, "ram.budget")].picked_label(),
+        "4 GiB"
+    );
+    let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
+    assert!(changes(&defs, &picked, &set).is_empty(), "--yes keeps both");
+    for _ in 0..at(&form, "ram.budget") {
+        form.step(Move::Down);
+    }
+    form.step(Move::Back);
+    let picked: Vec<usize> = form.choices.iter().map(|c| c.picked).collect();
+    let made = changes(&defs, &picked, &set);
+    assert_eq!(
+        plan(&made),
+        ["fastgate.toml: remove ram.budget, so the default holds"]
+    );
+    write(&located, &now, &made).expect("write");
+    let text = std::fs::read_to_string(&global).expect("read");
+    assert_eq!(text, "[reserve]\ncpu = \"3\"\n\n[ram]\n");
+    assert_eq!(
+        load_global(&located.path).expect("loads").global.ram.budget,
+        None
+    );
+}
+
+#[test]
+fn a_global_file_fastgate_refuses_is_never_picked_over() {
+    let dir = tempfile::tempdir().expect("temp");
+    let located = located(dir.path());
+    std::fs::create_dir_all(&located.path).expect("home");
+    std::fs::write(located.path.join("fastgate.toml"), "[reserve]\ncpu = [1]\n").expect("seed");
+    assert!(Now::read(&located.path).is_err());
+}
+
+#[test]
+fn the_key_names_match_the_global_schema() {
+    let schema: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../../schemas/fastgate.global.schema.json"
+    ))
+    .expect("schema");
+    let text = schema.to_string();
+    for def in defs(EVERYTHING) {
+        if let Spot::Global(key) = def.spot {
+            assert!(text.contains(&format!("\"{}\"", key.name)), "{key}");
+            assert!(text.contains(&format!("\"{}\"", key.table)), "{key}");
+        }
+    }
+}
+
+#[test]
+fn with_no_terminal_the_text_says_how_to_run_it_and_how_to_teach_an_agent() {
+    let shown = text(How::NotAsked, &[], &[], &[]);
+    assert!(shown.contains("nothing was changed"), "{shown}");
+    assert!(shown.contains("`fastgate setup`"), "{shown}");
+    assert!(shown.contains("/plugin install fastgate"), "{shown}");
+}
