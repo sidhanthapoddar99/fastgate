@@ -564,3 +564,50 @@ fn an_environment_that_places_no_cargo_home_is_refused() {
     );
     assert!(refused.unwrap_err().contains("Cargo home"));
 }
+
+/// Rustup's `cargo` puts `<cargo home>/bin` first on the search path of each program Cargo starts,
+/// so the copy there may run instead of the one the search path finds first, and both are keyed.
+#[cfg(unix)]
+#[test]
+fn a_program_in_the_cargo_home_is_keyed_beside_the_one_on_the_search_path() {
+    let workspace = Workspace::new();
+    workspace.program("tools/testwrap");
+    workspace.program("cargo-home/bin/testwrap");
+    let root = workspace.root();
+    let (tools, home) = (root.join("tools"), root.join("cargo-home"));
+    let env = [
+        ("PATH", tools.to_str().unwrap()),
+        ("CARGO_HOME", home.to_str().unwrap()),
+        ("RUSTC_WRAPPER", "testwrap"),
+    ];
+    let (found, _) = workspace.inputs(&["a"], &[], &env).unwrap();
+    let fact = found.facts.iter().find(|(name, _)| name == "programs");
+    let programs = &fact.unwrap().1;
+    for copy in [tools.join("testwrap"), home.join("bin/testwrap")] {
+        assert!(found.files.contains(&copy), "{copy:?}: {found:?}");
+        let named = format!("testwrap is {}", copy.display());
+        assert!(programs.contains(&named), "{programs}");
+    }
+}
+
+/// Cargo starts a program its settings name from more than one folder, such as the workspace's
+/// root and the folder Cargo started in, so a relative entry of `PATH` can lead each start to
+/// another program.
+#[cfg(unix)]
+#[test]
+fn a_program_found_through_a_relative_search_path_keeps_no_pass() {
+    let workspace = Workspace::new();
+    workspace.program("tools/testwrap");
+    for search in ["tools", "/usr/bin:.", "/usr/bin::/bin"] {
+        let env = [("PATH", search), ("RUSTC_WRAPPER", "testwrap")];
+        let why = workspace.inputs(&["a"], &[], &env).unwrap_err();
+        assert!(why.contains("testwrap"), "{why}");
+    }
+    // A program named by its path is found the same way from every folder.
+    let named = workspace.root().join("tools/testwrap");
+    let env = [
+        ("PATH", "tools"),
+        ("RUSTC_WRAPPER", named.to_str().unwrap()),
+    ];
+    assert!(workspace.inputs(&["a"], &[], &env).is_ok());
+}

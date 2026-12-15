@@ -238,6 +238,7 @@ The whole checkout also counts with a wrapper, prerequisite step, launcher, cust
 - it runs through `conda`, `mamba` or `hatch`, whose environment fastgate cannot find. Name its Python instead;
 - `PYTHONPATH` or `NODE_PATH` names a folder outside the checkout and the system's own folders;
 - a Go module comes from a folder outside the checkout, or `GOFLAGS` has `-modfile`, `-overlay` or `-buildvcs=true`;
+- a Rust target's Cargo settings or variables name a program by its bare name, such as `RUSTC_WRAPPER=sccache`, while `PATH` has a relative entry, such as `bin`, `.` or an empty one, because Cargo starts that program from more than one folder. Give the program's whole path, or make the entry absolute;
 - an installed package is a link to a folder outside the checkout, or a Python environment reads code from outside, as an editable install does;
 - the checkout holds another Git repository that is no submodule. Let Git ignore it, or name it in `exclude`;
 - a file that counts cannot be read, or is a link to a folder outside the checkout;

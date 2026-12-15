@@ -12,11 +12,11 @@ use crate::metadata::{
     Query,
     graph::{Metadata, Package},
 };
-use fastgate_base::executable::candidates;
+use fastgate_base::executable::{candidates, relative_entry};
 use fastgate_run::language::{Ask, Ignored, PassInputs, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
 /// The files that name a folder's toolchain, first the one that wins.
@@ -208,20 +208,29 @@ impl Found {
         }
     }
 
-    /// Records where the program a setting names, its first word, is found from `folder`: the
-    /// candidate the system starts. Each later word is an argument, recorded as the file it leads
-    /// to, because an argument can be the script that the program reads. A word that leads nowhere
-    /// is recorded as absent.
+    /// Records where the program a setting names, its first word, is found from `folder`: each
+    /// candidate the system may start, with the Cargo home `home`. Each later word is an argument,
+    /// recorded as the file it leads to, because an argument can be the script that the program
+    /// reads. A word that leads nowhere is recorded as absent. Cargo starts a program from more
+    /// than one folder, so one that a relative entry of `search` may find is an error.
     fn program<'w>(
         &mut self,
         folder: &Path,
         search: &OsStr,
+        home: Option<&Path>,
         words: impl IntoIterator<Item = &'w str>,
     ) -> Result<(), String> {
         let mut words = words.into_iter().filter(|word| !word.is_empty());
         if let Some(word) = words.next() {
-            let place = crate::toolchain::program_path(folder, search, word);
-            self.place(word, place)?;
+            if !word.contains(std::path::is_separator) && relative_entry(search) {
+                return Err(format!(
+                    "`{word}` is looked up through a relative entry of PATH, which leads elsewhere \
+                     from each folder Cargo starts it in"
+                ));
+            }
+            for place in crate::toolchain::program_paths(folder, search, word, home) {
+                self.place(word, place)?;
+            }
         }
         for word in words {
             let place = candidates(folder, search, word).find(|path| path.is_file());
@@ -269,13 +278,16 @@ fn group_inputs(
 /// dependencies is refused, because what it points at is not keyed.
 fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Result<(), String> {
     let search = OsStr::new(crate::toolchain::configured(env, "PATH").unwrap_or_default());
+    let given = |name: &str| crate::toolchain::configured(env, name).map(OsString::from);
+    let home = crate::toolchain::home(cwd, given);
+    let home = home.as_deref();
     for (name, value) in env {
         let name = name.to_ascii_lowercase().replace('_', "-");
         let setting = name.strip_prefix("cargo-build-").unwrap_or(&name);
         if BUILD_PROGRAMS.contains(&setting) {
-            found.program(cwd, search, [value.as_str()])?;
+            found.program(cwd, search, home, [value.as_str()])?;
         } else if name.starts_with("cargo-target-") && name.ends_with("-runner") {
-            found.program(cwd, search, value.split_whitespace())?;
+            found.program(cwd, search, home, value.split_whitespace())?;
         }
     }
     for config in crate::inputs::cargo_configs(cwd, env)? {
@@ -293,16 +305,21 @@ fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Re
         // Cargo reads a path in a config from the folder that holds the config's own folder.
         let base = config.parent().and_then(Path::parent).unwrap_or(cwd);
         for words in programs(&doc) {
-            found.program(base, search, words)?;
+            found.program(base, search, home, words)?;
         }
     }
+    toolchain_files(cwd, found)
+}
+
+/// Records the toolchain files from `cwd` up to the first folder that has one, because rustup
+/// looks no further up.
+fn toolchain_files(cwd: &Path, found: &mut Found) -> Result<(), String> {
     for folder in cwd.ancestors() {
         let mut names = false;
         for name in TOOLCHAIN_FILES {
             names |= found.file(&folder.join(name), false)?;
         }
         if names {
-            // Rustup looks no further up.
             break;
         }
     }

@@ -222,8 +222,8 @@ pub(crate) fn resolve_cargo_compiler(
         .or(cfg_ws_wrapper)
         .filter(|s| !s.is_empty());
 
-    let path_env = get("PATH").unwrap_or_default();
-    let wrappers = format_wrappers(cwd, &path_env, wrapper.as_deref(), ws_wrapper.as_deref());
+    let named = [("w", wrapper.as_deref()), ("ww", ws_wrapper.as_deref())];
+    let wrappers = format_wrappers(cwd, &get, named);
 
     let version = if let Some(known) = known_version
         && (rustc_from_env.is_some() || cfg_rustc.is_none())
@@ -248,37 +248,79 @@ fn resolve_config_prog(base: &Path, value: &str) -> String {
     }
 }
 
+/// The stamps of the wrappers `named`, each by its tag, with `None` for one that is not set, as
+/// Cargo finds them from `cwd` with the variables `get`.
 fn format_wrappers(
     cwd: &Path,
-    path_env: &std::ffi::OsStr,
-    wrapper: Option<&str>,
-    ws_wrapper: Option<&str>,
+    get: &dyn Fn(&str) -> Option<OsString>,
+    named: [(&str, Option<&str>); 2],
 ) -> String {
+    let path_env = get("PATH").unwrap_or_default();
+    let cargo_home = home(cwd, get);
     let mut parts = Vec::new();
-    for (tag, prog) in [("w", wrapper), ("ww", ws_wrapper)] {
+    for (tag, prog) in named {
         let Some(prog) = prog else {
             continue;
         };
-        parts.push(stamp_wrapper(tag, cwd, path_env, prog));
+        parts.push(stamp_wrapper(
+            tag,
+            cwd,
+            &path_env,
+            prog,
+            cargo_home.as_deref(),
+        ));
     }
     parts.join(";")
 }
 
-/// Where the program `name` that a Cargo setting or variable names is found, searching `search`
-/// from `cwd`: the first candidate the system can start, because a Unix search passes over a file
-/// without an execute bit. Windows has no such bit, and the shared check there accepts only `.exe`,
-/// while a setting can name a file with another extension, so any file counts there: a key then
-/// holds more files, never fewer.
-pub(crate) fn program_path(cwd: &Path, search: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
+/// Where the program `name` that a Cargo setting or variable names may be found, searching `search`
+/// from `cwd`, with `None` for no program: the first candidate the system can start, because a
+/// Unix search passes over a file without an execute bit. Windows has no such bit, and the shared
+/// check there accepts only `.exe`, while a setting can name a file with another extension, so any
+/// file counts there: a key then holds more files, never fewer.
+///
+/// Rustup's `cargo` puts `<cargo_home>/bin` first on the search path of each program Cargo starts,
+/// unless the path holds it already or cannot hold it, so the copy found that way may run instead.
+/// It comes second, when it is another one.
+pub(crate) fn program_paths(
+    cwd: &Path,
+    search: &std::ffi::OsStr,
+    name: &str,
+    cargo_home: Option<&Path>,
+) -> Vec<Option<PathBuf>> {
     let startable = |path: &PathBuf| match cfg!(unix) {
         true => fastgate_base::executable::is_executable(path),
         false => path.is_file(),
     };
-    fastgate_base::executable::candidates(cwd, search, name).find(startable)
+    let first = |search: &std::ffi::OsStr| {
+        fastgate_base::executable::candidates(cwd, search, name).find(startable)
+    };
+    let mut places = vec![first(search)];
+    let entries = |bin: PathBuf| std::iter::once(bin).chain(std::env::split_paths(search));
+    let proxied = cargo_home.and_then(|home| std::env::join_paths(entries(home.join("bin"))).ok());
+    if let Some(place) = proxied.map(|proxied| first(&proxied))
+        && !places.contains(&place)
+    {
+        places.push(place);
+    }
+    places
 }
 
-fn stamp_wrapper(tag: &str, cwd: &Path, path_env: &std::ffi::OsStr, prog: &str) -> String {
-    let Some(path) = program_path(cwd, path_env, prog) else {
+/// The stamp of each copy of the wrapper `prog` that Cargo may start.
+fn stamp_wrapper(
+    tag: &str,
+    cwd: &Path,
+    path_env: &std::ffi::OsStr,
+    prog: &str,
+    cargo_home: Option<&Path>,
+) -> String {
+    let places = program_paths(cwd, path_env, prog, cargo_home).into_iter();
+    let stamps: Vec<String> = places.map(|place| stamp_copy(tag, prog, place)).collect();
+    stamps.join(";")
+}
+
+fn stamp_copy(tag: &str, prog: &str, place: Option<PathBuf>) -> String {
+    let Some(path) = place else {
         return format!("{tag}={prog}|missing");
     };
     let canon = fastgate_base::path::canonical(&path).unwrap_or(path);
@@ -326,6 +368,35 @@ fn query_rustc_version(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rustup's `cargo` puts `<cargo home>/bin` first on the search path of the wrapper Cargo
+    /// starts, so the stamp changes with the copy there too. The cargo home here is the one under
+    /// `HOME`, because `CARGO_HOME` is not set.
+    #[cfg(unix)]
+    #[test]
+    fn a_wrapper_in_the_cargo_home_is_stamped_beside_the_one_on_the_search_path() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let root = fastgate_base::path::canonical(dir.path()).unwrap();
+        let home_copy = root.join("home/.cargo/bin/testwrap");
+        for program in [root.join("tools/testwrap"), home_copy.clone()] {
+            std::fs::create_dir_all(program.parent().unwrap()).unwrap();
+            std::fs::write(&program, "#!/bin/sh\n").unwrap();
+            let mode = std::fs::Permissions::from_mode(0o755);
+            std::fs::set_permissions(&program, mode).unwrap();
+        }
+        let env: BTreeMap<&str, PathBuf> = [
+            ("PATH", root.join("tools")),
+            ("HOME", root.join("home")),
+            ("RUSTC_WRAPPER", "testwrap".into()),
+        ]
+        .into();
+        let get = |name: &str| env.get(name).map(|value| value.clone().into_os_string());
+        let stamp = || resolve_cargo_compiler(&root, get, &[], Some("rustc 1")).wrappers;
+        let before = stamp();
+        std::fs::write(&home_copy, "#!/bin/sh\n# edited\n").unwrap();
+        assert_ne!(before, stamp(), "the copy rustup would start changed");
+    }
 
     #[test]
     fn native_workspace_resolves_the_app_rust_pin() {
