@@ -11,11 +11,15 @@ shutdown -h "+$((HOURS * 60))" "fastgate benchmark time limit"
 trap 'touch /var/lib/fastgate-setup-failed' ERR
 
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -q
-apt-get install -yq build-essential clang lld mold cmake ninja-build protobuf-compiler \
-  libssl-dev pkg-config docker.io docker-compose-v2 git jq time zstd unzip curl python3-venv ccache \
-  sysstat openjdk-21-jdk-headless libicu74 python3-jinja2 python3-jsonschema
+packages=(build-essential clang lld mold cmake ninja-build protobuf-compiler
+  libssl-dev pkg-config docker.io docker-compose-v2 git jq time zstd unzip curl python3-venv ccache
+  sysstat openjdk-21-jdk-headless libicu74 python3-jinja2 python3-jsonschema)
 # The last three: .NET needs ICU, and mbedtls's generators need Python's jinja2 and jsonschema.
+install_packages() { apt-get update -q && apt-get install -yq "${packages[@]}"; }
+# A mirror part way through a sync answers 404 for some minutes, so a failed fetch reads the index again
+# and tries twice more. A function does not inherit the ERR trap, so the last failure marks the setup failed itself.
+install_packages || { sleep 60; install_packages; } || { sleep 120; install_packages; } ||
+  { touch /var/lib/fastgate-setup-failed; exit 1; }
 usermod -aG docker ubuntu
 
 # Ubuntu's crash reporter catches every intended abort in death tests (abseil, gtest),
