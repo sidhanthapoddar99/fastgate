@@ -1,31 +1,48 @@
 #!/usr/bin/env python3
-"""Draw the README's two charts, each in a dark and a light version.
+"""Draw the README's four charts, each in a dark and a light version.
 
-    python3 scripts/dev/speed-chart.py        writes assets/ruff-*.svg and assets/seconds-*.svg
+    python3 scripts/dev/speed-chart.py        writes assets/{ruff,seconds,pull-requests,commits}-*.svg
 
 - ruff: its test times as bars, and which bad tests each tool catches.
 - seconds: every project in every situation, on one logarithmic scale.
+- pull-requests: a ruff pull request from an empty build folder, as CI checks one, for each tool.
+- commits: twenty ruff commits one after another on a warm machine, for each tool and each commit.
 
-The numbers are the medians of scripts/bench/ on one EC2 m7a.2xlarge. Change them here and in the
+The numbers are averages of scripts/bench/ on EC2 m7a.2xlarge servers. Change them here and in the
 README's table together.
 """
 from math import log10
 from pathlib import Path
 
 SITUATIONS = ["Nothing changed", "Small edit", "Shared code edited", "New worktree", "Four worktrees at once", "First run"]
-# For each situation: seconds of the project's own command, then of fastgate. None was not measured.
+# For each situation: seconds of the project's own command, then of fastgate. None was not measured;
+# a string says why a measured cell is left out.
+FAILED = "own tests failed"
 SECONDS = {
-    "ruff": [(46.1, 0.25), (46.2, 2.1), (96.2, 130), (298, 10.0), None, (292, 324)],
-    "private app": [(54.5, 0.29), (56.3, 2.4), (64.6, 27.0), (211, 9.0), (779, 34.7), (211, 135)],
-    "prometheus": [(3.6, 0.56), (7.5, 9.4), (103, 101), (97.9, 56.8), (274, 232), (175, 176)],
-    "pydantic": [(74.1, 0.18), (74.3, 21.6), (74.1, 22.2), (90.0, 28.9), (95.3, 125), (89.5, 39.6)],
-    "elysia": [(3.5, 0.10), (3.5, 1.6), (3.5, 1.6), (3.4, 1.9), None, (3.6, 1.6)],
-    "vite": [(3.3, 0.20), (3.3, 4.0), (3.3, 4.2), (3.9, 4.9), None, (3.9, 4.4)],
-    "metro": [(12.7, 0.09), (12.8, 13.2), (12.7, 13.2), (19.8, 20.7), (58.3, 81.9), (19.7, 20.0)],
-    "Polly": [(37.5, 0.07), (39.9, 41.6), (102, 108), (107, 106), (288, 437), (115, 110)],
-    "mbedtls": [(13.6, 0.11), (13.6, 14.1), (26.2, 24.7), (27.0, 26.9), (71.9, 108), (27.2, 27.5)],
-    "abseil": [(21.7, 0.10), (24.5, 25.0), (223, 207), (236, 212), None, (232, 212)],
+    "ruff": [(46.1, 0.22), (46.2, 1.9), (96.2, 78.3), (298, 9.5), None, (292, 275)],
+    "private app": [(54.5, 0.35), (56.3, 2.5), (64.6, 25.5), (211, 17.6), (779, 35.8), (211, 142)],
+    "prometheus": [(3.6, 0.55), (7.5, 9.2), (103, 99.5), (97.9, 55.8), (274, 214), (175, 167)],
+    "pydantic": [(74.1, 0.17), (74.3, 21.3), (74.1, 21.2), (90.0, 27.9), (95.3, 61.7), (89.5, 39.8)],
+    "elysia": [(3.5, 0.09), (3.5, 1.5), (3.5, 1.5), (3.4, 1.5), FAILED, (3.6, 1.6)],
+    "vite": [(3.3, 0.20), (3.3, 4.0), (3.3, 3.9), (3.9, 4.6), FAILED, (3.9, 4.6)],
+    "metro": [(12.7, 0.09), (12.8, 13.1), (12.7, 13.2), (19.8, 20.3), (58.3, 81.5), (19.7, 20.1)],
+    "Polly": [(37.5, 0.07), (39.9, 42.2), (102, 106), (107, 105), (288, 385), (115, 108)],
+    "mbedtls": [(13.6, 0.11), (13.6, 15.7), (26.2, 34.3), (27.0, 32.8), (71.9, 99.0), (27.2, 36.1)],
+    "abseil": [(21.7, 0.10), (24.5, 25.8), (223, 253), (236, 88.0), (950, 359), (232, 259)],
 }
+# ruff pull requests, each in an empty build folder as CI checks one: the average seconds of five.
+PULL_REQUESTS = [("cargo test", 292.6), ("cargo test, no debug info", 268.2), ("cargo nextest", 318.6), ("fastgate", 217.0)]
+# Twenty ruff commits one after another on a warm machine: what each changed, then the seconds of
+# cargo test, cargo test without debug info, cargo nextest and fastgate.
+COMMITS = [
+    ("dependency", 54.46, 52.55, 76.99, 44.01), ("dependency", 49.97, 48.35, 76.1, 43.93), ("ty", 196.51, 170.48, 211.15, 155.36),
+    ("ty", 135.44, 115.58, 158.16, 93.98), ("ty", 155.46, 133.01, 179.5, 119.91), ("ty", 103.15, 89.19, 126.48, 68.06),
+    ("linter", 66.61, 60.11, 88.35, 54.2), ("ty", 49.82, 48.49, 75.99, 44.14), ("ty", 155.58, 126.9, 171.67, 112.02),
+    ("ty", 200.86, 182.04, 227.05, 162.73), ("linter", 189.0, 152.01, 215.0, 124.89), ("ty", 111.83, 97.94, 151.6, 82.94),
+    ("ty", 160.9, 120.43, 161.95, 104.3), ("ty", 51.16, 48.61, 91.73, 57.44), ("docs", 49.53, 50.19, 76.02, 44.49),
+    ("ty", 133.39, 110.44, 161.24, 98.85), ("ty", 159.81, 137.22, 183.07, 118.36), ("ty", 156.47, 126.27, 175.48, 113.37),
+    ("linter", 71.84, 63.33, 93.77, 59.73), ("ty", 163.58, 133.93, 197.87, 114.9),
+]
 # The rows of ruff's own chart: the words, and which situation.
 SPEED = [(words, *SECONDS["ruff"][SITUATIONS.index(name)]) for words, name in (
     ("Nothing changed", "Nothing changed"), ("One small edit", "Small edit"),
@@ -120,7 +137,7 @@ def picture(c, height, label, out):
 def describe_seconds():
     parts = []
     for index, name in enumerate(SITUATIONS):
-        known = [(project, row[index]) for project, row in SECONDS.items() if row[index]]
+        known = [(project, row[index]) for project, row in SECONDS.items() if isinstance(row[index], tuple)]
         parts.append(f"{name}: " + ", ".join(f"{project} {a:g} and {b:g}" for project, (a, b) in known))
     return "Seconds of each project's own test command, then of fastgate. " + ". ".join(parts) + "."
 
@@ -144,8 +161,8 @@ def draw_seconds(c):
         for line, (project, row) in enumerate(SECONDS.items()):
             y = y0 + 26 + line * row_height
             out.append(text(x0, y + 4, 13, c["ink"], project))
-            if row[index] is None:
-                out.append(text(x0 + 400, y + 4, 12, c["soft"], "not measured", "end"))
+            if not isinstance(row[index], tuple):
+                out.append(text(x0 + 400, y + 4, 12, c["soft"], row[index] or "not measured", "end"))
                 continue
             other, ours = row[index]
             out.append(f'<path d="M{at(other):.1f} {y}H{at(ours):.1f}" stroke="{c["other"]}" stroke-width="2"/>')
@@ -155,9 +172,89 @@ def draw_seconds(c):
     return picture(c, 98 + 3 * panel - 14, describe_seconds(), out)
 
 
+TOOLS = ["cargo test", "cargo test, no debug info", "cargo nextest", "fastgate"]
+
+
+def compared(other, ours):
+    change = round(abs(ours - other) / other * 100)
+    return "about the same" if change <= 3 else f"fastgate {change}% {'slower' if ours > other else 'faster'}"
+
+
+def tool_bars(c, y, rows, scale):
+    """One bar per tool, fastgate last, each with its seconds; the others also say how fastgate compares."""
+    ours = rows[-1][1]
+    out = []
+    for name, value in rows:
+        mine = name == "fastgate"
+        fill, ink = (c["ours"], c["ink"]) if mine else (c["other"], c["soft"])
+        width = max(value * scale, 3)
+        out += [text(214, y + 14, 15, c["ink"], name, "end", 600 if mine else 400),
+                box(230, y, width, BAR, fill), text(230 + width + 9, y + 14, 13, ink, seconds_one(value))]
+        if not mine:
+            out.append(text(RIGHT, y + 14, 14, c["ink"], compared(value, ours), "end"))
+        y += BAR + 14
+    return out, y
+
+
+def seconds_one(value):
+    return f"{value:.1f} s"
+
+
+def describe_pull_requests():
+    return ("Seconds to check a ruff pull request from an empty build folder, as CI does, the average of five: "
+            + "; ".join(f"{name} {value:.1f}" for name, value in PULL_REQUESTS) + ".")
+
+
+def draw_pull_requests(c):
+    out = [text(28, 38, 19, c["ink"], "A ruff pull request, checked as CI does", weight=600),
+           text(28, 61, 14, c["soft"], "An empty build folder, then build and test. Average of five, in seconds; shorter is better. 8-core server.")]
+    bars, y = tool_bars(c, 90, PULL_REQUESTS, 430 / max(v for _, v in PULL_REQUESTS))
+    out += bars + [f'<path d="M229 82V{y - 6}" stroke="{c["line"]}"/>']
+    return picture(c, y + 18, describe_pull_requests(), out)
+
+
+def describe_commits():
+    means = [sum(row[i + 1] for row in COMMITS) / len(COMMITS) for i in range(len(TOOLS))]
+    each = "; ".join(f"{index} {row[0]} {row[1]:.0f} and {row[4]:.0f}" for index, row in enumerate(COMMITS, 1))
+    return ("Seconds per ruff commit, twenty commits one after another on a warm machine. Average: "
+            + ", ".join(f"{name} {mean:.1f}" for name, mean in zip(TOOLS, means))
+            + f". Each commit, cargo test and fastgate: {each}.")
+
+
+def draw_commits(c):
+    means = [sum(row[i + 1] for row in COMMITS) / len(COMMITS) for i in range(len(TOOLS))]
+    out = [text(28, 38, 19, c["ink"], "Twenty ruff commits, one after another", weight=600),
+           text(28, 61, 14, c["soft"], "Each built and tested after the one before. Average seconds per commit; shorter is better. 8-core server.")]
+    bars, y = tool_bars(c, 90, list(zip(TOOLS, means)), 430 / max(means))
+    out += bars + [f'<path d="M229 82V{y - 6}" stroke="{c["line"]}"/>']
+
+    y += 14
+    out += [f'<path d="M28 {y}H{RIGHT}" stroke="{c["line"]}"/>',
+            text(28, y + 34, 17, c["ink"], "Each commit", weight=600),
+            f'<circle cx="420" cy="{y + 29}" r="5.5" fill="{c["other"]}"/>', text(432, y + 34, 14, c["soft"], "cargo test"),
+            f'<circle cx="530" cy="{y + 29}" r="5.5" fill="{c["ours"]}"/>', text(542, y + 34, 14, c["soft"], "fastgate"),
+            text(RIGHT, y + 34, 12, c["soft"], "cargo test → fastgate", "end")]
+    top, row_height, left, plot = y + 56, 21, 214, 500
+    at = lambda value: 230 + value / 250 * plot
+    bottom = top + row_height * len(COMMITS)
+    for tick in (0, 50, 100, 150, 200, 250):
+        out.append(f'<path d="M{at(tick):.1f} {top - 8}V{bottom - 8}" stroke="{c["line"]}"/>')
+        out.append(text(round(at(tick), 1), bottom + 8, 11, c["soft"], f"{tick} s", "middle"))
+    for index, (kind, other, _, _, ours) in enumerate(COMMITS, 1):
+        y = top + (index - 1) * row_height
+        out.append(text(left, y + 4, 13, c["ink"], f"{index}  {kind}", "end"))
+        out.append(f'<path d="M{at(other):.1f} {y}H{at(ours):.1f}" stroke="{c["other"]}" stroke-width="2"/>')
+        for value, fill in ((other, c["other"]), (ours, c["ours"])):
+            out.append(f'<circle cx="{at(value):.1f}" cy="{y}" r="5.5" fill="{fill}" stroke="{c["back"]}" stroke-width="2"/>')
+        out.append(text(RIGHT, y + 4, 12, c["ink"], f"{other:.0f} → {ours:.0f}", "end"))
+    return picture(c, bottom + 30, describe_commits(), out)
+
+
 if __name__ == "__main__":
     assets = Path(__file__).resolve().parents[2] / "assets"
     for theme, colours in THEMES.items():
         (assets / f"ruff-{theme}.svg").write_text(draw_ruff(colours), encoding="utf-8")
         (assets / f"seconds-{theme}.svg").write_text(draw_seconds(colours), encoding="utf-8")
-    print(describe(), describe_seconds(), sep="\n")
+        (assets / f"pull-requests-{theme}.svg").write_text(draw_pull_requests(colours), encoding="utf-8")
+        (assets / f"commits-{theme}.svg").write_text(draw_commits(colours), encoding="utf-8")
+    print(describe(), describe_seconds(), describe_pull_requests(), describe_commits(), sep="\n")

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="236" viewBox="0 0 880 236" role="img" aria-label="Seconds to check a ruff pull request from an empty build folder, as CI does, the average of five: cargo test 292.6; cargo test, no debug info 268.2; cargo nextest 318.6; fastgate 217.0." font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif">
+<rect width="880" height="236" rx="12" fill="#0a0a0a"/>
+<text x="28" y="38" font-size="19" font-weight="600" text-anchor="start" fill="#efefef">A ruff pull request, checked as CI does</text>
+<text x="28" y="61" font-size="14" font-weight="400" text-anchor="start" fill="#9c9c9c">An empty build folder, then build and test. Average of five, in seconds; shorter is better. 8-core server.</text>
+<text x="214" y="104" font-size="15" font-weight="400" text-anchor="end" fill="#efefef">cargo test</text>
+<rect x="230" y="90" width="394.909" height="18" rx="3" fill="#6b6b6b" stroke="none"/>
+<text x="633.909" y="104" font-size="13" font-weight="400" text-anchor="start" fill="#9c9c9c">292.6 s</text>
+<text x="852" y="104" font-size="14" font-weight="400" text-anchor="end" fill="#efefef">fastgate 26% faster</text>
+<text x="214" y="136" font-size="15" font-weight="400" text-anchor="end" fill="#efefef">cargo test, no debug info</text>
+<rect x="230" y="122" width="361.977" height="18" rx="3" fill="#6b6b6b" stroke="none"/>
+<text x="600.977" y="136" font-size="13" font-weight="400" text-anchor="start" fill="#9c9c9c">268.2 s</text>
+<text x="852" y="136" font-size="14" font-weight="400" text-anchor="end" fill="#efefef">fastgate 19% faster</text>
+<text x="214" y="168" font-size="15" font-weight="400" text-anchor="end" fill="#efefef">cargo nextest</text>
+<rect x="230" y="154" width="430" height="18" rx="3" fill="#6b6b6b" stroke="none"/>
+<text x="669" y="168" font-size="13" font-weight="400" text-anchor="start" fill="#9c9c9c">318.6 s</text>
+<text x="852" y="168" font-size="14" font-weight="400" text-anchor="end" fill="#efefef">fastgate 32% faster</text>
+<text x="214" y="200" font-size="15" font-weight="600" text-anchor="end" fill="#efefef">fastgate</text>
+<rect x="230" y="186" width="292.875" height="18" rx="3" fill="#338ced" stroke="none"/>
+<text x="531.875" y="200" font-size="13" font-weight="400" text-anchor="start" fill="#efefef">217.0 s</text>
+<path d="M229 82V212" stroke="#2b2b2b"/>
+</svg>
