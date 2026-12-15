@@ -140,6 +140,11 @@ impl Waiter {
         ))
     }
 
+    /// A handle on whatever process holds `pid` now.
+    pub(super) fn pin(pid: u32) -> io::Result<Self> {
+        Ok(Self(open(pid)?.map(|(process, _)| process)))
+    }
+
     pub(super) fn wait(&self, deadline: Instant) -> io::Result<bool> {
         let Some(process) = &self.0 else {
             return Ok(true);

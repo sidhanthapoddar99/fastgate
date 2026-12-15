@@ -265,17 +265,10 @@ pub fn run(
             .read_to_end(&mut bytes)
             .map(|_| bytes)
     });
-    let end = Instant::now() + limit;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) if Instant::now() < end => {
-                fastgate_base::trace::record_poll_wakeup();
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Ok(None) => break Err(failed("did not finish in time")),
-            Err(_) => break Err(failed("could not be waited for")),
-        }
+    let status = match fastgate_base::launch::wait_until(&mut child, Instant::now() + limit) {
+        Ok(Some(status)) => Ok(status),
+        Ok(None) => Err(failed("did not finish in time")),
+        Err(_) => Err(failed("could not be waited for")),
     };
     let status = match status {
         Ok(status) => status,

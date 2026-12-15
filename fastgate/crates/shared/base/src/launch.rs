@@ -2,6 +2,7 @@
 
 use std::io;
 use std::process::{Child, Command, ExitStatus, Output};
+use std::time::Instant;
 
 pub fn spawn(command: &mut Command) -> io::Result<Child> {
     crate::trace::observe_command(command);
@@ -46,6 +47,17 @@ pub fn locked<T>(start: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
 
 pub fn status(command: &mut Command) -> io::Result<ExitStatus> {
     spawn(command)?.wait()
+}
+
+/// Waits until `child` exits or `deadline` passes, woken by the exit itself rather than by polling.
+/// Its status, or `None` while it still runs at the deadline; the caller decides whether to kill
+/// it. `child` must not have been waited for yet, so its ID still names it.
+pub fn wait_until(child: &mut Child, deadline: Instant) -> io::Result<Option<ExitStatus>> {
+    if crate::process::ExitWaiter::child(child)?.wait(deadline)? {
+        child.wait().map(Some)
+    } else {
+        child.try_wait()
+    }
 }
 
 #[cfg(unix)]
@@ -98,5 +110,36 @@ mod tests {
     fn linux_takes_no_spawn_lock() {
         let nested = super::locked(|| super::locked(|| Ok(7)));
         assert_eq!(nested.unwrap(), 7);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod wait_tests {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+
+    fn sh(script: &str) -> std::process::Child {
+        let mut command = Command::new("sh");
+        command.args(["-c", script]).stdin(Stdio::null());
+        super::spawn(&mut command).expect("sh starts")
+    }
+
+    #[test]
+    fn a_wait_returns_at_the_exit_and_leaves_a_child_running_at_the_deadline() {
+        let mut quick = sh("exit 3");
+        let status = super::wait_until(&mut quick, Instant::now() + Duration::from_secs(30));
+        assert_eq!(status.unwrap().and_then(|s| s.code()), Some(3));
+
+        let mut slow = sh("sleep 30");
+        let began = Instant::now();
+        let status = super::wait_until(&mut slow, began + Duration::from_millis(100));
+        assert!(status.unwrap().is_none(), "still running at the deadline");
+        assert!(began.elapsed() < Duration::from_secs(10));
+        slow.kill().unwrap();
+        assert!(
+            super::wait_until(&mut slow, Instant::now() + Duration::from_secs(30))
+                .unwrap()
+                .is_some()
+        );
     }
 }

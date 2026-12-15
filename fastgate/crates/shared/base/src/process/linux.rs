@@ -167,19 +167,27 @@ pub(super) struct Waiter(Option<OwnedFd>);
 
 impl Waiter {
     pub(super) fn new(who: &Identity) -> io::Result<Self> {
-        let Some(p) = Pid::from_raw(who.pid as i32) else {
-            return Err(io::Error::other(format!("{} is no process ID", who.pid)));
-        };
-        let pinned = match rustix::process::pidfd_open(p, PidfdFlags::empty()) {
-            Ok(fd) => fd,
-            Err(Errno::SRCH) => return Ok(Self(None)),
-            Err(e) => return Err(e.into()),
-        };
+        let pinned = Self::pin(who.pid)?;
+        if pinned.0.is_none() {
+            return Ok(pinned);
+        }
         // The pidfd now holds the ID, so the birth read next belongs to the pinned process.
         match who.alive() {
-            super::Alive::Yes => Ok(Self(Some(pinned))),
+            super::Alive::Yes => Ok(pinned),
             super::Alive::No => Ok(Self(None)),
             super::Alive::Unknown(why) => Err(io::Error::other(why)),
+        }
+    }
+
+    /// A pidfd on whatever process holds `pid` now.
+    pub(super) fn pin(pid: u32) -> io::Result<Self> {
+        let Some(p) = Pid::from_raw(pid as i32) else {
+            return Err(io::Error::other(format!("{pid} is no process ID")));
+        };
+        match rustix::process::pidfd_open(p, PidfdFlags::empty()) {
+            Ok(fd) => Ok(Self(Some(fd))),
+            Err(Errno::SRCH) => Ok(Self(None)),
+            Err(e) => Err(e.into()),
         }
     }
 

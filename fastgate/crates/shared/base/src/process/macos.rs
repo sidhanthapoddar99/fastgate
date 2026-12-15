@@ -103,9 +103,24 @@ pub(super) struct Waiter(Option<Kqueue>);
 
 impl Waiter {
     pub(super) fn new(who: &Identity) -> io::Result<Self> {
+        let pinned = Self::pin(who.pid)?;
+        if pinned.0.is_none() {
+            return Ok(pinned);
+        }
+        // The filter now watches whatever holds the ID, so check that it is the recorded process.
+        match who.alive() {
+            Alive::Yes => Ok(pinned),
+            Alive::No => Ok(Self(None)),
+            Alive::Unknown(why) => Err(io::Error::other(why)),
+        }
+    }
+
+    /// A `NOTE_EXIT` filter on whatever process holds `pid` now. An exited process, a zombie
+    /// included, refuses the filter, so it gives a waiter that answers at once.
+    pub(super) fn pin(pid: u32) -> io::Result<Self> {
         let queue = Kqueue::new()?;
         let exit = KEvent::new(
-            who.pid as usize,
+            pid as usize,
             EventFilter::EVFILT_PROC,
             EvFlags::EV_ADD | EvFlags::EV_ONESHOT,
             FilterFlag::NOTE_EXIT,
@@ -113,15 +128,9 @@ impl Waiter {
             0,
         );
         match queue.kevent(&[exit], &mut [], Some(zero())) {
-            Ok(_) => {}
-            Err(nix::errno::Errno::ESRCH) => return Ok(Self(None)),
-            Err(e) => return Err(e.into()),
-        }
-        // The filter now watches whatever holds the ID, so check that it is the recorded process.
-        match who.alive() {
-            Alive::Yes => Ok(Self(Some(queue))),
-            Alive::No => Ok(Self(None)),
-            Alive::Unknown(why) => Err(io::Error::other(why)),
+            Ok(_) => Ok(Self(Some(queue))),
+            Err(nix::errno::Errno::ESRCH) => Ok(Self(None)),
+            Err(e) => Err(e.into()),
         }
     }
 

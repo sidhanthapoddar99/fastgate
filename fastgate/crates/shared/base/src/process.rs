@@ -283,6 +283,13 @@ impl ExitWaiter {
         os::Waiter::new(who).map(ExitWaiter)
     }
 
+    /// A waiter for `child`, which must not have been waited for yet: until then its ID cannot
+    /// pass to another process, so no birth needs checking, and a child that already exited gives
+    /// a waiter that answers at once.
+    pub fn child(child: &std::process::Child) -> io::Result<ExitWaiter> {
+        os::Waiter::pin(child.id()).map(ExitWaiter)
+    }
+
     /// Waits until the process exits or `deadline` passes, and says whether it exited.
     pub fn wait(&self, deadline: Instant) -> io::Result<bool> {
         self.0.wait(deadline)
