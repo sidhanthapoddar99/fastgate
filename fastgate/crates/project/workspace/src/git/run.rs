@@ -67,7 +67,7 @@ pub(super) fn repository_vars() -> fastgate_diag::Result<impl Iterator<Item = &'
 /// root is the one source of the repository: a `GIT_DIR` inherited from a hook in another checkout
 /// would otherwise make git read that repository and its index, and the changed paths would be
 /// another tree's.
-pub(super) fn command(dir: &Path) -> fastgate_diag::Result<Command> {
+pub fn command(dir: &Path) -> fastgate_diag::Result<Command> {
     let mut c = Command::new("git");
     for var in repository_vars()? {
         c.env_remove(var);

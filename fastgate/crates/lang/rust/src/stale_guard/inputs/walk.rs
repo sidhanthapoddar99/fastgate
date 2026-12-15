@@ -115,7 +115,8 @@ pub(in crate::stale_guard) struct Listed {
 }
 
 /// Lists all non-ignored files in `repo_top` via `git ls-files`, descending into nested Git
-/// repositories (submodules).
+/// repositories (submodules). Each repository is listed from its own folder and index, never from
+/// a `GIT_DIR` or `GIT_INDEX_FILE` that a calling hook passed down, which would list another tree.
 pub(in crate::stale_guard) fn list_git_files(repo_top: &Path) -> Result<Vec<Listed>, String> {
     let mut out = Vec::new();
     let mut visited_repos = std::collections::HashSet::new();
@@ -125,7 +126,8 @@ pub(in crate::stale_guard) fn list_git_files(repo_top: &Path) -> Result<Vec<List
         if !visited_repos.insert(canon) {
             continue;
         }
-        let mut cmd = std::process::Command::new("git");
+        let mut cmd = fastgate_workspace::git::command(&repo)
+            .map_err(|why| format!("could not run git ls-files in {}: {why}", repo.display()))?;
         cmd.args([
             "ls-files",
             "-t",
@@ -134,7 +136,6 @@ pub(in crate::stale_guard) fn list_git_files(repo_top: &Path) -> Result<Vec<List
             "--exclude-standard",
             "-z",
         ])
-        .current_dir(&repo)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
@@ -175,6 +176,76 @@ pub(in crate::stale_guard) fn in_output(path: &Path, output_dirs: &[PathBuf]) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const CHILD: &str = "FG_TEST_CHILD";
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    /// A new repository at `dir` with `file` in its index.
+    fn repo(dir: &Path, file: &str) {
+        fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q"]);
+        fs::write(dir.join(file), "one\n").unwrap();
+        git(dir, &["add", file]);
+    }
+
+    /// Runs the test `name` again in a child of this test binary with `vars` added, because a
+    /// test cannot change its own process's variables safely. Says how the child failed.
+    fn in_child(name: &str, vars: &[(&str, &Path)]) -> Option<String> {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .env(CHILD, "1")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .envs(vars.iter().map(|(var, value)| (var, value.as_os_str())))
+            .args([name, "--exact", "--nocapture", "--test-threads=1"])
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let passed = out.status.success() && stdout.contains("1 passed");
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        (!passed).then(|| format!("{vars:?}:\n{stdout}\n{stderr}"))
+    }
+
+    /// A hook passes `GIT_DIR` or `GIT_INDEX_FILE` of its own repository down. The listing of
+    /// another repository, and of the one nested in it, still reads each one's own index.
+    #[test]
+    fn a_callers_git_variables_never_list_another_repository() {
+        const NAME: &str = "stale_guard::inputs::walk::tests::\
+                            a_callers_git_variables_never_list_another_repository";
+        if std::env::var_os(CHILD).is_some() {
+            let top = PathBuf::from(std::env::var_os("FG_TEST_TOP").unwrap());
+            let listed = list_git_files(&top).unwrap();
+            let mut names: Vec<_> = listed
+                .iter()
+                .map(|file| {
+                    let name = file.path.strip_prefix(&top).unwrap().display();
+                    format!("{name} {}", file.tracked)
+                })
+                .collect();
+            names.sort();
+            assert_eq!(names, ["b.txt true", "nested/n.txt true"]);
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("other");
+        let top = dir.path().join("top");
+        repo(&other, "a.txt");
+        repo(&top, "b.txt");
+        repo(&top.join("nested"), "n.txt");
+        let (git_dir, index) = (other.join(".git"), other.join(".git/index"));
+        let failed: Vec<_> = [("GIT_DIR", &*git_dir), ("GIT_INDEX_FILE", &*index)]
+            .into_iter()
+            .filter_map(|var| in_child(NAME, &[("FG_TEST_TOP", &top), var]))
+            .collect();
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
 
     fn below(root: &Path, outputs: &Outputs) -> Vec<String> {
         let mut out = BTreeSet::new();
