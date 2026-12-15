@@ -7,7 +7,7 @@ mod tools;
 use crate::asked::{self, Asked, Own};
 use crate::changes::{self, Configure, Moment, now, walk};
 use crate::folder::{Build, FASTGATE, Folder, Record, SETTINGS, TRACE};
-use crate::project::Project;
+use crate::project::{Project, start};
 use crate::sharing::{
     self, Sharing,
     paths::{LINK, Place},
@@ -219,7 +219,10 @@ impl Builder<'_> {
         }
         let preset = self.project.preset.map(|name| format!("--preset={name}"));
         argv.extend(preset);
-        let generator = self.project.generator(&|name| self.env.get(name).cloned());
+        let cwd = start(self.ctx.run, self.ctx.root);
+        let generator = self
+            .project
+            .generator(cwd, &|name| self.env.get(name).cloned());
         argv.extend(generator.map(|name| format!("-G{name}")));
         let kind = self.project.build_type;
         argv.extend(kind.map(|kind| format!("-DCMAKE_BUILD_TYPE={kind}")));

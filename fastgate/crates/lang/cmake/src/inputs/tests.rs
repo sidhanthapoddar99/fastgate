@@ -61,7 +61,13 @@ impl Machine {
                 .ok_or_else(|| "no such program".to_owned())
         };
         let project = Project::of(suite).expect("a CMake suite");
-        of(&project, self.root.path(), &self.env, &ask)
+        of(
+            &project,
+            self.root.path(),
+            self.root.path(),
+            &self.env,
+            &ask,
+        )
     }
 }
 

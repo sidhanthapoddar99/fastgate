@@ -18,8 +18,10 @@ pub(crate) mod store;
 use crate::folder::Folder;
 use crate::project::{COMPILERS, Project, compiler};
 use compile::Settings;
+use fastgate_base::executable::relative_entry;
 use fastgate_base::fs::atomic;
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -35,12 +37,21 @@ const FORMAT: u32 = 2;
 pub(crate) fn wanted(
     project: &Project<'_>,
     root: &Path,
+    cwd: &Path,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> bool {
-    cfg!(unix) && project.share && !own_launcher(project, root, env)
+    // A compiler finds the programs it runs from the folder the build starts it in, so with a
+    // relative entry of `PATH` no identity can name them.
+    let relative = env("PATH").is_some_and(|search| relative_entry(OsStr::new(&search)));
+    cfg!(unix) && project.share && !relative && !own_launcher(project, root, cwd, env)
 }
 
-fn own_launcher(project: &Project<'_>, root: &Path, env: &dyn Fn(&str) -> Option<String>) -> bool {
+fn own_launcher(
+    project: &Project<'_>,
+    root: &Path,
+    cwd: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> bool {
     let named = COMPILERS.iter().any(|(language, ..)| {
         ["COMPILER", "LINKER"].iter().any(|tool| {
             let name = format!("CMAKE_{language}_{tool}_LAUNCHER");
@@ -54,7 +65,7 @@ fn own_launcher(project: &Project<'_>, root: &Path, env: &dyn Fn(&str) -> Option
     };
     let mut compilers = COMPILERS
         .iter()
-        .filter_map(|row| compiler(project, *row, env));
+        .filter_map(|row| compiler(project, *row, cwd, env));
     // A settings file that cannot be found may name one too.
     let in_files = || {
         let Ok(mut files) = project.settings_files(root, env) else {

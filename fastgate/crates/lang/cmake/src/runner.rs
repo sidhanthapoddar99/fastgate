@@ -6,7 +6,7 @@ use crate::Builds;
 use crate::build::{Builder, Built, Stop};
 use crate::folder::{Folder, upkeep};
 use crate::listing::Tests;
-use crate::project::{COMPILERS, Project, compiler, environment, read_env};
+use crate::project::{COMPILERS, Project, compiler, environment, read_env, start};
 use crate::sharing::{self, Sharing};
 use call::{Ended, Place};
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -72,7 +72,8 @@ impl CmakeRunner<'_> {
         upkeep::expire(&all);
         let env = environment(&ctx.run.env);
         let get = |name: &str| env.get(name).cloned();
-        if !sharing::wanted(&self.project, ctx.root, &get) {
+        let cwd = start(ctx.run, ctx.root);
+        if !sharing::wanted(&self.project, ctx.root, cwd, &get) {
             return self.build_in(ctx, width, &all, &env, None);
         }
         // The compilers see each folder by its own name, with no link above it.
@@ -125,7 +126,8 @@ impl CmakeRunner<'_> {
     fn id(&self, ctx: &RunCtx<'_>, env: &BTreeMap<String, String>, shared: bool) -> String {
         let get = |name: &str| env.get(name).cloned();
         let source = self.project.source(ctx.root);
-        let compilers = COMPILERS.map(|row| compiler(&self.project, row, &get));
+        let cwd = start(ctx.run, ctx.root);
+        let compilers = COMPILERS.map(|row| compiler(&self.project, row, cwd, &get));
         let said = (
             &source,
             self.project.preset,
@@ -133,7 +135,7 @@ impl CmakeRunner<'_> {
             self.project.words,
             &ctx.run.wrap,
             compilers,
-            self.project.generator(&get),
+            self.project.generator(cwd, &get),
             read_env(env.clone().into_iter()).collect::<Vec<_>>(),
         );
         // A folder made before compiles were shared keeps its name, and no shared build takes it.

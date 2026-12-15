@@ -26,7 +26,7 @@ impl Case {
             share,
         };
         let env = |name: &str| self.env.get(name).cloned();
-        wanted(&project, self.root.path(), &env)
+        wanted(&project, self.root.path(), self.root.path(), &env)
     }
 
     fn write(&self, name: &str, text: &str) {
@@ -64,6 +64,21 @@ fn a_launcher_of_the_projects_own_wins_wherever_it_is_named() {
     let lists = Case::new();
     lists.write("CMakeLists.txt", launcher);
     assert!(!lists.wanted(&[], None, true));
+}
+
+/// A compiler finds the programs it runs from the folder the build tool starts it in, which the
+/// build picks, so a relative entry of `PATH` can lead it to another program than the one its
+/// identity names.
+#[test]
+fn a_relative_search_path_shares_nothing() {
+    for search in ["bin:/usr/bin:/bin", "/usr/bin::/bin", "/usr/bin:."] {
+        let mut case = Case::new();
+        case.env.insert("PATH".into(), search.into());
+        assert!(!case.wanted(&[], None, true), "{search}");
+    }
+    let mut case = Case::new();
+    case.env.insert("PATH".into(), "/usr/bin:/bin".into());
+    assert!(case.wanted(&[], None, true));
 }
 
 #[test]

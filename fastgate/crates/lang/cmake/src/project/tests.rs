@@ -40,18 +40,21 @@ fn a_cache_entry_is_read_as_cmake_reads_it() {
 fn ninja_is_taken_when_it_is_installed_and_nothing_else_is_named() {
     let (_dir, search) = programs(&["ninja"]);
     let with = |name: &str| (name == "PATH").then(|| search.clone());
-    assert_eq!(project(&[]).generator(&with), Some("Ninja"));
-    assert_eq!(project(&[]).generator(&|_| None), None);
+    assert_eq!(project(&[]).generator(Path::new("/"), &with), Some("Ninja"));
+    assert_eq!(project(&[]).generator(Path::new("/"), &|_| None), None);
     for named in [&["-G", "Unix Makefiles"][..], &["-GUnix Makefiles"]] {
-        assert_eq!(project(&words(named)).generator(&with), None);
+        assert_eq!(
+            project(&words(named)).generator(Path::new("/"), &with),
+            None
+        );
     }
     let named = |name: &str| with(name).or((name == "CMAKE_GENERATOR").then(|| "Xcode".into()));
-    assert_eq!(project(&[]).generator(&named), None);
+    assert_eq!(project(&[]).generator(Path::new("/"), &named), None);
     let preset = Project {
         preset: Some("ci"),
         ..project(&[])
     };
-    assert_eq!(preset.generator(&with), None);
+    assert_eq!(preset.generator(Path::new("/"), &with), None);
 }
 
 #[test]
@@ -67,15 +70,27 @@ fn the_compiler_is_the_one_cmake_would_take() {
         }
     };
     let c = COMPILERS[0];
-    assert_eq!(compiler(&project(&[]), c, &env(None)), at("gcc"));
-    assert_eq!(compiler(&project(&[]), c, &env(Some("clang"))), at("clang"));
+    assert_eq!(
+        compiler(&project(&[]), c, Path::new("/"), &env(None)),
+        at("gcc")
+    );
+    assert_eq!(
+        compiler(&project(&[]), c, Path::new("/"), &env(Some("clang"))),
+        at("clang")
+    );
     let with_words = env(Some("clang --target=x"));
-    assert_eq!(compiler(&project(&[]), c, &with_words), at("clang"));
+    assert_eq!(
+        compiler(&project(&[]), c, Path::new("/"), &with_words),
+        at("clang")
+    );
     // CMake reads its own entry before the variable.
     let entry = words(&["-DCMAKE_C_COMPILER=mine"]);
-    let named = compiler(&project(&entry), c, &env(Some("clang")));
+    let named = compiler(&project(&entry), c, Path::new("/"), &env(Some("clang")));
     assert_eq!(named, at("mine"));
-    assert_eq!(compiler(&project(&[]), c, &env(Some("absent"))), None);
+    assert_eq!(
+        compiler(&project(&[]), c, Path::new("/"), &env(Some("absent"))),
+        None
+    );
 }
 
 #[test]

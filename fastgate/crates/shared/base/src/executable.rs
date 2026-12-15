@@ -30,6 +30,12 @@ pub fn candidates<'a>(
         })
 }
 
+/// Whether `search` has an entry that leads from the folder a program starts in, such as `bin`,
+/// `.` or an empty one, so the same name can find another program from another folder.
+pub fn relative_entry(search: &OsStr) -> bool {
+    std::env::split_paths(search).any(|dir| dir.is_relative())
+}
+
 pub fn is_executable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && native(path, &metadata))
 }

@@ -1,7 +1,7 @@
 //! What a test finds through its variables, and what a kept pass rests on.
 
 use super::project::{CONFIG, Project, passes};
-use crate::common::{assert_reused, commit, git};
+use crate::common::{assert_reused, commit, fixture, git};
 use std::fs;
 
 #[test]
@@ -139,4 +139,39 @@ fn a_pass_rests_on_the_files_outside_the_checkout_that_cmake_read() {
     let path = tree.to_str().expect("a plain path");
     git(root, &["worktree", "add", "-q", "--detach", path]);
     assert_reused(&project.run_in(&tree, &["c"], &[]).0, &["c"]);
+}
+
+/// CMake finds a compiler through a relative entry of `PATH` from the folder it starts in, so the
+/// key looks from there too, wherever fastgate itself was started. Each compiler lies outside the
+/// checkout, behind an ignored link, so no look at the checkout sees one change.
+#[cfg(unix)]
+#[test]
+fn a_relative_search_path_keys_the_compiler_cmake_finds() {
+    let Some(project) = Project::cxx() else {
+        return;
+    };
+    let root = project.sample.dir.path();
+    let (runs, other) = (tempfile::tempdir(), tempfile::tempdir());
+    let (runs, other) = (runs.expect("a folder"), other.expect("a folder"));
+    fixture::shim(runs.path(), "c++", "");
+    fixture::shim(other.path(), "c++", "");
+    fs::create_dir(root.join("sub")).expect("a folder");
+    std::os::unix::fs::symlink(runs.path().join("bin"), root.join("relbin")).expect("a link");
+    let beside = root.join("sub/relbin");
+    std::os::unix::fs::symlink(other.path().join("bin"), beside).expect("a link");
+    let ignored = fs::read_to_string(root.join(".gitignore")).unwrap_or_default();
+    project.write(".gitignore", &format!("{ignored}relbin\n"));
+    let config = format!("{CONFIG}cache-inputs = 'declared'\n");
+    project.write("fastgate.toml", &config);
+    commit(root, "a compiler on a relative path");
+    let search = format!("relbin:{}", std::env::var("PATH").expect("a PATH"));
+    let env = [("CXX", "c++"), ("PATH", search.as_str())];
+    let run = || project.run_in(&root.join("sub"), &["--cache", "c"], &env);
+    passes(&run());
+    assert_reused(&run().0, &["c"]);
+    let program = runs.path().join("bin/c++");
+    let text = fs::read_to_string(&program).expect("the compiler");
+    fs::write(&program, format!("{text}# edited\n")).expect("written");
+    let (doc, _) = run();
+    assert_ne!(doc["targets"][0]["cache"]["state"], "reused", "{doc:#}");
 }

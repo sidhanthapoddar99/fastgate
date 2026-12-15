@@ -8,10 +8,11 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// The whole checkout is an input, its ignored files too, because a test can read any file and
-/// CMake names none of them.
+/// CMake names none of them. `cwd` is the folder CMake starts in, from which it finds its programs.
 pub(crate) fn of(
     project: &Project<'_>,
     root: &Path,
+    cwd: &Path,
     env: &BTreeMap<String, String>,
     ask: &Ask<'_>,
 ) -> Result<PassInputs, String> {
@@ -29,12 +30,12 @@ pub(crate) fn of(
         ask(&ToolQuery {
             program: program.display().to_string(),
             args: vec!["--version".into()],
-            cwd: root.to_owned(),
+            cwd: cwd.to_owned(),
         })
     };
     facts.push(fact("cmake", version(Path::new("cmake"))?));
-    facts.push(generator(project, &get, &version)?);
-    let compilers = COMPILERS.map(|row| (row.0, compiler(project, row, &get)));
+    facts.push(generator(project, cwd, &get, &version)?);
+    let compilers = COMPILERS.map(|row| (row.0, compiler(project, row, cwd, &get)));
     if compilers.iter().all(|(_, program)| program.is_none()) {
         return Err("no C or C++ compiler was found, so its version is not known".into());
     }
@@ -51,7 +52,7 @@ pub(crate) fn of(
     }
     // A build whose store could not be used is the compiler's own work, so it may answer for one
     // that used it.
-    if sharing::wanted(project, root, &get) {
+    if sharing::wanted(project, root, cwd, &get) {
         facts.push(fact("shared compiles", sharing::identity()));
     }
     let read = read_env(env.clone().into_iter());
@@ -77,10 +78,11 @@ fn fact(name: &str, value: impl Into<String>) -> (String, String) {
 /// which its version settles.
 fn generator(
     project: &Project<'_>,
+    cwd: &Path,
     env: &dyn Fn(&str) -> Option<String>,
     version: &dyn Fn(&Path) -> Result<String, String>,
 ) -> Result<(String, String), String> {
-    let name = project.generator(env);
+    let name = project.generator(cwd, env);
     let tool = match name {
         Some(_) => version(Path::new("ninja"))?,
         None => String::new(),

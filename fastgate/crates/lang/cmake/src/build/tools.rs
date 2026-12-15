@@ -4,7 +4,7 @@
 use super::{Builder, OLDEST, Stop};
 use crate::changes::{Stamp, now};
 use crate::folder::Record;
-use crate::project::found;
+use crate::project::{found, start};
 use crate::sharing;
 use fastgate_diag::codes::run as code;
 use std::collections::BTreeMap;
@@ -16,7 +16,8 @@ impl Builder<'_> {
     /// The program `cmake` and its version. One that is the same file as before is not asked again,
     /// unless it only starts another program, which can change behind it.
     pub(super) fn version(&self, record: &Record) -> Result<(String, String), Stop> {
-        let program = found(&["cmake"], &|name| self.env.get(name).cloned());
+        let cwd = start(self.ctx.run, self.ctx.root);
+        let program = found(&["cmake"], cwd, &|name| self.env.get(name).cloned());
         let real = program.and_then(|path| fastgate_base::path::canonical(&path).ok());
         let itself = real.filter(|path| {
             self.ctx.run.wrap.is_empty() && path.file_stem().is_some_and(|name| name == "cmake")
@@ -102,7 +103,9 @@ impl Builder<'_> {
         record: &Record,
         store: &Path,
     ) -> Result<Vec<sharing::Compiler>, Stop> {
-        let search = |name: &str| found(&[name], &|variable| self.env.get(variable).cloned());
+        // Shared compiles are off where `PATH` has a relative entry, so the folder here is moot.
+        let cwd = start(self.ctx.run, self.ctx.root);
+        let search = |name: &str| found(&[name], cwd, &|var| self.env.get(var).cloned());
         let mut all = Vec::new();
         for compiler in &record.compilers {
             let program = compiler.display().to_string();

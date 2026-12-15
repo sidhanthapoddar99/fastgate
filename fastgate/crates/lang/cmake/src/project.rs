@@ -2,7 +2,7 @@
 //! files: the tools, the settings files and the environment.
 
 use fastgate_base::executable::{candidates, is_executable};
-use fastgate_workspace::config::{Suite, SuiteTool};
+use fastgate_workspace::config::{Run, Suite, SuiteTool};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
@@ -118,10 +118,16 @@ impl<'a> Project<'a> {
     }
 
     /// The generator the configure call is given. Without one named, Ninja when it is installed,
-    /// because its look at an unchanged build is the fastest. A preset may name its own.
-    pub(crate) fn generator(&self, env: &dyn Fn(&str) -> Option<String>) -> Option<&'a str> {
+    /// because its look at an unchanged build is the fastest. A preset may name its own. `cwd` is
+    /// the folder CMake starts in.
+    pub(crate) fn generator(
+        &self,
+        cwd: &Path,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Option<&'a str> {
         let named = self.option("-G").is_some() || env("CMAKE_GENERATOR").is_some();
-        (!named && self.preset.is_none() && found(&["ninja"], env).is_some()).then_some("Ninja")
+        let installed = || found(&["ninja"], cwd, env).is_some();
+        (!named && self.preset.is_none() && installed()).then_some("Ninja")
     }
 
     /// The settings files the words, the environment and the preset name. They can change what a
@@ -173,19 +179,30 @@ fn presets(path: &Path, files: &mut Vec<PathBuf>) -> Result<(), String> {
     Ok(())
 }
 
-/// The first of `names` that can run, from the target's `PATH`.
-pub(crate) fn found(names: &[&str], env: &dyn Fn(&str) -> Option<String>) -> Option<PathBuf> {
+/// The folder CMake starts in: the target's own, else the project's root.
+pub(crate) fn start<'a>(run: &'a Run, root: &'a Path) -> &'a Path {
+    run.cwd.as_deref().unwrap_or(root)
+}
+
+/// The first of `names` that can run, from the target's `PATH`. CMake looks from `cwd`, the folder
+/// it starts in, so a relative entry of `PATH` leads from there.
+pub(crate) fn found(
+    names: &[&str],
+    cwd: &Path,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<PathBuf> {
     let search = env("PATH").unwrap_or_default();
     names.iter().find_map(|name| {
-        candidates(Path::new(""), OsStr::new(&search), name).find(|path| is_executable(path))
+        candidates(cwd, OsStr::new(&search), name).find(|path| is_executable(path))
     })
 }
 
-/// The compiler a configure call takes for one row of [`COMPILERS`]: the one the words or the
-/// variable name, else the first one installed.
+/// The compiler a configure call that starts in `cwd` takes for one row of [`COMPILERS`]: the one
+/// the words or the variable name, else the first one installed.
 pub(crate) fn compiler(
     project: &Project<'_>,
     (language, variable, usual): (&str, &str, &[&str]),
+    cwd: &Path,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Option<PathBuf> {
     let named = project
@@ -194,9 +211,9 @@ pub(crate) fn compiler(
         .or_else(|| env(variable).filter(|value| !value.trim().is_empty()));
     match named {
         // The variable may hold the compiler's arguments too.
-        Some(named) if found(&[&named], env).is_some() => found(&[&named], env),
-        Some(named) => found(&[named.split(' ').next().unwrap_or_default()], env),
-        None => found(usual, env),
+        Some(named) if found(&[&named], cwd, env).is_some() => found(&[&named], cwd, env),
+        Some(named) => found(&[named.split(' ').next().unwrap_or_default()], cwd, env),
+        None => found(usual, cwd, env),
     }
 }
 

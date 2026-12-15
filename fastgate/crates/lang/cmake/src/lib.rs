@@ -68,6 +68,7 @@ impl Language for Cmake<'_> {
         ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
         let project = project::Project::of(run.kind.suite()?)?;
-        Some(inputs::of(&project, root, env, ask))
+        let cwd = project::start(run, root);
+        Some(inputs::of(&project, root, cwd, env, ask))
     }
 }
