@@ -122,9 +122,45 @@ impl Builder<'_> {
                 said.push(self.ask(&asked)?);
             }
             let identity = sharing::compiler_identity(store, compiler, &said, &search);
-            all.push((program, identity.map_err(|why| self.fault(why))?));
+            let identity = identity.map_err(|why| self.fault(why))?;
+            let linker = self.linker(compiler, &identity, store, &search);
+            all.push(sharing::Compiler {
+                program,
+                identity,
+                linker,
+            });
         }
         Ok(all)
+    }
+
+    /// What tells the linker that `compiler` runs from every other: the compiler's identity, the
+    /// linker's version and the bytes of the programs of its name. `None` when the driver names
+    /// no linker of a kind fastgate knows, or none of its programs is found, so links run alone.
+    fn linker(
+        &self,
+        compiler: &Path,
+        identity: &str,
+        store: &Path,
+        search: &dyn Fn(&str) -> Option<std::path::PathBuf>,
+    ) -> Option<String> {
+        let program = compiler.display().to_string();
+        let said = self
+            .ask(&[program.clone(), "-Wl,--version".to_owned()])
+            .ok()?;
+        let said = sharing::linker_said(&said)?;
+        let mut programs: Vec<String> = said.ran.into_iter().collect();
+        for name in said.names {
+            let asked = [program.clone(), format!("-print-prog-name={name}")];
+            programs.push(self.ask(&asked).ok()?.trim().to_owned());
+        }
+        let found = |name: &String| match Path::new(name).is_absolute() {
+            true => Path::new(name).is_file(),
+            false => search(name).is_some(),
+        };
+        programs.iter().any(found).then_some(())?;
+        let mut parts = vec![identity.to_owned(), said.version];
+        parts.extend(programs);
+        sharing::compiler_identity(store, compiler, &parts, search).ok()
     }
 
     /// What `argv` printed. It must succeed.

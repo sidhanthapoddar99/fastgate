@@ -61,3 +61,20 @@ fn only_linker_options_known_to_read_and_write_nothing_else_are_taken() {
         assert!(call(&format!("a.o -o t {option}")).is_err(), "{option}");
     }
 }
+
+#[test]
+fn a_link_gives_the_folders_its_rpath_words_name_and_refuses_what_it_cannot_follow() {
+    let words = "a.o -o t -Wl,-rpath-link,/l1:/l2 -Wl,-rpath,/r -Wl,--rpath=/s -Wl,-rpath=:/t";
+    let taken = call(words).expect("a link");
+    assert_eq!(taken.loader, ["/l1", "/l2", "/r", "/s", ".", "/t"]);
+    for words in [
+        "a.o -o t -Wl,-rpath,$ORIGIN/lib",
+        "a.o -o t -Wl,-rpath-link,${ORIGIN}",
+        "a.o -o t script.lds",
+        "a.o -o t notes.txt",
+    ] {
+        assert!(call(words).is_err(), "{words}");
+    }
+    let files = "a.o b.obj -o t lib/x.a /usr/lib/libz.so.1.3 libq.so";
+    assert!(call(files).is_ok(), "{files}");
+}

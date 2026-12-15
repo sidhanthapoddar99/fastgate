@@ -72,11 +72,13 @@ const LINKER_VALUED: [&str; 9] = [
     "--entry",
 ];
 /// Linker options whose value is joined to them.
-const LINKER_JOINED: [&str; 14] = [
+const LINKER_JOINED: [&str; 16] = [
     "-O",
     "-z",
     "-rpath=",
     "--rpath=",
+    "-rpath-link=",
+    "--rpath-link=",
     "-soname=",
     "--soname=",
     "--exclude-libs=",
@@ -99,6 +101,9 @@ pub(crate) struct Call {
     pub folders: Vec<String>,
     /// The file names each `-l` looks for.
     pub names: Vec<String>,
+    /// The folders where the linker looks for a library that another one needs, from its rpath
+    /// words, in their order.
+    pub loader: Vec<String>,
     /// The words that change where the driver itself looks for libraries.
     pub probe: Vec<String>,
 }
@@ -155,9 +160,13 @@ fn take(call: &mut Call, words: &[String], at: &mut usize) -> Result<bool, Strin
     } else if word.starts_with("-l") {
         call.names.extend(library(&rest("-l", &mut next)?));
     } else if let Some(options) = word.strip_prefix("-Wl,") {
-        linker_options(options)?;
+        linker_options(call, options)?;
     } else if !word.starts_with('-') {
-        return Ok(true);
+        // A file of another kind may be a linker script, which may name folders of its own.
+        let kinds = [".o", ".obj", ".a", ".so"];
+        let known = kinds.iter().any(|kind| word.ends_with(kind)) || word.contains(".so.");
+        let taken = format!("`{word}` is not a file the store takes in a link");
+        return known.then_some(true).ok_or(taken);
     } else if PLAIN.contains(&word.as_str()) || LINKING.contains(&word.as_str()) || keyed(word) {
         let probe = ["-m", "--target=", "-stdlib=", "-nostdlib"];
         if probe.iter().any(|start| word.starts_with(start)) {
@@ -169,20 +178,40 @@ fn take(call: &mut Call, words: &[String], at: &mut usize) -> Result<bool, Strin
     Ok(false)
 }
 
-/// Checks the options of one `-Wl,` word against the ones the store takes.
-fn linker_options(options: &str) -> Result<(), String> {
+/// Checks the options of one `-Wl,` word against the ones the store takes, and notes the folders
+/// its rpath options name.
+fn linker_options(call: &mut Call, options: &str) -> Result<(), String> {
     let mut options = options.split(',');
     while let Some(option) = options.next() {
         let joined = LINKER_JOINED.iter().any(|start| option.starts_with(start));
+        let rpath = ["-rpath=", "--rpath=", "-rpath-link=", "--rpath-link="];
         if LINKER_VALUED.contains(&option) {
-            options
+            let value = options
                 .next()
                 .ok_or(format!("`-Wl,{option}` has no value"))?;
+            if option.starts_with("-rpath") {
+                call.loader.extend(loader(value)?);
+            }
+        } else if let Some(value) = rpath.iter().find_map(|start| option.strip_prefix(start)) {
+            call.loader.extend(loader(value)?);
         } else if option == "--build-id=uuid" || !(LINKER_FLAGS.contains(&option) || joined) {
             return Err(format!("`-Wl,{option}` is not taken"));
         }
     }
     Ok(())
+}
+
+/// The folders of an rpath value. An empty part is the folder the linker runs in. A part with a
+/// sign the linker fills in, such as `$ORIGIN`, names a folder the store cannot follow.
+fn loader(value: &str) -> Result<Vec<String>, String> {
+    let part = |part: &str| match part {
+        "" => Ok(".".to_owned()),
+        part if part.contains('$') => Err(format!(
+            "the rpath `{value}` names a folder the linker fills in"
+        )),
+        part => Ok(part.to_owned()),
+    };
+    value.split(':').map(part).collect()
 }
 
 /// The file names `-l<name>` looks for: `-l:<file>` names one file whole.

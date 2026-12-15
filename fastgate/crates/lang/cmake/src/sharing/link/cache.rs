@@ -45,7 +45,13 @@ pub(crate) fn link(at: &At<'_>, linker: &OsStr, call: &Call) -> Result<Ended, St
 }
 
 /// Variables only a linker reads that change the program it makes.
-const LINK_KEYED: [&str; 4] = ["LD_RUN_PATH", "LD_LIBRARY_PATH", "LDEMULATION", "GNUTARGET"];
+const LINK_KEYED: [&str; 5] = [
+    "LD_RUN_PATH",
+    "LD_LIBRARY_PATH",
+    "LDEMULATION",
+    "GNUTARGET",
+    "COLLECT_LTO_WRAPPER",
+];
 /// Variables that make a linker write another file.
 const LINK_REFUSED: [&str; 2] = ["LLD_REPRODUCE", "MOLD_REPRO"];
 
@@ -119,6 +125,8 @@ impl Job for Link<'_> {
             return Err("the linker's list names no file".to_owned());
         }
         let mut folders = self.call.folders.clone();
+        folders.extend(self.call.loader.iter().cloned());
+        folders.extend(loader_folders(at.env));
         folders.extend(self.searched.iter().cloned());
         let looks = Looks::names(folders, names, at.cwd);
         Ok(kept::Read {
@@ -129,14 +137,32 @@ impl Job for Link<'_> {
     }
 }
 
-/// The names a library the linker opened could have been found by in another folder.
+/// The folders where the linker looks for a library that another one needs, by the loader
+/// variables. An empty part is the folder the linker runs in.
+fn loader_folders(env: &dyn Fn(&str) -> Option<OsString>) -> Vec<String> {
+    let values = ["LD_RUN_PATH", "LD_LIBRARY_PATH"]
+        .into_iter()
+        .filter_map(env);
+    let parts = |value: OsString| -> Vec<String> {
+        let value = value.to_string_lossy().into_owned();
+        let part = |part: &str| match part.is_empty() {
+            true => ".".to_owned(),
+            false => part.to_owned(),
+        };
+        value.split(':').map(part).collect()
+    };
+    values.flat_map(parts).collect()
+}
+
+/// The names a file the linker opened could have been found by in another folder: its own, and
+/// for a library, those its `-l` name looks for.
 fn found_as(path: &str) -> Vec<String> {
     let name = Path::new(path)
         .file_name()
         .unwrap_or_default()
         .to_string_lossy();
     let Some(stem) = name.strip_prefix("lib") else {
-        return Vec::new();
+        return vec![name.into_owned()];
     };
     let stem = stem.split(".so").next().unwrap_or(stem);
     let stem = stem.strip_suffix(".a").unwrap_or(stem);

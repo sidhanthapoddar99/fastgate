@@ -81,7 +81,56 @@ pub(crate) struct Sharing {
 }
 
 /// One compiler of a build: the path CMake starts it with, and what tells it from every other.
-pub(crate) type Compiler = (String, String);
+/// A compiler of the build, by the path CMake starts it with, and what tells it from every other.
+/// `linker` tells the linker it runs from every other, when the build could name that linker.
+pub(crate) struct Compiler {
+    pub program: String,
+    pub identity: String,
+    pub linker: Option<String>,
+}
+
+/// What a driver said of the linker it runs, asked with `-Wl,--version`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct LinkerSaid {
+    /// The linker's line of its version.
+    pub version: String,
+    /// The names the driver finds that linker by.
+    pub names: &'static [&'static str],
+    /// The program GCC's `collect2` said it ran, when it said one.
+    pub ran: Option<String>,
+}
+
+/// The linker that `said` names. `None` for one of a kind fastgate does not know, whose links
+/// run alone.
+pub(crate) fn linker_said(said: &str) -> Option<LinkerSaid> {
+    let kind = |line: &str| -> Option<&'static [&'static str]> {
+        if line.starts_with("GNU ld ") {
+            Some(&["ld", "ld.bfd"])
+        } else if line.starts_with("GNU gold ") {
+            Some(&["ld.gold"])
+        } else if line.contains("LLD ") && line.ends_with("(compatible with GNU linkers)") {
+            Some(&["ld.lld"])
+        } else if line.starts_with("mold ") {
+            Some(&["ld.mold", "mold"])
+        } else {
+            None
+        }
+    };
+    let lines = said.lines().map(str::trim);
+    let (version, names) = lines
+        .clone()
+        .find_map(|line| kind(line).map(|names| (line.to_owned(), names)))?;
+    let ran = lines.into_iter().find_map(|line| {
+        let first = line.split(' ').next()?;
+        let named = Path::new(first).is_absolute() && line.contains(" --version");
+        named.then(|| first.to_owned())
+    });
+    Some(LinkerSaid {
+        version,
+        names,
+        ran,
+    })
+}
 
 impl Sharing {
     /// `all` is the project's folder of builds. `None` when its path has a sign that CMake or a
@@ -140,7 +189,14 @@ impl Sharing {
         let settings = Settings {
             store: self.objects.clone(),
             checkout: root.to_owned(),
-            compilers: compilers.iter().cloned().collect::<BTreeMap<_, _>>(),
+            compilers: compilers
+                .iter()
+                .map(|tool| (tool.program.clone(), tool.identity.clone()))
+                .collect(),
+            linkers: compilers
+                .iter()
+                .filter_map(|tool| Some((tool.program.clone(), tool.linker.clone()?)))
+                .collect(),
             log,
         };
         let bytes = serde_json::to_vec(&settings).map_err(|why| why.to_string())?;

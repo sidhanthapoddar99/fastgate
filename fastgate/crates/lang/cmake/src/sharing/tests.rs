@@ -118,3 +118,30 @@ fn the_build_says_how_its_links_went_apart_from_its_compiles() {
         "{line}"
     );
 }
+
+#[test]
+fn the_linker_a_driver_runs_is_named_by_what_it_says_or_not_at_all() {
+    let gcc = "/usr/bin/ld -plugin /x/liblto_plugin.so -plugin-opt=-fresolution=/tmp/cc1.res --version -lc\n\
+               GNU ld (GNU Binutils for Ubuntu) 2.47\nCopyright (C) 2026\n";
+    let said = linker_said(gcc).expect("GNU ld");
+    assert_eq!(said.version, "GNU ld (GNU Binutils for Ubuntu) 2.47");
+    assert_eq!(said.names, ["ld", "ld.bfd"]);
+    assert_eq!(said.ran.as_deref(), Some("/usr/bin/ld"));
+    for (text, names) in [
+        (
+            "Ubuntu LLD 18.1.3 (compatible with GNU linkers)\n",
+            &["ld.lld"][..],
+        ),
+        ("LLD 19.1.0 (compatible with GNU linkers)\n", &["ld.lld"]),
+        (
+            "mold 2.30.0 (compatible with GNU ld)\n",
+            &["ld.mold", "mold"],
+        ),
+        ("GNU gold (GNU Binutils 2.42) 1.16\n", &["ld.gold"]),
+    ] {
+        let said = linker_said(text).expect(text);
+        assert_eq!((said.names, said.ran), (names, None), "{text}");
+    }
+    assert!(linker_said("Frob linker 1.0\n").is_none());
+    assert!(linker_said("").is_none());
+}

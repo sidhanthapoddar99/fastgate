@@ -48,6 +48,9 @@ pub(crate) struct Settings {
     /// Each compiler of the build, by the path CMake starts it with, and what tells it from every
     /// other. A compiler that is not here runs alone.
     pub compilers: BTreeMap<String, String>,
+    /// Each driver whose linker the build could name, and what tells that linker from every
+    /// other. A link by any other runs alone.
+    pub linkers: BTreeMap<String, String>,
     /// Where each call notes how it went, one line each.
     pub log: PathBuf,
 }
@@ -119,8 +122,12 @@ fn cached(
     tool: &OsString,
     words: &[OsString],
 ) -> io::Result<Ended> {
-    let Some(identity) = known.compilers.get(&*tool.to_string_lossy()) else {
-        return alone(tool, words, "a compiler this build did not name");
+    let (tools, unnamed) = match kind {
+        Kind::Compile => (&known.compilers, "a compiler this build did not name"),
+        Kind::Link => (&known.linkers, "a linker this build could not name"),
+    };
+    let Some(identity) = tools.get(&*tool.to_string_lossy()) else {
+        return alone(tool, words, unnamed);
     };
     let cwd = std::env::current_dir()?;
     let store = Store::at(known.store.clone());
