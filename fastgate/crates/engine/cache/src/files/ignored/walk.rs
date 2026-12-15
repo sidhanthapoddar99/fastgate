@@ -56,6 +56,9 @@ pub(super) struct Walk<'a> {
     /// not count. A test that writes into it fails in a checkout that lacks it. One that holds only
     /// folders is there when they are, and says nothing when all of them are caches.
     pub(super) counted: Vec<String>,
+    /// The links to folders that lie where the key looks, whatever the walk makes of them. What
+    /// lies behind one counts where it lies, which a key over some folders may not hold.
+    pub(super) folder_links: Vec<String>,
     /// How many entries the walk met in all.
     entries: usize,
 }
@@ -76,6 +79,7 @@ impl<'a> Walk<'a> {
             installed: Vec::new(),
             unwatched: Vec::new(),
             counted: Vec::new(),
+            folder_links: Vec::new(),
             entries: 0,
         }
     }
@@ -88,7 +92,13 @@ impl<'a> Walk<'a> {
             return Ok(());
         }
         match self.take(path, Take::Named) {
-            Some(take) => self.folder(path.to_owned(), take),
+            Some(take) => {
+                // Git lists a link as a file, so a folder entry that is a link leads to a folder.
+                if is_link(&self.look.root.join(path)) {
+                    self.folder_links.push(path.to_owned());
+                }
+                self.folder(path.to_owned(), take)
+            }
             None => {
                 if known(name(path)) != Some(Kind::Cache) {
                     self.unwatched.push(at.to_owned());
@@ -195,6 +205,9 @@ impl<'a> Walk<'a> {
             let Some(take) = self.take(&at, take) else {
                 continue;
             };
+            if child.folder_link {
+                self.folder_links.push(at.clone());
+            }
             if child.folder {
                 next.push((at, take));
             } else if take == Take::Whole || take == Take::Seen && !noise(&at, child.link) {
@@ -283,9 +296,12 @@ impl<'a> Walk<'a> {
                 continue;
             }
             let meta = entry.metadata().ok();
+            let to_folder = || fs::metadata(entry.path()).is_ok_and(|meta| meta.is_dir());
+            let folder_link = kind.is_symlink() && to_folder();
             children.push(Child {
-                folder: kind.is_dir() || kind.is_symlink() && self.leads_away(&entry.path(), &name),
+                folder: kind.is_dir() || folder_link && self.leads_away(&entry.path(), &name),
                 link: kind.is_symlink(),
+                folder_link,
                 size: meta.as_ref().map_or(0, fs::Metadata::len),
                 program: meta.is_some_and(|meta| runs(&name, &meta)),
                 name,
@@ -296,9 +312,7 @@ impl<'a> Walk<'a> {
 
     fn leads_away(&self, link: &Path, name: &str) -> bool {
         let real = fastgate_base::path::canonical(link).ok();
-        real.is_some_and(|real| {
-            real.is_dir() && (known(name).is_some() || !real.starts_with(&self.look.root))
-        })
+        real.is_some_and(|real| known(name).is_some() || !real.starts_with(&self.look.root))
     }
 
     /// Counts one entry against the bound of the whole walk.
@@ -328,4 +342,9 @@ pub(super) fn too_much(folder: &str, what: &str) -> Stop {
         folder,
         &format!("{what}. If no test reads it, add `{line}` to `[cache] exclude`"),
     )
+}
+
+/// Whether `path` is a link.
+fn is_link(path: &Path) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink())
 }

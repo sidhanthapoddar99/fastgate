@@ -37,8 +37,6 @@ pub(super) struct Read {
     pub(super) revisions: Digests,
     /// Which of them are credential files.
     pub(super) unopened: Vec<PathBuf>,
-    /// Which of them are links to folders, which count by their text alone.
-    pub(super) folder_links: Vec<String>,
 }
 
 /// One file to look at, and whether its content counts or its size and time.
@@ -80,11 +78,7 @@ impl Output {
         }
         let mut read = Read::default();
         let found = rows.try_fold(Vec::new(), |mut found, ((path, _), row)| {
-            let (seen, folder) = row.unwrap_or(Err(Stop::Late))?;
-            if folder {
-                read.folder_links.push(path.clone());
-            }
-            found.push((path.clone(), seen));
+            found.push((path.clone(), row.unwrap_or(Err(Stop::Late))?));
             Ok::<_, Stop>(found)
         })?;
         for (path, seen) in &found {
@@ -161,11 +155,10 @@ fn keep(index: &Path, look: &Look, known: &Table, found: Vec<(String, Seen)>) {
 }
 
 /// What stands for the file at `path`: its content, or its size and time when `read` is false.
-/// How the ignored file at `path` counts, and whether it is a link to a folder.
-fn one(look: &Look, path: &str, read: bool, hint: Option<&Seen>) -> Result<(Seen, bool), Stop> {
+fn one(look: &Look, path: &str, read: bool, hint: Option<&Seen>) -> Result<Seen, Stop> {
     let full = look.root.join(path);
     let Some((meta, stamp)) = Stamp::at(&full).map_err(|why| unreadable(path, &why))? else {
-        return Ok((Seen::ABSENT, false));
+        return Ok(Seen::ABSENT);
     };
     // What lies behind a link to a folder counts where it lies, so the text counts alone.
     if is_link(&meta) && fs::metadata(&full).is_ok_and(|meta| meta.is_dir()) {
@@ -176,15 +169,14 @@ fn one(look: &Look, path: &str, read: bool, hint: Option<&Seen>) -> Result<(Seen
             quiet: false,
             ..look.private(stamp, None)
         };
-        return Ok((seen.opened(), true));
+        return Ok(seen.opened());
     }
     if read || forbidden(Path::new(path)) {
-        return Ok((look.at(path, hint)?, false));
+        return look.at(path, hint);
     }
     let seen = look.private(stamp, None).opened();
-    let seen = Seen {
+    Ok(Seen {
         quiet: false,
         ..seen
-    };
-    Ok((seen, false))
+    })
 }

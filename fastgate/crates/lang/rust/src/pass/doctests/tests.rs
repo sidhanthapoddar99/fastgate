@@ -37,39 +37,96 @@ fn package(root: &Path, source: &str) -> Package {
     }
 }
 
-fn reach_of(root: &Path) -> BTreeSet<PathBuf> {
+fn reach_of(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let package = package(root, "crates/a/src/lib.rs");
     scan(&[(&package, root.join("crates/a"))])
+}
+
+/// The scan of `root` is unsure, and says so of `path`.
+#[track_caller]
+fn unsure_of(root: &Path, path: &str) {
+    let why = reach_of(root).expect_err("the scan is unsure");
+    assert!(
+        why.contains(&root.join(path).display().to_string()),
+        "{why}"
+    );
 }
 
 #[test]
 fn the_files_a_library_names_outside_its_package_are_found_in_every_source() {
     let lib = "#![cfg_attr(doctest, doc = include_str!(\"../../../docs/x.txt\"))]\npub mod deep;\n";
     let (_dir, root) = checkout(lib);
-    let deep = "#[cfg(doctest)]\ninclude!(\"../../../docs/y.rs\");\n\
-                const OWN: &str = include_str!(\"lib.rs\");\nconst GONE: &str = include_str!(\"gone.txt\");\n";
+    let deep = "#[cfg(doctest)]\ninclude!(\"items.rs\");\n\
+                const OWN: &str = include_str!(\"items.rs\");\nconst GONE: &str = include_str!(\"gone.txt\");\n\
+                const DATA: &[u8] = include_bytes!(\"../../../docs/y.bin\");\n";
     fs::write(root.join("crates/a/src/deep.rs"), deep).expect("deep");
-    fs::write(root.join("docs/y.rs"), "").expect("y");
-    let found = BTreeSet::from([root.join("docs/x.txt"), root.join("docs/y.rs")]);
-    assert_eq!(reach_of(&root), found);
+    fs::write(root.join("crates/a/src/items.rs"), "").expect("items");
+    fs::write(root.join("docs/y.bin"), "include!").expect("y");
+    let found = BTreeSet::from([root.join("docs/x.txt"), root.join("docs/y.bin")]);
+    assert_eq!(reach_of(&root), Ok(found));
 }
 
 #[test]
-fn build_folders_other_packages_and_unlexable_sources_add_nothing() {
-    let (_dir, root) = checkout("pub fn f() {}\n");
-    let names = "const X: &str = include_str!(\"../../../../docs/x.txt\");\n";
-    for folder in ["crates/a/src/target", "crates/a/src/nested/src"] {
+fn a_folder_the_scan_skips_makes_it_unsure() {
+    for (folder, marker) in [
+        ("crates/a/src/target", "CACHEDIR.TAG"),
+        ("crates/a/src/nested", "Cargo.toml"),
+        ("crates/a/src/.git", "HEAD"),
+    ] {
+        let (_dir, root) = checkout("pub fn f() {}\n");
         fs::create_dir_all(root.join(folder)).expect("folder");
-        fs::write(root.join(folder).join("gen.rs"), names).expect("source");
+        fs::write(root.join(folder).join(marker), "").expect("marker");
+        unsure_of(&root, folder);
     }
-    fs::write(root.join("crates/a/src/target/CACHEDIR.TAG"), "").expect("tag");
-    fs::write(root.join("crates/a/src/nested/Cargo.toml"), "").expect("manifest");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_among_the_sources_makes_it_unsure() {
+    let (_dir, root) = checkout("pub fn f() {}\n");
+    std::os::unix::fs::symlink("../../../docs", root.join("crates/a/src/linked")).expect("link");
+    unsure_of(&root, "crates/a/src/linked");
+}
+
+#[test]
+fn a_module_or_code_outside_the_sources_makes_it_unsure() {
+    for lib in [
+        "#[path = \"../../../shared/extra.rs\"]\nmod extra;\n",
+        "#[cfg_attr(doctest, path = \"extra.txt\")]\nmod extra;\n",
+        "include!(\"../../../docs/y.rs\");\n",
+        "include!(\"gen.in\");\n",
+    ] {
+        let (_dir, root) = checkout(lib);
+        unsure_of(&root, "crates/a/src/lib.rs");
+    }
+    let (_dir, root) = checkout("#[path = \"inner/x.rs\"]\nmod x;\n");
+    assert_eq!(reach_of(&root), Ok(BTreeSet::new()));
+}
+
+#[test]
+fn a_file_macro_in_doc_text_makes_it_unsure() {
+    let (_dir, root) =
+        checkout("/// ```\n/// include_str!(\"../../../docs/x.txt\");\n/// ```\npub fn f() {}\n");
+    unsure_of(&root, "crates/a/src/lib.rs");
+    // So does one in a text that a library brings in as its docs.
+    let (_dir, root) = checkout("#![doc = include_str!(\"../../../docs/guide.md\")]\n");
+    fs::write(
+        root.join("docs/guide.md"),
+        "```\ninclude_bytes!(\"x.txt\");\n```\n",
+    )
+    .expect("guide");
+    unsure_of(&root, "docs/guide.md");
+}
+
+#[test]
+fn text_that_does_not_lex_makes_it_unsure() {
+    let (_dir, root) = checkout("pub fn f() {}\n");
     fs::write(
         root.join("crates/a/src/open.rs"),
         "include_str!(\"../../../docs/x.txt",
     )
     .expect("open");
-    assert_eq!(reach_of(&root), BTreeSet::new());
+    unsure_of(&root, "crates/a/src/open.rs");
 }
 
 #[test]
@@ -85,11 +142,11 @@ fn every_library_is_read_while_any_runs_doctests() {
     d.manifest_path = root.join("crates/d/Cargo.toml");
     d.targets[0].doctest = false;
     let local = [(&a, root.join("crates/a")), (&d, root.join("crates/d"))];
-    assert_eq!(scan(&local), BTreeSet::from([root.join("docs/x.txt")]));
+    assert_eq!(scan(&local), Ok(BTreeSet::from([root.join("docs/x.txt")])));
     let mut a = a;
     a.targets[0].doctest = false;
     let local = [(&a, root.join("crates/a")), (&d, root.join("crates/d"))];
-    assert_eq!(scan(&local), BTreeSet::new());
+    assert_eq!(scan(&local), Ok(BTreeSet::new()));
 }
 
 #[cfg(unix)]
@@ -97,5 +154,8 @@ fn every_library_is_read_while_any_runs_doctests() {
 fn a_file_reached_through_a_link_counts_where_it_lies() {
     let (_dir, root) = checkout("const X: &str = include_str!(\"../../../linked/x.txt\");\n");
     std::os::unix::fs::symlink("docs", root.join("linked")).expect("link");
-    assert_eq!(reach_of(&root), BTreeSet::from([root.join("docs/x.txt")]));
+    assert_eq!(
+        reach_of(&root),
+        Ok(BTreeSet::from([root.join("docs/x.txt")]))
+    );
 }

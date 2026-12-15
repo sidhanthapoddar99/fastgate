@@ -39,6 +39,8 @@ pub(super) struct Child {
     pub(super) name: String,
     pub(super) folder: bool,
     pub(super) link: bool,
+    /// Whether it is a link that leads to a folder.
+    pub(super) folder_link: bool,
     pub(super) size: u64,
     pub(super) program: bool,
 }

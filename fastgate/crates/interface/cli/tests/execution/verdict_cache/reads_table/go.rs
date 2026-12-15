@@ -9,6 +9,8 @@ use crate::common::{Sample, assert_reused, commit, document, target, write};
 use serde_json::Value;
 use std::path::Path;
 
+mod native;
+
 const CONFIG: &str = "[target.go]\nrunner = 'go'\nthreads = 2\n\
 [target.go.env]\nGOENV = 'off'\nGOFLAGS = ''\nGOTOOLCHAIN = 'local'\nCGO_ENABLED = '1'\n";
 
@@ -84,6 +86,22 @@ fn kept(sample: &Sample) {
     assert_reused(&doc, &["go"]);
 }
 
+/// After an edit that breaks a test, a run starts the tests and fails, for `because` alone.
+#[track_caller]
+fn broke_with(sample: &Sample, because: &str) {
+    let (exit, doc, reused) = run(sample);
+    assert!(!reused, "a pass was kept after an edit a test reads: {doc}");
+    assert_eq!(exit, 1, "{doc}");
+    let log = target(&doc, "go")["log"]
+        .as_str()
+        .map(std::fs::read_to_string);
+    let said = format!("{doc}\n{}", log.and_then(Result::ok).unwrap_or_default());
+    assert!(
+        said.contains(because),
+        "the run did not fail because of `{because}`: {said}"
+    );
+}
+
 /// After an edit that breaks a test, a run starts the tests and fails.
 #[track_caller]
 fn broke(sample: &Sample) {
@@ -157,16 +175,6 @@ fn with_cgo(dir: &Path) {
     write(dir, "c/c.go", code);
     let test = "package c\nimport \"testing\"\nfunc TestV(t *testing.T) { if V() != 1 { t.Fatal(V()) } }\n";
     write(dir, "c/c_test.go", test);
-}
-
-#[test]
-fn a_cgo_package_keeps_no_pass_even_with_its_own_entry() {
-    // Go's build cache does not see a header outside the package's folder, so neither Go nor a
-    // table can say when the package's build is fresh.
-    let promise = format!("{TABLE}\"example.test/m/c\" = [\"include/**\"]\n");
-    let sample = project(Some(&promise), with_cgo);
-    ran(&sample);
-    ran(&sample);
 }
 
 #[test]
@@ -271,34 +279,6 @@ fn a_go_target_whose_programs_hold_the_git_state_never_keeps_its_pass() {
     broke(&sample);
 }
 
-#[test]
-fn a_released_cgo_package_keeps_no_pass() {
-    let sample = project(Some(TABLE), |dir| {
-        let include = dir.join("include");
-        let flags = format!("CGO_CFLAGS = '-I{}'\n", include.display());
-        write(dir, "fastgate.toml", &config("", &flags));
-        write(dir, "include/project_value.h", "#define PROJECT_VALUE 1\n");
-        let module = "module example.test/m\n\ngo 1.24\n\nrequire example.test/dep v1.0.0\n";
-        write(dir, "go.mod", module);
-        let list = "# example.test/dep v1.0.0\n## explicit; go 1.24\nexample.test/dep\n";
-        write(dir, "vendor/modules.txt", list);
-        let dep = "package dep\n// #include <project_value.h>\nimport \"C\"\n\
-                   func Value() int { return int(C.PROJECT_VALUE) }\n";
-        write(dir, "vendor/example.test/dep/dep.go", dep);
-        let test = "package b\nimport (\"testing\"; \"example.test/dep\")\n\
-                    func TestValue(t *testing.T) { if dep.Value() != 1 { t.Fatal(dep.Value()) } }\n";
-        write(dir, "b/b_test.go", test);
-    });
-    ran(&sample);
-    ran(&sample);
-    sample.write("include/project_value.h", "#error changed\n");
-    let (_, doc, reused) = run(&sample);
-    assert!(
-        !reused,
-        "a pass was kept after an edit to the header: {doc}"
-    );
-}
-
 /// Package `a` reads `seeds/value.txt`, which Git ignores, through a link to its folder: a link
 /// inside a folder of the package that Git ignores, or one that Git tracks.
 #[cfg(unix)]
@@ -342,25 +322,28 @@ fn a_link_to_a_folder_named_like_a_log_file_counts_what_it_leads_to() {
     ran(&sample);
     kept(&sample);
     sample.write("seeds/value.txt", "broken\n");
-    broke(&sample);
+    broke_with(&sample, "value.txt broken");
 }
 
-#[cfg(target_os = "linux")]
+/// As above, through a link named like a cache folder, which the walk skips as one.
+#[cfg(unix)]
 #[test]
-fn a_c_compiler_of_the_checkout_keeps_no_pass_where_go_s_own_c_code_builds_with_it() {
-    // A script of the checkout can pass the compiler any include path.
+fn a_link_to_a_folder_named_like_a_cache_counts_what_it_leads_to() {
     let sample = project(Some(TABLE), |dir| {
-        let path = std::env::var("PATH").unwrap();
-        let more = format!(
-            "CC = 'mycc'\nPATH = '{}:{path}'\n",
-            dir.join("tools").display()
+        ignore(dir, "/a/gen/");
+        write(dir, "seeds/value.txt", "ok\n");
+        std::fs::create_dir_all(dir.join("a/gen")).unwrap();
+        std::os::unix::fs::symlink("../../seeds", dir.join("a/gen/.cache")).unwrap();
+        write(
+            dir,
+            "a/a_test.go",
+            &a_test(&["../data/input.txt", "gen/.cache/value.txt"]),
         );
-        write(dir, "fastgate.toml", &config("", &more));
-        executable(dir, "tools/mycc", "#!/bin/sh\nexec cc \"$@\"\n");
-        write(dir, "b/b_test.go", USER_TEST);
     });
     ran(&sample);
-    ran(&sample);
+    kept(&sample);
+    sample.write("seeds/value.txt", "broken\n");
+    broke_with(&sample, "value.txt broken");
 }
 
 #[test]
@@ -398,92 +381,4 @@ fn an_ignored_file_the_table_names_counts_while_the_table_narrows_nothing() {
     kept(&sample);
     sample.write("fixtures/gen.txt", "broken\n");
     broke(&sample);
-}
-
-/// Package `b`'s test, which `os/user` builds with Go's own C code on Linux.
-const USER_TEST: &str = "package b\nimport (\"os/user\"; \"testing\")\n\
-    func TestUser(t *testing.T) { if _, err := user.Current(); err != nil { t.Fatal(err) } }\n";
-
-#[cfg(unix)]
-fn executable(dir: &Path, path: &str, text: &str) {
-    use std::os::unix::fs::PermissionsExt;
-    write(dir, path, text);
-    let mode = std::fs::Permissions::from_mode(0o755);
-    std::fs::set_permissions(dir.join(path), mode).unwrap();
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn the_c_compiler_go_finds_counts_and_not_a_file_before_it_that_is_no_program() {
-    // Two folders outside the checkout come first on the path: a `gcc` that is no program, then
-    // one that is, which Go starts for its own C code. `-a` builds that code on each run.
-    let real = std::process::Command::new("sh")
-        .args(["-c", "command -v gcc"])
-        .output();
-    let real = String::from_utf8(real.expect("sh runs").stdout).unwrap();
-    let tools = tempfile::tempdir().unwrap();
-    let wrapper = |builds: &str| {
-        format!(
-            "#!/bin/sh\ncase \" $* \" in *\" --version \"*) exec '{}' \"$@\";; esac\n{builds}\n",
-            real.trim()
-        )
-    };
-    let (first, second) = (tools.path().join("first"), tools.path().join("second"));
-    let sample = project(Some(TABLE), |dir| {
-        let path = std::env::var("PATH").unwrap();
-        let more = format!("PATH = '{}:{}:{path}'\n", first.display(), second.display());
-        write(dir, "fastgate.toml", &config("-a", &more));
-        write(dir, "b/b_test.go", USER_TEST);
-    });
-    write(tools.path(), "first/gcc", "not a program\n");
-    executable(
-        tools.path(),
-        "second/gcc",
-        &wrapper(&format!("exec '{}' \"$@\"", real.trim())),
-    );
-    ran(&sample);
-    kept(&sample);
-    executable(tools.path(), "second/gcc", &wrapper("exit 1"));
-    broke(&sample);
-}
-
-#[cfg(unix)]
-#[test]
-fn the_go_program_on_the_path_counts_by_content() {
-    let out = std::process::Command::new("go")
-        .args(["env", "GOROOT"])
-        .output();
-    let root = String::from_utf8(out.expect("go runs").stdout).unwrap();
-    let go = Path::new(root.trim()).join("bin/go");
-    let shim = |tests: &str| format!("#!/bin/sh\n{tests}exec '{}' \"$@\"\n", go.display());
-    let sample = project(Some(TABLE), |dir| {
-        let path = std::env::var("PATH").unwrap();
-        let more = format!("PATH = '{}:{path}'\n", dir.join("tools").display());
-        write(dir, "fastgate.toml", &config("", &more));
-        executable(dir, "tools/go", &shim(""));
-    });
-    ran(&sample);
-    kept(&sample);
-    sample.write("tools/go", &shim("[ \"$1\" = test ] && exit 3\n"));
-    broke(&sample);
-}
-
-#[cfg(target_os = "linux")]
-#[test]
-fn go_s_own_c_code_under_a_compiler_setting_with_arguments_keeps_no_pass() {
-    // `-I` in `CC` leads `os/user`'s C code to a header of the checkout.
-    let sample = project(Some(TABLE), |dir| {
-        let more = format!("CC = 'cc -I{}'\n", dir.join("include").display());
-        write(dir, "fastgate.toml", &config("", &more));
-        write(dir, "include/pwd.h", "#include_next <pwd.h>\n");
-        write(dir, "b/b_test.go", USER_TEST);
-    });
-    ran(&sample);
-    ran(&sample);
-    sample.write("include/pwd.h", "#error changed\n");
-    let (_, doc, reused) = run(&sample);
-    assert!(
-        !reused,
-        "a pass was kept after an edit to the header: {doc}"
-    );
 }

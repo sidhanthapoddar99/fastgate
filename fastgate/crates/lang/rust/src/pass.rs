@@ -80,6 +80,9 @@ pub fn inputs(
         None => None,
     };
     settings(&cwd, env, &mut found)?;
+    let table = root.join(fastgate_reuse::table::FILE).is_file();
+    let asked = (table, test.runs_doctests());
+    let listed = graphed(ask, (root, &cwd, &manifest), (&metadata, asked), &mut found)?;
     let mut facts = vec![("cargo".to_owned(), cargo?), ("rustc".to_owned(), rustc?)];
     facts.push((
         "build targets".to_owned(),
@@ -90,11 +93,6 @@ pub fn inputs(
         let programs: Vec<_> = found.programs.into_iter().collect();
         facts.push(("programs".to_owned(), programs.join("\n")));
     }
-    let listed = match root.join(fastgate_reuse::table::FILE).is_file() {
-        true => listed::listed(ask, (&cwd, &manifest), test, &found.folders),
-        false => listed::Listed::default(),
-    };
-    found.files.extend(listed.files);
     Ok(PassInputs {
         promised: listed.promised.into_keys().collect(),
         unlisted: listed.unlisted,
@@ -104,6 +102,47 @@ pub fn inputs(
         ignored: Ignored::OwnPackages,
         ..PassInputs::default()
     })
+}
+
+/// What the reads `table` rests on, when there is one, from Cargo's full graph of the workspace
+/// at `manifest`, asked in `cwd`. When the target `runs_doctests`, with a table or without one,
+/// the files they name join `found`, and an error says why the scan of them cannot be sure. The
+/// scan reads the packages from `metadata`, the answer about the workspace's own packages, and asks
+/// for the full graph only for a package outside the workspace, which only that graph lists. One
+/// outside the checkout `root` is not asked about, because no key holds its folder.
+fn graphed(
+    ask: &Ask<'_>,
+    (root, cwd, manifest): (&Path, &Path, &Path),
+    (metadata, (table, runs_doctests)): (&Metadata, (bool, bool)),
+    found: &mut Found,
+) -> Result<listed::Listed, String> {
+    let listed_here = local_packages(metadata, &found.folders);
+    let unlisted = |folder: &&PathBuf| !listed_here.iter().any(|(_, at)| at == *folder);
+    let outside: Vec<&PathBuf> = match runs_doctests {
+        true => found.folders.iter().filter(unlisted).collect(),
+        false => Vec::new(),
+    };
+    let root = canonical(root)?;
+    if let Some(folder) = outside.iter().find(|folder| !folder.starts_with(&root)) {
+        return Err(doctests::unsure(
+            folder,
+            "is a package outside the checkout",
+        ));
+    }
+    let graph = (table || !outside.is_empty()).then(|| listed::graph(ask, cwd, manifest));
+    let listed = match &graph {
+        Some(graph) if table => listed::listed(graph, &found.folders, runs_doctests),
+        _ => listed::Listed::default(),
+    };
+    if runs_doctests {
+        let packages = match &graph {
+            Some(graph) if !outside.is_empty() => graph.as_ref().map_err(Clone::clone)?,
+            _ => metadata,
+        };
+        let local = listed::placed(packages, &found.folders)?;
+        found.files.extend(doctests::scan(&local)?);
+    }
+    Ok(listed)
 }
 
 /// Each package of `metadata` whose folder is in `folders`, with that folder.

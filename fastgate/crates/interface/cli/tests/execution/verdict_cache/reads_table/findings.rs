@@ -2,7 +2,7 @@
 //! that says the truth about the tests: the target must run again. Where the table cannot account
 //! for an input, it narrows nothing, and every file counts as it does without a table.
 
-use super::{READS_DATA, TABLE, kept, package, project_with, ran, run};
+use super::{READS_DATA, TABLE, fails_with, kept, package, project_with, ran, run};
 use crate::common::Sample;
 use std::fs;
 use std::path::Path;
@@ -64,10 +64,10 @@ fn a_git_ignored_file_the_table_names_counts_while_the_table_narrows_nothing() {
         write(dir, "fixtures/gen.json", "ok\n");
         write(dir, "fixtures/anchor.json", "{}\n");
         write(dir, "docs/example.txt", "ok\n");
-        // The doctests run, and one reads a file past a comment, which leaves them unlisted.
+        // The doctests run, which leaves them unlisted.
         let config = "[target.rust]\nrunner = 'rust'\nbudget = '30s'\n";
         write(dir, "fastgate.toml", config);
-        let block = "/// ```\n/// assert_eq!(include_str! /* source */ (\"../../../docs/example.txt\").trim(), \"ok\");\n/// ```\npub fn shared() {}";
+        let block = "/// ```\n/// assert_eq!(std::fs::read_to_string(\"../../docs/example.txt\").unwrap().trim(), \"ok\");\n/// ```\npub fn shared() {}";
         let body = format!("{READS_DATA}\n    {}", reads_ok("fixtures/gen.json"));
         package(dir, "a", block, &body);
     });
@@ -178,7 +178,52 @@ fn a_link_to_a_folder_named_like_a_log_file_counts_what_it_leads_to() {
     ran(&sample);
     kept(&sample);
     sample.write("seeds/value.txt", "bad\n");
-    breaks_a(&sample);
+    fails_with(&sample, "left: \"bad\"");
+}
+
+/// Package `a` reads the tracked `seeds/value.txt` through the link at `link`, which Git ignores
+/// as `ignored`, and which leads to `to`.
+#[cfg(unix)]
+fn reads_through_a_link(ignored: &str, (link, to): (&str, &str)) -> Sample {
+    project_with(Some(TABLE), |dir| {
+        ignore(dir, ignored);
+        write(dir, "seeds/value.txt", "ok\n");
+        fs::create_dir_all(dir.join(link).parent().unwrap()).unwrap();
+        self::link(dir, link, to);
+        let body = format!(
+            "{READS_DATA}\n    {}",
+            reads_ok(&format!("{link}/value.txt"))
+        );
+        package(dir, "a", "", &body);
+    })
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_named_like_a_cache_counts_what_it_leads_to() {
+    // Inside a folder Git ignores, and where Git lists the link itself.
+    for (ignored, link) in [
+        ("/crates/a/gen/", ("crates/a/gen/.cache", "../../../seeds")),
+        ("/crates/a/.cache", ("crates/a/.cache", "../../seeds")),
+    ] {
+        let sample = reads_through_a_link(ignored, link);
+        ran(&sample);
+        kept(&sample);
+        sample.write("seeds/value.txt", "bad\n");
+        fails_with(&sample, "left: \"bad\"");
+    }
+}
+
+#[test]
+fn a_cache_folder_still_counts_for_nothing() {
+    let sample = project_with(Some(TABLE), |dir| {
+        ignore(dir, "/crates/a/gen/");
+        write(dir, "crates/a/gen/.cache/state.bin", "one\n");
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("crates/a/gen/.cache/state.bin", "two\n");
+    kept(&sample);
 }
 
 #[cfg(unix)]
@@ -215,8 +260,10 @@ fn with_doctest(table: &str, assert: &str) -> Sample {
 
 #[test]
 fn a_doc_example_narrows_nothing() {
-    // rustdoc builds the example with no record of the files it reads.
-    let assert = r#"assert_eq!(include_str!("../../../docs/example.txt").trim(), "ok");"#;
+    // rustdoc builds the example with no record of the files it reads. Doctests start in the
+    // package's folder.
+    let assert =
+        r#"assert_eq!(std::fs::read_to_string("../../docs/example.txt").unwrap().trim(), "ok");"#;
     let sample = with_doctest(TABLE, assert);
     ran(&sample);
     kept(&sample);
@@ -228,8 +275,7 @@ fn a_doc_example_narrows_nothing() {
 
 #[test]
 fn a_doctest_read_nobody_can_name_narrows_nothing_even_with_an_entry() {
-    let assert =
-        r#"assert_eq!(include_str!(concat!("../../../docs/", "example.txt")).trim(), "ok");"#;
+    let assert = r#"assert_eq!(std::fs::read_to_string(concat!("../../docs/", "example.txt")).unwrap().trim(), "ok");"#;
     // An entry for the package cannot say what its docs read, because nothing checks it.
     let table = "[rust]\n\"a\" = [\"docs/example.txt\"]\n\"b\" = [\"docs/included.md\"]\n";
     let sample = with_doctest(table, assert);

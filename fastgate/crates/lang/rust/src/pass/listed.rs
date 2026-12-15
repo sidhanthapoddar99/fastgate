@@ -4,9 +4,11 @@
 //! and a target that runs doctests narrows nothing.
 
 use super::{canonical, doctests, local_packages, promises};
-use crate::metadata::{Query, graph::Metadata};
+use crate::metadata::{
+    Query,
+    graph::{Metadata, Package},
+};
 use fastgate_run::language::{Ask, ToolQuery};
-use fastgate_workspace::config::RustTest;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -15,8 +17,6 @@ use std::path::{Path, PathBuf};
 pub(super) struct Listed {
     /// The packages that need an entry of their own, with why.
     pub(super) promised: BTreeMap<String, &'static str>,
-    /// Files outside the packages that their doctests may read, which count in every key.
-    pub(super) files: BTreeSet<PathBuf>,
     /// Why the target's reads cannot all be listed, so the table narrows nothing.
     pub(super) unlisted: Option<String>,
 }
@@ -30,37 +30,43 @@ impl Listed {
     }
 }
 
-/// What the packages in `folders` of the Rust target `test` need, from Cargo's full graph of the
-/// workspace at `manifest`, asked in `cwd`.
+/// What the packages in `folders` of a Rust target need, from Cargo's full `graph` of the
+/// workspace. A target that runs `doctests` narrows nothing.
 pub(super) fn listed(
-    ask: &Ask<'_>,
-    (cwd, manifest): (&Path, &Path),
-    test: &RustTest,
+    graph: &Result<Metadata, String>,
     folders: &BTreeSet<PathBuf>,
+    doctests: bool,
 ) -> Listed {
-    let graph = match graph(ask, cwd, manifest) {
-        Ok(graph) => graph,
+    let local = match graph
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|it| placed(it, folders))
+    {
+        Ok(local) => local,
         Err(why) => return Listed::unlisted(why),
     };
-    let local = local_packages(&graph, folders);
-    let placed = |folder: &&PathBuf| local.iter().any(|(_, at)| at == *folder);
-    if let Some(folder) = folders.iter().find(|folder| !placed(folder)) {
-        let why = format!("Cargo lists no package at {}", folder.display());
-        return Listed::unlisted(why);
-    }
-    let mut listed = Listed {
+    Listed {
         promised: promises(&local),
-        ..Listed::default()
-    };
-    if test.runs_doctests() {
-        listed.files = doctests::scan(&local);
-        listed.unlisted = Some(doctests::UNLISTED.to_owned());
+        unlisted: doctests.then(|| doctests::UNLISTED.to_owned()),
     }
-    listed
+}
+
+/// Each package of `graph` in `folders`, with its folder, or an error when Cargo lists none at one
+/// of them.
+pub(super) fn placed<'g>(
+    graph: &'g Metadata,
+    folders: &BTreeSet<PathBuf>,
+) -> Result<Vec<(&'g Package, PathBuf)>, String> {
+    let local = local_packages(graph, folders);
+    let placed = |folder: &&PathBuf| local.iter().any(|(_, at)| at == *folder);
+    match folders.iter().find(|folder| !placed(folder)) {
+        Some(folder) => Err(format!("Cargo lists no package at {}", folder.display())),
+        None => Ok(local),
+    }
 }
 
 /// Cargo's graph of the workspace at `manifest` with every dependency, path packages among them.
-fn graph(ask: &Ask<'_>, cwd: &Path, manifest: &Path) -> Result<Metadata, String> {
+pub(super) fn graph(ask: &Ask<'_>, cwd: &Path, manifest: &Path) -> Result<Metadata, String> {
     let query = Query {
         offline: true,
         resolve: true,

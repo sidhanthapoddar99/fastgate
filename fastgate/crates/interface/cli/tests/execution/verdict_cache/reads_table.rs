@@ -106,6 +106,27 @@ fn kept(sample: &Sample) {
 
 const TABLE: &str = "[rust]\n\"a\" = [\"data/**\"]\n";
 
+/// The report of a run and the log of its target, where a failure's own words lie.
+fn said(report: &Value) -> String {
+    let log = report["targets"][0]["log"].as_str();
+    let log = log.and_then(|path| fs::read_to_string(path).ok());
+    format!("{report}\n{}", log.unwrap_or_default())
+}
+
+/// A run after an edit that the tests read: the target keeps no pass and fails, for `because`
+/// alone: an assertion's or a compiler's own words.
+#[track_caller]
+fn fails_with(sample: &Sample, because: &str) {
+    let (exit, report, _) = run(sample);
+    assert_ne!(report["targets"][0]["cache"]["state"], "reused", "{report}");
+    assert!(matches!(exit, 1 | 3), "{report}");
+    let said = said(&report);
+    assert!(
+        said.contains(because),
+        "the run did not fail because of `{because}`: {said}"
+    );
+}
+
 #[test]
 fn an_edit_no_program_reads_keeps_the_pass_and_any_other_runs_the_target() {
     let sample = project(Some(TABLE));

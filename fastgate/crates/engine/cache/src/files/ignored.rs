@@ -259,6 +259,7 @@ fn collect(
         installed,
         mut unwatched,
         counted,
+        folder_links,
         ..
     } = walk;
     unwatched.sort_unstable();
@@ -278,7 +279,7 @@ fn collect(
         packages: installed,
         unwatched,
         unopened: read.unopened,
-        folder_links: read.folder_links,
+        folder_links,
     })
 }
 

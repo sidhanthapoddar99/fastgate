@@ -73,6 +73,29 @@ impl Workspace {
         .to_string()
     }
 
+    /// What Cargo's full graph says beside `metadata`: also each package two folders down, such as
+    /// `vendor/leaf`, which a path dependency or a patch brings in from outside the workspace.
+    fn graph(&self, metadata: &str) -> String {
+        let mut graph: serde_json::Value = serde_json::from_str(metadata).unwrap();
+        let root = self.root();
+        for folder in fs::read_dir(&root).unwrap().flatten() {
+            for inner in fs::read_dir(folder.path()).into_iter().flatten().flatten() {
+                let Ok(manifest) = fs::read_to_string(inner.path().join("Cargo.toml")) else {
+                    continue;
+                };
+                let name = manifest.split('\'').nth(1).unwrap_or_default();
+                let package = serde_json::json!({
+                    "id": format!("path+file://{}#{name}@0.1.0", inner.path().display()),
+                    "name": name, "version": "0.1.0", "source": null,
+                    "manifest_path": inner.path().join("Cargo.toml"),
+                    "dependencies": [], "targets": [],
+                });
+                graph["packages"].as_array_mut().unwrap().push(package);
+            }
+        }
+        graph.to_string()
+    }
+
     fn inputs(
         &self,
         packages: &[&str],
@@ -89,6 +112,7 @@ impl Workspace {
         env: &[(&str, &str)],
     ) -> Result<(PassInputs, Vec<ToolQuery>), String> {
         let metadata = self.metadata(extra);
+        let graph = self.graph(&metadata);
         let asked = std::sync::Mutex::new(Vec::new());
         // A home inside the fixture, so the account's own Cargo config never joins a test.
         let home = self.root().join("home").display().to_string();
@@ -99,8 +123,13 @@ impl Workspace {
             .collect();
         let found = inputs(&self.root(), run, &env, &|query| {
             asked.lock().unwrap().push(query.clone());
+            let full = query.args.iter().any(|arg| arg == "--all-features");
             Ok(if query.program == "cargo" && query.args[0] == "metadata" {
-                metadata.clone()
+                if full {
+                    graph.clone()
+                } else {
+                    metadata.clone()
+                }
             } else {
                 format!("{} 1.100.1 (fixture)\n", query.program)
             })
@@ -297,6 +326,36 @@ fn a_local_package_outside_the_workspace_is_keyed_when_it_reaches_no_other() {
     // Cargo finds a build script by its name, so its appearance counts even when Git ignores it.
     workspace.write("vendor/leaf/build.rs", "fn main() {}\n");
     assert_ne!(inputs().facts, found.facts);
+}
+
+#[test]
+fn doctests_ask_for_the_full_graph_only_for_a_package_outside_the_workspace() {
+    let workspace = Workspace::new();
+    let full = |extra: &[(&str, &str)]| {
+        let (_, asked) = workspace.inputs(&["a"], extra, &[]).unwrap();
+        let full = |query: &ToolQuery| query.args.iter().any(|arg| arg == "--all-features");
+        asked.iter().filter(|query| full(query)).count()
+    };
+    assert_eq!(full(&[]), 0);
+    workspace.write("vendor/leaf/Cargo.toml", "[package]\nname = 'leaf'\n");
+    workspace.write(
+        "Cargo.lock",
+        &format!("{LOCK}\n[[package]]\nname = 'leaf'\nversion = '0.1.0'\n"),
+    );
+    assert_eq!(full(&[("leaf", "vendor/leaf")]), 1);
+    // One outside the checkout leaves the key nothing to hold, so Cargo is not asked about it.
+    let far = tempfile::tempdir().unwrap();
+    fs::write(far.path().join("Cargo.toml"), "[package]\nname = 'far'\n").unwrap();
+    workspace.write(
+        "Cargo.lock",
+        &format!("{LOCK}\n[[package]]\nname = 'far'\nversion = '0.1.0'\n"),
+    );
+    let far = far.path().display().to_string();
+    let refused = workspace.inputs(&["a"], &[("far", &far)], &[]).unwrap_err();
+    assert!(
+        refused.contains("is a package outside the checkout"),
+        "{refused}"
+    );
 }
 
 #[test]
