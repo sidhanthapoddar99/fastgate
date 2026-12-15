@@ -107,7 +107,13 @@ pub(super) fn insights() -> ProjectInsights {
         target: target.into(),
         kind: UnitKind::Test,
         subject: None,
-        evidence: BTreeMap::new(),
+        // As the analysis gives them: the medians of the last three runs and the three before.
+        evidence: BTreeMap::from([
+            ("recent_median_ms".into(), now * 1_000),
+            ("older_median_ms".into(), before * 1_000),
+            ("growth_bp".into(), (now - before) * 10_000 / before),
+            ("runs_per_window".into(), 3),
+        ]),
         message: format!(
             "Investigate the slowdown in {target}. The recent median rose from {before}.0s to \
              {now}.0s."

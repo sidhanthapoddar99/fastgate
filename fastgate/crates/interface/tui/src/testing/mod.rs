@@ -5,6 +5,8 @@ mod picture;
 mod screens;
 mod stage;
 mod story;
+mod timeline;
+mod tour;
 
 pub(crate) use documents::{blank, busy, fresh, opened_run, sample, story};
 pub(crate) use screens::{committed, fits};

@@ -6,7 +6,8 @@
 //! Each shot is drawn dark, in its theme, and light, as `<name>-light.svg`: the `terminal` theme
 //! on the light colours of a terminal, since no theme of its own is light. `FASTGATE_PICTURE=readme`
 //! draws the README's pictures as `tui-<page>-dark.svg` and `tui-<page>-light.svg`, and
-//! `tui-now-onyx.svg`, a pure black theme, dark only.
+//! `tui-now-onyx.svg`, a pure black theme, dark only. `FASTGATE_PICTURE=gif` and `data` write the
+//! frames and the documents of the tour over the moving story instead.
 
 use super::{Stage, story};
 use crate::theme::{Scheme, Theme};
@@ -102,6 +103,11 @@ fn pictures() {
         return;
     };
     let only = std::env::var("FASTGATE_PICTURE").unwrap_or_default();
+    match only.as_str() {
+        "gif" => return super::tour::write_frames(Path::new(&folder)),
+        "data" => return super::tour::write_data(Path::new(&folder)),
+        _ => {}
+    }
     let wanted = |name: &str| only.is_empty() || only.split(',').any(|o| o == name);
     let folder = Path::new(&folder);
     for (name, keys, size, scheme) in SHOTS.iter().filter(|s| wanted(s.0)) {
@@ -164,7 +170,7 @@ fn draw(
     std::fs::write(folder.join(file), svg(&buffer, ansi)).expect("writing the picture");
 }
 
-fn version() -> String {
+pub(super) fn version() -> String {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../VERSION");
     let text = std::fs::read_to_string(file).expect("reading the version of this checkout");
     text.trim().to_owned()
@@ -200,7 +206,7 @@ fn hex(color: Color, or: &str, ansi: Option<&[&str; 16]>) -> String {
     }
 }
 
-fn svg(buffer: &Buffer, ansi: Option<&[&str; 16]>) -> String {
+pub(super) fn svg(buffer: &Buffer, ansi: Option<&[&str; 16]>) -> String {
     let (paper, ink) = if ansi.is_some() {
         LIGHT_PAPER
     } else {

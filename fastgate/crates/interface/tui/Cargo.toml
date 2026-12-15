@@ -16,6 +16,8 @@ toml_edit.workspace = true
 # A test build never uses the account's own home.
 fastgate-status = { workspace = true, features = ["test-home"] }
 serde_json.workspace = true
+# Checks the documents of the moving story against the committed schema of `status --json`.
+jsonschema.workspace = true
 
 [lints]
 workspace = true
