@@ -174,8 +174,10 @@ CMake configures again when a file its configure read has changed. Its trace nam
 "(configure)" = { reads = ["scripts/**", "include/config.h"], looks = ["framework/.git"] }
 ```
 
-- Only an edit to a file the `reads` globs name, or something coming or going at a `looks` path, then configures again, beside the files CMake's own commands read, which always count.
-- The entry speaks for every configure of the project. Adding, changing or removing it configures again once.
+- Only an edit to a file the `reads` globs name, or something coming or going at a `looks` path, then configures again, beside the files CMake's own commands read, which always count. Such a configure starts from an empty CMake cache, because the program may have set a cached value from what it read.
+- The entry speaks for every configure of the project. Adding, changing or removing it configures again once, with an empty cache.
+- A link inside the checkout where a `reads` glob reaches, to a file or to a folder, or a `looks` path through a link, makes every file count, because fastgate records the link, not what it leads to.
+- A `reads` glob may not name `.git`: fastgate never counts the files there, so `fastgate check` stops on it. Put `.git` or a path inside it in `looks` to count whether it is there.
 - Without the entry, or with a table that cannot be read, every file counts, as before. `reads = ["**"]` says the same in the table.
 
 The table is a promise, like `cache-inputs = "declared"`: a file that a test reads and the table leaves out can change, and the target keeps its pass. Find the readers as `02_config.md` § Which packages a changed data file runs says. fastgate checks the promise three ways:

@@ -175,3 +175,37 @@ fn a_cmake_table_names_what_its_configure_starts_read() {
             .is_none()
     );
 }
+
+/// fastgate never walks into `.git`, so a configure glob there would promise what it cannot see.
+#[test]
+fn a_configure_glob_below_git_is_an_error() {
+    for glob in [".git/HEAD", "framework/.git/**", ".git"] {
+        let text = format!("[cmake]\n\"(configure)\" = [\"{glob}\"]\n");
+        let faults = parse(&text).expect_err(glob);
+        assert!(
+            faults.iter().any(|fault| fault.contains(".git")),
+            "{faults:?}"
+        );
+    }
+    // A look at `.git` sees only whether it is there, which fastgate can tell.
+    assert!(parse("[cmake]\n\"(configure)\" = { looks = [\".git\"] }\n").is_ok());
+}
+
+#[test]
+fn a_glob_reaches_the_folders_on_its_way_and_below_its_fixed_part() {
+    let globs =
+        super::Globs::new(&["scripts/**", "include/psa/crypto_*.h", "**/gen.py"]).expect("globs");
+    for path in [
+        "scripts",
+        "scripts/lib",
+        "include",
+        "include/psa",
+        "anything/at/all",
+    ] {
+        assert!(globs.reaches(path), "{path}");
+    }
+    let narrow = super::Globs::new(&["scripts/**", "include/psa/crypto_*.h"]).expect("globs");
+    for path in ["library", "include/mbedtls", "scriptsx", "tests/scripts"] {
+        assert!(!narrow.reaches(path), "{path}");
+    }
+}

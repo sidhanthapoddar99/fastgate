@@ -24,15 +24,32 @@ pub(crate) fn trace_to(file: &Path) -> [String; 3] {
     ]
 }
 
-/// Every file below a checkout, with its stamp.
-pub(crate) type Tree = BTreeMap<PathBuf, Option<Stamp>>;
+/// A checkout at one moment: every file below it with its stamp, the links among them, and the
+/// project's promise of what a configure's programs read, with what is at the paths it looks at.
+pub(crate) struct Tree {
+    files: BTreeMap<PathBuf, Option<Stamp>>,
+    links: BTreeSet<PathBuf>,
+    promise: Option<Promise>,
+    /// `None` when a path it looks at cannot be told, such as one through a link.
+    looked: Option<String>,
+}
 
-pub(crate) fn tree(root: &Path) -> Result<Tree, String> {
-    let mut files = Tree::new();
+pub(crate) fn tree(root: &Path, promise: Option<&Promise>) -> Result<Tree, String> {
+    let looked = promise.and_then(|promise| promise::looked(root, promise));
+    let mut files = BTreeMap::new();
+    let mut links = BTreeSet::new();
     walk(root, &mut |path, meta| {
+        if meta.file_type().is_symlink() {
+            links.insert(path.clone());
+        }
         files.insert(path, Stamp::of_meta(&meta));
     })?;
-    Ok(files)
+    Ok(Tree {
+        files,
+        links,
+        promise: promise.cloned(),
+        looked,
+    })
 }
 
 /// What one configure call asked for, as it found it.
@@ -77,7 +94,6 @@ impl Asked {
         own: &Own<'_>,
         started: Moment,
         mut before: Tree,
-        promise: Option<&Promise>,
     ) -> Result<Self, String> {
         let seen = trace::read(trace, own.root, own.cmake)?;
         let mut asked = Self::default();
@@ -97,9 +113,9 @@ impl Asked {
             asked.names.extend(text(folder).map(|path| (path, names)));
         }
         if seen.starts {
-            before.retain(|path, _| !seen.written.contains(path));
-            asked.tree = Some(promise::hash(&before, own.root, promise));
-            asked.promise = promise.cloned();
+            before.files.retain(|path, _| !seen.written.contains(path));
+            asked.tree = Some(promise::hash(&before, own.root));
+            asked.promise = before.promise;
             asked.written = seen.written;
         }
         Ok(asked)
@@ -123,14 +139,15 @@ impl Asked {
             return Ok(Configure::Again);
         }
         if let Some(then) = &self.tree {
-            // What the project promises now is what the next call's programs may read.
+            // What the project promises now is what the next call's programs may read. Those may
+            // have set a cached value from what they read, so the cache goes too.
             if self.promise.as_ref() != promise {
-                return Ok(Configure::Again);
+                return Ok(Configure::FreshCache);
             }
-            let mut now = tree(root)?;
-            now.retain(|path, _| !self.written.contains(path));
-            if promise::hash(&now, root, promise) != *then {
-                return Ok(Configure::Again);
+            let mut now = tree(root, promise)?;
+            now.files.retain(|path, _| !self.written.contains(path));
+            if promise::hash(&now, root) != *then {
+                return Ok(Configure::FreshCache);
             }
         }
         Ok(Configure::Keep)
@@ -167,9 +184,9 @@ fn names(folder: &Path, deep: bool) -> String {
     fastgate_base::hex::encode(hash.finalize())
 }
 
-pub(super) fn hash_tree(tree: &Tree) -> String {
+pub(super) fn hash_tree(files: &BTreeMap<PathBuf, Option<Stamp>>) -> String {
     let mut hash = Sha256::new();
-    for (path, stamp) in tree {
+    for (path, stamp) in files {
         hash.update(path.as_os_str().as_encoded_bytes());
         hash.update(format!("\0{stamp:?}\0"));
     }

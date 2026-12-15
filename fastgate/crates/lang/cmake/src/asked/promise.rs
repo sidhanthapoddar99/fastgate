@@ -7,7 +7,6 @@
 
 use super::{Tree, hash_tree};
 use fastgate_reuse::table::{Globs, Language, Table};
-use fastgate_reuse::whole::looked;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::path::Path;
@@ -31,22 +30,33 @@ pub(crate) fn load(root: &Path) -> Option<Promise> {
     })
 }
 
-/// The hash of what `promise` names in `tree`, the checkout at `root`, or of the whole tree when
-/// there is no promise, or one it cannot follow, such as a path to look for through a link.
-pub(super) fn hash(tree: &Tree, root: &Path, promise: Option<&Promise>) -> String {
-    let Some(promise) = promise else {
-        return hash_tree(tree);
-    };
-    let globs = Globs::new(&promise.reads);
+/// What is at each path `promise` looks at, `None` when one cannot be told.
+pub(super) fn looked(root: &Path, promise: &Promise) -> Option<String> {
     let looks: Vec<&str> = promise.looks.iter().map(String::as_str).collect();
-    let (Ok(globs), Some(looked)) = (globs, looked(root, &looks)) else {
-        return hash_tree(tree);
+    fastgate_reuse::whole::looked(root, &looks)
+}
+
+/// The hash of what the promise of `tree`, the checkout at `root`, names, or of every file in it
+/// when there is no promise or one it cannot follow: a path it looks at that cannot be told, or a
+/// link where its globs reach, because the walk records a link, not what it leads to.
+pub(super) fn hash(tree: &Tree, root: &Path) -> String {
+    let whole = || hash_tree(&tree.files);
+    let Some(promise) = &tree.promise else {
+        return whole();
     };
-    let named = tree.iter().filter(|(path, _)| {
-        let relative = path.strip_prefix(root).ok().and_then(slashed);
-        relative.is_some_and(|relative| globs.matches(&relative))
-    });
-    let named: Tree = named.map(|(path, stamp)| (path.clone(), *stamp)).collect();
+    let (Ok(globs), Some(looked)) = (Globs::new(&promise.reads), &tree.looked) else {
+        return whole();
+    };
+    let relative = |path: &Path| path.strip_prefix(root).ok().and_then(slashed);
+    let linked = tree.links.iter().filter_map(|link| relative(link));
+    if linked.into_iter().any(|link| globs.reaches(&link)) {
+        return whole();
+    }
+    let named = tree
+        .files
+        .iter()
+        .filter(|(path, _)| relative(path).is_some_and(|relative| globs.matches(&relative)));
+    let named = named.map(|(path, stamp)| (path.clone(), *stamp)).collect();
     let mut hash = Sha256::new();
     hash.update(hash_tree(&named));
     hash.update(looked);

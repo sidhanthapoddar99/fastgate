@@ -138,7 +138,7 @@ fn what_the_call_wrote_itself_does_not_ask_for_the_next_one() {
     fs::create_dir(&root).expect("a folder");
     let (made, edited) = (root.join("made.h"), root.join("value"));
     fs::write(&edited, "1").expect("a file");
-    let before = tree(&root).expect("the files");
+    let before = tree(&root, None).expect("the files");
     let started = crate::changes::now();
     fs::write(&made, "1").expect("a file");
     let trace = dir.path().join("trace.json");
@@ -159,10 +159,10 @@ fn what_the_call_wrote_itself_does_not_ask_for_the_next_one() {
         build: &dir.path().join("build"),
         cmake: None,
     };
-    let asked = Asked::read(&trace, &own, started, before, None).expect("an answer");
+    let asked = Asked::read(&trace, &own, started, before).expect("an answer");
     assert_eq!(asked.configure(&root, None), Ok(Configure::Keep));
     fs::write(&edited, "22").expect("an edit");
-    assert_eq!(asked.configure(&root, None), Ok(Configure::Again));
+    assert_eq!(asked.configure(&root, None), Ok(Configure::FreshCache));
     fs::write(&made, "22").expect("an edit");
     assert_eq!(asked.configure(&root, None), Ok(Configure::FreshCache));
 }
@@ -208,17 +208,17 @@ fn a_program_pointed_at_the_checkout_reads_what_the_project_promises() {
         looks: vec!["config.h".into()],
     };
     let read = |promise: Option<&Promise>| {
-        let before = tree(&root).expect("the files");
-        Asked::read(&trace, &own, crate::changes::now(), before, promise).expect("an answer")
+        let before = tree(&root, promise).expect("the files");
+        Asked::read(&trace, &own, crate::changes::now(), before).expect("an answer")
     };
     let (narrow, whole) = (read(Some(&promise)), read(None));
     let promised = |asked: &Asked| asked.configure(&root, Some(&promise));
     assert_eq!(promised(&narrow), Ok(Configure::Keep));
     fs::write(&source, "22").expect("an edit");
     assert_eq!(promised(&narrow), Ok(Configure::Keep));
-    assert_eq!(whole.configure(&root, None), Ok(Configure::Again));
+    assert_eq!(whole.configure(&root, None), Ok(Configure::FreshCache));
     fs::write(&look, "").expect("a file");
-    assert_eq!(promised(&narrow), Ok(Configure::Again));
+    assert_eq!(promised(&narrow), Ok(Configure::FreshCache));
     fs::remove_file(&look).expect("no file");
     assert_eq!(promised(&narrow), Ok(Configure::Keep));
     // Another promise, or none, is no answer for the old one.
@@ -226,8 +226,103 @@ fn a_program_pointed_at_the_checkout_reads_what_the_project_promises() {
         reads: vec!["scripts/*.py".into()],
         looks: Vec::new(),
     };
-    assert_eq!(narrow.configure(&root, Some(&other)), Ok(Configure::Again));
-    assert_eq!(narrow.configure(&root, None), Ok(Configure::Again));
+    assert_eq!(
+        narrow.configure(&root, Some(&other)),
+        Ok(Configure::FreshCache)
+    );
+    assert_eq!(narrow.configure(&root, None), Ok(Configure::FreshCache));
     fs::write(&data, "22").expect("an edit");
-    assert_eq!(promised(&narrow), Ok(Configure::Again));
+    assert_eq!(promised(&narrow), Ok(Configure::FreshCache));
+}
+
+/// What a project with a configure program started in the checkout, and a promise of
+/// `scripts/**` and `config.h`, records; `before` is called between the snapshot and the record.
+fn promised(root: &Path, build: &Path, before: impl FnOnce()) -> (Asked, Promise) {
+    let place = root.display().to_string();
+    let lines = [(
+        "CMakeLists.txt",
+        1,
+        "execute_process",
+        &[
+            "COMMAND",
+            "python3",
+            "scripts/gen.py",
+            "WORKING_DIRECTORY",
+            place.as_str(),
+        ][..],
+    )];
+    assert!(seen(root, &lines).starts);
+    let promise = Promise {
+        reads: vec!["scripts/**".into()],
+        looks: vec!["config.h".into()],
+    };
+    let own = Own {
+        root,
+        build,
+        cmake: None,
+    };
+    let tree = tree(root, Some(&promise)).expect("the files");
+    before();
+    let trace = root.join("trace.json");
+    let asked = Asked::read(&trace, &own, crate::changes::now(), tree);
+    (asked.expect("an answer"), promise)
+}
+
+/// An edit behind a link that the promise reaches, to a file or to a folder, is no edit the
+/// link's own record shows.
+#[cfg(unix)]
+#[test]
+fn a_promise_that_reaches_a_link_is_no_narrower_than_the_checkout() {
+    for (link, target, edited) in [
+        ("scripts/val.txt", "../other/val.txt", "other/val.txt"),
+        ("scripts/lib", "../shared", "shared/gen.py"),
+    ] {
+        let dir = folder();
+        let root = dir.path().join("project");
+        for folder in ["scripts", "other", "shared"] {
+            fs::create_dir_all(root.join(folder)).expect("a folder");
+        }
+        fs::write(root.join("other/val.txt"), "1").expect("a file");
+        fs::write(root.join("shared/gen.py"), "1").expect("a file");
+        std::os::unix::fs::symlink(target, root.join(link)).expect("a link");
+        let (asked, promise) = promised(&root, &dir.path().join("build"), || {});
+        assert_eq!(asked.configure(&root, Some(&promise)), Ok(Configure::Keep));
+        fs::write(root.join(edited), "22").expect("an edit");
+        assert_ne!(
+            asked.configure(&root, Some(&promise)),
+            Ok(Configure::Keep),
+            "{link}"
+        );
+    }
+}
+
+/// What is at a path the promise looks at counts as the call found it, not as it is once the
+/// call ended.
+#[test]
+fn a_look_counts_as_it_was_when_the_call_started() {
+    let dir = folder();
+    let root = dir.path().join("project");
+    fs::create_dir_all(root.join("scripts")).expect("a folder");
+    let look = root.join("config.h");
+    let (asked, promise) = promised(&root, &dir.path().join("build"), || {
+        fs::write(&look, "").expect("a file that came while the call ran");
+    });
+    assert_ne!(asked.configure(&root, Some(&promise)), Ok(Configure::Keep));
+}
+
+/// A program may have set a cached value from what it read, so its read file's change, or a new
+/// promise, drops the cache.
+#[test]
+fn a_change_a_started_program_may_have_seen_drops_the_cache() {
+    let dir = folder();
+    let root = dir.path().join("project");
+    fs::create_dir_all(root.join("scripts")).expect("a folder");
+    fs::write(root.join("scripts/mode.txt"), "ON").expect("a file");
+    let (asked, promise) = promised(&root, &dir.path().join("build"), || {});
+    assert_eq!(asked.configure(&root, None), Ok(Configure::FreshCache));
+    fs::write(root.join("scripts/mode.txt"), "OFF").expect("an edit");
+    assert_eq!(
+        asked.configure(&root, Some(&promise)),
+        Ok(Configure::FreshCache)
+    );
 }

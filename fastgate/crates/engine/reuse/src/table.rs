@@ -157,13 +157,18 @@ fn matches_any(glob: &str, paths: &[String]) -> bool {
 /// glob names.
 pub struct Globs {
     matchers: Vec<globset::GlobMatcher>,
+    /// The part of each glob before its first sign, which every path it matches starts with.
+    fixed: Vec<String>,
 }
 
 impl Globs {
     pub fn new(globs: &[impl AsRef<str>]) -> Result<Self, String> {
         let mut matchers = Vec::new();
+        let mut fixed = Vec::new();
         for glob in globs {
             let glob = glob.as_ref();
+            let end = glob.find(['*', '?', '[', '{', '\\']).unwrap_or(glob.len());
+            fixed.push(glob[..end].to_owned());
             let below = format!("{}/**", glob.trim_end_matches('/'));
             for pattern in [glob, below.as_str()] {
                 let compiled = fastgate_base::glob::path(pattern)
@@ -171,7 +176,18 @@ impl Globs {
                 matchers.push(compiled.compile_matcher());
             }
         }
-        Ok(Self { matchers })
+        Ok(Self { matchers, fixed })
+    }
+
+    /// Whether a glob may match `path` or a path below it, relative as in [`Globs::matches`].
+    /// It may answer yes for a path no glob matches, never no for one a glob does.
+    pub fn reaches(&self, path: &str) -> bool {
+        let folder = format!("{path}/");
+        self.matches(path)
+            || self
+                .fixed
+                .iter()
+                .any(|fixed| fixed.starts_with(&folder) || folder.starts_with(fixed.as_str()))
     }
 
     /// Whether `path`, relative to the project's folder with `/` between its parts, is named.
@@ -257,8 +273,11 @@ fn entry(
             return None;
         }
     };
-    let reads = words(reads, "reads", glob);
+    let mut reads = words(reads, "reads", glob);
     let looks = words(looks, "looks", look);
+    if language == Language::Cmake && key == CONFIGURE {
+        reads = reads.and_then(outside_git);
+    }
     // An entry that names nothing is the promise that its program reads only its own folder,
     // which a package whose build reads files on its own has to write down.
     match (reads, looks) {
@@ -301,6 +320,21 @@ fn glob(text: &str) -> Result<(), String> {
     fastgate_base::glob::path(text)
         .map(drop)
         .map_err(|why| format!("`{text}` is no glob: {why}"))
+}
+
+/// The configure entry's globs, unless one names `.git`: fastgate never walks there, so it could
+/// not see an edit the glob promises to count.
+fn outside_git(globs: Vec<String>) -> Result<Vec<String>, String> {
+    match globs
+        .iter()
+        .find(|glob| glob.split('/').any(|part| part == ".git"))
+    {
+        Some(glob) => Err(format!(
+            "`{glob}` names `.git`, where fastgate counts no file; name a file a configure \
+             program reads elsewhere, or look at `.git` with `looks`"
+        )),
+        None => Ok(globs),
+    }
 }
 
 /// A path to look for: a plain path, relative to the project's folder and staying inside it.
