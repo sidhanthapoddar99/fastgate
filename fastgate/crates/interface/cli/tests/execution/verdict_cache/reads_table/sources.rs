@@ -127,6 +127,73 @@ fn a_doc_macro_from_a_library_whose_own_doctests_do_not_run_narrows_nothing() {
     narrows_nothing(&sample);
 }
 
+/// After the doctests passed and kept their pass, `docs/example.txt` changes so that they fail,
+/// and the run must show it.
+fn fails_once_the_example_breaks(sample: &Sample) {
+    ran(sample);
+    kept(sample);
+    sample.write("docs/example.txt", "bad\n");
+    let (exit, report, _) = run(sample);
+    assert_eq!(exit, 1, "the doctest reads the example again: {report}");
+}
+
+#[test]
+fn a_file_macro_past_a_comment_in_a_doc_block_counts_by_content() {
+    for block in [
+        "/// ```\n/// assert_eq!(include_str! /* source */ (\"../../../docs/example.txt\").trim(), \"ok\");\n/// ```\npub fn shared() {}",
+        "/// ```\n/// assert_eq!(include_str /* source */ !(\"../../../docs/example.txt\").trim(), \"ok\");\n/// ```\npub fn shared() {}",
+    ] {
+        let sample = doctested(|dir| package(dir, "a", block, ""));
+        fails_once_the_example_breaks(&sample);
+    }
+}
+
+#[test]
+fn a_file_macro_past_a_comment_in_an_included_guide_counts_by_content() {
+    let sample = doctested(|dir| {
+        let read = "concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/example.txt\")";
+        let guide =
+            format!("```\nassert_eq!(include_str! /* source */ ({read}).trim(), \"ok\");\n```\n");
+        write(dir, "docs/guide.md", &guide);
+        let top = "#![cfg_attr(doctest, doc = include_str!(\"../../../docs/guide.md\"))]";
+        package(dir, "a", top, "");
+    });
+    fails_once_the_example_breaks(&sample);
+}
+
+#[test]
+fn a_doctested_module_in_a_folder_marked_as_a_build_counts_by_content() {
+    // Only rustdoc loads the module, and rustc finds it whatever else its folder holds.
+    let sample = doctested(|dir| {
+        package(dir, "a", "#[cfg(doctest)]\npub mod extra;", "");
+        write(
+            dir,
+            "crates/a/src/extra/mod.rs",
+            &doctest("../../../../docs/example.txt"),
+        );
+        write(
+            dir,
+            "crates/a/src/extra/CACHEDIR.TAG",
+            "Signature: 8a477f597d28d172789f06886806bc55\n",
+        );
+    });
+    fails_once_the_example_breaks(&sample);
+}
+
+#[test]
+fn docs_named_by_a_raw_identifier_count_by_content() {
+    let sample = doctested(|dir| {
+        write(dir, "docs/guide.md", "```\nassert!(true);\n```\n");
+        let top = "#![cfg_attr(doctest, r#doc = include_str!(\"../../../docs/guide.md\"))]";
+        package(dir, "a", top, "");
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/guide.md", "```\nassert!(false);\n```\n");
+    let (exit, report, _) = run(&sample);
+    assert_eq!(exit, 1, "the guide's doctest runs again: {report}");
+}
+
 /// Gives package `a` the path package `m` outside the workspace, whose build script reads
 /// `docs/version.txt` and does not tell Cargo.
 fn with_path_package(dir: &Path) {

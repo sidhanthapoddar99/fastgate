@@ -158,3 +158,43 @@ fn a_library_whose_own_doctests_do_not_run_is_read_too() {
     let local = [(&a, root.join("crates/a")), (&d, root.join("crates/d"))];
     assert_eq!(scan(&local), Ok(BTreeSet::new()));
 }
+
+#[test]
+fn a_module_that_may_lie_in_a_skipped_folder_cannot_be_listed() {
+    for (marker, module) in [
+        ("CACHEDIR.TAG", "#[cfg(doctest)]\npub mod extra;\n"),
+        ("Cargo.toml", "#[cfg(doctest)]\npub mod extra;\n"),
+        (
+            "CACHEDIR.TAG",
+            "macro_rules! m { ($n:ident) => { mod $n; } }\n",
+        ),
+    ] {
+        let (_dir, root) = checkout(module);
+        fs::create_dir_all(root.join("crates/a/src/extra")).expect("extra");
+        fs::write(root.join("crates/a/src/extra").join(marker), "").expect("marker");
+        fs::write(
+            root.join("crates/a/src/extra/mod.rs"),
+            read("../../../../docs/x.txt"),
+        )
+        .expect("module");
+        let found = reach_of(&root);
+        assert!(
+            found
+                .as_ref()
+                .is_err_and(|why| why.contains("leaves out") || why.contains("macro")),
+            "{marker}: {module}: {found:?}"
+        );
+    }
+}
+
+#[test]
+fn a_library_whose_source_is_no_rust_file_cannot_be_listed() {
+    let (_dir, root) = checkout("pub fn f() {}\n");
+    fs::write(
+        root.join("crates/a/src/lib.in"),
+        read("../../../docs/x.txt"),
+    )
+    .expect("lib");
+    let package = package(&root, "crates/a/src/lib.in");
+    assert!(scan(&[(&package, root.join("crates/a"))]).is_err());
+}

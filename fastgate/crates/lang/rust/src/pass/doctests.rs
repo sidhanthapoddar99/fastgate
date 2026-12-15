@@ -2,8 +2,8 @@
 //! names it, so each file that a doc block or a doc attribute includes by a plain path counts by
 //! content. The scan reads each library's own source folder and accepts only what it understands
 //! in full. Anything else means the doctests' reads cannot be listed: a link among the sources, a
-//! library whose source lies outside its package, an `include!`, a macro in a doc attribute, or a
-//! module it cannot place.
+//! library whose source lies outside its package or is no Rust file, an `include!`, a macro in a
+//! doc attribute, a module it cannot place, or one that may lie in a folder the scan leaves out.
 
 use crate::metadata::graph::Package;
 use fastgate_reuse::rust::docs::{self, Read};
@@ -32,16 +32,16 @@ pub(crate) fn scan(local: &[(&Package, PathBuf)]) -> Result<BTreeSet<PathBuf>, S
     let library = |kind: &String| LIBRARIES.contains(&kind.as_str());
     for (package, folder, target) in targets().filter(|(_, _, it)| it.kind.iter().any(library)) {
         let place = |why: String| format!("the docs of `{}`: {why}", package.name);
-        let top = top(package, folder, &target.src_path).map_err(place)?;
-        read(folder, &top, &mut files).map_err(place)?;
+        let source = source(package, folder, &target.src_path).map_err(place)?;
+        read(folder, &source, &mut files).map_err(place)?;
     }
     Ok(files)
 }
 
-/// The folder of the library's source at `source`, inside the package's folder `folder`, which
-/// is resolved. An error for a source outside the package, or one reached through a link, because
-/// rustc places its modules beside the path it is given, where the link's target shows nothing.
-fn top(package: &Package, folder: &Path, source: &Path) -> Result<PathBuf, String> {
+/// The library's source at `source`, inside the package's folder `folder`, which is resolved. An
+/// error for a source outside the package, or one reached through a link, because rustc places
+/// its modules beside the path it is given, where the link's target shows nothing.
+fn source(package: &Package, folder: &Path, source: &Path) -> Result<PathBuf, String> {
     let (manifest, source) = (lexical(&package.manifest_path), lexical(source));
     let inside = manifest
         .parent()
@@ -53,24 +53,64 @@ fn top(package: &Package, folder: &Path, source: &Path) -> Result<PathBuf, Strin
     if real != source {
         return Err(format!("{} is reached through a link", source.display()));
     }
-    let top = source.parent().ok_or("its library has no folder")?;
-    Ok(top.to_owned())
+    Ok(source)
 }
 
-/// Adds what the docs of the library whose sources lie in `top` read outside `folder` to `files`.
-fn read(folder: &Path, top: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
-    let mut sources = BTreeSet::new();
-    walk(top, &mut sources)?;
-    for source in &sources {
-        file(folder, source, &sources, files)?;
+/// The Rust sources below a library's folder, and the folders below it that the walk leaves out.
+#[derive(Default)]
+struct Walked {
+    sources: BTreeSet<PathBuf>,
+    skipped: Vec<PathBuf>,
+}
+
+/// Adds what the docs of the library at `source` read outside `folder` to `files`. Every source
+/// below the library's folder is read, because any of them may be one of its modules.
+fn read(folder: &Path, source: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+    let top = source.parent().ok_or("its library has no folder")?;
+    let mut walked = Walked::default();
+    walk(top, &mut walked)?;
+    if !walked.sources.contains(source) {
+        return Err(format!("{} is no Rust source", source.display()));
+    }
+    for source in &walked.sources {
+        let text = match std::fs::read_to_string(source) {
+            Ok(text) => text,
+            // rustc refuses a source that is not UTF-8, so such a file is no module.
+            Err(why) if why.kind() == std::io::ErrorKind::InvalidData => continue,
+            Err(why) => return Err(format!("{} could not be read ({why})", source.display())),
+        };
+        placed(&text, &walked.skipped).map_err(|why| format!("{} {why}", source.display()))?;
+        file(folder, (source, &text), &walked.sources, files)?;
     }
     Ok(())
 }
 
-/// Every Rust source below `at`: not in a Git folder, a build folder, which Cargo marks with
-/// `CACHEDIR.TAG`, or the folder of another package. A link there is an error, because what it
-/// leads to can change while no file below `at` does.
-fn walk(at: &Path, sources: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+/// Whether no module that `text` declares may lie in a folder the walk left out, `skipped`. rustc
+/// finds a module's file in the folder named after it, whatever that folder holds.
+fn placed(text: &str, skipped: &[PathBuf]) -> Result<(), String> {
+    if skipped.is_empty() {
+        return Ok(());
+    }
+    let modules = docs::modules(text).ok_or("could not be read as Rust")?;
+    for module in modules {
+        let module = module.ok_or("declares a module whose name a macro makes")?;
+        if let Some(folder) = skipped
+            .iter()
+            .find(|it| it.file_name() == Some(module.as_ref()))
+        {
+            return Err(format!(
+                "declares the module `{module}`, which may lie in {}, a folder the scan leaves out",
+                folder.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Every Rust source below `at`, but in a Git folder, a build folder, which Cargo marks with
+/// `CACHEDIR.TAG`, or the folder of another package, which it notes as skipped. A link there is
+/// an error, because what it leads to can change while no file below `at` does.
+fn walk(at: &Path, walked: &mut Walked) -> Result<(), String> {
     let failed = |why: std::io::Error| format!("{} could not be read ({why})", at.display());
     for entry in std::fs::read_dir(at).map_err(failed)? {
         let entry = entry.map_err(failed)?;
@@ -83,34 +123,29 @@ fn walk(at: &Path, sources: &mut BTreeSet<PathBuf>) -> Result<(), String> {
             let skipped = entry.file_name() == ".git"
                 || path.join("CACHEDIR.TAG").exists()
                 || path.join("Cargo.toml").exists();
-            if !skipped {
-                walk(&path, sources)?;
+            match skipped {
+                true => walked.skipped.push(path),
+                false => walk(&path, walked)?,
             }
         } else if kind.is_file() && path.extension().is_some_and(|it| it == "rs") {
-            sources.insert(path);
+            walked.sources.insert(path);
         }
     }
     Ok(())
 }
 
-/// Adds what the docs of `source` read outside `folder` to `files`. rustc refuses a source that is
-/// not UTF-8, so such a file is no module and has no docs.
+/// Adds what the docs of `source`, whose text is `text`, read outside `folder` to `files`.
 fn file(
     folder: &Path,
-    source: &Path,
+    (source, text): (&Path, &str),
     sources: &BTreeSet<PathBuf>,
     files: &mut BTreeSet<PathBuf>,
 ) -> Result<(), String> {
-    let text = match std::fs::read_to_string(source) {
-        Ok(text) => text,
-        Err(why) if why.kind() == std::io::ErrorKind::InvalidData => return Ok(()),
-        Err(why) => return Err(format!("{} could not be read ({why})", source.display())),
-    };
-    if !docs::mentions(&text) {
+    if !docs::mentions(text) {
         return Ok(());
     }
     let shown = source.display();
-    let found = docs::reads(&text).ok_or_else(|| format!("{shown} could not be read as Rust"))?;
+    let found = docs::reads(text).ok_or_else(|| format!("{shown} could not be read as Rust"))?;
     let base = source
         .parent()
         .ok_or_else(|| format!("{shown} has no folder"))?;

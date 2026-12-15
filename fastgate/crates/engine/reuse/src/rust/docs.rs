@@ -53,13 +53,21 @@ pub fn reads(source: &str) -> Option<Vec<Read>> {
 }
 
 /// Each read of a file macro in doc text: the path of each `include_str!` or `include_bytes!` with
-/// a plain string, `Unknown` for an `include!` or any other call.
+/// a plain string, `Unknown` for an `include!` or any other call. A comment before the `!` or the
+/// call's opening is `Unknown` too, because Rust reads past it while prose has none there.
 pub fn in_text(text: &str) -> Vec<Read> {
     let mut found = Vec::new();
     let mut at = 0;
+    let comment = |rest: &str| rest.starts_with("//") || rest.starts_with("/*");
     while let Some((name, after)) = next_macro(text, at) {
         at = after;
         let rest = text[after..].trim_start();
+        if comment(rest) {
+            found.push(Read::Unknown(
+                "a comment inside a file macro in a doc block",
+            ));
+            continue;
+        }
         let Some(rest) = rest.strip_prefix('!') else {
             // A call split before its `!` is no call a reader sees here; the word alone is prose.
             if name != "include" && rest.is_empty() {
@@ -68,6 +76,12 @@ pub fn in_text(text: &str) -> Vec<Read> {
             continue;
         };
         let rest = rest.trim_start();
+        if comment(rest) {
+            found.push(Read::Unknown(
+                "a comment inside a file macro in a doc block",
+            ));
+            continue;
+        }
         match rest.chars().next() {
             Some('(' | '[' | '{') if name == "include" => {
                 found.push(Read::Unknown("an `include!` in a doc block"));
@@ -148,7 +162,7 @@ fn literal(text: &str) -> Option<(String, &str)> {
 /// or the `doc = ..` or `path = ..` part of an attribute. `None` when it is none of them.
 fn ident(source: &str, tokens: &[Token], at: usize, depth: usize) -> Option<Read> {
     let kind = |offset: usize| tokens.get(at + offset).map(|token| token.kind);
-    let name = tokens[at].text(source);
+    let name = bare(tokens[at].text(source));
     if name == "include" && kind(1) == Some(Kind::Punct('!')) {
         return Some(Read::Unknown("an `include!`"));
     }
@@ -174,7 +188,7 @@ fn doc_value(source: &str, rest: &[Token]) -> Option<Read> {
         // The text of a string is read here only as written, escapes and all, so a string that
         // names a file macro at all may read a file.
         Some(Kind::Literal) if !text(0)?.contains("include") => None,
-        Some(Kind::Ident) if text(0) == Some("include_str") => {
+        Some(Kind::Ident) if text(0).map(bare) == Some("include_str") => {
             let plain = rest.get(3).filter(|it| it.kind == Kind::Literal);
             let plain = plain.and_then(|it| literal(it.text(source)));
             let call = [kind(1), kind(2), kind(4)];
@@ -186,6 +200,28 @@ fn doc_value(source: &str, rest: &[Token]) -> Option<Read> {
         }
         _ => Some(unknown_doc()),
     }
+}
+
+/// An identifier as rustc names it: `r#doc` is `doc`.
+fn bare(ident: &str) -> &str {
+    ident.strip_prefix("r#").unwrap_or(ident)
+}
+
+/// The name of each module that `source` declares with `mod`, in order, inline or in a file of its
+/// own; `None` for one whose name a macro makes, and `None` in place of the list when the text
+/// does not lex. A module file lies in a folder named after the modules above it.
+pub fn modules(source: &str) -> Option<Vec<Option<String>>> {
+    let mut tokens = tokens(source)?;
+    tokens.retain(|token| token.kind != Kind::Comment);
+    let named = tokens
+        .iter()
+        .enumerate()
+        .filter(|(_, token)| token.kind == Kind::Ident && token.text(source) == "mod");
+    let name = |at: usize| {
+        let next = tokens.get(at + 1).filter(|token| token.kind == Kind::Ident);
+        next.map(|token| bare(token.text(source)).to_owned())
+    };
+    Some(named.map(|(at, _)| name(at)).collect())
 }
 
 fn unknown_doc() -> Read {
