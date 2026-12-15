@@ -10,6 +10,7 @@ use std::time::Duration;
 
 mod calls;
 mod headers;
+mod review;
 
 const LIGHT: &str = "#include <stdio.h>\n#include \"x.h\"\n#ifndef V\n#define V 0\n#endif\nint main() { BODY return 0; }\n";
 const NUMBER: &str = "printf(\"%d\", X);";
@@ -89,6 +90,19 @@ impl Lab {
         settle();
         let folder = self.path(&format!("all/{tree}"));
         let cwd = folder.join("build");
+        let given = self.words_with(tree, flags);
+        let (compiler, identity) = compiler.unwrap_or((&self.cxx, "cxx"));
+        let call = words::call(&given, &folder, &cwd).expect("a call the cache takes");
+        self.run_both(&folder, compiler, identity, &call, env)
+    }
+
+    /// The words CMake gives the compiler of `tree`.
+    fn words(&self, tree: &str) -> Vec<OsString> {
+        self.words_with(tree, &[])
+    }
+
+    fn words_with(&self, tree: &str, flags: &[&str]) -> Vec<OsString> {
+        let folder = self.path(&format!("all/{tree}"));
         let link = folder.join("fastgate-checkout").display().to_string();
         let mut given: Vec<String> = flags
             .iter()
@@ -106,9 +120,19 @@ impl Lab {
             .map(str::to_owned),
         );
         given.push(format!("{link}/src/main.cpp"));
-        let given: Vec<OsString> = given.into_iter().map(OsString::from).collect();
-        let (compiler, identity) = compiler.unwrap_or((&self.cxx, "cxx"));
-        let call = words::call(&given, &folder, &cwd).expect("a call the cache takes");
+        given.into_iter().map(OsString::from).collect()
+    }
+
+    /// Compiles `call` through the cache and then bare, and runs each program.
+    fn run_both(
+        &self,
+        folder: &Path,
+        compiler: &Path,
+        identity: &str,
+        call: &words::Call,
+        env: &[(&str, &str)],
+    ) -> (Built, String) {
+        let cwd = folder.join("build");
         let vars: Vec<(String, OsString)> = env
             .iter()
             .map(|(n, v)| ((*n).to_owned(), OsString::from(v)))
@@ -117,13 +141,13 @@ impl Lab {
         let all = self.path("all");
         let at = At {
             store: &self.store,
-            folder: &folder,
+            folder,
             all: &all,
             cwd: &cwd,
             identity,
             env: &get,
         };
-        let ended = compile(&at, compiler.as_os_str(), &call).expect("a compile");
+        let ended = compile(&at, compiler.as_os_str(), call).expect("a compile");
         let cached = Built {
             printed: run(&cwd, ended.code, &ended.stderr),
             how: ended.how,

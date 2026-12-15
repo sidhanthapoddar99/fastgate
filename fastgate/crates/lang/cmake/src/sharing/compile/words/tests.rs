@@ -144,3 +144,39 @@ fn a_path_becomes_relative_only_below_the_folder() {
         "/f/src/a.c"
     );
 }
+
+#[test]
+fn a_word_that_writes_beside_the_object_or_reads_a_file_it_does_not_list_is_refused() {
+    let base = "-MD -MF a.o.d -o a.o -c /src/a.cpp";
+    for word in [
+        "-gsplit-dwarf=split",
+        "-gsplit-dwarf=single",
+        "-gmodules",
+        "-fpass-plugin=./pass.so",
+        "-fembed-dir=data",
+        "-fprebuilt-module-path=mods",
+        "-fcs-profile-generate",
+        "-fsample-profile=p.prof",
+        "-fmemory-profile",
+        "-fxray-always-instrument=x.txt",
+        "-fbasic-block-sections=list=l.txt",
+        "-fdeps-file=a.ddi",
+        "-fproc-stat-report=r.txt",
+        "-fsomething-new=value",
+        "-I-",
+        "-mllvm",
+    ] {
+        assert!(call(&format!("{word} {base}")).is_err(), "{word}");
+    }
+    for word in [
+        "-fvisibility=hidden",
+        "-fdiagnostics-color=always",
+        "-fsanitize=address",
+        "-fno-sanitize=vptr",
+        "-ftemplate-depth=1024",
+        "-fPIC",
+        "-fno-exceptions",
+    ] {
+        assert!(call(&format!("{word} {base}")).is_ok(), "{word}");
+    }
+}

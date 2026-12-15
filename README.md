@@ -174,6 +174,7 @@ Six EC2 m7a.2xlarge servers (8 cores, 32 GB) side by side in December 2026, all 
 - **The first run** builds and tests everything, so it often takes about as long as your own command. In C and C++ it takes 12 to 33% longer, because fastgate first fills the compile cache that its worktrees share. The same cache makes abseil's next worktree 2.7× faster.
 - **After an edit, only Rust and Go run just what the edit can reach.** The other languages run the whole target again. pytest and Bun still finish sooner, because fastgate spreads their files over the cores. If your tool can pick the related tests itself, as `vitest --changed` does, that is faster there today.
 - **C and C++ edits are slower:** 5 to 13% in abseil and 15 to 31% in mbedtls. Every compile also goes through the shared cache, and in mbedtls, five storage tests fail when they run beside each other, so fastgate runs them one at a time after the rest, which adds about 6 seconds.
+- **`__FILE__` in a C or C++ header names a relative path** in a CMake build, such as `../fastgate-checkout/include/log.h`, because that is how worktrees share their compiled files. A test that opens a file through a header's `__FILE__` may not find it, and then fails. Set `share-compiles = false` on such a target. A source file that names `__FILE__` itself keeps its whole path.
 - **Four worktrees at once** run one after another, which keeps the machine inside its memory. metro, Polly and mbedtls finish sooner side by side.
 
 ## Output written for agents, not eyes

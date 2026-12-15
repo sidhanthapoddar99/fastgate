@@ -230,6 +230,25 @@ pub(crate) fn counted(log: &Path) -> Option<String> {
     Some(line)
 }
 
+/// Writes `bytes` at `to` as a file of its own: beside it first, then renamed over it, so a link
+/// or a hard link at `to` is replaced and never written through, and a reader never sees half.
+pub(crate) fn replace(to: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let name = to.file_name().unwrap_or_default().to_string_lossy();
+    let temp = to.with_file_name(format!(".{name}.{}", unique()));
+    fs::write(&temp, bytes)?;
+    fs::rename(&temp, to).inspect_err(|_| {
+        let _ = fs::remove_file(&temp);
+    })
+}
+
+/// A name no other process or call of this one uses.
+fn unique() -> String {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let n = NEXT.fetch_add(1, Ordering::Relaxed);
+    format!("{}.{n}", std::process::id())
+}
+
 /// Puts a link to `to` at `at`, in place of an earlier one.
 #[cfg(unix)]
 fn link(to: &Path, at: &Path) -> Result<(), String> {

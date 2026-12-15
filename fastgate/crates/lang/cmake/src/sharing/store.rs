@@ -88,12 +88,7 @@ impl Store {
             let _ = fs::remove_file(&from);
             return Ok(false);
         }
-        let name = to.file_name().unwrap_or_default().to_string_lossy();
-        let temp = to.with_file_name(format!(".{name}.{}", unique()));
-        fs::write(&temp, &bytes)?;
-        fs::rename(&temp, to).inspect_err(|_| {
-            let _ = fs::remove_file(&temp);
-        })?;
+        super::replace(to, &bytes)?;
         Ok(true)
     }
 
@@ -167,12 +162,48 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     atomic::write_unflushed(path, bytes).map_err(|why| io::Error::other(why.cause))
 }
 
+/// Whether `path` lies on a local file system, whose times its own clock stamps. Another
+/// machine's clock stamps the files of a network share.
+#[cfg(target_os = "linux")]
+pub(crate) fn local(path: &Path) -> bool {
+    const LOCAL: [i128; 8] = [
+        0xEF53,      // ext2, ext3, ext4
+        0x9123_683E, // btrfs
+        0x5846_5342, // xfs
+        0x0102_1994, // tmpfs
+        0x794C_7630, // overlayfs
+        0x2FC1_2FC1, // zfs
+        0xF2F5_2010, // f2fs
+        0xCA45_1A4E, // bcachefs
+    ];
+    let kind = rustix::fs::statfs(path).map(|fs| i128::from(fs.f_type));
+    kind.is_ok_and(|kind| LOCAL.contains(&kind))
+}
+
+/// As above, on macOS.
+#[cfg(target_os = "macos")]
+pub(crate) fn local(path: &Path) -> bool {
+    let Ok(fs) = rustix::fs::statfs(path) else {
+        return false;
+    };
+    let name: Vec<u8> = fs
+        .f_fstypename
+        .iter()
+        .take_while(|c| **c != 0)
+        .map(|c| *c as u8)
+        .collect();
+    matches!(&name[..], b"apfs" | b"hfs")
+}
+
+/// As above, elsewhere: no file system is trusted.
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+pub(crate) fn local(_: &Path) -> bool {
+    false
+}
+
 /// A name no other process or call of this one uses.
 fn unique() -> String {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-    let n = NEXT.fetch_add(1, Ordering::Relaxed);
-    format!("{}.{n}", std::process::id())
+    super::unique()
 }
 
 /// A copy of `from` at `to` that shares its blocks until one of them is written.

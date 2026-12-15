@@ -22,8 +22,8 @@ use std::process::{Command, Output};
 
 /// Raised when what a key holds or a record means changes.
 const FORMAT: u32 = 1;
-/// The variables a compiler reads that change its object or its messages.
-const KEYED: [&str; 8] = [
+/// The variables a compiler reads that change its object, its messages or where it looks.
+pub(crate) const KEYED: [&str; 11] = [
     "GCC_EXEC_PREFIX",
     "COMPILER_PATH",
     "LIBRARY_PATH",
@@ -32,6 +32,9 @@ const KEYED: [&str; 8] = [
     "LC_ALL",
     "LC_CTYPE",
     "LC_MESSAGES",
+    "SDKROOT",
+    "MACOSX_DEPLOYMENT_TARGET",
+    "IPHONEOS_DEPLOYMENT_TARGET",
 ];
 /// Variables that make a compiler write other files or read other words.
 pub(crate) const REFUSED: [&str; 4] = [
@@ -178,7 +181,8 @@ fn hit(at: &At<'_>, call: &Call, key: &Hash, index: &mut Index, now: Time) -> Op
         if !at.store.take(&object, &at.cwd.join(&call.object)).ok()? {
             continue;
         }
-        fs::write(at.cwd.join(&call.list), &record.list).ok()?;
+        // A rename, so a link at the list's place is replaced and not written through.
+        crate::sharing::replace(&at.cwd.join(&call.list), record.list.as_bytes()).ok()?;
         return Some(Ended {
             code: Some(0),
             stdout: record.stdout.into_bytes(),
@@ -240,7 +244,7 @@ fn looks(
     read: &[(String, Hash, Includes)],
     settled: &mut Settled,
 ) -> Result<Looks, String> {
-    let own = probe::own(at.store, compiler, at.identity, call)?;
+    let own = probe::own(at, compiler, call)?;
     let mut folders = call.folders.clone();
     folders.extend(variable_folders(at.env));
     folders.extend(own.folders);
@@ -265,7 +269,10 @@ fn read(
     index: &mut Index,
     settled: &mut Settled,
 ) -> Result<Vec<(String, Hash, Includes)>, String> {
-    let dated = (at.env)("SOURCE_DATE_EPOCH").is_some();
+    // The compilers fall back to the clock for a value that is no number.
+    let dated = (at.env)("SOURCE_DATE_EPOCH")
+        .and_then(|value| value.to_str()?.parse::<u64>().ok())
+        .is_some();
     let local = call.debug
         || call
             .keyed
@@ -287,6 +294,9 @@ fn read(
         }
         if includes.timestamp || (includes.date && !dated) {
             return Err(format!("{path} names the moment of the compile"));
+        }
+        if includes.asked_computed {
+            return Err(format!("{path} asks for a file by a name a macro gives"));
         }
         read.push((path, hash, includes));
     }

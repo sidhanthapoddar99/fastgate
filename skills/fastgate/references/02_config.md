@@ -166,7 +166,7 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 - Worktrees share compiled C and C++ files through a store of fastgate's own, at `cache/<project>/cmake/compiled` in the home. An object is taken only when every file its compile read has the same bytes and no header would now be found first elsewhere. Nothing is downloaded.
 - A call the store does not understand, such as one with `-flto`, a precompiled header or `__TIME__`, compiles as usual. The target's log counts the calls the store answered and names the first reason one was not kept.
 - A compiler launcher of the project's own wins: in `configure`, a preset, a toolchain file, the top `CMakeLists.txt` or `CMAKE_CXX_COMPILER_LAUNCHER`.
-- If a test opens files through `__FILE__` of a header, and cannot find them, set `share-compiles = false`. In a shared build a header's `__FILE__` is a relative path. A source file that names `__FILE__` itself keeps its whole path.
+- In a shared build a header's `__FILE__` is a relative path, such as `../fastgate-checkout/include/log.h`, with the store or without it. A test that opens files through it may not find them, and fails. Set `share-compiles = false` on that target. A source file that names `__FILE__` itself keeps its whole path.
 
 ### Vitest, Jest and Bun
 

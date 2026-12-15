@@ -7,10 +7,17 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// The most links one path may pass through, as the kernel allows.
+const MOST_LINKS: usize = 40;
+
 /// The checks of one compile, each place looked at once.
 pub(crate) struct Settled {
     moment: Time,
-    walked: HashSet<PathBuf>,
+    /// Each place on a way already looked at, with where it leads when it is a link.
+    walked: HashMap<PathBuf, Option<PathBuf>>,
+    /// Each folder whose entries were already checked. Apart from `walked`, because a way looks
+    /// only at links and a listing at the folder's own times.
+    listed: HashSet<PathBuf>,
     local: HashMap<u64, bool>,
 }
 
@@ -18,29 +25,64 @@ impl Settled {
     pub(crate) fn since(moment: Time) -> Self {
         Self {
             moment,
-            walked: HashSet::new(),
+            walked: HashMap::new(),
+            listed: HashSet::new(),
             local: HashMap::new(),
         }
     }
 
-    /// Every link on the way to `path` stayed as it was: one that points elsewhere has a newer
-    /// ctime. A folder's own times move with every entry made in it, so they would refuse
-    /// compiles for nothing; the file at the end answers for itself.
+    /// Every link on the way to `path`, `path` itself and every link a link leads through
+    /// included, stayed as it was: one that points elsewhere has a newer ctime. A folder's own
+    /// times move with every entry made in it, so they would refuse compiles for nothing; the file
+    /// at the end answers for itself.
     pub(crate) fn way(&mut self, path: &Path) -> Result<(), String> {
-        let mut at = PathBuf::new();
-        let parts: Vec<_> = path.components().collect();
-        for part in &parts[..parts.len().saturating_sub(1)] {
-            at.push(part);
-            if at.parent().is_none() || !self.walked.insert(at.clone()) {
-                continue;
-            }
-            let meta = fs::symlink_metadata(&at).map_err(|why| self.why(&at, &why))?;
-            let changed = !Identity::of(&meta).ctime.before(self.moment);
-            if meta.file_type().is_symlink() && changed {
-                return Err(format!("{} changed while it was compiled", at.display()));
+        let mut todo = path.to_owned();
+        for _ in 0..MOST_LINKS {
+            match self.first_link(&todo)? {
+                Some(next) => todo = next,
+                None => return Ok(()),
             }
         }
-        Ok(())
+        Err(format!("{} passes through too many links", path.display()))
+    }
+
+    /// The way that remains after the first link on `path`, read through it, or `None` when no
+    /// part of `path` is a link.
+    fn first_link(&mut self, path: &Path) -> Result<Option<PathBuf>, String> {
+        let parts: Vec<_> = path.components().collect();
+        let mut at = PathBuf::new();
+        for (n, part) in parts.iter().enumerate() {
+            at.push(part);
+            if at.parent().is_none() {
+                continue;
+            }
+            let leads = match self.walked.get(&at) {
+                Some(leads) => leads.clone(),
+                None => self.look(&at)?,
+            };
+            if let Some(target) = leads {
+                let rest: PathBuf = parts[n + 1..].iter().collect();
+                return Ok(Some(target.join(rest)));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Where `at` leads when it is a link that stayed as it was, and `None` for anything else.
+    fn look(&mut self, at: &Path) -> Result<Option<PathBuf>, String> {
+        let meta = fs::symlink_metadata(at).map_err(|why| self.why(at, &why))?;
+        let leads = match meta.file_type().is_symlink() {
+            false => None,
+            true if !Identity::of(&meta).ctime.before(self.moment) => {
+                return Err(format!("{} changed while it was compiled", at.display()));
+            }
+            true => {
+                let target = fs::read_link(at).map_err(|why| self.why(at, &why))?;
+                Some(at.parent().unwrap_or(at).join(target))
+            }
+        };
+        self.walked.insert(at.to_owned(), leads.clone());
+        Ok(leads)
     }
 
     /// The entries of `folder` stayed as they were, or, for a folder that is not there, those of the
@@ -54,7 +96,7 @@ impl Settled {
                 None => return Ok(()),
             };
         }
-        if self.walked.insert(at.join("")) {
+        if self.listed.insert(at.join("")) {
             self.settled(at)?;
         }
         Ok(())
@@ -63,7 +105,10 @@ impl Settled {
     /// The file system of `path` is a local one whose times this rule can trust. Another
     /// machine's clock stamps the files of a network share.
     pub(crate) fn local(&mut self, path: &Path, dev: u64) -> Result<(), String> {
-        let local = *self.local.entry(dev).or_insert_with(|| is_local(path));
+        let local = *self
+            .local
+            .entry(dev)
+            .or_insert_with(|| crate::sharing::store::local(path));
         match local {
             true => Ok(()),
             false => Err(format!(
@@ -88,41 +133,6 @@ impl Settled {
     fn why(&self, at: &Path, why: &std::io::Error) -> String {
         format!("{}: {why}", at.display())
     }
-}
-
-#[cfg(target_os = "linux")]
-fn is_local(path: &Path) -> bool {
-    const LOCAL: [i128; 8] = [
-        0xEF53,      // ext2, ext3, ext4
-        0x9123_683E, // btrfs
-        0x5846_5342, // xfs
-        0x0102_1994, // tmpfs
-        0x794C_7630, // overlayfs
-        0x2FC1_2FC1, // zfs
-        0xF2F5_2010, // f2fs
-        0xCA45_1A4E, // bcachefs
-    ];
-    let kind = rustix::fs::statfs(path).map(|fs| i128::from(fs.f_type));
-    kind.is_ok_and(|kind| LOCAL.contains(&kind))
-}
-
-#[cfg(target_os = "macos")]
-fn is_local(path: &Path) -> bool {
-    let Ok(fs) = rustix::fs::statfs(path) else {
-        return false;
-    };
-    let name: Vec<u8> = fs
-        .f_fstypename
-        .iter()
-        .take_while(|c| **c != 0)
-        .map(|c| *c as u8)
-        .collect();
-    matches!(&name[..], b"apfs" | b"hfs")
-}
-
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn is_local(_: &Path) -> bool {
-    false
 }
 
 #[cfg(test)]

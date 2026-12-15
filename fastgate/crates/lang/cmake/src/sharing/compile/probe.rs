@@ -1,8 +1,8 @@
 //! The folders a compiler searches of its own, as it says itself, kept in the store for each
 //! compiler and each set of words that changes them.
 
+use super::cache::{At, KEYED};
 use super::words::Call;
-use crate::sharing::store::Store;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
@@ -25,16 +25,12 @@ pub(crate) struct Own {
     pub frameworks: bool,
 }
 
-/// The folders `compiler`, known as `identity`, searches of its own for `call`.
-pub(crate) fn own(
-    store: &Store,
-    compiler: &OsStr,
-    identity: &str,
-    call: &Call,
-) -> Result<Own, String> {
+/// The folders `compiler` searches of its own for `call`. The answer is kept for the compiler's
+/// identity, the words that change it and every variable that may.
+pub(crate) fn own(at: &At<'_>, compiler: &OsStr, call: &Call) -> Result<Own, String> {
     let lang = call.lang.map_or("c", |lang| lang.name());
-    let asked = format!("{identity}\0{lang}\0{}", call.probe.join("\0"));
-    let key: [u8; 32] = Sha256::digest(asked).into();
+    let key = key(at, lang, call);
+    let store = at.store;
     if let Some(own) = store.read("probes", &key) {
         return Ok(own);
     }
@@ -53,6 +49,15 @@ pub(crate) fn own(
         .ok_or("the compiler did not say its folders")?;
     store.write("probes", &key, &own);
     Ok(own)
+}
+
+/// What a probe's answer is kept by.
+fn key(at: &At<'_>, lang: &str, call: &Call) -> [u8; 32] {
+    let mut asked = format!("{}\0{lang}\0{}", at.identity, call.probe.join("\0"));
+    for name in KEYED {
+        asked.push_str(&format!("\0{name}={:?}", (at.env)(name)));
+    }
+    Sha256::digest(asked).into()
 }
 
 /// The folders in what `-E -v` printed.

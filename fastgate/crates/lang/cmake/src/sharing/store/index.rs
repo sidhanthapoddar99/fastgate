@@ -29,6 +29,8 @@ type Key = (u64, u64);
 pub(crate) struct Index {
     known: HashMap<Key, (Identity, Hash)>,
     added: Vec<u8>,
+    /// Whether each device is a local file system, whose times can be trusted.
+    local: HashMap<u64, bool>,
 }
 
 impl Index {
@@ -49,12 +51,13 @@ impl Index {
         Self {
             known,
             added: Vec::new(),
+            local: HashMap::new(),
         }
     }
 
     /// The hash of the file at `path` and the identity it had while it was read. A file that changed
     /// while it was read is an error. The hash is remembered when the file was written before
-    /// `moment`.
+    /// `moment` on a local file system.
     pub(crate) fn hash(&mut self, path: &Path, moment: Time) -> io::Result<(Hash, Identity)> {
         let id = Identity::of(&fs::metadata(path)?);
         if let Some((known, hash)) = self.known.get(&(id.dev, id.ino))
@@ -63,7 +66,11 @@ impl Index {
             return Ok((*hash, id));
         }
         let (hash, id) = read(path)?;
-        if id.settled(moment) {
+        let local = *self
+            .local
+            .entry(id.dev)
+            .or_insert_with(|| super::local(path));
+        if local && id.settled(moment) {
             self.added.extend_from_slice(&encode(&id, &hash));
             self.known.insert((id.dev, id.ino), (id, hash));
         }

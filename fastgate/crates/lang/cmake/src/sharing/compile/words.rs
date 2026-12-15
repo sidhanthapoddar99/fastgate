@@ -23,7 +23,7 @@ pub(crate) const OWN_PATH: [&str; 5] = [
 const FOLDERS: [&str; 4] = ["-I", "-isystem", "-iquote", "-idirafter"];
 /// Words the cache does not take: they write other files, read files no list names, or change
 /// what a later word means.
-const REFUSED: [&str; 30] = [
+const REFUSED: [&str; 31] = [
     "-E",
     "-S",
     "-M",
@@ -53,10 +53,11 @@ const REFUSED: [&str; 30] = [
     "--coverage",
     "-aux-info",
     "-fsyntax-only",
-    "-gsplit-dwarf",
+    "-I-",
+    "-mllvm",
 ];
 /// The same, by their start.
-const REFUSED_START: [&str; 33] = [
+const REFUSED_START: [&str; 45] = [
     "@",
     "-B",
     "-specs",
@@ -90,6 +91,53 @@ const REFUSED_START: [&str; 33] = [
     "-fsanitize-",
     "-fxray-attr-list",
     "-fdiagnostics-format=sarif",
+    "-gsplit-dwarf",
+    "-gmodules",
+    "-fpass-plugin",
+    "-fembed-dir",
+    "-fprebuilt-module",
+    "-fcs-profile",
+    "-fsample-profile",
+    "-fmemory-profile",
+    "-fxray",
+    "-fbasic-block-sections",
+    "-fdeps-",
+    "-fproc-stat-report",
+];
+/// The `-f` words with a value that the cache takes: each decides the object by its value alone.
+/// Any other `-f` word with a value may name a file, so it is refused.
+const VALUED: [&str; 31] = [
+    "-fvisibility=",
+    "-fsanitize=",
+    "-fno-sanitize=",
+    "-fsanitize-recover=",
+    "-fno-sanitize-recover=",
+    "-fsanitize-trap=",
+    "-fno-sanitize-trap=",
+    "-fdiagnostics-color=",
+    "-fdiagnostics-format=",
+    "-fmessage-length=",
+    "-ffp-contract=",
+    "-ffp-model=",
+    "-fcf-protection=",
+    "-ftemplate-depth=",
+    "-ftemplate-backtrace-limit=",
+    "-fmacro-backtrace-limit=",
+    "-fconstexpr-depth=",
+    "-fconstexpr-steps=",
+    "-fconstexpr-ops-limit=",
+    "-fconstexpr-loop-limit=",
+    "-fmax-errors=",
+    "-ferror-limit=",
+    "-fexcess-precision=",
+    "-ftls-model=",
+    "-fzero-call-used-regs=",
+    "-ftrivial-auto-var-init=",
+    "-fstrict-flex-arrays=",
+    "-falign-functions=",
+    "-falign-loops=",
+    "-fabi-version=",
+    "-finline-limit=",
 ];
 /// Words that never change an object, or change it the same way in every worktree.
 const PLAIN: [&str; 12] = [
@@ -308,7 +356,10 @@ fn refused(word: &str) -> Option<&str> {
         word.starts_with("--") && !word.starts_with("--param") && !word.starts_with("--target=");
     let assembler = word.starts_with("-Wa,") && word != "-Wa,--noexecstack";
     let plain_sanitizer = word.starts_with("-fsanitize-") && !sanitizer_file;
-    if REFUSED.contains(&word) || long || assembler || word == "-" {
+    let valued = word.starts_with("-f")
+        && word.contains('=')
+        && !VALUED.iter().any(|start| word.starts_with(start));
+    if REFUSED.contains(&word) || long || assembler || valued || word == "-" {
         return Some(word);
     }
     match REFUSED_START.iter().find(|start| word.starts_with(**start)) {

@@ -90,7 +90,9 @@ fn compile(words: &[OsString]) -> io::Result<ExitCode> {
         && let Some(list) = after(words, "-MF")
     {
         let text = fs::read_to_string(list)?;
-        fs::write(list, place.listed(&text, &std::env::current_dir()?))?;
+        // A rename, so a link at the list's place is replaced and not written through.
+        let listed = place.listed(&text, &std::env::current_dir()?);
+        super::replace(list, listed.as_bytes())?;
     }
     say(&place, &ended)?;
     note(&known.log, &ended.how);
