@@ -1,7 +1,8 @@
 //! Permanent proofs for stale-artifact attacks: `cp -r` target backup, `mv` directory swap,
 //! `rsync -a` checkout restore, `cp -a` checkout copy with `CARGO_MANIFEST_DIR` fixture, shared
 //! `CARGO_TARGET_DIR` across worktrees/moved checkouts, `fastgate.toml` `target-dir` +
-//! `.cargo/config.toml` `build.build-dir`, and failed builds recording compiled dependencies.
+//! `.cargo/config.toml` `build.build-dir`, failed builds recording compiled dependencies, and an
+//! old-time copy between two targets of one serial run.
 
 use super::{
     FAILING_LIB, PASSING_LIB, TARGETS, commit_workspace, plain_cargo_test, run_at_dir, workspace,
@@ -344,4 +345,50 @@ fn failed_build_still_records_compiled_dependency_so_mv_swap_is_caught() {
         Value::Bool(true),
         "{r3}"
     );
+}
+
+/// Targets that share external resources run one after another in one process. A target between
+/// two others copies an edit in with its old time, so Cargo still calls `mathlib` fresh for the
+/// third. The third must see the edit, as its key does, and never pass on the old build.
+#[test]
+fn an_old_time_edit_between_two_serial_targets_reaches_the_later_one() {
+    let project = Sample::new();
+    let root = project.dir.path();
+    let test = "#[test]\nfn witness() { assert_eq!(mathlib::value(), 3); }\n";
+    let uses_mathlib = "[dependencies]\nmathlib = { path = '../mathlib' }\n";
+    let crates = [
+        ("mathlib", "", PASSING_LIB),
+        ("leaf", uses_mathlib, test),
+        ("leaf2", uses_mathlib, test),
+    ];
+    write_workspace(root, &crates);
+    // Older than every build, so a copy that keeps its time leaves `mathlib` fresh to Cargo.
+    write(root, "failing.rs", FAILING_LIB);
+    let rust = |name: &str, package: &str| {
+        format!("[target.{name}]\nrunner = 'rust'\npackages = ['{package}']\nlib = true\n")
+    };
+    // A variable of its own keeps the later target out of the earlier one's build.
+    let config = format!(
+        "{}{}env = {{ APART = '1' }}\n[target.b-swap]\nrunner = 'command'\ncommand = ['cp', \
+         '-p', 'failing.rs', 'mathlib/src/lib.rs']\n\n[external.serial]\nroot = 'outside'\n\
+         targets = ['b-swap']\n",
+        rust("a-leaf", "leaf"),
+        rust("c-leaf2", "leaf2"),
+    );
+    write(root, "fastgate.toml", &config);
+    write(root, ".gitignore", "/target\n/outside\n");
+    fs::create_dir(root.join("outside")).unwrap();
+    commit_workspace(root);
+    // Past the guard's quiet window, so a file it saw before the run counts as settled.
+    std::thread::sleep(std::time::Duration::from_millis(2100));
+    let targets = ["a-leaf", "b-swap", "c-leaf2"];
+    let (code, report) = run_targets(&project, &["--no-fail-fast"], &targets, &[]);
+    // The first target passing shows that it ran before the copy.
+    assert_eq!(target(&report, "a-leaf")["status"], "passed", "{report:#}");
+    assert_eq!(target(&report, "b-swap")["status"], "passed", "{report:#}");
+    assert_eq!(target(&report, "c-leaf2")["status"], "failed", "{report:#}");
+    assert_eq!(code, 1, "{report:#}");
+    let (_, again) = run_targets(&project, &["--no-fail-fast"], &targets, &[]);
+    let state = &target(&again, "c-leaf2")["cache"]["state"];
+    assert_ne!(state, "reused", "{again:#}");
 }

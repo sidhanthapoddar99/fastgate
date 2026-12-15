@@ -15,7 +15,6 @@ use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use walk::{Listed, Outputs, list_git_files, walk_dir_entries};
 
 /// A file's stat memo vouches for its bytes only once both its change and modification times are
@@ -32,9 +31,6 @@ pub(super) enum VerifyOutcome {
 /// at most once across all units in one Cargo call.
 pub(super) struct LiveCache {
     now: Timestamp,
-    /// What the run saw before Cargo started, shared so that an unchanged run does not look at
-    /// every first-party source file twice.
-    before: Arc<Snapshot>,
     entries: Snapshot,
     hashes: HashMap<PathBuf, Option<String>>,
     /// Cached git-non-ignored file lists keyed by canonical git repo root.
@@ -43,21 +39,16 @@ pub(super) struct LiveCache {
 
 impl Default for LiveCache {
     fn default() -> Self {
-        Self::after(Arc::default())
-    }
-}
-
-impl LiveCache {
-    pub(super) fn after(before: Arc<Snapshot>) -> Self {
         Self {
             now: now_timestamp(),
-            before,
             entries: HashMap::with_capacity(256),
             hashes: HashMap::new(),
             git_lists: HashMap::new(),
         }
     }
+}
 
+impl LiveCache {
     pub(super) fn entry(&mut self, path: &Path) -> &PreCallEntry {
         self.entries
             .entry(path.to_path_buf())
@@ -87,13 +78,13 @@ impl LiveCache {
     /// Verifies `path` against a recorded `InputRecord`. Uses the stat memo only when the file's
     /// identity matches and both change and modification times are older than the quiet window and
     /// not in the future; otherwise verifies the SHA-256 content bytes.
+    ///
+    /// Only a look made in this call vouches, never the look the run took before its first Cargo
+    /// call: a target that ran since can have copied an edit in with its old time, which Cargo
+    /// still calls fresh, while the later target's key already holds the edit.
     pub(super) fn verify(&mut self, path: &Path, expected: &InputRecord) -> VerifyOutcome {
         use VerifyOutcome::{Clean, ContentMatched, Mismatch};
         let now = self.now;
-        let before = self.before.get(path);
-        if before.is_some_and(|entry| is_recorded(expected, entry, now)) {
-            return Clean;
-        }
         let entry = self.entry(path).clone();
         if is_recorded(expected, &entry, now) {
             return Clean;

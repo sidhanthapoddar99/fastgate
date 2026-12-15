@@ -172,7 +172,9 @@ pub(super) fn patch_paths(workspace: &Path) -> Vec<PathBuf> {
 /// and every enclosing directory in the first-party package roots before Cargo runs.
 ///
 /// When `invocation` is non-empty, shares the snapshot once per run across every Cargo call in
-/// the same process so multi-target runs walk the tree once rather than once per target.
+/// the same process so multi-target runs walk the tree once rather than once per target. A
+/// shared snapshot can predate what an earlier target of the run changed, so it only shows what
+/// moved since; it never vouches that a file Cargo called fresh still holds a unit's inputs.
 pub(super) fn snapshot_first_party(
     invocation: &str,
     build_dir: &Path,

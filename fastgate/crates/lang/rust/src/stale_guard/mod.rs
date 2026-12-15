@@ -168,7 +168,7 @@ impl Session {
         Self {
             max_prior_invoked,
             rustc_info_before: messages::read_rustc_info(build_dir, target_dir),
-            live: LiveCache::after(Arc::clone(&before)),
+            live: LiveCache::default(),
             workspace_root,
             target_dir: target_dir.to_path_buf(),
             build_dir: build_dir.to_path_buf(),
