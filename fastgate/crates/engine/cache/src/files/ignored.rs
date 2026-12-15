@@ -83,6 +83,8 @@ pub struct Ignored {
     pub unwatched: Vec<PathBuf>,
     /// Credential files that count by size and time, because fastgate never opens one.
     pub unopened: Vec<PathBuf>,
+    /// Links to folders, which count by their text, while what they lead to counts where it lies.
+    pub folder_links: Vec<String>,
 }
 
 type Digests = BTreeMap<String, [u8; 32]>;
@@ -275,6 +277,7 @@ fn collect(
         packages: installed,
         unwatched,
         unopened: read.unopened,
+        folder_links: read.folder_links,
     })
 }
 

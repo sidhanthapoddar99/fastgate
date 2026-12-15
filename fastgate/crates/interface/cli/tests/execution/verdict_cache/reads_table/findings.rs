@@ -191,22 +191,16 @@ fn a_file_a_doctest_includes_counts_by_content_and_other_edits_keep_the_pass() {
 }
 
 #[test]
-fn a_doctest_read_nobody_can_name_narrows_only_with_the_package_s_promise() {
+fn a_doctest_read_nobody_can_name_narrows_nothing_even_with_an_entry() {
     let assert =
         r#"assert_eq!(include_str!(concat!("../../../docs/", "example.txt")).trim(), "ok");"#;
-    let sample = with_doctest("[rust]\n\"b\" = [\"docs/included.md\"]\n", assert);
+    // An entry for the package cannot say what its docs read, because nothing checks it.
+    let table = "[rust]\n\"a\" = [\"docs/example.txt\"]\n\"b\" = [\"docs/included.md\"]\n";
+    let sample = with_doctest(table, assert);
     ran(&sample);
     kept(&sample);
     sample.write("docs/notes.md", "other notes\n");
     ran(&sample);
-    // The package's own entry says what its docs read, so the target narrows again.
-    let promise = "[rust]\n\"a\" = [\"docs/example.txt\"]\n\"b\" = [\"docs/included.md\"]\n";
-    sample.write(".fastgate/reads.toml", promise);
-    ran(&sample);
-    sample.write("docs/notes.md", "more notes\n");
-    kept(&sample);
-    sample.write("docs/example.txt", "bad\n");
-    breaks_a(&sample);
 }
 
 /// Package `a` with a build script that reads `docs/version.txt`, outside its folder, and does not

@@ -86,6 +86,9 @@ pub mod graph {
         pub kind: Vec<String>,
         #[serde(default, rename = "required-features")]
         pub required_features: Vec<String>,
+        /// Whether `cargo test` runs the doctests of this target.
+        #[serde(default)]
+        pub doctest: bool,
     }
 
     /// The resolved dependency graph.

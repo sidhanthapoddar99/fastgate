@@ -188,6 +188,7 @@ impl Reader<'_> {
             python,
             ignored,
             promised,
+            unlisted,
         } = match check {
             Some(check) => check.inputs.clone(),
             None => self
@@ -200,6 +201,8 @@ impl Reader<'_> {
         let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
         // Only the target's own program runs, so what its programs read is all it reads.
         let alone = check.is_none() && auto && beside_it.is_empty() && run.wrap.is_empty();
+        // Reads that nobody can list leave the table nothing to narrow by.
+        let alone = alone && unlisted.is_none();
         let table = self.reads.filter(|_| alone);
         let narrowed = table.is_some_and(|table| {
             let target = (&run.kind, &ignored, promised.as_slice());

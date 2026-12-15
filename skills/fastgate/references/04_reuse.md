@@ -104,9 +104,9 @@ fastgate never opens a `.env` file. A tracked, unchanged one counts by Git's ID 
 
 By default every file of the checkout counts, so a Rust target runs again after an edit that none of its tests can see, such as a page in `docs/`. A reads table says what the tests read beyond their own package's folder. While it has a `[rust]` section, an edit counts for a Rust target only when it is to:
 
-- a file of a package that the target tests, or of a local package they depend on;
+- a file of a package that the target tests, or of a local package they depend on, inside the workspace or outside it, or brought in by `[patch]`;
 - a file that the compiler read for a program of the target, such as one that `include_str!` names in code, or that a build script names with `rerun-if-changed`;
-- a file that a doctest of those packages includes by a plain path, such as `include_str!("../../docs/example.txt")` in a doc comment;
+- a file that a doctest of those packages includes by a plain path, such as `include_str!("../../docs/example.txt")` in a doc comment, or that `#[doc = include_str!("../README.md")]` makes docs of;
 - a file that the table or the target's own `reads` names;
 - a file that Git ignores, wherever the target can see one without a table, such as a path that `include-ignored` names;
 - Cargo's files: the workspace's `Cargo.toml` and `Cargo.lock`, its `.cargo/config.toml` files, the toolchain file, and the table itself.
@@ -125,15 +125,16 @@ Every other file counts by its name alone, so adding, removing or renaming one s
 - `reads` are globs, relative to the project's folder. A file they match counts by content. A folder's name counts every file below it.
 - `looks` are paths where only whether something is there counts, and what kind of thing: a config file that the tests look for, or `.git`.
 - A program whose reads nobody can list gets `reads = ["**"]`. Then every file counts again for every Rust target.
-- A package whose build can read files that no tool names needs an entry of its own, even `"gen" = []`: one with a build script, a proc macro, or a doctest that includes a path built by a macro such as `concat!`. The entry promises everything the package reads outside its folder. Until it has one, the table narrows no target that builds the package, and `fastgate check` names it.
+- A package whose build can read files that no tool names needs an entry of its own, even `"gen" = []`: one with a build script or a proc macro, a local one outside the workspace too. The entry promises everything the package reads outside its folder. Until it has one, the table narrows no target that builds the package, and `fastgate check` names it.
+- The table narrows nothing for a target that runs doctests whose reads fastgate cannot list, and no entry changes that. fastgate reads the docs of each library it tests and accepts a doc comment, a `doc` attribute with a plain string, and `include_str!` or `include_bytes!` with a plain string path. It cannot list an `include!`, a doc attribute made by a macro such as `#[doc = $text]` or `core::include_str!`, a path built by a macro such as `concat!`, a `#[path]` that is not a `.rs` file below the source's folder, a link among the library's sources, or a library whose source lies outside its package. `fastgate check` names each one. A target with `lib = true` or `bins`, and no doctests, narrows as usual.
 - A macro from a registry crate that reads files while it compiles, such as `include_dir!`, `rust-embed`, sqlx's offline data or askama's templates, does so where fastgate cannot see. Name those files in the entry of the package that uses the macro.
-- The table narrows nothing for a target while a link that Git tracks leads to a folder and sits in one of the target's packages, leads into one or holds one, or while a `looks` path is a link or lies behind one. Every file counts then, as without a table.
+- The table narrows nothing for a target while a link leads to a folder and sits in one of the target's packages, leads into one or holds one, whether Git tracks it or ignores it, or while a `looks` path is a link or lies behind one. Every file counts then, as without a table.
 - These targets keep counting every file: one with `wrap`, `needs` or `database`. A target with `cache-inputs = "declared"` keeps its own rule.
 - A table that cannot be read changes nothing: every file counts, as without one, and `fastgate check` says why.
 
 The table is a promise, like `cache-inputs = "declared"`: a file that a test reads and the table leaves out can change, and the target keeps its pass. Find the readers as `02_config.md` § Which packages a changed data file runs says. fastgate checks the promise three ways:
 
-- `fastgate check` stops with FG4016 on an entry that names a package or a program that no Rust target's workspace has, or a glob that matches no tracked file. It warns with FG4016 about each package that needs an entry of its own and has none.
+- `fastgate check` stops with FG4016 on an entry that names a package or a program that no Rust target's workspace has, or a glob that matches no tracked file. It warns with FG4016 about each package that needs an entry of its own and has none, and about doctests whose reads it cannot list.
 - In about one run in a hundred, fastgate runs a reused target again and compares (FG6037).
 - `--no-cache` runs everything.
 

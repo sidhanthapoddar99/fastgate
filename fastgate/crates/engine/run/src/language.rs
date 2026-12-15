@@ -63,6 +63,9 @@ pub struct PassInputs {
     /// such as a Rust package with a build script or a proc macro. A reads table narrows the key
     /// only when it holds an entry of each, the project's written promise of what it reads.
     pub promised: Vec<String>,
+    /// Why the target may read files that neither these inputs nor a reads table can list, so a
+    /// table narrows nothing for it.
+    pub unlisted: Option<String>,
 }
 
 /// Which Git-ignored files a key has to watch, such as an installed dependency or a built folder.

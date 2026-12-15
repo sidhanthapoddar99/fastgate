@@ -1,0 +1,216 @@
+//! Where a package's sources, docs and builds come from. Whatever the reads of a target cannot be
+//! listed from, the table narrows nothing for it: even an edit that no test reads runs it.
+
+use super::{READS_DATA, TABLE, kept, package, project_with, ran};
+use crate::common::Sample;
+use std::fs;
+use std::path::Path;
+
+fn write(dir: &Path, path: &str, text: &str) {
+    let path = dir.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn append(dir: &Path, path: &str, text: &str) {
+    let old = fs::read_to_string(dir.join(path)).unwrap();
+    fs::write(dir.join(path), format!("{old}{text}")).unwrap();
+}
+
+#[cfg(unix)]
+fn link(dir: &Path, path: &str, to: &str) {
+    std::os::unix::fs::symlink(to, dir.join(path)).unwrap();
+}
+
+/// After it passed and kept its pass, an edit that no test reads runs the target.
+fn narrows_nothing(sample: &Sample) {
+    ran(sample);
+    kept(sample);
+    sample.write("docs/notes.md", "other notes\n");
+    ran(sample);
+}
+
+/// A project whose target runs the doctests too, as a target without `lib` does, shaped by `shape`.
+fn doctested(shape: impl FnOnce(&Path)) -> Sample {
+    project_with(Some(TABLE), |dir| {
+        write(
+            dir,
+            "fastgate.toml",
+            "[target.rust]\nrunner = 'rust'\nbudget = '30s'\n",
+        );
+        write(dir, "docs/example.txt", "ok\n");
+        shape(dir);
+    })
+}
+
+/// A doc block that reads `path` from the file it is written in.
+fn doctest(path: &str) -> String {
+    format!(
+        "/// ```\n/// assert_eq!(include_str!(\"{path}\").trim(), \"ok\");\n/// ```\npub fn shared() {{}}\n"
+    )
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_inside_an_ignored_folder_of_a_package_narrows_nothing() {
+    let sample = project_with(Some(TABLE), |dir| {
+        append(dir, ".gitignore", "/crates/a/gen/\n");
+        fs::create_dir_all(dir.join("crates/a/gen")).unwrap();
+        link(dir, "crates/a/gen/linked_docs", "../../../docs");
+        let read = "assert!(std::path::Path::new(&format!(\"{root}/crates/a/gen/linked_docs/notes.md\")).exists());";
+        package(dir, "a", "", &format!("{READS_DATA}\n    {read}"));
+    });
+    narrows_nothing(&sample);
+}
+
+/// Gives package `a` the path package `m` outside the workspace, whose build script reads
+/// `docs/version.txt` and does not tell Cargo.
+fn with_path_package(dir: &Path) {
+    write(dir, "docs/version.txt", "1\n");
+    write(
+        dir,
+        "ext/m/Cargo.toml",
+        "[package]\nname = 'm'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    write(
+        dir,
+        "ext/m/build.rs",
+        "fn main() {\n    let version = std::fs::read_to_string(\"../../docs/version.txt\").unwrap();\n    \
+         println!(\"cargo:rustc-env=VERSION={}\", version.trim());\n    \
+         println!(\"cargo:rerun-if-changed=build.rs\");\n}\n",
+    );
+    write(
+        dir,
+        "ext/m/src/lib.rs",
+        "pub const VERSION: &str = env!(\"VERSION\");\n",
+    );
+    package(dir, "a", "", "assert_eq!(m::VERSION, \"1\");");
+    append(
+        dir,
+        "crates/a/Cargo.toml",
+        "\n[dependencies]\nm = { path = '../../ext/m' }\n",
+    );
+    write(
+        dir,
+        "Cargo.toml",
+        "[workspace]\nresolver = '3'\nmembers = ['crates/a', 'crates/b']\nexclude = ['ext']\n",
+    );
+    write(
+        dir,
+        "Cargo.lock",
+        "version = 4\n\n[[package]]\nname = 'a'\nversion = '0.1.0'\ndependencies = ['m']\n\n\
+         [[package]]\nname = 'b'\nversion = '0.1.0'\n\n[[package]]\nname = 'm'\nversion = '0.1.0'\n",
+    );
+}
+
+#[test]
+fn a_path_package_outside_the_workspace_with_a_build_script_needs_its_promise() {
+    let sample = project_with(Some(TABLE), with_path_package);
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/version.txt", "2\n");
+    ran(&sample);
+    // Its own entry promises what it reads outside its folder, so the target narrows again.
+    sample.write(".fastgate/reads.toml", &format!("{TABLE}\"m\" = []\n"));
+    ran(&sample);
+    sample.write("docs/version.txt", "3\n");
+    kept(&sample);
+}
+
+#[test]
+fn a_library_whose_source_lies_outside_its_package_narrows_nothing() {
+    let sample = doctested(|dir| {
+        package(dir, "a", &doctest("../docs/example.txt"), "");
+        let source = fs::read_to_string(dir.join("crates/a/src/lib.rs")).unwrap();
+        fs::remove_file(dir.join("crates/a/src/lib.rs")).unwrap();
+        write(dir, "shared/lib.rs", &source);
+        append(
+            dir,
+            "crates/a/Cargo.toml",
+            "\n[lib]\npath = '../../shared/lib.rs'\n",
+        );
+    });
+    narrows_nothing(&sample);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_source_file_narrows_nothing() {
+    let sample = doctested(|dir| {
+        package(dir, "a", "pub mod extra;", "");
+        // rustdoc names the file by the link, so the path climbs from the link's folder.
+        write(
+            dir,
+            "shared/extra.rs",
+            &doctest("../../../docs/example.txt"),
+        );
+        link(dir, "crates/a/src/extra.rs", "../../../shared/extra.rs");
+    });
+    narrows_nothing(&sample);
+}
+
+#[test]
+fn a_module_whose_path_is_not_a_rust_file_narrows_nothing() {
+    let sample = doctested(|dir| {
+        package(dir, "a", "#[path = \"extra.inc\"]\npub mod extra;", "");
+        write(
+            dir,
+            "crates/a/src/extra.inc",
+            &doctest("../../../docs/example.txt"),
+        );
+    });
+    narrows_nothing(&sample);
+}
+
+#[test]
+fn an_included_source_narrows_nothing() {
+    let sample = doctested(|dir| {
+        package(dir, "a", "include!(\"../../../shared/generated.rs\");", "");
+        write(dir, "shared/generated.rs", &doctest("../docs/example.txt"));
+    });
+    narrows_nothing(&sample);
+}
+
+#[test]
+fn a_doc_attribute_that_is_no_plain_string_narrows_nothing() {
+    let tops = [
+        "#![cfg_attr(doc, doc = core::include_str!(\"../../../docs/example.txt\"))]",
+        "macro_rules! documented { ($d:expr) => { #[doc = $d] pub fn made() {} }; }\ndocumented!(\"words\");",
+    ];
+    for top in tops {
+        let sample = doctested(|dir| package(dir, "a", top, ""));
+        narrows_nothing(&sample);
+    }
+}
+
+/// The causes of the reads table's findings that `fastgate check` gives, and its exit code.
+fn checked(sample: &Sample) -> (Vec<String>, i32) {
+    let out = sample.kept_command().args(["check", "--json"]).output();
+    let (found, exit) = crate::common::document(&out.expect("the binary runs"));
+    let found = found["diagnostics"].as_array().expect("diagnostics").iter();
+    let found = found.filter(|it| it["code"] == "FG4016");
+    let causes = found.map(|it| it["cause"].as_str().expect("a cause").to_owned());
+    (causes.collect(), exit)
+}
+
+#[test]
+fn the_check_reads_path_packages_outside_the_workspace_and_names_doctests_it_cannot_list() {
+    let sample = doctested(|dir| {
+        with_path_package(dir);
+        let read = "/// ```\n/// include_str!(concat!(\"x\"));\n/// ```\npub fn f() {}";
+        package(dir, "a", read, "assert_eq!(m::VERSION, \"1\");");
+        append(
+            dir,
+            "crates/a/Cargo.toml",
+            "\n[dependencies]\nm = { path = '../../ext/m' }\n",
+        );
+    });
+    let (causes, exit) = checked(&sample);
+    assert_eq!(exit, 0, "{causes:?}");
+    assert_eq!(causes.len(), 2, "{causes:?}");
+    assert!(causes[0].contains("`m` has a build script"), "{causes:?}");
+    assert!(causes[1].contains("the doctests of `a`"), "{causes:?}");
+    sample.write(".fastgate/reads.toml", &format!("{TABLE}\"m\" = []\n"));
+    let (causes, _) = checked(&sample);
+    assert_eq!(causes.len(), 1, "{causes:?}");
+}

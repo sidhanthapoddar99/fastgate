@@ -43,7 +43,8 @@ pub struct Whole {
 
 impl Whole {
     /// `opened`, when given, names the only files that count by content, for a target that no
-    /// check tool's own list describes.
+    /// check tool's own list describes. Where a link to a folder lies among the ignored files the
+    /// target sees, it leads to files that `opened` may count by name alone, so every file counts.
     pub(super) fn of(
         request: &Request<'_>,
         (derived, sees): (&Derived<'_>, Sees),
@@ -51,7 +52,6 @@ impl Whole {
         until: Instant,
         opened: Option<Opens>,
     ) -> Result<Self, Unkeyable> {
-        let opens = request.around.opens.cloned().or(opened);
         let kept = kept(request, listing)?;
         let mut refused = listing.files().refused();
         if let Some((_, why)) = refused.find(|(path, _)| kept.holds(path)) {
@@ -60,7 +60,9 @@ impl Whole {
         // A folder outside the checkout is refused, because no file there is keyed.
         let folders = super::inside(listing.files().root(), derived.folders)?;
         let wanted = wanted(request, listing, (folders, sees), until)?;
-        let opens = opens.map(|opens| {
+        let ignored = ignored(listing, wanted, until)?;
+        let opened = opened.filter(|_| ignored.folder_links.is_empty());
+        let opens = request.around.opens.cloned().or(opened).map(|opens| {
             let digest = kept.files.digest_opening(&|_| true, Some(&opens));
             (opens, digest)
         });
@@ -68,7 +70,7 @@ impl Whole {
             opens,
             kept,
             made: Made::of(request, listing)?,
-            ignored: ignored(listing, wanted, until)?,
+            ignored,
             moved: Arc::clone(listing.moved()),
         })
     }

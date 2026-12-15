@@ -4,7 +4,8 @@
 //! files from the target's folder up, and the reports of the compiler and Cargo that build it.
 //! Whatever this cannot place is an error, so the target runs fresh.
 
-mod doctests;
+pub(crate) mod doctests;
+mod listed;
 mod local;
 
 use crate::metadata::{
@@ -89,12 +90,14 @@ pub fn inputs(
         let programs: Vec<_> = found.programs.into_iter().collect();
         facts.push(("programs".to_owned(), programs.join("\n")));
     }
-    let local = local_packages(&metadata, &found.folders);
-    // The doctests' reads matter only to a key that the reads table narrows.
-    let doctests = test.runs_doctests() && root.join(fastgate_reuse::table::FILE).is_file();
-    let promised = promises(&local, doctests, &mut found.files);
+    let listed = match root.join(fastgate_reuse::table::FILE).is_file() {
+        true => listed::listed(ask, (&cwd, &manifest), test, &found.folders),
+        false => listed::Listed::default(),
+    };
+    found.files.extend(listed.files);
     Ok(PassInputs {
-        promised: promised.into_keys().collect(),
+        promised: listed.promised.into_keys().collect(),
+        unlisted: listed.unlisted,
         folders: found.folders.into_iter().collect(),
         files: found.files.into_iter().collect(),
         facts,
@@ -119,13 +122,8 @@ pub(crate) fn local_packages<'m>(
 }
 
 /// Why each package among `local` needs an entry of its own in the reads table, by its name: its
-/// build may read files that no tool names, or, when `doctests` run, its docs read a file nobody
-/// can name. The files outside the packages that their doctests read join `files`.
-pub(crate) fn promises(
-    local: &[(&Package, PathBuf)],
-    doctests: bool,
-    files: &mut BTreeSet<PathBuf>,
-) -> BTreeMap<String, &'static str> {
+/// build may read files that no tool names.
+pub(crate) fn promises(local: &[(&Package, PathBuf)]) -> BTreeMap<String, &'static str> {
     let mut why = BTreeMap::new();
     for (package, _) in local {
         for kind in package.targets.iter().flat_map(|target| &target.kind) {
@@ -135,17 +133,6 @@ pub(crate) fn promises(
                 _ => continue,
             };
             why.entry(package.name.clone()).or_insert(reason);
-        }
-    }
-    if doctests {
-        let named = local
-            .iter()
-            .map(|(package, folder)| (package.name.as_str(), folder.as_path()));
-        let reach = doctests::scan(named);
-        files.extend(reach.files);
-        for name in reach.unknown {
-            why.entry(name)
-                .or_insert("has a doctest that reads a file fastgate cannot name");
         }
     }
     why

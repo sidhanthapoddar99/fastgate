@@ -1,4 +1,6 @@
 use super::scan;
+use crate::metadata::graph::{Package, Target};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -15,71 +17,110 @@ fn checkout(lib: &str) -> (tempfile::TempDir, PathBuf) {
     (dir, root)
 }
 
-fn reach_of(root: &Path) -> (Vec<PathBuf>, Vec<String>) {
-    let folder = root.join("crates/a");
-    let reach = scan([("a", folder.as_path())]);
-    (
-        reach.files.into_iter().collect(),
-        reach.unknown.into_iter().collect(),
-    )
+/// Package `a` of `root`, whose library at `source` runs its doctests.
+fn package(root: &Path, source: &str) -> Package {
+    let target = Target {
+        src_path: root.join(source),
+        name: "a".into(),
+        kind: vec!["lib".into()],
+        required_features: Vec::new(),
+        doctest: true,
+    };
+    Package {
+        id: "a".into(),
+        name: "a".into(),
+        version: "0.1.0".into(),
+        manifest_path: root.join("crates/a/Cargo.toml"),
+        source: None,
+        dependencies: Vec::new(),
+        targets: vec![target],
+    }
+}
+
+fn reach_of(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
+    let package = package(root, "crates/a/src/lib.rs");
+    scan(&[(&package, root.join("crates/a"))])
+}
+
+fn read(path: &str) -> String {
+    format!("/// ```\n/// include_str!(\"{path}\");\n/// ```\npub fn f() {{}}\n")
 }
 
 #[test]
 fn a_doctest_that_reads_outside_its_package_counts_that_file() {
-    let (_dir, root) =
-        checkout("/// ```\n/// include_str!(\"../../../docs/x.txt\");\n/// ```\npub fn f() {}\n");
-    assert_eq!(reach_of(&root), (vec![root.join("docs/x.txt")], vec![]));
+    let (_dir, root) = checkout(&read("../../../docs/x.txt"));
+    assert_eq!(reach_of(&root), Ok([root.join("docs/x.txt")].into()));
 }
 
 #[test]
 fn a_doctest_that_reads_inside_its_package_adds_nothing() {
-    let (_dir, root) = checkout("/// ```\n/// include_str!(\"lib.rs\");\n/// ```\npub fn f() {}\n");
-    assert_eq!(reach_of(&root), (vec![], vec![]));
+    let (_dir, root) = checkout(&read("lib.rs"));
+    assert_eq!(reach_of(&root), Ok(BTreeSet::new()));
 }
 
 #[test]
-fn a_read_nobody_can_name_needs_the_package_s_promise() {
+fn a_read_nobody_can_name_cannot_be_listed() {
     let cases = [
         // No plain path.
-        "/// ```\n/// include_str!(concat!(\"../\", \"x\"));\n/// ```\npub fn f() {}\n",
+        "/// ```\n/// include_str!(concat!(\"../\", \"x\"));\n/// ```\npub fn f() {}\n".to_owned(),
         // A file that is not there.
-        "/// ```\n/// include_str!(\"../../../docs/none.txt\");\n/// ```\npub fn f() {}\n",
+        read("../../../docs/none.txt"),
         // Docs whose own blocks name a file.
-        "#![doc = include_str!(\"../../../docs/x.txt\")]\n",
-        // A module above the package's folder.
-        "#[path = \"../../../docs/m.rs\"]\nmod m;\n",
+        "#![doc = include_str!(\"../../../docs/x.txt\")]\n".to_owned(),
+        // A module above the package's folder, and one that is not among its sources.
+        "#[path = \"../../../docs/m.rs\"]\nmod m;\n".to_owned(),
+        "#[path = \"none.rs\"]\nmod m;\n".to_owned(),
     ];
     for lib in cases {
-        let (_dir, root) = checkout(lib);
+        let (_dir, root) = checkout(&lib);
         if lib.starts_with("#![doc") {
-            fs::write(
-                root.join("docs/x.txt"),
-                "```\ninclude_bytes!(\"y\");\n```\n",
-            )
-            .expect("x");
+            let docs = "```\ninclude_bytes!(\"y\");\n```\n";
+            fs::write(root.join("docs/x.txt"), docs).expect("x");
         }
-        assert_eq!(reach_of(&root).1, ["a"], "{lib}");
+        assert!(reach_of(&root).is_err(), "{lib}");
     }
+}
+
+#[test]
+fn a_module_placed_at_one_of_the_package_s_own_sources_is_read_with_them() {
+    let (_dir, root) = checkout("#[path = \"inner/m.rs\"]\nmod m;\n");
+    fs::create_dir_all(root.join("crates/a/src/inner")).expect("inner");
+    let docs = read("../../../../docs/x.txt");
+    fs::write(root.join("crates/a/src/inner/m.rs"), docs).expect("m");
+    assert_eq!(reach_of(&root), Ok([root.join("docs/x.txt")].into()));
 }
 
 #[cfg(unix)]
 #[test]
-fn a_read_through_a_link_needs_the_package_s_promise() {
-    let (_dir, root) =
-        checkout("/// ```\n/// include_str!(\"../../../linked/x.txt\");\n/// ```\npub fn f() {}\n");
+fn a_link_among_the_sources_or_on_the_way_to_a_read_cannot_be_listed() {
+    let (_dir, root) = checkout(&read("../../../linked/x.txt"));
     std::os::unix::fs::symlink(root.join("docs"), root.join("linked")).expect("link");
-    assert_eq!(reach_of(&root), (vec![], vec!["a".to_owned()]));
+    assert!(reach_of(&root).is_err());
+    let (_dir, root) = checkout("pub mod extra;\n");
+    fs::write(root.join("docs/extra.rs"), "pub fn f() {}\n").expect("extra");
+    let link = root.join("crates/a/src/extra.rs");
+    std::os::unix::fs::symlink(root.join("docs/extra.rs"), link).expect("link");
+    assert!(reach_of(&root).is_err());
+}
+
+#[test]
+fn a_library_whose_source_lies_outside_its_package_cannot_be_listed() {
+    let (_dir, root) = checkout("pub fn f() {}\n");
+    fs::create_dir_all(root.join("shared")).expect("shared");
+    fs::write(root.join("shared/lib.rs"), "pub fn f() {}\n").expect("lib");
+    let package = package(&root, "shared/lib.rs");
+    assert!(scan(&[(&package, root.join("crates/a"))]).is_err());
 }
 
 #[test]
 fn build_folders_and_other_packages_are_not_read() {
     let (_dir, root) = checkout("pub fn f() {}\n");
     let bad = "/// ```\n/// include_str!(concat!(\"x\"));\n/// ```\npub fn f() {}\n";
-    for folder in ["crates/a/target", "crates/a/nested/src"] {
+    for folder in ["crates/a/src/target", "crates/a/src/nested/src"] {
         fs::create_dir_all(root.join(folder)).expect("folder");
         fs::write(root.join(folder).join("gen.rs"), bad).expect("source");
     }
-    fs::write(root.join("crates/a/target/CACHEDIR.TAG"), "").expect("tag");
-    fs::write(root.join("crates/a/nested/Cargo.toml"), "").expect("manifest");
-    assert_eq!(reach_of(&root), (vec![], vec![]));
+    fs::write(root.join("crates/a/src/target/CACHEDIR.TAG"), "").expect("tag");
+    fs::write(root.join("crates/a/src/nested/Cargo.toml"), "").expect("manifest");
+    assert_eq!(reach_of(&root), Ok(BTreeSet::new()));
 }

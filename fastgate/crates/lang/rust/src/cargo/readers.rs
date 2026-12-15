@@ -62,9 +62,11 @@ pub fn check(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
 /// target: an error for each entry that names a package or a program no workspace holds, and a
 /// warning for each package that needs an entry of its own and has none.
 pub fn check_table(loaded: &Loaded, section: &Section) -> Vec<Diagnostic> {
-    let mut catalog = Catalog::new(&loaded.root, Vec::new(), false);
+    // The full graph, which also names the path packages outside each workspace.
+    let mut catalog = Catalog::new(&loaded.root, Vec::new(), true);
     let mut verdicts: Option<Vec<Option<String>>> = None;
     let mut promises = BTreeMap::new();
+    let mut unlisted = Vec::new();
     for (manifest, doctests) in workspaces(loaded) {
         let Some(graph) = catalog.for_manifest(manifest, true).0 else {
             return vec![Diagnostic::warning(
@@ -85,14 +87,23 @@ pub fn check_table(loaded: &Loaded, section: &Section) -> Vec<Diagnostic> {
                 .map(|(old, new)| old.and(new))
                 .collect(),
         });
-        promises.extend(graph.promises(doctests));
+        let (promised, doctests) = graph.promises(doctests);
+        promises.extend(promised);
+        unlisted.extend(doctests);
     }
     let entries = section.entries().iter().zip(verdicts.unwrap_or_default());
     let wrong = entries.filter_map(|(entry, cause)| {
         let cause = format!("`{FILE}`: {}", cause?);
         Some(Diagnostic::error(&READS_TABLE_BAD, cause).at(entry.source.clone()))
     });
-    wrong.chain(unpromised(section, &promises)).collect()
+    let unlisted = unlisted.into_iter().map(|why| {
+        let cause = format!(
+            "`{FILE}`: the table narrows no Rust target that runs these doctests, because {why}"
+        );
+        Diagnostic::warning(&READS_TABLE_BAD, cause)
+    });
+    let found = wrong.chain(unpromised(section, &promises));
+    found.chain(unlisted).collect()
 }
 
 /// The manifest of each Rust target's workspace, with whether a target of it runs doctests.

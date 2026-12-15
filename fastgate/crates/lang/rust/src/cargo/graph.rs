@@ -216,7 +216,9 @@ impl Graph {
             let name = entry.program.package()?;
             let mut packages = self.inventory.packages.iter();
             let found = packages.find(|package| {
-                package.name == name && self.inventory.workspace_members.contains(&package.id)
+                let local = package.source.is_none();
+                package.name == name
+                    && (local || self.inventory.workspace_members.contains(&package.id))
             });
             match found {
                 None => Some(format!("the workspace has no package `{name}`")),
@@ -231,8 +233,11 @@ impl Graph {
     }
 
     /// Why each path package of this workspace needs an entry of its own in the reads table, by
-    /// its name; `doctests` when a target of the workspace runs them.
-    pub(super) fn promises(&self, doctests: bool) -> BTreeMap<String, &'static str> {
+    /// its name, and, when `doctests` run, why what they read cannot all be listed.
+    pub(super) fn promises(
+        &self,
+        doctests: bool,
+    ) -> (BTreeMap<String, &'static str>, Option<String>) {
         let path_packages = self
             .inventory
             .packages
@@ -244,7 +249,8 @@ impl Graph {
         };
         let folders = path_packages.filter_map(folder).collect();
         let local = crate::pass::local_packages(&self.inventory, &folders);
-        crate::pass::promises(&local, doctests, &mut BTreeSet::new())
+        let unlisted = doctests.then(|| crate::pass::doctests::scan(&local).err());
+        (crate::pass::promises(&local), unlisted.flatten())
     }
 
     fn configured(

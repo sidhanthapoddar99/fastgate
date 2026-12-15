@@ -1,69 +1,82 @@
 //! What the doctests of a Rust source file read that no dependency file names. rustdoc builds each
-//! code block of a doc comment as a program of its own, and an `include_str!`, `include_bytes!` or
-//! `include!` there reads a file that rustc never records. Neither does rustc record the file that
+//! code block of a doc comment as a program of its own, and an `include_str!` or `include_bytes!`
+//! there reads a file that rustc never records. Neither does rustc record the file that
 //! `#[doc = include_str!(..)]` makes docs of when only rustdoc expands it, as under
-//! `#[cfg_attr(doc, ..)]`. And a `#[path]` attribute can place a module, with its doc comments,
-//! outside the folder that is searched.
+//! `#[cfg_attr(doc, ..)]`. A `#[path]` attribute or an `include!` can bring in a source, with its
+//! doc comments, from anywhere.
+//!
+//! The scan accepts only the forms it reads in full. Anything else is [`Read::Unknown`], and the
+//! caller then cannot list what the doctests read.
 
 use super::lexer::{Kind, Token, tokens};
-
-/// The macros that read a file at compile time.
-const MACROS: [&str; 3] = ["include_str", "include_bytes", "include"];
 
 /// One read that the docs of a source file make.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Read {
-    /// A doc block reads this path, relative to the source file's folder unless absolute.
+    /// A doc block reads this path with `include_str!` or `include_bytes!`, relative to the source
+    /// file's folder unless absolute.
     Doctest(String),
     /// `#[doc = include_str!(..)]` makes docs of this file, relative as for `Doctest`. Its text
     /// holds doc blocks too.
     Docs(String),
-    /// A read whose path is no plain string, or a module placed out of the source file's folder:
-    /// nobody can say what it reads.
-    Unknown,
+    /// `#[path]` at the top of the file places a module at this Rust file, below the source file's
+    /// folder.
+    Module(String),
+    /// A form the scan does not read in full, so nobody can say what it brings in.
+    Unknown(&'static str),
 }
 
 /// Whether `source` could hold a read at all: the cheap test before the lexer runs.
 pub fn mentions(source: &str) -> bool {
-    source.contains("include") || source.contains("path")
+    ["include", "path", "doc"]
+        .iter()
+        .any(|word| source.contains(word))
 }
 
 /// Every read of the docs of `source`, `None` when the text does not lex.
 pub fn reads(source: &str) -> Option<Vec<Read>> {
     let tokens = tokens(source)?;
     let mut found = Vec::new();
+    let mut depth = 0usize;
     for (at, token) in tokens.iter().enumerate() {
         match token.kind {
             Kind::Doc => found.extend(in_text(token.text(source))),
-            Kind::Ident => found.extend(attribute(source, &tokens, at)),
+            Kind::Ident => found.extend(ident(source, &tokens, at, depth)),
+            Kind::Punct('{') => depth += 1,
+            Kind::Punct('}') => depth = depth.saturating_sub(1),
             _ => {}
         }
     }
     Some(found)
 }
 
-/// Each read of a file macro in doc text: the path of each call with a plain string, `Unknown` for
-/// any other call.
+/// Each read of a file macro in doc text: the path of each `include_str!` or `include_bytes!` with
+/// a plain string, `Unknown` for an `include!` or any other call.
 pub fn in_text(text: &str) -> Vec<Read> {
     let mut found = Vec::new();
     let mut at = 0;
-    while let Some(start) = next_macro(text, at) {
-        let (name, after) = start;
+    while let Some((name, after)) = next_macro(text, at) {
         at = after;
         let rest = text[after..].trim_start();
         let Some(rest) = rest.strip_prefix('!') else {
-            // A call split before its `!` is no call that a reader sees here; a word is not one.
+            // A call split before its `!` is no call a reader sees here; the word alone is prose.
             if name != "include" && rest.is_empty() {
-                found.push(Read::Unknown);
+                found.push(Read::Unknown("a file macro split over lines"));
             }
             continue;
         };
         let rest = rest.trim_start();
         match rest.chars().next() {
-            Some('(' | '[' | '{') => found.push(call(rest).map_or(Read::Unknown, Read::Doctest)),
+            Some('(' | '[' | '{') if name == "include" => {
+                found.push(Read::Unknown("an `include!` in a doc block"));
+            }
+            Some('(' | '[' | '{') => found.push(call(rest).map_or(
+                Read::Unknown("a file macro whose path is no plain string"),
+                Read::Doctest,
+            )),
             // Prose that names the macro, such as "`include_str!` reads".
             Some(_) => {}
-            None => found.push(Read::Unknown),
+            None => found.push(Read::Unknown("a file macro split over lines")),
         }
     }
     found
@@ -78,7 +91,7 @@ fn next_macro(text: &str, mut at: usize) -> Option<(&'static str, usize)> {
         if text[..start].chars().next_back().is_some_and(word) {
             continue;
         }
-        let name = MACROS
+        let name = ["include_str", "include_bytes", "include"]
             .into_iter()
             .find(|name| text[start..].starts_with(name))?;
         let end = start + name.len();
@@ -129,68 +142,69 @@ fn literal(text: &str) -> Option<(String, &str)> {
     None
 }
 
-/// The read of the attribute part that starts at the identifier `tokens[at]`: `doc = <macro>!(..)`
-/// or `path = ".."`. `None` when it is neither.
-fn attribute(source: &str, tokens: &[Token], at: usize) -> Option<Read> {
-    let text = |offset: usize| tokens.get(at + offset).map(|token| token.text(source));
-    let punct = |offset: usize, c: char| {
-        tokens
-            .get(at + offset)
-            .is_some_and(|token| token.kind == Kind::Punct(c))
-    };
-    if !punct(1, '=') {
+/// The read that the identifier `tokens[at]` starts, at brace depth `depth`: an `include!` call,
+/// or the `doc = ..` or `path = ..` part of an attribute. `None` when it is none of them.
+fn ident(source: &str, tokens: &[Token], at: usize, depth: usize) -> Option<Read> {
+    let kind = |offset: usize| tokens.get(at + offset).map(|token| token.kind);
+    let name = tokens[at].text(source);
+    if name == "include" && kind(1) == Some(Kind::Punct('!')) {
+        return Some(Read::Unknown("an `include!`"));
+    }
+    let before = at.checked_sub(1).map(|before| tokens[before].kind);
+    let in_attribute = matches!(before, Some(Kind::Punct('[' | ',')));
+    if !in_attribute || kind(1) != Some(Kind::Punct('=')) {
         return None;
     }
-    match text(0)? {
+    match name {
         "doc" => doc_value(source, &tokens[at + 2..]),
-        "path" => {
-            let opens = at.checked_sub(1).map(|before| tokens[before].kind);
-            if !matches!(opens, Some(Kind::Punct('[' | ','))) {
-                return None;
-            }
-            let value = tokens
-                .get(at + 2)
-                .filter(|token| token.kind == Kind::Literal);
-            let value = value.and_then(|token| literal(token.text(source)));
-            let outside = |path: &str| {
-                path.starts_with('/') || path.split(['/', '\\']).any(|part| part == "..")
-            };
-            match value {
-                Some((path, "")) if !outside(&path) => None,
-                _ => Some(Read::Unknown),
-            }
-        }
+        "path" => Some(path_value(source, tokens.get(at + 2), depth)),
         _ => None,
     }
 }
 
-/// The read of the value of `doc =`, whose tokens start `rest`.
+/// The read of the value of `doc =`, whose tokens start `rest`: nothing for a plain string that
+/// names no file macro, a file for `include_str!` of a plain string, and `Unknown` for anything
+/// else, such as a macro's `$doc` or a path to `include_str!`.
 fn doc_value(source: &str, rest: &[Token]) -> Option<Read> {
-    let first = rest.first()?;
-    match first.kind {
+    let text = |at: usize| rest.get(at).map(|token| token.text(source));
+    let kind = |at: usize| rest.get(at).map(|token| token.kind);
+    match kind(0) {
         // The text of a string is read here only as written, escapes and all, so a string that
         // names a file macro at all may read a file.
-        Kind::Literal => first
-            .text(source)
-            .contains("include")
-            .then_some(Read::Unknown),
-        Kind::Ident if rest.get(1).is_some_and(|it| it.kind == Kind::Punct('!')) => {
-            let name = first.text(source);
-            let open = rest.get(2).map(|it| it.kind);
-            let value = rest.get(3).filter(|it| it.kind == Kind::Literal);
-            let close = rest.get(4).map(|it| it.kind);
-            let plain = value.and_then(|it| literal(it.text(source)));
-            match (name, open, plain, close) {
-                (
-                    "include_str",
-                    Some(Kind::Punct('(')),
-                    Some((path, "")),
-                    Some(Kind::Punct(')')),
-                ) => Some(Read::Docs(path)),
-                _ => Some(Read::Unknown),
+        Some(Kind::Literal) if !text(0)?.contains("include") => None,
+        Some(Kind::Ident) if text(0) == Some("include_str") => {
+            let plain = rest.get(3).filter(|it| it.kind == Kind::Literal);
+            let plain = plain.and_then(|it| literal(it.text(source)));
+            let call = [kind(1), kind(2), kind(4)];
+            let punct = [Kind::Punct('!'), Kind::Punct('('), Kind::Punct(')')].map(Some);
+            match plain {
+                Some((path, "")) if call == punct => Some(Read::Docs(path)),
+                _ => Some(unknown_doc()),
             }
         }
-        _ => None,
+        _ => Some(unknown_doc()),
+    }
+}
+
+fn unknown_doc() -> Read {
+    Read::Unknown("a `doc` attribute that is no plain string")
+}
+
+/// The read of the value of `path =` at brace depth `depth`: a module for a plain string that
+/// names a Rust file below the source file's folder, at the top of the file, where the path is
+/// relative to that folder. `Unknown` for any other.
+fn path_value(source: &str, value: Option<&Token>, depth: usize) -> Read {
+    let value = value.filter(|token| token.kind == Kind::Literal);
+    let value = value.and_then(|token| literal(token.text(source)));
+    let below = |path: &str| {
+        let mut parts = path.split(['/', '\\']);
+        !path.starts_with(['/', '\\']) && parts.all(|part| !part.is_empty() && part != "..")
+    };
+    match value {
+        Some((path, "")) if depth == 0 && path.ends_with(".rs") && below(&path) => {
+            Read::Module(path)
+        }
+        _ => Read::Unknown("a `#[path]` that fastgate cannot place"),
     }
 }
 
