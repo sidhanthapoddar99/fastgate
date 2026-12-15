@@ -4,9 +4,13 @@
 //! files from the target's folder up, and the reports of the compiler and Cargo that build it.
 //! Whatever this cannot place is an error, so the target runs fresh.
 
+mod doctests;
 mod local;
 
-use crate::metadata::{Query, graph::Metadata};
+use crate::metadata::{
+    Query,
+    graph::{Metadata, Package},
+};
 use fastgate_base::executable::candidates;
 use fastgate_run::language::{Ask, Ignored, PassInputs, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
@@ -85,13 +89,66 @@ pub fn inputs(
         let programs: Vec<_> = found.programs.into_iter().collect();
         facts.push(("programs".to_owned(), programs.join("\n")));
     }
+    let local = local_packages(&metadata, &found.folders);
+    // The doctests' reads matter only to a key that the reads table narrows.
+    let doctests = test.runs_doctests() && root.join(fastgate_reuse::table::FILE).is_file();
+    let promised = promises(&local, doctests, &mut found.files);
     Ok(PassInputs {
+        promised: promised.into_keys().collect(),
         folders: found.folders.into_iter().collect(),
         files: found.files.into_iter().collect(),
         facts,
         ignored: Ignored::OwnPackages,
         ..PassInputs::default()
     })
+}
+
+/// Each package of `metadata` whose folder is in `folders`, with that folder.
+pub(crate) fn local_packages<'m>(
+    metadata: &'m Metadata,
+    folders: &BTreeSet<PathBuf>,
+) -> Vec<(&'m Package, PathBuf)> {
+    let folder = |package: &'m Package| {
+        let manifest = canonical(&package.manifest_path).ok()?;
+        let folder = manifest
+            .parent()
+            .filter(|folder| folders.contains(*folder))?;
+        Some((package, folder.to_owned()))
+    };
+    metadata.packages.iter().filter_map(folder).collect()
+}
+
+/// Why each package among `local` needs an entry of its own in the reads table, by its name: its
+/// build may read files that no tool names, or, when `doctests` run, its docs read a file nobody
+/// can name. The files outside the packages that their doctests read join `files`.
+pub(crate) fn promises(
+    local: &[(&Package, PathBuf)],
+    doctests: bool,
+    files: &mut BTreeSet<PathBuf>,
+) -> BTreeMap<String, &'static str> {
+    let mut why = BTreeMap::new();
+    for (package, _) in local {
+        for kind in package.targets.iter().flat_map(|target| &target.kind) {
+            let reason = match kind.as_str() {
+                "custom-build" => "has a build script, which can read files that no tool names",
+                "proc-macro" => "is a proc macro, which can read files that no tool names",
+                _ => continue,
+            };
+            why.entry(package.name.clone()).or_insert(reason);
+        }
+    }
+    if doctests {
+        let named = local
+            .iter()
+            .map(|(package, folder)| (package.name.as_str(), folder.as_path()));
+        let reach = doctests::scan(named);
+        files.extend(reach.files);
+        for name in reach.unknown {
+            why.entry(name)
+                .or_insert("has a doctest that reads a file fastgate cannot name");
+        }
+    }
+    why
 }
 
 /// The files and folders found so far, and where each program that the settings name was found. A

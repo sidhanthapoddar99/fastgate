@@ -288,7 +288,7 @@ runner = "command"
 command = ["sh", "scripts/check-docs.sh"]
 ```
 
-By default every file of the checkout counts for a pass. A Rust project can say in `.fastgate/reads.toml` what its tests read outside their own packages. Then an edit that no test reads, such as a README or a web page, keeps every Rust pass. `fastgate check` checks the table against the workspace, and [the reuse guide](skills/fastgate/references/04_reuse.md) explains it.
+By default every file of the checkout counts for a pass. A Rust project can say in `.fastgate/reads.toml` what its tests read outside their own packages. Then an edit that no test reads, such as a README or a web page, keeps every Rust pass. A package with a build script or a proc macro needs an entry of its own there, because fastgate cannot see what those read. The files that a registry macro such as `include_dir!` reads go in the entry of the package that uses it. `fastgate check` checks the table against the workspace, and [the reuse guide](skills/fastgate/references/04_reuse.md) explains it.
 
 ## Other ways to install
 

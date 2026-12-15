@@ -274,12 +274,22 @@ impl Files {
 
     /// The folders of this checkout that its listed links lead to, relative to its top.
     pub(crate) fn linked_folders(&self) -> Vec<PathBuf> {
+        let real = self.folder_links().into_iter().map(|(_, real)| real);
+        real.collect::<BTreeSet<_>>().into_iter().collect()
+    }
+
+    /// Each listed link that leads to a folder of this checkout: where the link is, and the
+    /// folder, both relative to its top.
+    pub(crate) fn folder_links(&self) -> Vec<(PathBuf, PathBuf)> {
         let to_folder = |_: &str, seen: &Seen| seen.kind == Kind::Link && seen.behind.is_none();
         let links = self.those(to_folder).into_iter();
-        let real = links.filter_map(|link| canonical(self.root.join(link)).ok());
-        let real = real.filter(|real| real.is_dir());
-        let inside = real.filter_map(|real| Some(real.strip_prefix(&self.root).ok()?.to_owned()));
-        inside.collect::<BTreeSet<_>>().into_iter().collect()
+        let real = |link: PathBuf| {
+            let real = canonical(self.root.join(&link))
+                .ok()
+                .filter(|real| real.is_dir())?;
+            Some((link, real.strip_prefix(&self.root).ok()?.to_owned()))
+        };
+        links.filter_map(real).collect()
     }
 
     /// Every listed path, sorted, with the deleted ones.

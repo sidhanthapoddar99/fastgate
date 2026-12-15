@@ -4,9 +4,7 @@ use super::ChangedPath;
 use super::dependencies::{Dependencies, Integration, Reach, member};
 use super::scope::every;
 use crate::metadata::graph::{Metadata, Package};
-use fastgate_diag::{
-    Diagnostic, codes::select::DATA_READER_MISSING, codes::select::READS_TABLE_BAD,
-};
+use fastgate_diag::{Diagnostic, codes::select::DATA_READER_MISSING};
 use fastgate_reuse::table::{Section, Selector};
 use fastgate_workspace::config::{DataReaders, RustScope};
 use fastgate_workspace::select::{Reason, Why};
@@ -211,28 +209,42 @@ impl Graph {
             .collect()
     }
 
-    /// An error for each entry of the reads table that names a package the workspace does not
-    /// hold, or a program the package does not have.
-    pub(super) fn unknown(&self, section: &Section) -> Vec<Diagnostic> {
-        let entries = section.entries().iter();
-        entries
-            .filter_map(|entry| {
-                let name = entry.program.package()?;
-                let mut packages = self.inventory.packages.iter();
-                let found = packages.find(|package| {
-                    package.name == name && self.inventory.workspace_members.contains(&package.id)
-                });
-                let cause = match found {
-                    None => format!("the workspace has no package `{name}`"),
-                    Some(package) if !has_program(package, &entry.program) => {
-                        format!("the package `{name}` has no program `{}`", entry.program)
-                    }
-                    Some(_) => return None,
-                };
-                let cause = format!("`{}`: {cause}", fastgate_reuse::table::FILE);
-                Some(Diagnostic::error(&READS_TABLE_BAD, cause).at(entry.source.clone()))
-            })
-            .collect()
+    /// For each entry of the reads table, in order, `None` when this workspace holds what it
+    /// names, or why not: it has no such package, or the package has no such program.
+    pub(super) fn holds(&self, section: &Section) -> Vec<Option<String>> {
+        let verdict = |entry: &fastgate_reuse::table::Entry| {
+            let name = entry.program.package()?;
+            let mut packages = self.inventory.packages.iter();
+            let found = packages.find(|package| {
+                package.name == name && self.inventory.workspace_members.contains(&package.id)
+            });
+            match found {
+                None => Some(format!("the workspace has no package `{name}`")),
+                Some(package) if !has_program(package, &entry.program) => Some(format!(
+                    "the package `{name}` has no program `{}`",
+                    entry.program
+                )),
+                Some(_) => None,
+            }
+        };
+        section.entries().iter().map(verdict).collect()
+    }
+
+    /// Why each path package of this workspace needs an entry of its own in the reads table, by
+    /// its name; `doctests` when a target of the workspace runs them.
+    pub(super) fn promises(&self, doctests: bool) -> BTreeMap<String, &'static str> {
+        let path_packages = self
+            .inventory
+            .packages
+            .iter()
+            .filter(|it| it.source.is_none());
+        let folder = |package: &Package| {
+            let manifest = fastgate_base::path::canonical(&package.manifest_path).ok()?;
+            Some(manifest.parent()?.to_owned())
+        };
+        let folders = path_packages.filter_map(folder).collect();
+        let local = crate::pass::local_packages(&self.inventory, &folders);
+        crate::pass::promises(&local, doctests, &mut BTreeSet::new())
     }
 
     fn configured(

@@ -1,0 +1,337 @@
+//! Each way an edit could keep a Rust pass that a fresh run would not give, under a reads table
+//! that says the truth about the tests: the target must run again. Where the table cannot account
+//! for an input, it narrows nothing, and every file counts as it does without a table.
+
+use super::{READS_DATA, TABLE, kept, package, project_with, ran, run};
+use crate::common::Sample;
+use std::fs;
+use std::path::Path;
+
+/// A statement for package `a`'s test that fails unless the file at `path` says `ok`.
+fn reads_ok(path: &str) -> String {
+    format!(
+        "assert_eq!(std::fs::read_to_string(format!(\"{{root}}/{path}\")).unwrap().trim(), \"ok\");"
+    )
+}
+
+fn write(dir: &Path, path: &str, text: &str) {
+    let path = dir.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn ignore(dir: &Path, line: &str) {
+    let path = dir.join(".gitignore");
+    let text = fs::read_to_string(&path).unwrap();
+    fs::write(path, format!("{text}{line}\n")).unwrap();
+}
+
+#[cfg(unix)]
+fn link(dir: &Path, path: &str, to: &str) {
+    std::os::unix::fs::symlink(to, dir.join(path)).unwrap();
+}
+
+/// After an edit that breaks package `a`'s test, a run starts that test and fails.
+fn breaks_a(sample: &Sample) {
+    let (exit, report, counts) = run(sample);
+    assert_eq!(
+        counts[0], 1,
+        "a pass was kept after an edit its test reads: {report}"
+    );
+    assert_ne!(exit, 0, "{report}");
+}
+
+#[test]
+fn a_git_ignored_file_the_table_names_counts_by_content() {
+    let table = "[rust]\n\"a\" = [\"data/**\", \"fixtures/**\"]\n";
+    let sample = project_with(Some(table), |dir| {
+        ignore(dir, "/fixtures/");
+        write(dir, "fixtures/gen.json", "ok\n");
+        let body = format!("{READS_DATA}\n    {}", reads_ok("fixtures/gen.json"));
+        package(dir, "a", "", &body);
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("fixtures/gen.json", "bad\n");
+    breaks_a(&sample);
+}
+
+#[test]
+fn a_git_ignored_file_the_target_includes_counts_by_content() {
+    let sample = project_with(Some(TABLE), |dir| {
+        ignore(dir, "/generated/");
+        write(dir, "generated/schema.json", "ok\n");
+        let config = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
+                      include-ignored = ['generated/schema.json']\n";
+        write(dir, "fastgate.toml", config);
+        let body = format!("{READS_DATA}\n    {}", reads_ok("generated/schema.json"));
+        package(dir, "a", "", &body);
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("generated/schema.json", "bad\n");
+    breaks_a(&sample);
+}
+
+#[test]
+fn a_git_ignored_credential_file_the_target_includes_still_counts_by_its_size() {
+    // fastgate never opens such a file, and no test here reads it: it counts by size and time.
+    let table = "[rust]\n\"a\" = [\"data/**\", \"fixtures/**\"]\n";
+    let sample = project_with(Some(table), |dir| {
+        ignore(dir, "/fixtures/");
+        write(dir, "fixtures/.env.fixture", "one\n");
+        let config = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\
+                      include-ignored = ['fixtures/.env.fixture']\n";
+        write(dir, "fastgate.toml", config);
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("fixtures/.env.fixture", "one more\n");
+    ran(&sample);
+}
+
+#[test]
+fn a_git_ignored_table_counts_by_content() {
+    let sample = project_with(Some(TABLE), |dir| ignore(dir, "/.fastgate/"));
+    ran(&sample);
+    kept(&sample);
+    sample.write(".fastgate/reads.toml", &format!("{TABLE}# a note\n"));
+    ran(&sample);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_tracked_link_to_a_folder_inside_a_package_narrows_nothing() {
+    let sample = project_with(Some(TABLE), |dir| {
+        ignore(dir, "/shared_data/");
+        write(dir, "shared_data/gen.txt", "ok\n");
+        link(dir, "crates/a/shared", "../../shared_data");
+        let body = format!("{READS_DATA}\n    {}", reads_ok("crates/a/shared/gen.txt"));
+        package(dir, "a", "", &body);
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("shared_data/gen.txt", "bad\n");
+    breaks_a(&sample);
+    // The link leaves the target keyed by the whole checkout, so even an edit no test reads runs it.
+    sample.write("shared_data/gen.txt", "ok\n");
+    kept(&sample);
+    sample.write("docs/notes.md", "other notes\n");
+    ran(&sample);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_git_ignored_link_to_a_folder_inside_a_package_narrows_nothing() {
+    let sample = project_with(Some(TABLE), |dir| {
+        ignore(dir, "/crates/a/linked_docs");
+        write(dir, "docs/notes.md", "ok\n");
+        link(dir, "crates/a/linked_docs", "../../docs");
+        let body = format!(
+            "{READS_DATA}\n    {}",
+            reads_ok("crates/a/linked_docs/notes.md")
+        );
+        package(dir, "a", "", &body);
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/notes.md", "bad\n");
+    breaks_a(&sample);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_among_the_looks_narrows_nothing() {
+    // Only whether something is at a looked-for path counts, and its kind. A link stays a link
+    // while what it leads to comes and goes.
+    let table = "[rust]\n\"a\" = [\"data/**\"]\n\"*\" = { looks = [\".insta.yaml\"] }\n";
+    let sample = project_with(Some(table), |dir| {
+        write(dir, "config/insta.yaml", "x\n");
+        link(dir, ".insta.yaml", "config/insta.yaml");
+        let there = "assert!(std::path::Path::new(&format!(\"{root}/.insta.yaml\")).exists());";
+        package(dir, "a", "", &format!("{READS_DATA}\n    {there}"));
+    });
+    ran(&sample);
+    kept(&sample);
+    // So even an edit that no program reads runs the target.
+    sample.write("docs/notes.md", "other notes\n");
+    ran(&sample);
+    // A tracked link counts by where it leads, with or without a table.
+    let dir = sample.dir.path();
+    fs::remove_file(dir.join(".insta.yaml")).unwrap();
+    link(dir, ".insta.yaml", "config/none.yaml");
+    breaks_a(&sample);
+}
+
+/// A project whose package `a` has a doctest with `assert` around what it includes, and whose
+/// target runs the doctests: without `lib`, it runs them too.
+fn with_doctest(table: &str, assert: &str) -> Sample {
+    project_with(Some(table), |dir| {
+        write(dir, "docs/example.txt", "ok\n");
+        let config = "[target.rust]\nrunner = 'rust'\nbudget = '30s'\n";
+        write(dir, "fastgate.toml", config);
+        let doc = format!("/// ```\n/// {assert}\n/// ```\npub fn f() {{}}");
+        package(dir, "a", &doc, "");
+    })
+}
+
+#[test]
+fn a_file_a_doctest_includes_counts_by_content_and_other_edits_keep_the_pass() {
+    let assert = r#"assert_eq!(include_str!("../../../docs/example.txt").trim(), "ok");"#;
+    let sample = with_doctest(TABLE, assert);
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/example.txt", "bad\n");
+    breaks_a(&sample);
+    // Undone, the edit leaves the key of the pass.
+    sample.write("docs/example.txt", "ok\n");
+    kept(&sample);
+    sample.write("docs/notes.md", "other notes\n");
+    kept(&sample);
+}
+
+#[test]
+fn a_doctest_read_nobody_can_name_narrows_only_with_the_package_s_promise() {
+    let assert =
+        r#"assert_eq!(include_str!(concat!("../../../docs/", "example.txt")).trim(), "ok");"#;
+    let sample = with_doctest("[rust]\n\"b\" = [\"docs/included.md\"]\n", assert);
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/notes.md", "other notes\n");
+    ran(&sample);
+    // The package's own entry says what its docs read, so the target narrows again.
+    let promise = "[rust]\n\"a\" = [\"docs/example.txt\"]\n\"b\" = [\"docs/included.md\"]\n";
+    sample.write(".fastgate/reads.toml", promise);
+    ran(&sample);
+    sample.write("docs/notes.md", "more notes\n");
+    kept(&sample);
+    sample.write("docs/example.txt", "bad\n");
+    breaks_a(&sample);
+}
+
+/// Package `a` with a build script that reads `docs/version.txt`, outside its folder, and does not
+/// tell Cargo: Cargo builds it again only for an edit inside the package.
+fn built_from_outside(table: &str) -> Sample {
+    project_with(Some(table), |dir| {
+        write(dir, "docs/version.txt", "1\n");
+        write(
+            dir,
+            "crates/a/build.rs",
+            "fn main() {\n    let version = std::fs::read_to_string(\"../../docs/version.txt\").unwrap();\n    \
+             println!(\"cargo:rustc-env=VERSION={}\", version.trim());\n    \
+             println!(\"cargo:rerun-if-changed=build.rs\");\n}\n",
+        );
+        package(dir, "a", "", "assert_eq!(env!(\"VERSION\"), \"1\");");
+    })
+}
+
+#[test]
+fn a_build_script_without_its_own_entry_narrows_nothing() {
+    let sample = built_from_outside("[rust]\n\"b\" = [\"docs/included.md\"]\n");
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/version.txt", "2\n");
+    ran(&sample);
+    // Its own entry is the project's promise that it reads nothing outside its folder, so the
+    // target narrows again, and an edit there keeps the pass.
+    sample.write(
+        ".fastgate/reads.toml",
+        "[rust]\n\"a\" = []\n\"b\" = [\"docs/included.md\"]\n",
+    );
+    ran(&sample);
+    sample.write("docs/version.txt", "3\n");
+    kept(&sample);
+}
+
+#[test]
+fn a_local_proc_macro_without_its_own_entry_narrows_nothing() {
+    let sample = project_with(Some("[rust]\n\"a\" = [\"data/**\"]\n"), |dir| {
+        write(dir, "docs/version.txt", "1\n");
+        write(
+            dir,
+            "crates/m/Cargo.toml",
+            "[package]\nname = 'm'\nversion = '0.1.0'\nedition = '2024'\n\n[lib]\nproc-macro = true\n",
+        );
+        write(
+            dir,
+            "crates/m/src/lib.rs",
+            "extern crate proc_macro;\nuse proc_macro::TokenStream;\n\n#[proc_macro]\npub fn version(_: TokenStream) -> TokenStream {\n    \
+             let text = std::fs::read_to_string(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/version.txt\")).unwrap();\n    \
+             format!(\"{:?}\", text.trim()).parse().unwrap()\n}\n",
+        );
+        package(dir, "a", "", "assert_eq!(m::version!(), \"1\");");
+        let manifest = dir.join("crates/a/Cargo.toml");
+        let text = fs::read_to_string(&manifest).unwrap();
+        fs::write(
+            manifest,
+            format!("{text}\n[dependencies]\nm = {{ path = '../m' }}\n"),
+        )
+        .unwrap();
+        write(
+            dir,
+            "Cargo.toml",
+            "[workspace]\nresolver = '3'\nmembers = ['crates/a', 'crates/b', 'crates/m']\n",
+        );
+        write(
+            dir,
+            "Cargo.lock",
+            "version = 4\n\n[[package]]\nname = 'a'\nversion = '0.1.0'\ndependencies = ['m']\n\n\
+             [[package]]\nname = 'b'\nversion = '0.1.0'\n\n[[package]]\nname = 'm'\nversion = '0.1.0'\n",
+        );
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/version.txt", "2\n");
+    ran(&sample);
+}
+
+#[test]
+fn the_check_names_a_promise_that_is_missing_and_reads_every_workspace() {
+    let sample = built_from_outside("[rust]\n\"c\" = [\"data/**\"]\n\"nobody\" = [\"data/**\"]\n");
+    let dir = sample.dir.path();
+    write(
+        dir,
+        "other/Cargo.toml",
+        "[workspace]\nresolver = '3'\nmembers = ['c']\n",
+    );
+    write(
+        dir,
+        "other/Cargo.lock",
+        "version = 4\n\n[[package]]\nname = 'c'\nversion = '0.1.0'\n",
+    );
+    write(
+        dir,
+        "other/c/Cargo.toml",
+        "[package]\nname = 'c'\nversion = '0.1.0'\nedition = '2024'\n",
+    );
+    write(dir, "other/c/src/lib.rs", "#[test]\nfn c() {}\n");
+    let config = "[target.rust]\nrunner = 'rust'\nlib = true\nbudget = '30s'\n\n\
+                  [target.other]\nrunner = 'rust'\nmanifest = 'other/Cargo.toml'\nlib = true\nbudget = '30s'\n";
+    write(dir, "fastgate.toml", config);
+    crate::common::commit(dir, "a second workspace");
+    let out = sample
+        .kept_command()
+        .args(["check", "--json"])
+        .output()
+        .expect("the binary runs");
+    let (found, exit) = crate::common::document(&out);
+    assert_eq!(exit, 2, "{found}");
+    let causes: Vec<String> = found["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|it| it["code"] == "FG4016")
+        .map(|it| it["cause"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(causes.len(), 2, "{causes:?}");
+    assert!(
+        causes.iter().any(|it| it.contains("no package `nobody`")),
+        "{causes:?}"
+    );
+    assert!(
+        causes
+            .iter()
+            .any(|it| it.contains("`a` has a build script")),
+        "{causes:?}"
+    );
+}

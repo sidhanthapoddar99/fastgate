@@ -80,7 +80,6 @@ fn what_the_table_cannot_promise_is_an_error() {
             "[rust]\n\"a\" = { reads = [\"x\"], writes = [\"y\"] }\n",
             "is no key",
         ),
-        ("[rust]\n\"a\" = []\n", "names nothing"),
         ("[rust]\n\"a\" = \"docs/**\"\n", "a list of globs"),
         ("[rust]\n\"a\" = [1]\n", "a list of strings"),
         ("rust = 1\n", "a table of programs"),

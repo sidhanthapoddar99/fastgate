@@ -3,7 +3,7 @@
 //! files of the target's packages, the files its build named, and those the table names. Any other
 //! file counts by its name, so adding or removing one still runs the target.
 
-use crate::table::{FILE, Language, Section, Table};
+use crate::table::{FILE, Language, Section, Selector, Table};
 use fastgate_diag::Location;
 use std::path::Path;
 
@@ -16,10 +16,13 @@ pub struct Reads<'t> {
 }
 
 /// What the programs of a target of `language` read, `None` when the table says nothing about the
-/// language or one of its programs may read any file, so the whole checkout counts.
-pub fn reads(table: &Table, language: Language) -> Option<Reads<'_>> {
+/// language, one of its programs may read any file, or a package in `promised` has no entry of its
+/// own, so the whole checkout counts. `promised` names the target's packages whose build may read
+/// files that no tool names, such as a Rust package with a build script or a proc macro: only the
+/// project can say what they read, even nothing, so each needs its own entry.
+pub fn reads<'t>(table: &'t Table, language: Language, promised: &[String]) -> Option<Reads<'t>> {
     let section: &Section = table.section(language)?;
-    if section.reads_everything() {
+    if section.reads_everything() || !missing(section, promised).is_empty() {
         return None;
     }
     let mut globs = vec![(FILE.to_owned(), None)];
@@ -37,22 +40,46 @@ pub fn reads(table: &Table, language: Language) -> Option<Reads<'_>> {
     Some(Reads { globs, looks })
 }
 
+/// The packages in `promised` that `section` holds no entry of their own for.
+pub fn missing<'p>(section: &Section, promised: &'p [String]) -> Vec<&'p str> {
+    let own = |name: &&String| {
+        let mut entries = section.entries().iter();
+        entries.any(|entry| entry.program == Selector::Package((*name).clone()))
+    };
+    promised
+        .iter()
+        .filter(|name| !own(name))
+        .map(String::as_str)
+        .collect()
+}
+
 /// What is at each path that a program looks for, one line each, for the key. Only whether
-/// something is there counts, and what kind of thing it is.
-pub fn looked(root: &Path, looks: &[&str]) -> String {
+/// something is there counts, and what kind of thing it is. `None` when a path, or a folder on
+/// the way to it, is a link, or what is there cannot be read, because what a program finds there
+/// could then change while the kind stays: such a table narrows nothing.
+pub fn looked(root: &Path, looks: &[&str]) -> Option<String> {
+    let top = std::fs::canonicalize(root).ok()?;
     let mut lines = String::new();
     for path in looks {
+        let path = Path::new(path);
+        if let Some(parent) = path.parent().filter(|it| !it.as_os_str().is_empty()) {
+            match std::fs::canonicalize(root.join(parent)) {
+                Ok(real) if real != top.join(parent) => return None,
+                Err(why) if why.kind() != std::io::ErrorKind::NotFound => return None,
+                _ => {}
+            }
+        }
         let kind = match std::fs::symlink_metadata(root.join(path)) {
-            Ok(meta) if meta.file_type().is_symlink() => "link",
+            Ok(meta) if meta.file_type().is_symlink() => return None,
             Ok(meta) if meta.is_dir() => "folder",
             Ok(meta) if meta.is_file() => "file",
             Ok(_) => "other",
             Err(why) if why.kind() == std::io::ErrorKind::NotFound => "absent",
-            Err(_) => "unreadable",
+            Err(_) => return None,
         };
-        lines.push_str(&format!("{path}: {kind}\n"));
+        lines.push_str(&format!("{}: {kind}\n", path.display()));
     }
-    lines
+    Some(lines)
 }
 
 #[cfg(test)]
@@ -70,12 +97,12 @@ mod tests {
         let table = table(
             "[rust]\n\"a\" = [\"x/**\"]\n\"b\" = { reads = [\"y\"], looks = [\".git\", \".git\"] }\n",
         );
-        let found = reads(&table, Language::Rust).expect("narrowed");
+        let found = reads(&table, Language::Rust, &[]).expect("narrowed");
         let globs: Vec<_> = found.globs.iter().map(|(glob, _)| glob.as_str()).collect();
         assert_eq!(globs, [FILE, "x/**", "y"]);
         assert_eq!(found.looks, [".git"]);
         assert!(
-            reads(&table, Language::Go).is_none(),
+            reads(&table, Language::Go, &[]).is_none(),
             "no section, no narrowing"
         );
     }
@@ -83,7 +110,19 @@ mod tests {
     #[test]
     fn a_program_that_reads_anything_keeps_the_whole_checkout() {
         let table = table("[rust]\n\"a\" = [\"x/**\"]\n\"tool\" = [\"**\"]\n");
-        assert!(reads(&table, Language::Rust).is_none());
+        assert!(reads(&table, Language::Rust, &[]).is_none());
+    }
+
+    #[test]
+    fn a_package_whose_build_reads_alone_narrows_only_with_an_entry_of_its_own() {
+        let promised = ["gen".to_owned()];
+        let table_of = |text: &str| table(text);
+        let others = table_of("[rust]\n\"a\" = [\"x/**\"]\n\"gen --lib\" = [\"y\"]\n");
+        assert!(reads(&others, Language::Rust, &promised).is_none());
+        let own = table_of("[rust]\n\"a\" = [\"x/**\"]\n\"gen\" = []\n");
+        let found = reads(&own, Language::Rust, &promised).expect("promised");
+        let globs: Vec<_> = found.globs.iter().map(|(glob, _)| glob.as_str()).collect();
+        assert_eq!(globs, [FILE, "x/**"]);
     }
 
     #[test]
@@ -91,13 +130,27 @@ mod tests {
         let folder = tempfile::tempdir().expect("folder");
         std::fs::create_dir(folder.path().join("d")).expect("d");
         std::fs::write(folder.path().join("f"), "text").expect("f");
-        let lines = looked(folder.path(), &["d", "f", "gone"]);
+        let lines = looked(folder.path(), &["d", "f", "gone"]).expect("no links");
         assert_eq!(lines, "d: folder\nf: file\ngone: absent\n");
         std::fs::write(folder.path().join("f"), "other text").expect("f");
         assert_eq!(
             looked(folder.path(), &["d", "f", "gone"]),
-            lines,
+            Some(lines),
             "content does not count"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_on_the_way_to_what_is_looked_for_gives_no_answer() {
+        let folder = tempfile::tempdir().expect("folder");
+        let root = folder.path();
+        std::fs::create_dir(root.join("d")).expect("d");
+        std::os::unix::fs::symlink("d", root.join("to-d")).expect("a link to a folder");
+        std::os::unix::fs::symlink("nowhere", root.join("dangling")).expect("a dangling link");
+        assert!(looked(root, &["dangling"]).is_none());
+        assert!(looked(root, &["to-d"]).is_none());
+        assert!(looked(root, &["to-d/x.yaml"]).is_none());
+        assert!(looked(root, &["d/x.yaml", "absent/x.yaml"]).is_some());
     }
 }

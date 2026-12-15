@@ -187,6 +187,7 @@ impl Reader<'_> {
             mut facts,
             python,
             ignored,
+            promised,
         } = match check {
             Some(check) => check.inputs.clone(),
             None => self
@@ -201,13 +202,8 @@ impl Reader<'_> {
         let alone = check.is_none() && auto && beside_it.is_empty() && run.wrap.is_empty();
         let table = self.reads.filter(|_| alone);
         let narrowed = table.is_some_and(|table| {
-            narrow(
-                table,
-                loaded,
-                &run.kind,
-                &ignored,
-                (&mut beside, &mut facts),
-            )
+            let target = (&run.kind, &ignored, promised.as_slice());
+            narrow(table, loaded, target, (&mut beside, &mut facts))
         });
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let which = around::which(self.answers, cwd, (environment, launched));
@@ -352,11 +348,13 @@ impl Reader<'_> {
 fn narrow(
     table: &Table,
     loaded: &Loaded,
-    kind: &RunKind,
-    ignored: &Ignored,
+    (kind, ignored, promised): (&RunKind, &Ignored, &[String]),
     (beside, facts): (&mut Beside, &mut Vec<(String, String)>),
 ) -> bool {
-    let Some(read) = table_reads(table, kind, ignored) else {
+    let Some(read) = table_reads(table, kind, ignored, promised) else {
+        return false;
+    };
+    let Some(looked) = looked(&loaded.root, &read.looks) else {
         return false;
     };
     let pattern = |(glob, source): &(String, Option<&Location>)| Pattern {
@@ -366,19 +364,24 @@ fn narrow(
             .unwrap_or_else(|| Location::file(&loaded.root)),
     };
     beside.reads.extend(read.globs.iter().map(pattern));
-    facts.push(("looks".into(), looked(&loaded.root, &read.looks)));
+    facts.push(("looks".into(), looked));
     true
 }
 
 /// What the reads table says a target of `kind` reads, when its language names what its programs
 /// are built from and keeps each program to its own packages' ignored files. A target with a test
 /// database also reads what builds the database, which the table does not describe.
-fn table_reads<'t>(table: &'t Table, kind: &RunKind, ignored: &Ignored) -> Option<Reads<'t>> {
+fn table_reads<'t>(
+    table: &'t Table,
+    kind: &RunKind,
+    ignored: &Ignored,
+    promised: &[String],
+) -> Option<Reads<'t>> {
     let language = match kind {
         RunKind::Rust(rust) if rust.database.is_none() => Language::Rust,
         _ => return None,
     };
     matches!(ignored, Ignored::OwnPackages)
-        .then(|| fastgate_reuse::whole::reads(table, language))
+        .then(|| fastgate_reuse::whole::reads(table, language, promised))
         .flatten()
 }

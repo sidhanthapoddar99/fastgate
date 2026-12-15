@@ -7,31 +7,40 @@ use super::rust::run_targets;
 use crate::common::{Sample, assert_reused, commit, document};
 use serde_json::Value;
 use std::fs;
+use std::path::Path;
 
-/// Each package's test counts its runs in a file Git never lists. Package `a` reads a data file
-/// outside its own folder and fails when it does not say `ok`.
+mod findings;
+
+/// Writes the package `name` into the workspace at `dir`: its test counts its runs in a file Git
+/// never lists, with `top` above it and `body` inside it, where `root` is the workspace's folder.
+fn package(dir: &Path, name: &str, top: &str, body: &str) {
+    let folder = dir.join("crates").join(name);
+    fs::create_dir_all(folder.join("src")).unwrap();
+    let manifest = format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n");
+    fs::write(folder.join("Cargo.toml"), manifest).unwrap();
+    let test = format!(
+        "{top}\n#[test]\nfn counted() {{\n    use std::io::Write;\n    let root = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../..\");\n    \
+         let mut file = std::fs::OpenOptions::new().create(true).append(true)\n        \
+         .open(format!(\"{{root}}/.git/ran-{name}\")).unwrap();\n    file.write_all(b\"ran\\n\").unwrap();\n    {body}\n}}\n"
+    );
+    fs::write(folder.join("src/lib.rs"), test).unwrap();
+}
+
+/// Package `a` reads a data file outside its own folder and fails when it does not say `ok`.
+const READS_DATA: &str = "assert_eq!(std::fs::read_to_string(format!(\"{root}/data/input.txt\")).unwrap().trim(), \"ok\");";
+
 fn project(table: Option<&str>) -> Sample {
+    project_with(table, |_| {})
+}
+
+/// The fixture, shaped further by `shape` before its first commit.
+fn project_with(table: Option<&str>, shape: impl FnOnce(&Path)) -> Sample {
     let sample = Sample::new();
     let dir = sample.dir.path();
-    let package = |name: &str, top: &str, body: &str| {
-        let folder = dir.join("crates").join(name);
-        fs::create_dir_all(folder.join("src")).unwrap();
-        let manifest = format!("[package]\nname = '{name}'\nversion = '0.1.0'\nedition = '2024'\n");
-        fs::write(folder.join("Cargo.toml"), manifest).unwrap();
-        let test = format!(
-            "{top}\n#[test]\nfn counted() {{\n    use std::io::Write;\n    let root = concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../..\");\n    \
-             let mut file = std::fs::OpenOptions::new().create(true).append(true)\n        \
-             .open(format!(\"{{root}}/.git/ran-{name}\")).unwrap();\n    file.write_all(b\"ran\\n\").unwrap();\n    {body}\n}}\n"
-        );
-        fs::write(folder.join("src/lib.rs"), test).unwrap();
-    };
-    package(
-        "a",
-        "",
-        "assert_eq!(std::fs::read_to_string(format!(\"{root}/data/input.txt\")).unwrap().trim(), \"ok\");",
-    );
+    package(dir, "a", "", READS_DATA);
     // Package `b` is built from a document outside every package, which only the compiler names.
     package(
+        dir,
         "b",
         "const DOC: &str = include_str!(\"../../../docs/included.md\");",
         "assert_eq!(DOC.trim(), \"ok\");",
@@ -61,6 +70,7 @@ fn project(table: Option<&str>) -> Sample {
         fs::create_dir_all(dir.join(".fastgate")).unwrap();
         fs::write(dir.join(".fastgate/reads.toml"), table).unwrap();
     }
+    shape(dir);
     commit(dir, "reads table fixture");
     sample
 }

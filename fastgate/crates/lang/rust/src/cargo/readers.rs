@@ -6,11 +6,13 @@ use super::scope::{automatic_scope, data_readers};
 use fastgate_diag::{
     Diagnostic, codes::select::DATA_READER_MISSING, codes::select::READS_TABLE_BAD,
 };
-use fastgate_reuse::table::Section;
+use fastgate_reuse::table::{FILE, Section};
 use fastgate_workspace::config::{DataReaders, Loaded};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::Read;
+use std::path::Path;
 
 /// One change in this many runs every package, so a reader that nobody named fails there.
 const ONE_IN: u64 = 100;
@@ -56,33 +58,70 @@ pub fn check(loaded: &Loaded, tracked: &[String]) -> Vec<Diagnostic> {
     found
 }
 
-/// What `fastgate check` finds in the reads table's Rust section: entries that name a package or
-/// a program that the workspace of some Rust target does not hold.
+/// What `fastgate check` finds in the reads table's Rust section, over the workspace of every Rust
+/// target: an error for each entry that names a package or a program no workspace holds, and a
+/// warning for each package that needs an entry of its own and has none.
 pub fn check_table(loaded: &Loaded, section: &Section) -> Vec<Diagnostic> {
     let mut catalog = Catalog::new(&loaded.root, Vec::new(), false);
-    let manifests: std::collections::BTreeSet<_> = loaded
-        .config
-        .runs
-        .values()
-        .filter_map(|run| match &run.kind {
-            fastgate_workspace::config::RunKind::Rust(rust) => Some(&rust.build.manifest_declared),
-            _ => None,
-        })
-        .collect();
-    let Some(manifest) = manifests.first() else {
-        return Vec::new();
-    };
-    match catalog.for_manifest(manifest, true).0 {
-        Some(graph) => graph.unknown(section),
-        None => vec![Diagnostic::warning(
-            &READS_TABLE_BAD,
-            format!(
-                "the programs in the `[rust]` section of `{}` were not checked, because Cargo did \
-                 not list the packages",
-                fastgate_reuse::table::FILE
-            ),
-        )],
+    let mut verdicts: Option<Vec<Option<String>>> = None;
+    let mut promises = BTreeMap::new();
+    for (manifest, doctests) in workspaces(loaded) {
+        let Some(graph) = catalog.for_manifest(manifest, true).0 else {
+            return vec![Diagnostic::warning(
+                &READS_TABLE_BAD,
+                format!(
+                    "the programs in the `[rust]` section of `{FILE}` were not checked, because \
+                     Cargo did not list the packages"
+                ),
+            )];
+        };
+        let next = graph.holds(section);
+        // An entry is wrong only when no workspace holds what it names.
+        verdicts = Some(match verdicts {
+            None => next,
+            Some(old) => old
+                .into_iter()
+                .zip(next)
+                .map(|(old, new)| old.and(new))
+                .collect(),
+        });
+        promises.extend(graph.promises(doctests));
     }
+    let entries = section.entries().iter().zip(verdicts.unwrap_or_default());
+    let wrong = entries.filter_map(|(entry, cause)| {
+        let cause = format!("`{FILE}`: {}", cause?);
+        Some(Diagnostic::error(&READS_TABLE_BAD, cause).at(entry.source.clone()))
+    });
+    wrong.chain(unpromised(section, &promises)).collect()
+}
+
+/// The manifest of each Rust target's workspace, with whether a target of it runs doctests.
+fn workspaces(loaded: &Loaded) -> BTreeMap<&Path, bool> {
+    let mut manifests = BTreeMap::<&Path, bool>::new();
+    for run in loaded.config.runs.values() {
+        if let fastgate_workspace::config::RunKind::Rust(rust) = &run.kind {
+            let doctests = manifests.entry(&rust.build.manifest_declared).or_default();
+            *doctests |= rust.runs_doctests();
+        }
+    }
+    manifests
+}
+
+/// A warning for each package in `promises` that `section` holds no entry of its own for, given
+/// with why it needs one.
+fn unpromised(section: &Section, promises: &BTreeMap<String, &str>) -> Vec<Diagnostic> {
+    let names: Vec<String> = promises.keys().cloned().collect();
+    let missing = fastgate_reuse::whole::missing(section, &names);
+    let warning = |name: &str| {
+        let cause = format!(
+            "`{FILE}`: the package `{name}` {}, so the table narrows no target that builds it \
+             until it holds an entry of its own for `{name}`, the promise of what it reads \
+             outside its folder, even `\"{name}\" = []`",
+            promises[name]
+        );
+        Diagnostic::warning(&READS_TABLE_BAD, cause)
+    };
+    missing.into_iter().map(warning).collect()
 }
 
 /// An error for each glob that matches no tracked and no changed file. A change that removes the

@@ -176,8 +176,7 @@ impl RustRunner<'_> {
         let compiler_cell = std::sync::OnceLock::new();
         let (automatic_docs, doc_packages, profile_config) = {
             let _plan = fastgate_base::trace::target_span("build_plan", ctx.target);
-            let automatic_docs = (self.settings.doc_only
-                || self.settings.build.targets.is_default())
+            let automatic_docs = self.settings.runs_doctests()
                 && !matches!(self.schedule, Schedule::Around(_))
                 && !matches!(filter, Some(Filter::Case(id)) if !is_doc(id));
             let doc_packages = if automatic_docs {

@@ -228,14 +228,9 @@ fn entry(
     };
     let reads = words(reads, "reads", glob);
     let looks = words(looks, "looks", look);
+    // An entry that names nothing is the promise that its program reads only its own folder,
+    // which a package whose build reads files on its own has to write down.
     match (reads, looks) {
-        (Ok(reads), Ok(looks)) if reads.is_empty() && looks.is_empty() => {
-            fault(
-                "the entry names nothing; remove it, because its program reads only its own folder"
-                    .into(),
-            );
-            None
-        }
         (Ok(reads), Ok(looks)) => Some(Entry {
             program,
             reads,

@@ -273,8 +273,9 @@ pub fn collect_shared_verdict(
 }
 
 /// What counts by content for a target keyed `Narrowed`: the files `Declared` lists, and every
-/// file below the folders its language derives, ignored ones too. `None` where they cannot be
-/// listed, so the whole checkout counts.
+/// file below the folders its language derives. `None` where they cannot be listed, or where a
+/// listed link to a folder sits in one of those folders, leads into one or holds one, so the
+/// whole checkout counts.
 fn narrowed(
     request: &Request<'_>,
     derived: &Derived<'_>,
@@ -283,6 +284,18 @@ fn narrowed(
 ) -> Option<Opens> {
     let files = declared(request, derived, listing, until).ok()?;
     let folders = inside(listing.root(), derived.folders).ok()?;
+    let prefix = Path::new(&listing.place.repo.prefix);
+    let related = |one: &Path, other: &Path| one.starts_with(other) || other.starts_with(one);
+    let linked = |(link, real): &(PathBuf, PathBuf)| {
+        let near = |folder: &PathBuf| {
+            let folder = prefix.join(folder);
+            related(link, &folder) || related(real, &folder)
+        };
+        folders.iter().any(near)
+    };
+    if listing.files().folder_links().iter().any(linked) {
+        return None;
+    }
     let within = crate::files::Within::new(&listing.place.repo.prefix, folders, files);
     Some(Opens {
         within: Some(within),

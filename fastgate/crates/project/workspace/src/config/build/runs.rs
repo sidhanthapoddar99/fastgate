@@ -242,6 +242,14 @@ pub struct RustTest {
     pub data_readers: Option<DataReaders>,
 }
 
+impl RustTest {
+    /// Whether the target runs the doctests of its packages, unless a filter or a schedule leaves
+    /// them out.
+    pub fn runs_doctests(&self) -> bool {
+        self.doc_only || self.build.targets.is_default()
+    }
+}
+
 /// A checked Cargo selection for an affected Rust target.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
 pub enum RustScope {

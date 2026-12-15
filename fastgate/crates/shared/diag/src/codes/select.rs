@@ -142,7 +142,10 @@ so an edit that no program reads keeps every pass. A table fastgate cannot read,
 names no program or matches no tracked file, may leave out a file that a program reads, so the check \
 stops on it. Until it is fixed, a run counts every file of the checkout, as without a table. Correct \
 the entry that the message names, or remove it when nothing reads those files any more. A program \
-whose reads nobody can list gets `reads = [\"**\"]`.",
+whose reads nobody can list gets `reads = [\"**\"]`. A package whose build can read files that no \
+tool names, through a build script, a proc macro or a doctest that includes a path fastgate cannot \
+name, needs an entry of its own, even an empty one, which promises what it reads. Until it has one, \
+the table narrows no target that builds it, and the check warns.",
     next: Some("fastgate check"),
 };
 

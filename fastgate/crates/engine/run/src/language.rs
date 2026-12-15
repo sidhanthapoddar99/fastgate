@@ -59,6 +59,10 @@ pub struct PassInputs {
     pub python: Option<PathBuf>,
     /// Which files that Git ignores the target can read.
     pub ignored: Ignored,
+    /// The target's own packages whose build may read files that the build tool does not name,
+    /// such as a Rust package with a build script or a proc macro. A reads table narrows the key
+    /// only when it holds an entry of each, the project's written promise of what it reads.
+    pub promised: Vec<String>,
 }
 
 /// Which Git-ignored files a key has to watch, such as an installed dependency or a built folder.

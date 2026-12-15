@@ -59,7 +59,7 @@ impl Whole {
         }
         // A folder outside the checkout is refused, because no file there is keyed.
         let folders = super::inside(listing.files().root(), derived.folders)?;
-        let wanted = wanted(request, listing, (folders, sees), opens.as_ref(), until)?;
+        let wanted = wanted(request, listing, (folders, sees), until)?;
         let opens = opens.map(|opens| {
             let digest = kept.files.digest_opening(&|_| true, Some(&opens));
             (opens, digest)
@@ -250,7 +250,6 @@ fn wanted(
     request: &Request<'_>,
     listing: &Listing<'_>,
     (folders, sees): (Vec<PathBuf>, Sees),
-    opens: Option<&Opens>,
     until: Instant,
 ) -> Result<Wanted, Unkeyable> {
     let target = |name: &&str| request.project.target.get(*name);
@@ -292,7 +291,9 @@ fn wanted(
         reads: reads(request),
         whole,
         made: request.around.made.to_vec(),
-        opens: opens.cloned(),
+        // Only a check tool's own list narrows what ignored files count. A target narrowed by
+        // the reads table keys them as `Whole` does, because the table cannot list them all.
+        opens: tool.cloned(),
     })
 }
 
