@@ -174,6 +174,17 @@ impl Launcher {
         self.isolated_environment
     }
 
+    /// A variable of the environment the child processes get: the configured one, else
+    /// fastgate's own unless the launcher isolates them from it.
+    pub fn variable(&self, name: &str) -> Option<String> {
+        let own = self.configured_environment(name).map(str::to_owned);
+        own.or_else(|| {
+            std::env::var(name)
+                .ok()
+                .filter(|_| !self.isolated_environment)
+        })
+    }
+
     /// The environment a tool sees before a command wrapper can change it.
     pub fn tool_environment(
         &self,

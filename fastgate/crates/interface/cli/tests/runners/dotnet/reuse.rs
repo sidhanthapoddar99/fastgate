@@ -99,3 +99,22 @@ fn a_floating_version_runs_fresh_and_says_why() {
     assert!(!reused(&project, dir));
     assert!(reused(&project, dir));
 }
+
+/// The build reads each file the variable names, so their content holds the pass, and a file that
+/// is not there yet holds it too.
+#[test]
+fn the_files_a_target_adds_after_the_sdk_hold_its_pass() {
+    let project = passing();
+    let dir = project.sample.dir.path();
+    let beside = tempfile::tempdir().expect("a folder");
+    let theirs = beside.path().join("their.targets");
+    let named = format!("env = {{ {AFTER_SDK} = '{}', ", theirs.display());
+    project.configure("env = { ", &named);
+    assert!(!reused(&project, dir));
+    assert!(reused(&project, dir));
+    std::fs::write(&theirs, "<Project/>").expect("a file");
+    assert!(!reused(&project, dir), "the file came");
+    assert!(reused(&project, dir));
+    std::fs::write(&theirs, "<Project><Target Name='X' /></Project>").expect("a file");
+    assert!(!reused(&project, dir), "the file changed");
+}

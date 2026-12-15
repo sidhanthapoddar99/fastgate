@@ -11,7 +11,7 @@ mod stop;
 
 use crate::Folder;
 use crate::env::Search;
-use crate::process::{Bench, Job, Outcome, Ran, variable};
+use crate::process::{Bench, Job, Outcome, Ran};
 use crate::records::Records;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{
@@ -119,7 +119,7 @@ impl PytestRunner<'_> {
         tally: &mut Tally<'_>,
     ) -> fastgate_diag::Result<()> {
         let (var, ask) = (
-            |name: &str| variable(ctx.launcher, name),
+            |name: &str| ctx.launcher.variable(name),
             |query: &ToolQuery| ask(ctx, query),
         );
         let search = Search::of(self.suite, ctx.run, ctx.root, &var, &ask);

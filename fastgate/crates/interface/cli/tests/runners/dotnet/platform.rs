@@ -75,6 +75,23 @@ fn modules_that_pick_one_file_name_keep_their_reports_apart() {
     says(&doc, "2 tests ran, and the reports hold 0");
 }
 
+/// In strict mode the tests get none of fastgate's own variables, so no file that fastgate's own
+/// variable names joins the ones the SDK reads.
+#[test]
+fn a_strict_target_adds_no_file_that_fastgates_own_variable_names() {
+    let project = project("", r#","xunit.v3.core/2.0.0":{}"#);
+    project.configure("reuse = true\n", "reuse = true\nenv-mode = 'strict'\n");
+    project.reports("A", A, &[("Adds", "Passed")]);
+    project.ends(0, "Test run summary: Passed!\n  total: 1\n");
+    let args = ["run", "net", "--no-fail-fast"];
+    let (doc, out) = project
+        .sample
+        .json_env(&args, &[LIGHT_JOBS, (AFTER_SDK, "/their.targets")]);
+    assert_eq!(code(&out), 0, "{doc:#}");
+    let files = project.saw(AFTER_SDK).expect("a file");
+    assert!(files.ends_with("reports.targets"), "{files}");
+}
+
 #[test]
 fn a_report_with_fewer_tests_than_the_summary_is_a_fault() {
     let project = project("", r#","xunit.v3.core/2.0.0":{}"#);

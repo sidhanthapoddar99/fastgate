@@ -2,6 +2,7 @@
 //! runtimes that are installed, and the settings that the build reads above the checkout and in the
 //! user's home. No program is asked, so a run that reuses a pass starts none.
 
+use crate::AFTER_SDK;
 use crate::project::{is, is_project};
 use crate::sdk;
 use fastgate_run::language::PassInputs;
@@ -66,7 +67,34 @@ pub(crate) fn inputs(root: &Path, env: &BTreeMap<String, String>) -> Result<Pass
     }
     unopened(Path::new("/etc/opt/NuGet/Config"), &mut inputs.facts);
     pinned(root, &inputs.files)?;
+    after_sdk(get(AFTER_SDK).unwrap_or_default(), &mut inputs)?;
     Ok(inputs)
+}
+
+/// The files that the variable `files` names, which the build reads at the end of each project:
+/// the content of each one, and each one that is not there yet as absent, so its arrival counts
+/// too. A name the build resolves itself, relative or with a wildcard, cannot be keyed.
+fn after_sdk(files: String, inputs: &mut PassInputs) -> Result<(), String> {
+    let names = files
+        .split(';')
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
+    for name in names {
+        let path = Path::new(name);
+        if !path.is_absolute() || name.contains(['*', '?']) || fastgate_base::forbidden(path) {
+            return Err(format!("{AFTER_SDK} names `{name}`, which no key can hold"));
+        }
+        match path.metadata() {
+            Ok(meta) if meta.is_file() => inputs.files.push(path.to_owned()),
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
+                inputs
+                    .facts
+                    .push((format!("{AFTER_SDK} {name}"), "absent".into()));
+            }
+            _ => return Err(format!("{AFTER_SDK} names `{name}`, which is not a file")),
+        }
+    }
+    Ok(())
 }
 
 /// The versions installed in `install`, by the entries and the times of the folders that list them.

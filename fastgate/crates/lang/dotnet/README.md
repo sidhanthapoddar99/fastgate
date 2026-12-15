@@ -17,7 +17,7 @@ One start of `dotnet test` builds and tests the whole solution or project. The r
 | VSTest | the default | the TRX file that each module writes |
 | Microsoft.Testing.Platform | `test.runner` in the nearest `global.json`, from SDK 10 | the same, when every test module knows the flag: what each project was restored to says so. Else the exit code of the whole run, as one case, with a warning |
 
-On Microsoft.Testing.Platform two modules that start together can pick the same file name, so `reporters/dotnet.targets` gives each project a report folder of its own. The environment names that file in `AfterMicrosoftNETSdkTargets`, before any files the user names there. A project that sets that property itself without keeping its value loses the folder, and the missing report is a fault. VSTest creates each report file under a name that did not exist, so it needs no help.
+On Microsoft.Testing.Platform two modules that start together can pick the same file name, so `reporters/dotnet.targets` gives each project a report folder of its own. The environment names that file in `AfterMicrosoftNETSdkTargets`, before any files the target's own environment names there; in strict mode that is never fastgate's own variable. A pass holds the content of each file named there, and the absence of one that is not there yet, and a relative or wildcard name keeps no pass. A project that sets that property itself without keeping its value loses the folder, and the missing report is a fault. VSTest creates each report file under a name that did not exist, so it needs no help.
 
 The compiler server listens on a pipe of this run alone and is stopped at the end. No other build server is started, and those of the user are never used or stopped.
 

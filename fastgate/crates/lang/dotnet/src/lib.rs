@@ -14,6 +14,9 @@ use runner::DotnetRunner;
 use std::collections::BTreeMap;
 use std::path::Path;
 
+/// Names the files that the SDK reads at the end of each project, with `;` between them.
+const AFTER_SDK: &str = "AfterMicrosoftNETSdkTargets";
+
 /// The language of a .NET solution's tests.
 pub struct Dotnet;
 

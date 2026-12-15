@@ -6,7 +6,6 @@ mod job;
 mod ran;
 mod together;
 
-pub(crate) use child::variable;
 pub(crate) use job::Job;
 pub(crate) use ran::{Outcome, Ran};
 pub(crate) use together::Watch;
@@ -198,7 +197,7 @@ impl<'a> Bench<'a> {
         else {
             return Vec::new();
         };
-        let path = variable(self.ctx.launcher, "PATH").unwrap_or_default();
+        let path = self.ctx.launcher.variable("PATH").unwrap_or_default();
         let paths = [programs.to_owned()]
             .into_iter()
             .chain(std::env::split_paths(&path));

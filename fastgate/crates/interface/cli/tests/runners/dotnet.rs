@@ -153,6 +153,15 @@ impl Project {
         std::fs::read_to_string(self.bin.path().join(name)).expect("the stand-in ran")
     }
 
+    /// Rewrites the project's config with `from` replaced by `to`.
+    fn configure(&self, from: &str, to: &str) {
+        let file = self.sample.dir.path().join("fastgate.toml");
+        let config = std::fs::read_to_string(file).expect("a config");
+        assert!(config.contains(from), "{config}");
+        self.sample
+            .write("fastgate.toml", &config.replace(from, to));
+    }
+
     /// The variable that the tests saw.
     fn saw(&self, name: &str) -> Option<String> {
         let env = self.told("env");
@@ -164,6 +173,8 @@ impl Project {
 }
 
 const A: &str = "/r/A/bin/Debug/net8.0/A.dll";
+/// Names the files that the SDK reads at the end of each project.
+const AFTER_SDK: &str = "AfterMicrosoftNETSdkTargets";
 
 #[track_caller]
 fn says(doc: &Value, text: &str) {

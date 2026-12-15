@@ -34,12 +34,6 @@ pub(crate) struct Ended {
     pub said: String,
 }
 
-/// A variable of the environment the target's processes get.
-pub(crate) fn variable(launcher: &Launcher, name: &str) -> Option<String> {
-    let own = launcher.configured_environment(name).map(str::to_owned);
-    own.or_else(|| std::env::var(name).ok().filter(|_| !launcher.is_isolated()))
-}
-
 pub(super) type Done = fastgate_diag::Result<(Ended, String)>;
 
 impl Ready {

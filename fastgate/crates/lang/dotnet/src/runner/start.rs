@@ -2,7 +2,7 @@
 
 use super::{errors, modules::Modules, report, stopped};
 use crate::project::Project;
-use crate::sdk;
+use crate::{AFTER_SDK, sdk};
 use fastgate_run::contract::{Executed, RunCtx};
 use fastgate_run::judge::tool_error::ToolError;
 use fastgate_run::process::Ended;
@@ -34,8 +34,6 @@ const PROCESSORS: &str = "DOTNET_PROCESSOR_COUNT";
 
 /// What MSBuild reads into each project, so that its module gets a report folder of its own.
 const REPORTER: &str = include_str!("../../../../../reporters/dotnet.targets");
-/// Names the files that the SDK reads at the end of each project, with `;` between them.
-const AFTER_SDK: &str = "AfterMicrosoftNETSdkTargets";
 
 /// What one call of `dotnet` left.
 pub(super) struct Heard {
@@ -99,7 +97,7 @@ impl<'a> Start<'a> {
             let why = format!("`dotnet --version` gives no version of an SDK: {first}");
             return Err(stopped(self.ctx, &self.ctx.launcher.redact(&why)));
         };
-        self.server = sdk::installed(self.cwd, &|name| self.variable(name))
+        self.server = sdk::installed(self.cwd, &|name| self.ctx.launcher.variable(name))
             .map(|(_, root)| root.join("sdk").join(&version))
             .map(|sdk| sdk.join("Roslyn/bincore/VBCSCompiler.dll"))
             .filter(|server| server.is_file());
@@ -108,12 +106,6 @@ impl<'a> Start<'a> {
             None => ("UseSharedCompilation".into(), "false".into()),
         });
         Ok(version)
-    }
-
-    /// The variable that the target gets.
-    fn variable(&self, name: &str) -> Option<String> {
-        let own = self.ctx.run.env.get(name).cloned();
-        own.or_else(|| std::env::var(name).ok())
     }
 
     /// Gives each module a folder below `folder`. A project that sets [`AFTER_SDK`] itself wins,
@@ -125,7 +117,8 @@ impl<'a> Start<'a> {
         let file_time = std::fs::File::options().append(true).open(&file)?;
         file_time.set_modified(UNIX_EPOCH + Duration::from_secs(24 * 60 * 60))?;
         let mut files = file.display().to_string();
-        if let Some(theirs) = self.variable(AFTER_SDK).filter(|files| !files.is_empty()) {
+        let theirs = self.ctx.launcher.variable(AFTER_SDK);
+        if let Some(theirs) = theirs.filter(|files| !files.is_empty()) {
             files = format!("{files};{theirs}");
         }
         self.env.push((AFTER_SDK.into(), files));
