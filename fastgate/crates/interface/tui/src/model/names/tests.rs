@@ -8,12 +8,12 @@ fn names(worktrees: &[(&str, &str)]) -> Names {
     Names::from(found, Some("/home/dev"))
 }
 
-const STUDIO: &str = "harbor-3c1d2e4f5a6b";
+const HARBOR: &str = "harbor-3c1d2e4f5a6b";
 
 #[test]
 fn a_project_loses_its_id_and_keeps_a_name_that_only_looks_like_one() {
-    let n = names(&[("/a", STUDIO), ("/b", "docs-site"), ("/c", "my-123")]);
-    assert_eq!(n.project(STUDIO), "harbor");
+    let n = names(&[("/a", HARBOR), ("/b", "docs-site"), ("/c", "my-123")]);
+    assert_eq!(n.project(HARBOR), "harbor");
     assert_eq!(n.project("docs-site"), "docs-site");
     assert_eq!(n.project("my-123"), "my-123");
     assert_eq!(
@@ -26,25 +26,25 @@ fn a_project_loses_its_id_and_keeps_a_name_that_only_looks_like_one() {
 #[test]
 fn two_projects_of_one_name_are_told_apart() {
     let other = "harbor-9f00aa11bb22";
-    let n = names(&[("/a", STUDIO), ("/b", other)]);
-    assert_eq!(n.project(STUDIO), "harbor-3c1d");
+    let n = names(&[("/a", HARBOR), ("/b", other)]);
+    assert_eq!(n.project(HARBOR), "harbor-3c1d");
     assert_eq!(n.project(other), "harbor-9f00");
     // Their IDs begin alike: only the whole one tells them apart.
     let near = "harbor-3c1d00000000";
-    let n = names(&[("/a", STUDIO), ("/b", near)]);
-    assert_eq!(n.project(STUDIO), STUDIO);
+    let n = names(&[("/a", HARBOR), ("/b", near)]);
+    assert_eq!(n.project(HARBOR), HARBOR);
     assert_eq!(n.project(near), near);
     // One was named by a person.
-    let n = names(&[("/a", STUDIO), ("/b", "harbor")]);
+    let n = names(&[("/a", HARBOR), ("/b", "harbor")]);
     assert_eq!(n.project("harbor"), "harbor");
-    assert_eq!(n.project(STUDIO), "harbor-3c1d");
+    assert_eq!(n.project(HARBOR), "harbor-3c1d");
 }
 
 #[test]
 fn a_worktree_is_its_slot_or_main_or_its_own_folder() {
     let n = names(&[
-        ("/work/harbor", STUDIO),
-        ("/work/harbor/.worktrees/slot-3", STUDIO),
+        ("/work/harbor", HARBOR),
+        ("/work/harbor/.worktrees/slot-3", HARBOR),
         ("/work/lone", "lone"),
     ]);
     assert_eq!(n.worktree("/work/harbor/.worktrees/slot-3"), "slot-3");
@@ -60,7 +60,7 @@ fn a_worktree_is_its_slot_or_main_or_its_own_folder() {
 #[test]
 fn the_only_checkout_of_a_project_is_not_named_after_a_run() {
     let n = names(&[
-        ("/work/harbor/.worktrees/slot-3", STUDIO),
+        ("/work/harbor/.worktrees/slot-3", HARBOR),
         ("/work/notes", "notes-5e6f7a8b9c0d"),
         ("/work/shop", "shop"),
         ("/work/shop-fix", "shop"),
@@ -87,11 +87,11 @@ fn two_checkouts_that_nothing_tells_apart_keep_their_names() {
 #[test]
 fn the_folder_in_view_belongs_to_the_innermost_known_worktree() {
     let n = names(&[
-        ("/work/harbor", STUDIO),
+        ("/work/harbor", HARBOR),
         ("/work/harbor/vendor/lone", "lone"),
     ]);
     let here = |folder: &str| n.here(Path::new(folder));
-    assert_eq!(here("/work/harbor/apps").as_deref(), Some(STUDIO));
+    assert_eq!(here("/work/harbor/apps").as_deref(), Some(HARBOR));
     assert_eq!(
         here("/work/harbor/vendor/lone/src").as_deref(),
         Some("lone")

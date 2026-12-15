@@ -122,14 +122,14 @@
  │ Errors        ✗1 3 │ │ 1 target run not measured  │ │ since 05:30      │ │ 63.1 TB written  │ │ room unknown       │
  │                    │ ╰────────────────────────────╯ ╰──────────────────╯ ╰──────────────────╯ ╰────────────────────╯
  │ Speed            4 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
- │▌Disk             5 │ │ WHO WROTE               2 DAYS    A RUN  FOLDERS │ │ studio wrote at least 18.2 GB in 2     │
- │ Analytics        6 │ │▌● studio              18.2 GB+  6.0 GB+   123 GB │ │ days, at least 9.1 GB a day            │
+ │▌Disk             5 │ │ WHO WROTE               2 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 18.2 GB in 2     │
+ │ Analytics        6 │ │▌● harbor              18.2 GB+  6.0 GB+   123 GB │ │ days, at least 9.1 GB a day            │
  │                    │ │ ● fastgate                0 GB        —  17.1 GB │ │ Other days   Today 9.6 GB+             │
  │ Improve          7 │ ╰──────────────────────────────────────────────────╯ │ By target    api 18.2 GB+, web unknown │
  │ Setup         !1 8 │ ╭ This disk ───────────────────────────────────────╮ │ By worktree  slot-2 18.2 GB+           │
  │ Help             ? │ │   everything else      unknown        —        — │ │ Folders      2 more, 123 GB together   │
  │                    │ │   the whole of nvme… 1,313 GB+        —        — │ │                                        │
- │                    │ │                                                  │ │ Day     studio  fastgate  █ fastgate   │
+ │                    │ │                                                  │ │ Day     harbor  fastgate  █ fastgate   │
  │                    │ │                                                  │ │ Tue          —         —               │
  │                    │ │                                                  │ │ Wed          —         —               │
  │                    │ │                                                  │ │ Thu          —         —               │

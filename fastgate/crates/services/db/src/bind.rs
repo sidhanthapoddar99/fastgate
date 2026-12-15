@@ -179,10 +179,10 @@ mod tests {
     fn inherited_connections_go_and_every_variable_names_the_copy() {
         let (c, urls) = copy();
         let caller = os(&[
-            ("DATABASE_URL", "postgresql://dev@db/studio"),
+            ("DATABASE_URL", "postgresql://dev@db/harbor"),
             ("PGHOST", "db.internal"),
             ("PGSERVICE", "dev"),
-            ("STUDIO_DB", "postgres://dev:secret@db/studio"),
+            ("HARBOR_DB", "postgres://dev:secret@db/harbor"),
             (
                 "OTHER_DSN",
                 "application_name=fixture host=dummy dbname=other",
@@ -199,7 +199,7 @@ mod tests {
                 "DATABASE_URL",
                 "PGHOST",
                 "PGSERVICE",
-                "STUDIO_DB",
+                "HARBOR_DB",
                 "OTHER_DSN",
                 "FASTGATE_DB_RUN_FILE"
             ]
@@ -220,9 +220,9 @@ mod tests {
     fn a_configured_variable_that_names_another_database_stops_the_case() {
         let (c, urls) = copy();
         for (k, v) in [
-            ("X_URL", "postgresql://dev:secret@db:5432/studio"),
+            ("X_URL", "postgresql://dev:secret@db:5432/harbor"),
             ("X_URL", "postgresql://fgc_x:pw@127.0.0.1:5555/fgc_xy"),
-            ("PGDATABASE", "studio"),
+            ("PGDATABASE", "harbor"),
             ("DATABASE_URL", "{base-url} postgres://other/db"),
         ] {
             let configured = BTreeMap::from([(k.to_owned(), v.to_owned())]);

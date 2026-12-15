@@ -1,6 +1,6 @@
 //! The causes that no listed run met: two that only sometimes fail, and those that pass again.
 
-use super::super::{AGENT_KS, CSWAP, DOCS, FASTGATE, STUDIO, at};
+use super::super::{AGENT_KS, CSWAP, DOCS, FASTGATE, HARBOR, at};
 use super::Met;
 use fastgate_status::CauseState;
 
@@ -64,7 +64,7 @@ pub(super) fn older() -> Vec<Met> {
         tests: &["search::reindex_while_reading", "search::filters_by_label"],
         slots: &["slot-2", "slot-3", "slot-1"],
         ..passed(
-            STUDIO,
+            HARBOR,
             "api",
             &["connection refused (os error 111)"],
             [5, 1],
@@ -80,10 +80,10 @@ pub(super) fn older() -> Vec<Met> {
         port,
         refused,
         one(FASTGATE, "fastgate", &["left 3, right 4"], [1, 1], 2),
-        one(STUDIO, "types", &["expected `u64`, found `u32`"], [2, 2], 2),
+        one(HARBOR, "types", &["expected `u64`, found `u32`"], [2, 2], 2),
         one(DOCS, "build", &["no space left on device"], [2, 2], 1),
         one(
-            STUDIO,
+            HARBOR,
             "web",
             &["snapshot differs: settings page"],
             [3, 3],
@@ -96,7 +96,7 @@ pub(super) fn older() -> Vec<Met> {
             [4, 4],
             1,
         ),
-        one(STUDIO, "vector", &["row count 12, expected 11"], [4, 4], 1),
+        one(HARBOR, "vector", &["row count 12, expected 11"], [4, 4], 1),
         one(
             AGENT_KS,
             "rust",
@@ -105,7 +105,7 @@ pub(super) fn older() -> Vec<Met> {
             1,
         ),
         one(
-            STUDIO,
+            HARBOR,
             "db-migrations",
             &["relation \"boards\" already exists"],
             [8, 8],

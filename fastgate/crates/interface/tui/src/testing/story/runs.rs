@@ -3,7 +3,7 @@
 mod logs;
 mod made;
 
-use super::{AGENT_KS, CSWAP, DOCS, FASTGATE, HOME, STUDIO, at};
+use super::{AGENT_KS, CSWAP, DOCS, FASTGATE, HARBOR, HOME, at};
 use fastgate_status::CommandRun;
 pub(crate) use logs::logs;
 use made::{Ran, failing, gate, lint, run};
@@ -33,7 +33,7 @@ fn today() -> Vec<CommandRun> {
     let mut newest = gate(
         run(
             "1a24179a3f2-42e80",
-            STUDIO,
+            HARBOR,
             "slot-2",
             t("14:27"),
             [12, 9, 88, 47, 5],
@@ -55,7 +55,7 @@ fn today() -> Vec<CommandRun> {
         failing(
             run(
                 "1a24177b0c5-42d1e",
-                STUDIO,
+                HARBOR,
                 "slot-3",
                 t("14:24"),
                 [0, 4, 20, 32, 2],
@@ -110,7 +110,7 @@ fn today() -> Vec<CommandRun> {
         failing(
             run(
                 TODAY,
-                STUDIO,
+                HARBOR,
                 "slot-2",
                 t("14:02"),
                 [0, 5, 80, 50, 5],
@@ -161,7 +161,7 @@ fn today() -> Vec<CommandRun> {
         gate(
             run(
                 "1a241571e60-4077a",
-                STUDIO,
+                HARBOR,
                 "slot-3",
                 t("13:31"),
                 [0, 11, 0, 0, 3],
@@ -172,7 +172,7 @@ fn today() -> Vec<CommandRun> {
         failing(
             run(
                 "1a241470a1c-3fe09",
-                STUDIO,
+                HARBOR,
                 "slot-2",
                 t("13:12"),
                 [0, 6, 85, 56, 4],
@@ -200,7 +200,7 @@ fn before() -> Vec<CommandRun> {
         let web = Ran(test, "web", start, [24, tested], 17, 9.0, 5.9, [183, 0, 0]);
         let lint = Ran("lint", "lint", start, [0, 9], 1, 3.1, 0.9, [0; 3]);
         gate(
-            run(id, STUDIO, "slot-3", at(2, clock), parts, &[api, web, lint]),
+            run(id, HARBOR, "slot-3", at(2, clock), parts, &[api, web, lint]),
             &[
                 ("vector", Some(104)),
                 ("db-migrations", Some(49)),
@@ -212,7 +212,7 @@ fn before() -> Vec<CommandRun> {
         gate(
             run(
                 FRIDAY,
-                STUDIO,
+                HARBOR,
                 "slot-3",
                 at(1, "16:48"),
                 [18, 8, 112, 64, 4],
@@ -236,7 +236,7 @@ fn before() -> Vec<CommandRun> {
     vec![
         run(
             "1a23cd1f7a4-3c0de",
-            STUDIO,
+            HARBOR,
             "slot-1",
             at(1, "18:20"),
             [0, 4, 80, 16, 4],

@@ -116,11 +116,11 @@ pub(super) const CANCEL: Doc = Doc {
     path: "queue cancel",
     examples: &[
         Example {
-            run: "fastgate queue cancel --project studio",
-            does: "End every waiting and running run of the project studio",
+            run: "fastgate queue cancel --project harbor",
+            does: "End every waiting and running run of the project harbor",
         },
         Example {
-            run: "fastgate queue cancel --project studio --json",
+            run: "fastgate queue cancel --project harbor --json",
             does: "The same, as one JSON document",
         },
     ],

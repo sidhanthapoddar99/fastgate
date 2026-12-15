@@ -4,7 +4,7 @@
 mod older;
 
 use super::runs::{FRIDAY, TODAY, log_of};
-use super::{CSWAP, FASTGATE, STUDIO, at, tree};
+use super::{CSWAP, FASTGATE, HARBOR, at, tree};
 use fastgate_status::{CausePlace, CauseState, CommandFailure, FailureCause};
 use older::{older, passed};
 
@@ -56,7 +56,7 @@ const NOW: [fn() -> Met; 5] = [create, sidebar, uv, rename, grant];
 
 fn create() -> Met {
     Met {
-        project: STUDIO,
+        project: HARBOR,
         target: "api",
         location: Some("crates/api/tests/projects.rs:118:9"),
         cause: &[
@@ -127,7 +127,7 @@ fn rename() -> Met {
         ],
         slots: &["slot-3"],
         run: FRIDAY,
-        ..passed(STUDIO, "api", &[], [1, 1], "16:48", 1)
+        ..passed(HARBOR, "api", &[], [1, 1], "16:48", 1)
     }
 }
 

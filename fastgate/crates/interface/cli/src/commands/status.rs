@@ -131,7 +131,9 @@ fn machine_status(m: &ArgMatches) -> Result<Outcome, Failure> {
     let mut gatherer = Gatherer::new(setup);
     // The sums behind the view's Analytics page come only when asked: they can be megabytes on a
     // busy store, and the read adds up every kept command.
-    let days = m.get_one::<String>("activity").and_then(|d| d.parse::<u32>().ok());
+    let days = m
+        .get_one::<String>("activity")
+        .and_then(|d| d.parse::<u32>().ok());
     gatherer.want_activity(days.is_some());
     let mut status = gatherer.gather();
     if let (Some(days), Part::Read(activity)) = (days, &mut status.activity) {

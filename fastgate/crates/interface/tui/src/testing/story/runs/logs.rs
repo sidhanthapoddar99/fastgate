@@ -1,6 +1,6 @@
 //! What two of the failed runs wrote.
 
-use super::super::STUDIO;
+use super::super::HARBOR;
 use super::{FRIDAY, TODAY, log_of};
 use crate::LogText;
 use std::path::PathBuf;
@@ -26,7 +26,7 @@ pub(crate) fn logs() -> Vec<(PathBuf, LogText)> {
         let text = lines.join("\n") + "\n";
         let whole = text.len() as u64;
         (
-            PathBuf::from(log_of(STUDIO, run, "api")),
+            PathBuf::from(log_of(HARBOR, run, "api")),
             LogText { text, whole },
         )
     };

@@ -46,8 +46,8 @@
   "running": [
    {
     "run": "20261201T101500-a1f3",
-    "project": "studio-3c1d2e4f5a6b",
-    "worktree": "/work/studio/.worktrees/slot-2",
+    "project": "harbor-3c1d2e4f5a6b",
+    "worktree": "/work/harbor/.worktrees/slot-2",
     "target": "api",
     "class": "suite",
     "priority": "normal",
@@ -98,8 +98,8 @@
   "waiting": [
    {
     "run": "20261201T101740-0b7d",
-    "project": "studio-3c1d2e4f5a6b",
-    "worktree": "/work/studio/.worktrees/slot-3",
+    "project": "harbor-3c1d2e4f5a6b",
+    "worktree": "/work/harbor/.worktrees/slot-3",
     "target": "web",
     "class": "suite",
     "priority": "normal",
@@ -135,7 +135,7 @@
     "waited_ms": 12000,
     "place": 2,
     "kind": "lock",
-    "why": "another run holds the lock `studio-db`",
+    "why": "another run holds the lock `harbor-db`",
     "estimate_ms": null
    }
   ],
@@ -167,7 +167,7 @@
     "counted_in": []
    },
    {
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "runs": 1,
     "charged_runs": 1,
     "threads_granted": 12,
@@ -184,8 +184,8 @@
   "runs": [
    {
     "id": "20261201T100930-77c1",
-    "project": "studio-3c1d2e4f5a6b",
-    "worktree": "/work/studio/.worktrees/slot-2",
+    "project": "harbor-3c1d2e4f5a6b",
+    "worktree": "/work/harbor/.worktrees/slot-2",
     "started_ms": 1764590070000,
     "commit": "4bae43e3",
     "filter": null,
@@ -197,7 +197,7 @@
       "complete": true,
       "wall_ms": 176000,
       "peak_bytes": 11811160064,
-      "log": "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
+      "log": "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
      },
      {
       "target": "web",
@@ -205,7 +205,7 @@
       "complete": true,
       "wall_ms": 94000,
       "peak_bytes": 6442450944,
-      "log": "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/web.log"
+      "log": "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/20261201T100930-77c1/web.log"
      }
     ],
     "failures": [
@@ -245,8 +245,8 @@
    },
    {
     "id": "20261201T090001-1d2f",
-    "project": "studio-3c1d2e4f5a6b",
-    "worktree": "/work/studio/.worktrees/slot-3",
+    "project": "harbor-3c1d2e4f5a6b",
+    "worktree": "/work/harbor/.worktrees/slot-3",
     "started_ms": 1764585900000,
     "commit": "4bae43e3",
     "filter": null,
@@ -287,7 +287,7 @@
     "p95_ms": 455000
    },
    {
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "target": "api",
     "runs": 50,
     "last_ms": 176000,
@@ -296,7 +296,7 @@
     "p95_ms": 214000
    },
    {
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "target": "web",
     "runs": 50,
     "last_ms": 94000,
@@ -310,7 +310,7 @@
    "read_at_ms": 1764590398000,
    "slowest": [
     {
-     "project": "studio-3c1d2e4f5a6b",
+     "project": "harbor-3c1d2e4f5a6b",
      "target": "api",
      "case_id": "sync::replays_a_day_of_events",
      "runs": 50,
@@ -334,7 +334,7 @@
    ],
    "slowing": [
     {
-     "project": "studio-3c1d2e4f5a6b",
+     "project": "harbor-3c1d2e4f5a6b",
      "target": "web",
      "case_id": "editor renders a long page",
      "runs": 50,
@@ -371,7 +371,7 @@
     "counted_in": []
    },
    {
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "runs": 50,
     "passed": 44,
     "failed": 6,
@@ -397,13 +397,13 @@
    "measured_at_ms": 1764590340000,
    "worktrees": [
     {
-     "project": "studio-3c1d2e4f5a6b",
-     "worktree": "/work/studio/.worktrees/slot-2",
+     "project": "harbor-3c1d2e4f5a6b",
+     "worktree": "/work/harbor/.worktrees/slot-2",
      "bytes": 76235669504
     },
     {
-     "project": "studio-3c1d2e4f5a6b",
-     "worktree": "/work/studio/.worktrees/slot-3",
+     "project": "harbor-3c1d2e4f5a6b",
+     "worktree": "/work/harbor/.worktrees/slot-3",
      "bytes": 47244640256
     },
     {
@@ -444,7 +444,7 @@
     ]
    },
    {
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "read_at_ms": 1764590386000,
     "suggestions": [
      {
@@ -472,8 +472,8 @@
   "runs": [
    {
     "id": "20261201T100930-77c1",
-    "project": "studio-3c1d2e4f5a6b",
-    "worktree": "/work/studio/.worktrees/slot-2",
+    "project": "harbor-3c1d2e4f5a6b",
+    "worktree": "/work/harbor/.worktrees/slot-2",
     "command": "gate",
     "result": "failed",
     "started_by": {
@@ -532,7 +532,7 @@
       "placement": "disk",
       "placement_reason": "no RAM budget is set",
       "peak_bytes": 11811160064,
-      "log": "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
+      "log": "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
      },
      {
       "kind": "test",
@@ -564,7 +564,7 @@
       "placement": null,
       "placement_reason": null,
       "peak_bytes": 6442450944,
-      "log": "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/web.log"
+      "log": "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/20261201T100930-77c1/web.log"
      },
      {
       "kind": "lint",
@@ -623,7 +623,7 @@
        "billing::invoices::rounds_to_cents"
       ],
       "rerun": "fastgate run --no-fail-fast api --case 'billing::invoices::rounds_half_even'",
-      "log": "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
+      "log": "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/20261201T100930-77c1/api.log"
      }
     ]
    }
@@ -634,7 +634,7 @@
   "keep_days": 92,
   "causes": [
    {
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "key": "9f2c5d1e0a7b4c3d8e6f1a2b3c4d5e6f",
     "target": "api",
     "location": "crates/api/tests/invoices.rs:88:9",
@@ -655,10 +655,10 @@
      "billing::invoices::rounds_to_cents"
     ],
     "rerun": "fastgate run --no-fail-fast api --case 'billing::invoices::rounds_half_even'",
-    "log": "/home/u/.fastgate/runs/studio-3c1d2e4f5a6b/20261201T100930-77c1/api.log",
+    "log": "/home/u/.fastgate/runs/harbor-3c1d2e4f5a6b/20261201T100930-77c1/api.log",
     "places": [
      {
-      "worktree": "/work/studio/.worktrees/slot-2",
+      "worktree": "/work/harbor/.worktrees/slot-2",
       "last_ms": 1764590070000,
       "passed_ms": 1764529400000,
       "passed_commit": "77aa10c2",
@@ -671,7 +671,7 @@
   "days": [
    {
     "age": 0,
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "passed": 0,
     "failed": 1,
     "not_run": 0,
@@ -690,7 +690,7 @@
    },
    {
     "age": 1,
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "passed": 1,
     "failed": 0,
     "not_run": 0,
@@ -712,10 +712,10 @@
    {
     "age": 1,
     "day": "2026-11-30",
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "kind": "test",
     "target": "api",
-    "worktree": "/work/studio/.worktrees/slot-2",
+    "worktree": "/work/harbor/.worktrees/slot-2",
     "runs": 2,
     "failed": 0,
     "wall_ms": 300000,
@@ -738,10 +738,10 @@
    {
     "age": 0,
     "day": "2026-12-01",
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "kind": "test",
     "target": "api",
-    "worktree": "/work/studio/.worktrees/slot-2",
+    "worktree": "/work/harbor/.worktrees/slot-2",
     "runs": 1,
     "failed": 1,
     "wall_ms": 176000,
@@ -762,10 +762,10 @@
    {
     "age": 0,
     "day": "2026-12-01",
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "kind": "test",
     "target": "web",
-    "worktree": "/work/studio/.worktrees/slot-2",
+    "worktree": "/work/harbor/.worktrees/slot-2",
     "runs": 1,
     "failed": 0,
     "wall_ms": 94000,
@@ -787,10 +787,10 @@
    {
     "age": 0,
     "day": "2026-12-01",
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "kind": "test",
     "target": "vector",
-    "worktree": "/work/studio/.worktrees/slot-2",
+    "worktree": "/work/harbor/.worktrees/slot-2",
     "runs": 0,
     "failed": 0,
     "wall_ms": 0,
@@ -890,7 +890,7 @@
     "day": "2025-12-01",
     "hour": 11,
     "starter": "Claude Code",
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "runs": 3,
     "passed": 1,
     "failed": 1,
@@ -921,7 +921,7 @@
     "day": "2025-12-01",
     "hour": null,
     "starter": "Claude Code",
-    "project": "studio-3c1d2e4f5a6b",
+    "project": "harbor-3c1d2e4f5a6b",
     "runs": 3,
     "passed": 1,
     "failed": 1,

@@ -106,7 +106,7 @@ mod tests {
 
     #[test]
     fn an_explicit_id_must_be_one_safe_folder_name() {
-        assert!(ProjectId::explicit("studio").is_ok());
+        assert!(ProjectId::explicit("harbor").is_ok());
         assert!(ProjectId::explicit("a.b_c-1").is_ok());
         for bad in ["", ".", "..", "-x", "a/b", "a b", &"x".repeat(65)] {
             assert!(ProjectId::explicit(bad).is_err(), "{bad:?}");

@@ -1,6 +1,6 @@
 //! Keys, gaps, and what is never said.
 
-use super::{ROOMY, STUDIO, at, reusing, rows, said, stored};
+use super::{HARBOR, ROOMY, at, reusing, rows, said, stored};
 use crate::pages::Page;
 use crate::testing::{Stage, story};
 use fastgate_status::Part;
@@ -68,7 +68,7 @@ fn the_danger_stands_at_every_size() {
 #[test]
 fn projects_that_were_not_analysed_are_named() {
     let mut doc = story();
-    stored(&mut doc).projects.retain(|p| p.project != STUDIO);
+    stored(&mut doc).projects.retain(|p| p.project != HARBOR);
     let says = at(&doc, "7 ?", ROOMY);
     assert!(says.contains("Not analysed"), "{says}");
     assert!(says.contains("harbor"), "{says}");

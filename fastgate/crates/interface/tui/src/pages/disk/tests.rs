@@ -120,7 +120,7 @@ fn with_two_disks_no_share_is_worked_out() {
     let else_ = numbers(&screen, "everything else");
     assert!(else_[..2].iter().all(|n| n == "unknown"), "{else_:?}");
     // The fixture of the status document names its project so.
-    assert!(!numbers(&screen, "studio").join(" ").contains('%'));
+    assert!(!numbers(&screen, "harbor").join(" ").contains('%'));
     assert!(line(&screen, "the whole of nvme0n1").contains("1,313 GB+"));
     let says = at(&sample(), "5 ?", (120, 40));
     assert!(

@@ -235,15 +235,25 @@ fn machine_activity() {
     let sample = targets();
     sample.run_env(&["run", "pass"], &[LIGHT_JOBS, super::FIXED]);
     let (plain, _) = sample.json(&["status", "--machine"]);
-    assert!(plain["status"].get("activity").is_none(), "not read unless asked");
+    assert!(
+        plain["status"].get("activity").is_none(),
+        "not read unless asked"
+    );
     let (doc, out) = sample.json(&["status", "--machine", "--activity", "7"]);
     assert_eq!(out.status.code(), Some(0));
     let activity = &doc["status"]["activity"];
     assert_eq!(activity["state"], "read");
     let days = activity["days"].as_array().expect("days");
     assert_eq!(days.len(), 1, "one starter and one project ran today");
-    assert_eq!((days[0]["age"].as_u64(), days[0]["runs"].as_u64()), (Some(0), Some(1)));
-    let ages = activity["hours"].as_array().expect("hours").iter().chain(days);
+    assert_eq!(
+        (days[0]["age"].as_u64(), days[0]["runs"].as_u64()),
+        (Some(0), Some(1))
+    );
+    let ages = activity["hours"]
+        .as_array()
+        .expect("hours")
+        .iter()
+        .chain(days);
     assert!(ages.into_iter().all(|b| b["age"].as_u64() < Some(14)));
     let starters = activity["starters"].as_array().expect("starters");
     assert!(!starters.is_empty() && starters.iter().all(|s| s["days"] == 7));

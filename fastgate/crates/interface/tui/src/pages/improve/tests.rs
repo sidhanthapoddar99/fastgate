@@ -8,7 +8,7 @@ use crate::testing::{Stage, blank, committed, fresh, story};
 use fastgate_status::{Commands, ConfigRow, ConfigView, Insight, Part, ProjectInsights, Status};
 
 const FASTGATE: &str = "fastgate-77ab01cd23ef";
-const STUDIO: &str = "harbor-3c1d2e4f5a6b";
+const HARBOR: &str = "harbor-3c1d2e4f5a6b";
 
 fn commands(doc: &mut Status) -> &mut Commands {
     match &mut doc.commands {

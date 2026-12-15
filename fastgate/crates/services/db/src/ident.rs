@@ -200,7 +200,7 @@ mod tests {
             "fgc_0123456789abcdef_deadbeef".to_owned(),
             format!("fgc_0123456789abcdef_{}", &suffix[1..]),
             format!("fgc_0123456789ABCDEF_{suffix}"),
-            "studio_test".to_owned(),
+            "harbor_test".to_owned(),
             format!("fgt_0123456789abcdef_{suffix}"),
             format!("fgc_0123456789abcdef_{suffix}_x"),
         ] {

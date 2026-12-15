@@ -23,7 +23,7 @@ const MINUTE: u64 = 60 * SECOND;
 const GIB: u64 = 1 << 30;
 const GB: u64 = 1_000_000_000;
 
-pub(crate) const STUDIO: &str = "harbor-3c1d2e4f5a6b";
+pub(crate) const HARBOR: &str = "harbor-3c1d2e4f5a6b";
 pub(crate) const FASTGATE: &str = "fastgate-77ab01cd23ef";
 pub(crate) const AGENT_KS: &str = "notebook-5e6f7a8b9c0d";
 pub(crate) const CSWAP: &str = "lumen-1f2e3d4c5b6a";
@@ -34,7 +34,7 @@ pub(crate) const HOME: &str = "/home/dev";
 
 fn project(name: &str) -> &'static str {
     match name {
-        "harbor" => STUDIO,
+        "harbor" => HARBOR,
         "fastgate" => FASTGATE,
         "notebook" => AGENT_KS,
         "lumen" => CSWAP,
@@ -62,7 +62,7 @@ fn starter(slot: &str) -> Starter {
 }
 
 fn tree(project: &str, slot: &str) -> String {
-    let name = [STUDIO, FASTGATE, AGENT_KS, CSWAP, DOCS]
+    let name = [HARBOR, FASTGATE, AGENT_KS, CSWAP, DOCS]
         .into_iter()
         .find(|id| *id == project)
         .and_then(|id| id.rsplit_once('-'))

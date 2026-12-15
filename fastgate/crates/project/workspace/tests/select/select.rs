@@ -7,7 +7,7 @@ use fastgate_workspace::select::{
 
 /// The shape of a large monorepo's map in small: docs ignored first, ordered owners, a group that reaches,
 /// a group that selects, a covered target and an opt-in one.
-fn studio_like() -> M {
+fn harbor_like() -> M {
     M::new()
         .owner(&["apps/agent-protocol/README.md"], "agent-protocol")
         .ignore(&["**/README.md", "**/AGENTS.md"], &[])
@@ -43,7 +43,7 @@ fn studio_like() -> M {
 
 #[test]
 fn an_owner_and_everything_it_reaches_are_selected() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = plan(&c, &["apps/service/src/lib.rs"]);
     assert_eq!(p.outcome, Outcome::Selected);
     assert_eq!(run(&p), ["service", "service-db"]);
@@ -51,7 +51,7 @@ fn an_owner_and_everything_it_reaches_are_selected() {
 
 #[test]
 fn reaches_are_followed_until_nothing_new_is_added() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = plan(&c, &["Cargo.lock"]);
     assert_eq!(run(&p), ["ctl", "service", "service-db"]);
     let db = &p
@@ -73,7 +73,7 @@ fn reaches_are_followed_until_nothing_new_is_added() {
 
 #[test]
 fn the_first_matching_rule_wins() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = plan(&c, &["apps/agent-protocol/README.md"]);
     assert_eq!(run(&p), ["service", "service-db", "web"]);
     let p = plan(&c, &["apps/web/README.md"]);
@@ -82,7 +82,7 @@ fn the_first_matching_rule_wins() {
 
 #[test]
 fn except_lets_a_path_fall_through_to_a_later_rule() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     // `**/*.md` except `apps/**`: Markdown in apps/ keeps its owner.
     let p = plan(&c, &["apps/api/notes.md"]);
     assert_eq!(run(&p), ["api", "service-db"]);
@@ -93,7 +93,7 @@ fn except_lets_a_path_fall_through_to_a_later_rule() {
 
 #[test]
 fn reads_select_a_target_even_when_the_path_is_ignored() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = plan(&c, &["docs/ctl.md"]);
     assert_eq!(p.outcome, Outcome::Selected);
     assert_eq!(run(&p), ["ctl"]);
@@ -131,7 +131,7 @@ fn a_selects_group_reached_through_reaches_still_picks_directly() {
 
 #[test]
 fn a_covered_target_is_kept_with_its_reasons_but_not_run() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = plan(&c, &["apps/web/src/layout/nav.tsx"]);
     assert_eq!(run(&p), ["web"]);
     assert_eq!(p.covered.len(), 1);
@@ -157,14 +157,14 @@ fn a_cover_counts_only_when_the_covering_target_runs() {
 
 #[test]
 fn opt_in_targets_are_never_selected_by_changes() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = plan(&c, &["apps/database/migrations/1.sql"]);
     assert_eq!(run(&p), ["service", "service-db"]);
 }
 
 #[test]
 fn an_unowned_path_runs_every_default_target() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = plan(&c, &["apps/service/a.rs", "mystery.txt"]);
     assert_eq!(p.outcome, Outcome::Unowned);
     assert_eq!(run(&p), ["api", "ctl", "service", "service-db", "web"]);
@@ -252,7 +252,7 @@ fn a_path_that_reaches_nothing_falls_back_even_beside_a_path_that_selects() {
 
 #[test]
 fn a_path_outside_the_project_root_runs_every_default_target() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = select(
         &c,
         &Changes {
@@ -269,7 +269,7 @@ fn a_path_outside_the_project_root_runs_every_default_target() {
 
 #[test]
 fn every_suite_reaches_every_default_target_through_at_default() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = plan(&c, &["scripts/common/lib.sh"]);
     assert_eq!(p.outcome, Outcome::Selected);
     assert_eq!(run(&p), ["api", "ctl", "service", "service-db", "web"]);
@@ -279,7 +279,7 @@ fn every_suite_reaches_every_default_target_through_at_default() {
 
 #[test]
 fn the_full_run_is_every_default_target() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = full(&c).unwrap();
     assert_eq!(p.outcome, Outcome::FullRun);
     assert_eq!(run(&p), ["api", "ctl", "service", "service-db", "web"]);
@@ -287,7 +287,7 @@ fn the_full_run_is_every_default_target() {
 
 #[test]
 fn explain_traces_one_path() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = explain(&c, &Place::of("apps/api/package.json").unwrap()).unwrap();
     assert_eq!(p.paths.len(), 1);
     let t = &p.paths[0];
@@ -300,7 +300,7 @@ fn explain_traces_one_path() {
 
 #[test]
 fn explain_names_the_rules_a_path_matched_but_lost() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = explain(&c, &Place::of("apps/web/src/layout/nav.tsx").unwrap()).unwrap();
     let t = &p.paths[0];
     assert!(matches!(&t.fate, Fate::Owned { owner, .. } if owner == "web-editor"));
@@ -314,7 +314,7 @@ fn explain_names_the_rules_a_path_matched_but_lost() {
 
 #[test]
 fn a_docs_only_change_and_an_empty_change_differ() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let docs = plan(&c, &["README.md", "docs/guide.md"]);
     assert_eq!(docs.outcome, Outcome::AllIgnored);
     let none = plan(&c, &[]);
@@ -422,7 +422,7 @@ fn a_path_is_placed_against_the_project_root_by_its_text() {
 
 #[test]
 fn explaining_a_path_outside_the_root_runs_every_default_target() {
-    let c = studio_like().compile();
+    let c = harbor_like().compile();
     let p = explain(&c, &Place::of("../sibling/README.md").unwrap()).unwrap();
     assert_eq!(p.outcome, Outcome::Unowned);
     assert_eq!(p.paths[0].fate, Fate::OutsideRoot);

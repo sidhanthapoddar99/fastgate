@@ -7,7 +7,7 @@ use crate::pages::Page;
 use crate::testing::{Stage, blank, fresh, story};
 use fastgate_status::Part;
 
-const STUDIO: &str = "harbor-3c1d2e4f5a6b";
+const HARBOR: &str = "harbor-3c1d2e4f5a6b";
 
 #[test]
 fn esc_after_a_jump_puts_everything_back() {
@@ -39,7 +39,7 @@ fn esc_clears_your_own_find_before_it_goes_back() {
     let (_, project, brought) = place(&mut s);
     assert_eq!(
         (project.as_deref(), brought.as_str()),
-        (Some(STUDIO), "api")
+        (Some(HARBOR), "api")
     );
     s.press("/ ctrl+u web enter");
     s.press("esc");

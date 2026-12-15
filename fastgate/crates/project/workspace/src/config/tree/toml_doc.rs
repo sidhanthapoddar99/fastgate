@@ -120,10 +120,10 @@ mod tests {
 
     #[test]
     fn every_key_and_value_has_its_place() {
-        let text = "[project]\nid = \"studio\"\n\n[[rule]]\npaths = [\"a/**\", \"b\"]\n";
+        let text = "[project]\nid = \"harbor\"\n\n[[rule]]\npaths = [\"a/**\", \"b\"]\n";
         let root = parse(text, Path::new("f.toml")).expect("parses");
         let id = root.at(&["project", "id"]).expect("id");
-        assert_eq!(id.value, Value::String("studio".into()));
+        assert_eq!(id.value, Value::String("harbor".into()));
         assert_eq!(id.source, at(2, 6));
         let key = &root
             .at(&["project"])

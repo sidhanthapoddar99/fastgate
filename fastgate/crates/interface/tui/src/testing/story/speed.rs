@@ -1,7 +1,7 @@
 //! The times of targets and tests, the build folders, and what the projects' own analysis
 //! suggests.
 
-use super::{AGENT_KS, CSWAP, DOCS, FASTGATE, GB, MINUTE, NOW, STUDIO, tree};
+use super::{AGENT_KS, CSWAP, DOCS, FASTGATE, GB, HARBOR, MINUTE, NOW, tree};
 use fastgate_status::{
     Analytics, Builds, CaseLists, CaseTimes, Insight, InsightProject, Part, ProjectInsights,
     Timings, UnitKind, WorktreeBuild,
@@ -17,10 +17,10 @@ pub(super) fn read() -> (Analytics, Timings) {
         bytes: Some(gb * GB),
     };
     let worktrees = vec![
-        folder(STUDIO, "slot-2", 44),
-        folder(STUDIO, "slot-3", 42),
-        folder(STUDIO, "slot-1", 31),
-        folder(STUDIO, "slot-4", 31),
+        folder(HARBOR, "slot-2", 44),
+        folder(HARBOR, "slot-3", 42),
+        folder(HARBOR, "slot-1", 31),
+        folder(HARBOR, "slot-4", 31),
         folder(FASTGATE, "slot-4", 30),
         folder(FASTGATE, "slot-1", 21),
         folder(AGENT_KS, "main", 9),
@@ -81,7 +81,7 @@ fn cases() -> CaseLists {
             "fastgate" => FASTGATE,
             "rust" => AGENT_KS,
             "unit" => CSWAP,
-            _ => STUDIO,
+            _ => HARBOR,
         }
         .into(),
         target: target.into(),
@@ -139,7 +139,7 @@ pub(super) fn insights() -> ProjectInsights {
     ProjectInsights {
         projects: vec![
             of(FASTGATE, vec![split, slower("fastgate", 152, 192)]),
-            of(STUDIO, vec![slower("api", 116, 152)]),
+            of(HARBOR, vec![slower("api", 116, 152)]),
         ],
         read_at_ms: READ,
     }

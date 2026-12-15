@@ -1,6 +1,6 @@
 //! When each rule speaks, and its sums.
 
-use super::{ROOMY, STUDIO, all_stored, at, commands, config, reusing, rows, said, set};
+use super::{HARBOR, ROOMY, all_stored, at, commands, config, reusing, rows, said, set};
 use crate::model::speed::{Change, speed_rows};
 use crate::model::totals::Range;
 use crate::testing::story;
@@ -134,7 +134,7 @@ fn a_target_is_not_named_twice_for_one_slowdown() {
     assert_eq!(count(&doc), 0);
     // It is no slower than last week, so the project's own analysis still has its say.
     let days = commands(&mut doc).targets.iter_mut();
-    days.filter(|d| d.project == STUDIO && d.target == "api" && d.age > 6)
+    days.filter(|d| d.project == HARBOR && d.target == "api" && d.age > 6)
         .for_each(|d| d.full_ms.clear());
     assert_eq!(count(&doc), 1);
 }
@@ -168,7 +168,7 @@ fn a_folder_that_is_small_or_in_use_is_not_offered() {
     assert!(!unused(&small));
     let mut doc = story();
     let mut run = commands(&mut doc).runs[0].clone();
-    run.project = STUDIO.into();
+    run.project = HARBOR.into();
     run.worktree = "/home/dev/projects/harbor/.worktrees/slot-4".into();
     commands(&mut doc).runs.push(run);
     assert!(!unused(&doc));

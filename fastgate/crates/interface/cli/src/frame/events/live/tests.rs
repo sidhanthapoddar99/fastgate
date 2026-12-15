@@ -123,7 +123,7 @@ fn a_queued_run_shows_its_place_its_needs_and_who_holds_the_machine() {
             why: "it needs 4 threads; 0 are free".into(),
             start_ms: Some(35_000),
             holders: vec![Holder {
-                project: "studio".into(),
+                project: "harbor".into(),
                 target: "web".into(),
                 threads: 8,
                 memory: 1 << 30,
@@ -137,7 +137,7 @@ fn a_queued_run_shows_its_place_its_needs_and_who_holds_the_machine() {
     assert_eq!(
         text(&lines),
         "⠙ Waiting for the queue: 2nd of 3 · needs 4 cores and 6.0 GiB · ~35s · it needs 4 threads; 0 are free\n\
-         \x20 behind studio web 2m22s of unknown\n"
+         \x20 behind harbor web 2m22s of unknown\n"
     );
     let starting = Model::new(t0, vec![planned("api", None, None)]);
     let lines = run::board(&board(&starting.snapshot(t0), None), 0, 120, 24, &theme());

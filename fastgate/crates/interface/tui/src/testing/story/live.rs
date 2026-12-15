@@ -1,6 +1,6 @@
 //! What goes on at the moment: the machine, the queue, the last ten minutes and the disk.
 
-use super::{AGENT_KS, FASTGATE, GB, GIB, MINUTE, NOW, SECOND, STUDIO, days, starter, tree};
+use super::{AGENT_KS, FASTGATE, GB, GIB, HARBOR, MINUTE, NOW, SECOND, days, starter, tree};
 use fastgate_status::{
     Budget, Clock, DiskDay, DiskFolder, DiskView, DiskWear, Disks, Machine, OnDisks, Part, Point,
     Pressure, QueueView, Running, Share, ShareRow, Waiting,
@@ -49,7 +49,7 @@ pub(super) fn queue() -> QueueView {
         running: vec![
             running(
                 "1a2417b4c11-43a02",
-                STUDIO,
+                HARBOR,
                 "slot-3",
                 "api",
                 [112, 140],
@@ -117,8 +117,8 @@ fn running(
 fn web() -> Waiting {
     Waiting {
         run: "1a2417b5d8d-43a99".into(),
-        project: STUDIO.into(),
-        worktree: tree(STUDIO, "slot-2").into(),
+        project: HARBOR.into(),
+        worktree: tree(HARBOR, "slot-2").into(),
         target: "web".into(),
         class: "suite".into(),
         priority: "normal".into(),

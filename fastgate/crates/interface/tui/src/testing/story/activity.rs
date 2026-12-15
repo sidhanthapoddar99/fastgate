@@ -15,7 +15,7 @@ const STARTERS: [(&str, u64); 5] = [
 ];
 /// The story's projects, by the IDs that the store keeps.
 const PROJECTS: [&str; 5] = [
-    super::STUDIO,
+    super::HARBOR,
     super::FASTGATE,
     super::AGENT_KS,
     super::CSWAP,
