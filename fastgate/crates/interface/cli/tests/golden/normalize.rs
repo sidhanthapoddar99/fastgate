@@ -110,6 +110,8 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             (r"(?s),\n  \x22insights\x22: [\[{]\n.*?\n  [\]}]", ""),
             // A project's hex name that holds no letter, which looks like a number on its own.
             (r"<project-name>-[0-9]{12}\b", "<project-name>-<hex>"),
+            // The second hex part of a project's log folder, when it holds no letter.
+            (r"<project-name>-<hex>-[0-9]{12}\b", "<project-name>-<hex>-<hex>"),
             // Run IDs: a millisecond clock and a process ID.
             (r"\b1[0-9]{12}-[0-9]+\b", "<run>"),
             // Millisecond clocks on their own.
@@ -296,6 +298,23 @@ fn a_gate_run_id_is_masked_whatever_its_process_id() {
             masked(&format!("\"lease\": \"{id}\"")),
             "\"lease\": \"<gate-run>\"",
             "{id}"
+        );
+    }
+}
+
+/// A project's log folder is its name and two 12-digit hex parts, and either part can hold no
+/// letter.
+#[test]
+fn a_project_log_folder_is_masked_whichever_hex_part_holds_no_letter() {
+    for folder in [
+        "<project-name>-<hex>-915182539293",
+        "<project-name>-790371414696-<hex>",
+        "<project-name>-790371414696-915182539293",
+    ] {
+        assert_eq!(
+            masked(&format!("logs/{folder}/logs/<run>/run.log")),
+            "logs/<project-name>-<hex>-<hex>/logs/<run>/run.log",
+            "{folder}"
         );
     }
 }
