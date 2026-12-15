@@ -65,6 +65,23 @@ fn an_unchanged_module_reuses_its_pass_in_every_worktree() {
     assert!(there, "{doc}");
 }
 
+/// The starter's look at the stored passes keys a Go target as its worker would, so an unchanged
+/// module ends before the queue: it writes no ticket and takes no width.
+#[test]
+fn an_unchanged_module_is_answered_before_the_queue() {
+    let sample = reusing(CONFIG);
+    let dir = sample.dir.path();
+    let (first, doc) = reused(&sample, dir, 0);
+    assert!(!first, "{doc}");
+    let seq = sample.runtime().join("fastgate/queue/v5/seq");
+    let before = fs::read_to_string(&seq).expect("the first run asked the queue");
+    let (second, doc) = reused(&sample, dir, 0);
+    assert!(second, "{doc}");
+    let after = fs::read_to_string(&seq).expect("the queue's numbers");
+    assert_eq!(after, before, "the look left the target to a worker: {doc}");
+    assert_eq!(doc["width"], 0, "{doc}");
+}
+
 /// Go's own saved results see neither a file that only a child process opens nor, through the
 /// stored pass of the whole target, one that Git ignores.
 #[test]
