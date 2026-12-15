@@ -15,7 +15,7 @@ mod folder;
 pub mod judge;
 pub mod language;
 pub mod machine;
-pub mod pieces;
+pub mod opened;
 pub mod placement;
 pub mod process;
 pub mod session;
@@ -26,5 +26,5 @@ pub mod width;
 pub use case::junit;
 pub use judge::{driver, verdict};
 
-pub use case::{CaseId, CaseResult, Reported};
+pub use case::{CaseId, CaseResult, Replay, Reported};
 pub use verdict::{CaseStatus, TargetStatus, Why};

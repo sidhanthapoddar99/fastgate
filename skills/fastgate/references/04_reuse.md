@@ -11,6 +11,7 @@ fastgate stores each pass with everything that can decide it. While none of that
 - Typecheck units
 - What fastgate does not see
 - How fastgate checks itself
+- Vitest and Jest: the test files an edit can reach
 - Runs over a change: Rust and Go packages
 - Declared inputs (`cache-inputs = "declared"`)
 - Cargo's blind spots
@@ -44,6 +45,7 @@ Look at the other targets too. A target that writes into a shared folder makes e
 |---|---|
 | a whole test target of any runner, and each part of a `parts` target | yes |
 | the packages of a Rust target that an edit reaches | yes, for those packages alone |
+| each test file of a Vitest or Jest target that an edit does not reach | yes |
 | a `tsc`, `mypy` or `ty` unit | yes |
 | a lint or format unit, and a Clippy unit | no, it runs each time |
 | a run with `--filter` or `--case` | no |
@@ -53,6 +55,7 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | one run | `--no-cache` |
 | one target or unit | `cache-inputs = "never"` |
 | the whole project | `[cache] reuse = false`, which `--cache` does not override |
+| parts of a target, but not whole targets | `[cache] reuse = "whole"` |
 
 - A pass with a retried case is never stored.
 - fastgate looks for a pass before it starts the steps in `needs`, so a reused target starts no step.
@@ -176,9 +179,36 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 | FG6037, warning | a fresh run gave another result than the stored pass | Trust the fresh result. Fix the flaky test, or find what decides it in § What fastgate does not see |
 | FG6038, warning | an ignored file changed while the target ran, as it did in the run before | Add the name the warning gives to `[cache] exclude`, if no test reads it |
 
-- In about one run in a hundred, fastgate runs one reused target again and compares the two results. On a difference it deletes every stored pass of the target. After a second difference within 30 days, the target reuses nothing for 30 days.
+- In about one run in a hundred, fastgate runs one reused target again and compares the two results. It does the same with one kept test file of a Vitest or Jest target. On a difference it deletes every stored pass of the target. After a second difference within 30 days, the target reuses nothing for 30 days.
 - A target that fails loses its pass for the same files, also under `--no-cache`, `--filter` or `--case`.
 - `fastgate run --cache-shadow` runs every target fresh and reuses nothing. Each target's JSON row then has a `shadow` record. `eligible_ms` is the time that reuse would have saved. `agreement` says whether the fresh run proved the same pass, and `disagreed` means that fastgate missed a change. Use it before you trust reuse on a new project.
+
+## Vitest and Jest: the test files an edit can reach
+
+After an edit, a target with `runner = "vitest"` or `runner = "jest"` runs only the test files that the edit can reach. The others keep the result of their last green run. This needs no flag and no setting. The first green run records what each test file really read, looked for, listed and imported. A later run compares that with the checkout.
+
+The report says `12 test files reused`. With `--json`, each target's `kept_files` holds:
+
+| Field | Meaning |
+|---|---|
+| `files`, `cases` | how many test files kept their result, and how many test cases they hold. `cases.passed` of the run counts those too |
+| `always` | how many test files run every time |
+| `why` | why no test file could keep its result, or null |
+
+Every test file runs after a change of a config file, `package.json`, a lock file, an installed package, a link, the environment or the target's settings.
+
+When `files` stays 0 or `always` is high, look here:
+
+| Cause | What to do |
+|---|---|
+| `why` names the tool's version | Nothing, or use a recorded version: Vitest 4.1.12, 5.0.3 and 5.1.2, Jest 29.7.0 and 30.5.2. Others run every test file |
+| the test files share one process: `isolate: false` or a `vm` pool in Vitest | Every test file runs. Change that setting only if the project wants it for its own reasons |
+| coverage, browser mode or Vitest's type tests | Leave them off in the target that agents run often |
+| the target names its own `executable` | Remove the key, if the tool in `node_modules` will do |
+| ts-jest checks types | It reads the whole program, so any source edit runs every test file. `isolatedModules` in its options ends that, when a typecheck unit checks the types |
+| a test file starts a program or a worker thread, or uses `node:sqlite`, a native addon or `import.meta.glob` | It runs every time, because no record can hold what it reads. Put such tests in files of their own |
+
+pytest and Bun do not have this. Their targets keep their pass only as a whole.
 
 ## Runs over a change: Rust and Go packages
 

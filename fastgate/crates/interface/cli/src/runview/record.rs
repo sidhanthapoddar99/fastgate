@@ -294,7 +294,10 @@ pub(crate) fn case_rows(report: &Report) -> Vec<CaseRow> {
         .targets
         .iter()
         .flat_map(|t| {
-            let timed = t.cases.iter().filter(|c| !c.result.replayed);
+            let timed = t
+                .cases
+                .iter()
+                .filter(|c| c.result.replayed == fastgate_run::Replay::No);
             timed.flat_map(|c| attempts(&t.name, c))
         })
         .collect()

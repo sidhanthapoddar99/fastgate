@@ -8,7 +8,7 @@ use fastgate_run::contract::{
 };
 use fastgate_run::judge::said::Folders;
 use fastgate_run::judge::tool_error::ToolError;
-use fastgate_run::process::Ended;
+use fastgate_run::process::{Ended, Launcher};
 use fastgate_run::{CaseId, CaseResult, Reported};
 
 /// What the tool reported so far.
@@ -48,6 +48,15 @@ impl<'a> Results<'a> {
             self.sink.case(row.clone());
             self.rows.push(row);
         }
+    }
+
+    /// The cases so far, with secrets masked in their IDs as in the run's report.
+    pub(super) fn masked(&self, launcher: &Launcher) -> Vec<CaseResult> {
+        let mut rows = self.rows.clone();
+        for row in &mut rows {
+            row.id.0 = launcher.redact(&row.id.0);
+        }
+        rows
     }
 }
 

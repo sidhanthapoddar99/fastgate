@@ -106,6 +106,19 @@ pub trait Language: Sync {
         &[]
     }
 
+    /// Whether the target's tool can record what each of its test files opens, so a test file can
+    /// keep its result: `None` for a tool that never can, an error for one that does not in this
+    /// project, with the reason.
+    fn records(&self, _root: &Path, _run: &Run) -> Option<Result<(), String>> {
+        None
+    }
+
+    /// Whether a file of this name can decide how the target's tools read other files, so a change
+    /// of it runs every test file. Asked only where [`Language::records`] says yes.
+    fn configures(&self, _name: &str) -> bool {
+        true
+    }
+
     /// What a pass of the target depends on beyond its declared inputs, so the pass is reused
     /// only while all of it holds: `None` when the language offers no such proof, an error when
     /// it cannot be sure. `env` is the environment the target runs with, and `ask` runs one of

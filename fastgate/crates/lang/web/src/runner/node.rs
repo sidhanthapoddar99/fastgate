@@ -1,6 +1,7 @@
 //! Vitest and Jest: Node starts the tool from the project's own `node_modules`, and fastgate's
 //! reporter writes each case to a file of this start alone.
 
+use super::opened::{self, Recording};
 use super::report::Results;
 use super::{OLDEST_JEST, OLDEST_VITEST, Start, stopped};
 use crate::{Folder, install};
@@ -8,6 +9,7 @@ use fastgate_run::events::{CaseKey, EVENTS_ENV, Event, Events, Fault, ROOT_ENV};
 use fastgate_run::process::Ended;
 use fastgate_workspace::config::SuiteTool;
 use std::cell::RefCell;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const VITEST: &str = include_str!("../../../../../reporters/vitest.mjs");
@@ -15,17 +17,30 @@ const JEST: &str = include_str!("../../../../../reporters/jest.cjs");
 /// How often new results are read while the tool prints.
 const PAUSE: Duration = Duration::from_millis(50);
 
+/// Runs the tool. Gives what its recorder left too, when the run has a plan for it.
 pub(super) fn run(
     start: &Start<'_>,
     jest_cache: Folder<'_>,
     fresh: bool,
     results: &mut Results<'_>,
-) -> fastgate_diag::Result<Ended> {
+) -> fastgate_diag::Result<(Ended, Option<Result<String, String>>)> {
     let ctx = start.ctx;
-    let (program, ours) = match start.suite.tool {
-        SuiteTool::Vitest => vitest(start)?,
-        _ => jest(start, jest_cache, fresh)?,
+    let mut cache = match start.suite.tool {
+        SuiteTool::Vitest => None,
+        _ => Some(jest_cache()?),
     };
+    if let Some(folder) = cache.as_mut().filter(|_| ctx.opened.is_some()) {
+        let own = opened::jest_cache(folder);
+        *folder = own.map_err(|e| stopped(ctx, &format!("no folder for Jest's cache: {e}")))?;
+    }
+    let (mut program, ours) = match &cache {
+        None => vitest(start)?,
+        Some(cache) => jest(start, cache, fresh)?,
+    };
+    let recording = ctx
+        .opened
+        .map(|plan| Recording::begin(start, plan, cache.as_deref()));
+    let recording = recording.transpose()?;
     let events = start.folder.join("events");
     let root = fastgate_base::path::canonical(ctx.root)
         .map_err(|e| stopped(ctx, &format!("the project's folder could not be read: {e}")))?;
@@ -33,7 +48,10 @@ pub(super) fn run(
         (EVENTS_ENV.to_owned(), events.to_string_lossy().into_owned()),
         (ROOT_ENV.to_owned(), root.to_string_lossy().into_owned()),
     ];
-    if fresh {
+    if let Some(recording) = &recording {
+        program.splice(1..1, recording.node());
+        env.extend(recording.env());
+    } else if fresh {
         env.push(("VITEST_FS_MODULE_CACHE".to_owned(), "false".to_owned()));
     }
     let seen = RefCell::new(Seen {
@@ -55,7 +73,7 @@ pub(super) fn run(
     let retired = ctx.launcher.freeze().map_err(|fault| fault.cause);
     let tool = start.suite.tool.name();
     seen.into_inner().finish(retired.err(), tool, &ended);
-    Ok(ended)
+    Ok((ended, recording.map(|recording| recording.end())))
 }
 
 /// What starts the tool, and the flags fastgate gives it.
@@ -74,11 +92,11 @@ fn vitest(start: &Start<'_>) -> fastgate_diag::Result<Command> {
     Ok((program, ours))
 }
 
-fn jest(start: &Start<'_>, cache: Folder<'_>, fresh: bool) -> fastgate_diag::Result<Command> {
+fn jest(start: &Start<'_>, cache: &Path, fresh: bool) -> fastgate_diag::Result<Command> {
     let program = program(start, OLDEST_JEST)?;
     let mut ours = vec![
         format!("--maxWorkers={}", start.width),
-        format!("--cacheDirectory={}", cache()?.display()),
+        format!("--cacheDirectory={}", cache.display()),
         // A missing snapshot fails, and none is written.
         "--ci".to_owned(),
         // Without it, Jest ends before it opens a reporter when it finds no test file.

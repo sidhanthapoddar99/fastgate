@@ -9,13 +9,15 @@ module.exports = class FastgateReporter {
   lines = 0;
   files = 0;
 
-  constructor() {
+  constructor(config) {
     this.fd = openSync(process.env.FASTGATE_EVENTS, "a");
     this.root = process.env.FASTGATE_ROOT;
     // Tests run in this process or in children, and see neither name.
     delete process.env.FASTGATE_EVENTS;
     delete process.env.FASTGATE_ROOT;
     this.put("start", { v: 1, tool: "jest", version: version(), root: this.root });
+    this.opened = globalThis[Symbol.for("fastgate.opened")];
+    this.opened?.safely(() => this.opened.hook.begin(this.opened, config));
   }
 
   // Jest runs a few files in its own process. A crash there ends this reporter too, so it says
@@ -60,6 +62,7 @@ module.exports = class FastgateReporter {
   onRunComplete(_, results) {
     const error = results.runExecError;
     if (error) this.put("fault", { message: String(error.stack ?? error.message) });
+    this.opened?.finish();
     const left = Math.max(results.numTotalTestSuites - this.files, results.wasInterrupted ? 1 : 0);
     this.put("end", { lines: this.lines, left });
   }

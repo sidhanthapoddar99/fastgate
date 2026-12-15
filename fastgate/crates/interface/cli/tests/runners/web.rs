@@ -5,9 +5,11 @@ use crate::common::{LIGHT_JOBS, Sample, code, git_command, write, write_script};
 use serde_json::Value;
 use std::path::PathBuf;
 
+mod breaks;
 mod bun;
 mod crashed;
 mod lease;
+mod opened;
 mod real;
 mod said;
 
@@ -23,6 +25,8 @@ done
 cat "$dir/stderr" >&2
 cat "$dir/header"
 test ! -s "$dir/report" || cat "$dir/report" > "$FASTGATE_EVENTS"
+test -z "$FASTGATE_OPENED" || cp "$FASTGATE_OPENED/plan.json" "$dir/plan"
+test ! -e "$dir/opened" || cp "$dir/opened" "$FASTGATE_OPENED/opened.json"
 test ! -e "$dir/hangs" || exec sleep 60
 exit "$(cat "$dir/exit")"
 "#;
@@ -123,6 +127,11 @@ fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
     );
     assert_eq!(doc["targets"][0]["tool"], "vitest 5.1.2", "{doc:#}");
     let args: Vec<_> = project.told("args").lines().map(str::to_owned).collect();
+    let (recorder, args) = args.split_at(2);
+    assert!(
+        recorder[0] == "--require" && recorder[1].ends_with("recorder/record.cjs"),
+        "{recorder:?}"
+    );
     assert!(
         args[0].ends_with("node_modules/vitest/./vitest.mjs"),
         "{args:?}"
@@ -169,7 +178,7 @@ fn jest_keeps_its_cache_in_the_home_and_writes_no_snapshot() {
         .find_map(|arg| arg.strip_prefix("--cacheDirectory="));
     let cache = PathBuf::from(cache.expect("a cache folder"));
     assert!(
-        cache.starts_with(home) && cache.ends_with("jest"),
+        cache.starts_with(home) && cache.ends_with("jest/recorded-1"),
         "{cache:?}"
     );
     assert!(!args.contains("--no-cache"));

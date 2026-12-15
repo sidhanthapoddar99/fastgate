@@ -110,6 +110,9 @@ pub struct TargetReport {
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     /// First-party compiled and build-script inputs observed during this target's build.
     pub compiled_inputs: Option<crate::contract::CompiledInputs>,
+    /// The test files that kept their result, or why none did, when the target's tool can tell what
+    /// each one opens.
+    pub opened: Option<crate::opened::Opened>,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
     pub build_placement: crate::placement::Placement,
@@ -154,6 +157,7 @@ impl TargetReport {
             binaries: Vec::new(),
             stale_guard: None,
             compiled_inputs: None,
+            opened: None,
             wall: Duration::ZERO,
             peak_bytes: None,
             build_placement: crate::placement::Placement::Disk(why.into()),
@@ -176,6 +180,7 @@ impl TargetReport {
             build_mode: self.build_mode,
             shared_build: self.shared_build.clone(),
             compiled_inputs: self.compiled_inputs.clone(),
+            opened: self.opened.clone(),
             ..Self::unmeasured(
                 &self.name,
                 self.status,
@@ -220,6 +225,13 @@ impl TargetReport {
             }
             TargetStatus::Passed | TargetStatus::NoTests => false,
         }
+    }
+
+    /// Whether something beside a case's own result made the target red, such as an error in a test
+    /// file after its last case.
+    pub(crate) fn ended_outside_its_cases(&self) -> bool {
+        let outside = |said: &Diagnostic| said.code.id == code::TARGET_FAILED.id;
+        self.status == TargetStatus::NotRun || self.diagnostics.iter().any(outside)
     }
 
     /// The leaves of the target that ran red, each with the steps that run before it.
@@ -640,7 +652,8 @@ fn run_target(
     if let Some((step, why)) = steps::run_needed(req, t.run, stage.done, t.slice, t.share) {
         return steps::blocked(req, t.name, &step, why.as_deref());
     }
-    launch(req, t, stage, cache.as_deref()).report
+    let stepped = !t.run.needs.is_empty();
+    launch(req, t, stage, cache, stepped).report
 }
 
 /// The report of `t` when it reuses `pass` and its log can name the run that made it.
@@ -659,12 +672,14 @@ fn reused_by(
     report
 }
 
-/// Starts `t` fresh in the environment its key holds.
+/// Starts `t` fresh in the environment its key holds. `stepped` says that a command may have changed
+/// files since `t` was looked up.
 fn launch(
     req: &Request<'_>,
     t: &target::In<'_>,
     stage: &mut Stage<'_>,
-    cache: Option<&verdict_cache::Run<'_>>,
+    cache: Option<&mut verdict_cache::Run<'_>>,
+    stepped: bool,
 ) -> target::Leaf {
     let strict = if req.config.strict_env {
         let configured = t.environment(req);
@@ -678,17 +693,22 @@ fn launch(
     } else {
         None
     };
+    let eligible = |cache: &&mut verdict_cache::Run<'_>| reuse::eligible(req, t, cache);
+    let mut cache = cache.filter(eligible);
+    let plan = cache.as_mut().and_then(|cache| cache.plan(t.name, stepped));
     let compiler = cache
+        .as_deref()
         .and_then(|cache| cache.compiler_answer(t.name))
         .map_or(t.compiler, BuilderCompiler::Known);
+    let t = target::In { compiler, ..*t };
     target::run(
         req,
-        t,
+        &t,
         stage.watch,
         stage.progress,
         stage.phase,
         strict,
-        compiler,
+        plan,
     )
 }
 

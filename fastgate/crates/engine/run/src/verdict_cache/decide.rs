@@ -141,17 +141,23 @@ pub(super) fn first_rate() -> SampleRate {
     SampleRate::DEFAULT
 }
 
+/// Whether a test build shall draw everything that it would reuse.
+pub(super) fn test_draws() -> bool {
+    #[cfg(feature = "test-sample")]
+    if std::env::var_os("FG_TEST_RUNTIME").is_some() {
+        let mark = std::env::var_os("FG_TEST_DRAW_SAMPLES");
+        return mark.is_some_and(|mark| std::path::Path::new(&mark).exists());
+    }
+    false
+}
+
 impl<'a> Run<'a> {
     /// In a test build, draws every match for a verification sample while the file that
     /// `FG_TEST_DRAW_SAMPLES` names exists, so a test can follow a drawn target to the worker that
     /// verifies it. The test keeps the variable's value the same on every run, because a Rust
     /// target's key holds every variable, and makes or removes the file instead.
     pub fn draw_test_samples(&mut self) {
-        #[cfg(feature = "test-sample")]
-        if std::env::var_os("FG_TEST_RUNTIME").is_some()
-            && std::env::var_os("FG_TEST_DRAW_SAMPLES")
-                .is_some_and(|mark| std::path::Path::new(&mark).exists())
-        {
+        if test_draws() {
             self.sample_every_match();
         }
     }
@@ -479,6 +485,7 @@ impl<'a> Run<'a> {
                 environment,
                 launched,
                 sampled: None,
+                drawn: BTreeMap::new(),
             },
             note,
         };

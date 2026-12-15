@@ -2,7 +2,7 @@
 
 use super::protocol::{self, Event, Packages};
 use fastgate_run::case::output::Output;
-use fastgate_run::{CaseId, CaseResult, Reported, contract::ResultSink};
+use fastgate_run::{CaseId, CaseResult, Replay, Reported, contract::ResultSink};
 use std::{
     collections::{BTreeMap, BTreeSet},
     time::Duration,
@@ -340,7 +340,7 @@ impl Results {
     pub(super) fn settle(&mut self, sink: &mut dyn ResultSink) {
         for mut rows in std::mem::take(&mut self.replayed).into_values() {
             for row in &mut rows {
-                row.replayed = true;
+                row.replayed = Replay::Tool;
             }
             self.take(rows, sink);
         }

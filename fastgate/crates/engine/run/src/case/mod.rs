@@ -47,6 +47,18 @@ pub enum Reported {
     Skipped,
 }
 
+/// Whether a result is that of an earlier run. Its time is that run's too, so the case is judged on
+/// it, and no history counts it again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Replay {
+    #[default]
+    No,
+    /// The tool answered from a result that it saved.
+    Tool,
+    /// Nothing that the case's test file opened changed, so the tool did not run it.
+    Kept,
+}
+
 /// One case's result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CaseResult {
@@ -87,10 +99,8 @@ pub struct CaseResult {
     /// target's history already holds, never a test case of its own.
     #[serde(skip)]
     pub whole: bool,
-    /// The tool answered from an earlier run's saved result. The time is that run's, so the case is
-    /// judged on it, and no history counts it again.
     #[serde(skip)]
-    pub replayed: bool,
+    pub replayed: Replay,
     /// The tool's earlier result stands only because the run is over a change that cannot reach the
     /// case. It proves nothing of the files as they are, so no pass of the target rests on it.
     #[serde(skip)]
@@ -145,7 +155,7 @@ impl CaseResult {
             retries: None,
             retry_count_unknown: false,
             whole: false,
-            replayed: false,
+            replayed: Replay::No,
             rested: false,
         }
     }

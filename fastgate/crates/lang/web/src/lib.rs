@@ -44,6 +44,15 @@ impl Language for Web<'_> {
         }))
     }
 
+    fn records(&self, root: &Path, run: &Run) -> Option<Result<(), String>> {
+        let cwd = run.cwd.as_deref().unwrap_or(root);
+        runner::records(root, cwd, suite(run)?)
+    }
+
+    fn configures(&self, name: &str) -> bool {
+        runner::configures(name)
+    }
+
     fn pass_inputs(
         &self,
         root: &Path,

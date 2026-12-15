@@ -10,7 +10,7 @@ mod around;
 mod derived;
 mod exclusions;
 mod listing;
-mod whole;
+pub(crate) mod whole;
 
 /// Why a walk that meets an ignored dependency store gives no key.
 const UNPROVEN: &str = "an ignored dependency store has no installed-content proof";

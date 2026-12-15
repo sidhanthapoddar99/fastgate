@@ -61,7 +61,7 @@ fn a_replayed_package_waits_for_its_answer_to_be_taken_and_keeps_its_times() {
     assert!(results.rows.is_empty() && shown.0.is_empty());
     results.settle(&mut shown);
     assert_eq!(results.rows, shown.0);
-    assert!(results.rows[0].replayed);
+    assert_eq!(results.rows[0].replayed, Replay::Tool);
     assert_eq!(results.rows[0].duration, Some(slowest));
     assert_eq!(results.cases.len(), 1);
 }
@@ -83,7 +83,7 @@ fn a_withdrawn_package_counts_only_by_its_second_run() {
     assert_eq!(results.fault, None);
     assert_eq!(results.rows.len(), 1);
     assert_eq!(results.rows[0].reported, Reported::Failed);
-    assert!(!results.rows[0].replayed);
+    assert_eq!(results.rows[0].replayed, Replay::No);
 }
 
 #[test]
@@ -107,7 +107,7 @@ fn a_package_that_started_needs_its_end_and_keeps_what_it_showed() {
     assert!(results.packages.complete([].into_iter()).is_err());
     results.stop(&mut shown);
     assert_eq!(results.rows.len(), 1);
-    assert!(!results.rows[0].replayed);
+    assert_eq!(results.rows[0].replayed, Replay::No);
 }
 
 #[test]

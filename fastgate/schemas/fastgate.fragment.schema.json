@@ -362,7 +362,7 @@
       "oneOf": [
         {
           "const": true,
-          "description": "The pass of a whole target, and of the packages of a Rust target that a change reaches."
+          "description": "The pass of a whole target, of the packages of a Rust target that a change reaches, and of each Vitest or Jest test file that an edit does not reach."
         },
         {
           "const": "whole",

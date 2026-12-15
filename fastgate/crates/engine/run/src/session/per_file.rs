@@ -295,6 +295,7 @@ fn report(
         shared_build: None,
         binaries: Vec::new(),
         stale_guard: None,
+        opened: None,
         compiled_inputs: None,
         wall: samples.wall,
         peak_bytes: samples.peak,

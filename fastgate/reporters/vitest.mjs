@@ -24,6 +24,8 @@ export default class FastgateReporter {
     vitest.config.snapshotOptions.updateSnapshot = "none";
     this.fd = openSync(this.#events, "a");
     this.#put("start", { v: 1, tool: "vitest", version: vitest.version, root: this.#root });
+    this.opened = globalThis[Symbol.for("fastgate.opened")];
+    this.opened?.safely(() => this.opened.hook.begin(this.opened, vitest));
   }
 
   onTestRunStart(files) {
@@ -76,6 +78,7 @@ export default class FastgateReporter {
       for (const { file, project } of this.#files.values())
         this.#put("case", { file, project, outcome: "failed", attempts: 1, message: `this file did not end: ${failure(errors).message}` });
     for (const module of modules) this.#loaded(module);
+    this.opened?.finish();
     const left = reason === "interrupted" ? Math.max(this.#left, 1) : this.#left;
     this.#put("end", { lines: this.#lines, left });
   }

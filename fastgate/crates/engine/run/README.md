@@ -10,7 +10,7 @@ Runs a list of targets and judges them: the runner contract a language crate fil
 |---|---|
 | `contract` | `Runner`, `RunCtx`, `Capabilities`, `Grain`, `Schedule`, `CasePriority`, `Listing`, `Filter`, `ResultSink`, `Report`, `RunEnd`, `Executed` and `ToolObservation`: what a runner can do, and how it builds, lists and runs cases and where its results go |
 | `language` | the `Language` and `Builds` traits, `Languages` (the registry the CLI fills) and `CaseMemory`: the runner and hooks a language crate adds for the targets it runs |
-| `pieces` | `Piece`, `Pieces`, `Graph`, `Rest`, `Split`, `Kept`, `PieceEnd`, `Seen` and the `Splitter` trait: the parts of one target that can keep a pass of their own. `KeepsNone`, the only splitter so far, runs every target whole, and no runner asks it yet |
+| `opened` | `Plan` and `Opened`: the test files that keep an earlier result, what the tool's recorder is told, and what came of it. `Plan::join` splits both between the parts of a target |
 | `machine` | the `Machine` and `Share` traits, `WorkCheck`, `memory_width`, `LoadWatch`, `Seen` and the `OVER_FULL_*` limits: the run's share of the machine, which the CLI fills from the queue, and how loaded the machine was while it ran |
 | `database` | the `Databases` and `Session` traits and `Copy`: the test databases that a target's cases run on, which the CLI fills from the broker |
 | `session` | `run`, `Request`, `Report`, `TargetReport`, `StepReport`, `NoWork`, `ReusedPass`, `exit_of`, `run_redactor`, `start_budget`, the fail-fast types (`Stopped`, `Phase`, `Move`, `CaseOutcome`, `NativeStop`, `TargetCompletion`), `PartReport`, `StopReason`, and `graph`, the readiness of steps and targets in one frozen selection |

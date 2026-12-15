@@ -4,13 +4,13 @@ use super::*;
 use crate::globs::tests::globs;
 
 /// A project in the `app` folder of its checkout, whose only target declares nothing.
-struct Checkout {
+pub(crate) struct Checkout {
     dir: tempfile::TempDir,
     made: Vec<Pattern>,
 }
 
 impl Checkout {
-    fn new(config: &str) -> Self {
+    pub(crate) fn new(config: &str) -> Self {
         let checkout = Self {
             dir: tempfile::tempdir().unwrap(),
             made: Vec::new(),
@@ -25,18 +25,22 @@ impl Checkout {
         checkout
     }
 
-    fn write(&self, path: &str, text: &str) {
+    pub(crate) fn write(&self, path: &str, text: &str) {
         let path = self.dir.path().join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
 
-    fn remove(&self, path: &str) {
+    pub(crate) fn remove(&self, path: &str) {
         fs::remove_file(self.dir.path().join(path)).unwrap();
     }
 
+    pub(crate) fn root(&self) -> &Path {
+        self.dir.path()
+    }
+
     /// The inputs now, for a language that derived `folders`.
-    fn inputs(&self, sees: Sees, folders: &[PathBuf]) -> Result<RunInputs, Unkeyable> {
+    pub(crate) fn inputs(&self, sees: Sees, folders: &[PathBuf]) -> Result<RunInputs, Unkeyable> {
         let root = self.dir.path().join("app");
         let project = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
         let mut request = request_for_project(&project, &project.root, &[]);

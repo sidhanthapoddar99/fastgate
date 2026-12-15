@@ -9,7 +9,7 @@ use super::listing::Listing;
 use super::{Derived, Opens, Request, Sees, refusal};
 use crate::Unkeyable;
 use crate::files::ignored::{Entries, Ignored, Wanted, Where};
-use crate::files::{HEAD_LOG, Kind};
+use crate::files::{Files, HEAD_LOG, Kind};
 use fastgate_workspace::select::Pattern;
 use kept::{Kept, kept, reads};
 use made::Made;
@@ -92,6 +92,11 @@ impl Whole {
     /// The ignored folders that nobody watches for this target.
     pub fn unwatched(&self) -> &[PathBuf] {
         &self.ignored.unwatched
+    }
+
+    /// Every file that Git lists in the checkout.
+    pub(crate) fn listed(&self) -> &Files {
+        &self.kept.files
     }
 
     /// Whether the regular file at `path`, an absolute path without links, is part of the key.

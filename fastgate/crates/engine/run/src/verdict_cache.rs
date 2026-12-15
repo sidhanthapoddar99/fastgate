@@ -9,6 +9,7 @@ mod containers;
 mod decide;
 mod key;
 mod narrowed;
+mod opened;
 mod outside;
 mod permit;
 mod proof;
@@ -108,6 +109,8 @@ pub struct Run<'a> {
     wrong: Vec<Diagnostic>,
     /// The targets whose matching pass is always run fresh to verify it.
     drawn: BTreeSet<String>,
+    /// Whether this process already drew a test file to check.
+    drew_a_file: bool,
     /// Starting snapshot digests captured before the run started any target, keyed by target name.
     starting_snapshots: BTreeMap<String, String>,
     /// When the run took the starting snapshots of its cacheable targets, as Unix `(secs, nanos)`,
@@ -178,6 +181,8 @@ struct Pending {
     /// The environment the target runs with, which a language's own tools run in too.
     launched: BTreeMap<String, String>,
     sampled: Option<VerdictPass>,
+    /// The test files that run only to check the result they would have kept.
+    drawn: opened::Drawn,
 }
 
 impl<'a> Run<'a> {
@@ -217,6 +222,7 @@ impl<'a> Run<'a> {
             checks: Checks::One(decide::first_rate()),
             wrong: Vec::new(),
             drawn: BTreeSet::new(),
+            drew_a_file: false,
             starting_snapshots: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
@@ -475,6 +481,7 @@ impl<'a> Run<'a> {
         if target.status == TargetStatus::Passed && !target.skip_list.unmatched.is_empty() {
             return Ok("an entry of the skip list matches no case, so its pass is not stored");
         }
+        self.check_files(target, &pending, unchanged.is_ok());
         let proved = pass.as_ref().map(|(pass, _)| pass);
         // A red check deletes the pass although the run moved a file, because the files as they
         // were still have the key of that pass.
@@ -494,6 +501,13 @@ impl<'a> Run<'a> {
         }
         if let Some(why) = self.moves_each_run(&target.name, &pending.before) {
             return Err(why);
+        }
+        if let Some(why) = self.keep_files(target, &pending, &after)
+            && let Some((_, note)) = self.decisions.get_mut(&target.name)
+        {
+            note.why.push_str(&format!(
+                ". No test file can keep its result, because {why}"
+            ));
         }
         if let Some(shared) = &target.shared_build
             && let Some((why, change)) = proof::shared_build_check(

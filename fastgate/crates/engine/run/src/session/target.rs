@@ -12,6 +12,7 @@ use crate::judge::mask;
 use crate::judge::said::{self, Folders, Reached};
 use crate::language::Languages;
 use crate::machine::{LoadWatch, memory_width};
+use crate::opened::{Opened, Plan};
 use crate::process::Launcher;
 use crate::skips::SkipList;
 use crate::verdict;
@@ -143,8 +144,12 @@ pub(super) fn run(
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
     isolated_env: Option<BTreeMap<String, String>>,
-    builder_compiler: crate::contract::BuilderCompiler<'_>,
+    plan: Option<Result<Plan, String>>,
 ) -> Leaf {
+    let (plan, unrecorded) = match plan {
+        Some(Ok(plan)) => (Some(plan), None),
+        other => (None, other.and_then(Result::err)),
+    };
     let scoped_target = In {
         run: req.scoped.get(t.name).unwrap_or(t.run),
         ..*t
@@ -193,9 +198,9 @@ pub(super) fn run(
         launcher: &launcher,
         invocation: req.invocation,
         placement: Some(&placement),
-        builder_compiler,
+        builder_compiler: t.compiler,
         afterwards: &afterwards,
-        pieces: &crate::pieces::KeepsNone,
+        opened: plan.as_ref(),
     };
     progress(in_part(
         Event::Start {
@@ -266,6 +271,7 @@ pub(super) fn run(
         binaries: pass.binaries,
         stale_guard: pass.stale_guard,
         compiled_inputs: pass.compiled_inputs,
+        opened: pass.opened.or_else(|| unrecorded.map(Opened::off)),
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
         peak_bytes,
@@ -323,6 +329,7 @@ pub(super) struct Pass {
     stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     compiled_inputs: Option<crate::contract::CompiledInputs>,
     skip_list: SkipList,
+    opened: Option<Opened>,
     pub peak_bytes: Option<u64>,
     pub busy: Option<crate::process::busy::Busy>,
     build: Build,
@@ -392,6 +399,7 @@ pub(super) fn judged(
         stale_guard: driven.stale_guard,
         compiled_inputs: driven.compiled_inputs,
         skip_list: driven.skip_list,
+        opened: driven.opened,
         peak_bytes: finished.peak_bytes,
         busy,
         build: match evidence.selection {
@@ -473,6 +481,7 @@ fn drive(
             stale_guard: None,
             compiled_inputs: None,
             skip_list: SkipList::default(),
+            opened: None,
         }
     }
 }

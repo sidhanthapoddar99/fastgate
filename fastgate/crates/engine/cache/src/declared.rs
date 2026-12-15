@@ -330,4 +330,4 @@ fn refusal(why: &str) -> Unkeyable {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

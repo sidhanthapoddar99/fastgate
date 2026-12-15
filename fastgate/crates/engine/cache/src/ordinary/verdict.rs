@@ -308,8 +308,12 @@ impl Results {
     }
 }
 
-/// Deletes every stored pass of `target`. The caller holds the folder's lock.
+/// Deletes every stored pass of `target`, also those of its test files. The caller holds the folder's lock.
 pub(super) fn purge(folder: &Path, target: &str) -> io::Result<()> {
+    match fs::remove_file(super::opened::opened_path(folder, target)) {
+        Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
+        _ => {}
+    }
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
         let name = entry.file_name();

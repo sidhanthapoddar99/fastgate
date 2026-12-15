@@ -59,6 +59,8 @@ pub struct Driven {
     pub compiled_inputs: Option<crate::contract::CompiledInputs>,
     /// What the project's skip list did.
     pub skip_list: SkipList,
+    /// What came of the target's test files, when the tool records what they open.
+    pub opened: Option<crate::opened::Opened>,
 }
 
 /// The sink that keeps streamed results as the runner gave them, for the judge, and passes each
@@ -149,6 +151,7 @@ pub fn drive<R: Runner + ?Sized>(
         stale_guard: executed.stale_guard,
         compiled_inputs: executed.compiled_inputs,
         skip_list,
+        opened: executed.opened,
     }
 }
 

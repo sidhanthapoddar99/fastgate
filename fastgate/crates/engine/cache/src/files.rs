@@ -272,6 +272,21 @@ impl Files {
         paths.get(at).is_some_and(|known| known.starts_with(&start))
     }
 
+    /// Every path in the folder at `path`, relative to it and sorted, without the deleted ones. The
+    /// empty path is the checkout's top.
+    pub(crate) fn below(&self, path: &str) -> impl Iterator<Item = &str> {
+        let start = match path {
+            "" => String::new(),
+            path => format!("{path}/"),
+        };
+        let table = &self.table;
+        let at = table.paths.partition_point(|known| *known < start);
+        let rows = table.paths[at..].iter().zip(&table.seen[at..]);
+        let there = |seen: &Option<Seen>| seen.is_none_or(|seen| seen.kind != Kind::Absent);
+        rows.map_while(move |(known, seen)| Some((known.strip_prefix(&start)?, seen)))
+            .filter_map(move |(known, seen)| there(seen).then_some(known))
+    }
+
     /// The folders of this checkout that its listed links lead to, relative to its top.
     pub(crate) fn linked_folders(&self) -> Vec<PathBuf> {
         let to_folder = |_: &str, seen: &Seen| seen.kind == Kind::Link && seen.behind.is_none();
