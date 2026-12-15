@@ -322,6 +322,13 @@ impl Tests {
         })
     }
 
+    /// The files CTest requires before it starts the test.
+    pub(crate) fn required(&self, id: &CaseId) -> Vec<String> {
+        self.find(id)
+            .map(|(test, _)| test.words("REQUIRED_FILES"))
+            .unwrap_or_default()
+    }
+
     /// The `NAME=value` words that CTest sets for the test, `None` when CTest changes its
     /// variables in another way too, which no word here says.
     pub(crate) fn environment(&self, id: &CaseId) -> Option<Vec<String>> {

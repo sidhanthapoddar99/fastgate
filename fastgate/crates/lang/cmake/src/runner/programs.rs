@@ -7,6 +7,8 @@
 
 mod facts;
 mod loader;
+mod named;
+mod places;
 
 use super::call::Place;
 use crate::folder::PASSES;
@@ -70,7 +72,10 @@ pub(super) fn decide(
 }
 
 /// After CTest ran: stores the pass of each test that passed on its first attempt while its key
-/// held, and drops the kept pass of each test that ran to check it and did not pass.
+/// held, and drops the kept pass of each test that ran to check it and did not pass. A run in which
+/// any test ran a second time stores nothing: before that attempt the files the first call left in
+/// the working folders are removed, so the folders after the run no longer show what the tests
+/// that passed beside it may have read.
 pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult]) {
     let Decided { passes, keys } = decided;
     let mut passed = Vec::new();
@@ -89,6 +94,11 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult]) {
             );
             place.ctx.launcher.note(&line);
         }
+    }
+    if rows.iter().any(ran_again) {
+        let line = "kept no pass of a test program: a test ran a second time in this run";
+        place.ctx.launcher.note(line);
+        return;
     }
     let Some(after) = facts::gather(place, &passes_dir(place), &passed) else {
         return;
@@ -120,7 +130,17 @@ fn passes_dir(place: &Place<'_>) -> std::path::PathBuf {
 /// its pass may be kept. The budget is one of the target's settings, which the key holds.
 fn passed_within(row: &CaseResult, budget: Option<std::time::Duration>) -> bool {
     let timed = budget.is_none_or(|budget| row.duration.is_some_and(|took| took <= budget));
-    row.reported == Reported::Passed && !row.retried() && timed
+    row.reported == Reported::Passed && first_attempt(row) && timed
+}
+
+/// Whether the runner says the test ran once: a retry count of none and no earlier attempt.
+fn first_attempt(row: &CaseResult) -> bool {
+    row.retries == Some(0) && !row.retried()
+}
+
+/// Whether the test ran more than once, or the runner cannot say. A skipped test has no count.
+fn ran_again(row: &CaseResult) -> bool {
+    row.retries.is_some_and(|retries| retries > 0) || row.retried()
 }
 
 /// The row of a test that its program's kept pass answers. The pass it keeps passed on its first

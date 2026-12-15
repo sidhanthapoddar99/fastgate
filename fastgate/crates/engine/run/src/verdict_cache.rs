@@ -642,6 +642,7 @@ impl Run<'_> {
                 once.push((target, environment));
             } else {
                 self.pending.remove(&target);
+                self.settled.remove(&target);
             }
         }
         if once.is_empty() {
@@ -655,7 +656,14 @@ impl Run<'_> {
     pub(crate) fn programs(&self, target: &str) -> Option<crate::contract::Programs> {
         use fastgate_reuse::program::Mode;
         let settled = self.settled.get(target)?.clone();
-        let mode = if self.shadow.is_some() {
+        // A run that checks the target's own kept pass runs every test, so no kept test answers.
+        let checking = self
+            .pending
+            .get(target)
+            .is_some_and(|pending| pending.sampled.is_some());
+        let mode = if checking {
+            Mode::Off
+        } else if self.shadow.is_some() {
             Mode::Shadow
         } else {
             Mode::On

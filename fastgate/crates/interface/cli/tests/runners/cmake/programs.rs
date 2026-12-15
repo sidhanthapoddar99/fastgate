@@ -1,12 +1,14 @@
 //! A test whose program and reads did not change keeps its pass when another program rebuilt.
 
+mod review;
+
 use super::project::{CONFIG, Project, passes};
 use std::fs;
 
 /// Two test programs that link one static library and take one object of it each, so an edit to
 /// one part changes one program's bytes. `b` runs in a folder of its own, beside a copy of
 /// `data.txt`. Each program notes its name in the file `RAN` names when it runs.
-const LISTS: &str = "
+pub(super) const LISTS: &str = "
 cmake_minimum_required(VERSION 3.15)
 project(fixture C)
 enable_testing()
@@ -21,7 +23,7 @@ add_test(NAME a COMMAND test_a WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/a)
 add_test(NAME b COMMAND test_b WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/b)
 ";
 
-fn test(name: &str) -> String {
+pub(super) fn test(name: &str) -> String {
     format!(
         "#include <stdio.h>\n#include <stdlib.h>\nint part_{name}(void);\n\
          int main(void) {{\n  FILE *ran = fopen(getenv(\"RAN\"), \"a\");\n  \
@@ -29,13 +31,13 @@ fn test(name: &str) -> String {
     )
 }
 
-struct Programs {
-    project: Project,
-    ran: std::path::PathBuf,
+pub(super) struct Programs {
+    pub project: Project,
+    pub ran: std::path::PathBuf,
 }
 
 impl Programs {
-    fn new(table: Option<&str>) -> Option<Self> {
+    pub(super) fn new(table: Option<&str>) -> Option<Self> {
         let (a, b) = (test("a"), test("b"));
         let mut files = vec![
             ("CMakeLists.txt", LISTS),
@@ -49,15 +51,32 @@ impl Programs {
         files.extend(table.map(|table| (".fastgate/reads.toml", table)));
         let project = Project::new(&files)?;
         let ran = project.tools.path().join("ran");
-        let config = format!("{CONFIG}env = {{ RAN = '{}' }}\n", ran.display());
-        project.write("fastgate.toml", &config);
-        Some(Self { project, ran })
+        let programs = Self { project, ran };
+        programs.config(CONFIG, "");
+        Some(programs)
+    }
+
+    /// Writes the target's config: `base` with the variables the programs read and `more`.
+    pub(super) fn config(&self, base: &str, more: &str) {
+        let ran = self.ran.display();
+        let config = format!("{base}env = {{ RAN = '{ran}'{more} }}\n");
+        self.project.write("fastgate.toml", &config);
     }
 
     /// The tests that ran in a run of the target, which passes.
-    fn ran(&self, args: &[&str]) -> Vec<String> {
+    pub(super) fn ran(&self, args: &[&str]) -> Vec<String> {
+        passes(&self.run(args));
+        self.said()
+    }
+
+    /// A run of the target, whatever its result.
+    pub(super) fn run(&self, args: &[&str]) -> (serde_json::Value, i32) {
         let _ = fs::remove_file(&self.ran);
-        passes(&self.project.run(&[&["c"], args].concat()));
+        self.project.run(&[&["c"], args].concat())
+    }
+
+    /// The tests that ran in the last run.
+    pub(super) fn said(&self) -> Vec<String> {
         let said = fs::read_to_string(&self.ran).unwrap_or_default();
         let mut ran: Vec<String> = said.lines().map(str::to_owned).collect();
         ran.sort();
@@ -74,16 +93,16 @@ impl Programs {
         doc["hints"].to_string()
     }
 
-    fn edit(&self, name: &str, text: &str) {
+    pub(super) fn edit(&self, name: &str, text: &str) {
         self.project.write(name, text);
     }
 }
 
-const EVERY: &str = "[cmake]\n\"*\" = []\n";
+pub(super) const EVERY: &str = "[cmake]\n\"*\" = []\n";
 
 /// Edits that change each part's code, so the programs that take the part change their bytes. An
 /// edit that the compiler folds away, such as `2 - 1` for `1`, changes no program.
-const CHANGED_A: &str = "int part_a(void) { volatile int one = 1; return one; }\n";
+pub(super) const CHANGED_A: &str = "int part_a(void) { volatile int one = 1; return one; }\n";
 const CHANGED_B: &str = "int part_b(void) { volatile int one = 1; return one; }\n";
 
 #[test]

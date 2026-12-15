@@ -55,3 +55,121 @@ fn cmake_s_own_files_are_no_test_s_input() {
         assert!(!cmake_own(path), "{path}");
     }
 }
+
+#[test]
+fn a_library_the_loader_finds_by_a_path_that_is_not_whole_keeps_no_pass() {
+    let said = "== /b/tests/test_a\n\
+        \tlibfoo.so => ../lib/libfoo.so (0x00007f01)\n\
+        == /b/tests/test_b\n\
+        \tlinux-vdso.so.1 =>  (0x00007ffd)\n\
+        \tlibc.so.6 => /lib/x86_64-linux-gnu/libc.so.6 (0x00007f04)\n\
+        == /b/tests/test_c\n\
+        \tstatically linked\n\
+        == /b/tests/test_d\n\
+        \tlibhook.so (0x00007f05)\n";
+    let found = read(said);
+    assert!(
+        found["/b/tests/test_a"]
+            .as_ref()
+            .is_err_and(|why| why.contains("../lib/libfoo.so"))
+    );
+    assert_eq!(
+        found["/b/tests/test_b"],
+        Ok(vec!["/lib/x86_64-linux-gnu/libc.so.6".to_owned()])
+    );
+    assert!(
+        found["/b/tests/test_c"].is_err(),
+        "a line fastgate cannot read"
+    );
+    assert!(
+        found["/b/tests/test_d"].is_err(),
+        "a library with no whole path"
+    );
+}
+
+#[test]
+fn only_a_first_attempt_keeps_a_pass() {
+    use fastgate_run::{CaseId, CaseResult, Reported};
+    let mut row = CaseResult::new(CaseId("t".into()), Reported::Passed, None);
+    row.retries = Some(0);
+    assert!(super::passed_within(&row, None));
+    row.retries = Some(1);
+    assert!(
+        !super::passed_within(&row, None),
+        "the second attempt that a clash brings"
+    );
+    row.retries = None;
+    assert!(
+        !super::passed_within(&row, None),
+        "a runner that cannot say"
+    );
+}
+
+#[test]
+fn a_flag_s_value_and_each_part_of_a_variable_may_name_a_path() {
+    let words = |list: &[&str]| {
+        list.iter()
+            .map(|word| (*word).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let (arguments, env, required) = (
+        words(&["--input=gen/data.bin", "-v"]),
+        words(&["LD_LIBRARY_PATH=/b/lib:/b/more", "FLAG"]),
+        words(&["/tmp/stamp"]),
+    );
+    let found = super::named::candidates(&arguments, &env, &required);
+    assert_eq!(
+        found,
+        [
+            "--input=gen/data.bin",
+            "gen/data.bin",
+            "-v",
+            "/b/lib",
+            "/b/more",
+            "/tmp/stamp"
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_path_is_named_by_where_it_lies_and_a_climb_to_nothing_is_unsure() {
+    use super::places::{Places, Spot};
+    let home = tempfile::tempdir().expect("a folder");
+    let (all, root, outside) = (
+        home.path().join("all"),
+        home.path().join("root"),
+        home.path().join("out"),
+    );
+    let build = all.join("id/build");
+    for dir in [&build, &root, &outside] {
+        std::fs::create_dir_all(dir).expect("mkdir");
+    }
+    std::os::unix::fs::symlink(&root, all.join("id").join(crate::sharing::paths::LINK))
+        .expect("link");
+    std::fs::write(root.join("fixture.txt"), "1").expect("write");
+    let places = Places::new(&build, &root).expect("places");
+    let through_link = all
+        .join("id")
+        .join(crate::sharing::paths::LINK)
+        .join("fixture.txt");
+    assert_eq!(
+        places.name(&through_link),
+        Ok(Spot::Inside("<checkout>/fixture.txt".to_owned()))
+    );
+    let climbs = build.join("../../../out");
+    assert_eq!(
+        places.name(&climbs),
+        Ok(Spot::Outside(
+            outside.canonicalize().unwrap().display().to_string()
+        ))
+    );
+    assert!(
+        places.name(&build.join("../gone/x")).is_err(),
+        "not there, and climbs"
+    );
+    assert_eq!(
+        places.name(&build.join("gone")),
+        Ok(Spot::Inside("<build>/gone".to_owned()))
+    );
+}

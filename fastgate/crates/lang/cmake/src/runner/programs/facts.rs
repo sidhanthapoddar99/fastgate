@@ -1,7 +1,8 @@
 //! The facts of each test's program, as its key holds them.
 
 use super::super::call::Place;
-use super::loader;
+use super::places::{Places, Spot};
+use super::{loader, named};
 use crate::changes::walk;
 use crate::sharing::link::elf;
 use crate::sharing::store::{clock, index::Index};
@@ -45,8 +46,10 @@ pub(super) fn gather(place: &Place<'_>, dir: &Path, ids: &[CaseId]) -> Option<Ga
             .map(|(hash, _)| hash)
     };
     let checkout = Checkout::of(root)?;
+    let places = Places::new(&place.built.dir, root).ok()?;
     let gathered = Gathering {
         place,
+        places,
         section,
         checkout: &checkout,
         hash: &hash,
@@ -74,12 +77,13 @@ pub(super) fn gather(place: &Place<'_>, dir: &Path, ids: &[CaseId]) -> Option<Ga
             }
         }
     }
-    let loads = loader::loads(place, &started);
+    let starts: Vec<Start> = started.iter().map(|(_, start)| start.clone()).collect();
+    let loads = loader::loads(place, &starts);
     for (id, start) in started {
         let Some(Ok(facts)) = found.get_mut(&id) else {
             continue;
         };
-        let libraries = loads.get(&start.program).cloned();
+        let libraries = loads.get(&start).cloned();
         let libraries =
             libraries.unwrap_or_else(|| Err("the loader said nothing of it".to_owned()));
         match libraries.and_then(|paths| gathered.libraries(&paths)) {
@@ -100,11 +104,13 @@ pub(super) struct Gathered {
     pub unnamed: BTreeSet<String>,
 }
 
-/// How the system's loader starts one program: with which loader and which variables.
+/// How the system's loader starts one program: with which loader, which variables and in which
+/// folder.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Start {
     pub interpreter: String,
     pub env: Vec<String>,
+    pub folder: PathBuf,
     pub program: PathBuf,
 }
 
@@ -115,13 +121,16 @@ struct Checkout {
 }
 
 impl Checkout {
+    /// `None` when a name is not text, which no entry can name, so no pass may rest on the names.
     fn of(root: &Path) -> Option<Self> {
         let mut checkout = Self {
             files: Vec::new(),
             links: Vec::new(),
         };
+        let mut sure = true;
         walk(root, &mut |path, meta| {
             let Some(relative) = slashed(path.strip_prefix(root).unwrap_or(&path)) else {
+                sure = false;
                 return;
             };
             match meta.file_type().is_symlink() {
@@ -130,12 +139,13 @@ impl Checkout {
             }
         })
         .ok()?;
-        Some(checkout)
+        sure.then_some(checkout)
     }
 }
 
 struct Gathering<'a> {
     place: &'a Place<'a>,
+    places: Places,
     section: &'a Section,
     checkout: &'a Checkout,
     hash: program::Hasher<'a>,
@@ -153,9 +163,18 @@ impl Gathering<'_> {
         if !tests.stands_alone(id) {
             return Err("it shares a fixture or an order with other tests".to_owned());
         }
+        if !tests.named_once(id) {
+            return Err(
+                "another test has its name, which CTest's report cannot tell apart".to_owned(),
+            );
+        }
         let env = tests
             .environment(id)
-            .ok_or("CTest changes its variables in a way no word says")?;
+            .filter(|env| {
+                env.iter()
+                    .all(|word| word.contains('=') && !word.starts_with('-'))
+            })
+            .ok_or("CTest changes its variables in a way no `NAME=value` word says")?;
         let bytes =
             std::fs::read(program).map_err(|why| format!("its program cannot be read: {why}"))?;
         let interpreter =
@@ -168,17 +187,20 @@ impl Gathering<'_> {
         let reads = program::checkout(self.section, name, self.place.ctx.root, files, self.hash);
         let reads = reads.ok_or("no entry of the reads table vouches for it")??;
         let folder = tests.folder(id).ok_or("CTest names no folder it runs in")?;
+        let required = tests.required(id);
+        let words = named::candidates(tests.arguments(id), &env, &required);
         let facts = Facts {
             program: (self.hash)(program).ok_or("its program cannot be read")?,
             loads: Vec::new(),
             folder: self.folder(&folder)?,
-            named: self.named(id, &folder, &env),
+            named: named::named(&self.places, &folder, &words, self.hash)?,
             reads,
             definition: self.definition(id, &folder)?,
         };
         let start = Start {
             interpreter,
             env,
+            folder,
             program: program.to_owned(),
         };
         Ok((facts, start))
@@ -190,9 +212,12 @@ impl Gathering<'_> {
         if let Some(known) = self.folders.borrow().get(folder) {
             return known.clone();
         }
-        let digest = match self.relative(folder) {
-            None => Err("it runs in a folder outside the build and the checkout".to_owned()),
-            Some(_) => {
+        let digest = match self.places.name(folder) {
+            Err(why) => Err(why),
+            Ok(Spot::Outside(_)) => {
+                Err("it runs in a folder outside the build and the checkout".to_owned())
+            }
+            Ok(Spot::Inside(_)) => {
                 let programs = self.place.tests.programs(&self.place.built.dir);
                 let programs: Vec<String> = programs
                     .iter()
@@ -206,41 +231,6 @@ impl Gathering<'_> {
             .borrow_mut()
             .insert(folder.to_owned(), digest.clone());
         digest
-    }
-
-    /// Each word of the command after its program, and each value of its variables, that names a
-    /// path in the build or the checkout: what is there, by content.
-    fn named(&self, id: &CaseId, folder: &Path, env: &[String]) -> Vec<(String, Option<Hash>)> {
-        let values = env
-            .iter()
-            .filter_map(|word| word.split_once('=').map(|(_, value)| value));
-        let values = values.flat_map(|value| value.split([':', ';']));
-        let words = self
-            .place
-            .tests
-            .arguments(id)
-            .iter()
-            .map(String::as_str)
-            .chain(values);
-        let mut named = Vec::new();
-        for word in words.filter(|word| !word.is_empty()) {
-            let path = folder.join(word);
-            let Some(relative) = self.relative(&path) else {
-                continue;
-            };
-            let there = std::fs::metadata(&path).ok();
-            if there.is_none() && !Path::new(word).is_absolute() {
-                // A word that names nothing from the folder is no path, such as a flag.
-                continue;
-            }
-            let digest = match there {
-                Some(meta) if meta.is_dir() => program::folder(&path, &cmake_own, self.hash).ok(),
-                Some(_) => (self.hash)(&path),
-                None => None,
-            };
-            named.push((relative, digest));
-        }
-        named
     }
 
     /// The words that say how the test runs: its command and properties as CTest lists them, its
@@ -258,7 +248,7 @@ impl Gathering<'_> {
             .programs
             .map(|programs| programs.settled.clone())
             .unwrap_or_default();
-        let folder = self.relative(folder).unwrap_or_default();
+        let folder = self.places.name(folder)?.name();
         Ok(vec![test, folder, built.version.clone(), settled])
     }
 
@@ -268,22 +258,9 @@ impl Gathering<'_> {
         for path in paths {
             let digest =
                 (self.hash)(path).ok_or_else(|| format!("{} cannot be read", path.display()))?;
-            let name = self
-                .relative(path)
-                .unwrap_or_else(|| path.display().to_string());
-            libraries.push((name, digest));
+            libraries.push((self.places.name(path)?.name(), digest));
         }
         Ok(libraries)
-    }
-
-    /// `path` from the build folder or the checkout, `None` for a path in neither.
-    fn relative(&self, path: &Path) -> Option<String> {
-        let (dir, root) = (&self.place.built.dir, self.place.ctx.root);
-        if let Ok(rest) = path.strip_prefix(dir) {
-            return Some(format!("<build>/{}", slashed(rest)?));
-        }
-        let rest = path.strip_prefix(root).ok()?;
-        Some(format!("<checkout>/{}", slashed(rest)?))
     }
 }
 
