@@ -1,5 +1,9 @@
 //! The managed log area and the retention lock shared by its writers.
 
+mod stamp;
+
+pub use stamp::{wrote, wrote_folder};
+
 use crate::PROJECT_ID_FILE;
 use fastgate_base::fs::{file, regular};
 use std::{
@@ -64,7 +68,7 @@ pub fn destination(root: &Path, path: &Path, directory: bool) -> io::Result<Path
         let Component::Normal(name) = component else {
             return Err(refused());
         };
-        if name == LOCK || name == PROJECT_ID_FILE {
+        if name == LOCK || name == stamp::NAME || name == PROJECT_ID_FILE {
             return Err(refused());
         }
         parent.push(name);
@@ -143,9 +147,17 @@ impl Activity {
 }
 
 impl Drop for Activity {
+    /// The last writer to end prunes the area, unless a prune ran within the hour and what was
+    /// written since stays under the threshold the stamp keeps.
     fn drop(&mut self) {
+        let counted = stamp::add(&self.root, stamp::take_written()).is_ok();
         if self.lock.unlock().is_ok() && self.lock.try_lock().is_ok() {
-            let _ = prune(&self.root, SystemTime::now(), MAX_AGE, MAX_RETAINED);
+            let now = SystemTime::now();
+            if (!counted || stamp::due(&self.root, now))
+                && prune(&self.root, now, MAX_AGE, MAX_RETAINED).is_ok()
+            {
+                let _ = stamp::restart(&self.root, now);
+            }
         }
     }
 }
@@ -169,7 +181,8 @@ fn prune(root: &Path, now: SystemTime, keep: Duration, max: u64) -> io::Result<(
         }
         for entry in fs::read_dir(&folder)? {
             let entry = entry?;
-            if entry.file_name() == LOCK || entry.file_name() == PROJECT_ID_FILE {
+            let name = entry.file_name();
+            if name == LOCK || name == stamp::NAME || name == PROJECT_ID_FILE {
                 continue;
             }
             let metadata = entry.metadata()?;
@@ -236,7 +249,14 @@ impl TextLog {
                 .position(|byte| *byte == b'\n')
                 .map_or(0, |at| at + 1)
         };
-        self.writer().write_all(&tail[from..])
+        self.put(&tail[from..])
+    }
+
+    /// Writes `bytes` and counts them as written into the log area.
+    fn put(&mut self, bytes: &[u8]) -> io::Result<()> {
+        self.writer().write_all(bytes)?;
+        wrote(bytes.len() as u64);
+        Ok(())
     }
 
     pub fn stage(&mut self, directory: &Path) -> io::Result<()> {
@@ -279,11 +299,11 @@ impl Write for TextLog {
             while take > 0 && bytes.get(take).is_some_and(|byte| byte & 0xc0 == 0x80) {
                 take -= 1;
             }
-            self.writer().write_all(&bytes[..take])?;
+            self.put(&bytes[..take])?;
             self.remaining -= take;
             rest = &bytes[take..];
             if !rest.is_empty() {
-                self.writer().write_all(TRUNCATED)?;
+                self.put(TRUNCATED)?;
                 self.remaining = 0;
             }
         }
@@ -372,6 +392,60 @@ mod tests {
         assert!(!old.exists() && earlier.exists() && current.exists());
         prune(root, now, keep, 4).unwrap();
         assert!(!earlier.exists() && current.exists());
+    }
+
+    /// Starts and ends one writer on `root`, after `wrote` bytes were added to the stamp.
+    fn one_writer(root: &Path, wrote: u64) {
+        let writer = Activity::start(root).unwrap();
+        stamp::add(root, wrote).unwrap();
+        drop(writer);
+    }
+
+    #[test]
+    fn a_writer_after_a_recent_prune_skips_the_walk_unless_much_was_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("logs");
+        fs::create_dir(root).unwrap();
+        let old = |name: &str| {
+            let path = root.join(name);
+            let file = new_file(&path).unwrap();
+            file.set_modified(SystemTime::now() - MAX_AGE - MAX_AGE)
+                .unwrap();
+            path
+        };
+        let first = old("first.log");
+        one_writer(root, 0);
+        assert!(!first.exists(), "no stamp yet, so the first writer prunes");
+        let second = old("second.log");
+        one_writer(root, stamp::THRESHOLD / 2);
+        assert!(
+            second.exists(),
+            "a prune ran just now and little was written"
+        );
+        one_writer(root, stamp::THRESHOLD / 2);
+        assert!(
+            !second.exists(),
+            "what writers added since reached the threshold"
+        );
+        let third = old("third.log");
+        one_writer(root, 0);
+        assert!(third.exists(), "the prune restarted the count");
+        let hour_ago = SystemTime::now() - stamp::INTERVAL;
+        stamp::restart(root, hour_ago).unwrap();
+        one_writer(root, 0);
+        assert!(!third.exists(), "the stamp is an hour old");
+    }
+
+    #[test]
+    fn the_stamp_is_neither_pruned_nor_a_log_destination() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = &dir.path().join("logs");
+        fs::create_dir(root).unwrap();
+        one_writer(root, 1);
+        assert!(root.join(stamp::NAME).exists());
+        prune(root, SystemTime::now(), Duration::ZERO, 0).unwrap();
+        assert!(root.join(stamp::NAME).exists());
+        assert!(destination(root, &root.join(stamp::NAME), false).is_err());
     }
 
     #[cfg(unix)]

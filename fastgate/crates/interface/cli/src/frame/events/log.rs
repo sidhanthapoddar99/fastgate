@@ -145,10 +145,15 @@ impl LogFile {
             destination(root, &self.place.report, false).map_err(|error| error.to_string())?;
         }
         let saved = report_for_disk(doc);
+        let mut size = 0;
         fastgate_base::fs::atomic::write_unflushed_with(&self.place.report, |file| {
-            serde_json::to_writer_pretty(file, saved.as_ref()).map_err(std::io::Error::other)
+            serde_json::to_writer_pretty(&mut *file, saved.as_ref())
+                .map_err(std::io::Error::other)?;
+            size = file.metadata()?.len();
+            Ok(())
         })
         .map_err(|d| d.cause)?;
+        fastgate_store::logs::wrote(size);
         let unlisted = self.index(doc).err();
         if unlisted.is_none()
             && let Some(history) = &self.place.history
@@ -181,7 +186,9 @@ impl LogFile {
         let _written = fastgate_store::entry_dir(parent).map_err(|d| d.cause)?;
         fastgate_base::fs::claimed::Claimed::claim(folder)?;
         fastgate_base::fs::atomic::write_unflushed(&folder.join(LOCATION), &bytes)
-            .map_err(|d| d.cause)
+            .map_err(|d| d.cause)?;
+        fastgate_store::logs::wrote(bytes.len() as u64);
+        Ok(())
     }
 }
 

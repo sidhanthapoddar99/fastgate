@@ -148,7 +148,9 @@ defaults to `~/.fastgate/logs`. `fastgate run --log` and `[log].dir` must
 point into that directory. Each text log is capped at 4 MiB. When all log
 writers are idle, fastgate removes logs older than 30 days and removes
 the oldest files until the directory has at most 256 MiB of logs and
-reports.
+reports. It does this at most once an hour, unless 16 MiB of logs and
+reports were written since the last time, so the directory stays under
+272 MiB and an old log may stay an hour past its 30 days.
 
 `fastgate cache prune` removes the stored passes and cache history over their byte
 caps, and the build lanes no run holds. It keeps refusal records. A byte cap of zero

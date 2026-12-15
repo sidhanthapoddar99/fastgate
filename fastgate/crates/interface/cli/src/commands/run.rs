@@ -616,6 +616,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         }
         (None, None) => return Err(machine::unleased()),
     };
+    count_run_folder(&run_dir, target_job);
     if !scratch_warnings.is_empty() {
         mask_scratch_warnings(&mut scratch_warnings, loaded, filter.as_ref());
     }
@@ -660,6 +661,14 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         outcome,
         timing,
     ))
+}
+
+/// Counts what the run left in its own folder toward the log area's next prune. Only the run that
+/// made the folder counts it, once its targets' workers have ended, so it holds all they wrote.
+fn count_run_folder(run_dir: &Folder, target_job: Option<&crate::frame::TargetJob>) {
+    if target_job.is_none() {
+        fastgate_store::logs::wrote_folder(run_dir.path());
+    }
 }
 
 fn with_timings(
