@@ -215,11 +215,24 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
         Some(list_calls + 3),
         "{counts:?}"
     );
-    assert_eq!(counts["git_processes"].as_u64(), Some(49), "{counts:?}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(46), "{counts:?}");
     assert!(
         counts["child_processes"].as_u64().unwrap_or(0) >= 10,
         "{counts:?}"
     );
+}
+
+/// Target workers read no commit, so each target's stored history names the one the coordinator
+/// read before any target started.
+fn assert_history_names_head(sample: &Sample) {
+    let repo = fastgate_workspace::git::Repo::open(sample.dir.path()).unwrap();
+    let head = repo.head().unwrap();
+    assert!(head.is_some());
+    let (status, _) = sample.json(&["status"]);
+    for name in NAMES {
+        let stored = &status["worktree"]["targets"][name]["commit"];
+        assert_eq!(stored.as_str(), head.as_deref(), "{status}");
+    }
 }
 
 fn assert_reused_run(reused: &Value) {
@@ -262,6 +275,7 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
     let cold = fixture.run_json(&[], &[]);
     assert_cold_run(&cold);
     assert_no_shared_metadata_left(fixture.sample.home.path());
+    assert_history_names_head(&fixture.sample);
 
     let reused = fixture.run_json(&[], &[]);
     assert_eq!(reused["width"], 0, "expected fully reused run: {reused}");

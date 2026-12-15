@@ -656,7 +656,7 @@ exit: Some(1)
   },
   "stages": <live>,
   "counts": {
-    "git_processes": 18,
+    "git_processes": 16,
     "config_loads": 5,
     "cargo_metadata_calls": 0,
     "rustc_version_calls": 0,

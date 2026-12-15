@@ -1,6 +1,6 @@
 //! Assemble a compound target from the verified outcome of each selected part.
 
-use super::super::{Driver, Failure, Outcome, fault, reports};
+use super::super::{Driver, Failure, Outcome, Work, fault, reports};
 use super::{Batch, Settled};
 use crate::frame::{emit::JobPacket, usage_error::quote};
 use crate::runview::record;
@@ -61,7 +61,7 @@ pub(super) fn render_selection(
     if !batch.results.is_empty() {
         return Err(fault("the receipts do not cover the exact selection"));
     }
-    let timing = timings(driver, reports.take_timings());
+    let timing = timings(driver.work, driver.width, reports.take_timings());
     let mut outcome = reports.finish(dir.path(), warnings, steps, stop)?;
     if batch.interrupted {
         let printed = outcome.supervised_output().expect("the combined report");
@@ -77,13 +77,17 @@ pub(super) fn render_selection(
     Ok(outcome)
 }
 
+/// The run's one history row, made of its workers' rows. It names the commit the coordinator read
+/// before any target started, because a target worker reads none.
 fn timings(
-    driver: &Driver<'_, '_>,
+    work: &Work<'_>,
+    width: u32,
     mut rows: impl Iterator<Item = record::Pending>,
 ) -> Option<record::Pending> {
     let mut combined = rows.next()?;
-    combined.id = driver.work.run_id.to_owned();
-    combined.timing.width = driver.width;
+    combined.id = work.run_id.to_owned();
+    combined.timing.width = width;
+    combined.timing.commit = work.commit.map(str::to_owned);
     for row in rows {
         combined.targets.extend(row.targets);
         combined.cases.extend(row.cases);
@@ -941,5 +945,62 @@ mod tests {
             reports::collect(&merged.packets, "diagnostics").unwrap()[0]["cause"],
             "the part's scope did not prove retirement",
         );
+    }
+
+    /// A target worker's history row, read on `commit`.
+    fn worker_row(commit: Option<&str>) -> record::Pending {
+        record::Pending {
+            id: "worker".into(),
+            timing: record::Timing {
+                commit: commit.map(str::to_owned),
+                started: std::time::SystemTime::UNIX_EPOCH,
+                width: 1,
+                load_max: None,
+                over_full: false,
+                filter: None,
+            },
+            targets: Vec::new(),
+            cases: Vec::new(),
+            memory: None,
+        }
+    }
+
+    /// The run's history row names the commit the coordinator read before any target started,
+    /// never one a worker read later, and no commit when the coordinator could not read one.
+    #[test]
+    fn the_combined_history_row_names_the_coordinators_commit() {
+        use fastgate_workspace::config::{Find, LoadOptions, load};
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("fastgate.toml");
+        std::fs::write(
+            &file,
+            "[target.t]\nrunner = 'command'\ncommand = ['true']\n",
+        )
+        .unwrap();
+        let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
+        let picked = crate::runview::named(&loaded, &["t".into()]).unwrap();
+        let project = fastgate_store::ProjectId::explicit("fixture").unwrap();
+        let run = fastgate_base::RunId::generate();
+        let checkout = crate::commands::queue::project::Checkout::new(&loaded.root);
+        let work = crate::commands::run::gate::work(&loaded, &project, &picked, &run, &checkout);
+        let rows = || [worker_row(Some("later")), worker_row(None)].into_iter();
+
+        let read = Work {
+            commit: Some("c0ffee"),
+            ..work
+        };
+        let combined = timings(&read, 2, rows()).expect("a combined row");
+        assert_eq!(combined.timing.commit.as_deref(), Some("c0ffee"));
+        assert_eq!(
+            (combined.id.as_str(), combined.timing.width),
+            (run.as_str(), 2)
+        );
+
+        let unread = Work {
+            commit: None,
+            ..read
+        };
+        let combined = timings(&unread, 2, rows()).expect("a combined row");
+        assert_eq!(combined.timing.commit, None);
     }
 }

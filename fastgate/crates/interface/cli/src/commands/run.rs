@@ -416,7 +416,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let home = &home;
     let commit = {
         let _span = fastgate_base::trace::span("change_detection");
-        head_of(opened)
+        // A target worker's history row goes to its coordinator, which names the commit it read
+        // before any target started.
+        target_job.is_none().then(|| head_of(opened)).flatten()
     };
     if let Some(live) = ctx.live {
         live.origin(runview::costs::Origin {
