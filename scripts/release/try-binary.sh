@@ -5,7 +5,7 @@
 #
 # It installs the file for this system with install.sh, then uses it on a new Rust project: a first run
 # passes, an unchanged one answers from its last pass, and a broken test fails. It exits 1 at the first
-# step that does not. Needs git, curl and cargo.
+# step that does not. Needs git, curl and cargo. With TRY_WORK set, it works in that folder and keeps it.
 set -euo pipefail
 (( $# == 2 )) || { echo "usage: try-binary.sh <folder> <version>" >&2; exit 2; }
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
@@ -16,7 +16,15 @@ die() { printf '✗ %s\n' "$*" >&2; exit 1; }
 url=file://$files
 ! command -v cygpath >/dev/null || url=file:///$(cygpath -m "$files")
 
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+# TRY_WORK names an empty or new folder to work in and keep, so a failed try's logs can be read.
+if [[ -n ${TRY_WORK:-} ]]; then
+  work=$TRY_WORK
+  ! command -v cygpath >/dev/null || work=$(cygpath -u "$work")
+  mkdir -p -- "$work"
+  [[ -z $(ls -A -- "$work") ]] || die "TRY_WORK $work is not empty"
+else
+  work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+fi
 export PATH="$work/bin:$PATH" FASTGATE_HOME="$work/home"
 ! command -v cygpath >/dev/null || FASTGATE_HOME=$(cygpath -m "$work/home")
 sh "$root/install.sh" --from "$url" --version "$version" --to "$work/bin"

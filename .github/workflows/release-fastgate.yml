@@ -160,7 +160,16 @@ jobs:
           echo "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus" >> "$GITHUB_ENV"
       - env:
           VERSION: ${{ needs.plan.outputs.version }}
+          TRY_WORK: ${{ runner.temp }}/fastgate-try
         run: bash scripts/release/try-binary.sh dist "$VERSION"
+      - name: The try's fastgate logs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: try-logs-${{ matrix.runner }}
+          path: ${{ runner.temp }}/fastgate-try/home/logs
+          if-no-files-found: warn
+          retention-days: 7
 
   publish:
     needs: [plan, try]
