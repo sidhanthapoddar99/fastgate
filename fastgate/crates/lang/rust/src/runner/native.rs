@@ -60,6 +60,7 @@ impl RustRunner<'_> {
             deadline,
         };
         let beside = docs::beside::Doctests::new(self.settings, ctx, planned, filter);
+        let edited = pool::edited::folders(ctx.root, ctx.changed, metadata);
         let pool = pool::Pool {
             ctx,
             deadline,
@@ -73,6 +74,7 @@ impl RustRunner<'_> {
                 .threads
                 .map_or(usize::MAX, |threads| threads.get() as usize),
             doctests: beside.as_ref(),
+            edited: &edited,
         };
         let fed = pool::execute_fed(&pool, sink, |feed| self.feed(feed, &early, planned));
         let mut native = self.judged(&pool, filter, phase, sink, planned.width, fed)?;

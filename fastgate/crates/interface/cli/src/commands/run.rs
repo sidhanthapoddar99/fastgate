@@ -960,6 +960,7 @@ fn targets(
             .map_or(run.run_id, |job| job.coordinator.run.as_str()),
         filter,
         priorities: &priorities,
+        changed: &picked.changed,
         machine: run.machine,
         case_key: &|id| keys.as_ref().map(|keys| keys.for_case(id)),
         scratch: run.scratch,

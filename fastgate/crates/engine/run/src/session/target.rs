@@ -189,6 +189,7 @@ pub(super) fn run(
         left_out: &left_out,
         width,
         case_order: part_order.as_deref().unwrap_or(priorities),
+        changed: req.changed,
         launcher: &launcher,
         invocation: req.invocation,
         placement: Some(&placement),

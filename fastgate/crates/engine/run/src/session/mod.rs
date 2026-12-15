@@ -64,6 +64,8 @@ pub struct Request<'a> {
     pub filter: Option<&'a Filter>,
     /// Cases to start first, per target.
     pub priorities: &'a BTreeMap<String, Vec<CasePriority>>,
+    /// The files the run's change holds, relative to `root`, for runners to order by.
+    pub changed: &'a [String],
     pub machine: &'a dyn Machine,
     pub case_key: &'a dyn Fn(&str) -> Option<String>,
     pub scratch: &'a fastgate_exec::scratch::Scratch,

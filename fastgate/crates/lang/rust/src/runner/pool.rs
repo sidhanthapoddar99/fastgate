@@ -1,9 +1,11 @@
-//! Run one case per child. A target's cases wait in its own queue, longest recorded case first,
-//! and run on the target's own slots, and on the slots other Rust targets of the run lend while
+//! Run one case per child. A target's cases wait in its own queue: a recent failure first, then
+//! the cases of the packages the change edits, then the longest recorded case. They run on the
+//! target's own slots, and on the slots other Rust targets of the run lend while
 //! they have no case waiting. Each case still runs in its own target's home, under its own
 //! target's deadline, fail-fast and report. The target's doctest call can take one of its own slots
 //! while the cases run.
 
+pub(super) mod edited;
 mod queue;
 pub(super) mod quiet;
 pub(super) mod slots;
@@ -50,6 +52,8 @@ pub(super) struct Pool<'p, 'c> {
     pub cap: usize,
     /// The target's doctest call, when it may run beside the cases.
     pub doctests: Option<&'p Doctests<'p, 'c>>,
+    /// The folders of the packages the run's change edits, whose cases start first.
+    pub edited: &'p std::collections::BTreeSet<std::path::PathBuf>,
 }
 
 /// What reaches the pool's reader: a case's end, or the feeder's word on the cases held so far.
@@ -215,7 +219,7 @@ pub(super) fn execute_fed<R: Send>(
     feed: impl for<'s, 'e> FnOnce(&Feed<'s, 'e>) -> R + Send,
 ) -> Fed<R> {
     let mut run = Run::default();
-    let queue = Queue::open(pool.ctx.case_order, pool.cap);
+    let queue = Queue::open(pool.ctx.case_order, pool.cap).edited(pool.edited);
     let counts = Counts::default();
     let mut reader = Reader::default();
     let mut result = None;

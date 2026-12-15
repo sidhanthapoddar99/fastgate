@@ -68,6 +68,9 @@ pub struct RunCtx<'a> {
     pub width: u32,
     /// The histories of cases in their runner's case IDs.
     pub case_order: &'a [CasePriority],
+    /// The files the run's change holds, relative to `root`, empty for a run over no change. A
+    /// runner may start the tests nearest them first. It never leaves a test out for them.
+    pub changed: &'a [String],
     /// Starts every child under the target's guard, scope, variables and log.
     pub launcher: &'a Launcher,
     /// The ID every worker of this one run shares and no other run has, so work one target does

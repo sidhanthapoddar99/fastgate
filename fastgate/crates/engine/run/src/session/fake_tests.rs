@@ -126,6 +126,7 @@ fn run_in(
         invocation: &run_id,
         filter: None,
         priorities: &BTreeMap::new(),
+        changed: &[],
         machine: &Alone,
         case_key: &|_| None,
         scratch: &scratch,

@@ -1,21 +1,29 @@
-//! One target's cases that wait for a slot: a recent failure first, then the longest recorded
-//! case, then the order they were added. Cases can arrive while others run, until it is closed.
+//! One target's cases that wait for a slot: a recent failure first, then the cases of the packages
+//! the change edits, then the longest recorded case, then the order they were added. Cases can
+//! arrive while others run, until it is closed.
 
 use fastgate_base::sync::lock;
 use fastgate_run::case::CaseId;
 use fastgate_run::contract::CasePriority;
 use std::cmp::{Ordering, Reverse};
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
+use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 /// What a case's history says of when it should start: a recent failure, then its long time.
-type Rank = (bool, Option<Duration>);
+type Recorded = (bool, Option<Duration>);
+
+/// When a case should start: a recent failure, then whether its package holds an edit, then its
+/// long time.
+type Rank = (bool, bool, Option<Duration>);
 
 /// A case the queue holds, named by its ID and the test binary that runs it.
 pub(in crate::runner) trait Named: Clone {
     fn id(&self) -> &CaseId;
     fn binary(&self) -> &str;
+    /// The folder of the package whose program runs the case.
+    fn folder(&self) -> &Path;
 }
 
 impl Named for std::sync::Arc<crate::runner::harness::Case> {
@@ -26,12 +34,18 @@ impl Named for std::sync::Arc<crate::runner::harness::Case> {
     fn binary(&self) -> &str {
         &self.binary.id
     }
+
+    fn folder(&self) -> &Path {
+        &self.binary.cwd
+    }
 }
 
 pub(in crate::runner) struct Queue<'q, T> {
     state: Mutex<State<T>>,
     changed: Condvar,
-    history: BTreeMap<&'q CaseId, Rank>,
+    history: BTreeMap<&'q CaseId, Recorded>,
+    /// The folders of the packages the change edits.
+    edited: Option<&'q BTreeSet<PathBuf>>,
 }
 
 struct State<T> {
@@ -92,7 +106,23 @@ impl<'q, T: Named> Queue<'q, T> {
                 .iter()
                 .map(|entry| (&entry.case, (entry.last_failed, entry.p95)))
                 .collect(),
+            edited: None,
         }
+    }
+
+    /// Starts the cases of the packages in `folders` before the others of the same failure rank,
+    /// because an edit most often breaks its own package's tests. It only orders.
+    pub(in crate::runner) fn edited(mut self, folders: &'q BTreeSet<PathBuf>) -> Self {
+        self.edited = Some(folders).filter(|folders| !folders.is_empty());
+        self
+    }
+
+    fn rank(&self, case: &T) -> Rank {
+        let (failed, long) = self.history.get(case.id()).copied().unwrap_or_default();
+        let edited = self
+            .edited
+            .is_some_and(|folders| folders.contains(case.folder()));
+        (failed, edited, long)
     }
 
     /// The long time the case's history records, when it has passed before.
@@ -105,7 +135,7 @@ impl<'q, T: Named> Queue<'q, T> {
         let mut state = self.state();
         let first_rounds = state.first_rounds;
         for case in cases {
-            let rank = self.history.get(case.id()).copied().unwrap_or_default();
+            let rank = self.rank(&case);
             let count = state
                 .seen
                 .entry((case.binary().to_owned(), rank))
@@ -222,6 +252,10 @@ mod tests {
 
         fn binary(&self) -> &str {
             self.0.split_once(' ').map_or(self.0.as_str(), |(b, _)| b)
+        }
+
+        fn folder(&self) -> &Path {
+            Path::new(self.binary())
         }
     }
 
@@ -342,6 +376,51 @@ mod tests {
         assert_eq!(queue2.claim(), Some(&a[0]));
         assert_eq!(queue2.claim(), Some(&b[0]));
         assert_eq!(queue2.claim(), Some(&c[0]));
+    }
+
+    #[test]
+    fn an_edited_packages_cases_start_after_a_recent_failure_and_before_longer_ones() {
+        let far = bin_cases("far", 2);
+        let near = bin_cases("near", 2);
+        let failed = bin_cases("failed", 1);
+        let priors = [
+            CasePriority {
+                case: far[1].clone(),
+                last_failed: false,
+                p95: Some(Duration::from_secs(30)),
+            },
+            CasePriority {
+                case: failed[0].clone(),
+                last_failed: true,
+                p95: None,
+            },
+        ];
+        let edited = BTreeSet::from([PathBuf::from("near")]);
+        let queue = Queue::open(&priors, 1).edited(&edited);
+        queue.add(far.iter().chain(&near).chain(&failed));
+        let got = drained(&queue);
+        assert_eq!(got, [&failed[0], &near[0], &near[1], &far[1], &far[0]]);
+    }
+
+    #[test]
+    fn with_no_edited_package_the_order_is_the_recorded_one() {
+        let far = bin_cases("far", 2);
+        let near = bin_cases("near", 2);
+        let priors = [CasePriority {
+            case: far[1].clone(),
+            last_failed: false,
+            p95: Some(Duration::from_secs(30)),
+        }];
+        let none = BTreeSet::new();
+        let plain = Queue::open(&priors, 1);
+        let empty = Queue::open(&priors, 1).edited(&none);
+        for queue in [&plain, &empty] {
+            queue.add(far.iter().chain(&near));
+        }
+        assert_eq!(drained(&plain), drained(&empty));
+        let queue = Queue::open(&priors, 1).edited(&none);
+        queue.add(far.iter().chain(&near));
+        assert_eq!(drained(&queue)[0], &far[1]);
     }
 
     #[test]
