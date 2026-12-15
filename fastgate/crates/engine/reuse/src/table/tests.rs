@@ -142,7 +142,7 @@ fn a_glob_that_matches_no_tracked_file_is_an_error() {
         parse("[rust]\n\"a\" = [\"data/**\", \"docs\", \"gone/*.txt\"]\n").expect("a table");
     let tracked = ["data/x.txt".to_owned(), "docs/a/b.md".to_owned()];
     let faults: Vec<_> = table
-        .unmatched(&tracked)
+        .unmatched(Path::new("/p"), &tracked)
         .into_iter()
         .map(|it| it.cause)
         .collect();
@@ -208,4 +208,23 @@ fn a_glob_reaches_the_folders_on_its_way_and_below_its_fixed_part() {
     for path in ["library", "include/mbedtls", "scriptsx", "tests/scripts"] {
         assert!(!narrow.reaches(path), "{path}");
     }
+}
+
+/// The checkout's index lists a submodule as one entry, so a glob into it is judged by nothing
+/// the index can say, while a glob beside it still is.
+#[test]
+fn a_glob_into_a_submodule_is_no_error() {
+    let folder = tempfile::tempdir().expect("a folder");
+    std::fs::create_dir_all(folder.path().join("framework/scripts")).expect("a submodule");
+    std::fs::write(folder.path().join("frame.txt"), "").expect("a file");
+    let text = "[cmake]\n\"(configure)\" = [\"framework/scripts/**\", \"frame/**\"]\n";
+    let table = parse(text).expect("a table");
+    let tracked = ["framework".to_owned(), "frame.txt".to_owned()];
+    let faults: Vec<_> = table
+        .unmatched(folder.path(), &tracked)
+        .into_iter()
+        .map(|it| it.cause)
+        .collect();
+    assert_eq!(faults.len(), 1, "{faults:?}");
+    assert!(faults[0].contains("`frame/**`"), "{faults:?}");
 }

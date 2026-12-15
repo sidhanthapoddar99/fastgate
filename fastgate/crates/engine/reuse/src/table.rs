@@ -135,11 +135,19 @@ impl Table {
     /// An error for each `reads` glob that matches none of the `tracked` files, relative to the
     /// project's folder. The files may have moved, and their readers then read files that the
     /// table does not name.
-    pub fn unmatched(&self, tracked: &[String]) -> Vec<Diagnostic> {
+    pub fn unmatched(&self, root: &Path, tracked: &[String]) -> Vec<Diagnostic> {
+        // The index lists a submodule as one path, a folder on disk, and none of its files.
+        let submodules: Vec<&String> = tracked
+            .iter()
+            .filter(|path| root.join(path).is_dir())
+            .collect();
+        let into_submodule = |glob: &str| {
+            Globs::new(&[glob]).is_ok_and(|globs| submodules.iter().any(|sub| globs.reaches(sub)))
+        };
         let entries = self.sections.values().flat_map(|section| &section.entries);
         let globs = entries.flat_map(|entry| entry.reads.iter().map(move |glob| (entry, glob)));
         globs
-            .filter(|(_, glob)| !matches_any(glob, tracked))
+            .filter(|(_, glob)| !matches_any(glob, tracked) && !into_submodule(glob))
             .map(|(entry, glob)| {
                 let cause = format!("`{FILE}`: the glob `{glob}` matches no tracked file");
                 Diagnostic::error(&READS_TABLE_BAD, cause).at(entry.source.clone())
