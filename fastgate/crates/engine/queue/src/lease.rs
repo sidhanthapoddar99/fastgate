@@ -141,15 +141,24 @@ impl Lease {
     /// session or a Job, so the run's limits are that unit's; a slice or a process group is not
     /// such a unit.
     pub fn held_unit(&self) -> fastgate_diag::Result<bool> {
+        Ok(self.held_unit_handle()?.is_some())
+    }
+
+    /// The unit the verified enclosing registration's launcher holds for life, as
+    /// [`Self::held_unit`] tells it, so a check can read the unit's own counts.
+    pub fn held_unit_handle(
+        &self,
+    ) -> fastgate_diag::Result<Option<fastgate_exec::isolation::handle::Handle>> {
         if !self.is_inherited() {
-            return Ok(false);
+            return Ok(None);
         }
         let record = self
             .store
             .registered_launch(&self.record.ticket.registration())?;
         Ok(crate::store::LaunchPhase::read(&record)
             .unit()
-            .is_some_and(|unit| unit.holder().is_some()))
+            .filter(|unit| unit.holder().is_some())
+            .cloned())
     }
 
     /// Confirm that an unwrapped producer will inherit this launch's owned memory guard.

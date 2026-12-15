@@ -54,8 +54,9 @@ pub(super) struct Reserved {
     lease: Lease,
     /// The lease's slice and the worker's subtree inside it.
     slice: Option<(PathBuf, PathBuf)>,
-    /// Whether the run's unit is held by a backend whose hard memory cap leaves no counts to read.
-    uncounted_cap: bool,
+    /// The run's unit when its launcher holds it for life with a kernel memory cap, whose own
+    /// counts say whether the cap acted.
+    held_cap: Option<fastgate_exec::isolation::handle::Handle>,
     builds: BuildFolder,
     claimed: Option<fastgate_queue::builds::Cache>,
     width: u32,
@@ -98,17 +99,16 @@ impl Reserved {
     ) -> Result<Self, Failure> {
         use fastgate_exec::capabilities::{Asked, Declared, Enforcement, Kind, Probed, plan};
         let slice = worker_dirs(&lease)?;
-        let mut uncounted_cap = false;
-        let held = match (&slice, lease.held_unit()?) {
+        let mut held_cap = None;
+        let held = match (&slice, lease.held_unit_handle()?) {
             (Some(_), _) => Declared::lease(Kind::Systemd, Probed::Known(Enforcement::Kernel)),
             // The launcher's own unit holds what this host's backend declares.
-            (None, true) => {
+            (None, Some(unit)) => {
                 let host = fastgate_exec::isolation::host::declared(false);
-                // Only a slice's counts are read here, so a held unit's kernel cap counts none.
-                uncounted_cap = kernel_cap(&host);
+                held_cap = kernel_cap(&host).then_some(unit);
                 Declared::lease(host.backend, host.memory_cap)
             }
-            (None, false) => Declared::lease(Kind::Group, Probed::Known(Enforcement::Absent)),
+            (None, None) => Declared::lease(Kind::Group, Probed::Known(Enforcement::Absent)),
         };
         if let Err(refusal) = plan(&held, &Asked::memory(), guard) {
             return Err(
@@ -125,7 +125,7 @@ impl Reserved {
         Ok(Self {
             lease,
             slice,
-            uncounted_cap,
+            held_cap,
             builds,
             claimed: None,
             width,
@@ -143,7 +143,7 @@ impl Reserved {
         if let Some((slice, _)) = &self.slice {
             return slice_clear(slice);
         }
-        uncounted_clear(self.uncounted_cap)
+        held_clear(self.held_cap.as_ref())
     }
 
     /// The memory limit of a gate's grant, which caps the compiler jobs any build may run.
@@ -207,8 +207,18 @@ pub(in crate::commands) fn cap_clear(lease: &Lease) -> Result<(), String> {
     if let Some(slice) = lease.enclosing_slice().map_err(unread)? {
         return slice_clear(&slice);
     }
-    let held = lease.held_unit().map_err(unread)?;
-    uncounted_clear(held && kernel_cap(&fastgate_exec::isolation::host::declared(false)))
+    let held = lease.held_unit_handle().map_err(unread)?;
+    let capped = held.filter(|_| kernel_cap(&fastgate_exec::isolation::host::declared(false)));
+    held_clear(capped.as_ref())
+}
+
+/// Whether the hard memory cap of `capped`, a run unit its launcher holds for life, refused
+/// nothing, from the unit's own counts. A unit with no kernel cap is clear.
+fn held_clear(capped: Option<&fastgate_exec::isolation::handle::Handle>) -> Result<(), String> {
+    capped.map_or(Ok(()), |unit| {
+        fastgate_exec::isolation::held_cap_clear(unit)
+            .map_err(|why| format!("{why}, so its pass is not stored"))
+    })
 }
 
 fn slice_clear(slice: &Path) -> Result<(), String> {
@@ -229,16 +239,6 @@ fn slice_clear(slice: &Path) -> Result<(), String> {
     killed.map_or(Ok(()), |why| {
         Err(format!("{why}, so the run's pass is not stored"))
     })
-}
-
-fn uncounted_clear(uncounted_cap: bool) -> Result<(), String> {
-    match uncounted_cap {
-        true => Err(
-            "the run's unit has a hard memory cap that counts none of its hits, so its pass is not stored"
-                .into(),
-        ),
-        false => Ok(()),
-    }
 }
 
 /// `dir`, inside `lease`'s slice at `root`, as a unit with the limits read back from `root`, on a

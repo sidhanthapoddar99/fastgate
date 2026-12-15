@@ -79,6 +79,17 @@ pub fn slice_cap_hits(slice: &std::path::Path) -> Result<outcome::CapHits, Strin
     }
 }
 
+/// Whether the hard memory cap of the run unit `unit`, which its launcher holds for life, refused
+/// nothing so far. Only a run Job shows that, through its peak commit; every other held unit
+/// counts none of its cap's hits, so it gives an error, as does a Job that cannot be read.
+pub fn held_cap_clear(unit: &handle::Handle) -> Result<(), String> {
+    match unit {
+        #[cfg(windows)]
+        handle::Handle::Job { name, .. } => job::run_job_cap_clear(name),
+        _ => Err("the run's unit has a hard memory cap that counts none of its hits".into()),
+    }
+}
+
 /// The words every fault that says a process was killed for memory carries, by the kernel or by
 /// systemd-oomd, so a caller that only has the fault's text can still tell it from another fault.
 pub const KILLED_FOR_MEMORY: &str = "killed for memory";

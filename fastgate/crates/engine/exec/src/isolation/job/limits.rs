@@ -101,6 +101,20 @@ pub fn declared(probe: &ReadBack, asked_memory: u64, asked_weight: u16) -> Decla
     Declared::job(memory_cap, cpu_weight)
 }
 
+/// Whether a Job's commit cap refused nothing so far, from its `limit`, `None` when it has none,
+/// and the most commit its processes held at once. Windows counts a commit the cap refuses in that
+/// peak, a large one or the last of many small ones, in the capped Job or in one nested in it,
+/// though it sets no violation flag for it. So a peak below the limit shows the cap refused
+/// nothing, and a peak at or above it may hide a refused commit that a test survived.
+pub fn commit_cap_clear(limit: Option<u64>, peak: u64) -> Result<(), String> {
+    match limit {
+        Some(limit) if peak >= limit => Err(format!(
+            "the run reached its commit cap ({peak} of {limit} bytes at its peak), and Windows does not show whether the cap refused a commit then"
+        )),
+        _ => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -249,5 +263,19 @@ mod tests {
             declared(&read(Some(GIB), Some(5)), GIB, 5),
             Profile::Windows.declared()
         );
+    }
+
+    #[test]
+    fn a_peak_below_the_commit_cap_shows_the_cap_refused_nothing() {
+        assert_eq!(commit_cap_clear(Some(GIB), GIB - 1), Ok(()));
+        assert_eq!(commit_cap_clear(None, 5 * GIB), Ok(()));
+    }
+
+    #[test]
+    fn a_peak_at_or_over_the_commit_cap_may_hide_a_refused_commit() {
+        for peak in [GIB, GIB + 1, 8 * GIB] {
+            let why = commit_cap_clear(Some(GIB), peak).expect_err("not clear");
+            assert!(why.contains("reached its commit cap"), "{why}");
+        }
     }
 }

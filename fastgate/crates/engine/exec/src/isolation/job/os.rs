@@ -147,6 +147,28 @@ impl Job {
         Ok(Duration::from_nanos(ticks.saturating_mul(100)))
     }
 
+    /// Opens the run Job named `name` only to read it.
+    pub(crate) fn open_to_read(name: &str) -> io::Result<Self> {
+        let handle = job::open_job_object_w(access::GENERIC_READ, false, name).map_err(os_error)?;
+        Ok(Self {
+            handle: Mutex::new(handle),
+        })
+    }
+
+    /// The Job's commit limit, `None` when it has none, and the most commit its processes held
+    /// at once, from one reading.
+    pub(crate) fn commit(&self) -> io::Result<(Option<u64>, u64)> {
+        let info = job::query_information_job_object::<ExtendedLimitInformation>(&self.handle())
+            .map_err(os_error)?;
+        let capped =
+            info.basic_limit_information.limit_flags & limit::JOB_MEMORY != Default::default();
+        let limit = capped.then(|| u64::try_from(info.job_memory_limit).unwrap_or(u64::MAX));
+        Ok((
+            limit,
+            u64::try_from(info.peak_job_memory_used).unwrap_or(u64::MAX),
+        ))
+    }
+
     /// The most commit the Job's processes held at once.
     pub(crate) fn peak_commit(&self) -> io::Result<u64> {
         let info = job::query_information_job_object::<ExtendedLimitInformation>(&self.handle())

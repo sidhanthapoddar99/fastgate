@@ -301,6 +301,102 @@ fn a_commit_over_the_cap_is_refused_and_leaves_the_violation_flag_clear() {
     ));
 }
 
+/// The peak commit of a capped Job and the exit of `role` with `arg`, run in a case Job nested in
+/// it when `nested`, as a run's targets are.
+fn capped_peak(cap: u64, role: &str, arg: &str, nested: bool) -> (u64, u32, Option<u64>) {
+    let asked = Asked {
+        memory: Some(cap),
+        weight: None,
+    };
+    let (run, _) = Job::create(None, asked).expect("a capped Job");
+    let (case, _) = Job::create(None, Asked::default()).expect("a case Job");
+    let jobs: Vec<&Job> = if nested {
+        vec![&run, &case]
+    } else {
+        vec![&run]
+    };
+    let mut child = start(&jobs, role, arg);
+    let out = child.stdout.take().expect("stdout");
+    child.resume().expect("resumed");
+    let out = std::thread::spawn(move || read_all(out));
+    let code = child.wait().expect("exited");
+    let _ = out.join().expect("output");
+    let peak = run.peak_commit().expect("the peak");
+    (peak, code, run.reached().expect("flags"))
+}
+
+/// A commit the cap refuses still counts toward the capped Job's peak, whether it is one large
+/// commit, the last of many small ones, or made in a Job nested inside the capped one. So a peak
+/// below the cap shows that the cap refused nothing, though the violation flag stays clear.
+#[test]
+fn a_refused_commit_raises_the_peak_to_the_cap_and_a_commit_under_it_does_not() {
+    const CAP: u64 = 64 << 20;
+    let big = (512u64 << 20).to_string();
+    let cases = [
+        ("one large commit", "alloc", big.as_str(), false),
+        ("small commits up to the cap", "creep", "", false),
+        (
+            "a large commit in a nested Job",
+            "alloc",
+            big.as_str(),
+            true,
+        ),
+        ("small commits in a nested Job", "creep", "", true),
+    ];
+    for (what, role, arg, nested) in cases {
+        let (peak, code, reached) = capped_peak(CAP, role, arg, nested);
+        measured(
+            "refused-commit-peak",
+            format!("{what}: exit {code:#x}, peak {peak} of cap {CAP}, flag {reached:?}"),
+        );
+        assert_eq!(code, 3, "{what}: the commit over the cap is refused");
+        assert!(
+            peak >= CAP,
+            "{what}: the refused commit is in the peak: {peak}"
+        );
+    }
+    let under = (16u64 << 20).to_string();
+    for nested in [false, true] {
+        let (peak, code, reached) = capped_peak(CAP, "alloc", &under, nested);
+        measured(
+            "refused-commit-peak",
+            format!(
+                "16 MiB, nested {nested}: exit {code:#x}, peak {peak} of cap {CAP}, flag {reached:?}"
+            ),
+        );
+        assert_eq!(code, 0, "a commit under the cap is kept");
+        assert!(
+            peak < CAP,
+            "a commit under the cap leaves the peak under it: {peak}"
+        );
+    }
+}
+
+/// A run's worker reads its run Job by name: clear after a commit under the cap, not after one the
+/// cap refused.
+#[test]
+fn a_run_jobs_cap_is_clear_by_its_name_only_while_it_refused_nothing() {
+    const CAP: u64 = 64 << 20;
+    let asked = Asked {
+        memory: Some(CAP),
+        weight: None,
+    };
+    for (bytes, clear) in [(16u64 << 20, true), (512u64 << 20, false)] {
+        let name = run_job_name("cap-clear-test", &format!("{bytes:032x}"));
+        let (run, _) = Job::create(Some(&name), asked).expect("a named capped Job");
+        let mut child = start(&[&run], "alloc", &bytes.to_string());
+        let out = child.stdout.take().expect("stdout");
+        child.resume().expect("resumed");
+        let out = std::thread::spawn(move || read_all(out));
+        let _ = child.wait().expect("exited");
+        let _ = out.join().expect("output");
+        let read = super::run_job_cap_clear(&name);
+        measured("run-job-cap-clear", format!("{bytes} bytes: {read:?}"));
+        assert_eq!(read.is_ok(), clear, "{bytes} bytes: {read:?}");
+    }
+    assert!(super::run_job_cap_clear("Local\\fastgate-missing-0").is_err());
+}
+
 #[test]
 fn a_tool_creeping_up_to_the_cap_is_refused_and_the_flag_is_measured() {
     const CAP: u64 = 64 << 20;

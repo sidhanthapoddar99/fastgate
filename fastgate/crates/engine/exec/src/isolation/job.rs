@@ -36,6 +36,19 @@ pub struct Driver;
 /// Where every run Job's name starts. `Local\` keeps the name in the creator's session.
 pub const RUN_JOB_PREFIX: &str = "Local\\fastgate-";
 
+/// Whether the commit cap of the run Job named `name` refused nothing so far, read from the Job
+/// itself. An error says why that is not shown: the cap was reached, or the Job could not be read.
+#[cfg(windows)]
+pub fn run_job_cap_clear(name: &str) -> Result<(), String> {
+    if !is_run_job_name(name) {
+        return Err(format!("{name} names no run Job"));
+    }
+    let (limit, peak) = os::Job::open_to_read(name)
+        .and_then(|job| job.commit())
+        .map_err(|e| format!("the run Job's commit could not be read ({e})"))?;
+    limits::commit_cap_clear(limit, peak)
+}
+
 /// The name of a run Job for `registration`, with a random `nonce` in hex so no two runs, and no
 /// run and a reused registration, ever share one.
 pub fn run_job_name(registration: &str, nonce: &str) -> String {
