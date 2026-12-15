@@ -11,6 +11,11 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// The most entries a working folder may hold to be looked at. Each run that may try a test again
+/// walks its folders, so a larger one, such as the root of a large build, keeps what the first call
+/// made, as before. The tests of a project's own test folder seldom hold more.
+const MOST: usize = 5000;
+
 /// The regular files of each working folder before the first call.
 pub(super) struct Before {
     folders: BTreeMap<PathBuf, BTreeSet<PathBuf>>,
@@ -62,13 +67,21 @@ impl Before {
     }
 }
 
-/// Every regular file under `folder`, without following a link.
+/// Every regular file under `folder`, without following a link. An error past `MOST` entries.
 fn walk(folder: &Path, files: &mut BTreeSet<PathBuf>) -> io::Result<()> {
+    walk_counting(folder, files, &mut 0)
+}
+
+fn walk_counting(folder: &Path, files: &mut BTreeSet<PathBuf>, seen: &mut usize) -> io::Result<()> {
     for entry in fs::read_dir(folder)? {
         let entry = entry?;
+        *seen += 1;
+        if *seen > MOST {
+            return Err(io::Error::other(format!("more than {MOST} entries")));
+        }
         let kind = entry.file_type()?;
         if kind.is_dir() {
-            walk(&entry.path(), files)?;
+            walk_counting(&entry.path(), files, seen)?;
         } else if kind.is_file() {
             files.insert(entry.path());
         }

@@ -26,6 +26,25 @@ fn a_second_attempt_finds_only_the_files_that_were_there_before() {
     assert!(source.join("made").exists());
 }
 
+/// A folder with more entries than the cap, such as a build folder's root, costs no walk on each
+/// run, so it keeps what the first call made.
+#[test]
+fn a_folder_past_the_cap_is_not_looked_at() {
+    let root = tempfile::tempdir().expect("a folder");
+    let tests = root.path().join("tests");
+    fs::create_dir_all(tests.join("objects")).expect("a folder");
+    for at in 0..MOST {
+        fs::write(tests.join("objects").join(at.to_string()), "").expect("a file");
+    }
+    let before = Before::look(root.path(), [tests.clone()]);
+    fs::write(tests.join("half"), "left").expect("a file");
+    assert_eq!(
+        before.clear(&BTreeSet::from([tests.clone()])),
+        Ok(Vec::new())
+    );
+    assert!(tests.join("half").exists());
+}
+
 #[test]
 fn a_folder_not_looked_at_before_loses_nothing() {
     let root = tempfile::tempdir().expect("a folder");
