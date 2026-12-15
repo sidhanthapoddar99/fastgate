@@ -261,7 +261,7 @@ Two separate clones are two projects and share nothing. Give both the same `[gen
 |---|---|
 | A pass whose build read a file outside the worktree, other than one in a system folder such as `/usr` | That file can differ for another worktree |
 | Lint, format and Clippy results | These units always run, in every worktree |
-| CMake builds | Each checkout and each set of options has its own folder at `cache/<project>/cmake` in the home, so a new worktree builds once. It takes every C and C++ object that another worktree of the project already compiled from ccache, at `cache/<project>/cmake/ccache` |
+| CMake builds | Each checkout and each set of options has its own folder at `cache/<project>/cmake` in the home, so a new worktree builds once. It takes every C and C++ object that another worktree of the project already compiled from fastgate's store, at `cache/<project>/cmake/compiled` |
 | `fastgate status` and `fastgate last` | They show this worktree's runs only |
 | `fastgate.local.toml` | It holds one person's settings for one checkout, and Git ignores it |
 

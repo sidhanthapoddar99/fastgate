@@ -1,87 +1,29 @@
-//! Compiled C and C++ files that the worktrees of a project share, through ccache.
+//! Compiled C and C++ files that the worktrees of a project share, through fastgate's own store.
 //!
-//! CMake starts each compiler through `fastgate __compile` ([`compile`]), which asks ccache first.
-//! A worktree finds what another one compiled only when every path looks the same in both. So such a
-//! build gets its source folder through a link beside it, and each path from the build to a source
-//! is `../fastgate-checkout/…` in every worktree ([`paths`]).
-//!
-//! fastgate uses its own pinned ccache alone, with its own settings, so every machine runs the one
-//! version and the one mode that were tested.
+//! CMake starts each compiler through `fastgate __compile` ([`compile`]), which takes an object
+//! from the store when an earlier compile read files with the same bytes. A worktree finds what
+//! another one compiled only when every path looks the same in both. So such a build gets its
+//! source folder through a link beside it, and each path from the build to a source is
+//! `../fastgate-checkout/…` in every worktree ([`paths`]).
 
 pub(crate) mod compile;
 pub(crate) mod paths;
+#[cfg(unix)]
+pub(crate) mod store;
 
 use crate::folder::Folder;
 use crate::project::{COMPILERS, Project, compiler};
 use compile::Settings;
 use fastgate_base::fs::atomic;
-use fastgate_run::pinned::{Archive, Found, Tool};
-use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// How ccache finds what an object was made from: from the preprocessed text, each time.
-///
-/// Its faster ways, the direct mode and the depend mode, look only at the headers the last compile
-/// read. They miss a new header that hides one of those, so they can give a wrong object.
-/// - Comments count, because a compiler reads some, such as `// fallthrough`.
-/// - The folder of the build does not count. With `-g` an object names the one it was made in.
-pub(crate) const MODE: [(&str, &str); 3] = [
-    ("CCACHE_NODIRECT", "1"),
-    ("CCACHE_COMMENTS", "1"),
-    ("CCACHE_NOHASHDIR", "1"),
-];
+/// Raised when a build folder made by an older fastgate cannot go on with this one, or when the
+/// store's keys or records change their meaning.
+const FORMAT: u32 = 2;
 
-/// The most a project's compiled files take on disk. ccache removes the ones used longest ago.
-pub(crate) const MOST_ON_DISK: &str = "5G";
-
-/// Raised when a build folder made by an older fastgate cannot go on with this one.
-const FORMAT: u32 = 1;
-
-/// ccache is licensed under GPL-3.0-or-later. fastgate starts it as a program of its own.
-pub(crate) static CCACHE: Tool = Tool {
-    name: "ccache",
-    version: "4.14.4",
-    files: &[
-        Archive {
-            os: "linux",
-            arch: &["x86_64"],
-            url: "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-linux-x86_64-musl-static.tar.gz",
-            sha256: "0bc8e7d2f7f23a9c31d824955d51e6b61eb4ffbe32ae2615696769d87c3a07a2",
-            program: "ccache",
-        },
-        Archive {
-            os: "linux",
-            arch: &["aarch64"],
-            url: "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-linux-aarch64-musl-static.tar.gz",
-            sha256: "9d0232495e07dc10ba498b33a3650db339b8970ed022f254af6d8270250be490",
-            program: "ccache",
-        },
-        Archive {
-            os: "macos",
-            arch: &["x86_64", "aarch64"],
-            url: "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-darwin.tar.gz",
-            sha256: "de1429cbcd37d761c5b01153aa99f6f7df7b9a6796d0bd6661bea72782954c72",
-            program: "ccache",
-        },
-        Archive {
-            os: "windows",
-            arch: &["x86_64"],
-            url: "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-x86_64.zip",
-            sha256: "e3084bd3660319dd27d561edb95e33a926b11ca1617985ea50ed8a2ec24fe80e",
-            program: "ccache.exe",
-        },
-        Archive {
-            os: "windows",
-            arch: &["aarch64"],
-            url: "https://github.com/ccache/ccache/releases/download/v4.14.4/ccache-4.14.4-windows-aarch64.zip",
-            sha256: "e69a95ddc9772eb14dda60fd1e0cbb7b4b16f8a92f130654139f7f3edebc2b15",
-            program: "ccache.exe",
-        },
-    ],
-};
-
-/// Whether the target's compiles are shared when ccache is there. A launcher that the project, its
+/// Whether the target's compiles are shared. A launcher that the project, its
 /// settings or the environment names is the user's choice, so it stays the only one.
 ///
 /// Not on Windows: a link there needs a right that most accounts lack, and no Microsoft compiler
@@ -91,7 +33,7 @@ pub(crate) fn wanted(
     root: &Path,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> bool {
-    cfg!(unix) && project.share && CCACHE.here().is_some() && !own_launcher(project, root, env)
+    cfg!(unix) && project.share && !own_launcher(project, root, env)
 }
 
 fn own_launcher(project: &Project<'_>, root: &Path, env: &dyn Fn(&str) -> Option<String>) -> bool {
@@ -123,49 +65,26 @@ fn own_launcher(project: &Project<'_>, root: &Path, env: &dyn Fn(&str) -> Option
 
 /// What sharing adds to what a build rests on.
 pub(crate) fn identity() -> String {
-    let sum = CCACHE.here().map_or("none", |file| file.sha256);
-    format!("{FORMAT} ccache {} {sum} {MODE:?}", CCACHE.version)
+    format!("{FORMAT} own store")
 }
 
-/// The ccache of this run, and the folder of the project's compiled files.
+/// The folder of the project's compiled files.
 pub(crate) struct Sharing {
-    ccache: PathBuf,
     objects: PathBuf,
 }
 
+/// One compiler of a build: the path CMake starts it with, and what tells it from every other.
+pub(crate) type Compiler = (String, String);
+
 impl Sharing {
-    /// `all` is the project's folder of builds. Without ccache there is no sharing, and the second
-    /// value is the one line the run says about it.
-    pub(crate) fn find(tools: &Path, all: &Path) -> (Option<Self>, Option<String>) {
-        let (ccache, said) = match CCACHE.get(tools) {
-            Found::Ready(program) => (program, None),
-            Found::Fetched(program) => {
-                let said = format!(
-                    "fetched ccache {} once into {}, so worktrees share compiled C and C++ files \
-                     (turn it off with `share-compiles = false`)",
-                    CCACHE.version,
-                    tools.display()
-                );
-                (program, Some(said))
-            }
-            Found::Missing(why) => {
-                let said = |why| {
-                    format!(
-                        "C and C++ files are compiled without ccache, so worktrees share none: \
-                         {why}. fastgate tries again in a day"
-                    )
-                };
-                return (None, why.map(said));
-            }
-        };
+    /// `all` is the project's folder of builds. `None` when its path has a sign that CMake or a
+    /// build tool splits or marks in a way of its own.
+    pub(crate) fn find(all: &Path) -> Option<Self> {
         let objects = all.join(crate::folder::OBJECTS);
-        // CMake, Make and ccache each split or mark such a path in a way of their own.
-        let plain = |path: &Path| {
-            let text = path.to_str();
-            text.is_some_and(|text| !text.contains([' ', '\t', '\\', '"', ';', ':', '#', '$']))
-        };
-        let usable = plain(&ccache) && plain(&objects);
-        (usable.then_some(Self { ccache, objects }), said)
+        let text = objects.to_str();
+        let plain =
+            text.is_some_and(|text| !text.contains([' ', '\t', '\\', '"', ';', ':', '#', '$']));
+        plain.then_some(Self { objects })
     }
 
     /// Makes the links of a build folder: to the checkout at `root`, and to this fastgate, so an
@@ -189,31 +108,126 @@ impl Sharing {
         names.map(|name| (name, words.clone())).into()
     }
 
-    /// Writes what `fastgate __compile` needs for the next build. `compilers` tells the compilers
-    /// of this build from all others.
+    /// Writes what `fastgate __compile` needs for the next build, and keeps the store in shape.
     pub(crate) fn start(
         &self,
         folder: &Folder,
         root: &Path,
-        compilers: &[String],
+        compilers: &[Compiler],
     ) -> Result<(), String> {
         let written = |why: Box<fastgate_diag::Diagnostic>| why.cause;
-        fs::create_dir_all(&self.objects)
-            .map_err(|why| format!("{}: {why}", self.objects.display()))?;
-        // Its time says when a build last used the folder.
+        // Its time says when a build last used the store.
         atomic::write_unflushed(&self.objects.join(crate::folder::USED), b"").map_err(written)?;
-        let digest = Sha256::digest(format!("{FORMAT} {compilers:?}"));
+        let log = folder.compiles();
+        fs::write(&log, b"").map_err(|why| format!("{}: {why}", log.display()))?;
         let settings = Settings {
-            ccache: self.ccache.clone(),
-            objects: self.objects.join("files"),
-            namespace: format!("fastgate-{}", fastgate_base::hex::encode(&digest[..12])),
+            store: self.objects.clone(),
             checkout: root.to_owned(),
+            compilers: compilers.iter().cloned().collect::<BTreeMap<_, _>>(),
+            log,
         };
-        // ccache reads this file in place of the user's, and it sets nothing.
-        atomic::write_unflushed(&folder.config(), b"").map_err(written)?;
         let bytes = serde_json::to_vec(&settings).map_err(|why| why.to_string())?;
         atomic::write_unflushed(&folder.settings(), &bytes).map_err(written)
     }
+
+    /// Makes the store, empties it when it grew past its size, and folds in the hashes the last
+    /// builds added. Gives its folder.
+    pub(crate) fn store(&self) -> Result<&Path, String> {
+        self.settle().map(|()| self.objects.as_path())
+    }
+
+    #[cfg(unix)]
+    fn settle(&self) -> Result<(), String> {
+        let failed = |why: std::io::Error| format!("{}: {why}", self.objects.display());
+        if crate::folder::upkeep::bytes(&self.objects) > store::MOST_ON_DISK {
+            let away = self
+                .objects
+                .with_extension(format!("old.{}", std::process::id()));
+            fs::rename(&self.objects, &away).map_err(failed)?;
+            fs::remove_dir_all(&away).map_err(failed)?;
+        }
+        let store = store::Store::at(self.objects.clone());
+        store.make().map_err(failed)?;
+        store::index::fold(store.dir()).map_err(failed)
+    }
+
+    #[cfg(not(unix))]
+    fn settle(&self) -> Result<(), String> {
+        Err("no store on this system".to_owned())
+    }
+}
+
+/// What tells one compiler from every other: the bytes of the program, of each program it says it
+/// runs, and what it says of its version. `said` holds what it printed for `--version` and for
+/// each `-print-prog-name`; `search` finds a program by its bare name.
+#[cfg(unix)]
+pub(crate) fn compiler_identity(
+    objects: &Path,
+    program: &Path,
+    said: &[String],
+    search: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let mut index = store::index::Index::load(objects);
+    let moment = store::clock::now(&objects.join("tmp")).map_err(|why| why.to_string())?;
+    let mut hash = |path: &Path| {
+        let real = fastgate_base::path::canonical(path).unwrap_or_else(|_| path.to_owned());
+        let hashed = index.hash(&real, moment).map(|(hash, _)| store::hex(&hash));
+        hashed.map_err(|why| format!("{}: {why}", real.display()))
+    };
+    let mut parts = vec![format!("{FORMAT}"), hash(program)?];
+    for line in said {
+        parts.push(line.clone());
+        let name = line.trim();
+        let found = match Path::new(name).is_absolute() {
+            true => Some(PathBuf::from(name)).filter(|path| path.is_file()),
+            false => search(name),
+        };
+        parts.extend(found.map(|path| hash(&path)).transpose()?);
+    }
+    index.keep(objects);
+    Ok(store::hex(&Sha256::digest(parts.join("\0"))))
+}
+
+#[cfg(not(unix))]
+pub(crate) fn compiler_identity(
+    _: &Path,
+    _: &Path,
+    _: &[String],
+    _: &dyn Fn(&str) -> Option<PathBuf>,
+) -> Result<String, String> {
+    Err("no store on this system".to_owned())
+}
+
+/// What the calls of one build noted, in one line: how many objects came from the store, how many
+/// were compiled and kept, and why the first one that was not kept was not.
+pub(crate) fn counted(log: &Path) -> Option<String> {
+    let text = fs::read_to_string(log).ok()?;
+    let mut counts = BTreeMap::new();
+    let mut first = BTreeMap::new();
+    for line in text.lines() {
+        let (how, why) = line.split_once(": ").unwrap_or((line, ""));
+        *counts.entry(how).or_insert(0) += 1;
+        first.entry(how).or_insert(why);
+    }
+    let count = |how: &str| counts.get(how).copied().unwrap_or(0);
+    if counts.is_empty() {
+        return None;
+    }
+    let mut line = format!(
+        "compiles: {} from the store, {} compiled and kept, {} compiled and not kept, {} without the store, {} failed",
+        count("hit"),
+        count("kept"),
+        count("compiled"),
+        count("alone"),
+        count("failed")
+    );
+    for how in ["compiled", "alone"] {
+        if let Some(why) = first.get(how) {
+            line.push_str(&format!("; first {how}: {why}"));
+        }
+    }
+    Some(line)
 }
 
 /// Puts a link to `to` at `at`, in place of an earlier one.

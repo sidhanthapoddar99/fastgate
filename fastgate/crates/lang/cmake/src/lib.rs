@@ -29,13 +29,11 @@ pub type Builds<'a> = &'a (dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync);
 /// The language of a C or C++ project's tests.
 pub struct Cmake<'a> {
     builds: Builds<'a>,
-    tools: PathBuf,
 }
 
 impl<'a> Cmake<'a> {
-    /// `tools` is the folder of fastgate's home for the programs it fetches.
-    pub fn new(builds: Builds<'a>, tools: PathBuf) -> Self {
-        Self { builds, tools }
+    pub fn new(builds: Builds<'a>) -> Self {
+        Self { builds }
     }
 }
 
@@ -54,7 +52,6 @@ impl Language for Cmake<'_> {
             suite,
             project,
             builds: self.builds,
-            tools: &self.tools,
         }))
     }
 

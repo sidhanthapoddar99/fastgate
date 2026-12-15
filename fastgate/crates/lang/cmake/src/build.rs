@@ -9,9 +9,10 @@ use crate::changes::{self, Configure, Moment, now, walk};
 use crate::folder::{Build, FASTGATE, Folder, Record, SETTINGS, TRACE};
 use crate::project::Project;
 use crate::sharing::{
-    Sharing,
+    self, Sharing,
     paths::{LINK, Place},
 };
+#[cfg(unix)]
 pub(crate) use deps::paths;
 use errors::Printed;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -301,9 +302,7 @@ impl Builder<'_> {
         ];
         argv.extend(config.map(|config| format!("--config={config}")));
         if let Some(sharing) = self.sharing {
-            let compilers = self.compilers_are(record)?;
-            let ready = sharing.start(folder, self.ctx.root, &compilers);
-            ready.map_err(|why| self.fault(why))?;
+            self.share(sharing, folder, record);
         }
         let place = self.place(folder);
         if std::mem::take(&mut record.clean) {
@@ -312,6 +311,12 @@ impl Builder<'_> {
         }
         let started = now();
         let built = self.work(&argv, &[], place.as_ref(), "the build failed");
+        if let Some(line) = self
+            .sharing
+            .and_then(|_| sharing::counted(&folder.compiles()))
+        {
+            self.ctx.launcher.note(&line);
+        }
         if let Err(Stop::Fault(why)) = built {
             return Err(Stop::Fault(why));
         }
@@ -333,6 +338,26 @@ impl Builder<'_> {
         record.build = Build::Ended(now());
         folder.write(record).map_err(|why| self.fault(why))?;
         built.map(|()| compiled)
+    }
+
+    /// Readies the store and tells the build's compiler calls how to use it. Without those
+    /// settings each compile runs alone, so the build's result stays the same.
+    fn share(&self, sharing: &Sharing, folder: &Folder, record: &Record) {
+        if let Err(why) = self.ready(sharing, folder, record) {
+            let _ = std::fs::remove_file(folder.settings());
+            let line = format!("compiles without the store of shared files: {why}");
+            self.ctx.launcher.note(&line);
+        }
+    }
+
+    fn ready(&self, sharing: &Sharing, folder: &Folder, record: &Record) -> Result<(), String> {
+        let store = sharing.store()?;
+        let cause = |stop: Stop| match stop {
+            Stop::Unbuilt(why) | Stop::Fault(why) => why.cause,
+            Stop::Apart(why) => why,
+        };
+        let compilers = self.identities(record, store).map_err(cause)?;
+        sharing.start(folder, self.ctx.root, &compilers)
     }
 
     /// Runs one step of the build. A step that ended by itself with an error failed on the project,

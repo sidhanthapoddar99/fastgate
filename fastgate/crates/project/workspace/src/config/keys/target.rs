@@ -200,9 +200,9 @@ pub struct TargetDef {
     /// For CMake: extra words for the configure call, such as `-DBUILD_TESTING=ON`.
     #[serde(default)]
     pub configure: Vec<Sourced<String>>,
-    /// For CMake: share compiled C and C++ files between the project's worktrees through ccache,
-    /// which fastgate fetches once when a target first needs it. Defaults to true. `false` also
-    /// means no download. A compiler launcher of the project's own always wins.
+    /// For CMake: share compiled C and C++ files between the project's worktrees through
+    /// fastgate's own store. Defaults to true. A compiler launcher of the project's own always
+    /// wins.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share_compiles: Option<Sourced<bool>>,
     /// For Unity: the test platform. Defaults to `edit`.

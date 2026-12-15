@@ -67,7 +67,7 @@ impl Place {
     /// A compiler's list of the files it read, written for a build tool, with the files of the
     /// checkout by their own paths. `cwd` is the folder the compiler ran in.
     ///
-    /// ccache makes each path below the build folder relative to `cwd`. Ninja and fastgate read such
+    /// `fastgate __compile` makes each path below the build folder relative to `cwd`. Ninja and fastgate read such
     /// a path from the top of the build, where Ninja starts every compiler and Make does not.
     pub(crate) fn listed(&self, list: &str, cwd: &Path) -> String {
         let mut listed = String::with_capacity(list.len());

@@ -122,7 +122,7 @@ fn texts(dir: &Path, names: &[&str]) -> Vec<String> {
 }
 
 /// A path in `rules` that leaves the checkout through the link in `dir`, such as one of
-/// `${CMAKE_SOURCE_DIR}/../other`. CMake and ccache shorten it by its letters alone, so it then
+/// `${CMAKE_SOURCE_DIR}/../other`. CMake and the compile cache shorten it by its letters alone, so it then
 /// names a place in fastgate's home. `own` are the names that lie there.
 pub(super) fn escaped(rules: &[String], dir: &Path, own: &[&str]) -> Option<String> {
     let dir = format!("{}/", dir.display());

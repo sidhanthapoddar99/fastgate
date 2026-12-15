@@ -29,12 +29,13 @@ const LOCK: &str = "lock";
 const RECORD: &str = "record.json";
 /// The folder of the shared compiled files, and the file in it whose time says when a build last
 /// used them.
-pub(crate) const OBJECTS: &str = "ccache";
+pub(crate) const OBJECTS: &str = "compiled";
 pub(crate) const USED: &str = "used";
-/// The link to this fastgate, the settings of `fastgate __compile` and ccache's own file.
+/// The link to this fastgate, the settings of `fastgate __compile` and the line each of its calls
+/// notes.
 pub(crate) const FASTGATE: &str = "fastgate";
 pub(crate) const SETTINGS: &str = "compile.json";
-pub(crate) const CONFIG: &str = "ccache.conf";
+pub(crate) const COMPILES: &str = "compiles.log";
 /// Where CMake writes what a configure call does, beside `build`.
 pub(crate) const TRACE: &str = "trace.json";
 const MAX_RECORD: usize = 256 << 20;
@@ -151,8 +152,8 @@ impl Folder {
         self.dir.join(SETTINGS)
     }
 
-    pub(crate) fn config(&self) -> PathBuf {
-        self.dir.join(CONFIG)
+    pub(crate) fn compiles(&self) -> PathBuf {
+        self.dir.join(COMPILES)
     }
 
     pub(crate) fn record(&self) -> Option<Record> {

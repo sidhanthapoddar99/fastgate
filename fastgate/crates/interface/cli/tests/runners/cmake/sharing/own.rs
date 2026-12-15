@@ -3,7 +3,7 @@
 
 use super::{LIB_LISTS, Shared};
 use crate::common::{assert_reused, write};
-use crate::runners::cmake::project::{CONFIG, passes};
+use crate::runners::cmake::project::{CONFIG, SHARED, passes};
 use std::fs;
 use std::path::Path;
 
@@ -43,12 +43,12 @@ fn the_skip_list_leaves_one_test_out_in_each_worktree() {
     let Some(shared) = Shared::of(&files) else {
         return;
     };
-    for did in ["miss", "hit"] {
+    for did in ["kept", "hit"] {
         let (doc, exit) = match did {
-            "miss" => shared.main(),
+            "kept" => shared.main(),
             _ => shared.other(),
         };
-        shared.did([did, did]);
+        shared.did(&[did, did]);
         assert_eq!(exit, 0, "{doc:#}");
         assert_eq!(doc["cases"]["passed"], 1, "{doc:#}");
         assert_eq!(doc["cases"]["skipped"], 1, "{doc:#}");
@@ -78,8 +78,7 @@ target_include_directories(limit_test PRIVATE PRIVATE)\n";
     let lists = lists
         .replace("PRIVATE/", &format!("{private}/"))
         .replace("PRIVATE PRIVATE", &format!("PRIVATE {private}"));
-    let off = format!("{CONFIG}share-compiles = false\n");
-    for config in [off.as_str(), CONFIG] {
+    for config in [CONFIG, SHARED] {
         let files = [
             ("lib/limit_test.cpp", test),
             ("lib/CMakeLists.txt", &lists),
@@ -95,13 +94,13 @@ target_include_directories(limit_test PRIVATE PRIVATE)\n";
             write(root, ".fastgate/local/mine.h", &line);
         };
         let data = |root: &Path, text: &str| write(root, ".fastgate/local/data.txt", text);
-        let run = |root: &Path| shared.project.run_in(root, &["c"], &[shared.env()]);
+        let run = |root: &Path| shared.project.run_in(root, &["c"], &[]);
         for (root, text) in [(main, "main"), (&shared.other, "other")] {
             header(root, text);
             data(root, text);
             passes(&run(root));
         }
-        assert_eq!(shared.asked().is_empty(), config != CONFIG);
+        assert_eq!(shared.asked().is_empty(), config == CONFIG);
         // A change there ends the stored pass and reaches the compile, the configure and the test.
         header(&shared.other, "next");
         let (doc, exit) = run(&shared.other);

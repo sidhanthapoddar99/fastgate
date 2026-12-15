@@ -81,14 +81,12 @@ words for CTest, such as ["-LE", "slow"]. fastgate configures and builds in a fo
 the home, never in the source tree, with Ninja when it is installed. CTest schedules the tests, so
 every test property keeps its meaning. A case is named by its program, a space and the test's name,
 or by `ctest` and the name when its command is not a program of the build.
-The worktrees of a project share compiled C and C++ files through ccache, so a second worktree
-mostly links and runs its tests. fastgate uses its own pinned ccache only. The first run of a CMake
-target fetches it once, about 2 MB, from ccache's GitHub release and checks its SHA-256. Without
-network the target compiles as usual, says so once, and fastgate tries again after a day. Set
-share-compiles = false to turn the sharing and the download off. A compiler launcher of your own,
-in the project, a preset, a toolchain file or the environment, wins. CCACHE_DIR and CCACHE_MAXSIZE
-still work; a variable that could give a wrong object, such as CCACHE_SLOPPINESS, does not reach
-it. ccache is a separate program under GPL-3.0-or-later; fastgate holds none of its code.
+The worktrees of a project share compiled C and C++ files through a store of fastgate's own, so
+a second worktree mostly links and runs its tests. An object is taken only when every file its
+compile read still has the same bytes, and no header could now be found first in another folder.
+An object whose files changed while it was compiled is not kept, and a call the store does not
+understand compiles as usual. Set share-compiles = false to turn the sharing off. A compiler
+launcher of your own, in the project, a preset, a toolchain file or the environment, wins.
 
 For Vitest, Jest and Bun, declare runner = "vitest", "jest" or "bun". paths lists the files
 or folders to run and defaults to all. fastgate starts the project's own installed tool once

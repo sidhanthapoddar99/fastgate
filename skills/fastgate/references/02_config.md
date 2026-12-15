@@ -115,7 +115,7 @@ A target is `[target.<name>]`. Its `runner` says how it runs.
 | `rust` | Cargo tests, each case judged on its own | `packages` (as `cargo test -p` takes them), `manifest` (default `Cargo.toml`), `features`, `filter` (case name substring), `run-ignored`, `database`, `case-wrap` (a command before each case), `data-readers` (§ Which packages a changed data file runs) |
 | `go` | `go test`, each top-level test, example and fuzz target judged on its own | `packages` (default `["./..."]`), `cwd`, `trimpath` |
 | `pytest` | the project's own pytest, in groups of test files side by side. In a run over a change, each group starts the files that import the changed code first; every file still runs | `cwd`, `paths` (default: what pytest collects), `args`, `executable` (default: the project's environment, then the active one), `split = false` for one process |
-| `cmake` | a CMake project's CTest tests, built in a folder of fastgate's own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `share-compiles = false` (no ccache and no download), `args` (words for CTest, such as `["-LE", "slow"]`) |
+| `cmake` | a CMake project's CTest tests, built in a folder of fastgate's own | `source` (the folder of the top `CMakeLists.txt`), `preset`, `profile` (the build type), `configure` (words for the configure call), `share-compiles = false` (no store of shared objects), `args` (words for CTest, such as `["-LE", "slow"]`) |
 | `vitest`, `jest`, `bun` | the project's own installed tool, once. In a run over a change, Vitest and Jest start the files that import the changed code first, after those that failed last time, unless the project names its own sequencer; every file still runs | `cwd`, `paths` (files or folders, default all), `args`, `threads`, `isolate` (Bun) |
 | `dotnet` | `dotnet test`, once over one solution or project | `project-file` (default: the only one in `cwd`), `profile` (the configuration), `args`, `threads`, `cwd` |
 | `command` | one command, or one per test file | `command` or `per-file`, `junit`, `cwd`, `env`, `threads` |
@@ -163,9 +163,9 @@ per-file = { files = ["apps/web/**/*.check.ts"], command = ["bun", "run", "{file
 
 - A target whose CTest lists no test fails. Many projects build tests only with an option on, so turn it on: `configure = ["-DSHOP_BUILD_TESTS=ON"]`.
 - CTest tests run side by side. One that fails beside others and passes alone gives a warning (FG6016) and no stored pass. Set `RESOURCE_LOCK` or `RUN_SERIAL` on such tests in CMake.
-- Worktrees share compiled C and C++ files through ccache. fastgate uses only its own pinned copy, a separate GPL-3.0-or-later program. The first run of a CMake target fetches it once, about 2 MB, from GitHub and checks its SHA-256. Set `share-compiles = false` where a download is not allowed.
-- Without network the target compiles as usual and gives a warning (FG6040) once. The result is right, so do nothing. fastgate tries again after a day.
-- A compiler launcher of the project's own wins: in `configure`, a preset, a toolchain file, the top `CMakeLists.txt` or `CMAKE_CXX_COMPILER_LAUNCHER`. `CCACHE_DIR` and `CCACHE_MAXSIZE` reach fastgate's ccache. Variables that could give a wrong object, such as `CCACHE_SLOPPINESS`, do not.
+- Worktrees share compiled C and C++ files through a store of fastgate's own, at `cache/<project>/cmake/compiled` in the home. An object is taken only when every file its compile read has the same bytes and no header would now be found first elsewhere. Nothing is downloaded.
+- A call the store does not understand, such as one with `-flto`, a precompiled header or `__TIME__`, compiles as usual. The target's log counts the calls the store answered and names the first reason one was not kept.
+- A compiler launcher of the project's own wins: in `configure`, a preset, a toolchain file, the top `CMakeLists.txt` or `CMAKE_CXX_COMPILER_LAUNCHER`.
 - If a test opens files through `__FILE__` of a header, and cannot find them, set `share-compiles = false`. In a shared build a header's `__FILE__` is a relative path. A source file that names `__FILE__` itself keeps its whole path.
 
 ### Vitest, Jest and Bun

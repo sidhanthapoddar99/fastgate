@@ -17,6 +17,9 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
 [dev-dependencies]
 fastgate-exec = { workspace = true, features = ["test-scratch"] }
 # A test build takes its scratch from the fixture runtime, never the account's.

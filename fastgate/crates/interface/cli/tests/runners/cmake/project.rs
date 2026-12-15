@@ -6,7 +6,16 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// A target that shares no compiles, so the compiler is asked for every file a build compiles.
 pub(super) const CONFIG: &str = "
+[target.c]
+runner = 'cmake'
+budget = '20s'
+share-compiles = false
+";
+
+/// The same target as fastgate runs it unless it says otherwise: worktrees share compiled files.
+pub(super) const SHARED: &str = "
 [target.c]
 runner = 'cmake'
 budget = '20s'
@@ -51,8 +60,6 @@ impl Project {
             .args(["home", "init"])
             .output();
         assert!(made.expect("run fastgate").status.success());
-        // No fetch is tried, so every test but the ones on sharing compiles without ccache.
-        project.write_tool("4.14.4.missed", "a test has no network");
         project.write("fastgate.toml", CONFIG);
         for (name, text) in files {
             project.write(name, text);
@@ -74,19 +81,6 @@ impl Project {
                 "#include \"limit.h\"\nint main() { return limit() == 10 ? 0 : 1; }\n",
             ),
         ])
-    }
-
-    /// Writes `name` in the folder of ccache in fastgate's home, as a program.
-    pub(super) fn write_tool(&self, name: &str, text: &str) {
-        let file = self.tool().join(name);
-        fs::create_dir_all(file.parent().expect("a folder")).expect("the tool's folder");
-        fs::write(&file, text).expect("a file of the tool");
-        let open = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-        fs::set_permissions(&file, open).expect("an executable");
-    }
-
-    pub(super) fn tool(&self) -> PathBuf {
-        self.sample.home.path().join("fastgate/tools/ccache")
     }
 
     pub(super) fn write(&self, name: &str, text: &str) {

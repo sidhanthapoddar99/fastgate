@@ -27,6 +27,18 @@ it. This is a warning; it never changes the exit code.",
     next: Some("fastgate home status"),
 };
 
+const SHARED_COMPILES: Code = Code {
+    id: "FG6040",
+    exit: ExitClass::CouldNotRun,
+    title: "shared C and C++ compiles: ccache was fetched, or is missing",
+    explain: "Retired. fastgate no longer reports this code, and its id is never given to another \
+problem. Before it retired it meant this:\n\nThe worktrees of a project shared compiled C and C++ \
+files through ccache, which fastgate fetched once into `tools/ccache` in its home. When that failed, \
+the target was compiled without it and its result stayed the same. fastgate now keeps compiled \
+files in a store of its own and fetches nothing.",
+    next: Some("fastgate help config-files"),
+};
+
 const HOLD_RUNNING: Code = Code {
     id: "FG8009",
     exit: ExitClass::Usage,
@@ -85,6 +97,7 @@ The observed peak cannot size the next run.",
 pub(crate) const ALL: &[&Code] = &[
     &BUILDS_SWEEP,
     &NO_QUEUE,
+    &SHARED_COMPILES,
     &HOLD_RUNNING,
     &WEIGHT_REFUSED,
     &COMPILER_LOAN_BOOKKEEPING,

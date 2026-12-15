@@ -29,8 +29,6 @@ pub(crate) struct CmakeRunner<'a> {
     pub suite: &'a Suite,
     pub project: Project<'a>,
     pub builds: Builds<'a>,
-    /// The folder of the programs fastgate fetches.
-    pub tools: &'a Path,
 }
 
 impl Runner for CmakeRunner<'_> {
@@ -49,20 +47,14 @@ impl Runner for CmakeRunner<'_> {
         sink: &mut dyn ResultSink,
     ) -> Executed {
         let width = fastgate_run::width::test_width(self.suite.threads, ctx.width);
-        let mut said = None;
-        let built = match self.build(ctx, width, &mut said) {
+        let built = match self.build(ctx, width) {
             Ok(built) => built,
-            Err(stop) => {
-                let mut stopped = Executed::from(stop);
-                stopped.warnings.extend(said);
-                return stopped;
-            }
+            Err(stop) => return Executed::from(stop),
         };
         let mut executed = match self.test(ctx, &built, width, filter, sink) {
             Ok(executed) => executed,
             Err(fault) => Executed::stopped(*fault),
         };
-        executed.warnings.extend(said);
         executed.compiled_inputs = Some(built.compiled);
         executed.tool = ToolObservation::Read(format!("cmake {}", built.version));
         executed
@@ -70,14 +62,8 @@ impl Runner for CmakeRunner<'_> {
 }
 
 impl CmakeRunner<'_> {
-    /// Builds the target, with shared compiles when they are on and ccache is there. `said` gets
-    /// what the run has to say about that.
-    fn build(
-        &self,
-        ctx: &RunCtx<'_>,
-        width: u32,
-        said: &mut Option<Diagnostic>,
-    ) -> Result<Built, Stop> {
+    /// Builds the target, with shared compiles when they are on.
+    fn build(&self, ctx: &RunCtx<'_>, width: u32) -> Result<Built, Stop> {
         let all = (self.builds)()?;
         upkeep::expire(&all);
         let env = environment(&ctx.run.env);
@@ -85,13 +71,9 @@ impl CmakeRunner<'_> {
         if !sharing::wanted(&self.project, ctx.root, &get) {
             return self.build_in(ctx, width, &all, &env, None);
         }
-        // ccache sees each folder by its own name, with no link above it.
+        // The compilers see each folder by its own name, with no link above it.
         let all = fastgate_base::path::canonical(&all).unwrap_or(all);
-        let (sharing, line) = Sharing::find(self.tools, &all);
-        *said = line.map(|line| {
-            let line = format!("target `{}`: {line}", ctx.target);
-            Diagnostic::warning(&code::SHARED_COMPILES, line)
-        });
+        let sharing = Sharing::find(&all);
         match self.build_in(ctx, width, &all, &env, sharing.as_ref()) {
             Err(Stop::Apart(why)) => {
                 let why = format!("shares no compiled files with other worktrees: {why}");

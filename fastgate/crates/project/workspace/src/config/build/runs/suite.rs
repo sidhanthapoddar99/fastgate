@@ -86,7 +86,7 @@ pub enum SuiteTool {
         build_type: Option<String>,
         /// Words added to the configure call.
         configure: Vec<String>,
-        /// Whether the project's worktrees share compiled files through ccache.
+        /// Whether the project's worktrees share compiled files through fastgate's store.
         share_compiles: bool,
     },
     Dotnet {

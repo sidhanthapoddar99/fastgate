@@ -95,6 +95,28 @@ impl Builder<'_> {
         Ok(with)
     }
 
+    /// Each compiler of the last configure call, by its path, and what tells it from every other:
+    /// its own bytes, the bytes of each program it says it runs, and its version.
+    pub(super) fn identities(
+        &self,
+        record: &Record,
+        store: &Path,
+    ) -> Result<Vec<sharing::Compiler>, Stop> {
+        let search = |name: &str| found(&[name], &|variable| self.env.get(variable).cloned());
+        let mut all = Vec::new();
+        for compiler in &record.compilers {
+            let program = compiler.display().to_string();
+            let mut said = vec![self.ask(&[program.clone(), "--version".to_owned()])?];
+            for name in ["cc1", "cc1plus", "as"] {
+                let asked = [program.clone(), format!("-print-prog-name={name}")];
+                said.push(self.ask(&asked)?);
+            }
+            let identity = sharing::compiler_identity(store, compiler, &said, &search);
+            all.push((program, identity.map_err(|why| self.fault(why))?));
+        }
+        Ok(all)
+    }
+
     /// What `argv` printed. It must succeed.
     pub(super) fn ask(&self, argv: &[String]) -> Result<String, Stop> {
         let mut said = String::new();

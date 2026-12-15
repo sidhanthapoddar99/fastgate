@@ -330,5 +330,3 @@ Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) sa
 ## License
 
 [MIT](LICENSE)
-
-For CMake targets fastgate downloads and starts [ccache](https://ccache.dev), a separate program under GPL-3.0-or-later. No code of ccache is part of fastgate. `share-compiles = false` turns it off.

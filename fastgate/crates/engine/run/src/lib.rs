@@ -15,7 +15,6 @@ mod folder;
 pub mod judge;
 pub mod language;
 pub mod machine;
-pub mod pinned;
 pub mod placement;
 pub mod process;
 pub mod session;

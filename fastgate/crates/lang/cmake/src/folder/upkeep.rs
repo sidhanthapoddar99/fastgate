@@ -101,6 +101,8 @@ pub fn prune(all: &Path, apply: bool) -> Pruned {
 /// Does what [`prune`] does, and measures nothing, because every run starts with it. A folder that
 /// cannot be removed stays for the next time.
 pub(crate) fn expire(all: &Path) {
+    // Where fastgate kept ccache's files before it had a store of its own.
+    let _ = fs::remove_dir_all(all.join("ccache"));
     for dir in folders(all) {
         let _ = settle(&dir, true);
     }
@@ -163,7 +165,7 @@ fn time_of(file: &Path) -> Option<u64> {
     u64::try_from(age.as_millis()).ok()
 }
 
-fn bytes(dir: &Path) -> u64 {
+pub(crate) fn bytes(dir: &Path) -> u64 {
     let mut bytes = 0;
     // A file that goes while a build runs is no fault of this look.
     let _ = walk(dir, &mut |_, meta| bytes += meta.len());

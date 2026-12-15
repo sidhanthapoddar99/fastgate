@@ -49,8 +49,8 @@ pub(crate) fn of(
         };
         facts.push(fact(&format!("{language} compiler"), said));
     }
-    // A run without ccache, as after a fetch that failed, is the compiler's own work, so it may
-    // answer for one with it.
+    // A build whose store could not be used is the compiler's own work, so it may answer for one
+    // that used it.
     if sharing::wanted(project, root, &get) {
         facts.push(fact("shared compiles", sharing::identity()));
     }

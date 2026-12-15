@@ -36,8 +36,7 @@ impl Case {
 
 #[test]
 fn compiles_are_shared_unless_the_target_says_no() {
-    let here = CCACHE.here().is_some();
-    assert_eq!(Case::new().wanted(&[], None, true), here);
+    assert!(Case::new().wanted(&[], None, true));
     assert!(!Case::new().wanted(&[], None, false));
 }
 
@@ -80,26 +79,21 @@ fn a_compiler_that_is_a_launcher_stays_alone() {
 }
 
 #[test]
-fn every_pinned_file_has_a_sum_and_the_version_in_its_name() {
-    for file in CCACHE.files {
-        assert!(fastgate_base::hex::decode32(file.sha256).is_some());
-        let start = format!(
-            "https://github.com/ccache/ccache/releases/download/v{0}/ccache-{0}-",
-            CCACHE.version
-        );
-        assert!(file.url.starts_with(&start), "{}", file.url);
-    }
+fn a_home_with_a_space_in_its_path_shares_nothing() {
+    let found = |all: &str| Sharing::find(Path::new(all)).is_some();
+    assert!(found("/h/cmake"));
+    assert!(!found("/my home/cmake"));
 }
 
 #[test]
-fn a_home_with_a_space_in_its_path_shares_nothing() {
-    let home = tempfile::tempdir().expect("a home");
-    let program = home.path().join("ccache/4.14.4/ccache");
-    fs::create_dir_all(program.parent().expect("a folder")).expect("a folder");
-    fs::write(&program, "").expect("a program");
-    let open = std::os::unix::fs::PermissionsExt::from_mode(0o755);
-    fs::set_permissions(&program, open).expect("an executable");
-    let found = |all: &str| Sharing::find(home.path(), Path::new(all)).0.is_some();
-    assert!(found("/h/cmake"));
-    assert!(!found("/my home/cmake"));
+fn the_build_says_how_its_compiles_went() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let log = dir.path().join("compiles.log");
+    let lines = "hit\nhit\nkept\ncompiled: a.h changed while it was compiled\nalone: `-flto` is not taken\n";
+    fs::write(&log, lines).expect("a log");
+    let line = counted(&log).expect("a line");
+    assert!(line.starts_with("compiles: 2 from the store, 1 compiled and kept, 1 compiled and not kept, 1 without the store, 0 failed"), "{line}");
+    assert!(line.contains("first compiled: a.h changed"), "{line}");
+    fs::write(&log, "").expect("an empty log");
+    assert!(counted(&log).is_none());
 }

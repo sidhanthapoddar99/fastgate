@@ -42,6 +42,5 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6035 | `share-builds = true`, but the run built in its own folder | Nothing. The result is right |
 | FG6039 | a `[[skip]]` entry names no case of its target | The test was renamed or removed. Correct the entry or remove it |
 | FG6037, FG6038 | a stored pass did not hold, or cannot be kept | `04_reuse.md` § How fastgate checks itself |
-| FG6040 | fastgate fetched ccache for CMake targets, or could not | Nothing. The result is right. `02_config.md` § CMake |
 | FG8035 | the run filled its memory limit with files | Nothing. The result is right, but its pass is not stored. If a test skips itself after an error, read the log |
 | FG9014 | the config has no unit at all for the lint or typecheck rung | Add a unit, or name the rung as unchecked when you report |

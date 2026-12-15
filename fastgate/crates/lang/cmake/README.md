@@ -26,17 +26,16 @@ Holds everything fastgate knows about CMake and CTest, behind the run crate's `L
 
 ## Compiles that worktrees share
 
-A new worktree would compile everything again. ccache gives it the objects that another worktree made, when the preprocessed text and the words of the call are the same.
+A new worktree would compile everything again. fastgate's own compile cache gives it the objects that another worktree made, when the compiler, the words of the call and every file the compile read are the same.
 
 1. **Who decides** (`wanted`). `share-compiles = false`, Windows, or a launcher of the project's own turn it off. The launcher may come from the configure words, the environment, a preset, a toolchain file or the top `CMakeLists.txt`.
-2. **Which ccache** (`CCACHE`). Only the pinned one, fetched once by `fastgate_run::pinned`. A ccache on `PATH` is not looked for, so every machine runs the version that was tested. Without it the target builds in its plain folder, as before.
-3. **One look for every worktree** (`sharing/paths.rs`). The build folder lies outside the checkout, so the way from it to a source would differ for each worktree. CMake gets its source folder through the link `<id>/fastgate-checkout`, and ccache makes every path below `<id>` relative. So a source is `../fastgate-checkout/…` in each worktree. The compilers' lists, their messages and the tests' output are mapped back to the checkout's own paths.
-4. **One call** (`sharing/compile.rs`). CMake starts `fastgate __compile`, which starts ccache with fastgate's settings. When ccache does not end well, for any reason, the compiler runs alone and its word counts. So a full disk or a broken cache fails nothing, and an error is always the compiler's own.
-5. **The mode** (`MODE`). ccache preprocesses each file to find its object. Its direct mode and its depend mode are faster and look only at the headers the last compile read, so they miss a new header that hides one of those.
-6. **A change during a compile**. ccache reads the files before the compiler does, and takes a change in its first 100 ms for an older one. It starts the compiler through `fastgate __compiled`, which fails when a file of the compiler's list changed since the call began. Then nothing is kept, and step 4 compiles again.
-7. **The user's `CCACHE_*` variables**. Those in `ALLOWED` reach it: the folder, the sizes, the logs and switching it off. The others, and every `ccache.conf`, do not.
-8. **Another compiler**. The compilers' identity is the cache's namespace, with the `--version` of one that is a script, because ccache sees only the script's own size and time.
-9. **A project that cannot be built through the link**. CMake or ccache shortens `${CMAKE_SOURCE_DIR}/../x` by its letters, which then names a folder in fastgate's home. Such a project, and one whose configure call fails, builds in its plain folder instead. The log says why, and fastgate tries the link again once a file that CMake reads has changed.
+2. **One look for every worktree** (`sharing/paths.rs`). The build folder lies outside the checkout, so the way from it to a source would differ for each worktree. CMake gets its source folder through the link `<id>/fastgate-checkout`, and `fastgate __compile` makes every path below `<id>` relative. So a source is `../fastgate-checkout/…` in each worktree, and `__FILE__` in a header gives the same text in each. The compilers' lists, their messages and the tests' output are mapped back to the checkout's own paths. A source that names `__FILE__` itself keeps its whole paths, so its object serves its own worktree alone.
+3. **The calls it takes** (`sharing/compile/words.rs`). One source, `-c`, `-o` and `-MD -MF`, and only words it knows. Modules, precompiled headers, profile data, LTO, plugins and the like run the compiler alone, with the reason in the build's count.
+4. **The key** (`sharing/compile/cache.rs`). The compiler's identity (its own bytes, the programs it says it runs and its version, `sharing.rs`), the language, the words, the variables that change what a compiler does, and the source's bytes. With debug information, the build folder joins it, because the object names that folder.
+5. **A hit** (`cache.rs`, `looks.rs`, `probe.rs`). Each record under a key lists every file the compiler's dependency list named, with the hash of its bytes, and the looks: for each name an `#include` asked for, which folders of the search held a file of that name. A record fits when every file has the same bytes and every look gives the same answer, so a new header that would now be found first, by `#include`, `__has_include` or a computed name, is a miss.
+6. **A change during a compile** (`settled.rs`, `store/clock.rs`). The file system's own clock gives the compile's start. An object is kept only when every file it read, every link on their way and every folder a look listed has a modification and a change time strictly before that start, and lies on a local file system. Otherwise the compiler's own object counts, and nothing is kept.
+7. **The store** (`sharing/store.rs`). Objects by the hash of their bytes, kept by a reflink or a hard link and taken by a reflink or a copy whose hash is checked, so an object changed in place through a link is never taken. One compile per key on the machine at a time. Past 5 GiB the store starts empty again. A store that cannot be used leaves every call to the compiler, and the log says why.
+8. **A project that cannot be built through the link**. CMake shortens `${CMAKE_SOURCE_DIR}/../x` by its letters, which then names a folder in fastgate's home. Such a project, and one whose configure call fails, builds in its plain folder instead. The log says why, and fastgate tries the link again once a file that CMake reads has changed.
 
 A build folder made before its project shared compiles keeps its name, and a shared build gets another one. So no folder is ever converted. The old one goes after 30 days without a run.
 
@@ -55,8 +54,8 @@ A test without a `TIMEOUT` of its own is stopped at three times the target's bud
 ## What it does not see
 
 - In a shared build: `__FILE__` in a header is a relative path, so a test that opens a file through it from a folder other than the top of the build does not find it. A source file that names `__FILE__` itself keeps its whole path and is not shared.
-- In a shared build: an object with debug information may name the build folder of the worktree that made it.
-- In a shared build: a header that hid another one and is deleted between ccache's look and the compiler's, some milliseconds later. A changed or a new one is seen.
+- In a shared build: a folder on the way to a file that is renamed and put back during a compile, when no link on the way changed. Folder times change too often to be read.
+- In a shared build: a shared library a compiler loads, such as clang's own LLVM library, when its driver and its version text stay the same.
 
 - A file that a new file hides through `__has_include`, when nothing of that name was compiled before.
 - A settings file outside the checkout that a toolchain file includes.
@@ -64,7 +63,7 @@ A test without a `TIMEOUT` of its own is stopped at three times the target's bud
 
 ## Depends on
 
-- `fastgate-run`, for the pinned ccache, for the `Language` trait this crate fills, the runner contract, the case results and the thread width a target is given.
+- `fastgate-run`, for the `Language` trait this crate fills, the runner contract, the case results and the thread width a target is given.
 - `fastgate-workspace`, for the typed run config and for Git's list of the checkout's files.
 - `fastgate-exec`, to stop waiting for a folder when the run is stopped.
 - `fastgate-base`, for file locks, private files and the search for programs.

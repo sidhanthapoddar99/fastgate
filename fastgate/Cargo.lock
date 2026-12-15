@@ -753,6 +753,7 @@ dependencies = [
  "fastgate-run",
  "fastgate-workspace",
  "quick-xml",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

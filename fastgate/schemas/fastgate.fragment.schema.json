@@ -1233,7 +1233,7 @@
         },
         "share-compiles": {
           "type": "boolean",
-          "description": "For CMake: share compiled C and C++ files between the project's worktrees through ccache,\nwhich fastgate fetches once when a target first needs it. Defaults to true. `false` also\nmeans no download. A compiler launcher of the project's own always wins."
+          "description": "For CMake: share compiled C and C++ files between the project's worktrees through\nfastgate's own store. Defaults to true. A compiler launcher of the project's own always\nwins."
         },
         "mode": {
           "description": "For Unity: the test platform. Defaults to `edit`.",
