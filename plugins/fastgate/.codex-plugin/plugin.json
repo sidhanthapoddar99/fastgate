@@ -6,18 +6,30 @@
     "name": "Sidhantha Poddar",
     "url": "https://github.com/sidhanthapoddar99"
   },
-  "skills": "./",
+  "skills": "./skills/",
   "interface": {
     "displayName": "fastgate",
     "shortDescription": "Run only the tests, lint and type checks a change needs",
     "longDescription": "Set up, run and read fastgate, which runs only the tests, lint and type checks a change needs, and shares one machine fairly between coding agents.",
     "developerName": "Sidhantha Poddar",
     "category": "Developer Tools",
-    "capabilities": ["Interactive"],
-    "defaultPrompt": ["Set up fastgate in this project."]
+    "capabilities": [
+      "Interactive"
+    ],
+    "defaultPrompt": [
+      "Set up fastgate in this project."
+    ]
   },
   "homepage": "https://github.com/sidhanthapoddar99/fastgate",
   "repository": "https://github.com/sidhanthapoddar99/fastgate",
   "license": "MIT",
-  "keywords": ["fastgate", "testing", "ci", "lint", "typecheck", "monorepo", "agents"]
+  "keywords": [
+    "fastgate",
+    "testing",
+    "ci",
+    "lint",
+    "typecheck",
+    "monorepo",
+    "agents"
+  ]
 }

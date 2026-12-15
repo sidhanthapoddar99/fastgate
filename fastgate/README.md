@@ -20,7 +20,7 @@ typecheck` for `cargo check`.
 
 ## How it behaves
 
-[`skills/fastgate/references/`](../skills/fastgate/references/) says how to configure and use fastgate: targets, languages, selection, the gate, the queue, CPU widths and the cache. This section holds only what those pages leave out.
+[`plugins/fastgate/skills/fastgate/references/`](../plugins/fastgate/skills/fastgate/references/) says how to configure and use fastgate: targets, languages, selection, the gate, the queue, CPU widths and the cache. This section holds only what those pages leave out.
 
 ### Languages and tools
 

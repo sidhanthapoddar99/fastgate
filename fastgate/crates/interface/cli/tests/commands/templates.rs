@@ -84,7 +84,8 @@ fn tool_env() -> Vec<(&'static str, String)> {
 }
 
 fn templates() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../skills/fastgate/templates")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../plugins/fastgate/skills/fastgate/templates")
 }
 
 /// Every file below `dir`, as its path from `dir` with `/` between folders, and its text. The

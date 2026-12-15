@@ -9,6 +9,13 @@
   "homepage": "https://github.com/sidhanthapoddar99/fastgate",
   "repository": "https://github.com/sidhanthapoddar99/fastgate",
   "license": "MIT",
-  "keywords": ["fastgate", "testing", "ci", "lint", "typecheck", "monorepo", "agents"],
-  "skills": "./"
+  "keywords": [
+    "fastgate",
+    "testing",
+    "ci",
+    "lint",
+    "typecheck",
+    "monorepo",
+    "agents"
+  ]
 }

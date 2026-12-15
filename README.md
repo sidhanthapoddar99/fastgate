@@ -125,7 +125,7 @@ Cursor, Gemini CLI, Antigravity and others:
 npx skills add sidhanthapoddar99/fastgate --skill fastgate
 ```
 
-That adds it to the current project. `-g` adds it for all your projects, and `npx skills update fastgate` updates it. You can also copy [`skills/fastgate/`](skills/fastgate/) into your agent's skill folder. Then ask your agent: *"Set up fastgate in this project."*
+That adds it to the current project. `-g` adds it for all your projects, and `npx skills update fastgate` updates it. You can also copy [`plugins/fastgate/skills/fastgate/`](plugins/fastgate/skills/fastgate/) into your agent's skill folder. Then ask your agent: *"Set up fastgate in this project."*
 
 ## Numbers
 
@@ -300,9 +300,9 @@ runner = "command"
 command = ["sh", "scripts/check-docs.sh"]
 ```
 
-By default every file of the checkout counts for a pass. A Rust or Go project can say in `.fastgate/reads.toml` what its tests read outside their own packages. Then an edit that no test reads, such as a README or a web page, keeps every Rust and Go pass. A package with a build script or a proc macro needs an entry of its own there, because fastgate cannot see what those read. A Rust target that runs doctests keeps every file counting, because rustdoc records no file that a doctest reads, and it keeps no pass when fastgate cannot be sure it found every file its sources name for the doctests. A Go target built from cgo, SWIG or assembly keeps no pass, because Go's build cache does not see the headers that code includes. The files that a registry macro such as `include_dir!` reads go in the entry of the package that uses it. A CMake project whose configure runs a program in the checkout, such as a script that generates sources, configures again after every edit, unless its `"(configure)"` entry in the same table names what that program reads. On Linux, a `[cmake]` entry for a test program, or `"*"`, lets each CTest test keep a pass of its own, so an edit runs only the tests whose program, loaded libraries, working folder or named files it changed. `fastgate check` checks the table against the workspace, and [the reuse guide](skills/fastgate/references/04_reuse.md) explains it.
+By default every file of the checkout counts for a pass. A Rust or Go project can say in `.fastgate/reads.toml` what its tests read outside their own packages. Then an edit that no test reads, such as a README or a web page, keeps every Rust and Go pass. A package with a build script or a proc macro needs an entry of its own there, because fastgate cannot see what those read. A Rust target that runs doctests keeps every file counting, because rustdoc records no file that a doctest reads, and it keeps no pass when fastgate cannot be sure it found every file its sources name for the doctests. A Go target built from cgo, SWIG or assembly keeps no pass, because Go's build cache does not see the headers that code includes. The files that a registry macro such as `include_dir!` reads go in the entry of the package that uses it. A CMake project whose configure runs a program in the checkout, such as a script that generates sources, configures again after every edit, unless its `"(configure)"` entry in the same table names what that program reads. On Linux, a `[cmake]` entry for a test program, or `"*"`, lets each CTest test keep a pass of its own, so an edit runs only the tests whose program, loaded libraries, working folder or named files it changed. `fastgate check` checks the table against the workspace, and [the reuse guide](plugins/fastgate/skills/fastgate/references/04_reuse.md) explains it.
 
-Native pytest, Bun, Vitest and Jest targets can also keep a whole pass across unrelated edits. A matching `[python]` or `[web]` entry must promise what the suite reads. The import scan can add files or make the whole checkout count again. See [which suites qualify](skills/fastgate/references/04_reuse.md#pytest-bun-vitest-and-jest).
+Native pytest, Bun, Vitest and Jest targets can also keep a whole pass across unrelated edits. A matching `[python]` or `[web]` entry must promise what the suite reads. The import scan can add files or make the whole checkout count again. See [which suites qualify](plugins/fastgate/skills/fastgate/references/04_reuse.md#pytest-bun-vitest-and-jest).
 
 ## Other ways to install
 
@@ -328,9 +328,9 @@ fastgate also needs Git, and your project's own tools on `PATH`. It sends nothin
 ## Documentation
 
 - `fastgate help` explains every command, and `fastgate explain <code>` every error.
-- [The guide](skills/fastgate/SKILL.md) covers setup, caching, the queue and CI. `fastgate --skill` prints a short guide for your agent.
-- [Setting fastgate up in a real project](skills/fastgate/references/05_setup.md): many crates, several languages, services and CI.
-- [Example configs](skills/fastgate/templates/) for common shapes of project: a Rust workspace, Python, JS workspaces, Go, CMake, .NET, a full-stack app and a monorepo.
+- [The guide](plugins/fastgate/skills/fastgate/SKILL.md) covers setup, caching, the queue and CI. `fastgate --skill` prints a short guide for your agent.
+- [Setting fastgate up in a real project](plugins/fastgate/skills/fastgate/references/05_setup.md): many crates, several languages, services and CI.
+- [Example configs](plugins/fastgate/skills/fastgate/templates/) for common shapes of project: a Rust workspace, Python, JS workspaces, Go, CMake, .NET, a full-stack app and a monorepo.
 
 fastgate is young. Expect changes before 1.0, and please [report](https://github.com/sidhanthapoddar99/fastgate/issues) what breaks.
 
