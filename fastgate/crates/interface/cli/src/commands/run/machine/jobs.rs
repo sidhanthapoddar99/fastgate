@@ -19,7 +19,7 @@ use fastgate_exec::process::capture::{Failed, ObservedExit, ObservedRun, Retired
 use fastgate_queue::launch::Interrupt;
 use fastgate_run::session::graph::{Graph, steps};
 use fastgate_workspace::config::{JobId, RunKind};
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::{fs::File, process::Command};
 
 pub(super) fn select(work: &Work<'_>) -> Result<Graph<RunId>, String> {
@@ -113,6 +113,7 @@ pub(super) fn dispatch(
             home,
             lease,
             limits,
+            recipe: OnceLock::new(),
             work,
             capture,
             interrupt,
@@ -134,6 +135,10 @@ struct Driver<'a, 'run> {
     ctx: &'a Ctx<'a>,
     home: &'a Home,
     limits: &'a fastgate_schedule::Limits,
+    /// The seal each leaf's report binds to its job. Its inputs are fixed for the run, so the
+    /// first leaf to start computes it and the rest reuse it, and a run whose targets all keep
+    /// their passes never computes it.
+    recipe: OnceLock<Recipe>,
     lease: &'a Lease,
     work: &'a Work<'run>,
     capture: Session,

@@ -423,7 +423,10 @@ impl Driver<'_, '_> {
         abort: &AtomicBool,
         unretired: &std::cell::Cell<Option<String>>,
     ) -> Result<Settled, Failure> {
-        let report = Recipe::new(self.work.loaded, self.limits, &self.work.picked.rust_scopes)
+        let recipe = *self.recipe.get_or_init(|| {
+            Recipe::new(self.work.loaded, self.limits, &self.work.picked.rust_scopes)
+        });
+        let report = recipe
             .bind(job)
             .and_then(|recipe| recipe.report(c"fastgate-job-report"))
             .map_err(output_fault)?
