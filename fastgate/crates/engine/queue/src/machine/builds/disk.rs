@@ -215,6 +215,7 @@ pub(super) fn create(
         growth: 0,
         used_at: 0,
         measured: None,
+        idle: None,
     };
     save(&stage, &entry)?;
     let mut pinned = tree::Bucket::open(&stage)?;
@@ -316,12 +317,25 @@ fn remove_marker(bucket: &tree::Bucket, name: &str) -> io::Result<()> {
 }
 
 pub(super) fn allocated(dir: &Path, expected: Identity) -> io::Result<u64> {
+    #[cfg(test)]
+    WALKS.with_borrow_mut(|walks| walks.push(dir.to_owned()));
     let path = dir
         .parent()
         .filter(|_| dir.file_name() == Some(OsStr::new(PAYLOAD)))
         .ok_or_else(|| io::Error::other("the RAM target has no bucket"))?;
     let bucket = tree::Bucket::open(path)?;
     tree::Target::open(&bucket, expected)?.allocated()
+}
+
+#[cfg(test)]
+thread_local! {
+    static WALKS: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The targets [`allocated`] walked on this thread since the last call, oldest first.
+#[cfg(test)]
+pub(super) fn take_walks() -> Vec<PathBuf> {
+    WALKS.take()
 }
 
 #[cfg(test)]

@@ -60,6 +60,10 @@ struct Entry {
     used_at: u64,
     #[serde(default)]
     measured: Option<Measurement>,
+    /// What the payload held when a look after its writer's retirement measured it. Nothing
+    /// writes to an idle folder, so the size stands until the next claim forgets it.
+    #[serde(default)]
+    idle: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -340,6 +344,7 @@ fn claim_catalogue(
     entry.retained = retained;
     entry.growth = growth;
     entry.used_at = now_ms();
+    entry.idle = None;
     check_deadline()?;
     disk::save(&bucket, &entry)?;
     Ok(Cache {
@@ -361,6 +366,7 @@ fn empty_outgrown(bucket: &Path, entry: &mut Entry, retained: u64) -> io::Result
         retained,
         peak: peak.max(retained),
     });
+    entry.idle = None;
     disk::save(bucket, entry)?;
     disk::empty(bucket, entry)?;
     entry.retained = 0;
@@ -435,7 +441,7 @@ fn scan_caches(
             used = sum(used, disk::quarantined(&path)?)?;
             continue;
         }
-        let entry = match disk::entry(&path, boot) {
+        let mut entry = match disk::entry(&path, boot) {
             Ok(entry) => entry,
             Err(error) if mine.is_some() => return Err(error),
             Err(_) => {
@@ -443,7 +449,7 @@ fn scan_caches(
                 continue;
             }
         };
-        let state = state(store, &path, &entry)?;
+        let state = state(store, &path, &mut entry, true)?;
         match (mine, state) {
             (Some(_), State::Active(_)) => {
                 return Err(io::Error::other(
@@ -498,14 +504,15 @@ pub fn inventory(store: Option<&Store>) -> io::Result<Inventory> {
     let mut outstanding = 0_u64;
     for item in root.read_dir()? {
         let path = item?.path();
-        let entry = match disk::entry(&path, boot) {
+        let mut entry = match disk::entry(&path, boot) {
             Ok(entry) => entry,
             Err(_) => {
                 view.occupied_bytes = sum(view.occupied_bytes, disk::quarantined(&path)?)?;
                 continue;
             }
         };
-        let (retained_bytes, reserved_growth_bytes) = match state(store, &path, &entry)? {
+        let held = state(store, &path, &mut entry, false)?;
+        let (retained_bytes, reserved_growth_bytes) = match held {
             State::Active(_) => (entry.retained, entry.growth),
             State::Idle(actual) => (actual, 0),
         };
@@ -566,7 +573,9 @@ fn fits(root: &Path, used: u64, pending: u64, growth: u64, budget: u64) -> io::R
     Ok(sum(used, growth)? <= budget && sum(pending, growth)? <= disk::free(root)?)
 }
 
-fn state(store: &Store, path: &Path, entry: &Entry) -> io::Result<State> {
+/// Whether the folder at `path` has a live writer, and what it holds or may come to hold. `keep`
+/// lets a caller that holds the catalogue lock record an idle folder's size.
+fn state(store: &Store, path: &Path, entry: &mut Entry, keep: bool) -> io::Result<State> {
     let lock = disk::pin(path);
     let exclusive = match lock {
         Ok(lock) => lock,
@@ -576,12 +585,27 @@ fn state(store: &Store, path: &Path, entry: &Entry) -> io::Result<State> {
         Err(e) => return Err(e),
     };
     let state = if writer_retired(store, entry) {
-        State::Idle(disk::allocated(&path.join(disk::PAYLOAD), entry.payload)?)
+        State::Idle(idle_size(path, entry, keep)?)
     } else {
         State::Active(sum(entry.retained, entry.growth)?)
     };
     drop(exclusive);
     Ok(state)
+}
+
+/// What an idle folder holds. Its writer has retired and every later writer claims it first, which
+/// forgets the size, so a size measured now stands. `keep` saves it in the record under the pin the
+/// caller holds. A record that fails to save costs one more walk.
+fn idle_size(path: &Path, entry: &mut Entry, keep: bool) -> io::Result<u64> {
+    if let Some(size) = entry.idle {
+        return Ok(size);
+    }
+    let size = disk::allocated(&path.join(disk::PAYLOAD), entry.payload)?;
+    if keep {
+        entry.idle = Some(size);
+        let _ = disk::save(path, entry);
+    }
+    Ok(size)
 }
 
 fn writer_retired(store: &Store, entry: &Entry) -> bool {
@@ -646,7 +670,7 @@ mod tests {
     }
 
     /// Writes `bytes` to the folder and ends the run that holds it.
-    fn end_with(store: &Store, cache: Cache, bytes: usize) -> PathBuf {
+    pub(super) fn end_with(store: &Store, cache: Cache, bytes: usize) -> PathBuf {
         fs::write(cache.dir.join("artifact"), vec![1; bytes]).expect("build output");
         let bucket = cache.dir.parent().expect("bucket").to_owned();
         let mut entry = disk::entry(&bucket, &cache.boot).expect("entry");

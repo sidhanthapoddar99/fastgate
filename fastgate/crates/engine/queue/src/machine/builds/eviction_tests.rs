@@ -140,3 +140,93 @@ fn stalled_removal_declines_ram_at_the_deadline_without_holding_admission() {
         "an expired worker has no authority to remove a target"
     );
 }
+
+const BUDGET: u64 = 1 << 20;
+const GRANT: u64 = 8192;
+
+fn checkout(temp: &tempfile::TempDir, name: &str) -> PathBuf {
+    let path = temp.path().join(name);
+    fs::create_dir(&path).expect("checkout");
+    path.canonicalize().expect("canonical checkout")
+}
+
+/// What the inventory says the checkout's folder holds.
+fn held(store: &Store, checkout: &Path) -> u64 {
+    let view = inventory(Some(store)).expect("inventory");
+    let holding = view.checkouts.iter().find(|h| h.checkout == checkout);
+    holding.expect("the checkout's folder").retained_bytes
+}
+
+#[test]
+fn an_idle_folder_is_walked_once_after_its_writer_retires() {
+    let temp = fixture_tmpfs();
+    let store = Store::at(&temp.path().join("queue")).expect("store");
+    let [a, b, c] = ["a", "b", "c"].map(|name| checkout(&temp, name));
+    let first = claim(&store, BUDGET, GRANT, &a, None).expect("a");
+    let a_target = first.dir.clone();
+    super::tests::end_with(&store, first, 4096);
+    disk::take_walks();
+    let second = claim(&store, BUDGET, GRANT, &b, None).expect("b");
+    let b_target = second.dir.clone();
+    assert_eq!(disk::take_walks(), [a_target], "a's writer retired");
+    drop(second);
+    let _third = claim(&store, BUDGET, GRANT, &c, None).expect("c");
+    assert_eq!(
+        disk::take_walks(),
+        [b_target],
+        "a kept the size it was walked to"
+    );
+}
+
+#[test]
+fn a_write_between_settle_and_retirement_is_counted() {
+    let temp = fixture_tmpfs();
+    let store = Store::at(&temp.path().join("queue")).expect("store");
+    let [a, b] = ["a", "b"].map(|name| checkout(&temp, name));
+    let cache = claim(&store, BUDGET, GRANT, &a, None).expect("a");
+    fs::write(cache.dir.join("early"), [1; 4096]).expect("output before the settle");
+    let bucket = cache.dir.parent().expect("bucket").to_owned();
+    let mut entry = disk::entry(&bucket, &cache.boot).expect("entry");
+    cache
+        .settle(&bucket, &mut entry, 4096, Some(1))
+        .expect("settled");
+    fs::write(cache.dir.join("late"), [1; 8192]).expect("output after the settle");
+    drop(cache);
+    let _next = claim(&store, BUDGET, GRANT, &b, None).expect("b");
+    assert!(held(&store, &a) >= 12288);
+}
+
+#[test]
+fn a_folder_claimed_again_is_walked_after_its_next_writer_retires() {
+    let temp = fixture_tmpfs();
+    let store = Store::at(&temp.path().join("queue")).expect("store");
+    let [a, b, c] = ["a", "b", "c"].map(|name| checkout(&temp, name));
+    let first = claim(&store, BUDGET, GRANT, &a, None).expect("a");
+    let a_target = first.dir.clone();
+    super::tests::end_with(&store, first, 4096);
+    drop(claim(&store, BUDGET, GRANT, &b, None).expect("b walks a"));
+    let again = claim(&store, BUDGET, GRANT, &a, None).expect("a again");
+    fs::write(again.dir.join("crashed"), [1; 8192]).expect("output of a run that never settles");
+    drop(again);
+    disk::take_walks();
+    let _next = claim(&store, BUDGET, GRANT, &c, None).expect("c");
+    assert!(
+        disk::take_walks().contains(&a_target),
+        "the claim forgot a's size"
+    );
+    assert!(held(&store, &a) >= 12288);
+}
+
+#[test]
+fn inventory_never_records_an_idle_size() {
+    let temp = fixture_tmpfs();
+    let store = Store::at(&temp.path().join("queue")).expect("store");
+    let [a, b] = ["a", "b"].map(|name| checkout(&temp, name));
+    let first = claim(&store, BUDGET, GRANT, &a, None).expect("a");
+    let bucket = super::tests::end_with(&store, first, 4096);
+    let boot = crate::store::boot_id().expect("boot");
+    assert_eq!(held(&store, &a), 4096);
+    assert_eq!(disk::entry(&bucket, boot).expect("entry").idle, None);
+    let _next = claim(&store, BUDGET, GRANT, &b, None).expect("b");
+    assert_eq!(disk::entry(&bucket, boot).expect("entry").idle, Some(4096));
+}
