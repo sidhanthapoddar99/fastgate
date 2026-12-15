@@ -5,7 +5,7 @@ use super::super::refusals::{beta_edits, editing_cargo};
 use super::super::{NAMES, executions, run_all, workspace, workspace_with};
 use super::busy::{Busy, piped};
 use super::{at_once, edit, tickets};
-use crate::common::{assert_json_exit, assert_reused, conforms, target};
+use crate::common::{assert_json_exit, assert_reused, commit, conforms, target};
 use std::fs;
 
 #[test]
@@ -34,6 +34,26 @@ fn a_gate_looks_first_too() {
     assert_reused(details, &["beta", "gamma"]);
     assert!(target(details, "alpha")["reused"].is_null(), "{report}");
     assert!(report["lease"].is_string(), "{report}");
+}
+
+/// A share above the machine's budget is clamped when a request is sized, with a warning. A gate
+/// whose stored passes answer every test asks the queue for nothing, so it sizes nothing either.
+#[test]
+fn a_gate_its_passes_answer_whole_sizes_no_request() {
+    let project = workspace();
+    let config = project.dir.path().join("fastgate.toml");
+    let text = fs::read_to_string(&config).unwrap();
+    fs::write(&config, text + "[share]\ncpu = '99999'\n").unwrap();
+    commit(project.dir.path(), "a share above the machine");
+    let env = [("FG_TEST_COLD_MEMORY_MIB", "2048")];
+    run_all(&project, &env);
+    let mut gate = project.kept_command();
+    gate.args(["gate", "--test-all", "--json"]).envs(env);
+    let report = assert_json_exit(&gate.output().unwrap(), 0);
+    assert!(report["lease"].is_null(), "{report}");
+    assert_reused(&report["rungs"][2]["details"], &NAMES);
+    let said = report["diagnostics"].as_array().expect("diagnostics");
+    assert!(said.iter().all(|d| d["code"] != "FG8026"), "{report}");
 }
 
 #[test]

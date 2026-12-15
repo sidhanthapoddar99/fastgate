@@ -257,13 +257,6 @@ impl Coordinator<'_, '_> {
         let queue = &self.queue;
         let id = RunId::generate();
         report.kept = Kept::of(loaded, self.home, self.project, &id);
-        let ask = |picked: &Picked| {
-            let mut told = Vec::new();
-            let (project, admission) = (self.project, self.admission);
-            run::gate_request(queue, loaded, project, picked, &id, admission, &mut told)
-                .map(|request| (request, told))
-        };
-        let (mut request, mut told) = ask(picked)?;
         let start = Instant::now();
         let tests = run::Tests {
             args: self.args,
@@ -285,13 +278,11 @@ impl Coordinator<'_, '_> {
             }
             let outcome = tests.reused(self.ctx, &answered);
             report.rungs[TESTS] = Row::outcome("run", outcome, start.elapsed());
-            warnings.extend(told);
             return Ok(());
         }
-        if !answered.passes.is_empty() {
-            (request, told) = ask(&left)?;
-        }
-        warnings.extend(told);
+        // The queue is asked once, for what the stored passes left.
+        let (project, admission) = (self.project, self.admission);
+        let request = run::gate_request(queue, loaded, project, &left, &id, admission, warnings)?;
         if interrupt.requested() {
             report.interrupt_worker();
             return Ok(());
