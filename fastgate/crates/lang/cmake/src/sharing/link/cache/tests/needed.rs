@@ -46,14 +46,9 @@ fn link_uses(
     settle();
     let folder = lab.path(&format!("all/{tree}"));
     let cwd = folder.join("build");
-    let mut given = vec![
-        "uses.o",
-        "-o",
-        "uses",
-        "-L../fastgate-checkout/libs",
-        "-lfoo",
-    ];
+    let mut given = vec!["uses.o", "-o", "uses"];
     given.extend(flags);
+    given.extend(["-L../fastgate-checkout/libs", "-lfoo"]);
     let given: Vec<OsString> = given.into_iter().map(OsString::from).collect();
     let call = words::read(&given).expect("a call the store takes");
     let get = |name: &str| env.iter().find(|(n, _)| *n == name).map(|(_, v)| v.into());
@@ -124,4 +119,38 @@ fn a_needed_library_not_named_lib_is_looked_for_too() {
     let (cached, bare, _) = link_uses(&lab, "a", &[rpath_link], &[]);
     assert_ne!(bare, Some(0));
     assert_eq!(cached, bare);
+}
+
+#[test]
+fn a_needed_library_now_found_in_a_folder_of_its_users_runpath_is_no_hit() {
+    for runpath in ["$ORIGIN/../dir1:$ORIGIN/../dir2", "<root>/dir1:<root>/dir2"] {
+        let Some(lab) = Lab::new() else { return };
+        shared(&lab, "a", "libbar.so.1");
+        let root = lab.path("trees/a");
+        let runpath = runpath.replace("<root>", &root.display().to_string());
+        let flag = format!("-Wl,-rpath,{runpath}");
+        // `libfoo.so` names where its own needs lie, and the link names no folder for them.
+        let args = [
+            "-shared",
+            "-fPIC",
+            &flag,
+            "-o",
+            "libfoo.so",
+            "foo.c",
+            "../dir2/libbar.so.1",
+        ];
+        gcc(&root.join("libs"), &args);
+        // Found by its whole path, so `$ORIGIN` is a folder outside the build folders.
+        let libs = format!("-L{}", root.join("libs").display());
+        let first = link_uses(&lab, "a", &[&libs], &[]);
+        assert_eq!(first, (Some(0), Some(0), "kept".to_owned()), "{runpath}");
+        library_of(
+            &root.join("dir1"),
+            "libbar.so.1",
+            "int other(void) { return 0; }",
+        );
+        let (cached, bare, _) = link_uses(&lab, "a", &[&libs], &[]);
+        assert_ne!(bare, Some(0), "{runpath}");
+        assert_eq!(cached, bare, "{runpath}");
+    }
 }

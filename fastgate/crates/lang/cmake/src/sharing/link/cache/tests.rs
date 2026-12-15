@@ -218,23 +218,24 @@ fn a_variable_the_linker_reads_is_keyed_and_one_that_writes_a_file_is_refused() 
     assert_eq!(lab.link("a", &[], &[]).2, "kept");
     let run_path = [("LD_RUN_PATH", "/nowhere")];
     assert_eq!(lab.link("a", &[], &run_path).2, "kept");
-    let wrapper = [("COLLECT_LTO_WRAPPER", "/nowhere/lto-wrapper")];
-    assert_eq!(lab.link("a", &[], &wrapper).2, "kept");
     let folder = lab.path("all/a");
     let cwd = folder.join("build");
     let all = lab.path("all");
-    let get = |name: &str| (name == "LLD_REPRODUCE").then(|| OsString::from("r.tar"));
-    let at = At {
-        store: &lab.store,
-        folder: &folder,
-        all: &all,
-        cwd: &cwd,
-        identity: "cc",
-        env: &get,
-    };
-    let given: Vec<OsString> = ["main.o", "-o", "prog"].map(OsString::from).into();
-    let call = words::read(&given).expect("a call");
-    assert!(link(&at, lab.cc.as_os_str(), &call).is_err());
+    // One writes another file, and one names a program the key cannot see change.
+    for refused in ["LLD_REPRODUCE", "COLLECT_LTO_WRAPPER"] {
+        let get = |name: &str| (name == refused).then(|| OsString::from("/w"));
+        let at = At {
+            store: &lab.store,
+            folder: &folder,
+            all: &all,
+            cwd: &cwd,
+            identity: "cc",
+            env: &get,
+        };
+        let given: Vec<OsString> = ["main.o", "-o", "prog"].map(OsString::from).into();
+        let call = words::read(&given).expect("a call");
+        assert!(link(&at, lab.cc.as_os_str(), &call).is_err(), "{refused}");
+    }
 }
 
 #[test]
@@ -244,8 +245,11 @@ fn the_loader_variables_add_folders_and_an_empty_part_is_the_build_folder() {
         "LD_RUN_PATH" => Some(OsString::from("/r")),
         _ => None,
     };
-    assert_eq!(loader_folders(&env), ["/r", "/a", ".", "b"]);
-    assert!(loader_folders(&|_: &str| None).is_empty());
+    assert_eq!(
+        loader_folders(&env),
+        Ok(vec!["/r".into(), "/a".into(), ".".into(), "b".into()])
+    );
+    assert_eq!(loader_folders(&|_: &str| None), Ok(Vec::new()));
 }
 
 #[test]
@@ -256,4 +260,10 @@ fn every_file_the_linker_opened_is_looked_for_by_its_name() {
         found_as("/x/libbar.so.1"),
         ["libbar.so", "libbar.a", "libbar.so.1"]
     );
+}
+
+#[test]
+fn a_loader_variable_with_a_sign_the_linker_fills_in_is_no_folder() {
+    let env = |name: &str| (name == "LD_RUN_PATH").then(|| OsString::from("$ORIGIN/lib"));
+    assert!(loader_folders(&env).is_err());
 }

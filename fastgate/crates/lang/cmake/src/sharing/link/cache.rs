@@ -45,15 +45,9 @@ pub(crate) fn link(at: &At<'_>, linker: &OsStr, call: &Call) -> Result<Ended, St
 }
 
 /// Variables only a linker reads that change the program it makes.
-const LINK_KEYED: [&str; 5] = [
-    "LD_RUN_PATH",
-    "LD_LIBRARY_PATH",
-    "LDEMULATION",
-    "GNUTARGET",
-    "COLLECT_LTO_WRAPPER",
-];
-/// Variables that make a linker write another file.
-const LINK_REFUSED: [&str; 2] = ["LLD_REPRODUCE", "MOLD_REPRO"];
+const LINK_KEYED: [&str; 4] = ["LD_RUN_PATH", "LD_LIBRARY_PATH", "LDEMULATION", "GNUTARGET"];
+/// Variables that make a linker write another file, or run a program the key cannot see change.
+const LINK_REFUSED: [&str; 3] = ["LLD_REPRODUCE", "MOLD_REPRO", "COLLECT_LTO_WRAPPER"];
 
 struct Link<'a> {
     call: &'a Call,
@@ -114,11 +108,14 @@ impl Job for Link<'_> {
         let local = self.local(at);
         let mut files = Vec::new();
         let mut names: BTreeSet<String> = self.call.names.iter().cloned().collect();
+        let mut own = Vec::new();
         for path in paths(&list) {
             if Path::new(&path) == self.call.output {
                 continue;
             }
-            files.push((path.clone(), kept::file(at, &path, local, index, settled)?));
+            let hash = kept::file(at, &path, local, index, settled)?;
+            own.extend(own_folders(at, &path, &hash)?);
+            files.push((path.clone(), hash));
             names.extend(found_as(&path));
         }
         if files.is_empty() {
@@ -126,7 +123,8 @@ impl Job for Link<'_> {
         }
         let mut folders = self.call.folders.clone();
         folders.extend(self.call.loader.iter().cloned());
-        folders.extend(loader_folders(at.env));
+        folders.extend(loader_folders(at.env)?);
+        folders.extend(own);
         folders.extend(self.searched.iter().cloned());
         let looks = Looks::names(folders, names, at.cwd);
         Ok(kept::Read {
@@ -137,9 +135,41 @@ impl Job for Link<'_> {
     }
 }
 
+/// The folders where the linker looks for the libraries that the shared library at `path`, whose
+/// bytes have the hash `hash`, needs: its own runpath, with `$ORIGIN` as its folder. A runpath
+/// with another sign the linker fills in, such as `$LIB`, names a folder the store cannot follow.
+fn own_folders(at: &At<'_>, path: &str, hash: &Hash) -> Result<Vec<String>, String> {
+    if !(path.ends_with(".so") || path.contains(".so.")) {
+        return Ok(Vec::new());
+    }
+    let bytes = fs::read(at.cwd.join(path)).map_err(|why| format!("{path}: {why}"))?;
+    if <Hash>::from(Sha256::digest(&bytes)) != *hash {
+        return Err(format!("{path} changed while it was read"));
+    }
+    let origin = Path::new(path)
+        .parent()
+        .map(|folder| folder.display().to_string());
+    let origin = origin
+        .filter(|folder| !folder.is_empty())
+        .unwrap_or(".".to_owned());
+    let words = super::elf::runpaths(&bytes).map_err(|why| format!("{path}: {why}"))?;
+    let folder = |word: String| {
+        let word = word
+            .replace("${ORIGIN}", &origin)
+            .replace("$ORIGIN", &origin);
+        match word.as_str() {
+            "" => Ok(".".to_owned()),
+            word if word.contains('$') => Err(format!("{path} names a folder the linker fills in")),
+            _ => Ok(word),
+        }
+    };
+    words.into_iter().map(folder).collect()
+}
+
 /// The folders where the linker looks for a library that another one needs, by the loader
-/// variables. An empty part is the folder the linker runs in.
-fn loader_folders(env: &dyn Fn(&str) -> Option<OsString>) -> Vec<String> {
+/// variables. An empty part is the folder the linker runs in, and a part with a sign the linker
+/// fills in names a folder the store cannot follow.
+fn loader_folders(env: &dyn Fn(&str) -> Option<OsString>) -> Result<Vec<String>, String> {
     let values = ["LD_RUN_PATH", "LD_LIBRARY_PATH"]
         .into_iter()
         .filter_map(env);
@@ -151,7 +181,11 @@ fn loader_folders(env: &dyn Fn(&str) -> Option<OsString>) -> Vec<String> {
         };
         value.split(':').map(part).collect()
     };
-    values.flat_map(parts).collect()
+    let all: Vec<String> = values.flat_map(parts).collect();
+    match all.iter().any(|part| part.contains('$')) {
+        true => Err("a loader variable names a folder the linker fills in".to_owned()),
+        false => Ok(all),
+    }
 }
 
 /// The names a file the linker opened could have been found by in another folder: its own, and

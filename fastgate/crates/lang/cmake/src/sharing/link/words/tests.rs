@@ -72,6 +72,7 @@ fn a_link_gives_the_folders_its_rpath_words_name_and_refuses_what_it_cannot_foll
         "a.o -o t -Wl,-rpath-link,${ORIGIN}",
         "a.o -o t script.lds",
         "a.o -o t notes.txt",
+        "a.o -o t --target=aarch64-linux-gnu",
     ] {
         assert!(call(words).is_err(), "{words}");
     }

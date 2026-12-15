@@ -149,7 +149,11 @@ fn take(call: &mut Call, words: &[String], at: &mut usize) -> Result<bool, Strin
             Ok(rest.to_owned())
         }
     };
-    if ["-c", "-x", "-Xlinker"].contains(&word.as_str()) || word.starts_with("-fuse-ld") {
+    // A word that picks another linker than the one the build named, by its name or its target.
+    let picks = ["-fuse-ld", "--ld-path", "--target=", "-target"];
+    if ["-c", "-x", "-Xlinker"].contains(&word.as_str())
+        || picks.iter().any(|start| word.starts_with(start))
+    {
         return Err(format!("`{word}` is not taken in a link"));
     } else if let Some(refused) = refused(word) {
         return Err(format!("`{refused}` is not taken"));
@@ -168,7 +172,7 @@ fn take(call: &mut Call, words: &[String], at: &mut usize) -> Result<bool, Strin
         let taken = format!("`{word}` is not a file the store takes in a link");
         return known.then_some(true).ok_or(taken);
     } else if PLAIN.contains(&word.as_str()) || LINKING.contains(&word.as_str()) || keyed(word) {
-        let probe = ["-m", "--target=", "-stdlib=", "-nostdlib"];
+        let probe = ["-m", "-stdlib=", "-nostdlib"];
         if probe.iter().any(|start| word.starts_with(start)) {
             call.probe.push(word.clone());
         }
