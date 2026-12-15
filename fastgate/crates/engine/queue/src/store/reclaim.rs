@@ -110,7 +110,7 @@ impl Store {
                 remove(path)?;
                 continue;
             };
-            self.pend_launch(path)?;
+            let witness = self.pend_launch(path)?;
             // A child's CPU stays in its parent's count, so only a lease of its own spoils a reading.
             let child = |lease: fastgate_schedule::model::Lease| lease.ticket.parent.is_some();
             if !self.read_lease(path).ok().flatten().is_some_and(child) {
@@ -123,6 +123,10 @@ impl Store {
             let launch = path.with_extension("run");
             if launch.exists() {
                 let _ = std::fs::rename(&launch, to.with_extension("run"));
+            }
+            // Nothing reads the presence of a lease set aside, so its launcher's witness goes too.
+            if let Some(witness) = witness {
+                let _ = std::fs::remove_dir_all(witness);
             }
             let _ = std::fs::File::options()
                 .write(true)
@@ -179,7 +183,9 @@ impl Store {
         Ok(())
     }
 
-    fn pend_launch(&self, path: &Path) -> fastgate_diag::Result<()> {
+    /// Schedules the cleanup of the unit `path`'s launch record names, and gives the folder of
+    /// its launcher's witness, when the record names an acknowledgement.
+    fn pend_launch(&self, path: &Path) -> fastgate_diag::Result<Option<PathBuf>> {
         let run = super::run_of(path).ok_or_else(|| {
             io(
                 path,
@@ -190,7 +196,12 @@ impl Store {
         let record = self
             .launch_record(&run)?
             .ok_or_else(|| super::unknown(&run, "the launch record disappeared before cleanup"))?;
-        self.pend_record(record)
+        let witness = record
+            .ack
+            .as_deref()
+            .map(|ack| crate::machine::witness::witness_dir(&self.dir("launch").join(ack)));
+        self.pend_record(record)?;
+        Ok(witness)
     }
 
     fn pend_record(&self, record: super::LaunchRecord) -> fastgate_diag::Result<()> {
@@ -878,6 +889,50 @@ mod tests {
         std::fs::rename(&elsewhere, store.root()).expect("swap in");
         store.prune();
         assert!(store.root().join("retired/precious.json").exists());
+    }
+
+    /// A run's launcher may leave in its witness folder the proof a later reader needs to see its
+    /// unit gone, so the folder stays until the lease is set aside, and goes with it.
+    #[test]
+    fn a_lease_set_aside_takes_its_launchers_witness_folder_with_it() {
+        const GIB: u64 = 1 << 30;
+        let dir = tempfile::tempdir().expect("temp");
+        let store = Store::at(&dir.path().join("queue")).expect("store");
+        let mut queue =
+            crate::Queue::new(store.clone(), fastgate_schedule::Limits::test_defaults());
+        queue.limits.disk_floor = fastgate_base::amount::Amount::Count(0);
+        queue.scopes = false;
+        queue.probe = crate::Probe::Fixed(fastgate_schedule::model::Machine::fixed(
+            16,
+            128 * GIB,
+            128 * GIB,
+        ));
+        let run = fastgate_base::RunId::new("done").expect("ID");
+        let ticket = crate::ticket::fixture(run.clone(), dir.path(), "fixture", "test", 1, GIB);
+        let lease = queue
+            .admit(ticket, fastgate_schedule::Wait::No, &mut |_| {})
+            .expect("granted");
+        let registration = lease.record().ticket.registration();
+        let admission = store.admission().expect("admission");
+        let mut launch = store.registered_launch(&registration).expect("record");
+        launch.ack = Some("done+fixture.ack".into());
+        store
+            .write_launch(&admission, &run, &launch)
+            .expect("launch");
+        let witness =
+            crate::machine::witness::witness_dir(&store.dir("launch").join("done+fixture.ack"));
+        std::fs::create_dir_all(&witness).expect("witness");
+        std::fs::write(witness.join("members.json"), b"emptied").expect("proof");
+        drop(admission);
+        lease.release().expect("released");
+
+        let admission = store.admission().expect("admission");
+        store
+            .reclaim(&admission, &[store.lease_path(&run)])
+            .expect("set aside");
+
+        assert!(store.dir("retired").join("done.json").exists());
+        assert!(!witness.exists(), "the witness goes with its lease");
     }
 
     #[test]

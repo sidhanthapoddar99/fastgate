@@ -101,11 +101,12 @@ struct MemoryReport {
     kernel_memory_peak: Option<u64>,
 }
 
-pub(super) fn remove_receipt(ack: &Path, group: bool) {
+/// Removes the launcher's acknowledgement once it is read. The witness folder beside it stays
+/// until the lease is set aside: a reader that finds the launcher gone still reads the run's
+/// presence from it, through the members its launcher named or its proof that the run's unit
+/// emptied, and without it a run Job that no longer opens counts as retiring for a grace.
+pub(super) fn remove_receipt(ack: &Path) {
     let _ = std::fs::remove_file(ack);
-    if group {
-        let _ = std::fs::remove_dir_all(machine::witness::witness_dir(ack));
-    }
 }
 
 fn command_of(start: &Start) -> Option<(u32, u64)> {
@@ -264,7 +265,7 @@ impl Started {
             }
         }
         drop(a);
-        remove_receipt(&self.ack, self.owns && self.slice.is_none());
+        remove_receipt(&self.ack);
         if let Some(failed_scope) = failed_scope {
             failed_scope.reset();
         }
@@ -864,6 +865,22 @@ mod tests {
             .expect("record end");
         drop(receipt);
         read_ack(path, seq).expect("read receipt").expect("started")
+    }
+
+    #[test]
+    fn reading_the_acknowledgement_keeps_the_launchers_witness() {
+        let dir = tempfile::tempdir().expect("temp");
+        let ack = dir.path().join("run+1-2.ack");
+        std::fs::write(&ack, b"ack").expect("ack");
+        let witness = machine::witness::witness_dir(&ack);
+        std::fs::create_dir_all(&witness).expect("witness");
+        std::fs::write(witness.join("members.json"), b"emptied").expect("proof");
+        remove_receipt(&ack);
+        assert!(!ack.exists());
+        assert!(
+            witness.join("members.json").exists(),
+            "a later reader still needs it"
+        );
     }
 
     #[test]
