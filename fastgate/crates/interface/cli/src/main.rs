@@ -13,7 +13,7 @@ fn main() -> std::process::ExitCode {
     if let Some(code) = fastgate_lang_rust::runner::stand_in_for_rustdoc() {
         return code;
     }
-    if let Some(code) = fastgate_lang_cmake::stand_in_for_a_compiler() {
+    if let Some(code) = fastgate_lang_cmake::stand_in() {
         return code;
     }
     languages::register_lint();

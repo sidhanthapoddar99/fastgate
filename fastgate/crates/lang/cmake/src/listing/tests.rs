@@ -84,3 +84,34 @@ fn another_tools_text_is_no_list() {
         assert!(Tests::read(text, Path::new("/b")).is_err(), "{text}");
     }
 }
+
+#[test]
+fn tests_apart_overlap_the_others_only_when_they_share_no_lock_fixture_or_order() {
+    let list = r#"{"kind": "ctestInfo", "tests": [
+        {"name": "a", "command": ["/b/t", "a"]},
+        {"name": "b", "command": ["/b/t", "b"]},
+        {"name": "serial", "command": ["/b/t", "s"], "properties": [{"name": "RUN_SERIAL", "value": true}]},
+        {"name": "lock1", "command": ["/b/t", "l1"], "properties": [{"name": "RESOURCE_LOCK", "value": ["disk"]}]},
+        {"name": "lock2", "command": ["/b/t", "l2"], "properties": [{"name": "RESOURCE_LOCK", "value": ["disk"]}]},
+        {"name": "fix1", "command": ["/b/t", "f1"], "properties": [{"name": "FIXTURES_REQUIRED", "value": ["db"]}]},
+        {"name": "fix2", "command": ["/b/t", "f2"], "properties": [{"name": "FIXTURES_REQUIRED", "value": ["db"]}]},
+        {"name": "later", "command": ["/b/t", "z"], "properties": [{"name": "DEPENDS", "value": ["b"]}]}]}"#;
+    let tests = Tests::read(list, Path::new("/b")).expect("a list");
+    let ids = tests.ids();
+    let id = |name: &str| {
+        ids.iter()
+            .find(|id| id.0 == format!("t {name}"))
+            .expect("a test")
+    };
+    let overlap = |apart: &[&str], beside: &[&str]| {
+        let set = |names: &[&str]| names.iter().map(|name| id(name)).collect::<BTreeSet<_>>();
+        tests.may_overlap(&set(apart), &set(beside))
+    };
+    assert!(overlap(&["a"], &["b", "lock1", "fix1"]));
+    assert!(overlap(&["lock1", "fix1"], &["a", "b"]));
+    assert!(!overlap(&["a"], &["b", "serial"]));
+    assert!(!overlap(&["serial"], &["a"]));
+    assert!(!overlap(&["lock1"], &["lock2"]));
+    assert!(!overlap(&["fix1"], &["fix2"]));
+    assert!(!overlap(&["later"], &["b"]));
+}

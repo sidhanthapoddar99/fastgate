@@ -31,6 +31,9 @@ static void note(const char *name, const char *what) {
 static int test(const char *name) {
     if (!strncmp(name, "fail", 4)) return 1;
     if (!strcmp(name, "slow")) sleep(20);
+    if (!strcmp(name, "nap")) usleep(1500000);
+    /* Fails the first time it runs, as a clash would. */
+    if (!strcmp(name, "once")) return access("ran", F_OK) ? !close(creat("ran", 0600)) : 0;
     if (!strcmp(name, "reader")) return access("one", R_OK) || access("two", R_OK);
     if (strcmp(name, "one") && strcmp(name, "two") && strcmp(name, "three")) return 0;
     int shared = open("shared", O_CREAT | O_EXCL, 0600);
@@ -134,10 +137,36 @@ fn a_project_that_keeps_its_tests_apart_gets_one_call_again() {
         (calls, run.0["diagnostics"].to_string().contains("FG6016"))
     };
     assert_eq!(calls(), (2, true));
-    assert_eq!(calls(), (2, false));
+    // The two known ones run apart beside the third, which they may meet: that costs a second
+    // attempt, and which of them loses is the machine's choice.
+    let (again, _) = calls();
+    assert!([2, 3].contains(&again), "{again}");
     let lock = "set_tests_properties(one two three PROPERTIES RESOURCE_LOCK shared)\n";
     project.write("CMakeLists.txt", &format!("{lists}{lock}"));
     assert_eq!(calls(), (1, false));
+}
+
+/// Tests known to clash run in a call of their own, one at a time, while the others run.
+#[test]
+fn tests_apart_run_while_the_others_run() {
+    let Some(project) = project(&lists("once nap", "")) else {
+        return;
+    };
+    let run = || project.run(&["c"]);
+    let first = run();
+    passes(&first);
+    assert!(first.0["diagnostics"].to_string().contains("FG6016"));
+    journal(&project);
+    let second = run();
+    passes(&second);
+    assert!(!second.0.to_string().contains("FG6016"), "{:#}", second.0);
+    let log = log(&second.0);
+    assert_eq!(log.matches("Total Test time").count(), 2, "{log}");
+    assert!(!log.contains("once more"), "{log}");
+    let noted = journal(&project);
+    let at = |line: &str| noted.iter().position(|noted| noted == line);
+    let apart = at("once starts").expect("`once` ran");
+    assert!(apart < at("nap ends").expect("`nap` ran"), "{noted:?}");
 }
 
 #[test]

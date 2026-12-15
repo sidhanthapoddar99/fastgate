@@ -70,6 +70,13 @@ impl<'a> Clashes<'a> {
         self.entries.contains_key(&id.0)
     }
 
+    /// Whether the test failed alone too, so it runs apart for a failure of its own.
+    pub(crate) fn fails(&self, id: &CaseId) -> bool {
+        self.entries
+            .get(&id.0)
+            .is_some_and(|entry| entry.why == Why::Fails)
+    }
+
     pub(crate) fn add(&mut self, id: &CaseId, why: Why) {
         if let Some(definition) = self.tests.definition(id, self.places) {
             let entry = Entry {

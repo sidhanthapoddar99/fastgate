@@ -64,7 +64,7 @@ struct Ended {
 }
 
 /// Does the work of this process when it was started as a compiler call, and gives its status.
-pub fn stand_in() -> Option<ExitCode> {
+pub(crate) fn stand_in() -> Option<ExitCode> {
     let mut words = std::env::args_os().skip(1);
     let kind = match words.next()? {
         word if word == COMPILE => Kind::Compile,

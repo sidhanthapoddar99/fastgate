@@ -40,6 +40,19 @@ impl Test {
             .map(|property| &property.value)
     }
 
+    /// The words of a property that holds a list, or one word.
+    fn words(&self, name: &str) -> Vec<String> {
+        match self.property(name) {
+            Some(Value::Array(all)) => all
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            Some(Value::String(one)) => one.split(';').map(str::to_owned).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     /// Whether the test runs after `first`. CTest lists the set-up of its fixtures as such too.
     fn after(&self, first: &Test) -> bool {
         let before = self.property("DEPENDS").and_then(Value::as_array);
@@ -132,6 +145,36 @@ impl Tests {
                 return apart;
             }
         }
+    }
+
+    /// Whether the tests `apart` may run in a call of CTest of their own while those `beside` run
+    /// in another. Each call keeps its own tests' order, locks and fixtures, and knows nothing of
+    /// the other's. So none may run alone (`RUN_SERIAL`), and the two may share no lock, no
+    /// fixture and no order.
+    pub(crate) fn may_overlap(
+        &self,
+        apart: &BTreeSet<&CaseId>,
+        beside: &BTreeSet<&CaseId>,
+    ) -> bool {
+        let of = |ids: &BTreeSet<&CaseId>| -> Vec<&Test> {
+            let tests = self.tests.iter().filter(|(_, id)| ids.contains(id));
+            tests.map(|(test, _)| test).collect()
+        };
+        let (apart, beside) = (of(apart), of(beside));
+        let serial = |test: &&Test| test.property("RUN_SERIAL") == Some(&Value::Bool(true));
+        let shared = |name: &str| {
+            let names = |tests: &[&Test]| -> BTreeSet<String> {
+                tests.iter().flat_map(|test| test.words(name)).collect()
+            };
+            !names(&apart).is_disjoint(&names(&beside))
+        };
+        let ordered = apart
+            .iter()
+            .any(|test| beside.iter().any(|first| test.after(first)));
+        !(apart.iter().chain(&beside).any(serial)
+            || shared("RESOURCE_LOCK")
+            || shared("FIXTURES_REQUIRED")
+            || ordered)
     }
 
     /// Whether a failure of the test may come from one beside it. The project itself may keep every

@@ -3,10 +3,13 @@
 //! failed beside others runs once more alone before it counts as red, and what that shows is kept:
 //! the next run keeps the test apart from its start.
 //!
-//! The tests that run apart run after all the others. Beside them they could meet the test they
-//! clash with, because of two such tests only the one that failed is known.
+//! The tests that run apart run in a call of CTest of their own, one at a time, while the others
+//! run in another call, when the project lets the two calls share nothing (`may_overlap`).
+//! Beside the others they could meet the test they clash with, because of two such tests only the
+//! one that failed is known. So a failure in either call that may be a clash runs once more alone
+//! before it counts, as a failure beside others always does. Otherwise they run after the others.
 
-use super::call::{Ended, Place};
+use super::call::{Ended, Place, TESTS_FAILED};
 use super::{CmakeRunner, failed};
 use crate::clashes::{Clashes, Why};
 use crate::sharing::paths::LINK;
@@ -39,9 +42,10 @@ impl CmakeRunner<'_> {
         Ok((end, warning(place.ctx.target, &cured).into_iter().collect()))
     }
 
-    /// The tests that may run side by side, and then, one at a time, the ones that run apart and
-    /// the ones that failed beside others. Gives the second attempts that passed, and leaves the
-    /// other failures of the first part in `held`.
+    /// The tests that may run side by side, with or else followed by the ones that run apart, and
+    /// then, one at a time, the ones that failed beside others. Gives the second attempts that
+    /// passed of tests not known to clash before, and leaves the other failures of the first part
+    /// in `held`.
     fn parts(
         &self,
         place: &Place<'_>,
@@ -55,18 +59,42 @@ impl CmakeRunner<'_> {
         let mut clashes = Clashes::load(&(self.builds)()?, ctx.target, tests, places);
         let known = chosen.iter().copied().filter(|id| clashes.has(id));
         let known = tests.with_bound(known.collect());
-        let (mut alone, beside): (BTreeSet<_>, BTreeSet<_>) =
+        let (apart, beside): (BTreeSet<&CaseId>, BTreeSet<&CaseId>) =
             chosen.iter().partition(|id| known.contains(*id));
-        let first = match beside.is_empty() {
-            true => Ended::of_nothing(),
-            false => self.call(place, &beside, place.width, &mut |row| match failed(&row) {
-                true => held.push(row),
-                false => sink.case(row),
-            })?,
+        let mut each = |row: CaseResult| match failed(&row) {
+            true => held.push(row),
+            false => sink.case(row),
         };
-        let doubt = in_doubt(place, &beside, &first);
+        // A test apart that a second attempt could not tell from another, or that failed alone
+        // too, keeps the old order: beside others its failure would need a second attempt each run.
+        let retried = apart
+            .iter()
+            .all(|id| tests.may_clash(id) && !clashes.fails(id));
+        let together = retried
+            && !beside.is_empty()
+            && !apart.is_empty()
+            && tests.may_overlap(&apart, &beside);
+        let (first, ran, mut alone) = match together {
+            true => {
+                let calls = [(&beside, place.width - 1), (&apart, 1)];
+                let [first, early] = self.lanes(place, calls, &mut each)?;
+                let ran: BTreeSet<_> = beside.union(&apart).copied().collect();
+                (join(first, early), ran, BTreeSet::new())
+            }
+            false if beside.is_empty() => (Ended::of_nothing(), beside, apart.clone()),
+            false => (
+                self.call(place, &beside, place.width, &mut each)?,
+                beside,
+                apart.clone(),
+            ),
+        };
+        let doubt = in_doubt(place, &ran, &first, &apart);
         alone.extend(&doubt);
         if alone.is_empty() || !first.is_whole() {
+            if first.is_whole() {
+                learn(&first, &apart, &mut clashes);
+                save(ctx, &clashes);
+            }
             return Ok((first.end, Vec::new()));
         }
         let second = self.call(place, &alone, 1, &mut |row| {
@@ -74,31 +102,82 @@ impl CmakeRunner<'_> {
                 sink.case(row);
             }
         })?;
-        let (end, cured) = settle(&first, second, &doubt, &mut clashes);
+        let (end, mut cured) = settle(&first, second, &doubt, &apart, &mut clashes);
         held.retain(|row| cured.iter().all(|cured| cured.id != row.id));
         cured.iter().for_each(|row| sink.case(row.clone()));
-        if let Err(why) = clashes.save() {
-            let text = format!("which tests run apart was not kept: {why}");
-            ctx.launcher.note(&text);
-        }
+        save(ctx, &clashes);
+        cured.retain(|row| !apart.contains(&row.id));
         Ok((end, cured))
     }
 }
 
-/// The failed tests of `beside` that may only clash with another one. A test that ran into its time
-/// limit is none, because a second attempt could take as long again.
+fn save(ctx: &fastgate_run::contract::RunCtx<'_>, clashes: &Clashes<'_>) {
+    if let Err(why) = clashes.save() {
+        let text = format!("which tests run apart was not kept: {why}");
+        ctx.launcher.note(&text);
+    }
+}
+
+/// Two calls of CTest that ran at once, as one: every row, and the exit status that says most.
+fn join(first: Ended, second: Ended) -> Ended {
+    let exits = [first.end.exit, second.end.exit];
+    // A fault of CTest says more than failed tests, and failed tests more than none.
+    let rank = |exit: &i32| match *exit {
+        0 => 0,
+        TESTS_FAILED => 1,
+        _ => 2,
+    };
+    let exit = match exits {
+        [Some(a), Some(b)] => Some(if rank(&b) > rank(&a) { b } else { a }),
+        _ => None,
+    };
+    let report = match (first.end.report, second.end.report) {
+        (Report::Read(mut rows), Report::Read(more)) => {
+            rows.extend(more);
+            Report::Read(rows)
+        }
+        (Report::Read(_), other) | (other, _) => other,
+    };
+    let end = RunEnd {
+        exit,
+        killed: first.end.killed || second.end.killed,
+        report,
+        crashed: first.end.crashed || second.end.crashed,
+        no_cases: first.end.no_cases && second.end.no_cases,
+    };
+    Ended {
+        end,
+        others_failed: first.others_failed || second.others_failed,
+    }
+}
+
+/// A test apart that passed, in a call beside others, no longer runs apart for a failure of its own.
+fn learn(first: &Ended, apart: &BTreeSet<&CaseId>, clashes: &mut Clashes<'_>) {
+    let passed = first
+        .rows()
+        .iter()
+        .filter(|row| row.reported == Reported::Passed);
+    passed
+        .filter(|row| apart.contains(&row.id))
+        .for_each(|row| clashes.passed(&row.id));
+}
+
+/// The failed tests of `ran` that may only clash with another one. A test that ran into its time
+/// limit is none, because a second attempt could take as long again. A test `apart` that failed
+/// beside others always tries alone, because it always ran alone before.
 fn in_doubt<'t>(
     place: &Place<'_>,
-    beside: &BTreeSet<&'t CaseId>,
+    ran: &BTreeSet<&'t CaseId>,
     first: &Ended,
+    apart: &BTreeSet<&CaseId>,
 ) -> BTreeSet<&'t CaseId> {
     let failed = first.rows().iter();
     let failed = failed.filter(|row| row.reported == Reported::Failed);
     let failed: BTreeSet<_> = failed.map(|row| &row.id).collect();
-    let doubt = beside.iter().copied();
+    let doubt = ran.iter().copied();
     let doubt = doubt.filter(|id| failed.contains(id) && place.tests.may_clash(id));
-    let doubt: BTreeSet<_> = doubt.collect();
-    if doubt.is_empty() || beside.len() < 2 || !first.is_whole() {
+    let (known, mut doubt): (BTreeSet<_>, BTreeSet<_>) = doubt.partition(|id| apart.contains(id));
+    if ran.len() < 2 || !first.is_whole() {
         return BTreeSet::new();
     }
     let launcher = place.ctx.launcher;
@@ -108,10 +187,13 @@ fn in_doubt<'t>(
              passes them, set `threads = 1` in the target",
             doubt.len()
         ));
-        return BTreeSet::new();
+        doubt.clear();
     }
-    let names = names(doubt.iter().copied());
-    launcher.note(&format!("{names} failed beside others; once more, alone"));
+    doubt.extend(known);
+    if !doubt.is_empty() {
+        let names = names(doubt.iter().copied());
+        launcher.note(&format!("{names} failed beside others; once more, alone"));
+    }
     doubt
 }
 
@@ -122,8 +204,10 @@ fn settle(
     first: &Ended,
     second: Ended,
     doubt: &BTreeSet<&CaseId>,
+    apart: &BTreeSet<&CaseId>,
     clashes: &mut Clashes<'_>,
 ) -> (RunEnd, Vec<CaseResult>) {
+    learn(first, apart, clashes);
     // A failed clean-up or a stopped CTest leaves open whether a test passes alone.
     let sound = second.is_whole() && !second.others_failed;
     let mut cured: Vec<CaseResult> = Vec::new();
@@ -164,7 +248,7 @@ fn warning(target: &str, cured: &[CaseResult]) -> Option<Diagnostic> {
     let names = names(cured.iter().map(|row| &row.id));
     let text = format!(
         "target `{target}`: {names} failed beside other tests and passed alone, so from now on \
-         fastgate runs them after the others, one at a time. Where tests share something, such as \
+         fastgate runs them one at a time, apart from the others. Where tests share something, such as \
          a file, set `RESOURCE_LOCK` or `RUN_SERIAL` on them in CMake"
     );
     (!cured.is_empty()).then(|| Diagnostic::warning(&code::FLAKY_CASE, text))

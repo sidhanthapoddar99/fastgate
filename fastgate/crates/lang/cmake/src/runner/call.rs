@@ -1,5 +1,6 @@
 //! One call of CTest: what it is asked, and how it ended.
 
+use super::lanes::{self, LANES};
 use super::{CmakeRunner, failed, fault};
 use crate::build::Built;
 use crate::listing::Tests;
@@ -12,9 +13,11 @@ use std::collections::BTreeSet;
 /// The names of the report and of the chosen tests' numbers in the folder of one CTest call.
 const REPORT: &str = "ctest.xml";
 const CHOSEN: &str = "chosen";
+/// The file of a call's exit status, when two calls run at once.
+const EXIT: &str = "exit";
 
 /// CTest's exit status when tests failed and nothing else went wrong.
-const TESTS_FAILED: i32 = 8;
+pub(super) const TESTS_FAILED: i32 = 8;
 
 /// What the calls of CTest in one run share.
 pub(super) struct Place<'a> {
@@ -67,6 +70,17 @@ impl Ended {
     }
 }
 
+/// One call of CTest that is ready to start: its folder and its words.
+struct Ready {
+    folder: Claimed,
+    argv: Vec<String>,
+}
+
+/// What a failed test printed is in the report, so it must not mix with CTest's own lines.
+fn quiet() -> [(String, String); 1] {
+    [("CTEST_OUTPUT_ON_FAILURE".to_owned(), "0".to_owned())]
+}
+
 impl CmakeRunner<'_> {
     /// One call of CTest for the tests `taken`, at most `width` at once. `each` gets their results
     /// as they end. CTest adds the tests that set up what a taken one needs.
@@ -77,12 +91,87 @@ impl CmakeRunner<'_> {
         width: u32,
         each: &mut dyn FnMut(CaseResult),
     ) -> fastgate_diag::Result<Ended> {
+        let ctx = place.ctx;
+        let scratch = ctx.scratch.producer();
+        let scratch = scratch.map_err(|why| fault(ctx, &why.to_string()))?;
+        let ready = self.ready(place, scratch.path(), taken, width)?;
+        let _run = fastgate_base::trace::target_span("ctest", ctx.target);
+        let ended = ctx
+            .launcher
+            .run(&ready.argv, &quiet(), ctx.target_cap(), &mut |line| {
+                live(line, place.tests, taken, each);
+                true
+            })?;
+        ctx.launcher.freeze()?;
+        self.ended(place, &ready.folder, taken, ended.exit, ended.killed)
+    }
+
+    /// Two calls of CTest at once, each for its tests at its width, under one producer.
+    pub(super) fn lanes(
+        &self,
+        place: &Place<'_>,
+        calls: [(&BTreeSet<&CaseId>, u32); 2],
+        each: &mut dyn FnMut(CaseResult),
+    ) -> fastgate_diag::Result<[Ended; 2]> {
+        let ctx = place.ctx;
+        let [first, second] = calls;
+        let scratch = [ctx.scratch.producer(), ctx.scratch.producer()];
+        let [one, two] = scratch.map(|made| made.map_err(|why| fault(ctx, &why.to_string())));
+        let (one, two) = (one?, two?);
+        let ready = [
+            self.ready(place, one.path(), first.0, first.1)?,
+            self.ready(place, two.path(), second.0, second.1)?,
+        ];
+        let exits = ready.each_ref().map(|ready| ready.folder.path().join(EXIT));
+        let fastgate = std::env::current_exe().map_err(|why| fault(ctx, &why.to_string()))?;
+        let mut argv = vec![fastgate.display().to_string(), LANES.to_owned()];
+        argv.extend(lanes::words(&[
+            (&exits[0], &ready[0].argv),
+            (&exits[1], &ready[1].argv),
+        ]));
+        let taken: BTreeSet<&CaseId> = first.0.union(second.0).copied().collect();
+        let _run = fastgate_base::trace::target_span("ctest", ctx.target);
+        let ended = ctx
+            .launcher
+            .run(&argv, &quiet(), ctx.target_cap(), &mut |line| {
+                live(line, place.tests, &taken, each);
+                true
+            })?;
+        ctx.launcher.freeze()?;
+        let status = |ready: &Ready| {
+            let text = ready.folder.read(EXIT).ok().flatten().unwrap_or_default();
+            lanes::status(&String::from_utf8_lossy(&text))
+        };
+        Ok([
+            self.ended(
+                place,
+                &ready[0].folder,
+                first.0,
+                status(&ready[0]),
+                ended.killed,
+            )?,
+            self.ended(
+                place,
+                &ready[1].folder,
+                second.0,
+                status(&ready[1]),
+                ended.killed,
+            )?,
+        ])
+    }
+
+    /// The folder, below `scratch`, and the words of a call of CTest for the tests `taken`.
+    fn ready(
+        &self,
+        place: &Place<'_>,
+        scratch: &std::path::Path,
+        taken: &BTreeSet<&CaseId>,
+        width: u32,
+    ) -> fastgate_diag::Result<Ready> {
         let Place {
             ctx, built, tests, ..
         } = *place;
-        let scratch = ctx.scratch.producer();
-        let scratch = scratch.map_err(|why| fault(ctx, &why.to_string()))?;
-        let folder = Claimed::claim(&scratch.path().join("work"));
+        let folder = Claimed::claim(&scratch.join("work"));
         let folder = folder.map_err(|why| fault(ctx, &why))?;
         let file = |name: &str| folder.path().join(name).display().to_string();
         let mut words: Vec<String> = vec![
@@ -100,21 +189,21 @@ impl CmakeRunner<'_> {
             kept.map_err(|why| fault(ctx, &why))?;
             words.extend(["-I".into(), file(CHOSEN)]);
         }
-        // What a failed test printed is in the report, so it must not mix with CTest's own lines.
-        let quiet = [("CTEST_OUTPUT_ON_FAILURE".to_owned(), "0".to_owned())];
-        let _run = fastgate_base::trace::target_span("ctest", ctx.target);
         let argv = self.ctest(built, &words);
-        let ended = ctx
-            .launcher
-            .run(&argv, &quiet, ctx.target_cap(), &mut |line| {
-                let row = report::line(line, tests);
-                if let Some(row) = row.filter(|row| taken.contains(&row.id)) {
-                    each(row);
-                }
-                true
-            })?;
-        ctx.launcher.freeze()?;
-        let (report, others) = read(&folder, built, tests, taken);
+        Ok(Ready { folder, argv })
+    }
+
+    /// How a call that has ended went, from its report in `folder`.
+    fn ended(
+        &self,
+        place: &Place<'_>,
+        folder: &Claimed,
+        taken: &BTreeSet<&CaseId>,
+        exit: Option<i32>,
+        killed: bool,
+    ) -> fastgate_diag::Result<Ended> {
+        let ctx = place.ctx;
+        let (report, others) = read(folder, place.built, place.tests, taken);
         // CTest adds the tests that set up what a chosen one needs, whatever it was told.
         if let Some(ran) = others.iter().find(|row| ctx.left_out.contains(&row.id)) {
             let why = format!(
@@ -130,13 +219,21 @@ impl CmakeRunner<'_> {
             }
         }
         let end = RunEnd {
-            exit: ended.exit,
-            killed: ended.killed,
+            exit,
+            killed,
             report,
-            crashed: ended.exit.is_none() && !ended.killed,
+            crashed: exit.is_none() && !killed,
             no_cases: false,
         };
         Ok(Ended { end, others_failed })
+    }
+}
+
+/// Gives `each` the result that `line` reports, when it is one of the tests `taken`.
+fn live(line: &str, tests: &Tests, taken: &BTreeSet<&CaseId>, each: &mut dyn FnMut(CaseResult)) {
+    let row = report::line(line, tests);
+    if let Some(row) = row.filter(|row| taken.contains(&row.id)) {
+        each(row);
     }
 }
 

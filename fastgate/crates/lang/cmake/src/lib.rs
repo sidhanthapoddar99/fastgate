@@ -15,7 +15,11 @@ mod runner;
 mod sharing;
 
 pub use folder::upkeep as folders;
-pub use sharing::compile::stand_in as stand_in_for_a_compiler;
+/// Does the work of this process when CMake started it as a compiler or a linker, or a run
+/// started it to hold two calls of CTest, and gives its status.
+pub fn stand_in() -> Option<std::process::ExitCode> {
+    sharing::compile::stand_in().or_else(runner::lanes::stand_in)
+}
 
 use fastgate_run::contract::{Runner, Schedule};
 use fastgate_run::language::{Ask, Language, PassInputs};

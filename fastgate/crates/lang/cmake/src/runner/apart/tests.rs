@@ -28,7 +28,13 @@ fn settled(first: &Ended, second: Ended) -> (Option<i32>, Vec<(String, Reported,
     let tests = Tests::read(r#"{"kind": "ctestInfo", "tests": []}"#, folder.path());
     let tests = tests.expect("a list");
     let mut clashes = Clashes::load(folder.path(), "c", &tests, [folder.path(); 3]);
-    let (end, cured) = settle(first, second, &BTreeSet::from([&doubt]), &mut clashes);
+    let (end, cured) = settle(
+        first,
+        second,
+        &BTreeSet::from([&doubt]),
+        &BTreeSet::new(),
+        &mut clashes,
+    );
     let rows = end.report.rows().expect("the rows").iter();
     let rows = rows.map(|row| (row.id.0.clone(), row.reported, row.retries.unwrap_or(9)));
     let rows: Vec<_> = rows.collect();
