@@ -9,6 +9,7 @@ mod follow_ups;
 mod git_target;
 mod review;
 mod suite_budget;
+mod test_start;
 mod tmpfs_fit;
 mod units;
 mod worker;
