@@ -136,34 +136,49 @@ impl Job for Link<'_> {
 }
 
 /// The folders where the linker looks for the libraries that the shared library at `path`, whose
-/// bytes have the hash `hash`, needs: its own runpath, with `$ORIGIN` as its folder. A runpath
-/// with another sign the linker fills in, such as `$LIB`, names a folder the store cannot follow.
+/// bytes have the hash `hash`, needs: its own runpath. `$ORIGIN` is the folder of `path`, as GNU
+/// ld fills it in, and for a link to the library also the folder the link leads to, as another
+/// linker may. A runpath with another sign the linker fills in, such as `$LIB`, names a folder the
+/// store cannot follow.
 fn own_folders(at: &At<'_>, path: &str, hash: &Hash) -> Result<Vec<String>, String> {
     if !(path.ends_with(".so") || path.contains(".so.")) {
         return Ok(Vec::new());
     }
-    let bytes = fs::read(at.cwd.join(path)).map_err(|why| format!("{path}: {why}"))?;
+    let file = at.cwd.join(path);
+    let bytes = fs::read(&file).map_err(|why| format!("{path}: {why}"))?;
     if <Hash>::from(Sha256::digest(&bytes)) != *hash {
         return Err(format!("{path} changed while it was read"));
     }
-    let origin = Path::new(path)
-        .parent()
-        .map(|folder| folder.display().to_string());
-    let origin = origin
-        .filter(|folder| !folder.is_empty())
-        .unwrap_or(".".to_owned());
     let words = super::elf::runpaths(&bytes).map_err(|why| format!("{path}: {why}"))?;
-    let folder = |word: String| {
-        let word = word
-            .replace("${ORIGIN}", &origin)
-            .replace("$ORIGIN", &origin);
-        match word.as_str() {
-            "" => Ok(".".to_owned()),
-            word if word.contains('$') => Err(format!("{path} names a folder the linker fills in")),
-            _ => Ok(word),
+    let mut origins = vec![folder_of(Path::new(path))];
+    if words.iter().any(|word| word.contains("ORIGIN")) {
+        let real = fs::canonicalize(&file).map_err(|why| format!("{path}: {why}"))?;
+        origins.push(folder_of(&real));
+        origins.dedup();
+    }
+    let mut folders = Vec::new();
+    for origin in &origins {
+        for word in &words {
+            let word = word.replace("${ORIGIN}", origin).replace("$ORIGIN", origin);
+            folders.push(match word.as_str() {
+                "" => ".".to_owned(),
+                word if word.contains('$') => {
+                    return Err(format!("{path} names a folder the linker fills in"));
+                }
+                _ => word,
+            });
         }
-    };
-    words.into_iter().map(folder).collect()
+    }
+    folders.dedup();
+    Ok(folders)
+}
+
+/// The folder that holds `path`, as the linker names it.
+fn folder_of(path: &Path) -> String {
+    let folder = path.parent().map(|folder| folder.display().to_string());
+    folder
+        .filter(|folder| !folder.is_empty())
+        .unwrap_or(".".to_owned())
 }
 
 /// The folders where the linker looks for a library that another one needs, by the loader

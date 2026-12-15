@@ -154,3 +154,47 @@ fn a_needed_library_now_found_in_a_folder_of_its_users_runpath_is_no_hit() {
         assert_eq!(cached, bare, "{runpath}");
     }
 }
+
+/// GNU ld fills in `$ORIGIN` with the folder of the path it opened, which may be a link to the
+/// library, and another linker may fill in the folder the link leads to. Both are looked in.
+#[test]
+fn a_linked_librarys_origin_is_both_the_links_folder_and_the_librarys() {
+    let Some(lab) = Lab::new() else { return };
+    shared(&lab, "a", "libbar.so.1");
+    let root = lab.path("trees/a");
+    let deep = root.join("real/deep");
+    fs::create_dir_all(&deep).expect("a folder");
+    let runpath = "-Wl,-rpath,$ORIGIN/dir1";
+    let args = [
+        "-shared",
+        "-fPIC",
+        runpath,
+        "-o",
+        "libfoo.so",
+        "../../libs/foo.c",
+    ];
+    gcc(&deep, &args);
+    let link = root.join("libs/libfoo.so");
+    fs::remove_file(&link).expect("the old library");
+    symlink("../real/deep/libfoo.so", &link).expect("a link");
+    let folder = lab.path("all/a");
+    let (cwd, all) = (folder.join("build"), lab.path("all"));
+    let at = At {
+        store: &lab.store,
+        folder: &folder,
+        all: &all,
+        cwd: &cwd,
+        identity: "cc",
+        env: &|_: &str| None,
+    };
+    let hash = <Hash>::from(Sha256::digest(fs::read(&link).expect("the library")));
+    let path = link.display().to_string();
+    let folders = own_folders(&at, &path, &hash).expect("its folders");
+    let real = fs::canonicalize(&deep).expect("the real folder");
+    let wanted = [root.join("libs/dir1"), real.join("dir1")];
+    let wanted = wanted.map(|folder| folder.display().to_string());
+    assert_eq!(folders, wanted);
+    // A library whose real folder cannot be found links alone.
+    fs::remove_file(deep.join("libfoo.so")).expect("the real library");
+    assert!(own_folders(&at, &path, &hash).is_err());
+}
