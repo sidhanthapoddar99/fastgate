@@ -160,9 +160,12 @@ fn user_home() -> Option<PathBuf> {
 pub(crate) struct CompilerStamp {
     /// `rustc -vV` stdout from the compiler Cargo actually invokes.
     pub version: Option<String>,
-    /// Canonical path + file identity of active `rustc-wrapper` / `rustc-workspace-wrapper`,
-    /// empty when no wrapper is active.
-    pub wrappers: String,
+    /// Canonical path + file identity of each copy of the active `rustc-wrapper` /
+    /// `rustc-workspace-wrapper` that Cargo may start, empty when no wrapper is active. `None` when
+    /// they cannot be named, as when a wrapper is a bare name that a relative entry of `PATH` finds:
+    /// Cargo starts it from the target's folder and from the workspace's, so no one file is the one
+    /// that compiles, and nothing that rests on the wrapper may be trusted.
+    pub wrappers: Option<String>,
 }
 
 /// Resolves Cargo's effective compiler (`RUSTC`, `CARGO_BUILD_RUSTC`, `build.rustc` in Cargo's
@@ -249,12 +252,12 @@ fn resolve_config_prog(base: &Path, value: &str) -> String {
 }
 
 /// The stamps of the wrappers `named`, each by its tag, with `None` for one that is not set, as
-/// Cargo finds them from `cwd` with the variables `get`.
+/// Cargo finds them from `cwd` with the variables `get`. `None` when a wrapper names no one file.
 fn format_wrappers(
     cwd: &Path,
     get: &dyn Fn(&str) -> Option<OsString>,
     named: [(&str, Option<&str>); 2],
-) -> String {
+) -> Option<String> {
     let path_env = get("PATH").unwrap_or_default();
     let cargo_home = home(cwd, get);
     let mut parts = Vec::new();
@@ -262,6 +265,11 @@ fn format_wrappers(
         let Some(prog) = prog else {
             continue;
         };
+        if !prog.contains(std::path::is_separator)
+            && fastgate_base::executable::relative_entry(&path_env)
+        {
+            return None;
+        }
         parts.push(stamp_wrapper(
             tag,
             cwd,
@@ -270,7 +278,7 @@ fn format_wrappers(
             cargo_home.as_deref(),
         ));
     }
-    parts.join(";")
+    Some(parts.join(";"))
 }
 
 /// Where the program `name` that a Cargo setting or variable names may be found, searching `search`
@@ -396,6 +404,26 @@ mod tests {
         let before = stamp();
         std::fs::write(&home_copy, "#!/bin/sh\n# edited\n").unwrap();
         assert_ne!(before, stamp(), "the copy rustup would start changed");
+    }
+
+    /// A relative entry of PATH finds a bare wrapper name in another folder from each folder Cargo
+    /// starts it in, so the stamp names none; a name with a folder in it is still stamped.
+    #[test]
+    fn a_wrapper_behind_a_relative_path_entry_has_no_stamp() {
+        let dir = tempfile::tempdir().unwrap();
+        let stamp = |wrapper: &str, entries: &[&Path]| {
+            let search = std::env::join_paths(entries).unwrap();
+            let env = BTreeMap::from([("PATH", search), ("RUSTC_WRAPPER", wrapper.into())]);
+            let get = |name: &str| env.get(name).cloned();
+            resolve_cargo_compiler(dir.path(), get, &[], Some("rustc 1")).wrappers
+        };
+        let (absolute, relative) = (dir.path(), Path::new("bin"));
+        assert_eq!(stamp("wrap", &[relative, absolute]), None);
+        assert_eq!(stamp("wrap", &[absolute, Path::new("")]), None);
+        assert!(stamp("wrap", &[absolute]).is_some());
+        let named = Path::new(".").join("bin").join("wrap");
+        assert!(stamp(named.to_str().unwrap(), &[relative, absolute]).is_some());
+        assert_eq!(stamp("", &[relative]), Some(String::new()));
     }
 
     #[test]

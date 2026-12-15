@@ -382,8 +382,10 @@ impl Session {
             Some(version) if *version != rec.compiler => return Err("compiler changed"),
             Some(_) => {}
         }
-        if self.compiler.wrappers != rec.wrappers {
-            return Err("rustc wrapper changed");
+        match &self.compiler.wrappers {
+            None => return Err("rustc wrapper found through a relative PATH entry"),
+            Some(wrappers) if *wrappers != rec.wrappers => return Err("rustc wrapper changed"),
+            Some(_) => {}
         }
         Ok(rec)
     }

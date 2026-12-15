@@ -167,7 +167,7 @@ fn clippy_compiler(unit: &Unit, ctx: &Ctx<'_>) -> crate::toolchain::CompilerStam
     // Clippy's toolchain launcher explicitly clears `RUSTC_WRAPPER` and `RUSTC_WORKSPACE_WRAPPER`.
     crate::toolchain::CompilerStamp {
         version,
-        wrappers: String::new(),
+        wrappers: Some(String::new()),
     }
 }
 

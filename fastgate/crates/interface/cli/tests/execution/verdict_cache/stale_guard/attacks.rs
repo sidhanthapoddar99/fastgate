@@ -392,3 +392,39 @@ fn an_old_time_edit_between_two_serial_targets_reaches_the_later_one() {
     let state = &target(&again, "c-leaf2")["cache"]["state"];
     assert_ne!(state, "reused", "{again:#}");
 }
+
+/// A wrapper named by a bare name behind a relative PATH entry is found from each folder Cargo
+/// starts it in: the target's own folder for Cargo's question, the workspace's for each compile. An
+/// edit to the copy that compiles must still rebuild, though the copy found from the target's
+/// folder did not change.
+#[test]
+fn an_edited_wrapper_behind_a_relative_path_entry_rebuilds() {
+    let project = Sample::new();
+    let root = project.dir.path();
+    let test = "#[test]\nfn witness() { assert!(!cfg!(fg_wrapped)); }\n";
+    let uses_mathlib = "[dependencies]\nmathlib = { path = '../mathlib' }\n";
+    write_workspace(
+        root,
+        &[("mathlib", "", PASSING_LIB), ("leaf", uses_mathlib, test)],
+    );
+    let plain = "#!/bin/sh\nexec \"$@\"\n";
+    for folder in ["bin", "leaf/bin"] {
+        fs::create_dir_all(root.join(folder)).unwrap();
+        common::write_script(&root.join(folder).join("wrap"), plain);
+    }
+    let search = format!("bin:{}", std::env::var("PATH").unwrap());
+    let config = format!(
+        "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\ncwd = 'leaf'\n\
+         env = {{ RUSTC_WRAPPER = 'wrap', PATH = {search:?} }}\n"
+    );
+    write(root, "fastgate.toml", &config);
+    write(root, ".gitignore", "/target\n");
+    commit_workspace(root);
+    let (code, report) = run_targets(&project, &[], &["leaf"], &[]);
+    assert_eq!(code, 0, "{report:#}");
+    // The copy each compile starts now marks what it builds.
+    let marking = "#!/bin/sh\nexec \"$@\" --cfg fg_wrapped\n";
+    common::write_script(&root.join("bin/wrap"), marking);
+    let (code, report) = run_targets(&project, &[], &["leaf"], &[]);
+    assert_eq!(code, 1, "the old build ran: {report:#}");
+}

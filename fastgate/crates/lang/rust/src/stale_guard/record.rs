@@ -190,6 +190,8 @@ impl Session {
         self.new_extra_inputs.extend(unseen.cloned());
         let compiler = self.compiler.version.clone().filter(|_| compiler_ok);
         let compiler = compiler.ok_or("the compiler changed or is unknown")?;
+        let wrappers = (self.compiler.wrappers.clone())
+            .ok_or("the rustc wrapper is found through a relative PATH entry")?;
         let changed = |path: &Path| format!("{} changed during the build", path.display());
         let inputs = read
             .paths
@@ -225,7 +227,7 @@ impl Session {
             invoked,
             package_root: loc.package_root,
             compiler,
-            wrappers: self.compiler.wrappers.clone(),
+            wrappers,
             dep_info,
             inputs,
             env: read.env,

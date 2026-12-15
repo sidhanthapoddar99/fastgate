@@ -23,7 +23,7 @@ pub(super) struct Held {
 
 impl Held {
     /// The record in `build_dir` of the Cargo call `words`, before its placement and its profile
-    /// file are added to it. `None` when the compiler or the profile cannot be read.
+    /// file are added to it. `None` when the compiler, its wrappers or the profile cannot be read.
     pub(super) fn of(
         ctx: &RunCtx<'_>,
         words: &[String],
@@ -35,6 +35,7 @@ impl Held {
             None => shared::resolve_compiler(ctx, false),
         };
         let version = compiler.version.clone()?;
+        let wrappers = compiler.wrappers.clone()?;
         let _ = planned.compiler.set(compiler.clone());
         let profile = match planned.profile_config {
             Some(file) => std::fs::read_to_string(file).ok()?,
@@ -47,7 +48,7 @@ impl Held {
         // Where programs are found differs between shells, and the compiler found is named above.
         variables.remove(std::ffi::OsStr::new("PATH"));
         let name = shared::key(
-            &[&version, &compiler.wrappers, &profile]
+            &[&version, &wrappers, &profile]
                 .map(|part| part.as_str())
                 .join("\0"),
             Path::new(""),
