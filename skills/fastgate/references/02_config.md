@@ -1,6 +1,6 @@
 # Write and adapt fastgate.toml
 
-`fastgate.toml` names the targets (the checks fastgate can run), the groups, and the ordered `[[rule]]` list that gives each changed path an owner. Start from what `fastgate init` writes, then change it with this page. `templates/monorepo/fastgate.toml` shows the units, groups and rules that `init` does not write.
+`fastgate.toml` names the targets (the checks fastgate can run), the groups, and the ordered `[[rule]]` list that gives each changed path an owner. Start from what `fastgate init` writes, then change it with this page. `05_setup.md` is the whole setup procedure for a real project. The templates that `SKILL.md` § References lists, one for each common shape of project, show the units, groups and rules that `init` does not write.
 
 `fastgate config explain <key>` gives any key's meaning, type and default. Look there for a key this page does not list.
 
@@ -377,8 +377,11 @@ Its hints are advice and no fault, such as a project with tests that no target c
 
 `fastgate init` writes the smallest `fastgate.toml` that runs the project's tests, in the current folder, and the `.fastgate/` folder: `targets/example.toml`, a comment that defines nothing, and a `.gitignore` for `local/`. It starts no project tool and never replaces a file. In a project that has a `fastgate.toml` it adds only what the folder lacks, and exits 2 when nothing is missing. `fastgate init --print` prints the text, names the other files and writes nothing.
 
-- It writes no rule, no lint or typecheck unit and no budget. Add them yourself.
-- It names what it left out, with the reason, in its output and in the file's comments. It skips manifests below folders such as `fixtures`, `testdata` and `vendor` without naming them.
+- It reads the manifests of Rust, Go, pytest, Vitest, Jest, Bun, CMake and .NET projects.
+- It writes no rule, no lint or typecheck unit, no budget, no database, no step and no slow suite. Add them yourself.
+- It names what it left out, with the reason, in its output and in the file's comments. It skips manifests below folders named `fixtures`, `__fixtures__`, `testdata`, `test-data`, `vendor` and `third_party` without naming them.
+- A JS package's `test` script becomes a `vitest`, `jest` or `bun` target when it only calls that tool, after at most `eslint`, `oxlint`, `biome`, `prettier` or `tsc --noEmit`. Any other script becomes a `command` target that runs `<manager> run test` and is judged as one case.
+- A JS workspace root with a `test` script of its own gets one target, and the packages below it get none.
 - With several targets, each one in its own folder `owns` that folder and `reaches` the projects that depend on it.
 
 ## Other sections

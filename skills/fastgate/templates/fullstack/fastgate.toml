@@ -1,0 +1,131 @@
+# A full-stack app: a Rust backend with PostgreSQL and Redis, a TypeScript frontend, and an API
+# schema that both read. The tree:
+#   rust-toolchain.toml        one exact release, such as channel = "1.100.1"
+#   backend/Cargo.toml         a workspace: members = ["crates/*"]; backend/Cargo.lock
+#   backend/crates/store/      the database layer; its database tests carry #[ignore]
+#   backend/crates/api/        the HTTP server; tests/http.rs needs Redis, and its tests carry #[ignore]
+#   backend/migrations/*.sql   the schema of the database
+#   backend/scripts/migrate.sh applies the migrations to the database that FASTGATE_DB_URL names
+#   compose.test.yaml          Redis for the tests, on a fixed host port
+#   frontend/                  Vite app tested with Vitest; package.json, bun.lock, tsconfig.json
+#   schema/openapi.yaml        the API, which backend tests and the frontend's types both read
+#   .github/workflows/, docs/, README.md   read by no test
+# The per-case database needs Linux with Docker. The end-to-end suite is in
+# `.fastgate/targets/e2e.toml`, so it runs only by name.
+# Set each `version` to what the tool's `--version` prints.
+
+# backend/target, which no frontend test reads. The Rust targets fill it while the frontend's tests
+# run, and without this line those tests store no pass when the two run at once.
+[cache]
+exclude = ["target"]
+
+# The backend's crates, but the ignored cases. A run over a change runs the crates it reaches.
+[target.backend]
+description = "The backend's crates"
+runner = "rust"
+manifest = "backend/Cargo.toml"
+
+# store's database cases, each on a fresh copy of the template database. The run builds the
+# template once from the migrations, and builds it again when an input changes. Each case finds
+# its copy in DATABASE_URL.
+[target.store-db]
+description = "store's database cases"
+runner = "rust"
+manifest = "backend/Cargo.toml"
+packages = ["store"]
+run-ignored = "only"
+database = "app"
+
+[database.app]
+image = "postgres:18"
+schemas = ["app"]
+inputs = ["backend/migrations/*.sql", "backend/scripts/migrate.sh"]
+build-template = ["sh", "backend/scripts/migrate.sh"]
+
+# Redis starts once per run, before the first target that needs it, and keeps running after it.
+# So the command must be safe to run again, and each test must set up the data it reads.
+[step.redis]
+description = "Redis for the HTTP tests"
+command = ["docker", "compose", "--file", "compose.test.yaml", "up", "--detach", "--wait"]
+
+# api's HTTP tests. A target whose step starts containers names their images, else it runs every
+# time.
+[target.api-http]
+description = "api's HTTP tests against Redis"
+runner = "rust"
+manifest = "backend/Cargo.toml"
+packages = ["api"]
+test = ["http"]
+run-ignored = "only"
+needs = ["redis"]
+container-images = ["redis:8"]
+env = { REDIS_URL = "redis://127.0.0.1:6390" }
+
+[target.backend-clippy]
+runner = "clippy"
+rung = "lint"
+root = "backend"
+version = "0.1.100"
+follows = ["backend"]
+
+[target.backend-rustfmt]
+runner = "rustfmt"
+rung = "format"
+root = "backend"
+version = "1.11.0-stable"
+follows = ["backend"]
+
+[target.web]
+description = "The frontend's tests"
+runner = "vitest"
+cwd = "frontend"
+owns = ["frontend/**"]
+
+[target.web-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "frontend"
+executable = "node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["web"]
+
+[target.web-oxlint]
+runner = "oxlint"
+rung = "lint"
+root = "frontend"
+executable = "node_modules/.bin/oxlint"
+version = "1.98.0"
+follows = ["web"]
+
+# The schema is read by both sides.
+[group.schema]
+reaches = ["backend", "web"]
+
+# Files that every target reads: the toolchain and fastgate's own config.
+[group.everything]
+reaches = ["@default"]
+
+[[rule]]
+paths = ["schema/**"]
+owner = "schema"
+
+[[rule]]
+paths = ["backend/migrations/**", "backend/scripts/migrate.sh"]
+owner = "store-db"
+
+[[rule]]
+paths = ["compose.test.yaml"]
+owner = "api-http"
+
+[[rule]]
+paths = ["backend/**"]
+owner = "backend"
+
+[[rule]]
+paths = ["rust-toolchain.toml", "fastgate.toml", ".fastgate/**", ".gitignore"]
+owner = "everything"
+
+# Files no test reads. A change to only these runs nothing and passes.
+[[rule]]
+paths = ["**/*.md", "docs/**", ".github/**"]
+ignore = true

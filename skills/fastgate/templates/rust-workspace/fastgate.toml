@@ -1,0 +1,83 @@
+# A Cargo workspace of many crates, with a nested workspace and data files that another crate's
+# tests read. The tree:
+#   Cargo.toml            the workspace: members = ["crates/*"], exclude = ["tools/bench"]
+#   Cargo.lock
+#   rust-toolchain.toml   one exact release, such as channel = "1.100.1"
+#   crates/model/         a library with a `simd` feature
+#   crates/parser/        a library; fixtures/ holds sample files
+#   crates/formatter/     does not depend on parser; tests/corpus.rs reads ../parser/fixtures
+#   crates/cli/           the binary; tests/e2e.rs is slow and its tests carry #[ignore]
+#   tools/bench/          a workspace of its own, with its own Cargo.lock
+#   docs/, README.md      read by no test
+# The slow suite is in `.fastgate/targets/slow.toml`, so it runs only by name.
+# Set each `version` to what `cargo clippy --version` and `rustfmt --version` print for the
+# release in rust-toolchain.toml.
+
+# The whole workspace in one target, doctests included. It names no `packages`, so a run over a
+# change runs only the crates the edit reaches, from Cargo's own graph. Keep `packages`,
+# `features`, `env`, `cwd`, `needs`, `wrap` and test kinds off this target, because each of them
+# makes a run over a change run every crate.
+[target.rust]
+description = "Every crate of the workspace"
+runner = "rust"
+
+# formatter's `corpus` test reads parser's fixtures, so an edit there also runs that one test.
+# The table promises that every other file of a crate is read only by that crate and the crates
+# built from it. A reader you miss is left out of runs over a change.
+[target.rust.data-readers]
+"crates/parser/fixtures/**" = ["formatter --test corpus"]
+
+# A crate that needs other settings gets a target of its own with `packages`. `fastgate plan`
+# adds it whenever a change reaches the crate, from Cargo's graph, so no rule names it.
+[target.model-simd]
+description = "model's tests again, with its simd feature on"
+runner = "rust"
+packages = ["model"]
+features = ["simd"]
+
+# A nested workspace is a target of its own, named by its manifest. It owns its folder, so an
+# edit there runs this target and not the main one.
+[target.bench]
+runner = "rust"
+manifest = "tools/bench/Cargo.toml"
+owns = ["tools/bench/**"]
+
+# Clippy at the project root checks every crate of the top workspace. The nested workspace needs a
+# unit of its own, with `root`.
+[target.rust-clippy]
+runner = "clippy"
+rung = "lint"
+version = "0.1.100"
+follows = ["rust"]
+
+[target.bench-clippy]
+runner = "clippy"
+rung = "lint"
+root = "tools/bench"
+version = "0.1.100"
+follows = ["bench"]
+
+[target.rust-rustfmt]
+runner = "rustfmt"
+rung = "format"
+version = "1.11.0-stable"
+follows = ["rust", "bench"]
+
+# The toolchain file decides both workspaces, and fastgate's own files decide every target.
+[group.everything]
+reaches = ["@default"]
+
+[[rule]]
+paths = ["rust-toolchain.toml", "fastgate.toml", ".fastgate/**", ".gitignore"]
+owner = "everything"
+
+# This rule comes before the ignore rule, so a crate's own README stays with its crate: a doctest
+# can include it with `#[doc = include_str!("../README.md")]`.
+[[rule]]
+paths = ["Cargo.toml", "Cargo.lock", "crates/**"]
+owner = "rust"
+
+# Files no test reads. A change to only these runs nothing and passes.
+[[rule]]
+paths = ["**/*.md", "docs/**", ".github/**"]
+ignore = true

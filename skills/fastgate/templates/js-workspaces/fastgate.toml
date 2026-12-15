@@ -1,0 +1,103 @@
+# A TypeScript monorepo with package-manager workspaces, a different test tool per package, and
+# shared lint, format and type checks. The tree:
+#   package.json          workspaces = ["packages/*", "apps/*"]; oxlint, oxfmt and typescript in
+#                         devDependencies, so the tools land in the top node_modules/.bin
+#   bun.lock, tsconfig.base.json, .oxlintrc.json
+#   packages/shared/      a library that every app imports, tested with Vitest
+#   apps/web/             tested with Vitest
+#   apps/server/          tested with `bun test`
+#   apps/admin/           tested with Jest
+#   each package          package.json, tsconfig.json (no `references`), src/
+# Install the packages first, because fastgate installs nothing.
+# Set each `version` to what the tool's `--version` prints. Vitest needs 3 or newer, Jest 29.
+
+# A change in shared reaches every app, because each one imports it.
+[target.shared]
+runner = "vitest"
+cwd = "packages/shared"
+owns = ["packages/shared/**"]
+reaches = ["web", "server", "admin"]
+
+[target.web]
+runner = "vitest"
+cwd = "apps/web"
+owns = ["apps/web/**"]
+
+[target.server]
+runner = "bun"
+cwd = "apps/server"
+owns = ["apps/server/**"]
+
+[target.admin]
+runner = "jest"
+cwd = "apps/admin"
+owns = ["apps/admin/**"]
+
+# Lint and format units at the project root check the changed files of every package.
+[target.oxlint]
+runner = "oxlint"
+rung = "lint"
+executable = "node_modules/.bin/oxlint"
+version = "1.98.0"
+follows = ["shared", "web", "server", "admin"]
+
+[target.oxfmt]
+runner = "oxfmt"
+rung = "format"
+executable = "node_modules/.bin/oxfmt"
+version = "0.83.0"
+follows = ["shared", "web", "server", "admin"]
+
+# One tsc unit per tsconfig.json. `root` is the unit's folder, and `executable` is relative to it.
+[target.shared-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "packages/shared"
+executable = "../../node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["shared"]
+
+[target.web-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "apps/web"
+executable = "../../node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["web"]
+
+[target.server-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "apps/server"
+executable = "../../node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["server"]
+
+[target.admin-tsc]
+runner = "tsc"
+rung = "typecheck"
+root = "apps/admin"
+executable = "../../node_modules/.bin/tsc"
+version = "7.0.2"
+follows = ["admin"]
+
+# Files that every package reads: the lockfile, the shared configs and fastgate's own.
+[group.everything]
+reaches = ["@default"]
+
+[[rule]]
+paths = [
+    "package.json",
+    "bun.lock",
+    "tsconfig.base.json",
+    ".oxlintrc.json",
+    "fastgate.toml",
+    ".fastgate/**",
+    ".gitignore",
+]
+owner = "everything"
+
+# Files no test reads. A change to only these runs nothing and passes.
+[[rule]]
+paths = ["**/*.md", "docs/**"]
+ignore = true

@@ -1,30 +1,16 @@
 //! Every starter config the fastgate skill ships loads through the real config loader and passes
-//! `fastgate check` with no error and no warning on a tree of the shape it describes. A template
-//! that drifts from the program, or a new template without a tree here, fails this test.
+//! `fastgate check` with no error and no warning on a tree of the shape it describes. Every file of
+//! a template is copied into its tree, so the files in its `.fastgate/` folder are checked too. A
+//! template that drifts from the program, or a new template without a tree here, fails this test.
+//! The Go template's check asks `go list`, so Go must be on `PATH`, as for the Go runner's tests.
 
-use crate::common::{Sample, code, git, write};
+mod trees;
+
+use crate::common::{Sample, code, fixture, git, write};
 use fastgate_workspace::config::{Find, LoadOptions, PROJECT_FILE, load};
 use std::fs;
 use std::path::{Path, PathBuf};
-
-/// The files each template's rules expect, as (path, contents). Manifests that `check` parses are
-/// real; the rest only need to exist and be tracked.
-const TREES: &[(&str, &[(&str, &str)])] = &[(
-    "monorepo",
-    &[
-        ("apps/web/package.json", "{\"name\": \"web\"}\n"),
-        ("apps/web/bun.lock", "{}\n"),
-        ("apps/web/src/index.ts", "export {};\n"),
-        ("apps/web/src/index.test.ts", "export {};\n"),
-        ("services/api/pyproject.toml", "[project]\nname = \"api\"\n"),
-        ("services/api/uv.lock", "version = 1\n"),
-        ("services/api/src/api/__init__.py", "\n"),
-        ("services/api/tests/test_api.py", "\n"),
-        ("schema/user.json", "{}\n"),
-        (".mise.toml", "[tools]\n"),
-        ("README.md", "# mono\n"),
-    ],
-)];
+use trees::TREES;
 
 #[test]
 fn every_template_has_a_tree_and_every_tree_a_template() {
@@ -40,12 +26,18 @@ fn every_template_has_a_tree_and_every_tree_a_template() {
 #[test]
 fn every_template_loads_and_checks_clean_on_its_tree() {
     for (name, files) in TREES {
-        let source = templates().join(name).join(PROJECT_FILE);
-        let text = fs::read_to_string(&source).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let shipped = template_files(&templates().join(name));
         let sample = Sample::new();
         let root = sample.dir.path();
-        fs::write(root.join(PROJECT_FILE), &text).unwrap();
+        for (path, text) in &shipped {
+            write(root, path, text);
+        }
         for (path, contents) in *files {
+            let taken = shipped.iter().any(|(own, _)| own == path);
+            assert!(
+                !taken,
+                "{name}: the tree overwrites the template's own {path}"
+            );
             write(root, path, contents);
         }
         git(root, &["add", "-A"]);
@@ -59,8 +51,16 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
             !loaded.project.target.is_empty(),
             "{name}: the template names no target"
         );
+        for target in declared_targets(&shipped) {
+            assert!(
+                loaded.project.target.contains_key(&target),
+                "{name}: the target `{target}` of a template file did not load"
+            );
+        }
 
-        let (doc, out) = sample.json(&["check"]);
+        let tools = tool_env();
+        let tools: Vec<(&str, &str)> = tools.iter().map(|(k, v)| (*k, v.as_str())).collect();
+        let (doc, out) = sample.json_env(&["check"], &tools);
         assert_eq!(code(&out), 0, "{name}: {doc:#}");
         assert_eq!(
             doc["diagnostics"],
@@ -70,6 +70,61 @@ fn every_template_loads_and_checks_clean_on_its_tree() {
     }
 }
 
+/// The account's own Cargo and rustup homes, and this build's toolchain, so the check can ask Cargo
+/// for the packages that `data-readers` names. The fixture's own home has no toolchain.
+fn tool_env() -> Vec<(&'static str, String)> {
+    let homes = fixture::tool_homes().into_iter();
+    let mut env: Vec<_> = homes
+        .map(|(key, home)| (key, home.into_string().expect("a UTF-8 tool home")))
+        .collect();
+    if let Ok(toolchain) = std::env::var("RUSTUP_TOOLCHAIN") {
+        env.push(("RUSTUP_TOOLCHAIN", toolchain));
+    }
+    env
+}
+
 fn templates() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../skills/fastgate/templates")
+}
+
+/// Every file below `dir`, as its path from `dir` with `/` between folders, and its text. The
+/// template's own `fastgate.toml` must be one of them.
+fn template_files(dir: &Path) -> Vec<(String, String)> {
+    let mut found = Vec::new();
+    let mut folders = vec![dir.to_path_buf()];
+    while let Some(folder) = folders.pop() {
+        let entries = fs::read_dir(&folder).unwrap_or_else(|e| panic!("{folder:?}: {e}"));
+        for entry in entries {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let parts = path.strip_prefix(dir).unwrap().components();
+            let parts: Vec<_> = parts
+                .map(|part| part.as_os_str().to_str().unwrap())
+                .collect();
+            let text = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+            found.push((parts.join("/"), text));
+        }
+    }
+    found.sort_unstable();
+    assert!(
+        found.iter().any(|(path, _)| path == PROJECT_FILE),
+        "{dir:?} holds no {PROJECT_FILE}"
+    );
+    found
+}
+
+/// The name of every `[target.<name>]` that a TOML file of the template defines.
+fn declared_targets(files: &[(String, String)]) -> Vec<String> {
+    let toml_files = files.iter().filter(|(path, _)| path.ends_with(".toml"));
+    let tables = toml_files.map(|(path, text)| {
+        text.parse::<toml::Table>()
+            .unwrap_or_else(|e| panic!("{path}: {e}"))
+    });
+    let targets = tables.filter_map(|table| table.get("target")?.as_table().cloned());
+    targets
+        .flat_map(|table| table.into_iter().map(|(name, _)| name))
+        .collect()
 }

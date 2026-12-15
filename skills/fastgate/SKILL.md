@@ -1,6 +1,6 @@
 ---
 name: fastgate
-description: Set up, run and read fastgate, the command-line program that runs a project's tests, lint and type checks, reuses every pass a change cannot affect, and shares one machine between many runs. Use it whenever a repository has a fastgate.toml or the user mentions fastgate; to add fastgate to a project; to write or fix fastgate.toml; to run or read `fastgate run`, `gate`, `plan`, `why` or `last`; for an FG error code such as FG6021 or exit 3 ("could not run"); to parse its `--json`; to find out why a target reruns, waits or is slow; or to call it from a script or CI. Use it too when the user never says fastgate but asks to run only the tests a change touches, to stop worktrees rebuilding and retesting the same thing, or to keep several agents' test runs from overloading one machine.
+description: Set up, run and read fastgate, the command-line program that runs a project's tests, lint and type checks, reuses every pass a change cannot affect, and shares one machine between many runs. Use it whenever a repository has a fastgate.toml or the user mentions fastgate; to add fastgate to a project or set it up properly, as in "set up fastgate in this project" or "configure fastgate properly", also beyond what `fastgate init` writes: a monorepo, a Rust workspace of many crates, several languages, a backend with a database or Docker services, a frontend, shared data, slow suites, or a CI to match; to write or fix fastgate.toml; to run or read `fastgate run`, `gate`, `plan`, `why` or `last`; for an FG error code such as FG6021 or exit 3 ("could not run"); to parse its `--json`; to find out why a target reruns, waits or is slow; or to call it from a script or CI. Use it too when the user never says fastgate but asks to run only the tests a change touches, to stop worktrees rebuilding and retesting the same thing, or to keep several agents' test runs from overloading one machine.
 ---
 
 # fastgate
@@ -38,10 +38,12 @@ Both work on every command. The verdict line of `run` and `gate` ends with the c
 
 ## Set it up
 
+These steps fit a small project. For a real one, with many crates or packages, several languages, services, shared data or a CI to match, follow `references/05_setup.md` instead, because it surveys the project first and verifies the result against CI.
+
 1. Run `fastgate --version`. If the command is missing, read `references/01_install.md` and ask the user before you install it.
 2. Run `fastgate init` in the repository's top folder. It writes `fastgate.toml` with a test target for each project it finds, and a `.fastgate/` folder for suites that run only by name. It starts none of the project's tools. Read what it left out, because each entry says why.
 3. `git add` the new `fastgate.toml`, `.fastgate` and every lockfile. `fastgate check` reads only tracked files, and Rust targets build with `--locked`.
-4. Run `fastgate check`, and fix each warning. The usual ones are files that no rule matches: give a file an `owner`, or `ignore = true` when no test reads it, such as a README. Without a rule, a change to that file runs every default target. That is right for `fastgate.toml` itself, so leave its warning.
+4. Run `fastgate check`, and fix each warning. The usual ones are files that no rule matches: give a file an `owner`, or `ignore = true` when no test reads it, such as a README. Without a rule, a change to that file runs every default target. That is right for `fastgate.toml` itself, so leave its warning, or give it to a group with `reaches = ["@default"]`.
 5. Run `fastgate run` twice. The second run must say `reused from the last pass, nothing ran`. If a target ran again, see § A target runs every time.
 6. Add lint, format and type checks if the project uses them, and run `fastgate gate --all`. `references/02_config.md` § Lint, format and typecheck units lists them.
 
@@ -111,7 +113,7 @@ Run `fastgate why <target>`. Its `cache:` line names the cause, most often a fil
 | `x` was written and holds what it held before | Run once more, and the pass is kept |
 | the target's command starts Docker or Podman | Name its images in `container-images`, if its containers start fresh or their data changes no result (`references/04_reuse.md` § Containers) |
 | the target's command uses SSH or `kubectl` | Nothing: fastgate cannot see that input, so it runs the target each time |
-| a Rust target's files changed, after an edit outside its packages that no test reads, such as `docs/` | Write a reads table that lists what its tests do read there (`references/04_reuse.md` § The reads table), then run `fastgate check` |
+| a Rust target's files changed, after an edit outside its packages that no test reads, such as `docs/` | Give such files a rule with `ignore = true`. For a target that runs no doctests, a reads table can list what its tests do read instead (`references/04_reuse.md` § The reads table). Then run `fastgate check` |
 
 Then run twice to confirm. One target that writes a file into a shared folder can make other targets run again too, so fix the writer. Never exclude a file that a test reads, because a change to it would then be reused as a pass.
 
@@ -143,6 +145,7 @@ Decide these yourself, then name each one in your reply:
 - a larger `budget` or a target in the heavy tier, because a slow case fails on purpose;
 - a file in `[cache] exclude`, because fastgate then never looks at it;
 - `cache-inputs = "declared"`, because it promises that the rules name every input;
+- each `data-readers` entry, each entry of the reads table and each `container-images` list, because each one promises what the tests read;
 - `selection = "opt-in"`, because the target then never runs on a change.
 
 Stop and ask the user before:
@@ -171,9 +174,10 @@ Stop and ask the user before:
 | What can `fastgate.toml` hold, and what does `fastgate check` verify? | `references/02_config.md` |
 | What exactly do `run`, `gate`, `lint`, `typecheck` and `plan` do? | `references/03_commands.md` |
 | When is a pass reused, what does fastgate not see, and what do worktrees share? | `references/04_reuse.md` |
+| How do I set fastgate up in a real project: many crates, several languages, services, CI? | `references/05_setup.md` |
 | Why does a run wait, and what does `fastgate status` show? | `references/06_queue-and-status.md` |
 | How do I fix a flaky or a slow test? | `references/07_flaky-and-slow.md` |
 | How do I read `--json` and the event stream? | `references/08_json-and-exit-codes.md` |
 | How do I call fastgate from a gate script or CI? | `references/09_wiring.md` |
 | What do the most common FG codes mean? | `references/10_fg-codes.md` |
-| What does a config for a whole monorepo look like? | `templates/monorepo/fastgate.toml` |
+| What does a config for a common shape of project look like? Each template's top comment names the tree it fits | `templates/rust-workspace/`, `templates/python/`, `templates/js-workspaces/`, `templates/go/`, `templates/cmake/`, `templates/dotnet/`, `templates/fullstack/` (Rust, PostgreSQL, Redis and a frontend), `templates/monorepo/` (several languages) |

@@ -317,7 +317,8 @@ fastgate also needs Git, and your project's own tools on `PATH`. It sends nothin
 
 - `fastgate help` explains every command, and `fastgate explain <code>` every error.
 - [The guide](skills/fastgate/SKILL.md) covers setup, caching, the queue and CI. `fastgate --skill` prints a short guide for your agent.
-- [An example config](skills/fastgate/templates/monorepo/fastgate.toml) for a monorepo.
+- [Setting fastgate up in a real project](skills/fastgate/references/05_setup.md): many crates, several languages, services and CI.
+- [Example configs](skills/fastgate/templates/) for common shapes of project: a Rust workspace, Python, JS workspaces, Go, CMake, .NET, a full-stack app and a monorepo.
 
 fastgate is young. Expect changes before 1.0, and please [report](https://github.com/sidhanthapoddar99/fastgate/issues) what breaks.
 

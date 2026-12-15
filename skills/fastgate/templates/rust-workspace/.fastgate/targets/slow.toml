@@ -1,0 +1,11 @@
+# The slow end-to-end tests of cli. They carry #[ignore], so plain `cargo test` and the target
+# `rust` skip them. A target that only this folder defines runs only by name:
+#   fastgate run cli-e2e
+[target.cli-e2e]
+description = "cli's end-to-end tests"
+runner = "rust"
+packages = ["cli"]
+test = ["e2e"]
+run-ignored = "only"
+tier = "heavy"     # a heavy target names its own limit for one case
+budget = "5m"

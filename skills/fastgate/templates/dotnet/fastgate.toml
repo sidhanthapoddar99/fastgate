@@ -1,0 +1,38 @@
+# A .NET solution with a unit test project and a slower integration test project. The tree:
+#   Shop.sln                       lists every project below
+#   global.json                    pins the SDK
+#   Directory.Build.props          RestorePackagesWithLockFile = true
+#   src/Shop.Api/                  the app
+#   tests/Shop.UnitTests/          xunit v3 tests
+#   tests/Shop.IntegrationTests/   xunit v3 tests that start PostgreSQL with Testcontainers
+#   each project                   its packages.lock.json, committed
+#   README.md                      read by no test
+# Under Microsoft.Testing.Platform, each test project needs xunit v3 or the package
+# Microsoft.Testing.Extensions.TrxReport, else its target is one case judged by its exit code.
+# The integration tests are in `.fastgate/targets/integration.toml`, so they run only by name.
+
+# `fastgate init` names the solution. Naming one test project instead keeps the slow project out
+# of the run that every change starts.
+[target.unit]
+description = "The unit tests"
+runner = "dotnet"
+project-file = "tests/Shop.UnitTests/Shop.UnitTests.csproj"
+profile = "Release"                    # the configuration CI tests with
+
+# Files no test reads. A change to only these runs nothing and passes.
+[[rule]]
+paths = ["**/*.md", "docs/**"]
+ignore = true
+
+[[rule]]
+paths = [
+    "Shop.sln",
+    "global.json",
+    "Directory.Build.props",
+    "src/**",
+    "tests/**",
+    "fastgate.toml",
+    ".fastgate/**",
+    ".gitignore",
+]
+owner = "unit"

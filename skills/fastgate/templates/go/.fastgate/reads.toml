@@ -1,0 +1,8 @@
+# What Go tests read outside the folders of their own packages. While this table has a [go]
+# section, an edit counts for a Go target only when it is to a file in the folder of a package its
+# tests are built from, a file Go itself reads, such as go.mod or go.work, or a file named here.
+# So an edit in another module keeps the target's pass. Every other file counts by its name.
+# An entry names a package by its import path, as `go list` prints it. A file the table leaves out
+# can change while the target keeps its pass, so search the tests for paths such as "../" first.
+[go]
+"example.com/shop/api/store" = ["testdata/**"]

@@ -1,0 +1,12 @@
+# The CTest tests with the label `slow`. They run only by name:
+#   fastgate run cpp-slow
+# The same `configure` and `profile` as the target `cpp` give the same build folder, so this
+# target builds only what changed since `cpp` built. CTest's `args` do not count for the folder.
+[target.cpp-slow]
+description = "The slow CTest tests"
+runner = "cmake"
+configure = ["-DSHOP_BUILD_TESTS=ON"]
+profile = "Debug"
+args = ["-L", "slow"]
+tier = "heavy"
+budget = "10m"

@@ -230,11 +230,16 @@ The whole checkout also counts with a wrapper, prerequisite step, launcher, cust
 A database in Docker gives the same result each time when it starts empty from the same image. fastgate cannot tell from a script whether that is so. You say it, by naming the images:
 
 ```toml
+[step.stack]
+command = ["docker", "compose", "--file", "compose.test.yaml", "up", "--detach", "--wait"]
+
 [target.api]
 runner = "pytest"
-wrap = ["scripts/with-stack.sh"]
+needs = ["stack"]
 container-images = ["postgres:17", "redis:8"]
 ```
+
+Start the containers in a step, as here. A step runs from the project's folder, once per run, before the first target that needs it. It passes only when its command exits 0 and every process it started has ended, so the services must run outside it, as containers do. fastgate stops nothing that a step started, so make the command safe to run again, as `up --detach --wait` is. Do not start them in `wrap`, because `wrap` runs around each process of the target, and pytest starts one for each group of files.
 
 The target then keeps its pass until one of the images has another ID, or anything else in its key changes. Compose files and Dockerfiles are files of the checkout, so they count already. With `cache-inputs = "declared"`, name them in `reads`.
 
@@ -294,7 +299,7 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 
 ## Runs over a change: Rust and Go packages
 
-`gate` and `run --changed` run only the packages of a Rust target that an edit reaches, when the target names no `packages`. Such a pass answers only those packages, never a whole run. `[cache] reuse = "whole"` stores no such pass.
+`gate` and `run --changed` run only the packages of a Rust target that an edit reaches, from Cargo's own graph. That holds for a target that sets none of `packages`, `features`, `lib`, `bins`, `tests`, `test`, `doc = true`, `filter`, `cwd`, `env`, `wrap` and `needs`, because fastgate then keeps the exact selection the config gives. A target that sets one runs all its packages on every change. So keep those keys off the target that covers a whole workspace, and put them on smaller targets that name their `packages`. Such a pass answers only those packages, never a whole run. `[cache] reuse = "whole"` stores no such pass.
 
 A Rust target's `data-readers` (`02_config.md` § Which packages a changed data file runs) lets a change to a data file run only some packages too. It only chooses the packages:
 
