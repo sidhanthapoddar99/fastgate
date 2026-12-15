@@ -182,7 +182,8 @@ impl Reader<'_> {
         }
         // A command has no language, so any ignored file may be its input.
         let PassInputs {
-            folders,
+            mut folders,
+            packages,
             files,
             mut facts,
             python,
@@ -208,6 +209,10 @@ impl Reader<'_> {
             let target = (&run.kind, &ignored, promised.as_slice());
             narrow(table, loaded, target, (&mut beside, &mut facts))
         });
+        if narrowed && !packages.is_empty() {
+            // The table names what the tests read beyond their packages, so those are the folders.
+            folders = packages;
+        }
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let which = around::which(self.answers, cwd, (environment, launched));
         let request = declared::Request {
@@ -371,9 +376,9 @@ fn narrow(
     true
 }
 
-/// What the reads table says a target of `kind` reads, when its language names what its programs
-/// are built from and keeps each program to its own packages' ignored files. A target with a test
-/// database also reads what builds the database, which the table does not describe.
+/// What the reads table says a Rust or Go target of `kind` reads, when its language names what its
+/// programs are built from and keeps each program to its own packages' ignored files. A target with
+/// a test database also reads what builds the database, which the table does not describe.
 fn table_reads<'t>(
     table: &'t Table,
     kind: &RunKind,
@@ -382,6 +387,7 @@ fn table_reads<'t>(
 ) -> Option<Reads<'t>> {
     let language = match kind {
         RunKind::Rust(rust) if rust.database.is_none() => Language::Rust,
+        RunKind::Go(_) => Language::Go,
         _ => return None,
     };
     matches!(ignored, Ignored::OwnPackages)

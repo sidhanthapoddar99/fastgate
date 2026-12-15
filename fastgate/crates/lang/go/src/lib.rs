@@ -1,11 +1,14 @@
 //! Everything fastgate knows about Go: the `go test` runner, which reads the cases and their results
 //! from Go's JSON stream, when Go's saved results may answer, the build cache it uses and its
-//! trimpath choice. The CLI registers [`Go`] with the run.
+//! trimpath choice, what a pass depends on, and what the reads table may say of Go's packages. The
+//! CLI registers [`Go`] with the run.
 
 pub mod cache;
 mod goflags;
+mod listed;
 mod pass;
 mod runner;
+pub mod table;
 mod trust;
 mod wide;
 

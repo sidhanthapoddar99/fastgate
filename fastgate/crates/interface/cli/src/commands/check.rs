@@ -121,7 +121,7 @@ pub(super) fn findings(
 }
 
 /// What does not fit in the reads table: an entry that cannot be read, a glob that matches no
-/// tracked file, or a program the project does not build.
+/// tracked file, a program the project does not build, or a package without its own entry.
 fn reads_table(
     loaded: &fastgate_workspace::config::Loaded,
     git_ok: bool,
@@ -142,6 +142,31 @@ fn reads_table(
             loaded, rust,
         ));
     }
+    if let Some(go) = table.section(Language::Go) {
+        diagnostics.extend(go_table(loaded, go));
+    }
+}
+
+/// What the Go language finds in the table's `[go]` section, which it is handed as plain entries.
+fn go_table(
+    loaded: &fastgate_workspace::config::Loaded,
+    go: &fastgate_reuse::table::Section,
+) -> Vec<Diagnostic> {
+    use fastgate_lang_go::table::{Entry, Section, check_table};
+    let missing = |names: &[String]| -> Vec<String> {
+        let missing = fastgate_reuse::whole::missing(go, names).into_iter();
+        missing.map(str::to_owned).collect()
+    };
+    let entries = go.entries().iter().map(|entry| Entry {
+        package: entry.program.package(),
+        source: &entry.source,
+    });
+    let section = Section {
+        file: fastgate_reuse::table::FILE,
+        entries: entries.collect(),
+        missing: &missing,
+    };
+    check_table(loaded, &section)
 }
 
 fn retry_hints(

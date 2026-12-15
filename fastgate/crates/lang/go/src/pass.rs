@@ -1,12 +1,12 @@
 //! What a pass of a Go target depends on beside the files of the checkout: the Go release, its
 //! settings, the C compiler it calls, and the files that its packages are built from, because a
-//! generated one can be in a folder that Git ignores. Whatever this cannot place is an error, so
-//! the target runs fresh.
+//! generated one can be in a folder that Git ignores. With them, the files that set how the
+//! modules build, and the folder of each package, which a key that the reads table narrows counts
+//! in place of the whole module. Whatever this cannot place is an error, so the target runs fresh.
 
-use crate::{goflags, wide::Module};
+use crate::{goflags, listed};
 use fastgate_run::language::{Ask, Ignored, PassInputs, Settles, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
-use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -23,25 +23,13 @@ const WITHOUT: [&str; 5] = [
 /// Flags in `GOFLAGS` that name a file with other sources or other modules, which no key holds.
 const ELSEWHERE: [&str; 2] = ["modfile", "overlay"];
 
+/// Flags in `GOFLAGS` that name a program Go starts around its tools or the tests. It can read any
+/// file, so no reads table can say what the tests read.
+const AROUND: [&str; 2] = ["toolexec", "exec"];
+
 /// The questions of Go's release and of its settings.
 const VERSION: [&str; 1] = ["version"];
 const SETTINGS: [&str; 2] = ["env", "-json"];
-
-const FIELDS: &str = "-json=ImportPath,Name,Dir,Standard,Module,GoFiles,CgoFiles,CFiles,CXXFiles,\
-MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles";
-
-/// A package as `go list` prints it, with every list of the files that it is built from.
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "PascalCase", default)]
-struct Package {
-    import_path: String,
-    name: String,
-    dir: PathBuf,
-    standard: bool,
-    module: Option<Module>,
-    #[serde(flatten)]
-    files: BTreeMap<String, serde_json::Value>,
-}
 
 /// What a pass of the Go target `run` depends on. `ask` runs Go in the target's environment.
 pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs, String> {
@@ -50,7 +38,7 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
     };
     let cwd = run.cwd.as_deref().unwrap_or(root);
     let question = |program: &str, args: &[&str]| ask(&query(cwd, program, args));
-    let mut list = vec!["list", "-deps", "-test", FIELDS];
+    let mut list = vec!["list", "-deps", "-test", listed::FIELDS];
     list.extend(go.packages.iter().map(String::as_str));
     // Each answer takes Go's start, so the three are asked at the same moment.
     let (version, settings, printed) = std::thread::scope(|threads| {
@@ -65,21 +53,40 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
         )
     });
     let settings = Settings::read(&settings?)?;
-    let mut facts = vec![("go".to_owned(), version?), settings.fact()];
+    let mut found = PassInputs {
+        facts: vec![("go".to_owned(), version?), settings.fact()],
+        ignored: Ignored::OwnPackages,
+        unlisted: settings.unlisted(),
+        ..PassInputs::default()
+    };
+    let mut files = settings.work();
+    files.extend(compilers(&settings, cwd, &question, &mut found.facts));
+    own(&printed?, (settings.vendor(), files), &mut found)?;
+    Ok(found)
+}
+
+/// Asks a program of Go's environment, with its arguments, and gives what it printed.
+type Question<'a> = dyn Fn(&str, &[&str]) -> Result<String, String> + 'a;
+
+/// The version report of each C compiler that Go calls, as a fact, and the file of each one named
+/// by its path, which can be a script of the checkout that no fact holds.
+fn compilers(
+    settings: &Settings,
+    cwd: &Path,
+    question: &Question<'_>,
+    facts: &mut Vec<(String, String)>,
+) -> Vec<PathBuf> {
+    let mut files = Vec::new();
     for compiler in settings.compilers() {
         let mut words = compiler.split_whitespace().chain(["--version"]);
         let program = words.next().unwrap_or_default();
         let told = question(program, &words.collect::<Vec<_>>());
         // Without one, Go builds no C code and says so.
         facts.push((compiler.to_owned(), told.unwrap_or_default()));
+        let named = program.contains('/').then(|| cwd.join(program));
+        files.extend(named.filter(|path| path.is_file()));
     }
-    let mut found = PassInputs {
-        facts,
-        ignored: Ignored::OwnPackages,
-        ..PassInputs::default()
-    };
-    own(&printed?, settings.vendor(), &mut found)?;
-    Ok(found)
+    files
 }
 
 /// The question `program` with `args`, asked from `cwd`.
@@ -171,41 +178,70 @@ impl Settings {
             .filter(|name| !name.is_empty())
     }
 
+    /// Why Go may start a program that can read any file: one that `GOFLAGS` names.
+    fn unlisted(&self) -> Option<String> {
+        let flags = self.get("GOFLAGS").as_bytes();
+        let flag = AROUND
+            .iter()
+            .find(|flag| goflags::last(flags, flag).is_some())?;
+        Some(format!(
+            "`GOFLAGS` has `-{flag}`, whose program can read files that no tool names"
+        ))
+    }
+
+    /// The workspace file, when Go reads one.
+    fn workspace(&self) -> Option<&Path> {
+        let work = Some(self.get("GOWORK")).filter(|work| !matches!(*work, "" | "off"));
+        work.map(Path::new)
+    }
+
+    /// The workspace file and its sums, which say which modules the tests are built from.
+    fn work(&self) -> Vec<PathBuf> {
+        let Some(work) = self.workspace() else {
+            return Vec::new();
+        };
+        let mut sums = work.as_os_str().to_owned();
+        sums.push(".sum");
+        [work.to_owned(), sums.into()]
+            .into_iter()
+            .filter(|path| path.is_file())
+            .collect()
+    }
+
     /// The list of the vendored modules, which Go checks them against. It lies beside the file
     /// that names the main modules.
     fn vendor(&self) -> Option<PathBuf> {
-        let work = Some(self.get("GOWORK")).filter(|work| !matches!(*work, "" | "off"));
-        let main = Path::new(work.unwrap_or_else(|| self.get("GOMOD")));
+        let main = self
+            .workspace()
+            .unwrap_or_else(|| Path::new(self.get("GOMOD")));
         Some(main.parent()?.join("vendor/modules.txt")).filter(|list| list.is_file())
     }
 }
 
-/// The folders of the person's own modules that the tests are built from, and the files of their
-/// packages. A released module is known by its version and its sum, so its release is a fact.
-fn own(printed: &str, vendor: Option<PathBuf>, found: &mut PassInputs) -> Result<(), String> {
+/// The folders of the person's own modules that the tests are built from, the folder of each of
+/// their packages and the files that they are built from, with each module's `go.mod`, and those
+/// of them that need an entry of their own in the reads table. `beside` are files that set how
+/// they build. Vendored code is built from the folder of the `vendor` list, which is then a
+/// package of its own.
+fn own(
+    printed: &str,
+    (vendor, beside): (Option<PathBuf>, Vec<PathBuf>),
+    found: &mut PassInputs,
+) -> Result<(), String> {
+    let listed = listed::read(printed)?;
     let mut folders = BTreeSet::new();
-    let mut files: BTreeSet<PathBuf> = vendor.into_iter().collect();
-    let mut releases = BTreeSet::new();
-    for package in serde_json::Deserializer::from_str(printed).into_iter::<Package>() {
-        let package = package
-            .map_err(|why| format!("`go list` printed something else than packages: {why}"))?;
-        let mine = match &package.module {
-            None => !package.standard,
-            Some(module) => module.own(),
-        };
-        // `p.test` is the program of package `p`. Go writes its source itself.
-        let generated = package.name == "main" && package.import_path.ends_with(".test");
-        if !mine || generated {
-            releases.extend(package.module.iter().filter(|_| !mine).map(Module::release));
-            continue;
-        }
-        let module = package.module.as_ref().map(Module::folder);
-        folders.insert(module.unwrap_or(&package.dir).to_owned());
-        for names in package.files.into_values() {
-            let names: Vec<String> = serde_json::from_value(names)
-                .map_err(|_| "`go list` gave a package's files in an unknown form")?;
-            files.extend(names.into_iter().map(|name| package.dir.join(name)));
-        }
+    let mut packages: BTreeSet<PathBuf> = vendor
+        .iter()
+        .filter_map(|list| list.parent())
+        .map(Path::to_owned)
+        .collect();
+    let mut files: BTreeSet<PathBuf> = vendor.into_iter().chain(beside).collect();
+    let mut promised = BTreeSet::new();
+    for own in listed.own {
+        folders.insert(own.module);
+        packages.insert(own.dir);
+        files.extend(own.files.into_iter().chain(own.go_mod));
+        promised.extend(own.promise.map(|_| own.path));
     }
     if let Some(private) = files.iter().find(|path| fastgate_base::forbidden(path)) {
         let shown = private.display();
@@ -214,10 +250,12 @@ fn own(printed: &str, vendor: Option<PathBuf>, found: &mut PassInputs) -> Result
     if folders.is_empty() {
         return Err("`go list` named no package of this checkout".into());
     }
-    let releases = releases.into_iter().collect::<Vec<_>>().join("\n");
+    let releases = listed.releases.into_iter().collect::<Vec<_>>().join("\n");
     found.facts.push(("modules".to_owned(), releases));
     found.folders = folders.into_iter().collect();
+    found.packages = packages.into_iter().collect();
     found.files = files.into_iter().collect();
+    found.promised = promised.into_iter().collect();
     Ok(())
 }
 

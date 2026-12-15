@@ -55,6 +55,8 @@ pub(crate) struct Module {
     path: String,
     main: bool,
     dir: PathBuf,
+    /// The module's own file of settings, empty where Go read none.
+    go_mod: PathBuf,
     version: String,
     replace: Option<Box<Module>>,
 }
@@ -81,6 +83,12 @@ impl Module {
 
     pub(crate) fn folder(&self) -> &Path {
         &self.dir
+    }
+
+    /// The `go.mod` that Go read for the module, which sets the language version and the runtime
+    /// settings its code builds with.
+    pub(crate) fn go_mod(&self) -> Option<&Path> {
+        Some(self.go_mod.as_path()).filter(|path| !path.as_os_str().is_empty())
     }
 }
 

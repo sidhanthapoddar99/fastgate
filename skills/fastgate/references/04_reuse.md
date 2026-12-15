@@ -132,9 +132,39 @@ Every other file counts by its name alone, so adding, removing or renaming one s
 - These targets keep counting every file: one with `wrap`, `needs` or `database`. A target with `cache-inputs = "declared"` keeps its own rule.
 - A table that cannot be read changes nothing: every file counts, as without one, and `fastgate check` says why.
 
+### Go targets
+
+A `[go]` section narrows a Go target the same way, under the same conditions: `cache-inputs = "auto"`, and no `wrap` or `needs`. While the table has a `[go]` section, an edit counts for a Go target only when it is to:
+
+- a file in the folder of a package that the target's tests are built from, or below that folder, in the person's own modules: the main module, each module of `go.work`, and a module that `replace` takes from a local folder;
+- the `vendor` folder, when Go builds from it;
+- a file that Go names for a package, such as an embedded file, also one that Git ignores;
+- each own module's `go.mod`, the `go.work` and `go.work.sum` that Go reads, and every `go.sum`;
+- a C compiler that `CC` or `CXX` names by its path, such as `./tools/cc`, while cgo is on;
+- a file that the table or the target's own `reads` names, also one that Git ignores;
+- the table itself.
+
+Every other file counts by its name alone, as for Rust. A module from the module cache counts by its version.
+
+```toml
+# .fastgate/reads.toml
+[go]
+"example.com/app/store" = ["testdata/**", "migrations/**"]
+"example.com/app/native" = ["include/**"]
+"*" = { looks = [".git"] }
+```
+
+- An entry names a package by its import path, as `go list` prints it, or `"*"` for every package. Name a test file's package, such as `store_test`, by the package it tests, `example.com/app/store`. A folder, such as `"store"`, names nothing: `fastgate check` says which import path the folder holds.
+- A package's folder counts with everything below it, also the folders of other packages and of none. So a package in the module's top folder makes every file of the module count, and the table narrows nothing for a target that builds it.
+- A test runs in its package's folder. A file it opens outside that folder, such as `../../testdata/golden.json`, needs a glob in the table. So does every file that a program the test starts reads, such as `go run ../cmd/tool` or `exec.Command("./scripts/seed.sh")`.
+- A package that uses cgo or SWIG, or has assembly (`.s`) files, needs an entry of its own, even `"example.com/app/native" = []`. Its C code and assembly can include a file from any folder, such as `#cgo CFLAGS: -I${SRCDIR}/../include`, and Go names only the files of the package's own folder. The entry promises everything the package reads outside its folder. Until it has one, the table narrows no target that builds the package, and `fastgate check` names it. Only the person's own packages need one: a module from the module cache is fixed by its version.
+- `GOFLAGS` with `-toolexec` or `-exec` starts a program that can read any file, so the table narrows nothing for the target, and no entry changes that.
+- Go's own build cache does not see a header outside the package's folder. After an edit to one, the target runs again, but Go may build with the old header. `--no-cache` compiles such a package again.
+
 The table is a promise, like `cache-inputs = "declared"`: a file that a test reads and the table leaves out can change, and the target keeps its pass. Find the readers as `02_config.md` § Which packages a changed data file runs says. fastgate checks the promise three ways:
 
 - `fastgate check` stops with FG4016 on an entry that names a package or a program that no Rust target's workspace has, or a glob that matches no tracked file. It warns with FG4016 about each package that needs an entry of its own and has none, and about doctests whose reads it cannot list.
+- For `[go]`, `fastgate check` stops with FG4016 on an entry that names a package that no Go target's tests are built from; when the entry names a folder, the message gives the import path it holds. It warns about each package with cgo, SWIG or assembly that has no entry of its own. When `go list` cannot list the packages without a download, it warns and checks no `[go]` entry.
 - In about one run in a hundred, fastgate runs a reused target again and compares (FG6037).
 - `--no-cache` runs everything.
 

@@ -369,7 +369,7 @@ Fix every warning before you trust selection, because each one means a run does 
 | FG4013 | an owner reaches no target a change can select | point its `reaches` at a default or affected target |
 | FG4014 | a `reads` glob matches no tracked file | fix the glob |
 | FG4015 | a target's `data-readers` does nothing, or Cargo could not list the packages to check its names. An entry that names something that is not there is an error, exit 2 | § Which packages a changed data file runs |
-| FG4016 | Cargo could not list the packages, so the Rust programs that the reads table names went unchecked, or a package whose build can read files that no tool names has no entry of its own, so the table narrows no target that builds it, or doctests read files fastgate cannot list, so the table narrows no target that runs them. An entry that names something that is not there, a glob that matches no tracked file, or a table that cannot be read is an error, exit 2 | `04_reuse.md` § The reads table |
+| FG4016 | Cargo could not list the packages, so the Rust programs that the reads table names went unchecked, or a package whose build can read files that no tool names, such as a Rust build script or Go's cgo, has no entry of its own, so the table narrows no target that builds it, or doctests read files fastgate cannot list, so the table narrows no target that runs them. An entry that names something that is not there, a glob that matches no tracked file, or a table that cannot be read is an error, exit 2 | `04_reuse.md` § The reads table |
 
 Its hints are advice and no fault, such as a project with tests that no target covers.
 

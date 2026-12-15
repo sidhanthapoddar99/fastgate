@@ -10,6 +10,7 @@ use std::fs;
 use std::path::Path;
 
 mod findings;
+mod go;
 mod sources;
 
 /// Writes the package `name` into the workspace at `dir`: its test counts its runs in a file Git

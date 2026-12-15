@@ -50,6 +50,11 @@ pub struct PassInputs {
     /// Absolute folders inside the checkout. Every file in them that Git tracks or would add is an
     /// input.
     pub folders: Vec<PathBuf>,
+    /// The folders of the target's own packages, where `folders` holds wider ones, such as Go's
+    /// modules, whose tests can read any file of the module. A key that a reads table narrows
+    /// counts these in place of `folders`, because the table names what the tests read beyond
+    /// them. Empty where `folders` are the packages' own.
+    pub packages: Vec<PathBuf>,
     /// Absolute files that exist, read whole wherever they live.
     pub files: Vec<PathBuf>,
     /// Named values no file holds, such as the compiler's version report or the settings files

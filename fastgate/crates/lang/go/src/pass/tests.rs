@@ -9,7 +9,7 @@ fn settings(own: &[(&str, &str)]) -> Result<Settings, String> {
 
 fn found(printed: &str) -> Result<PassInputs, String> {
     let mut found = PassInputs::default();
-    own(printed, None, &mut found).map(|()| found)
+    own(printed, (None, Vec::new()), &mut found).map(|()| found)
 }
 
 fn paths(names: &[&str]) -> Vec<PathBuf> {
@@ -58,6 +58,7 @@ fn only_the_modules_a_person_can_edit_are_folders_and_name_their_files() {
 "#;
     let found = found(printed).expect("read");
     assert_eq!(found.folders, paths(&["/far", "/w"]));
+    assert_eq!(found.packages, paths(&["/far/p", "/w/a"]));
     let files = [
         "/far/p/far.go",
         "/far/p/far.h",
@@ -162,4 +163,74 @@ fn the_list_rests_on_the_files_that_name_the_modules() {
     assert_eq!(named("/w/go.mod", "/far/go.work"), both);
     assert_eq!(named("/w/go.mod", "off"), Some(paths(&["/w/go.mod"])));
     assert_eq!((settings.rests_on)("not settings"), None);
+}
+
+#[test]
+fn a_package_whose_code_can_include_any_file_needs_its_own_entry() {
+    let printed = r#"
+{"ImportPath":"x/c","Name":"c","Dir":"/w/c","Module":{"Main":true,"Dir":"/w"},"CgoFiles":["c.go"]}
+{"ImportPath":"x/c [x/c.test]","Name":"c","Dir":"/w/c","Module":{"Main":true,"Dir":"/w"},
+ "GoFiles":["c_test.go"],"CgoFiles":["c.go"]}
+{"ImportPath":"x/s","Name":"s","Dir":"/w/s","Module":{"Main":true,"Dir":"/w"},
+ "GoFiles":["s.go"],"SFiles":["s_amd64.s"]}
+{"ImportPath":"x/plain","Name":"plain","Dir":"/w/plain","Module":{"Main":true,"Dir":"/w"},
+ "GoFiles":["p.go"],"CgoFiles":[],"EmbedFiles":["data.txt"]}
+{"ImportPath":"lib","Name":"lib","Dir":"/mod/lib","Module":{"Dir":"/mod/lib","Version":"v1.0.0"},
+ "CgoFiles":["lib.go"]}
+"#;
+    let found = found(printed).expect("read");
+    assert_eq!(found.promised, ["x/c", "x/s"]);
+}
+
+#[test]
+fn each_module_s_go_mod_and_the_vendored_code_count() {
+    let printed = r#"
+{"ImportPath":"x/a","Name":"a","Dir":"/w/a","Module":{"Main":true,"Dir":"/w","GoMod":"/w/go.mod"},
+ "GoFiles":["a.go"]}
+{"ImportPath":"lib","Name":"lib","Dir":"/w/vendor/lib","Module":{"Path":"lib","Version":"v1.0.0"},
+ "GoFiles":["lib.go"]}
+"#;
+    let mut found = PassInputs::default();
+    let vendor = Some(PathBuf::from("/w/vendor/modules.txt"));
+    let beside = paths(&["/w/go.work"]);
+    own(printed, (vendor, beside), &mut found).expect("read");
+    assert_eq!(found.folders, paths(&["/w"]));
+    assert_eq!(found.packages, paths(&["/w/a", "/w/vendor"]));
+    let files = [
+        "/w/a/a.go",
+        "/w/go.mod",
+        "/w/go.work",
+        "/w/vendor/modules.txt",
+    ];
+    assert_eq!(found.files, paths(&files));
+}
+
+#[test]
+fn a_program_around_go_s_tools_or_tests_leaves_nothing_to_narrow_by() {
+    let unlisted = |flags: &str| {
+        let read = settings(&[("GOFLAGS", flags)]).expect("read");
+        read.unlisted()
+    };
+    assert_eq!(unlisted("-race -count=1"), None);
+    for flags in ["-toolexec=/bin/wrap", "-race -exec=./run.sh"] {
+        let why = unlisted(flags).unwrap_or_default();
+        assert!(why.contains("can read files that no tool names"), "{flags}");
+    }
+}
+
+#[test]
+fn the_workspace_file_and_its_sums_count_where_go_reads_them() {
+    let folder = tempfile::tempdir().expect("folder");
+    let work = folder.path().join("go.work");
+    std::fs::write(&work, "go 1.24\n").expect("go.work");
+    let named = |value: &str| {
+        let read = settings(&[("GOWORK", value)]).expect("read");
+        read.work()
+    };
+    let shown = work.to_str().expect("a plain path");
+    assert_eq!(named(shown), std::slice::from_ref(&work));
+    std::fs::write(folder.path().join("go.work.sum"), "").expect("sums");
+    assert_eq!(named(shown), [work, folder.path().join("go.work.sum")]);
+    assert!(named("off").is_empty());
+    assert!(named("").is_empty());
 }
