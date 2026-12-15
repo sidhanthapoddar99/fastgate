@@ -70,7 +70,7 @@ impl CmakeRunner<'_> {
     fn build(&self, ctx: &RunCtx<'_>, width: u32) -> Result<Built, Stop> {
         let all = (self.builds)()?;
         upkeep::expire(&all);
-        let env = environment(&ctx.run.env);
+        let env = environment(ctx.launcher);
         let get = |name: &str| env.get(name).cloned();
         let cwd = start(ctx.run, ctx.root);
         if !sharing::wanted(&self.project, ctx.root, cwd, &get) {

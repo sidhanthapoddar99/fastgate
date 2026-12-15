@@ -199,6 +199,21 @@ fn a_target_that_turns_sharing_off_or_has_a_launcher_uses_no_store() {
     shared.did(&[]);
 }
 
+/// The build reads the target's own environment, so an empty entry of the shell's `PATH`, which the
+/// run leaves out, turns no shared compile off.
+#[test]
+fn an_empty_entry_of_the_shells_path_still_shares() {
+    let Some(shared) = Shared::new() else { return };
+    let search = format!("{}:", std::env::var("PATH").expect("PATH"));
+    let root = shared.project.sample.dir.path();
+    passes(
+        &shared
+            .project
+            .run_in(root, &["c", "--no-cache"], &[("PATH", &search)]),
+    );
+    shared.did(&["kept", "kept", "link kept"]);
+}
+
 /// The store keeps an object by a hard link where it can, so a tool that writes a build's object
 /// in place also writes the kept one. The next take checks its hash, and compiles instead.
 #[test]

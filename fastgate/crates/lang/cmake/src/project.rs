@@ -2,6 +2,7 @@
 //! files: the tools, the settings files and the environment.
 
 use fastgate_base::executable::{candidates, is_executable};
+use fastgate_run::process::Launcher;
 use fastgate_workspace::config::{Run, Suite, SuiteTool};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -230,12 +231,12 @@ pub(crate) fn read_env(
     })
 }
 
-/// The environment the target's children run with, as far as this process knows it: the target's
-/// own variables over fastgate's.
-pub(crate) fn environment(own: &BTreeMap<String, String>) -> BTreeMap<String, String> {
-    std::env::vars_os()
-        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
-        .chain(own.clone())
+/// The environment the target's children run with, as its launcher gives it to them: strict mode
+/// and the tidied `PATH` included, so the build reads what the key read. A variable that is not
+/// UTF-8 is left out; the key keeps no pass of a target that has one.
+pub(crate) fn environment(launcher: &Launcher) -> BTreeMap<String, String> {
+    let all = launcher.tool_environment(|_| true).into_iter();
+    all.filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)))
         .collect()
 }
 
