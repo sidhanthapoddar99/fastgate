@@ -129,14 +129,21 @@ fn a_file_behind_a_link_that_leaves_the_checkout_leaves_no_pass() {
 }
 
 #[test]
-fn a_link_or_a_file_behind_it_that_the_key_does_not_hold_leaves_no_pass() {
+fn a_link_the_key_holds_keeps_the_pass_and_one_it_does_not_hold_leaves_none() {
     let project = Project::new();
     project.write("web/one/b.ts", "export {}\n");
+    project.write("web/two/b.ts", "export const one = 1;\n");
     project.write("shared/c.ts", "export {}\n");
     project.write(".git/info/exclude", "shared/gen\n");
     project.link("../shared/gen", "../web/one");
     project.reads("../shared/gen/b.ts");
-    never_kept(&project, "ts", "the tool read `shared/gen`");
+    // The key holds the ignored link by its text, and the file it leads to where it lies.
+    project.settled("ts", "an ignored link and the file behind it");
+    project.write("web/one/b.ts", "export const one = 1;\n");
+    project.settled("ts", "the file behind the link");
+    // The same content behind another folder: only the link's text tells.
+    project.link("../shared/gen", "../web/two");
+    project.settled("ts", "the link leads elsewhere");
     let config = fs::read_to_string(project.root().join("fastgate.toml")).unwrap();
     let config = format!("[cache]\nexclude = ['gen']\n{config}");
     project.write("fastgate.toml", &config);
