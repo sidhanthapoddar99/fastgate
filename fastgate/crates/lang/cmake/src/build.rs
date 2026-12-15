@@ -184,10 +184,18 @@ impl Builder<'_> {
         }
         record.files = seen;
         let asked = match &record.asked {
-            Some(asked) if configure != Configure::FreshCache => asked.configure(self.ctx.root),
+            Some(asked) if configure != Configure::FreshCache => {
+                asked.configure(self.ctx.root, self.promise().as_ref())
+            }
             _ => Ok(Configure::Again),
         };
         Ok(configure.max(asked.map_err(|why| self.fault(why))?))
+    }
+
+    /// The project's promise of what the programs its configure starts read, `None` when it makes
+    /// none.
+    fn promise(&self) -> Option<asked::Promise> {
+        asked::promise(self.ctx.root)
     }
 
     fn configure(
@@ -252,7 +260,7 @@ impl Builder<'_> {
             None => Ok(()),
         };
         record.asked = read
-            .and_then(|()| Asked::read(&trace, &own, started, before))
+            .and_then(|()| Asked::read(&trace, &own, started, before, self.promise().as_ref()))
             .ok();
         let _ = std::fs::remove_file(&trace);
         if let (Err(Stop::Unbuilt(why)), Some(_)) = (&configured, self.sharing) {

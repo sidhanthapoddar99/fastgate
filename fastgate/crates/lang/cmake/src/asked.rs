@@ -2,7 +2,10 @@
 //! a file it looks for, the names a pattern finds, and all that a program it starts may read. A
 //! change there calls for a new configure, which neither Make nor Ninja would ask for.
 
+mod promise;
 mod trace;
+
+pub(crate) use promise::{Promise, load as promise};
 
 use crate::changes::{Configure, Moment, Stamp, walk};
 use serde::{Deserialize, Serialize};
@@ -39,8 +42,12 @@ pub(crate) struct Asked {
     files: BTreeMap<String, Option<Stamp>>,
     /// The hash of the names below a folder, and whether those of its folders count too.
     names: BTreeMap<String, (bool, String)>,
-    /// The hash of the whole checkout, when a program that the project starts was pointed at it.
+    /// The hash of the whole checkout, or of what `promise` names, when a program that the project
+    /// starts was pointed at it.
     tree: Option<String>,
+    /// What the project promised such programs read, when it did.
+    #[serde(default)]
+    promise: Option<Promise>,
     /// The files that the call wrote itself, which `tree` leaves out.
     written: BTreeSet<PathBuf>,
 }
@@ -70,6 +77,7 @@ impl Asked {
         own: &Own<'_>,
         started: Moment,
         mut before: Tree,
+        promise: Option<&Promise>,
     ) -> Result<Self, String> {
         let seen = trace::read(trace, own.root, own.cmake)?;
         let mut asked = Self::default();
@@ -90,14 +98,19 @@ impl Asked {
         }
         if seen.starts {
             before.retain(|path, _| !seen.written.contains(path));
-            asked.tree = Some(hash_tree(&before));
+            asked.tree = Some(promise::hash(&before, own.root, promise));
+            asked.promise = promise.cloned();
             asked.written = seen.written;
         }
         Ok(asked)
     }
 
     /// What the files as they are now ask of the next configure call.
-    pub(crate) fn configure(&self, root: &Path) -> Result<Configure, String> {
+    pub(crate) fn configure(
+        &self,
+        root: &Path,
+        promise: Option<&Promise>,
+    ) -> Result<Configure, String> {
         let moved = |(path, then): (&String, &Option<Stamp>)| Stamp::of(Path::new(path)) != *then;
         // The cache keeps what the project set from the old contents.
         if self.files.iter().any(moved) {
@@ -110,9 +123,13 @@ impl Asked {
             return Ok(Configure::Again);
         }
         if let Some(then) = &self.tree {
+            // What the project promises now is what the next call's programs may read.
+            if self.promise.as_ref() != promise {
+                return Ok(Configure::Again);
+            }
             let mut now = tree(root)?;
             now.retain(|path, _| !self.written.contains(path));
-            if hash_tree(&now) != *then {
+            if promise::hash(&now, root, promise) != *then {
                 return Ok(Configure::Again);
             }
         }
@@ -150,7 +167,7 @@ fn names(folder: &Path, deep: bool) -> String {
     fastgate_base::hex::encode(hash.finalize())
 }
 
-fn hash_tree(tree: &Tree) -> String {
+pub(super) fn hash_tree(tree: &Tree) -> String {
     let mut hash = Sha256::new();
     for (path, stamp) in tree {
         hash.update(path.as_os_str().as_encoded_bytes());

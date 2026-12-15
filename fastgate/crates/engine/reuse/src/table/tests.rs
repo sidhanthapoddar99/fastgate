@@ -152,3 +152,26 @@ fn a_glob_that_matches_no_tracked_file_is_an_error() {
         "{faults:?}"
     );
 }
+
+#[test]
+fn a_cmake_table_names_what_its_configure_starts_read() {
+    let table = parse("[cmake]\n\"(configure)\" = { reads = [\"scripts\"], looks = [\"a.h\"] }\n\"t\" = [\"x\"]\n")
+        .expect("a table");
+    let cmake = table.section(Language::Cmake).expect("a cmake section");
+    let configure = cmake.configure().expect("the configure entry");
+    assert_eq!(
+        (configure.reads.clone(), configure.looks.clone()),
+        (vec!["scripts".to_owned()], vec!["a.h".to_owned()])
+    );
+    let globs = super::Globs::new(&configure.reads).expect("globs");
+    assert!(globs.matches("scripts/gen.py") && globs.matches("scripts/a/b.txt"));
+    assert!(!globs.matches("src/scripts.c"));
+    assert!(
+        parse("[cmake]\n\"t\" = [\"x\"]\n")
+            .expect("a table")
+            .section(Language::Cmake)
+            .expect("cmake")
+            .configure()
+            .is_none()
+    );
+}

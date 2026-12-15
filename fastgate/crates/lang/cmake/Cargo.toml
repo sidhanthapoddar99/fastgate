@@ -11,6 +11,7 @@ fastgate-base.workspace = true
 fastgate-diag.workspace = true
 fastgate-exec.workspace = true
 fastgate-run.workspace = true
+fastgate-reuse.workspace = true
 fastgate-workspace.workspace = true
 quick-xml.workspace = true
 serde.workspace = true

@@ -751,6 +751,7 @@ dependencies = [
  "fastgate-base",
  "fastgate-diag",
  "fastgate-exec",
+ "fastgate-reuse",
  "fastgate-run",
  "fastgate-workspace",
  "quick-xml",
@@ -906,6 +907,7 @@ version = "0.0.0"
 dependencies = [
  "fastgate-base",
  "fastgate-diag",
+ "globset",
  "sha2",
  "tempfile",
  "toml",

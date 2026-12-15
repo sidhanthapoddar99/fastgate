@@ -8,7 +8,10 @@
 //! "*" = { looks = [".insta.yaml"] }
 //! ```
 //!
-//! `reads` count by content, `looks` only by whether something is there. The table is the one
+//! `reads` count by content, `looks` only by whether something is there. In `[cmake]`, the entry
+//! `"(configure)"` names what the programs a configure starts in the checkout read, such as a
+//! script that generates sources; no CMake target can have that name.
+//! The table is the one
 //! promise this crate relies on: a file a program reads and the table leaves out can change without
 //! the program running again. So a table that cannot be read is an error, never an empty table.
 
@@ -26,6 +29,9 @@ pub const FILE: &str = ".fastgate/reads.toml";
 
 /// The longest table read: far above any real one, and small enough to read at every run.
 const MAX_BYTES: usize = 1024 * 1024;
+
+/// The name of the `[cmake]` entry for what the programs a configure starts read.
+pub const CONFIGURE: &str = "(configure)";
 
 /// A glob that names every file, for a program whose reads nobody can list.
 pub const EVERYTHING: &str = "**";
@@ -144,20 +150,45 @@ impl Table {
 
 /// Whether `glob`, or every file below the folder it names, matches one of `paths`.
 fn matches_any(glob: &str, paths: &[String]) -> bool {
-    let below = format!("{}/**", glob.trim_end_matches('/'));
-    let compiled = [glob, below.as_str()]
-        .into_iter()
-        .filter_map(|glob| fastgate_base::glob::path(glob).ok())
-        .map(|glob| glob.compile_matcher())
-        .collect::<Vec<_>>();
-    paths
-        .iter()
-        .any(|path| compiled.iter().any(|glob| glob.is_match(path)))
+    Globs::new(&[glob]).is_ok_and(|globs| paths.iter().any(|path| globs.matches(path)))
+}
+
+/// The files that `reads` globs name: each file a glob matches, and each file below a folder a
+/// glob names.
+pub struct Globs {
+    matchers: Vec<globset::GlobMatcher>,
+}
+
+impl Globs {
+    pub fn new(globs: &[impl AsRef<str>]) -> Result<Self, String> {
+        let mut matchers = Vec::new();
+        for glob in globs {
+            let glob = glob.as_ref();
+            let below = format!("{}/**", glob.trim_end_matches('/'));
+            for pattern in [glob, below.as_str()] {
+                let compiled = fastgate_base::glob::path(pattern)
+                    .map_err(|why| format!("`{glob}` is no glob: {why}"))?;
+                matchers.push(compiled.compile_matcher());
+            }
+        }
+        Ok(Self { matchers })
+    }
+
+    /// Whether `path`, relative to the project's folder with `/` between its parts, is named.
+    pub fn matches(&self, path: &str) -> bool {
+        self.matchers.iter().any(|glob| glob.is_match(path))
+    }
 }
 
 impl Section {
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// The `[cmake]` entry for what the programs a configure starts read, when the table has one.
+    pub fn configure(&self) -> Option<&Entry> {
+        let name = Selector::Package(CONFIGURE.to_owned());
+        self.entries.iter().find(|entry| entry.program == name)
     }
 
     /// Every glob that any program reads.

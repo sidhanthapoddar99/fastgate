@@ -159,10 +159,75 @@ fn what_the_call_wrote_itself_does_not_ask_for_the_next_one() {
         build: &dir.path().join("build"),
         cmake: None,
     };
-    let asked = Asked::read(&trace, &own, started, before).expect("an answer");
-    assert_eq!(asked.configure(&root), Ok(Configure::Keep));
+    let asked = Asked::read(&trace, &own, started, before, None).expect("an answer");
+    assert_eq!(asked.configure(&root, None), Ok(Configure::Keep));
     fs::write(&edited, "22").expect("an edit");
-    assert_eq!(asked.configure(&root), Ok(Configure::Again));
+    assert_eq!(asked.configure(&root, None), Ok(Configure::Again));
     fs::write(&made, "22").expect("an edit");
-    assert_eq!(asked.configure(&root), Ok(Configure::FreshCache));
+    assert_eq!(asked.configure(&root, None), Ok(Configure::FreshCache));
+}
+
+/// A program the configure starts in the checkout may read any file there, unless the project
+/// promises in its reads table what such programs read.
+#[test]
+fn a_program_pointed_at_the_checkout_reads_what_the_project_promises() {
+    let dir = folder();
+    let root = dir.path().join("project");
+    for folder in ["scripts", "src"] {
+        fs::create_dir_all(root.join(folder)).expect("a folder");
+    }
+    let (data, source, look) = (
+        root.join("scripts/data.txt"),
+        root.join("src/a.c"),
+        root.join("config.h"),
+    );
+    fs::write(&data, "1").expect("a file");
+    fs::write(&source, "1").expect("a file");
+    let place = root.display().to_string();
+    let lines = [(
+        "CMakeLists.txt",
+        1,
+        "execute_process",
+        &[
+            "COMMAND",
+            "python3",
+            "scripts/gen.py",
+            "WORKING_DIRECTORY",
+            place.as_str(),
+        ][..],
+    )];
+    assert!(seen(&root, &lines).starts);
+    let trace = root.join("trace.json");
+    let own = Own {
+        root: &root,
+        build: &dir.path().join("build"),
+        cmake: None,
+    };
+    let promise = Promise {
+        reads: vec!["scripts/**".into()],
+        looks: vec!["config.h".into()],
+    };
+    let read = |promise: Option<&Promise>| {
+        let before = tree(&root).expect("the files");
+        Asked::read(&trace, &own, crate::changes::now(), before, promise).expect("an answer")
+    };
+    let (narrow, whole) = (read(Some(&promise)), read(None));
+    let promised = |asked: &Asked| asked.configure(&root, Some(&promise));
+    assert_eq!(promised(&narrow), Ok(Configure::Keep));
+    fs::write(&source, "22").expect("an edit");
+    assert_eq!(promised(&narrow), Ok(Configure::Keep));
+    assert_eq!(whole.configure(&root, None), Ok(Configure::Again));
+    fs::write(&look, "").expect("a file");
+    assert_eq!(promised(&narrow), Ok(Configure::Again));
+    fs::remove_file(&look).expect("no file");
+    assert_eq!(promised(&narrow), Ok(Configure::Keep));
+    // Another promise, or none, is no answer for the old one.
+    let other = Promise {
+        reads: vec!["scripts/*.py".into()],
+        looks: Vec::new(),
+    };
+    assert_eq!(narrow.configure(&root, Some(&other)), Ok(Configure::Again));
+    assert_eq!(narrow.configure(&root, None), Ok(Configure::Again));
+    fs::write(&data, "22").expect("an edit");
+    assert_eq!(promised(&narrow), Ok(Configure::Again));
 }

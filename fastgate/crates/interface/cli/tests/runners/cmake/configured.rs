@@ -86,6 +86,41 @@ fn a_file_that_a_started_program_reads_counts() {
     sees(&project, "value.local", "10", "11");
 }
 
+/// A program that the configure starts in the checkout may read any file there, so every edit
+/// configures again, unless the project promises in its reads table what such programs read.
+#[test]
+fn a_promise_of_what_a_started_program_reads_spares_the_configure_after_other_edits() {
+    let started =
+        "execute_process(COMMAND sh \"${CMAKE_SOURCE_DIR}/value.sh\" OUTPUT_VARIABLE VALUE)";
+    let Some(project) = project(started) else {
+        return;
+    };
+    project.write("value.sh", "cat \"$(dirname \"$0\")/value.local\"\n");
+    project.write("value.local", "10");
+    passes(&project.run(&["c"]));
+    let check = project.folders()[0].join("build/CMakeFiles/cmake.check_cache");
+    let written = || fs::metadata(&check).and_then(|file| file.modified()).ok();
+    let configures = |edit: &str| {
+        project.write("notes.txt", edit);
+        let before = written();
+        passes(&project.run(&["c", "--no-cache"]));
+        written() != before
+    };
+    assert!(configures("1"), "with no promise, any edit may matter");
+    project.write(
+        ".fastgate/reads.toml",
+        "[cmake]\n\"(configure)\" = [\"value.local\"]\n",
+    );
+    assert!(configures("22"), "a new promise is a new answer");
+    assert!(
+        !configures("333"),
+        "configured again for a file nothing promised reads"
+    );
+    project.write("value.local", "11");
+    let (doc, exit) = project.run(&["c"]);
+    assert_eq!(exit, 1, "{doc:#}");
+}
+
 #[test]
 fn an_ignored_file_that_comes_or_goes_counts() {
     for read in [

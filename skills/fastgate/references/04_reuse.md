@@ -164,6 +164,20 @@ Every other file counts by its name alone, as for Rust. A module from the module
 - A target keeps no pass while `GOFLAGS` asks Go to stamp the tests with the Git state, with `-buildvcs` or `-buildvcs=true`, because a commit or an edit anywhere changes what the tests see.
 - A target that builds C or assembly code runs every time, but after an edit to a header outside the package's folder Go may still build with the old one, so a run that passes does not show that the new header builds. `--no-cache` compiles the person's own and released packages with C or assembly again, but not Go's own, such as `os/user` under a `CC` with `-I`.
 
+### A CMake configure
+
+CMake configures again when a file its configure read has changed. Its trace names the files that the project's own commands read, but not those a program read that the configure started in the checkout, such as `execute_process(COMMAND python3 scripts/generate.py)`. Such a program could read any file there, so every edit anywhere in the checkout configures again. The `"(configure)"` entry of a `[cmake]` section says what those programs read:
+
+```toml
+# .fastgate/reads.toml
+[cmake]
+"(configure)" = { reads = ["scripts/**", "include/config.h"], looks = ["framework/.git"] }
+```
+
+- Only an edit to a file the `reads` globs name, or something coming or going at a `looks` path, then configures again, beside the files CMake's own commands read, which always count.
+- The entry speaks for every configure of the project. Adding, changing or removing it configures again once.
+- Without the entry, or with a table that cannot be read, every file counts, as before. `reads = ["**"]` says the same in the table.
+
 The table is a promise, like `cache-inputs = "declared"`: a file that a test reads and the table leaves out can change, and the target keeps its pass. Find the readers as `02_config.md` § Which packages a changed data file runs says. fastgate checks the promise three ways:
 
 - `fastgate check` stops with FG4016 on an entry that names a package or a program that no Rust target's workspace has, or a glob that matches no tracked file. It warns with FG4016 about each package that needs an entry of its own and has none, and about Rust targets that run doctests, which it never narrows.
