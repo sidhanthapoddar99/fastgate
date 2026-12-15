@@ -20,26 +20,6 @@
     }
   },
   {
-    "repo": "vite",
-    "tools": [
-      "fastgate-long"
-    ],
-    "scenarios": [
-      "cold",
-      "unchanged",
-      "leaf-edit",
-      "shared-edit",
-      "fresh-worktree"
-    ],
-    "samples": {
-      "cold": 3,
-      "unchanged": 3,
-      "leaf-edit": 3,
-      "shared-edit": 3,
-      "fresh-worktree": 3
-    }
-  },
-  {
     "repo": "pydantic",
     "tools": [
       "fastgate-long"

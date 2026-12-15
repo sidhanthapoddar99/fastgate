@@ -24,7 +24,6 @@ SECONDS = {
     "prometheus": [(3.6, 0.55), (7.5, 9.2), (103, 99.5), (97.9, 55.8), (274, 214), (175, 167)],
     "pydantic": [(74.1, 0.17), (74.3, 21.3), (74.1, 21.2), (90.0, 27.9), (95.3, 61.7), (89.5, 39.8)],
     "elysia": [(3.5, 0.09), (3.5, 1.5), (3.5, 1.5), (3.4, 1.5), FAILED, (3.6, 1.6)],
-    "vite": [(3.3, 0.20), (3.3, 4.0), (3.3, 3.9), (3.9, 4.6), FAILED, (3.9, 4.6)],
     "metro": [(12.7, 0.09), (12.8, 13.1), (12.7, 13.2), (19.8, 20.3), (58.3, 81.5), (19.7, 20.1)],
     "Polly": [(37.5, 0.07), (39.9, 42.2), (102, 106), (107, 105), (288, 385), (115, 108)],
     "mbedtls": [(13.6, 0.11), (13.6, 15.7), (26.2, 34.3), (27.0, 32.8), (71.9, 99.0), (27.2, 36.1)],
@@ -147,7 +146,8 @@ def draw_seconds(c):
            text(28, 61, 14, c["soft"], "Further left is better. Each line to the right is ten times longer. 8-core server."),
            f'<circle cx="618" cy="33" r="5.5" fill="{c["other"]}"/>', text(630, 38, 14, c["soft"], "own command"),
            f'<circle cx="752" cy="33" r="5.5" fill="{c["ours"]}"/>', text(764, 38, 14, c["soft"], "fastgate")]
-    row_height, panel, names, plot = 21, 290, 88, 196
+    row_height, names, plot = 21, 88, 196
+    panel = 80 + row_height * len(SECONDS)  # the rows, then the axis and the gap to the next panel
     low, high = log10(0.05), log10(1000)
     for index, situation in enumerate(SITUATIONS):
         x0, y0 = 28 + (index % 2) * 424, 98 + (index // 2) * panel
