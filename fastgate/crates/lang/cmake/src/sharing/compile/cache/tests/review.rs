@@ -180,3 +180,23 @@ fn a_header_file_object_is_the_same_with_and_without_the_store() {
         fs::read(build.join("main.o")).expect("the bare object")
     );
 }
+
+/// A second review: a searched folder that is a link, pointed during the compile at an older
+/// folder that holds a header of the same name.
+#[test]
+fn a_linked_folder_pointed_elsewhere_during_the_compile_is_not_kept() {
+    let main = light(NUMBER);
+    let setup = |lab: &Lab, tree: &str| {
+        let root = lab.path(&format!("trees/{tree}"));
+        fs::remove_dir(root.join("near")).expect("near goes");
+        fs::create_dir(root.join("near_old")).expect("an empty folder");
+        write(&root.join("near_new/x.h"), "#define X 2\n");
+        symlink("near_old", root.join("near")).expect("near links to near_old");
+    };
+    let moved = |lab: &Lab, tree: &str| {
+        let near = lab.path(&format!("trees/{tree}/near"));
+        fs::remove_file(&near).expect("the link goes");
+        symlink("near_new", &near).expect("near links to near_new");
+    };
+    race(&main, &setup, "ln -sfn near_new near", &moved);
+}

@@ -94,3 +94,19 @@ fn a_folder_on_the_way_to_a_file_is_still_listed_when_it_gets_a_new_entry() {
     fs::write(near.join("x.h"), "").expect("a new header");
     assert!(settled.listing(&near).is_err());
 }
+
+#[test]
+fn a_linked_folder_pointed_elsewhere_is_no_settled_listing() {
+    let dir = tempfile::tempdir().expect("a folder");
+    for sub in ["old", "new"] {
+        fs::create_dir(dir.path().join(sub)).expect("a folder");
+    }
+    let link = dir.path().join("near");
+    std::os::unix::fs::symlink("old", &link).expect("a link");
+    let at = moment(dir.path());
+    assert!(Settled::since(at).listing(&link).is_ok());
+    fs::remove_file(&link).expect("the link goes");
+    std::os::unix::fs::symlink("new", &link).expect("another link");
+    assert!(Settled::since(at).listing(&link).is_err());
+    assert!(Settled::since(at).listing(&link.join("gone")).is_err());
+}

@@ -85,8 +85,9 @@ impl Settled {
         Ok(leads)
     }
 
-    /// The entries of `folder` stayed as they were, or, for a folder that is not there, those of the
-    /// nearest folder above it that is.
+    /// The entries of `folder` and every link on the way to it stayed as they were, or, for a
+    /// folder that is not there, those of the nearest folder above it that is. The folder lies on
+    /// a local file system.
     pub(crate) fn listing(&mut self, folder: &Path) -> Result<(), String> {
         let mut at = folder;
         while fs::metadata(at).is_err() {
@@ -97,6 +98,8 @@ impl Settled {
             };
         }
         if self.listed.insert(at.join("")) {
+            // A link to the folder answers too: pointed elsewhere, it lists other entries.
+            self.way(at)?;
             self.settled(at)?;
         }
         Ok(())
@@ -122,8 +125,9 @@ impl Settled {
         self.moment
     }
 
-    fn settled(&self, at: &Path) -> Result<(), String> {
+    fn settled(&mut self, at: &Path) -> Result<(), String> {
         let meta = fs::metadata(at).map_err(|why| self.why(at, &why))?;
+        self.local(at, std::os::unix::fs::MetadataExt::dev(&meta))?;
         match Identity::of(&meta).settled(self.moment) {
             true => Ok(()),
             false => Err(format!("{} changed while it was compiled", at.display())),
