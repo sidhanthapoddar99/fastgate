@@ -5,3 +5,5 @@
 pub(crate) mod census;
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(crate) mod gate;
+#[cfg(windows)]
+pub(crate) mod telemetry;

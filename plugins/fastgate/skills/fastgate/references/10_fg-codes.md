@@ -22,6 +22,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG6024 | 3 | a program could not start | Install the tool that the cause names. When the cause names a version manager's stand-in, set the tool's version there |
 | FG6024 | 3 | `--log` names a path outside the home's `logs/` folder | Leave `--log` out, or name a path below that folder |
 | FG6024 | 0 | a warning about scratch folders of other runs | Nothing. The next run tries to remove them again |
+| FG6027 | 3 | a producer left a process running on Windows | Check the image and parent PID in the log. Make the command wait for its children. fastgate ends and logs a lone MSVC telemetry helper only when it can verify that the same build’s `link.exe` started `vctip.exe` and the Job then emptied |
 | FG6031 | 3 | fastgate cannot start its memory guard | In CI, follow `09_wiring.md` § In CI. On a person's machine, ask the user, because user systemd is broken there |
 | FG6036 | 3 | a file of a reused target changed during the run | `04_reuse.md` § How fastgate checks itself |
 | FG8011 | 3 | `the gate could not lock the checkout` | Another gate or run works in this checkout. Wait for it to end |

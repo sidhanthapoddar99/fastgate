@@ -206,6 +206,17 @@ fn a_member_still_running_after_its_leader_is_killed_not_counted_retired() {
     let retired = home.retire(vec![exited], Sharing::Exclusive);
     let took = at.elapsed();
     assert_eq!(retired.retire, Retire::Killed, "{retired:?}");
+    let parent = placed.lock().unwrap().expect("placed");
+    let image = std::env::current_exe().expect("the test binary");
+    let image = image.file_name().unwrap().to_string_lossy();
+    let note = retired.fault.as_deref().expect("the surviving process");
+    assert!(
+        note.contains(&format!(
+            "{image} (PID {}, parent PID {parent})",
+            sleeper.pid
+        )),
+        "{note}"
+    );
     // The Job stops counting a terminated process a moment before the process itself reads as
     // ended, so its end is awaited rather than read once.
     let at_once = sleeper.alive() == Alive::Yes;

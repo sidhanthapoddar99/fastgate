@@ -47,7 +47,7 @@ pub(super) fn parent_pid() -> io::Result<Option<u32>> {
 }
 
 /// One reading of the process list: each process's ID, its parent's and its program's file name.
-pub(super) struct Processes(Vec<(u32, u32, String)>);
+pub(super) struct Processes(pub(super) Vec<(u32, u32, String)>);
 
 impl Processes {
     pub(super) fn now() -> io::Result<Self> {

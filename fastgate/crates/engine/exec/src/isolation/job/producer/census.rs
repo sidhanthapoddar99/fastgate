@@ -129,3 +129,28 @@ mod tests {
         assert_eq!(retired.fault.as_deref(), Some("no access"));
     }
 }
+
+/// A parent name is supplied only after proving its identity and membership.
+#[cfg(any(windows, test))]
+pub(crate) fn telemetry_only(count: u32, child: &str, parent: Option<&str>) -> bool {
+    count == 1
+        && child.eq_ignore_ascii_case("vctip.exe")
+        && parent.is_some_and(|name| name.eq_ignore_ascii_case("link.exe"))
+}
+
+#[cfg(test)]
+mod telemetry_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_single_telemetry_child_of_a_proved_job_linker_is_disposable() {
+        let link = Some("link.exe");
+        let tip = "VCTIP.EXE";
+        assert!(!telemetry_only(1, tip, Some("cargo.exe")));
+        assert!(!telemetry_only(1, "helper.exe", link));
+        assert!(!telemetry_only(2, tip, link));
+        assert!(!telemetry_only(1, tip, None));
+        assert!(!telemetry_only(0, tip, link));
+        assert!(telemetry_only(1, tip, link));
+    }
+}

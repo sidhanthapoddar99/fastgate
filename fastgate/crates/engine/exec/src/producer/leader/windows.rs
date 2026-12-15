@@ -3,11 +3,13 @@
 //! shows the tree gone and the leader is released.
 
 use super::{Ending, Leader, LeaderOs};
-use crate::isolation::job::JobChild;
+use crate::isolation::job::{JobChild, producer::telemetry::Watch};
+use std::sync::Arc;
 
 /// A started producer's process, held open until it is reaped.
 pub(crate) struct JobLeader {
     child: JobChild,
+    watch: Option<Arc<Watch>>,
 }
 
 impl From<JobLeader> for Leader {
@@ -19,9 +21,9 @@ impl From<JobLeader> for Leader {
 }
 
 /// The leader of a producer already let run.
-impl From<JobChild> for Leader {
-    fn from(child: JobChild) -> Self {
-        JobLeader { child }.into()
+impl Leader {
+    pub(crate) fn in_job(child: JobChild, watch: Option<Arc<Watch>>) -> Self {
+        JobLeader { child, watch }.into()
     }
 }
 
@@ -32,6 +34,9 @@ impl JobLeader {
 
     /// Blocks until the leader ended, leaving its handle open.
     pub(super) fn wait_ended(&self) -> Result<Ending, String> {
+        if let Some(watch) = &self.watch {
+            watch.until_exit(self.id());
+        }
         self.child
             .wait()
             .map(exit_code)

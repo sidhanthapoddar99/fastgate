@@ -199,6 +199,32 @@ impl Home {
         each_arm!(&self.os, arm => arm.retire(exited, sharing))
     }
 
+    /// Only launchers with a target log can report a retired MSVC helper.
+    /// Probes and individual test cases keep ordinary retirement.
+    pub fn for_launcher(self) -> Self {
+        #[cfg(windows)]
+        {
+            let HomeOs::Job(mut home) = self.os;
+            home.watch_linkers();
+            Self {
+                os: HomeOs::Job(home),
+            }
+        }
+        #[cfg(not(windows))]
+        self
+    }
+
+    /// The last helper a backend recognized and ended without losing any work.
+    pub fn take_retirement_note(&self) -> Option<String> {
+        #[cfg(windows)]
+        {
+            let HomeOs::Job(home) = &self.os;
+            home.watch.as_ref()?.take_note()
+        }
+        #[cfg(not(windows))]
+        None
+    }
+
     /// What the home measured of its producers.
     pub fn sample(&self) -> Sample {
         each_arm!(&self.os, arm => arm.sample())

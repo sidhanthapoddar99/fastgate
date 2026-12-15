@@ -151,6 +151,10 @@ pub(in crate::isolation) fn create_job(
 }
 
 impl Unit {
+    pub(crate) fn producer_job(&self) -> &Arc<Job> {
+        &self.job_unit().job
+    }
+
     fn job_unit(&self) -> &JobUnit {
         match &self.os {
             Os::Job(unit) => unit,

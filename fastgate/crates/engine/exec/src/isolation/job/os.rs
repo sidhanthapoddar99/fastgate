@@ -101,7 +101,7 @@ impl Job {
         }
     }
 
-    fn accounting(&self) -> io::Result<BasicAccountingInformation> {
+    pub(crate) fn accounting(&self) -> io::Result<BasicAccountingInformation> {
         job::query_information_job_object::<BasicAccountingInformation>(&self.handle())
             .map_err(os_error)
     }

@@ -9,7 +9,7 @@ mod start;
 use super::super::{Cpu, Exited, Gate, Placement, Producer, Retired, Sample, Sharing, Spec};
 use super::HomeOs;
 use crate::isolation::job::Driver;
-use crate::isolation::job::producer::census;
+use crate::isolation::job::producer::{census, telemetry::Watch};
 use crate::isolation::spec::{Level, UnitSpec};
 use crate::isolation::stop::StopStep;
 use crate::isolation::{Backend, Unit};
@@ -89,6 +89,8 @@ pub(crate) struct JobHome {
     unit: Result<Arc<Unit>, String>,
     /// A case home's target, whose Job the case's nests in.
     outer: Option<Arc<Unit>>,
+    /// Builds can run in a standalone launcher or a target. Cases stay strict.
+    pub(super) watch: Option<Arc<Watch>>,
     grace: Duration,
 }
 
@@ -135,6 +137,7 @@ impl JobHome {
         };
         Some(Self {
             unit: nested(run, level, Instant::now() + MAKE).map(held),
+            watch: None,
             outer: None,
             grace,
         })
@@ -154,8 +157,15 @@ impl JobHome {
                 Instant::now() + MAKE,
             )
             .map(held),
+            watch: None,
             outer: None,
             grace,
+        }
+    }
+
+    pub(super) fn watch_linkers(&mut self) {
+        if let Ok(unit) = &self.unit {
+            self.watch = Some(Watch::new(unit.producer_job()));
         }
     }
 
@@ -173,6 +183,7 @@ impl JobHome {
     pub(super) fn unmade(why: &str) -> Self {
         Self {
             unit: Err(why.to_owned()),
+            watch: None,
             outer: None,
             grace: Duration::ZERO,
         }
@@ -187,6 +198,7 @@ impl JobHome {
         Ok(Self {
             unit: Ok(held(nested(target, Level::Case(index), deadline)?)),
             outer: Some(Arc::clone(target)),
+            watch: None,
             grace: self.grace,
         })
     }
@@ -203,7 +215,7 @@ impl JobHome {
         let unit = self.unit().map_err(|why| {
             fastgate_diag::Diagnostic::error(&fastgate_diag::codes::run::CANNOT_START, why).boxed()
         })?;
-        start::start(unit, self.outer.as_deref(), spec, gate)
+        start::start(unit, self.outer.as_deref(), spec, gate, self.watch.clone())
     }
 
     pub(super) fn kill(&self) -> Result<(), String> {
@@ -218,13 +230,22 @@ impl JobHome {
             .into_iter()
             .filter_map(|leader| crate::producer::reap(leader).err())
             .collect();
+        if faults.is_empty()
+            && let Some(watch) = &self.watch
+        {
+            let _ = watch.finish();
+        }
+        let mut leftover = None;
         let mut retired = match self.unit() {
             Ok(unit) => census::retire(
                 &mut || {
                     unit.active()
                         .map_err(|e| format!("the Job's processes could not be counted: {e}"))
                 },
-                &mut || self.kill(),
+                &mut || {
+                    leftover = Watch::leftovers(unit.producer_job());
+                    self.kill()
+                },
                 self.grace,
                 census::AFTER_KILL,
             ),
@@ -238,6 +259,7 @@ impl JobHome {
             retired.retire = Retire::Unknown;
         }
         faults.extend(retired.fault.take());
+        faults.extend(leftover);
         if retired.retire == Retire::Unknown {
             owned::block_launches();
         }

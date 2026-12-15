@@ -18,6 +18,13 @@ mod macos;
 #[cfg(windows)]
 mod windows;
 
+/// One Toolhelp snapshot of process IDs, recorded parent IDs and image names.
+/// The IDs alone do not prove ancestry. A caller must also check process lifetimes.
+#[cfg(windows)]
+pub fn windows_processes() -> io::Result<Vec<(u32, u32, String)>> {
+    Ok(windows::Processes::now()?.0)
+}
+
 #[cfg(target_os = "linux")]
 use linux as os;
 #[cfg(target_os = "macos")]

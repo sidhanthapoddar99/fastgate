@@ -4,11 +4,13 @@
 use super::super::super::{Gate, Producer, Stream, texts::not_started};
 use crate::isolation::Unit;
 use crate::isolation::job::producer::gate::{self, Suspended};
+use crate::isolation::job::producer::telemetry::Watch;
 use crate::isolation::job::{JobChild, Plan};
 use crate::process::owned::{self, WorkPhase};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use std::io;
 use std::path::Path;
+use std::sync::Arc;
 
 /// A producer created suspended, not yet let run.
 struct Held {
@@ -39,6 +41,7 @@ pub(super) fn start(
     outer: Option<&Unit>,
     spec: &crate::producer::Spec<'_>,
     gate: &mut Gate<'_>,
+    watch: Option<Arc<Watch>>,
 ) -> fastgate_diag::Result<Producer> {
     let (program, args) = spec.argv.split_first().ok_or_else(|| {
         Diagnostic::error(&code::CANNOT_START, "the producer has no executable").boxed()
@@ -65,7 +68,7 @@ pub(super) fn start(
     let mut held = Held { child };
     gate::open(&mut held, deadline, gate.check, &mut *gate.placed, &fault)?;
     Ok(Producer {
-        leader: held.child.into(),
+        leader: crate::producer::Leader::in_job(held.child, watch),
         out,
         err,
     })

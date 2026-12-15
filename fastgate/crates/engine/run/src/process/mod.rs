@@ -207,7 +207,7 @@ impl Launcher {
             log_path,
             file_markers: None,
             redactor,
-            home: Home::own(slice, launcher_grace()),
+            home: Home::own(slice, launcher_grace()).for_launcher(),
             grace: launcher_grace(),
             forced: AtomicBool::new(false),
             starts: AtomicU32::new(0),
@@ -260,7 +260,7 @@ impl Launcher {
     /// gives one: the same slice the launcher was made with, or a test build's fake unit.
     pub(crate) fn in_unit(mut self, run: Option<&Unit>, index: usize, part: Option<usize>) -> Self {
         if let Some(home) = Home::target(run, index, part, self.grace) {
-            self.home = home;
+            self.home = home.for_launcher();
         }
         self
     }
@@ -591,6 +591,9 @@ impl Launcher {
             let charges = lock(&self.charges);
             self.home.settle(exited, sharing, charges.window())
         };
+        if let Some(note) = self.home.take_retirement_note() {
+            self.note(&note);
+        }
         for why in settled.faults {
             self.fault(Diagnostic::error(&code::INTERRUPTED, why));
         }
