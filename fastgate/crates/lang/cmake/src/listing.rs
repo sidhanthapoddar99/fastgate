@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// The group of a test whose command is not a program the project builds, such as a script.
 const NO_PROGRAM: &str = "ctest";
@@ -224,6 +224,28 @@ impl Tests {
             }
             all.extend(more);
         }
+    }
+
+    /// The folder CTest runs the test in. `None` for a test it does not list one for.
+    pub(crate) fn folder(&self, id: &CaseId) -> Option<PathBuf> {
+        let (test, _) = self.find(id)?;
+        test.property("WORKING_DIRECTORY")?
+            .as_str()
+            .map(PathBuf::from)
+    }
+
+    /// Whether a test of `ids` runs after a test outside them, or needs a fixture that one
+    /// outside them sets up, so it may read what that one left.
+    pub(crate) fn needs_others(&self, ids: &BTreeSet<&CaseId>) -> bool {
+        let (here, others): (Vec<_>, Vec<_>) =
+            self.tests.iter().partition(|(_, id)| ids.contains(id));
+        here.iter().any(|(test, _)| {
+            let fixtures = test.words("FIXTURES_REQUIRED");
+            others.iter().any(|(other, _)| {
+                let sets_up = other.words("FIXTURES_SETUP");
+                test.after(other) || sets_up.iter().any(|fixture| fixtures.contains(fixture))
+            })
+        })
     }
 
     /// Whether a failure of the test may come from one beside it. The project itself may keep every

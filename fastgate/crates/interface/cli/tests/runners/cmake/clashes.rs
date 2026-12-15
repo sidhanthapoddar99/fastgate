@@ -32,8 +32,9 @@ static int test(const char *name) {
     if (!strncmp(name, "fail", 4)) return 1;
     if (!strcmp(name, "slow")) sleep(20);
     if (!strcmp(name, "nap")) usleep(1500000);
-    /* Fails the first time it runs, as a clash would. */
-    if (!strcmp(name, "once")) return access("ran", F_OK) ? !close(creat("ran", 0600)) : 0;
+    /* Fails the first time it runs, as a clash would. Its note lies outside the build folder,
+       because a second attempt starts without the files the first call made there. */
+    if (!strcmp(name, "once")) return access("../ran", F_OK) ? !close(creat("../ran", 0600)) : 0;
     /* `keeper` loses what it keeps to `sweeper` beside it, and `sweeper` never fails. */
     if (!strcmp(name, "keeper")) {
         close(creat("kept", 0600));
@@ -44,6 +45,20 @@ static int test(const char *name) {
     }
     if (!strcmp(name, "sweeper")) {
         for (int waited = 0; waited < 40 && unlink("kept"); waited++) usleep(50000);
+        return 0;
+    }
+    /* `store` keeps a key and leaves `half` when `wipe` beside it takes the key. It will not
+       start over what it left, as a test that refuses to overwrite a stored key. */
+    if (!strcmp(name, "store")) {
+        if (!access("half", F_OK)) return 1;
+        close(creat("key", 0600));
+        usleep(1500000);
+        if (access("key", F_OK)) return !close(creat("half", 0600));
+        unlink("key");
+        return 0;
+    }
+    if (!strcmp(name, "wipe")) {
+        for (int waited = 0; waited < 40 && unlink("key"); waited++) usleep(50000);
         return 0;
     }
     if (!strcmp(name, "reader")) return access("one", R_OK) || access("two", R_OK);
@@ -196,6 +211,27 @@ fn a_test_that_loses_beside_the_others_twice_runs_after_them() {
         assert_eq!(again(&ran), retried, "run {time}: {}", log(&ran.0));
     }
     assert_reused(&run().0, &["c"]);
+}
+
+/// A test that lost beside another may leave a file it will not start over. Its second attempt
+/// starts without the files the first call made, as it would alone.
+#[test]
+fn a_second_attempt_starts_without_what_the_first_call_left() {
+    let Some(project) = project(&lists("store wipe", "")) else {
+        return;
+    };
+    let ran = project.run(&["c"]);
+    passes(&ran);
+    assert!(
+        ran.0["diagnostics"].to_string().contains("FG6016"),
+        "{:#}",
+        ran.0
+    );
+    let log = log(&ran.0);
+    assert!(
+        log.contains("removed what the first call made") && log.contains("half"),
+        "{log}"
+    );
 }
 
 #[test]

@@ -25,6 +25,7 @@ use std::time::Instant;
 mod apart;
 mod call;
 pub(crate) mod lanes;
+mod leftovers;
 
 pub(crate) struct CmakeRunner<'a> {
     pub suite: &'a Suite,

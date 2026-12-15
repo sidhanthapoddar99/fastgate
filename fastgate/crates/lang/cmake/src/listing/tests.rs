@@ -153,3 +153,31 @@ fn tests_apart_overlap_none_that_ctest_adds_or_spreads_over_the_machine() {
     assert!(!overlap(&["gpu"], &["a"]));
     assert!(!overlap(&["a"], &["wide"]));
 }
+
+#[test]
+fn a_test_that_needs_one_outside_the_second_attempt_is_known() {
+    let list = r#"{"kind": "ctestInfo", "tests": [
+        {"name": "a", "command": ["/b/t", "a"], "properties": [{"name": "WORKING_DIRECTORY", "value": "/b/tests"}]},
+        {"name": "b", "command": ["/b/t", "b"]},
+        {"name": "start", "command": ["/b/t", "s"], "properties": [{"name": "FIXTURES_SETUP", "value": ["pg"]}]},
+        {"name": "later", "command": ["/b/t", "z"], "properties": [{"name": "DEPENDS", "value": ["b"]}]},
+        {"name": "needs", "command": ["/b/t", "n"], "properties": [{"name": "FIXTURES_REQUIRED", "value": ["pg"]}]}]}"#;
+    let tests = Tests::read(list, Path::new("/b")).expect("a list");
+    let ids = tests.ids();
+    let id = |name: &str| {
+        ids.iter()
+            .find(|id| id.0 == format!("t {name}"))
+            .expect(name)
+    };
+    let needs = |names: &[&str]| {
+        let set: BTreeSet<_> = names.iter().map(|name| id(name)).collect();
+        tests.needs_others(&set)
+    };
+    assert!(!needs(&["a", "b"]));
+    assert!(!needs(&["later", "b"]));
+    assert!(needs(&["later"]));
+    assert!(needs(&["needs"]));
+    assert!(!needs(&["needs", "start"]));
+    assert_eq!(tests.folder(id("a")), Some(PathBuf::from("/b/tests")));
+    assert_eq!(tests.folder(id("b")), None);
+}

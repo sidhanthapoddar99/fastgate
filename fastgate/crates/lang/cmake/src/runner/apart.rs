@@ -10,6 +10,7 @@
 //! before it counts, as a failure beside others always does. Otherwise they run after the others.
 
 use super::call::{Ended, Place, TESTS_FAILED};
+use super::leftovers::Before;
 use super::{CmakeRunner, failed};
 use crate::clashes::{Clashes, Why};
 use crate::sharing::paths::LINK;
@@ -17,6 +18,7 @@ use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_run::contract::{Report, ResultSink, RunEnd};
 use fastgate_run::{CaseId, CaseResult, Reported};
 use std::collections::BTreeSet;
+use std::fs;
 
 /// A run with more failures than this looks at none of them again. So many tests seldom clash and
 /// often share one true fault, and one after another they could take longer than the whole run.
@@ -61,6 +63,8 @@ impl CmakeRunner<'_> {
         let known = tests.with_bound(known.collect());
         let (apart, beside): (BTreeSet<&CaseId>, BTreeSet<&CaseId>) =
             chosen.iter().partition(|id| known.contains(*id));
+        let folders = chosen.iter().filter_map(|id| tests.folder(id));
+        let before = Before::look(&place.built.dir, folders);
         let mut each = |row: CaseResult| match failed(&row) {
             true => held.push(row),
             false => sink.case(row),
@@ -98,6 +102,7 @@ impl CmakeRunner<'_> {
             }
             return Ok((first.end, Vec::new()));
         }
+        clear(place, &before, &doubt, &alone);
         let second = self.call(place, &alone, 1, &mut |row| {
             if !doubt.contains(&row.id) {
                 sink.case(row);
@@ -109,6 +114,34 @@ impl CmakeRunner<'_> {
         save(ctx, &clashes);
         cured.retain(|row| !apart.contains(&row.id));
         Ok((end, cured))
+    }
+}
+
+/// Removes what the first call made in the folders of the tests `doubt` before they try again
+/// alone with the others of `alone`, unless one of those may read what a test outside them left.
+fn clear(place: &Place<'_>, before: &Before, doubt: &BTreeSet<&CaseId>, alone: &BTreeSet<&CaseId>) {
+    let launcher = place.ctx.launcher;
+    if doubt.is_empty() || place.tests.needs_others(alone) {
+        return;
+    }
+    let folders = doubt
+        .iter()
+        .filter_map(|id| place.tests.folder(id))
+        .collect();
+    match before.clear(&folders) {
+        Ok(gone) if gone.is_empty() => {}
+        Ok(gone) => {
+            let build = fs::canonicalize(&place.built.dir).unwrap_or_default();
+            let names: Vec<_> = gone
+                .iter()
+                .map(|file| file.strip_prefix(&build).unwrap_or(file).display().to_string())
+                .collect();
+            let names = names.join(", ");
+            launcher.note(&format!("removed what the first call made, before the second attempt: {names}"));
+        }
+        Err(why) => launcher.note(&format!(
+            "what the first call made stays for the second attempt, as it could not be removed: {why}"
+        )),
     }
 }
 
