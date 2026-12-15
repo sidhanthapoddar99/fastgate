@@ -73,7 +73,9 @@ pub struct Launcher {
     log: Arc<Mutex<TextLog>>,
     log_path: PathBuf,
     file_markers: Option<PathBuf>,
-    redactor: Redactor,
+    /// The secrets the log and the output hide: the run's, and those of each database copy that
+    /// a case got since.
+    redactor: Mutex<Arc<Redactor>>,
     /// Where the target's producers start, are killed and retire: its slice, or with the guard
     /// off the run's own process groups.
     home: Home,
@@ -206,7 +208,7 @@ impl Launcher {
             log,
             log_path,
             file_markers: None,
-            redactor,
+            redactor: Mutex::new(Arc::new(redactor)),
             home: Home::own(slice, launcher_grace()).for_launcher(),
             grace: launcher_grace(),
             forced: AtomicBool::new(false),
@@ -224,8 +226,12 @@ impl Launcher {
     }
 
     pub fn with_redactor(mut self, redactor: Redactor) -> Self {
-        self.redactor = redactor;
+        self.redactor = Mutex::new(Arc::new(redactor));
         self
+    }
+
+    fn redactor(&self) -> Arc<Redactor> {
+        Arc::clone(&lock(&self.redactor))
     }
 
     /// Variables whose names start with one of `prefixes` and that a shell cannot export reach
@@ -284,8 +290,9 @@ impl Launcher {
     /// Writes one line to the log, with secrets hidden. A line that cannot be written is a fault
     /// of the target, once, because the output points at a log that would not hold it.
     pub fn note(&self, line: &str) {
+        let redactor = self.redactor();
         let written = match self.log.lock() {
-            Ok(mut f) => writeln!(f, "{}", self.redactor.apply(line)).map_err(|e| e.to_string()),
+            Ok(mut f) => writeln!(f, "{}", redactor.apply(line)).map_err(|e| e.to_string()),
             Err(_) => Err("the log's lock was poisoned".to_owned()),
         };
         if let Err(why) = written
@@ -308,7 +315,7 @@ impl Launcher {
 
     /// Hides secrets in `text`.
     pub fn redact(&self, text: &str) -> String {
-        self.redactor.apply(text)
+        self.redactor().apply(text)
     }
 
     /// Runs `argv` under the target's guard and waits for it. Each stdout line goes to `on_line`

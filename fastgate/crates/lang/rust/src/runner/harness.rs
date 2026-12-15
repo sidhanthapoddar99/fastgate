@@ -219,7 +219,7 @@ fn list(
         folder: &folder,
         argv: &args,
         extra_env: &binary.env,
-        removed: &[],
+        copy: None,
         cap: remaining(ctx, deadline)?,
         bytes: MAX_OUTPUT,
         stop: Some(stop),
@@ -357,13 +357,12 @@ impl Case {
         args.extend(["--".into(), self.name.clone()]);
         let mut environment = self.binary.env.clone();
         environment.push(("RUST_TEST_NOCAPTURE".into(), "0".into()));
-        environment.extend(copy.into_iter().flat_map(|copy| copy.set.clone()));
         let output = launcher.native_case(NativeCase {
             cwd: &self.binary.cwd,
             folder: &folder,
             argv: &args,
             extra_env: &environment,
-            removed: copy.map_or(&[], |copy| &copy.removed),
+            copy,
             cap,
             bytes: CASE_CAPTURE,
             stop: None,

@@ -1,6 +1,7 @@
 //! The target's common log and the retirement check shared by its file launches.
 
 use super::{GRACE, Launcher, Retire, owned, redact::Redactor, scope};
+use crate::database::Copy;
 use crate::machine::Share;
 use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::sync::lock;
@@ -113,10 +114,7 @@ impl Launcher {
         use fastgate_base::env::{CASE_LEASE_ENV, LEASE_ENV, SLICE_ENV};
         use fastgate_exec::process::native_case;
         let args: Vec<_> = self.wrap.iter().chain(case.argv).cloned().collect();
-        let mut env = self.child_env(case.extra_env);
-        env.retain(|set| !case.removed.contains(&set.0) || case.extra_env.contains(set));
-        let own = case.removed.iter().map(String::as_str);
-        let removed: Vec<&str> = self.removed_env.iter().copied().chain(own).collect();
+        let (mut env, removed) = self.copy_env(&case);
         if self.isolated_environment && self.queue_controls_tmpdir() {
             let tmpdir = std::env::var("TMPDIR")
                 .map_err(|_| Diagnostic::error(&code::CANNOT_START, super::texts::NO_TMPDIR))?;
@@ -150,6 +148,29 @@ impl Launcher {
         let cpu = finished.as_ref().ok().and_then(|done| done.cpu);
         self.work.case_ended(Instant::now(), cpu);
         finished.map_err(|why| Diagnostic::error(&code::INTERRUPTED, self.redact(&why)).into())
+    }
+
+    /// The variables of one native case, with those of its database copy, and the names it must
+    /// not see. The copy's secrets are hidden from then on, as the run's own are, because the case
+    /// may print them.
+    fn copy_env<'c>(&'c self, case: &NativeCase<'c>) -> (Vec<(String, String)>, Vec<&'c str>) {
+        let mut extra = case.extra_env.to_vec();
+        if let Some(copy) = case.copy {
+            self.hide(&copy.set);
+            extra.extend(copy.set.iter().map(|(k, v)| (k.clone(), v.clone())));
+        }
+        let own: &[String] = case.copy.map_or(&[], |copy| &copy.removed);
+        let mut env = self.child_env(&extra);
+        env.retain(|set| !own.contains(&set.0) || extra.contains(set));
+        let own = own.iter().map(String::as_str);
+        (env, self.removed_env.iter().copied().chain(own).collect())
+    }
+
+    /// Hides the secrets among `vars` in the log and the output from now on.
+    fn hide(&self, vars: &BTreeMap<String, String>) {
+        let mut redactor = lock(&self.redactor);
+        let pairs = vars.iter().map(|(k, v)| (k.as_str(), v.as_str()));
+        *redactor = Arc::new(Redactor::clone(&redactor).with_vars(pairs));
     }
 
     /// A new folder of one native case, named for the runner and numbered by this launcher.
@@ -225,8 +246,9 @@ pub struct NativeCase<'a> {
     pub folder: &'a Folder,
     pub argv: &'a [String],
     pub extra_env: &'a [(String, String)],
-    /// Names that the case must not see with any other value than `extra_env` gives.
-    pub removed: &'a [String],
+    /// The database copy the case runs on: it gets the copy's variables and none of the target's
+    /// others that lead to a database.
+    pub copy: Option<&'a Copy>,
     pub cap: std::time::Duration,
     /// How much of its output is kept.
     pub bytes: usize,

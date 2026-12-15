@@ -460,3 +460,37 @@ fn a_small_server_makes_cases_wait_and_fails_none() {
     assert_eq!(target(&report, "db")["cases"]["passed"], 8, "{report}");
     project.assert_nothing_left();
 }
+
+/// A case may print the variables that lead to its copy. The copy's password is a secret of the
+/// run as soon as the copy is made, so the report and the log hide it as they hide every other.
+#[test]
+fn a_case_that_prints_its_copy_shows_no_password() {
+    let project = Project::new();
+    let (head, _) = SOURCE.split_once("#[test]").unwrap();
+    let case = r#"#[test] #[ignore] fn a() {
+    let password = var("PGPASSWORD").unwrap();
+    fs::write(PathBuf::from(var("SEEN").unwrap()).join("password"), &password).unwrap();
+    println!("password {password} url {} app {}", var("DATABASE_URL").unwrap(), var("APP_URL").unwrap());
+    panic!("shown");
+}
+"#;
+    project.write("src/lib.rs", &format!("{head}{case}"));
+    commit(dir_of(&project), "a case that prints its copy");
+    let out = project.command(&["run", "db", "--json"]).output().unwrap();
+    let password = std::fs::read_to_string(project.seen.join("password")).unwrap();
+    assert!(password.len() >= 16, "{password}");
+    let printed =
+        String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+    let report = assert_json_exit(&out, 1);
+    let log = report["log"]["path"].as_str().expect("a log");
+    let log = std::fs::read_to_string(log).unwrap();
+    assert!(log.contains("password [redacted]"), "{log}");
+    assert!(
+        !log.contains(&password),
+        "the log shows the copy's password: {log}"
+    );
+    assert!(
+        !printed.contains(&password),
+        "the report shows it: {printed}"
+    );
+}

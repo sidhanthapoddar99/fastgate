@@ -20,10 +20,15 @@ pub struct Redactor {
 }
 
 impl Redactor {
-    /// The secrets among these variables: the value of each whose name marks a secret, and the
+    /// The secrets among these variables, as [`Redactor::with_vars`] finds them.
+    pub fn from_vars<'a>(vars: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+        Self::default().with_vars(vars)
+    }
+
+    /// These secrets and those among `vars`: the value of each whose name marks a secret, and the
     /// password of any URL. A value of several lines is hidden line by line too, because logs and
     /// output are read a line at a time.
-    pub fn from_vars<'a>(vars: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
+    pub fn with_vars<'a>(self, vars: impl IntoIterator<Item = (&'a str, &'a str)>) -> Self {
         let mut values: Vec<String> = Vec::new();
         for (k, v) in vars {
             // This switch is no secret, and hiding its `1` would hide every 1 in the output.
@@ -33,7 +38,7 @@ impl Redactor {
             }
             values.extend(url_passwords(v).map(str::to_owned));
         }
-        Self::default().with_values(values)
+        self.with_values(values)
     }
 
     fn with_values(mut self, values: impl IntoIterator<Item = String>) -> Self {
