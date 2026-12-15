@@ -82,6 +82,39 @@ pub struct RunCtx<'a> {
     pub builder_compiler: BuilderCompiler<'a>,
     /// Work the runner leaves for after the target's report is made.
     pub afterwards: &'a Afterwards,
+    /// What the runner may do with each test program's own pass, `None` when the run reuses no
+    /// pass of the target.
+    pub programs: Option<&'a Programs>,
+}
+
+/// What a run lets a runner do with a test program's own pass.
+pub struct Programs {
+    pub mode: fastgate_reuse::program::Mode,
+    /// The digest of the part of the target's key that no file holds: its action, settings and
+    /// environment, written as the target's key writes them. A program's key holds it, so a pass
+    /// is kept only under the same.
+    pub settled: String,
+    sample: fastgate_cache::ordinary::SampleRate,
+}
+
+impl Programs {
+    pub(crate) fn new(
+        mode: fastgate_reuse::program::Mode,
+        settled: String,
+        sample: fastgate_cache::ordinary::SampleRate,
+    ) -> Self {
+        Self {
+            mode,
+            settled,
+            sample,
+        }
+    }
+
+    /// Whether the run checks this kept pass by running its program, at the rate it checks a
+    /// target's. A draw that cannot be made checks.
+    pub fn draw(&self) -> bool {
+        self.sample.sample().unwrap_or(true)
+    }
 }
 
 /// Work a runner leaves for after its target's report is made, because it is not the target's

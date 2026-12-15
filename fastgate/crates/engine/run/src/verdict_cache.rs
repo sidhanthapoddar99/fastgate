@@ -119,6 +119,9 @@ pub struct Run<'a> {
     /// Targets that used another target's build after their own inputs or compiler changed from
     /// the starting snapshot.
     stale_shared_build: Vec<(String, StaleSharedBuild)>,
+    /// Each looked-up target's digest of the key parts that no file holds, which its test
+    /// programs' own keys hold.
+    settled: BTreeMap<String, String>,
     /// The project's reads table: `None` when it has none, an error when it could not be read, in
     /// which case each target counts the whole checkout as it would without one.
     reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
@@ -225,6 +228,7 @@ impl<'a> Run<'a> {
             starting_snapshots: BTreeMap::new(),
             run_started: None,
             stale_shared_build: Vec::new(),
+            settled: BTreeMap::new(),
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             #[cfg(test)]
             snapshot_threads: None,
@@ -632,6 +636,9 @@ impl Run<'_> {
         for (target, environment) in asked {
             if self.looked.insert(target.clone()) {
                 self.above.insert(target.clone(), above.to_vec());
+                if let Some(settled) = self.settled_key(&target, &environment) {
+                    self.settled.insert(target.clone(), settled);
+                }
                 once.push((target, environment));
             } else {
                 self.pending.remove(&target);
@@ -641,6 +648,23 @@ impl Run<'_> {
             return BTreeMap::new();
         }
         self.decide_all(&once).reused
+    }
+
+    /// What a runner may do with the test programs of `target`, which the run looked up: `None`
+    /// for one it did not, because then no key holds its settings.
+    pub(crate) fn programs(&self, target: &str) -> Option<crate::contract::Programs> {
+        use fastgate_reuse::program::Mode;
+        let settled = self.settled.get(target)?.clone();
+        let mode = if self.shadow.is_some() {
+            Mode::Shadow
+        } else {
+            Mode::On
+        };
+        Some(crate::contract::Programs::new(
+            mode,
+            settled,
+            decide::first_rate(),
+        ))
     }
 
     /// Keeps why `target` is not looked up.

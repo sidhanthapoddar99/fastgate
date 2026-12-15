@@ -686,8 +686,10 @@ fn launch(
         .as_deref()
         .and_then(|cache| cache.compiler_answer(t.name))
         .map_or(t.compiler, BuilderCompiler::Known);
+    let programs = cache.as_deref().and_then(|cache| cache.programs(t.name));
     let t = target::In { compiler, ..*t };
-    target::run(req, &t, stage.watch, stage.progress, stage.phase, strict)
+    let watch = (stage.watch, programs.as_ref());
+    target::run(req, &t, watch, stage.progress, stage.phase, strict)
 }
 
 /// What every target of a run shares while it runs.

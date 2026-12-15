@@ -26,6 +26,8 @@ mod apart;
 mod call;
 pub(crate) mod lanes;
 mod leftovers;
+#[cfg(target_os = "linux")]
+mod programs;
 
 pub(crate) struct CmakeRunner<'a> {
     pub suite: &'a Suite,
@@ -202,13 +204,23 @@ impl CmakeRunner<'_> {
             tests: &tests,
             width,
         };
+        #[cfg(target_os = "linux")]
+        let (decided, kept) = programs::decide(&place, &mut chosen);
+        #[cfg(not(target_os = "linux"))]
+        let kept: Vec<CaseResult> = Vec::new();
         // CTest reads a choice of no test as a choice of every test.
         let (mut end, warnings) = match chosen.is_empty() {
             true => (Ended::of_nothing().end, Vec::new()),
             false => self.run(&place, &chosen, sink)?,
         };
+        #[cfg(target_os = "linux")]
+        if let (Some(decided), Some(rows)) = (decided, end.report.rows()) {
+            programs::settle(&place, decided, rows);
+        }
+        end.no_cases &= kept.is_empty();
         if let Report::Read(rows) = &mut end.report {
             rows.extend(left_out);
+            rows.extend(kept);
         }
         let rows = end.report.rows().unwrap_or_default();
         let cases = Listing::Cases(selected(ids, rows, filter));

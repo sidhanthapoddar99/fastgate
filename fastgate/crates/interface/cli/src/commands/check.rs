@@ -2,6 +2,7 @@
 //! exit 0. Configuration errors exit 2. A check that could not run exits 3.
 
 mod declared;
+mod unnamed;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
@@ -117,6 +118,7 @@ pub(super) fn findings(
         tracked,
     ));
     declared::inspect(loaded, git_ok, &mut diagnostics, &mut hints);
+    hints.extend(unnamed::hint(loaded));
     (diagnostics, hints)
 }
 

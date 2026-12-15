@@ -23,6 +23,7 @@ Holds everything fastgate knows about CMake and CTest, behind the run crate's `L
    - A timeout, a `RUN_SERIAL` test, and a run with more than 20 such failures get no second attempt.
    - A test of the record counts no more when its command or a property changes in CTest's list, when it is gone, or after 30 days. One that failed alone leaves it with its first pass. Then it runs beside others again.
 8. **What a pass rests on** (`inputs.rs`, `changes.rs`). `inputs.rs` gives what can be asked before a build. After it, the run hands over every file that the compilers read, as Ninja's and Make's dependency files name them: the system's headers and the compiler's own too, each with the hash of its bytes. When one of them changed or cannot be read, or the build tool names none, no pass is kept.
+9. **A pass for each program** (`runner/programs.rs`, Linux only). A test that the reads table's `[cmake]` section vouches for, by an entry named like its program's file or `"*"`, keeps a pass of its own under `cache/<project>/cmake/passes`, which every checkout of the project shares, through `fastgate-reuse`'s `program` module. Its key holds the program's bytes, each library the system's loader lists for it with `--list` under the test's variables (`programs/loader.rs`), its working folder by content but for CMake's files and the other tests' programs, each file its command or `ENVIRONMENT` names, the entries' reads, its command and properties, CMake's version and the target's settings, all with paths from the build folder or the checkout (`programs/facts.rs`). A kept pass takes the test out of the `ctest` call. A pass is kept only from a first attempt within its budget whose key is the same after the run. Fixture tests, `DEPENDS`, tests that others run after, `ENVIRONMENT_MODIFICATION`, programs the loader does not start and folders outside the build and the checkout run as before. The programs whose command and variables name no file are listed for `fastgate check` (`folder/unnamed.rs`), because their passes rest on the entry alone.
 
 ## Compiles and links that worktrees share
 
@@ -64,6 +65,7 @@ A test without a `TIMEOUT` of its own is stopped at three times the target's bud
 - A file that a new file hides through `__has_include`, when nothing of that name was compiled before.
 - A settings file outside the checkout that a toolchain file includes.
 - For a kept pass: a library or a CMake package outside the checkout whose file changed while every header stayed, unless the linker's own dependency file names it.
+- For a program's own pass: a file the test opens outside its working folder by a name of its own, a program it starts or a library it loads with `dlopen`, that the `[cmake]` entry leaves out. The entry is the project's promise for them.
 
 ## Depends on
 

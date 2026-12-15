@@ -14,8 +14,8 @@ pub enum Mode {
     Off,
     /// Every program runs, and the run says which ones would have kept their pass.
     Shadow,
-    /// A kept pass answers, but for one draw in `sample`, which runs to check it.
-    On { sample: u32 },
+    /// A kept pass answers, but for a sample the caller draws, which runs to check it.
+    On,
 }
 
 /// What a run does with one program.
@@ -54,12 +54,12 @@ impl Passes {
 
     /// What a run in `mode` does with the program of `key`. `draw` says whether this one is a
     /// sample, and is asked only when a pass is kept.
-    pub fn look(&self, key: &Key, mode: Mode, draw: &mut dyn FnMut(u32) -> bool) -> Look {
+    pub fn look(&self, key: &Key, mode: Mode, draw: &mut dyn FnMut() -> bool) -> Look {
         if mode == Mode::Off || !self.file(key).is_file() {
             return Look::Run;
         }
         match mode {
-            Mode::On { sample } if !draw(sample) => Look::Kept,
+            Mode::On if !draw() => Look::Kept,
             _ => Look::Check,
         }
     }

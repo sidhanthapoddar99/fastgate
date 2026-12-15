@@ -180,6 +180,23 @@ CMake configures again when a file its configure read has changed. Its trace nam
 - A `reads` glob may not name `.git`: fastgate never counts the files there, so `fastgate check` stops on it. Put `.git` or a path inside it in `looks` to count whether it is there.
 - Without the entry, or with a table that cannot be read, every file counts, as before. `reads = ["**"]` says the same in the table.
 
+### A CMake test program
+
+On Linux, a CTest test whose program the build made can keep its own pass, so after an edit only the tests whose programs changed run, and the target's pass rests on the kept ones. It needs an entry in the `[cmake]` section named like the program's file, or `"*"` for every program, because CTest does not say what a test reads beyond its command:
+
+```toml
+# .fastgate/reads.toml
+[cmake]
+"*" = []
+test_suite_x509 = ["tests/data_files/**"]
+```
+
+- The test keeps its pass while each of these holds: the program's bytes; each library the system's loader finds for it, asked of the loader with `--list` under the test's variables; everything in its working folder, by content, but for CMake's own files and the other tests' programs; each file and folder its command or `ENVIRONMENT` names in the build or the checkout; the files that every entry for it names, with the names of every file in the checkout; its command and properties; CMake's version; the target's settings. Paths count from the build folder and the checkout, so worktrees share the passes.
+- The entry is a promise for what none of these shows: a file the test opens outside its working folder by a name of its own, a program it starts, a library it loads by name with `dlopen`, and what those read. List those files in the entry. `fastgate check` names the programs whose command and variables named no file in the last run, because their passes rest on the entry alone.
+- A test keeps a pass only from a first attempt that passed within its budget while its key held from before the run to after it, so a test that writes into another's working folder while that one runs keeps it from storing a pass.
+- Every other test runs as before: one with no entry; a fixture's setup, cleanup or user; one with `DEPENDS`, or that another test runs after; one whose program the loader does not start, such as a script, or that a link outside the build and the checkout holds, or that runs in a folder outside them; one with `ENVIRONMENT_MODIFICATION`; and every test on macOS and Windows.
+- In about one run in a hundred a kept pass runs again; one that no longer holds is dropped (FG6037). `--no-cache` runs every test.
+
 The table is a promise, like `cache-inputs = "declared"`: a file that a test reads and the table leaves out can change, and the target keeps its pass. Find the readers as `02_config.md` § Which packages a changed data file runs says. fastgate checks the promise three ways:
 
 - `fastgate check` stops with FG4016 on an entry that names a package or a program that no Rust target's workspace has, or a glob that matches no file: none that Git tracks and none on disk, so a glob over build output that Git ignores and a test reads passes once the build has written it. A glob into a Git submodule is not judged, because the checkout's index lists none of the submodule's files. It warns with FG4016 about each package that needs an entry of its own and has none, and about Rust targets that run doctests, which it never narrows.

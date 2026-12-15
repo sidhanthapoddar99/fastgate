@@ -9,6 +9,7 @@ mod changes;
 mod clashes;
 mod configured;
 mod passes;
+mod programs;
 mod project;
 mod sharing;
 mod skips;

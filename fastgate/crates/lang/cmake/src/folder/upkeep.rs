@@ -1,6 +1,6 @@
 //! Which build folders stay, what they take on disk, and the removal of the others.
 
-use super::{LOCK, OBJECTS, USED, locked};
+use super::{LOCK, OBJECTS, PASSES, USED, locked};
 use crate::changes::walk;
 use fastgate_base::fs::flock;
 use serde::Serialize;
@@ -143,7 +143,8 @@ fn unused(dir: &Path) -> Option<bool> {
 fn folders(all: &Path) -> Vec<PathBuf> {
     let entries = fs::read_dir(all).into_iter().flatten().flatten();
     let dirs = entries.filter(|entry| {
-        entry.file_name() != OBJECTS && entry.file_type().is_ok_and(|kind| kind.is_dir())
+        let name = entry.file_name();
+        name != OBJECTS && name != PASSES && entry.file_type().is_ok_and(|kind| kind.is_dir())
     });
     dirs.map(|entry| entry.path()).collect()
 }

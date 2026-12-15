@@ -11,6 +11,7 @@
 //!
 //! The folder [`OBJECTS`] beside them holds the compiled files that those builds share.
 
+pub mod unnamed;
 pub mod upkeep;
 
 use crate::asked::Asked;
@@ -31,6 +32,9 @@ const RECORD: &str = "record.json";
 /// used them.
 pub(crate) const OBJECTS: &str = "compiled";
 pub(crate) const USED: &str = "used";
+/// The folder of the passes that test programs keep under their own keys, which every checkout of
+/// the project shares.
+pub(crate) const PASSES: &str = "passes";
 /// The link to this fastgate, the settings of `fastgate __compile` and the line each of its calls
 /// notes.
 pub(crate) const FASTGATE: &str = "fastgate";

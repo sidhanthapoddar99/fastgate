@@ -378,6 +378,34 @@ impl<'a> Run<'a> {
         }
     }
 
+    /// The digest of the parts of `target`'s key that no file holds, `None` when it has no key.
+    pub(super) fn settled_key(
+        &self,
+        target: &str,
+        environment: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        let run = self.loaded.config.runs.get(target)?;
+        let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
+        let steps = around::steps(&self.loaded.config, above, run);
+        let action = action(self.loaded, (target, run), &steps, Built::Alone)?;
+        let effective = effective_environment(environment, &run.env);
+        let scope = VerdictScope {
+            root: &self.loaded.root,
+            common_git_dir: &self.common_git_dir,
+            project_prefix: &self.place.repo.prefix,
+        };
+        let keyed = KeyedRun {
+            action: &action,
+            settings: &settings(run),
+            environment: &written_environment(self.loaded, target, &effective),
+            configs: &self.configs,
+            inputs: &[],
+            whole: None,
+            facts: &[],
+        };
+        Some(self.store.verdict_key(scope, target, keyed).selector)
+    }
+
     /// The keys of `target` as `before` finds it. `None` for a target whose parts each keep their
     /// own.
     pub(super) fn keys(

@@ -58,31 +58,16 @@ fn a_stored_pass_is_kept_until_it_is_forgotten() {
     let dir = tempfile::tempdir().expect("a folder");
     let passes = Passes::open(&dir.path().join("passes"));
     let (key, other) = (facts().key(), Facts::default().key());
-    let mut never = |_| false;
-    assert_eq!(
-        passes.look(&key, Mode::On { sample: 100 }, &mut never),
-        Look::Run
-    );
+    let mut never = || false;
+    assert_eq!(passes.look(&key, Mode::On, &mut never), Look::Run);
     passes.store(&key).expect("stored");
-    assert_eq!(
-        passes.look(&key, Mode::On { sample: 100 }, &mut never),
-        Look::Kept
-    );
-    assert_eq!(
-        passes.look(&other, Mode::On { sample: 100 }, &mut never),
-        Look::Run
-    );
+    assert_eq!(passes.look(&key, Mode::On, &mut never), Look::Kept);
+    assert_eq!(passes.look(&other, Mode::On, &mut never), Look::Run);
     // Another run of the project opens the same passes.
     let again = Passes::open(&dir.path().join("passes"));
-    assert_eq!(
-        again.look(&key, Mode::On { sample: 100 }, &mut never),
-        Look::Kept
-    );
+    assert_eq!(again.look(&key, Mode::On, &mut never), Look::Kept);
     again.forget(&key);
-    assert_eq!(
-        passes.look(&key, Mode::On { sample: 100 }, &mut never),
-        Look::Run
-    );
+    assert_eq!(passes.look(&key, Mode::On, &mut never), Look::Run);
 }
 
 #[test]
@@ -92,19 +77,16 @@ fn a_kept_pass_runs_with_reuse_off_and_is_checked_in_a_sample_or_a_shadow_run() 
     let key = facts().key();
     passes.store(&key).expect("stored");
     let mut asked = Vec::new();
-    let mut draw = |rate| {
-        asked.push(rate);
+    let mut draw = || {
+        asked.push(());
         true
     };
-    assert_eq!(
-        passes.look(&key, Mode::On { sample: 7 }, &mut draw),
-        Look::Check
-    );
+    assert_eq!(passes.look(&key, Mode::On, &mut draw), Look::Check);
     assert_eq!(passes.look(&key, Mode::Shadow, &mut draw), Look::Check);
     assert_eq!(passes.look(&key, Mode::Off, &mut draw), Look::Run);
     let unstored = Facts::default().key();
     assert_eq!(passes.look(&unstored, Mode::Shadow, &mut draw), Look::Run);
-    assert_eq!(asked, [7]);
+    assert_eq!(asked.len(), 1, "only a kept pass is drawn");
 }
 
 #[test]
