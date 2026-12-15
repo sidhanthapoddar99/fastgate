@@ -6,6 +6,7 @@
 
 mod capacity;
 mod child;
+mod floor;
 mod order;
 mod room;
 pub mod share;
@@ -76,6 +77,9 @@ pub fn holding_parent<'a>(ticket: &Ticket, live: &'a [Live]) -> Option<&'a Live>
 pub struct Waiter {
     pub ticket: Ticket,
     pub bounds: Vec<Bound>,
+    /// Whether its run waits for its turn when this plan does not start it. One that will not
+    /// wait takes the width it is offered, because a wait for a better width would end it.
+    pub waits: bool,
 }
 
 /// One cgroup that limits a waiter's memory, as read for this plan: its limit and use, or why it
@@ -336,6 +340,7 @@ pub fn plan_with_child_rooms(
         let behind = order[at + 1..].iter().map(|&i| &waiters[i]);
         let pass = Pass {
             starved: order::starved(&w.ticket, boot_ms),
+            waited_ms: boot_ms.saturating_sub(w.ticket.registered_tick),
             place,
             leases,
             behind: behind

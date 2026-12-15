@@ -2,7 +2,7 @@
 
 use super::{Admission, LaunchRecord, Scan, Store};
 use crate::Probe;
-use crate::admit::plan_budget;
+use crate::admit::{Caller, plan_budget};
 use crate::disk::ProbeSet;
 use fastgate_diag::{Diagnostic, Result, codes::queue as code};
 use fastgate_schedule::model::Machine;
@@ -167,7 +167,14 @@ impl Store {
         let mut tickets = scan.tickets.clone();
         tickets.extend(scan.returned_tickets());
         self.sample_child_rooms(scan, &tickets);
-        let plan = plan_budget(&budget, machine, scan, tickets, Some(&own.run), disk)?;
+        let plan = plan_budget(
+            &budget,
+            machine,
+            scan,
+            tickets,
+            Some(Caller::waiting(&own.run)),
+            disk,
+        )?;
         match plan.verdict(&own.run) {
             Some(Verdict::Granted { .. }) => Ok(None),
             Some(Verdict::Waits { reason, .. }) => Ok(Some(

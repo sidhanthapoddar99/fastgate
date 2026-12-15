@@ -78,13 +78,28 @@ pub(crate) fn plan_observed(
     plan_for(limits, machine, scan, tickets, None, disk)
 }
 
+/// The run that plans for its own grant, and whether it waits for its turn when the plan does not
+/// start it. Only the caller knows that, so the plan treats every other waiter as one that waits.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Caller<'a> {
+    pub(crate) run: &'a RunId,
+    pub(crate) waits: bool,
+}
+
+impl<'a> Caller<'a> {
+    /// A caller that waits for its turn.
+    pub(crate) fn waiting(run: &'a RunId) -> Self {
+        Self { run, waits: true }
+    }
+}
+
 /// Check the caller's cgroup bounds before it plans.
 pub(super) fn plan_for(
     limits: &Limits,
     machine: &Machine,
     scan: &Scan,
     tickets: Vec<Ticket>,
-    caller: Option<&RunId>,
+    caller: Option<Caller<'_>>,
     disk: &crate::disk::ProbeSet,
 ) -> fastgate_diag::Result<Plan> {
     let budget = budget(limits, machine, &scan.leases)?;
@@ -96,10 +111,12 @@ pub(crate) fn plan_budget(
     machine: &Machine,
     scan: &Scan,
     tickets: Vec<Ticket>,
-    caller: Option<&RunId>,
+    caller: Option<Caller<'_>>,
     disk: &crate::disk::ProbeSet,
 ) -> fastgate_diag::Result<Plan> {
     let bounds = read_bounds(&tickets);
+    let caller_waits = caller.is_none_or(|c| c.waits);
+    let caller = caller.map(|c| c.run);
     if let Some(ticket) = tickets.iter().find(|t| Some(&t.run) == caller) {
         check_planning_bounds(ticket, &bounds)?;
     }
@@ -133,7 +150,11 @@ pub(crate) fn plan_budget(
             .iter()
             .filter_map(|d| bounds.get(d).cloned().flatten())
             .collect();
-        waiters.push(Waiter { ticket, bounds });
+        waiters.push(Waiter {
+            ticket,
+            bounds,
+            waits: !own || caller_waits,
+        });
     }
     reject_crossed_shares(budget, machine, &waiters, caller)?;
     let charged: Vec<_> = scan.charged_leases().cloned().collect();
@@ -249,7 +270,7 @@ mod tests {
                 &machine,
                 &scan,
                 tickets.clone(),
-                Some(&ticket.run),
+                Some(super::Caller::waiting(&ticket.run)),
                 &crate::disk::ProbeSet::default(),
             )
             .expect_err("waiting could never free a conflicting published cap");
@@ -260,7 +281,7 @@ mod tests {
                 &machine,
                 &scan,
                 vec![ticket.clone()],
-                Some(&ticket.run),
+                Some(super::Caller::waiting(&ticket.run)),
                 &crate::disk::ProbeSet::default(),
             )
             .expect("a remaining ticket can start");
@@ -299,7 +320,7 @@ mod tests {
             };
             queue.probe = Probe::Fixed(Machine::fixed(8, 64 * GIB, room));
             let (_, plan, _) = queue
-                .plan_with(&admission, &ticket, &crate::disk::ProbeSet::default())
+                .plan_with(&admission, &ticket, true, &crate::disk::ProbeSet::default())
                 .expect("read MemAvailable");
             admission.release().expect("release before reclaim");
             plan
@@ -328,7 +349,7 @@ mod tests {
             let admission = queue.store.admission().expect("admission");
             let disk = crate::disk::ProbeSet::default();
             queue
-                .plan_with(&admission, ticket, &disk)
+                .plan_with(&admission, ticket, true, &disk)
                 .expect("a live machine");
             queue.store.root().join("cpu.json").exists()
         };
@@ -430,7 +451,7 @@ mod tests {
                 &machine,
                 &scan,
                 vec![ticket.clone()],
-                Some(&ticket.run),
+                Some(super::Caller::waiting(&ticket.run)),
                 &evidence,
             )
             .expect_err("ordinary admission must fail before waiting");
@@ -611,7 +632,7 @@ mod tests {
             &q.machine().expect("machine"),
             &scan,
             vec![ticket],
-            Some(&run),
+            Some(super::Caller::waiting(&run)),
             &crate::disk::ProbeSet::default(),
         )
         .expect_err("a failed observation cannot turn into a wait");
@@ -639,6 +660,30 @@ mod tests {
         std::fs::write(&path, serde_json::to_vec(&old).expect("JSON")).expect("rewritten");
         let started = lax.admit(request("lax", 4, dir.path()), Wait::No, &mut |_| {});
         started.expect("7 of 8 threads are free under the laxer reserve");
+        drop(held);
+    }
+
+    #[test]
+    fn a_suite_that_will_not_wait_starts_on_the_last_thread_and_one_that_waits_holds_out() {
+        let dir = tempfile::tempdir().expect("queue");
+        let q = queue(dir.path(), 0);
+        let holder = request("holder", 7, &dir.path().join("holder"));
+        let held = q
+            .admit(holder, Wait::No, &mut |_| {})
+            .expect("seven threads");
+        // A suite nothing has measured, of any width: the floor would hold it for 2 threads.
+        let suite = |run: &str| {
+            let mut suite = request(run, 8, &dir.path().join(run));
+            suite.ask.threads_min = 1;
+            suite
+        };
+        let now = q.admit(suite("now"), Wait::No, &mut |_| {});
+        assert_eq!(now.expect("starts at once").threads(), 1);
+        let until = Instant::now() + Duration::from_millis(300);
+        let held_out = q.admit(suite("patient"), Wait::Until(until), &mut |_| {});
+        let fault = held_out.expect_err("waits for its floor past its deadline");
+        assert_eq!(fault.code.id, code::COMMAND_NOT_RUN.id);
+        assert!(fault.cause.contains("needs 2 threads"), "{}", fault.cause);
         drop(held);
     }
 }

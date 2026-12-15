@@ -1,4 +1,5 @@
 mod children;
+mod floor;
 mod growth;
 mod memory;
 mod ordering;
@@ -63,6 +64,7 @@ fn waiting(ts: Vec<Ticket>) -> Vec<Waiter> {
         .map(|ticket| Waiter {
             ticket,
             bounds: Vec::new(),
+            waits: true,
         })
         .collect()
 }

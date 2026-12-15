@@ -6,6 +6,8 @@ Every fastgate run takes a share of threads and memory, called a lease, before i
 
 A waiting run prints a line such as `run <id> waiting (place 1): it needs 1 thread and 0 are free`. This is normal, and the run starts by itself when its share is free. Do not kill it and start it again, because a new run goes to the back of the queue.
 
+A run keeps the width it starts with to its end. So a suite that may take 10 s or more, or one fastgate has not measured yet, waits a moment rather than start on fewer than 2 threads, or a quarter of the most it could get when that is more. It waits at most a twentieth of its best recorded time, between 1 and 10 s, and then starts on what is free. A run alone on an idle machine never waits for this, and a run that will not wait starts on what is free at once.
+
 | Command | Shows |
 |---|---|
 | `fastgate queue` | what runs and what waits, in every project, and who started each: an agent, you, CI or a script |
@@ -55,6 +57,7 @@ fastgate queue exec --threads 1-4 --memory 8GiB -- make docs
 
 - The default is 1 thread, and 1 GiB for each thread. Here `--memory` is a hard limit, so give more when the command stops for memory.
 - `--no-wait` exits 3 instead of waiting.
+- A range such as `1-4` may wait up to 1 s to start on 2 threads rather than 1, because nothing measured the command. With `--no-wait` it starts on what is free.
 - The command finds its thread count in `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `CMAKE_BUILD_PARALLEL_LEVEL` and `CTEST_PARALLEL_LEVEL`.
 - It exits 1 when the command exits with any other code than 0.
 - `--estimate <key>` uses the peaks of earlier runs with the same key, so a command that asks for much and uses little waits less.

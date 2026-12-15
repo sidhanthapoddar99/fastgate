@@ -326,7 +326,8 @@ impl Queue {
                 format!("run {}: {why}", t.run),
             )));
         }
-        let (scan, plan, machine) = self.plan_with(a, t, disk)?;
+        let waits = waiting_for.mode().deadline().is_some();
+        let (scan, plan, machine) = self.plan_with(a, t, waits, disk)?;
         if scan.cancels.contains(&t.run) {
             pending.file.remove();
             self.store.clear_cancel(&t.run)?;

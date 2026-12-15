@@ -116,6 +116,26 @@ impl Room {
         self.budget.threads
     }
 
+    /// The most threads `t` could hold with nothing else running: its own most, the budget, the
+    /// strictest caps on its project and checkout, and every per-thread slot it claims.
+    pub(super) fn reachable(&self, t: &Ticket) -> u32 {
+        let project = self.projects.get(&t.who.project);
+        let checkout = project.and_then(|p| p.checkouts.get(&t.who.worktree));
+        let cap = [project.map(|p| p.total), checkout.copied()]
+            .into_iter()
+            .flatten()
+            .map(|share| share.cap)
+            .fold(t.cap.strictest(t.checkout_cap), Cap::strictest)
+            .resolved(&self.budget);
+        let slots = t.ask.slots.values().filter(|s| s.per_thread);
+        [t.ask.threads_max, self.budget.threads]
+            .into_iter()
+            .chain(cap.threads)
+            .chain(slots.map(|s| s.capacity / s.count.max(1)))
+            .min()
+            .unwrap_or(0)
+    }
+
     pub(super) fn build_memory_room(&self) -> u64 {
         if self.pressure.is_some_and(|value| value >= PRESSURE_STOP) {
             return 0;

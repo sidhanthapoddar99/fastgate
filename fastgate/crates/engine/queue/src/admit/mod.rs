@@ -15,7 +15,7 @@ use plan::above_bound;
 // The queue's snapshot view uses these, and the off-Linux build of this tree has no view yet.
 pub(crate) use plan::budget;
 pub use plan::plan;
-pub(crate) use plan::{plan_budget, plan_observed};
+pub(crate) use plan::{Caller, plan_budget, plan_observed};
 use validate::{check_ask, never_starts};
 use wait::WaitFor;
 
@@ -316,12 +316,14 @@ impl Queue {
             .map_err(|error| Diagnostic::error(&code::MACHINE_UNREADABLE, error.to_string()).into())
     }
 
-    /// Reads the queue, sets aside what died, and plans with `own` among the waiters. Gives the
-    /// machine it planned on too, so a grant records the reserve of the reading that admitted it.
+    /// Reads the queue, sets aside what died, and plans with `own` among the waiters, which
+    /// `waits` for its turn or not. Gives the machine it planned on too, so a grant records the
+    /// reserve of the reading that admitted it.
     fn plan_with(
         &self,
         a: &Admission,
         own: &Ticket,
+        waits: bool,
         disk: &crate::disk::ProbeSet,
     ) -> fastgate_diag::Result<(Scan, Plan, Machine)> {
         self.store.recover_memory(a)?;
@@ -365,7 +367,11 @@ impl Queue {
         scan.require_complete()?;
         #[cfg(test)]
         let recorded = tickets.clone();
-        let plan = plan::plan_for(&self.limits, &machine, &scan, tickets, Some(&own.run), disk)?;
+        let caller = plan::Caller {
+            run: &own.run,
+            waits,
+        };
+        let plan = plan::plan_for(&self.limits, &machine, &scan, tickets, Some(caller), disk)?;
         #[cfg(test)]
         plan_sequence::record(&self.limits, &machine, &scan, &recorded, &plan);
         Ok((scan, plan, machine))

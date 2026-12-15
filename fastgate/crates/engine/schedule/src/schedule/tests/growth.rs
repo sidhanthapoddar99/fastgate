@@ -95,7 +95,11 @@ fn growth_stays_inside_a_cgroup_above_the_run() {
             dir: dir.clone(),
             read,
         }];
-        Waiter { ticket, bounds }
+        Waiter {
+            ticket,
+            bounds,
+            waits: true,
+        }
     };
     let m = machine();
     let waiters = [under("a", 0), under("b", 1)];
