@@ -4,7 +4,6 @@
 use fastgate_lint::language::Toolchain;
 use fastgate_lint::run::invoke;
 use fastgate_workspace::check::{Tool, Unit};
-use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,21 +19,6 @@ pub fn home(cwd: &Path, get: impl Fn(&str) -> Option<OsString>) -> Option<PathBu
                 .filter(|path| !path.is_empty())
                 .map(|path| cwd.join(path).join(".cargo"))
         })
-}
-
-/// Looks up an effective environment name with the host's rules.
-pub(crate) fn configured<'a>(env: &'a BTreeMap<String, String>, key: &str) -> Option<&'a str> {
-    env.get(key)
-        .or_else(|| {
-            if cfg!(windows) {
-                env.iter()
-                    .find(|(name, _)| name.eq_ignore_ascii_case(key))
-                    .map(|(_, value)| value)
-            } else {
-                None
-            }
-        })
-        .map(String::as_str)
 }
 
 /// A pinned toolchain's `bin` folder, which a lint tool runs from.
@@ -376,6 +360,7 @@ fn query_rustc_version(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     /// Rustup's `cargo` puts `<cargo home>/bin` first on the search path of the wrapper Cargo
     /// starts, so the stamp changes with the copy there too. The cargo home here is the one under

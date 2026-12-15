@@ -2,6 +2,8 @@
 //! A name a user, a child process or a second crate sees belongs here; a private handoff between
 //! two places in one crate stays beside its code.
 
+use std::collections::BTreeMap;
+
 /// The start every fastgate variable shares.
 pub const PREFIX: &str = "FASTGATE_";
 
@@ -228,12 +230,39 @@ pub fn fold_name(name: String) -> String {
     fold_name_on(name, cfg!(windows))
 }
 
-fn fold_name_on(name: String, windows: bool) -> String {
+/// [`fold_name`] as Windows folds a name when `windows` is set, so a test on any host can build the
+/// map Windows would hold.
+pub fn fold_name_on(name: String, windows: bool) -> String {
     if windows {
         name.to_ascii_uppercase()
     } else {
         name
     }
+}
+
+/// The value of the variable `name` in `env`, its names compared as the platform compares them.
+/// Windows reads a name without regard to case, so there `AfterMicrosoftNETSdkTargets` finds the
+/// value of a map that [`fold_name`] folded, or of one spelled as a user wrote it; elsewhere only
+/// the exact name does. The exact name wins when both are present.
+pub fn lookup<'a>(env: &'a BTreeMap<String, String>, name: &str) -> Option<&'a str> {
+    lookup_on(env, name, cfg!(windows))
+}
+
+/// [`lookup`] with names compared as Windows compares them when `windows` is set, so a test on any
+/// host can read a map the way Windows does.
+pub fn lookup_on<'a>(
+    env: &'a BTreeMap<String, String>,
+    name: &str,
+    windows: bool,
+) -> Option<&'a str> {
+    let any_case = || {
+        let mut same = env
+            .iter()
+            .filter(|(held, _)| held.eq_ignore_ascii_case(name));
+        same.next().map(|(_, value)| value)
+    };
+    let found = env.get(name).or_else(|| windows.then(any_case).flatten());
+    found.map(String::as_str)
 }
 
 /// The search path a Unix workload gets when neither its configuration nor fastgate names one.

@@ -46,7 +46,18 @@ pub(crate) fn inputs(
     cwd: &Path,
     env: &BTreeMap<String, String>,
 ) -> Result<PassInputs, String> {
-    let get = |name: &str| env.get(name).cloned();
+    inputs_on(root, cwd, env, cfg!(windows))
+}
+
+/// [`inputs`] with the names of `env` compared as Windows compares them when `windows` is set, so a
+/// test on any host can read a map the way Windows does.
+fn inputs_on(
+    root: &Path,
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+    windows: bool,
+) -> Result<PassInputs, String> {
+    let get = |name: &str| fastgate_base::env::lookup_on(env, name, windows).map(str::to_owned);
     let (program, install) = sdk::installed(cwd, &get)
         .ok_or("the `dotnet` that PATH finds lies in no SDK folder, so its version is not known")?;
     let mut inputs = PassInputs {
@@ -72,26 +83,29 @@ pub(crate) fn inputs(
         }
     }
     unopened(Path::new("/etc/opt/NuGet/Config"), &mut inputs.facts);
-    pinned(root, &inputs.files)?;
-    after_sdk(get(AFTER_SDK).unwrap_or_default(), &mut inputs)?;
+    let imported = after_sdk(get(AFTER_SDK).unwrap_or_default(), &mut inputs)?;
+    pinned(root, &inputs.files, &imported)?;
     Ok(inputs)
 }
 
 /// The files that the variable `files` names, which the build reads at the end of each project:
 /// the content of each one, and each one that is not there yet as absent, so its arrival counts
-/// too. A name the build resolves itself, relative or with a wildcard, cannot be keyed.
-fn after_sdk(files: String, inputs: &mut PassInputs) -> Result<(), String> {
+/// too. Returns those that are there. A name the build resolves itself cannot be keyed: a relative
+/// one, a wildcard, a property `$(…)`, an item list `@(…)` or an escape such as `%3B`.
+fn after_sdk(files: String, inputs: &mut PassInputs) -> Result<Vec<PathBuf>, String> {
     let names = files
         .split(';')
         .map(str::trim)
         .filter(|name| !name.is_empty());
+    let mut present = Vec::new();
     for name in names {
         let path = Path::new(name);
-        if !path.is_absolute() || name.contains(['*', '?']) || fastgate_base::forbidden(path) {
+        let resolved = name.contains(['*', '?', '$', '@', '%']);
+        if !path.is_absolute() || resolved || fastgate_base::forbidden(path) {
             return Err(format!("{AFTER_SDK} names `{name}`, which no key can hold"));
         }
         match path.metadata() {
-            Ok(meta) if meta.is_file() => inputs.files.push(path.to_owned()),
+            Ok(meta) if meta.is_file() => present.push(path.to_owned()),
             Err(why) if why.kind() == std::io::ErrorKind::NotFound => {
                 inputs
                     .facts
@@ -100,7 +114,8 @@ fn after_sdk(files: String, inputs: &mut PassInputs) -> Result<(), String> {
             _ => return Err(format!("{AFTER_SDK} names `{name}`, which is not a file")),
         }
     }
-    Ok(())
+    inputs.files.extend(present.iter().cloned());
+    Ok(present)
 }
 
 /// The versions installed in `install`, by the entries and the times of the folders that list them.
@@ -142,8 +157,8 @@ fn unopened(file: &Path, facts: &mut Vec<(String, String)>) {
 }
 
 /// A floating version takes the newest package there is on the day of its restore, unless each
-/// project has a lock file.
-fn pinned(root: &Path, above: &[PathBuf]) -> Result<(), String> {
+/// project has a lock file. The build reads each of `imported` whatever its name.
+fn pinned(root: &Path, above: &[PathBuf], imported: &[PathBuf]) -> Result<(), String> {
     let mut floating = None;
     let mut unlocked = None;
     let mut folders = vec![root.to_owned()];
@@ -164,7 +179,10 @@ fn pinned(root: &Path, above: &[PathBuf]) -> Result<(), String> {
     for file in files {
         if is_project(&file) && !file.with_file_name("packages.lock.json").is_file() {
             unlocked.get_or_insert(file.clone());
-        } else if !is_project(&file) && !is(&file, &["props", "targets"]) {
+        } else if !is_project(&file)
+            && !is(&file, &["props", "targets"])
+            && !imported.contains(&file)
+        {
             continue;
         }
         let text = std::fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
@@ -200,3 +218,6 @@ fn float(text: &str) -> Option<String> {
 
 #[cfg(all(test, unix))]
 mod tests;
+
+#[cfg(all(test, windows))]
+mod windows_tests;

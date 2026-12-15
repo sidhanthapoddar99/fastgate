@@ -1,4 +1,5 @@
-use super::{float, inputs};
+use super::{float, inputs, inputs_on};
+use crate::AFTER_SDK;
 use fastgate_run::language::PassInputs;
 use std::collections::BTreeMap;
 use std::fs;
@@ -39,11 +40,23 @@ impl Machine {
     }
 
     fn inputs(&self) -> Result<PassInputs, String> {
-        let at = |folder: &str| self.path(folder).display().to_string();
-        let env = [("PATH", at("sdk")), ("HOME", at("home"))];
-        let env: BTreeMap<String, String> = env.map(|(name, at)| (name.into(), at)).into();
         let root = self.path("work/repo");
-        inputs(&root, &root, &env)
+        inputs(&root, &root, &self.env(&[], false))
+    }
+
+    /// The inputs with the variables `more` too, read the way Windows reads them when `windows` is
+    /// set: each name folded to upper case, and looked up without regard to case.
+    fn inputs_with(&self, more: &[(&str, PathBuf)], windows: bool) -> Result<PassInputs, String> {
+        let root = self.path("work/repo");
+        inputs_on(&root, &root, &self.env(more, windows), windows)
+    }
+
+    fn env(&self, more: &[(&str, PathBuf)], windows: bool) -> BTreeMap<String, String> {
+        let usual = [("PATH", self.path("sdk")), ("HOME", self.path("home"))];
+        let all = usual.into_iter().chain(more.iter().cloned());
+        let fold = |name: &str| fastgate_base::env::fold_name_on(name.to_owned(), windows);
+        all.map(|(name, at)| (fold(name), at.display().to_string()))
+            .collect()
     }
 
     /// Whether `change` gives other inputs.
@@ -159,5 +172,59 @@ fn only_a_version_with_a_star_floats() {
         "<!-- 2 * 3 = 6, so -->",
     ] {
         assert_eq!(float(text), None, "{text}");
+    }
+}
+
+/// Windows keeps the names of the keyed environment in upper case and still finds each one by its
+/// own spelling: the files the SDK reads after each project, and the machine's NuGet settings.
+#[test]
+fn a_mixed_case_name_counts_in_a_map_folded_as_windows_folds_it() {
+    let machine = Machine::new();
+    machine.write("after/end.targets", "<Project/>");
+    fs::create_dir_all(machine.path("x86/NuGet/Config")).unwrap();
+    let more = [
+        (AFTER_SDK, machine.path("after/end.targets")),
+        ("ProgramFiles(x86)", machine.path("x86")),
+    ];
+    let held = machine.inputs_with(&more, true).unwrap();
+    assert!(
+        held.files.contains(&machine.path("after/end.targets")),
+        "{held:?}"
+    );
+    let config = machine.path("x86/NuGet/Config");
+    let named = |(name, _): &(String, String)| Path::new(name) == config;
+    assert!(held.facts.iter().any(named), "{held:?}");
+}
+
+/// MSBuild reads a property, an item list or an escape such as `%3B` in a file's name itself, so
+/// the file it opens is not the one named, and no key can hold it.
+#[test]
+fn a_file_named_with_msbuild_syntax_keeps_no_pass() {
+    let machine = Machine::new();
+    for name in [
+        "$(SubDir)/end.targets",
+        "@(Ends).targets",
+        "end%3Bmore.targets",
+        "%2A.targets",
+    ] {
+        let more = [(AFTER_SDK, machine.path("after").join(name))];
+        let why = machine.inputs_with(&more, false).unwrap_err();
+        assert!(why.contains(AFTER_SDK), "{name}: {why}");
+    }
+}
+
+/// A file the SDK reads after each project can ask for a floating version too, whatever its name.
+#[test]
+fn a_floating_version_read_after_the_sdk_needs_a_lock_file() {
+    let machine = Machine::new();
+    let floats = r#"<Project><PackageReference Include="X" Version="1.2.*" /></Project>"#;
+    for name in ["after/end.targets", "after/end.xml"] {
+        machine.write(name, floats);
+        let more = [(AFTER_SDK, machine.path(name))];
+        let why = machine.inputs_with(&more, false).unwrap_err();
+        assert!(
+            why.contains(name) && why.contains("packages.lock.json"),
+            "{why}"
+        );
     }
 }

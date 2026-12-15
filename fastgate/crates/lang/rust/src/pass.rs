@@ -277,8 +277,8 @@ fn group_inputs(
 /// compiler and the tests. A config that names its own compiler, overrides package paths or patches
 /// dependencies is refused, because what it points at is not keyed.
 fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Result<(), String> {
-    let search = OsStr::new(crate::toolchain::configured(env, "PATH").unwrap_or_default());
-    let given = |name: &str| crate::toolchain::configured(env, name).map(OsString::from);
+    let search = OsStr::new(fastgate_base::env::lookup(env, "PATH").unwrap_or_default());
+    let given = |name: &str| fastgate_base::env::lookup(env, name).map(OsString::from);
     let home = crate::toolchain::home(cwd, given);
     let home = home.as_deref();
     for (name, value) in env {

@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[test]
 fn every_fastgate_name_is_distinct_and_shares_the_prefix() {
@@ -19,6 +19,39 @@ fn the_lease_list_holds_the_lease_names_and_the_tool_widths() {
 fn a_name_is_folded_to_upper_case_only_where_case_is_ignored() {
     assert_eq!(fold_name_on("Path".into(), true), "PATH");
     assert_eq!(fold_name_on("Path".into(), false), "Path");
+}
+
+/// Windows finds a mixed-case name in a map folded to upper case, or spelled another way; elsewhere
+/// only the exact name answers.
+#[test]
+fn a_name_is_looked_up_as_the_platform_compares_names() {
+    let names = ["AfterMicrosoftNETSdkTargets", "ProgramFiles(x86)", "Path"];
+    let folded = |windows| {
+        let fold = |name: &str| fold_name_on(name.to_owned(), windows);
+        let env: BTreeMap<String, String> = names.map(|name| (fold(name), name.to_owned())).into();
+        env
+    };
+    let windows = folded(true);
+    for name in names {
+        assert_eq!(lookup_on(&windows, name, true), Some(name));
+        assert_eq!(lookup_on(&windows, name, false), None, "{name}");
+    }
+    let spelled = BTreeMap::from([("PATH".to_owned(), "upper".to_owned())]);
+    assert_eq!(lookup_on(&spelled, "Path", true), Some("upper"));
+    let both = BTreeMap::from([
+        ("PATH".to_owned(), "upper".to_owned()),
+        ("Path".to_owned(), "as written".to_owned()),
+    ]);
+    assert_eq!(lookup_on(&both, "Path", true), Some("as written"));
+    assert_eq!(lookup_on(&folded(false), "Path", false), Some("Path"));
+}
+
+/// The lookup every crate uses reads a map folded on this host by its mixed-case names.
+#[test]
+fn a_folded_map_answers_for_a_mixed_case_name_on_this_host() {
+    let name = "AfterMicrosoftNETSdkTargets";
+    let env = BTreeMap::from([(fold_name(name.to_owned()), "kept".to_owned())]);
+    assert_eq!(lookup(&env, name), Some("kept"));
 }
 
 #[test]

@@ -329,7 +329,7 @@ impl Config {
 }
 
 pub(super) fn env(values: &BTreeMap<String, String>, key: &str) -> Option<OsString> {
-    crate::toolchain::configured(values, key)
+    fastgate_base::env::lookup(values, key)
         .map(OsString::from)
         .or_else(|| std::env::var_os(key))
 }

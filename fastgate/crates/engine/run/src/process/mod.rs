@@ -675,6 +675,23 @@ fn line_text(line: &str) -> &str {
 #[cfg(all(test, target_os = "linux"))]
 mod pins;
 
+/// Windows reads a variable's name without regard to case, so the launcher finds a configured name
+/// in any spelling, with fastgate's own environment shut out too.
+#[cfg(all(test, windows))]
+#[test]
+fn a_configured_name_is_found_in_any_case_on_windows() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let log = dir.path().join("log");
+    let file = std::fs::File::create(&log).expect("a log");
+    let value = "C:\\end.targets".to_owned();
+    let env = BTreeMap::from([("AFTERMICROSOFTNETSDKTARGETS".to_owned(), value.clone())]);
+    let launcher = Launcher::with_log(dir.path(), &[], &env, log, TextLog::new(file), None)
+        .with_isolated_environment(true);
+    let name = "AfterMicrosoftNETSdkTargets";
+    assert_eq!(launcher.configured_environment(name), Some(value.as_str()));
+    assert_eq!(launcher.variable(name), Some(value));
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod log_tests {
     use super::*;

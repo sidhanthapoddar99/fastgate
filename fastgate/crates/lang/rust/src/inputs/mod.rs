@@ -62,7 +62,7 @@ pub(crate) fn cargo_configs(
     cwd: &Path,
     env: &BTreeMap<String, String>,
 ) -> Result<BTreeSet<PathBuf>, String> {
-    let given = |name: &str| crate::toolchain::configured(env, name).map(std::ffi::OsString::from);
+    let given = |name: &str| fastgate_base::env::lookup(env, name).map(std::ffi::OsString::from);
     cargo_configs_from(cwd, given)
 }
 

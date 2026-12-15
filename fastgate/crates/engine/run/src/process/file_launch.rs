@@ -186,8 +186,9 @@ impl Launcher {
             .map_err(|why| Diagnostic::error(&code::CANNOT_START, why).into())
     }
 
+    /// A variable the child processes get from this launcher, by its name in any case on Windows.
     pub fn configured_environment(&self, key: &str) -> Option<&str> {
-        self.env.get(key).map(String::as_str)
+        fastgate_base::env::lookup(&self.env, key)
     }
 
     /// Whether this launcher isolates child processes to its configured environment alone.
