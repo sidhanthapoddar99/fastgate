@@ -1,5 +1,6 @@
 use super::*;
 use crate::listing::Tests;
+use std::path::Path;
 
 fn row(name: &str, reported: Reported) -> CaseResult {
     let mut row = CaseResult::new(CaseId(name.into()), reported, None);
@@ -44,6 +45,39 @@ fn settled(first: &Ended, second: Ended) -> (Option<i32>, Vec<(String, Reported,
 }
 
 use Reported::{Failed, Passed, Skipped};
+
+/// A test apart that failed beside the others in a call of its own and passed alone runs after
+/// the others from then on, so it passes at its first attempt again.
+#[test]
+fn a_test_apart_that_lost_beside_the_others_again_runs_after_them() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let list = r#"{"kind": "ctestInfo", "tests": [
+        {"name": "keeper", "command": ["/b/t", "k"]}, {"name": "sweeper", "command": ["/b/t", "s"]}]}"#;
+    let tests = Tests::read(list, Path::new("/b")).expect("a list");
+    let ids = tests.ids();
+    let keeper = ids
+        .iter()
+        .find(|id| id.0.contains("keeper"))
+        .expect("keeper");
+    let mut clashes = Clashes::load(folder.path(), "c", &tests, [folder.path(); 3]);
+    clashes.add(keeper, Why::Clashes);
+    assert!(clashes.joins(keeper));
+    let name = keeper.0.as_str();
+    let first = ended(Some(8), &[(name, Failed), ("t sweeper", Passed)]);
+    let apart = BTreeSet::from([keeper]);
+    settle(
+        &first,
+        ended(Some(0), &[(name, Passed)]),
+        &apart,
+        &apart,
+        &mut clashes,
+    );
+    assert!(!clashes.joins(keeper));
+    // Passing after the others keeps it there.
+    learn(&ended(Some(0), &[(name, Passed)]), &apart, &mut clashes);
+    clashes.passed(keeper);
+    assert!(clashes.has(keeper) && !clashes.joins(keeper));
+}
 
 #[test]
 fn a_test_that_passes_alone_is_green_and_says_it_was_no_first_attempt() {

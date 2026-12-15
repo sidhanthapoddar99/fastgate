@@ -10,7 +10,7 @@ The code is FG6016. Find out why the first attempt failed, and do not hide the r
 |---|---|
 | `rust` | fastgate gives each case one attempt |
 | `pytest` | a file that fails beside other files may run once more, in the project's own order. If it passes there, the run is green with an FG6016 warning. A retry by a pytest plugin counts too |
-| `cmake` | a test that fails beside others runs once more alone. If it passes there, the run is green with an FG6016 warning, and later runs keep that test apart: one at a time, beside the others when the project lets two calls of CTest share nothing |
+| `cmake` | a test that fails beside others runs once more alone. If it passes there, the run is green with an FG6016 warning, and later runs keep that test apart: one at a time, beside the others when the project lets two calls of CTest share nothing, and after them once it failed beside them a second time |
 | `command` with `junit = true` | a case with a retry in the JUnit report fails the run, exit 1 |
 
 In a JUnit report, a case counts as retried when it has a `flakyFailure`, `flakyError`, `rerunFailure` or `rerunError` element, or a `fastgate.retries` property above zero.

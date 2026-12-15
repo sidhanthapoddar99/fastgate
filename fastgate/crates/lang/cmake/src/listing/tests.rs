@@ -114,4 +114,42 @@ fn tests_apart_overlap_the_others_only_when_they_share_no_lock_fixture_or_order(
     assert!(!overlap(&["lock1"], &["lock2"]));
     assert!(!overlap(&["fix1"], &["fix2"]));
     assert!(!overlap(&["later"], &["b"]));
+    assert!(!overlap(&["b"], &["later"]));
+}
+
+#[test]
+fn tests_apart_overlap_none_that_ctest_adds_or_spreads_over_the_machine() {
+    let list = r#"{"kind": "ctestInfo", "tests": [
+        {"name": "a", "command": ["/b/t", "a"]},
+        {"name": "port", "command": ["/b/t", "p"], "properties": [{"name": "RESOURCE_LOCK", "value": ["port"]}]},
+        {"name": "start", "command": ["/b/t", "s"], "properties": [{"name": "FIXTURES_SETUP", "value": ["pg"]}, {"name": "RESOURCE_LOCK", "value": ["port"]}]},
+        {"name": "warm", "command": ["/b/t", "w"], "properties": [{"name": "FIXTURES_SETUP", "value": ["cache"]}, {"name": "FIXTURES_REQUIRED", "value": ["pg"]}]},
+        {"name": "stop", "command": ["/b/t", "x"], "properties": [{"name": "FIXTURES_CLEANUP", "value": ["net"]}, {"name": "RUN_SERIAL", "value": true}]},
+        {"name": "needs_pg", "command": ["/b/t", "n1"], "properties": [{"name": "FIXTURES_REQUIRED", "value": ["pg"]}]},
+        {"name": "needs_cache", "command": ["/b/t", "n2"], "properties": [{"name": "FIXTURES_REQUIRED", "value": ["cache"]}]},
+        {"name": "needs_net", "command": ["/b/t", "n3"], "properties": [{"name": "FIXTURES_REQUIRED", "value": ["net"]}]},
+        {"name": "gpu", "command": ["/b/t", "g"], "properties": [{"name": "RESOURCE_GROUPS", "value": ["gpus:1"]}]},
+        {"name": "wide", "command": ["/b/t", "w4"], "properties": [{"name": "PROCESSORS", "value": 4}]},
+        {"name": "one", "command": ["/b/t", "o"], "properties": [{"name": "PROCESSORS", "value": 1}]}]}"#;
+    let tests = Tests::read(list, Path::new("/b")).expect("a list");
+    let ids = tests.ids();
+    let id = |name: &str| {
+        ids.iter()
+            .find(|id| id.0 == format!("t {name}"))
+            .expect(name)
+    };
+    let overlap = |apart: &[&str], beside: &[&str]| {
+        let set = |names: &[&str]| names.iter().map(|name| id(name)).collect::<BTreeSet<_>>();
+        tests.may_overlap(&set(apart), &set(beside))
+    };
+    assert!(overlap(&["needs_pg"], &["a"]));
+    assert!(overlap(&["a"], &["one"]));
+    // CTest adds the set-up of `pg`, which locks `port`, and the set-up of a set-up's fixture.
+    assert!(!overlap(&["needs_pg"], &["port"]));
+    assert!(!overlap(&["port"], &["needs_cache"]));
+    // and a clean-up that runs alone.
+    assert!(!overlap(&["needs_net"], &["a"]));
+    // Each call would take every resource and every core for itself.
+    assert!(!overlap(&["gpu"], &["a"]));
+    assert!(!overlap(&["a"], &["wide"]));
 }

@@ -34,6 +34,18 @@ static int test(const char *name) {
     if (!strcmp(name, "nap")) usleep(1500000);
     /* Fails the first time it runs, as a clash would. */
     if (!strcmp(name, "once")) return access("ran", F_OK) ? !close(creat("ran", 0600)) : 0;
+    /* `keeper` loses what it keeps to `sweeper` beside it, and `sweeper` never fails. */
+    if (!strcmp(name, "keeper")) {
+        close(creat("kept", 0600));
+        usleep(1500000);
+        int lost = access("kept", F_OK);
+        unlink("kept");
+        return lost != 0;
+    }
+    if (!strcmp(name, "sweeper")) {
+        for (int waited = 0; waited < 40 && unlink("kept"); waited++) usleep(50000);
+        return 0;
+    }
     if (!strcmp(name, "reader")) return access("one", R_OK) || access("two", R_OK);
     if (strcmp(name, "one") && strcmp(name, "two") && strcmp(name, "three")) return 0;
     int shared = open("shared", O_CREAT | O_EXCL, 0600);
@@ -167,6 +179,23 @@ fn tests_apart_run_while_the_others_run() {
     let at = |line: &str| noted.iter().position(|noted| noted == line);
     let apart = at("once starts").expect("`once` ran");
     assert!(apart < at("nap ends").expect("`nap` ran"), "{noted:?}");
+}
+
+/// Of two tests that clash, only the one that loses is known, so beside the others it may meet the
+/// other again. Then it runs after the others, and its pass is kept again.
+#[test]
+fn a_test_that_loses_beside_the_others_twice_runs_after_them() {
+    let Some(project) = project(&lists("keeper sweeper", "")) else {
+        return;
+    };
+    let run = || project.run(&["--cache", "c"]);
+    let again = |run: &(Value, i32)| log(&run.0).contains("once more");
+    for (time, retried) in [(1, true), (2, true), (3, false)] {
+        let ran = run();
+        passes(&ran);
+        assert_eq!(again(&ran), retried, "run {time}: {}", log(&ran.0));
+    }
+    assert_reused(&run().0, &["c"]);
 }
 
 #[test]

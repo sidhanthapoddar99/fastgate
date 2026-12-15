@@ -19,6 +19,9 @@ pub(crate) enum Why {
     Clashes,
     /// It failed alone too. Until it passes it runs alone, so a failure needs no second attempt.
     Fails,
+    /// It failed beside the others in a call of its own too, as the test it clashes with may run
+    /// there, and passed alone. It runs after the others, so it passes at its first attempt.
+    Alone,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -70,11 +73,11 @@ impl<'a> Clashes<'a> {
         self.entries.contains_key(&id.0)
     }
 
-    /// Whether the test failed alone too, so it runs apart for a failure of its own.
-    pub(crate) fn fails(&self, id: &CaseId) -> bool {
+    /// Whether the test runs apart in a call of its own beside the others.
+    pub(crate) fn joins(&self, id: &CaseId) -> bool {
         self.entries
             .get(&id.0)
-            .is_some_and(|entry| entry.why == Why::Fails)
+            .is_some_and(|entry| entry.why == Why::Clashes)
     }
 
     pub(crate) fn add(&mut self, id: &CaseId, why: Why) {
@@ -90,7 +93,7 @@ impl<'a> Clashes<'a> {
 
     /// Notes that the test passed alone. One that failed alone before may run beside others again.
     pub(crate) fn passed(&mut self, id: &CaseId) {
-        let stays = |known: &String, entry: &mut Entry| *known != id.0 || entry.why == Why::Clashes;
+        let stays = |known: &String, entry: &mut Entry| *known != id.0 || entry.why != Why::Fails;
         self.entries.retain(stays);
     }
 

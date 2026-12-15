@@ -65,11 +65,12 @@ impl CmakeRunner<'_> {
             true => held.push(row),
             false => sink.case(row),
         };
-        // A test apart that a second attempt could not tell from another, or that failed alone
-        // too, keeps the old order: beside others its failure would need a second attempt each run.
+        // A test apart that a second attempt could not tell from another, that failed alone too,
+        // or that lost beside the others in a call of its own too, keeps the old order: beside
+        // others its failure would need a second attempt each run.
         let retried = apart
             .iter()
-            .all(|id| tests.may_clash(id) && !clashes.fails(id));
+            .all(|id| tests.may_clash(id) && clashes.joins(id));
         let together = retried
             && !beside.is_empty()
             && !apart.is_empty()
@@ -220,7 +221,12 @@ fn settle(
                 clashes.passed(&row.id);
             }
         } else if passed && sound {
-            clashes.add(&row.id, Why::Clashes);
+            // Apart, it met the test it clashes with in the other call.
+            let why = match apart.contains(&row.id) {
+                true => Why::Alone,
+                false => Why::Clashes,
+            };
+            clashes.add(&row.id, why);
             let mut row = row.clone();
             row.retries = Some(1);
             rows.retain(|first| first.id != row.id);

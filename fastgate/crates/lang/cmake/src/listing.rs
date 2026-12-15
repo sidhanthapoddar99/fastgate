@@ -53,6 +53,18 @@ impl Test {
         }
     }
 
+    /// Whether CTest runs the test with no other (`RUN_SERIAL`), or grants it resources or more
+    /// than one core, which a second call of CTest would grant again.
+    fn holds_the_machine(&self) -> bool {
+        let one_core = match self.property("PROCESSORS") {
+            None => true,
+            Some(cores) => cores.as_u64() == Some(1),
+        };
+        self.property("RUN_SERIAL") == Some(&Value::Bool(true))
+            || self.property("RESOURCE_GROUPS").is_some()
+            || !one_core
+    }
+
     /// Whether the test runs after `first`. CTest lists the set-up of its fixtures as such too.
     fn after(&self, first: &Test) -> bool {
         let before = self.property("DEPENDS").and_then(Value::as_array);
@@ -149,32 +161,69 @@ impl Tests {
 
     /// Whether the tests `apart` may run in a call of CTest of their own while those `beside` run
     /// in another. Each call keeps its own tests' order, locks and fixtures, and knows nothing of
-    /// the other's. So none may run alone (`RUN_SERIAL`), and the two may share no lock, no
-    /// fixture and no order.
+    /// the other's, and each adds the set-up and clean-up of the fixtures its tests need. So of
+    /// the tests each call runs, none may run alone (`RUN_SERIAL`), none may ask for resources or
+    /// more than one core, as each call would grant them all, and the two may share no test, no
+    /// lock, no fixture and no order.
     pub(crate) fn may_overlap(
         &self,
         apart: &BTreeSet<&CaseId>,
         beside: &BTreeSet<&CaseId>,
     ) -> bool {
-        let of = |ids: &BTreeSet<&CaseId>| -> Vec<&Test> {
-            let tests = self.tests.iter().filter(|(_, id)| ids.contains(id));
-            tests.map(|(test, _)| test).collect()
-        };
-        let (apart, beside) = (of(apart), of(beside));
-        let serial = |test: &&Test| test.property("RUN_SERIAL") == Some(&Value::Bool(true));
+        let (apart, beside) = (self.with_fixtures(apart), self.with_fixtures(beside));
         let shared = |name: &str| {
             let names = |tests: &[&Test]| -> BTreeSet<String> {
                 tests.iter().flat_map(|test| test.words(name)).collect()
             };
             !names(&apart).is_disjoint(&names(&beside))
         };
-        let ordered = apart
+        let both = apart
             .iter()
-            .any(|test| beside.iter().any(|first| test.after(first)));
-        !(apart.iter().chain(&beside).any(serial)
+            .any(|test| beside.iter().any(|other| std::ptr::eq(*test, *other)));
+        let ordered = |first: &[&Test], then: &[&Test]| {
+            then.iter()
+                .any(|test| first.iter().any(|known| test.after(known)))
+        };
+        !(apart
+            .iter()
+            .chain(&beside)
+            .any(|test| test.holds_the_machine())
+            || both
             || shared("RESOURCE_LOCK")
             || shared("FIXTURES_REQUIRED")
-            || ordered)
+            || ordered(&apart, &beside)
+            || ordered(&beside, &apart))
+    }
+
+    /// The tests `ids`, and every test that sets up or cleans up a fixture one of them needs, as
+    /// CTest adds them to a call.
+    fn with_fixtures(&self, ids: &BTreeSet<&CaseId>) -> Vec<&Test> {
+        let tests = self.tests.iter().filter(|(_, id)| ids.contains(id));
+        let mut all: Vec<&Test> = tests.map(|(test, _)| test).collect();
+        loop {
+            let needed: BTreeSet<String> = all
+                .iter()
+                .flat_map(|test| test.words("FIXTURES_REQUIRED"))
+                .collect();
+            let gives = |test: &Test| {
+                let given = ["FIXTURES_SETUP", "FIXTURES_CLEANUP"].map(|name| test.words(name));
+                given
+                    .iter()
+                    .flatten()
+                    .any(|fixture| needed.contains(fixture))
+            };
+            let known = |test: &Test| all.iter().any(|known| std::ptr::eq(*known, test));
+            let more: Vec<&Test> = self
+                .tests
+                .iter()
+                .map(|(test, _)| test)
+                .filter(|test| gives(test) && !known(test))
+                .collect();
+            if more.is_empty() {
+                return all;
+            }
+            all.extend(more);
+        }
     }
 
     /// Whether a failure of the test may come from one beside it. The project itself may keep every
