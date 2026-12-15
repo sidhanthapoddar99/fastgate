@@ -10,6 +10,8 @@ The link between a coordinator and the worker it starts: the worker's sealed rep
 | `report` | `Report`, a report sealed with the run's recipe, `handed`, what the coordinator put in it for the worker, and `verify_stdout`, the worker's check of that seal; `Capture`, a report of fixed capacity, and `Taken` |
 | `events` | `EventTail`, `EventSink`, `Endpoint`, `Drained` and `LINE_LIMIT`: live event lines from a worker |
 
+A worker never waits on its events while it runs: what the socket cannot take waits in a bounded buffer, and a finishing worker stays until that buffer is handed over. One poll of a tail takes up to 4 MiB, about all a worker can keep back, and on the native link it keeps reading for as long as the worker refills the socket within a few milliseconds, up to 50 ms, so a backlog of many case events, such as a suite whose tool reports every case at its end, crosses in one poll of the coordinator's wait loop and not one socket's worth per poll.
+
 The `test-link` feature lets `FG_TEST_LINK=portable` pick the portable link on Linux in `Link::host`, so the portable report and event file run there too, and adds `events::write_raw` for tests. Only test builds turn it on, and a test in `fastgate-exec` fails any shipped build that turns on a `test-…` feature.
 
 ## Depends on

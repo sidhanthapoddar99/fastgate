@@ -213,3 +213,48 @@ fn the_portable_stream_lives_in_a_private_folder_the_tail_removes() {
         "a sink never creates the file"
     );
 }
+
+#[test]
+fn a_poll_takes_every_whole_line_and_keeps_the_unfinished_tail_for_the_next() {
+    let mut bytes = b"a\nbb\nccc".to_vec();
+    let (lines, ended) = split_lines(&mut bytes);
+    assert_eq!(lines, vec![b"a".to_vec(), b"bb".to_vec()]);
+    assert!(!ended);
+    assert_eq!(bytes, b"ccc");
+    bytes.extend(b"\n\nnever\n");
+    assert_eq!(split_lines(&mut bytes), (vec![b"ccc".to_vec()], true));
+}
+
+/// A worker that ends with more events than its socket holds writes the rest while its tail
+/// reads. The polls here are as far apart as a coordinator's wait loop, and the backlog is many
+/// times the socket's size, so a tail that took one socket's worth per poll would need far more.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_finishing_native_sink_hands_its_whole_backlog_over_in_a_poll_or_two() {
+    let mut tail = EventTail::create(Link::Native).unwrap();
+    assert_eq!(tail.drain(me()), Drained::default(), "no peer yet");
+    let endpoint = tail.endpoint().clone();
+    let (finishing, told) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        let mut sink = EventSink::open(&endpoint).unwrap();
+        for i in 0..30_000 {
+            sink.send(format!("{i:0>99}").as_bytes());
+        }
+        finishing.send(()).unwrap();
+    });
+    told.recv().unwrap();
+    let mut lines = Vec::new();
+    let mut polls = 0;
+    while polls < 50 {
+        polls += 1;
+        let drained = tail.drain(me());
+        lines.extend(drained.lines);
+        if drained.ended {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    worker.join().unwrap();
+    assert_eq!(lines.len(), 30_000);
+    assert!(polls <= 3, "{polls} polls");
+}

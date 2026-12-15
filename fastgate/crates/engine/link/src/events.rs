@@ -18,8 +18,11 @@ use std::time::Duration;
 
 /// The longest line one event may take, its newline not counted.
 pub const LINE_LIMIT: usize = 16 * 1024;
-/// The most a tail reads at one poll, so one busy worker cannot hold its coordinator's wait loop.
-const READ_LIMIT: usize = 1 << 20;
+/// The most a tail reads at one poll: about what a worker can keep back while its coordinator is
+/// slow to read, so a worker that finishes with a backlog of case events hands it over in one poll
+/// and not one part per poll of the coordinator's wait loop, and no more, so one busy worker cannot
+/// hold that loop.
+const READ_LIMIT: usize = 4 << 20;
 /// How long a finishing worker waits for its coordinator to take an event that must arrive.
 pub const FLUSH_WAIT: Duration = Duration::from_secs(2);
 
@@ -111,18 +114,23 @@ impl EventTail {
 
 /// Takes each whole line from `bytes`. True as the second value once the stream is over: an empty
 /// line ends it, and so does a line, or an unfinished tail, longer than [`LINE_LIMIT`].
+/// The lines taken leave `bytes` in one move at the end, because moving the rest down after each
+/// line costs the square of a large poll's size.
 fn split_lines(bytes: &mut Vec<u8>) -> (Vec<Vec<u8>>, bool) {
     let mut lines = Vec::new();
-    while let Some(end) = bytes.iter().position(|b| *b == b'\n') {
+    let mut start = 0;
+    let mut bad = false;
+    while let Some(end) = bytes[start..].iter().position(|b| *b == b'\n') {
         if end > LINE_LIMIT || end == 0 {
-            return (lines, true);
+            bad = true;
+            break;
         }
-        let mut line: Vec<u8> = bytes.drain(..=end).collect();
-        line.pop();
-        lines.push(line);
+        lines.push(bytes[start..start + end].to_vec());
+        start += end + 1;
     }
+    bytes.drain(..start);
     let overlong = bytes.len() > LINE_LIMIT;
-    (lines, overlong)
+    (lines, bad || overlong)
 }
 
 /// The worker's end. It never blocks the run: what the coordinator has not taken yet waits in a

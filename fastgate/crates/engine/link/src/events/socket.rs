@@ -3,13 +3,14 @@
 //! name the coordinator its arguments gave.
 
 use super::{Endpoint, FLUSH_WAIT};
+use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::net::{self, AddressFamily, SocketFlags, SocketType};
 use std::{
     io::{self, Read, Write},
     net::Shutdown,
     os::linux::net::SocketAddrExt,
     os::unix::net::{SocketAddr, UnixListener, UnixStream},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 /// The most connections one poll accepts while it looks for the worker's.
@@ -19,6 +20,14 @@ const ACCEPT_LIMIT: usize = 4;
 const PENDING_LIMIT: usize = 4 << 20;
 /// One read's chunk: one whole line and its newline.
 const CHUNK: usize = super::LINE_LIMIT + 1;
+/// How long a poll waits for more once the socket ran dry after it took something. The socket
+/// holds only a fraction of what a finishing worker keeps back, and that worker writes the next
+/// part as soon as this side reads, so one poll takes the whole backlog instead of one socket's
+/// worth per poll of the coordinator's wait loop.
+const REFILL: Duration = Duration::from_millis(2);
+/// The longest one poll keeps taking what the worker refills, so a worker that writes without a
+/// pause cannot hold its coordinator's wait loop.
+const HOLD: Duration = Duration::from_millis(50);
 
 pub(super) struct Tail {
     listener: UnixListener,
@@ -67,6 +76,7 @@ impl Tail {
         };
         let mut chunk = [0u8; CHUNK];
         let mut taken = 0;
+        let until = Instant::now() + HOLD;
         loop {
             if taken >= limit {
                 return false;
@@ -78,11 +88,29 @@ impl Tail {
                     bytes.extend_from_slice(&chunk[..n]);
                 }
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
-                Err(e) if e.kind() == io::ErrorKind::WouldBlock => return false,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    if taken == 0 || !refilled(peer, until) {
+                        return false;
+                    }
+                }
                 Err(_) => return true,
             }
         }
     }
+}
+
+/// Whether `peer` has more to read, or has closed, within [`REFILL`] and before `until`.
+fn refilled(peer: &UnixStream, until: Instant) -> bool {
+    let wait = REFILL.min(until.saturating_duration_since(Instant::now()));
+    if wait.is_zero() {
+        return false;
+    }
+    let timeout = Timespec {
+        tv_sec: 0,
+        tv_nsec: i64::from(wait.subsec_nanos()),
+    };
+    let mut ready = [PollFd::new(peer, PollFlags::IN)];
+    poll(&mut ready, Some(&timeout)).is_ok_and(|found| found > 0)
 }
 
 pub(super) struct Sink {
