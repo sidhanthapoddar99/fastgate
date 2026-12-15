@@ -73,7 +73,9 @@ impl Language for Python<'_> {
         ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
         let (suite, _) = suite(run)?;
-        let var = |name: &str| env.get(name).cloned().or_else(|| std::env::var(name).ok());
+        // `env` is all the tests get. In strict mode they get none of fastgate's own variables, so
+        // reading those would find a Python the tests never run.
+        let var = |name: &str| env.get(name).cloned();
         let ask = |query: &ToolQuery| ask(query);
         let search = Search::of(suite, run, root, &var, &ask);
         let python = search.find();

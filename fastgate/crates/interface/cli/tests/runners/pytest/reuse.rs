@@ -109,6 +109,42 @@ fn another_package_in_the_environment_runs_the_suite_again() {
     ran.says("outside the checkout");
 }
 
+/// In strict mode the tests get none of fastgate's own variables, so the environment fastgate was
+/// started in names no Python for them: the key names the Python the tests find on `PATH`.
+#[cfg(unix)]
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn a_strict_target_is_keyed_by_the_python_its_tests_run() {
+    let beside = tempfile::tempdir().expect("a folder");
+    let (active, found) = (beside.path().join("active"), beside.path().join("found"));
+    copy_environment(&active);
+    let site = copy_environment(&found);
+    std::os::unix::fs::symlink("python", found.join("bin/python3")).expect("a link");
+    let keys = "threads = 3\nbudget = '5s'\n[cache]\nenv-mode = 'strict'\n";
+    let suite = Suite::of(keys, &[("test_a.py", "def test_one():\n    pass\n")]);
+    let search = format!("{}:/usr/bin:/bin", found.join("bin").display());
+    let env = [
+        ("VIRTUAL_ENV", active.as_path()),
+        ("PATH", Path::new(&search)),
+    ];
+    let run = |args: &[&str]| {
+        let words = [&["run", "py", "--json", "--no-fail-fast"], args].concat();
+        suite.launch_with(suite.0.dir.path(), &words, &env)
+    };
+    run(&[]).reused(false, "the first run");
+    run(&[]).reused(true, "nothing changed");
+    // The Python on PATH now stops as it starts.
+    fs::write(site.join("stop.pth"), "import os; os._exit(3)\n").expect("a file");
+    let fresh = run(&["--no-cache"]);
+    assert_ne!(fresh.exit, 0, "the tests' Python stops: {:#}", fresh.doc);
+    let ran = run(&[]);
+    assert_ne!(
+        ran.exit, 0,
+        "no pass of the other Python answers: {:#}",
+        ran.doc
+    );
+}
+
 /// pytest looks for its settings above the checkout when the checkout has none.
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]

@@ -89,8 +89,14 @@ impl Suite {
     }
 
     fn launch(&self, root: &Path, words: &[&str]) -> Ran {
+        self.launch_with(root, words, &[])
+    }
+
+    /// A run with `env` over the variables fastgate is started with.
+    fn launch_with(&self, root: &Path, words: &[&str], env: &[(&str, &Path)]) -> Ran {
         let mut fastgate = self.0.kept_command();
         let fastgate = fastgate.current_dir(root).args(words);
+        fastgate.envs(env.iter().copied());
         let out = fastgate.output().expect("fastgate");
         let doc: Value = serde_json::from_slice(&out.stdout).unwrap_or_else(|why| {
             panic!(

@@ -13,7 +13,7 @@ Holds everything fastgate knows about pytest, behind the run crate's `Language` 
 
 | Module | Its job |
 |---|---|
-| `env` | finds the Python: `executable`, `UV_PROJECT_ENVIRONMENT`, the project's `.venv` or `venv`, Poetry's environment, an active one, then the system's when no lock file is there. It never installs, and names the command that does |
+| `env` | finds the Python from the variables the tests get, the same for the run and its pass: `executable`, `UV_PROJECT_ENVIRONMENT`, the project's `.venv` or `venv`, Poetry's environment, an active one, then the system's when no lock file is there. It never installs, and names the command that does |
 | `runner/plan`, `groups` | one process, or groups of files over the run's cores: the fewest that end within 5% of the best split. The first group takes every file that no other lists, so a new file still runs |
 | `process` | starts `reporters/pytest/run.py` and reads its private event stream. A process proves something only when its end line, its exit and its cases agree |
 | `runner/order` | looks once more, in the project's own order, at a file that failed in its group, and keeps what that shows |
