@@ -36,7 +36,8 @@ pub(crate) fn run(
 }
 
 /// The child's command: `argv` started in `cwd`, with the settings every tool takes and then the
-/// tool's own.
+/// tool's own. A version manager in front of the tool only asks, whatever the tool's settings say,
+/// so a pinned version that is not installed fails and nothing is downloaded.
 pub(crate) fn command(
     argv: &[String],
     cwd: &Path,
@@ -52,6 +53,7 @@ pub(crate) fn command(
     }
     command.env("NO_COLOR", "1").env("FORCE_COLOR", "0");
     configure(&mut command);
+    command.envs(fastgate_base::env::ASK_ONLY);
     Ok(command)
 }
 
@@ -85,6 +87,17 @@ mod tests {
             (out.code, out.stdout.as_str(), out.stderr.as_str()),
             (Some(3), "out 1\n", "err\n")
         );
+    }
+
+    #[test]
+    fn a_tool_s_version_manager_only_asks_whatever_the_tool_sets() {
+        let words = "echo $MISE_AUTO_INSTALL $MISE_NOT_FOUND_AUTO_INSTALL $RUSTUP_AUTO_INSTALL";
+        let argv = ["sh", "-c", words].map(str::to_owned);
+        let out = launch(&argv, Duration::from_secs(10), |command| {
+            command.env("MISE_AUTO_INSTALL", "1");
+        })
+        .expect("ran");
+        assert_eq!(out.stdout, "0 0 0\n");
     }
 
     #[test]

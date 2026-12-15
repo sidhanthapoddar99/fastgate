@@ -303,6 +303,7 @@ fn query_rustc_version(
     for (k, v) in extra_env {
         cmd.env(k, v);
     }
+    cmd.envs(fastgate_base::env::ASK_ONLY);
     let out = fastgate_base::launch::output(&mut cmd).ok()?;
     if !out.status.success() {
         return None;

@@ -38,6 +38,15 @@ pub const TOOL_WIDTH_ENV_NAMES: [&str; 4] = [
 /// Internal control variable active while a queue lease owns `TMPDIR`.
 pub const TEMP_CONTROL_ENV: &str = "FG_TEMP_CONTROL";
 
+/// Variables that keep rustup and mise from installing a toolchain a command starts on, or a tool
+/// it only asks about. Each one fastgate starts through either proxy carries them, so a pinned
+/// toolchain that is not installed fails with the proxy's own cause and nothing is downloaded.
+pub const ASK_ONLY: [(&str, &str); 3] = [
+    ("MISE_AUTO_INSTALL", "0"),
+    ("MISE_NOT_FOUND_AUTO_INSTALL", "0"),
+    ("RUSTUP_AUTO_INSTALL", "0"),
+];
+
 /// Per-start shell and systemd variables removed by the startup guard.
 pub const LAUNCHER_STRIPPED_NAMES: [&str; 4] = ["INVOCATION_ID", "PWD", "OLDPWD", "SHLVL"];
 

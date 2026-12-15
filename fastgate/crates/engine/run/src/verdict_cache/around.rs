@@ -27,13 +27,6 @@ const RUST_PROGRAMS: [&str; 3] = ["cargo", "cc", "rustc"];
 /// the ignored files in one of them when it tracks another file there.
 const DOTNET_MADE: [&str; 3] = ["**/[Bb]in", "**/[Oo]bj", "**/artifacts"];
 
-/// Variables that keep a version manager from installing what it is only asked to name.
-const ASK_ONLY: [(&str, &str); 3] = [
-    ("MISE_AUTO_INSTALL", "0"),
-    ("MISE_NOT_FOUND_AUTO_INSTALL", "0"),
-    ("RUSTUP_AUTO_INSTALL", "0"),
-];
-
 /// The steps a target needs, by name: those of the `parts` target that runs it first, then its
 /// own, each once.
 pub(super) fn steps<'a>(
@@ -164,15 +157,13 @@ pub(super) fn which<'a>(
     cwd: &'a Path,
     (effective, launched): (&'a [(OsString, OsString)], &'a BTreeMap<String, String>),
 ) -> Box<Which<'a>> {
-    let mut env = launched.clone();
-    env.extend(ASK_ONLY.map(|(name, value)| (name.to_owned(), value.to_owned())));
     Box::new(move |manager, name| {
         let query = ToolQuery {
             program: manager.to_string_lossy().into_owned(),
             args: vec!["which".into(), name.into()],
             cwd: cwd.to_owned(),
         };
-        match answers.ask(&query, effective, &env) {
+        match answers.ask(&query, effective, launched) {
             Ok(path) => Ok(Some(path)),
             Err(why) if why.ends_with(NO_ANSWER) => Ok(None),
             Err(why) => Err(why),

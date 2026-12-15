@@ -134,7 +134,10 @@ impl<'a> Catalog<'a> {
             .as_ref()
             .ok_or(Starved)?;
         let mut command = Command::new("cargo");
-        command.current_dir(self.root).args(&words);
+        command
+            .current_dir(self.root)
+            .args(&words)
+            .envs(fastgate_base::env::ASK_ONLY);
         let remaining = deadline
             .checked_duration_since(Instant::now())
             .ok_or(Starved)?;

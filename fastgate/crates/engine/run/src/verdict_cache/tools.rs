@@ -1,5 +1,6 @@
 //! Runs the questions a language asks its own tools while it keys a pass, in the target's
-//! environment and nothing else, each at most once per phase across concurrent snapshots: once
+//! environment and nothing else but the variables that keep rustup and mise from installing what
+//! they are asked about, each at most once per phase across concurrent snapshots: once
 //! while the run looks passes up, and once again after its commands, before it stores any, unless
 //! the answer of the phase before still holds. Each `(query, effective_env)` gets one `OnceLock`
 //! cell so two threads asking the same question wait for a single tool invocation.
@@ -235,7 +236,9 @@ impl Answers {
     }
 }
 
-/// What the tool of `query` prints in the environment `env` alone, within `limit`.
+/// What the tool of `query` prints in the environment `env` alone, within `limit`. A toolchain proxy
+/// is kept from installing what the question names, so a pinned toolchain that is not installed
+/// gives no answer and never a download.
 pub fn run(
     query: &ToolQuery,
     env: &BTreeMap<String, String>,
@@ -249,6 +252,7 @@ pub fn run(
         .current_dir(&query.cwd)
         .env_clear()
         .envs(env)
+        .envs(fastgate_base::env::ASK_ONLY)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());

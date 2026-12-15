@@ -156,7 +156,9 @@ fn clippy_compiler(unit: &Unit, ctx: &Ctx<'_>) -> crate::toolchain::CompilerStam
         .map(|launch| launch.rustc())
         .unwrap_or_else(|| PathBuf::from("rustc"));
     let mut cmd = std::process::Command::new(program);
-    cmd.arg("-vV").current_dir(unit.cwd(ctx.root));
+    cmd.arg("-vV")
+        .current_dir(unit.cwd(ctx.root))
+        .envs(fastgate_base::env::ASK_ONLY);
     let version = fastgate_base::launch::output(&mut cmd)
         .ok()
         .filter(|out| out.status.success())

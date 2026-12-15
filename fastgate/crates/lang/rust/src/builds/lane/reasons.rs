@@ -181,7 +181,11 @@ pub(super) fn shareable(root: &Path, runs: &[&Run], workspace: &Path) -> Result<
 
 fn cargo(cwd: &Path, env: &BTreeMap<String, String>, words: &[&str]) -> Result<String, String> {
     let mut command = Command::new("cargo");
-    command.args(words).current_dir(cwd).envs(env);
+    command
+        .args(words)
+        .current_dir(cwd)
+        .envs(env)
+        .envs(fastgate_base::env::ASK_ONLY);
     let out = fastgate_base::launch::output(&mut command).ok();
     let out = out.filter(|out| out.status.success());
     out.and_then(|out| String::from_utf8(out.stdout).ok())

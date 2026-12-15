@@ -116,3 +116,44 @@ fn a_place_in_a_nested_workspace_starts_at_the_projects_root() {
     let place = "\nnext: fix core/member/src/lib.rs:1:17\n";
     assert!(text.contains(place), "{text}");
 }
+
+/// Where rustup keeps its proxies, `None` on a machine without rustup.
+fn rustup_proxies() -> Option<std::path::PathBuf> {
+    let cargo_home = std::env::var_os("CARGO_HOME").map(std::path::PathBuf::from);
+    let bin = cargo_home.or_else(|| std::env::home_dir().map(|home| home.join(".cargo")))?;
+    let bin = bin.join("bin");
+    bin.join("rustup").is_file().then_some(bin)
+}
+
+#[test]
+fn a_pinned_toolchain_that_is_not_installed_is_named_and_never_fetched() {
+    let Some(proxies) = rustup_proxies() else {
+        return;
+    };
+    let sample = project("#[test]\nfn t() {}\n");
+    let root = sample.dir.path();
+    let pin = "[toolchain]\nchannel = '1.61.0'\n";
+    fs::write(root.join("rust-toolchain.toml"), pin).unwrap();
+    commit(root, "pin a toolchain this machine lacks");
+    // A rustup home with no toolchain, and a server no fetch can reach.
+    let rustup = tempfile::tempdir().unwrap();
+    let path = std::env::var("PATH").unwrap_or_default();
+    let (mut command, _runtime) = fixture::command(root, &sample.home.path().join("fastgate"));
+    command
+        .args(["run", "rust"])
+        .env_remove("RUSTUP_TOOLCHAIN")
+        .env("PATH", format!("{}:{path}", proxies.display()))
+        .env("RUSTUP_HOME", rustup.path())
+        .env("RUSTUP_DIST_SERVER", "http://127.0.0.1:9")
+        .env("RUSTUP_UPDATE_ROOT", "http://127.0.0.1:9/rustup");
+    let out = command.output().expect("the binary runs");
+    let text = common::stdout(&out);
+    assert_eq!(common::code(&out), 3, "{text}");
+    assert!(text.contains("toolchain '1.61.0"), "{text}");
+    assert!(text.contains("is not installed"), "{text}");
+    let fetched: Vec<_> = fs::read_dir(rustup.path()).unwrap().flatten().collect();
+    assert!(
+        fetched.is_empty(),
+        "rustup tried a fetch: {fetched:?}\n{text}"
+    );
+}

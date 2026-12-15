@@ -235,11 +235,10 @@ fn version(cwd: &Path, env: BTreeMap<String, OsString>, limit: Duration) -> Opti
         args: vec!["-vV".into()],
         cwd: cwd.to_owned(),
     };
-    let mut env: BTreeMap<String, String> = env
+    let env: BTreeMap<String, String> = env
         .into_iter()
         .filter_map(|(name, value)| Some((name, value.into_string().ok()?)))
         .collect();
-    env.insert("RUSTUP_AUTO_INSTALL".into(), "0".into());
     ask_tool(&query, &env, limit).ok()
 }
 

@@ -23,7 +23,7 @@ Small helpers that two or more fastgate crates need, with no domain types beyond
 | `glob` | `path`: the one path glob dialect. `/` is a literal separator, and `\` separates folders on Windows and escapes elsewhere; each caller words its own error |
 | `secret` | `is_secret_name`: whether a variable, flag, label or header name marks its value as a secret (one of the secret words, or a `_KEY` ending, with case ignored and `-` read as `_`) |
 | `time` | `now_ms`, `millis`: milliseconds since the Unix epoch, and a duration in whole milliseconds, saturating |
-| `env` | the `FASTGATE_*` variable names and the lease's names: `LEASE_ENV`, `THREADS_ENV`, `TOOL_WIDTH_ENV_NAMES`, `LEASE_ENV_NAMES` and the rest, with `ALL` and `PREFIX` |
+| `env` | the `FASTGATE_*` variable names and the lease's names: `LEASE_ENV`, `THREADS_ENV`, `TOOL_WIDTH_ENV_NAMES`, `LEASE_ENV_NAMES` and the rest, with `ALL` and `PREFIX`, and `ASK_ONLY`, which keeps rustup and mise from installing a toolchain |
 | `forbidden` | `forbidden(path)`: whether a path names a credential file (`.env`, `.env.*` but `.env.template`, `.cswap`) |
 | `executable` | `candidates`, `is_executable`: the `PATH` lookup order and the executable check |
 | `amount` | `Amount`, `Unit`, `parse` and the `THREADS_PATTERN` and `MEMORY_PATTERN` schema patterns: thread counts, memory sizes and percentages written as text |

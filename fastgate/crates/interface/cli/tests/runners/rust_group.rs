@@ -277,7 +277,8 @@ target-dir = 'target-zeta'\n";
     let fastgate_bin = env!("CARGO_BIN_EXE_fastgate");
     // A `cargo` shim that records every `--no-run` build with its start/end/jobs, and once the
     // coordinator's reuse check (`cargo -vV` #1) has missed, stores verified passes for `beta` and
-    // `gamma` via a real concurrent `fastgate run beta gamma` before any worker checks reuse.
+    // `gamma` via a real concurrent `fastgate run beta gamma` before any worker checks reuse. The
+    // concurrent run leaves out what fastgate adds to its own questions, as another agent's would.
     let path = fixture::cargo_shim(
         tools.path(),
         &format!(
@@ -296,6 +297,7 @@ if [ "$1" = -vV ]; then
             flock 9
             if [ ! -f '{stored}' ]; then
                 env -u FASTGATE_LEASE -u FASTGATE_LEASE_THREADS -u FASTGATE_CASE_LEASE -u FASTGATE_RUN_DIR -u FG_TEMP_CONTROL -u TMPDIR \
+                    -u MISE_AUTO_INSTALL -u MISE_NOT_FOUND_AUTO_INSTALL -u RUSTUP_AUTO_INSTALL \
                     '{fastgate_bin}' run beta gamma --json --no-fail-fast > '{tools}/store.json'
                 mkdir -p '{root}/target'
                 touch '{root}/target/.slow-alpha'

@@ -81,8 +81,10 @@ fn list(
         .args(["list", "-deps", "-test", listed::FIELDS])
         .args(packages)
         .envs(env)
-        // A check downloads nothing: a module that is not at hand leaves the section unchecked.
-        .env("GOPROXY", "off");
+        // A check downloads nothing: a module that is not at hand leaves the section unchecked, and
+        // a Go that a version manager has not installed fails.
+        .env("GOPROXY", "off")
+        .envs(fastgate_base::env::ASK_ONLY);
     let out = fastgate_base::launch::output(&mut command)
         .map_err(|why| format!("`go` did not start: {why}"))?;
     if !out.status.success() {

@@ -80,11 +80,13 @@ pub(in crate::runner) fn dispatch() -> Option<ExitCode> {
         }
     }
     let mut rustdoc = Command::new("rustdoc");
-    // A doctest sees the environment it would see without this program.
+    // A doctest sees the environment it would see without this program. Cargo passed the version
+    // managers' ask-only settings down; they are set again so rustdoc never installs a toolchain.
     rustdoc
         .args(arguments)
         .env_remove(DOCTEST_PACKAGES_ENV)
-        .env_remove(RUSTDOC);
+        .env_remove(RUSTDOC)
+        .envs(fastgate_base::env::ASK_ONLY);
     let why = become_it(&mut rustdoc);
     eprintln!("fastgate: rustdoc could not start: {why}");
     Some(ExitCode::FAILURE)

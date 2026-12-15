@@ -82,7 +82,7 @@ paths = ["*.md", ".gitignore"]
 ignore = true
 ```
 
-Pin each tool in the project, such as Go in `.mise.toml` or Rust in `rust-toolchain.toml`. A tool that does not start gives exit 3, and a different version is a different pass.
+Pin each tool in the project, such as Go in `.mise.toml` or Rust in `rust-toolchain.toml`. A tool that does not start gives exit 3, and a different version is a different pass. fastgate never installs a Rust toolchain: a pinned release this machine lacks gives exit 3 with rustup's cause, so install it with `rustup toolchain install`. A lint or typecheck tool that mise pins is never installed either: fastgate starts it with mise's own installs turned off.
 
 ## Prove a change
 

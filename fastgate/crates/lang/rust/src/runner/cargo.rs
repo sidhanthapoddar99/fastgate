@@ -990,6 +990,15 @@ pub(super) fn path_text(ctx: &RunCtx<'_>, path: &Path) -> fastgate_diag::Result<
         .ok_or_else(|| incomplete(ctx, "Cargo provided a non-UTF-8 test path"))
 }
 
+/// `env` and the variables that keep rustup and mise from installing the toolchain a Cargo command
+/// starts on, so a pinned toolchain that is not installed fails with the proxy's own cause and is
+/// never downloaded.
+pub(super) fn asking_only(env: &[(String, String)]) -> Vec<(String, String)> {
+    let kept =
+        fastgate_base::env::ASK_ONLY.map(|(name, value)| (name.to_owned(), value.to_owned()));
+    env.iter().cloned().chain(kept).collect()
+}
+
 /// Runs a Cargo command with `env` added to the target's variables and waits for its whole tree.
 pub(super) fn capture(
     ctx: &RunCtx<'_>,
@@ -998,9 +1007,10 @@ pub(super) fn capture(
     deadline: Instant,
     bytes: usize,
 ) -> fastgate_diag::Result<Captured> {
+    let env = asking_only(env);
     let result = super::lock_wait::watched(ctx, |watch| {
         ctx.launcher
-            .run_bounded(args, env, remaining(ctx, deadline)?, bytes, None, watch)
+            .run_bounded(args, &env, remaining(ctx, deadline)?, bytes, None, watch)
     })?;
     if ctx.launcher.freeze()? != Retire::Clean {
         return Err(incomplete(ctx, "a Cargo command left a process running"));
@@ -1067,6 +1077,7 @@ fn capture_streamed_with_hook(
         }
         return captured;
     };
+    let env = asking_only(&env);
     let result = super::lock_wait::watched(ctx, |watch| {
         ctx.launcher.run_bounded(
             args,
