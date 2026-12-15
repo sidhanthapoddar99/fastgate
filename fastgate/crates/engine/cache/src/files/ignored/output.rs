@@ -28,6 +28,9 @@ const STALE_BYTES: u64 = 8 << 20;
 pub(super) struct Output {
     pub(super) folders: Vec<Folder>,
     pub(super) loose: Vec<String>,
+    /// Links to folders, which count by their text. They stay apart from the loose files, so that
+    /// they never push those past the bound below which they count by content.
+    pub(super) links: Vec<String>,
 }
 
 /// What stands for each file that counts.
@@ -54,6 +57,7 @@ impl Output {
         let names = opens.map(|opens| self.names(look, opens));
         let small = self.loose.len() <= READ_LOOSE;
         let mut wishes: Vec<Wish> = self.loose.into_iter().map(|path| (path, small)).collect();
+        wishes.extend(self.links.into_iter().map(|path| (path, true)));
         for folder in &self.folders {
             let small = folder.files.len() <= READ_FILES && folder.bytes <= READ_BYTES;
             wishes.extend(folder.files.iter().map(|path| (path.clone(), small)));

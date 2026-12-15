@@ -145,6 +145,33 @@ fn a_link_named_like_a_cache_counts_by_its_text() {
     assert_ne!(parts(), first);
 }
 
+/// The 2,000 loose ignored files count by content, which a link to a folder beside them does
+/// not change: an edit of the same size with its time put back changes the key.
+#[test]
+fn a_link_to_a_folder_does_not_push_loose_files_past_the_bound_they_count_by_content_under() {
+    let checkout = Checkout::new("");
+    checkout.write(".git/info/exclude", "*.dat\ngen/\n");
+    let app = fastgate_base::path::canonical(checkout.dir.path().join("app")).unwrap();
+    let parts = || {
+        let inputs = checkout.inputs(Sees::Folders, &[app.join("src")]);
+        inputs.unwrap().whole().unwrap().parts()
+    };
+    checkout.write("app/src/main.txt", "one");
+    for at in 0..2_000 {
+        checkout.write(&format!("app/src/f{at}.dat"), "one");
+    }
+    checkout.write("app/one/x.txt", "one");
+    fs::create_dir_all(app.join("src/gen")).unwrap();
+    fastgate_base::fs::link::symlink("../../one".as_ref(), &app.join("src/gen/.cache")).unwrap();
+    let first = parts();
+    let edited = app.join("src/f0.dat");
+    let written = fs::metadata(&edited).unwrap().modified().unwrap();
+    fs::write(&edited, "two").unwrap();
+    let file = fs::File::options().write(true).open(&edited).unwrap();
+    file.set_modified(written).unwrap();
+    assert_ne!(parts(), first);
+}
+
 #[test]
 fn an_ignore_rule_takes_a_file_out_until_the_target_reads_it() {
     let rule = "[[rule]]\npaths = [\"docs/**\"]\nignore = true\n";
