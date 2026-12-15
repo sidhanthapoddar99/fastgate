@@ -367,5 +367,9 @@ fn what_the_tool_read_for_a_test_that_kept_its_result_still_counts() {
     let both = [("a", reads(&[])), ("b", reads(&["lib/two"]))];
     target.keep(Reads::default(), &both, &["a", "b"]).unwrap();
     target.sample.write("lib/one", "changed");
-    assert_eq!(target.kept().unwrap(), ["a", "b"], "each test ran without it");
+    assert_eq!(
+        target.kept().unwrap(),
+        ["a", "b"],
+        "each test ran without it"
+    );
 }
