@@ -148,3 +148,56 @@ fn each_set_of_variables_keys_the_libraries_it_loads() {
         "x loads lib_a's library, y lib_b's"
     );
 }
+
+/// `a` runs in `b`'s folder and fails each time; on its first attempt it leaves a file there, which
+/// the cleanup before its second attempt removes, so `b`'s folder looks the same after the run.
+#[test]
+fn a_call_whose_retried_test_fails_again_keeps_no_pass() {
+    let Some(programs) = Programs::new(Some(EVERY)) else {
+        return;
+    };
+    let first = programs.project.tools.path().join("first");
+    programs.config(super::CONFIG, &format!(", FIRST = '{}'", first.display()));
+    let shared = LISTS.replace(
+        "WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/a",
+        "WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/b",
+    );
+    programs.edit("CMakeLists.txt", &shared);
+    let fails = super::test("a").replace(
+        "  return part_a()",
+        "  const char *first = getenv(\"FIRST\");\n  FILE *seen = fopen(first, \"r\");\n  \
+         if (!seen) {\n    fclose(fopen(first, \"w\"));\n    fclose(fopen(\"state.tmp\", \"w\"));\n  \
+         } else {\n    fclose(seen);\n  }\n  return 2 + part_a()",
+    );
+    programs.edit("test_a.c", &fails);
+    let (doc, _) = programs.run(&[]);
+    assert_eq!(programs.said(), ["a", "a", "b"], "{doc:#}");
+    programs.edit("notes/b.txt", "2\n");
+    programs.run(&[]);
+    assert!(
+        programs.said().contains(&"b".to_owned()),
+        "b kept no pass from that call"
+    );
+}
+
+#[test]
+fn tests_that_start_one_program_alike_each_keep_their_pass() {
+    let Some(programs) = Programs::new(Some(EVERY)) else {
+        return;
+    };
+    programs.edit("foo_a.c", "int foo(void) { return 1; }\n");
+    programs.edit("foo_b.c", "int foo(void) { return 1; }\n");
+    programs.edit("test_one.c", TEST_ONE);
+    let alike = ONE_PROGRAM.replace(
+        "set_tests_properties(y PROPERTIES ENVIRONMENT LD_LIBRARY_PATH=${CMAKE_BINARY_DIR}/lib_b)\n",
+        "",
+    );
+    programs.edit("CMakeLists.txt", &alike);
+    assert_eq!(programs.ran(&[]), ["x", "y"]);
+    programs.edit("notes/b.txt", "2\n");
+    assert_eq!(
+        programs.ran(&[]),
+        Vec::<String>::new(),
+        "the loader's one answer serves both"
+    );
+}

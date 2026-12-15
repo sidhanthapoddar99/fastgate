@@ -209,14 +209,16 @@ impl CmakeRunner<'_> {
         #[cfg(not(target_os = "linux"))]
         let kept: Vec<CaseResult> = Vec::new();
         // CTest reads a choice of no test as a choice of every test.
-        let (mut end, warnings) = match chosen.is_empty() {
-            true => (Ended::of_nothing().end, Vec::new()),
+        let (mut end, warnings, again) = match chosen.is_empty() {
+            true => (Ended::of_nothing().end, Vec::new(), apart::Again(false)),
             false => self.run(&place, &chosen, sink)?,
         };
         #[cfg(target_os = "linux")]
         if let (Some(decided), Some(rows)) = (decided, end.report.rows()) {
-            programs::settle(&place, decided, rows);
+            programs::settle(&place, decided, rows, again);
         }
+        #[cfg(not(target_os = "linux"))]
+        let apart::Again(_) = again;
         end.no_cases &= kept.is_empty();
         if let Report::Read(rows) = &mut end.report {
             rows.extend(left_out);

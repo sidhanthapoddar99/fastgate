@@ -10,6 +10,7 @@ mod loader;
 mod named;
 mod places;
 
+use super::apart::Again;
 use super::call::Place;
 use crate::folder::PASSES;
 use fastgate_reuse::program::{Key, Look, Mode, Passes, storable};
@@ -76,7 +77,7 @@ pub(super) fn decide(
 /// any test ran a second time stores nothing: before that attempt the files the first call left in
 /// the working folders are removed, so the folders after the run no longer show what the tests
 /// that passed beside it may have read.
-pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult]) {
+pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult], again: Again) {
     let Decided { passes, keys } = decided;
     let mut passed = Vec::new();
     for row in rows {
@@ -95,7 +96,7 @@ pub(super) fn settle(place: &Place<'_>, decided: Decided, rows: &[CaseResult]) {
             place.ctx.launcher.note(&line);
         }
     }
-    if rows.iter().any(ran_again) {
+    if again.0 || rows.iter().any(ran_again) {
         let line = "kept no pass of a test program: a test ran a second time in this run";
         place.ctx.launcher.note(line);
         return;

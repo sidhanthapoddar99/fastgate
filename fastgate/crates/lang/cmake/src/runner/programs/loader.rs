@@ -36,7 +36,11 @@ pub(super) fn loads(
             &start.env[..],
             start.folder.as_path(),
         );
-        alike.entry(key).or_default().push(start);
+        let group = alike.entry(key).or_default();
+        // Tests that start one program alike ask the loader once.
+        if !group.contains(&start) {
+            group.push(start);
+        }
     }
     let mut found = BTreeMap::new();
     for ((interpreter, env, folder), starts) in alike {
@@ -64,12 +68,12 @@ pub(super) fn loads(
                 said.push('\n');
                 false
             });
-        let mut read = match ended {
+        let read = match ended {
             Ok(ended) if ended.exit == Some(0) => read(&said),
             _ => BTreeMap::new(),
         };
         for start in starts {
-            let libraries = read.remove(&start.program.display().to_string());
+            let libraries = read.get(&start.program.display().to_string()).cloned();
             let libraries =
                 libraries.unwrap_or_else(|| Err("the loader could not be asked".to_owned()));
             let libraries = libraries.map(|paths| paths.into_iter().map(PathBuf::from).collect());
