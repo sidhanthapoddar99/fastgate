@@ -1,0 +1,246 @@
+use super::{Facts, Hash, Look, Mode, Passes, checkout, storable};
+use crate::table::{Language, Table};
+use sha2::{Digest, Sha256};
+use std::fs;
+use std::path::Path;
+
+fn hash(path: &Path) -> Option<Hash> {
+    Some(Sha256::digest(fs::read(path).ok()?).into())
+}
+
+fn facts() -> Facts {
+    Facts {
+        program: [1; 32],
+        loads: vec![
+            ("lib/a.so".into(), [2; 32]),
+            ("/usr/lib/c.so".into(), [3; 32]),
+        ],
+        folder: [4; 32],
+        named: vec![("data.txt".into(), Some([5; 32])), ("gone".into(), None)],
+        reads: [6; 32],
+        definition: vec!["test_a".into(), "--verbose".into()],
+    }
+}
+
+#[test]
+fn every_fact_is_in_the_key() {
+    let key = facts().key();
+    assert_eq!(key, facts().key());
+    assert_eq!(key.as_str().len(), 64);
+    let changes: [fn(&mut Facts); 9] = [
+        |f| f.program = [9; 32],
+        |f| f.loads[0].1 = [9; 32],
+        |f| f.loads[0].0 = "lib/b.so".into(),
+        |f| f.folder = [9; 32],
+        |f| f.named[1].1 = Some([9; 32]),
+        |f| f.named.pop().map(drop).unwrap_or_default(),
+        |f| f.reads = [9; 32],
+        |f| f.definition[1] = "--quiet".into(),
+        |f| f.definition = vec!["test_a --verbose".into()],
+    ];
+    for (n, change) in changes.iter().enumerate() {
+        let mut changed = facts();
+        change(&mut changed);
+        assert_ne!(changed.key(), key, "change {n}");
+    }
+}
+
+#[test]
+fn the_order_a_language_finds_libraries_and_names_in_is_no_fact() {
+    let mut turned = facts();
+    turned.loads.reverse();
+    turned.named.reverse();
+    assert_eq!(turned.key(), facts().key());
+}
+
+#[test]
+fn a_stored_pass_is_kept_until_it_is_forgotten() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let passes = Passes::open(&dir.path().join("passes"));
+    let (key, other) = (facts().key(), Facts::default().key());
+    let mut never = |_| false;
+    assert_eq!(
+        passes.look(&key, Mode::On { sample: 100 }, &mut never),
+        Look::Run
+    );
+    passes.store(&key).expect("stored");
+    assert_eq!(
+        passes.look(&key, Mode::On { sample: 100 }, &mut never),
+        Look::Kept
+    );
+    assert_eq!(
+        passes.look(&other, Mode::On { sample: 100 }, &mut never),
+        Look::Run
+    );
+    // Another run of the project opens the same passes.
+    let again = Passes::open(&dir.path().join("passes"));
+    assert_eq!(
+        again.look(&key, Mode::On { sample: 100 }, &mut never),
+        Look::Kept
+    );
+    again.forget(&key);
+    assert_eq!(
+        passes.look(&key, Mode::On { sample: 100 }, &mut never),
+        Look::Run
+    );
+}
+
+#[test]
+fn a_kept_pass_runs_with_reuse_off_and_is_checked_in_a_sample_or_a_shadow_run() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let passes = Passes::open(dir.path());
+    let key = facts().key();
+    passes.store(&key).expect("stored");
+    let mut asked = Vec::new();
+    let mut draw = |rate| {
+        asked.push(rate);
+        true
+    };
+    assert_eq!(
+        passes.look(&key, Mode::On { sample: 7 }, &mut draw),
+        Look::Check
+    );
+    assert_eq!(passes.look(&key, Mode::Shadow, &mut draw), Look::Check);
+    assert_eq!(passes.look(&key, Mode::Off, &mut draw), Look::Run);
+    let unstored = Facts::default().key();
+    assert_eq!(passes.look(&unstored, Mode::Shadow, &mut draw), Look::Run);
+    assert_eq!(asked, [7]);
+}
+
+#[test]
+fn only_a_first_pass_under_a_key_that_held_while_it_ran_is_stored() {
+    let (key, other) = (facts().key(), Facts::default().key());
+    assert!(storable(true, &key, Some(&key)));
+    assert!(!storable(false, &key, Some(&key)));
+    assert!(!storable(true, &key, Some(&other)));
+    assert!(!storable(true, &key, None));
+}
+
+/// A checkout with `a.txt`, `data/x.txt` and `src/b.c`.
+fn checkout_folder() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a folder");
+    fs::create_dir_all(dir.path().join("data")).expect("a folder");
+    fs::create_dir_all(dir.path().join("src")).expect("a folder");
+    for file in ["a.txt", "data/x.txt", "src/b.c"] {
+        fs::write(dir.path().join(file), "1").expect("a file");
+    }
+    dir
+}
+
+fn files(root: &Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for file in ["a.txt", "data/x.txt", "src/b.c", "new.txt", "config.h"] {
+        if root.join(file).exists() {
+            found.push(file.to_owned());
+        }
+    }
+    found
+}
+
+fn reads(text: &str, program: &str, root: &Path) -> Option<Result<Hash, String>> {
+    let table = Table::parse(text, Path::new("/p/.fastgate/reads.toml")).expect("a table");
+    let section = table.section(Language::Cmake).expect("a section");
+    checkout(section, program, root, (&files(root), &[]), &hash)
+}
+
+#[test]
+fn a_program_no_entry_speaks_for_has_no_promise() {
+    let dir = checkout_folder();
+    let text = "[cmake]\n\"(configure)\" = [\"data/**\"]\nother = [\"data/**\"]\n";
+    assert_eq!(reads(text, "test_a", dir.path()), None);
+    for text in [
+        "[cmake]\n\"*\" = [\"data/**\"]\n",
+        "[cmake]\ntest_a = [\"data/**\"]\n",
+    ] {
+        assert!(
+            matches!(reads(text, "test_a", dir.path()), Some(Ok(_))),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_promised_read_counts_by_content_and_every_other_file_by_name() {
+    let dir = checkout_folder();
+    let root = dir.path();
+    let text = "[cmake]\ntest_a = { reads = [\"data/**\"], looks = [\"config.h\"] }\n";
+    let first = reads(text, "test_a", root)
+        .expect("a promise")
+        .expect("a digest");
+    fs::write(root.join("src/b.c"), "22").expect("an edit");
+    assert_eq!(
+        reads(text, "test_a", root),
+        Some(Ok(first)),
+        "an edit nothing reads"
+    );
+    fs::write(root.join("data/x.txt"), "22").expect("an edit");
+    let read = reads(text, "test_a", root)
+        .expect("a promise")
+        .expect("a digest");
+    assert_ne!(read, first, "an edit to a promised read");
+    fs::write(root.join("new.txt"), "").expect("a new file");
+    let added = reads(text, "test_a", root)
+        .expect("a promise")
+        .expect("a digest");
+    assert_ne!(added, read, "a file that came");
+    fs::write(root.join("config.h"), "").expect("a look");
+    assert_ne!(
+        reads(text, "test_a", root),
+        Some(Ok(added)),
+        "something at a looked path"
+    );
+    // Another program's entry says nothing of this one.
+    let other =
+        "[cmake]\ntest_a = { reads = [\"data/**\"], looks = [\"config.h\"] }\nb = [\"src/**\"]\n";
+    assert_eq!(reads(other, "test_a", root), reads(text, "test_a", root));
+}
+
+#[test]
+fn a_link_where_a_promised_glob_reaches_cannot_be_followed() {
+    let dir = checkout_folder();
+    let table = Table::parse("[cmake]\n\"*\" = [\"data/**\"]\n", Path::new("/p/r.toml"));
+    let table = table.expect("a table");
+    let section = table.section(Language::Cmake).expect("a section");
+    let found = files(dir.path());
+    let unfollowed = checkout(
+        section,
+        "a",
+        dir.path(),
+        (&found, &["data/link".into()]),
+        &hash,
+    );
+    assert!(matches!(unfollowed, Some(Err(_))), "{unfollowed:?}");
+    let beside = checkout(
+        section,
+        "a",
+        dir.path(),
+        (&found, &["src/link".into()]),
+        &hash,
+    );
+    assert!(matches!(beside, Some(Ok(_))), "{beside:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_working_folder_counts_what_its_links_lead_to_but_what_it_skips() {
+    use super::folder;
+    let dir = tempfile::tempdir().expect("a folder");
+    let (work, data) = (dir.path().join("work"), dir.path().join("data"));
+    fs::create_dir_all(work.join("CMakeFiles")).expect("a folder");
+    fs::create_dir_all(&data).expect("a folder");
+    fs::write(work.join("suite.datax"), "1").expect("a file");
+    fs::write(work.join("CMakeFiles/a.o"), "1").expect("a file");
+    fs::write(data.join("key.pem"), "1").expect("a file");
+    std::os::unix::fs::symlink(&data, work.join("data_files")).expect("a link");
+    let skip = |path: &str| path == "CMakeFiles";
+    let first = folder(&work, &skip, &hash).expect("a digest");
+    fs::write(work.join("CMakeFiles/a.o"), "2").expect("an edit it skips");
+    assert_eq!(folder(&work, &skip, &hash), Ok(first));
+    fs::write(data.join("key.pem"), "2").expect("an edit behind a link");
+    let behind = folder(&work, &skip, &hash).expect("a digest");
+    assert_ne!(behind, first);
+    fs::write(work.join("suite.datax"), "2").expect("an edit");
+    assert_ne!(folder(&work, &skip, &hash), Ok(behind));
+    std::os::unix::fs::symlink(&work, data.join("back")).expect("a loop");
+    assert!(folder(&work, &skip, &hash).is_err());
+}
