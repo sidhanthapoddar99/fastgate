@@ -8,14 +8,63 @@ use rustix::process::{Pid, Signal, kill_process};
 use rustix::termios::{LocalModes, Termios, tcgetattr};
 use std::io::Read;
 use std::os::unix::process::CommandExt;
-use std::process::{Child, ExitStatus};
+use std::process::{Child, Command, ExitStatus};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 const ENTERS: &str = "\x1b[?1049h";
 const LEAVES: &str = "\x1b[?1049l";
 const SHOWS_CURSOR: &str = "\x1b[?25h";
+
+/// Run just this test as the shell in a new session. Changing the shared
+/// harness's session would affect other tests. Making the view itself the
+/// session leader would orphan its group, so the kernel would ignore Ctrl+Z.
+fn in_session(check: impl FnOnce()) {
+    const CHILD: &str = "FG_TEST_TERMINAL_SESSION";
+    let thread = std::thread::current();
+    let name = thread.name().expect("a named test");
+    if std::env::var(CHILD).as_deref() == Ok(name) {
+        rustix::process::setsid().expect("a private session");
+        check();
+        return;
+    }
+
+    // A shell can leave these signals ignored or blocked across exec.
+    // Reset both in the child, before the harness starts its threads.
+    const RESET: &str = r"
+import os, signal, sys
+signals = (signal.SIGHUP, signal.SIGTERM, signal.SIGTSTP, signal.SIGCONT)
+for sig in signals:
+    signal.signal(sig, signal.SIG_DFL)
+signal.pthread_sigmask(signal.SIG_UNBLOCK, signals)
+os.execv(sys.argv[1], sys.argv[1:])
+";
+    let run = Command::new("/usr/bin/python3")
+        .args(["-I", "-S", "-c", RESET])
+        .arg(std::env::current_exe().expect("the test binary"))
+        .args(["--exact", name])
+        .env(CHILD, name)
+        .output()
+        .expect("start the terminal test");
+    let out = String::from_utf8_lossy(&run.stdout);
+    assert!(
+        run.status.success() && out.contains("1 passed;"),
+        "isolated test {name} ({}):\n{out}\n{}",
+        run.status,
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
+/// The Setup label and its key have different styles, and an optional
+/// warning count between them. Running appears once the first status arrives.
+fn first_page(text: &str) -> bool {
+    static STYLE: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"\x1b\[[0-9;]*m").unwrap());
+    static SETUP: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"Setup +(?:![1-9]\+? +)?8 │").unwrap());
+    text.contains("Running") && SETUP.is_match(&STYLE.replace_all(text, ""))
+}
 
 struct View {
     child: Child,
@@ -93,7 +142,7 @@ impl View {
             closes,
             _sample: sample,
         };
-        view.wait_for("the first page", |v| v.text().contains("7 Setup"));
+        view.wait_for("the first page", |v| first_page(&v.text()));
         assert!(view.is_raw(), "keys reach the view one by one");
         view
     }
@@ -160,20 +209,24 @@ impl View {
 
 #[test]
 fn q_gives_the_terminal_back() {
-    let mut view = View::open();
-    view.press("q");
-    assert!(view.ends_within(Duration::from_secs(2)).success());
-    view.is_given_back();
+    in_session(|| {
+        let mut view = View::open();
+        view.press("q");
+        assert!(view.ends_within(Duration::from_secs(2)).success());
+        view.is_given_back();
+    });
 }
 
 #[test]
 fn a_request_to_stop_gives_the_terminal_back() {
-    for signal in [Signal::TERM, Signal::HUP] {
-        let mut view = View::open();
-        view.signal(signal);
-        assert!(view.ends_within(Duration::from_secs(3)).success());
-        view.is_given_back();
-    }
+    in_session(|| {
+        for signal in [Signal::TERM, Signal::HUP] {
+            let mut view = View::open();
+            view.signal(signal);
+            assert!(view.ends_within(Duration::from_secs(3)).success());
+            view.is_given_back();
+        }
+    });
 }
 
 /// The state letter that the kernel gives the process: `T` while it is stopped.
@@ -184,52 +237,56 @@ fn state(view: &View) -> Option<char> {
 
 #[test]
 fn ctrl_z_gives_the_terminal_to_the_shell_until_it_goes_on() {
-    let mut view = View::open();
-    for round in 1..=2 {
-        view.press("\x1a");
-        view.wait_for("stop", |v| state(v) == Some('T'));
+    in_session(|| {
+        let mut view = View::open();
+        for round in 1..=2 {
+            view.press("\x1a");
+            view.wait_for("stop", |v| state(v) == Some('T'));
+            view.is_given_back();
+            let entered = view.text().matches(ENTERS).count();
+            assert_eq!(entered, round, "it took the terminal before it was stopped");
+            view.signal(Signal::CONT);
+            view.wait_for("second start", |v| {
+                let text = v.text();
+                let again = text.rfind(ENTERS).unwrap_or(0);
+                v.is_raw() && text.matches(ENTERS).count() > entered && first_page(&text[again..])
+            });
+        }
+        view.press("2q");
+        assert!(view.ends_within(Duration::from_secs(2)).success());
         view.is_given_back();
-        let entered = view.text().matches(ENTERS).count();
-        assert_eq!(entered, round, "it took the terminal before it was stopped");
-        view.signal(Signal::CONT);
-        view.wait_for("second start", |v| {
-            let text = v.text();
-            let again = text.rfind(ENTERS).unwrap_or(0);
-            v.is_raw()
-                && text.matches(ENTERS).count() > entered
-                && text[again..].contains("7 Setup")
-        });
-    }
-    view.press("2q");
-    assert!(view.ends_within(Duration::from_secs(2)).success());
-    view.is_given_back();
+    });
 }
 
 /// Nobody reads what it writes, so it stays inside a write and cannot end by itself.
 #[test]
 fn a_terminal_that_takes_no_output_gets_its_modes_back_too() {
-    let mut view = View::open();
-    let reader = view.reader.take().expect("it reads");
-    view.closes.store(true, Ordering::Relaxed);
-    reader.join().expect("the reader ends");
-    // Each change of the page writes a frame, and far fewer than these fill the terminal.
-    for page in ["2", "3", "4", "5"].iter().cycle().take(60) {
-        view.press(page);
-        std::thread::sleep(Duration::from_millis(50));
-    }
-    view.signal(Signal::TERM);
-    assert_eq!(view.ends_within(Duration::from_secs(8)).code(), Some(3));
-    let now = tcgetattr(&view.slave).expect("its modes");
-    assert_eq!(now.local_modes, view.before.local_modes);
-    assert_eq!(now.input_modes, view.before.input_modes);
+    in_session(|| {
+        let mut view = View::open();
+        let reader = view.reader.take().expect("it reads");
+        view.closes.store(true, Ordering::Relaxed);
+        reader.join().expect("the reader ends");
+        // Each change of the page writes a frame, and far fewer than these fill the terminal.
+        for page in ["2", "3", "4", "5"].iter().cycle().take(60) {
+            view.press(page);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        view.signal(Signal::TERM);
+        assert_eq!(view.ends_within(Duration::from_secs(8)).code(), Some(3));
+        let now = tcgetattr(&view.slave).expect("its modes");
+        assert_eq!(now.local_modes, view.before.local_modes);
+        assert_eq!(now.input_modes, view.before.input_modes);
+    });
 }
 
 /// Nothing tells it that its terminal is gone, because it has no controlling terminal here. It
 /// has to find out by itself.
 #[test]
 fn a_closed_terminal_ends_it() {
-    let mut view = View::open();
-    view.close();
-    let status = view.ends_within(Duration::from_secs(5));
-    assert!(!status.success(), "the view could not go on");
+    in_session(|| {
+        let mut view = View::open();
+        view.close();
+        let status = view.ends_within(Duration::from_secs(5));
+        assert!(!status.success(), "the view could not go on");
+    });
 }
