@@ -1,6 +1,7 @@
 //! The public changed-only check through Git, the queue and the native report parser.
 
 mod fifo;
+mod kept_version;
 mod sizing;
 
 use crate::common;

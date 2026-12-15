@@ -1,8 +1,12 @@
 //! Unit runs against stand-in tools, including repeat runs and launch failures.
 
-use crate::common::{Project, codes};
-use fastgate_diag::findings::Status;
-use fastgate_workspace::check::Tool;
+use crate::common::{Project, codes, run_one};
+use fastgate_diag::findings::{Status, UnitResult};
+use fastgate_lint::inputs::receipt::FileReceipts;
+use fastgate_lint::{Control, Ctx};
+use fastgate_workspace::check::{Tool, Unit};
+use std::collections::BTreeSet;
+use std::time::Duration;
 
 fn formatter() -> Project {
     Project::new(
@@ -77,4 +81,95 @@ fn version_pin_errors_never_retain_the_value_in_diagnostics_or_sarif() {
                 .contains("secret")
         );
     }
+}
+
+/// Ruff units over two folders of one project, the second named apart from the first.
+fn two_ruff_units() -> (Project, Unit, Unit) {
+    let p = Project::new(
+        Tool::Ruff,
+        &[("app/pkg/a.py", "x = 1\n"), ("app/lib/b.py", "y = 1\n")],
+    );
+    let first = p.unit(Tool::Ruff, &["pkg"], &[]);
+    let mut second = p.unit(Tool::Ruff, &["lib"], &[]);
+    second.name = "app-ruff-lib".into();
+    (p, first, second)
+}
+
+/// Each unit in turn under one command's receipts, as `fastgate lint` runs them.
+fn in_one_command(p: &Project, units: &[&Unit], receipts: &FileReceipts) -> Vec<UnitResult> {
+    let ctx = Ctx {
+        root: p.root(),
+        project_files: &p.files,
+        tracked_files: &p.files,
+        threads: 1,
+        limit: Duration::from_secs(30),
+        control: Control {
+            receipts: Some(receipts),
+            ..Control::default()
+        },
+    };
+    units.iter().map(|unit| run_one(unit, ctx, 1)).collect()
+}
+
+fn scanning(p: &Project) -> FileReceipts {
+    let receipts = FileReceipts::default();
+    receipts
+        .start_scan(p.root(), 1, BTreeSet::new)
+        .expect("a scan window");
+    receipts
+}
+
+fn probes(p: &Project) -> usize {
+    p.calls().matches("argv: --version\n").count()
+}
+
+#[test]
+fn units_of_one_tool_in_one_command_ask_its_version_once() {
+    let (p, first, second) = two_ruff_units();
+    let receipts = scanning(&p);
+    let results = in_one_command(&p, &[&first, &second], &receipts);
+    for result in &results {
+        assert_eq!(result.status(), Status::Passed, "{:?}", result.problems());
+        assert_eq!(result.version.as_deref(), Some("0.17.6"));
+    }
+    assert_eq!(probes(&p), 1, "{}", p.calls());
+    let receipt = receipts.finish().expect("the command's receipt");
+    assert!(
+        receipt.used_kept_version(),
+        "the second unit leans on the window"
+    );
+}
+
+/// The command's receipts refuse the second identity of the tool, and the new tool is asked
+/// for its version rather than taking the old tool's answer.
+#[test]
+fn a_tool_replaced_between_units_is_asked_again_and_refused() {
+    let (p, first, second) = two_ruff_units();
+    let receipts = scanning(&p);
+    let ran = in_one_command(&p, &[&first], &receipts);
+    assert_eq!(ran[0].status(), Status::Passed, "{:?}", ran[0].problems());
+    let fake = p.root().join("app/fake.sh");
+    let script = std::fs::read_to_string(&fake).expect("fake");
+    let newer = script.replace("echo \"ruff 0.17.6\"", "echo \"ruff 0.18.0\"");
+    assert_ne!(newer, script);
+    std::fs::remove_file(&fake).expect("remove");
+    std::fs::write(&fake, newer).expect("replace");
+    let refused = in_one_command(&p, &[&second], &receipts);
+    assert_eq!(
+        codes(&refused[0]),
+        ["FG9013"],
+        "{:?}",
+        refused[0].problems()
+    );
+    assert_eq!(probes(&p), 2, "{}", p.calls());
+}
+
+#[test]
+fn without_a_scan_window_each_unit_asks_its_tool() {
+    let (p, first, second) = two_ruff_units();
+    let receipts = FileReceipts::default();
+    let results = in_one_command(&p, &[&first, &second], &receipts);
+    assert!(results.iter().all(|r| r.status() == Status::Passed));
+    assert_eq!(probes(&p), 2, "{}", p.calls());
+    assert!(!receipts.finish().expect("receipt").used_kept_version());
 }

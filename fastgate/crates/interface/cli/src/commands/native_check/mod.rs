@@ -129,7 +129,10 @@ fn verify_receipt(
     })?;
     match receipt.window_has_fifo() {
         Ok(_) => Ok(None),
-        Err(why) if why.kind() == std::io::ErrorKind::InvalidData => {
+        // A kept tool version has no other guard for a version file no receipt binds.
+        Err(why)
+            if why.kind() == std::io::ErrorKind::InvalidData || receipt.used_kept_version() =>
+        {
             Err(probe::drift(redactor.apply(&scan_refusal(&why))))
         }
         Err(why) => Ok(Some(Diagnostic::warning(

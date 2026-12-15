@@ -21,6 +21,8 @@ pub struct FileReceipt {
     roots: Roots,
     ancestors: Ancestors,
     window: Option<Window>,
+    /// A check took the version an earlier check's probe gave.
+    kept_version: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
@@ -101,11 +103,35 @@ impl FileReceipt {
     pub fn is_empty(&self) -> bool {
         self.files.is_empty() && self.window.is_none()
     }
+
+    /// Whether a check took the version an earlier check's probe gave. The scan window is then
+    /// the only guard for a file that version comes from and no receipt binds, so a window that
+    /// could not be read at all must fail the command.
+    pub fn used_kept_version(&self) -> bool {
+        self.kept_version
+    }
+
+    /// One digest of every bound name with its kind and identity, the facts `verify` compares.
+    pub(crate) fn digest(&self) -> [u8; 32] {
+        let mut digest = Sha256::new();
+        digest.update(self.files.len().to_le_bytes());
+        for (name, stamp) in &self.files {
+            digest.update(name.len().to_le_bytes());
+            digest.update(name.as_bytes());
+            digest.update([stamp.kind as u8]);
+            digest.update(stamp.digest);
+        }
+        digest.finalize().into()
+    }
 }
 
-/// Receipts from checks running in parallel, accumulated without replacing an earlier observation.
+/// Receipts from checks running in parallel, accumulated without replacing an earlier observation,
+/// and the versions their tools gave while the scan window watched.
 #[derive(Default)]
-pub struct FileReceipts(Mutex<FileReceipt>);
+pub struct FileReceipts {
+    all: Mutex<FileReceipt>,
+    versions: Mutex<BTreeMap<[u8; 32], String>>,
+}
 
 impl FileReceipts {
     pub fn start_scan(
@@ -130,7 +156,7 @@ impl FileReceipts {
 
     pub(crate) fn observe_roots(&self, roots: Roots) -> io::Result<()> {
         let mut all = self
-            .0
+            .all
             .lock()
             .map_err(|_| invalid("native input receipts were interrupted"))?;
         all.ancestors.record(&roots)?;
@@ -140,7 +166,7 @@ impl FileReceipts {
 
     pub fn add(&self, receipt: FileReceipt) -> io::Result<()> {
         let mut all = self
-            .0
+            .all
             .lock()
             .map_err(|_| invalid("native input receipts were interrupted"))?;
         if receipt
@@ -172,13 +198,34 @@ impl FileReceipts {
         all.ancestors.add(receipt.ancestors)?;
         all.roots.add(receipt.roots);
         all.files.extend(receipt.files);
+        all.kept_version |= receipt.kept_version;
         Ok(())
     }
 
     pub fn finish(self) -> io::Result<FileReceipt> {
-        self.0
+        self.all
             .into_inner()
             .map_err(|_| invalid("native input receipts were interrupted"))
+    }
+
+    /// The version an earlier check of this command was given by the probe `key` names. None
+    /// before the scan window starts, because the window is what catches a change, during the
+    /// command, to a file the version comes from that no launch receipt binds, such as a Python
+    /// package's own version module.
+    pub(crate) fn seen_version(&self, key: &[u8; 32]) -> Option<String> {
+        let mut all = self.all.lock().ok().filter(|all| all.window.is_some())?;
+        let seen = self.versions.lock().ok()?.get(key).cloned()?;
+        all.kept_version = true;
+        Some(seen)
+    }
+
+    /// Keeps the version the probe `key` names gave, while the scan window runs.
+    pub(crate) fn keep_version(&self, key: [u8; 32], version: &str) {
+        if self.all.lock().is_ok_and(|all| all.window.is_some())
+            && let Ok(mut versions) = self.versions.lock()
+        {
+            versions.insert(key, version.to_owned());
+        }
     }
 }
 

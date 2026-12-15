@@ -166,7 +166,7 @@ fn checked(
             },
             ..*ctx
         };
-        match invoke::version(unit, &guarded) {
+        match invoke::version(unit, &guarded, &launch) {
             Err(d) => Err(d),
             Ok(version) => {
                 result.version = Some(version);

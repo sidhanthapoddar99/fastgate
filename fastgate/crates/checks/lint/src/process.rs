@@ -7,20 +7,14 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-/// One child of a unit: what to start, where, and under which grant.
-pub(crate) struct Launch<'a> {
-    pub argv: &'a [String],
-    pub cwd: &'a Path,
-    pub cores: usize,
-    pub limit: Duration,
-}
-
+/// Runs `command` on at most `cores` cores for at most `limit`, under the control's session and
+/// its check before each child.
 pub(crate) fn run(
-    launch: Launch<'_>,
-    configure: impl FnOnce(&mut Command),
+    command: &Command,
+    cores: usize,
+    limit: Duration,
     control: Control<'_>,
 ) -> Result<Output, Failed> {
-    let command = command(&launch, configure)?;
     let owned;
     let session = match control.session {
         Some(session) => session,
@@ -33,25 +27,26 @@ pub(crate) fn run(
         || ByteBudget::new(MAX_OUTPUT),
         |budget| budget.capture_budget(),
     );
-    let run = || session.run_checked(&command, launch.limit, bytes, control.before_child);
+    let run = || session.run_checked(command, limit, bytes, control.before_child);
     if control.inherit_affinity {
         run()
     } else {
-        affinity::within(launch.cores.max(1), run)
+        affinity::within(cores.max(1), run)
     }
 }
 
-/// The child's command, with the settings every tool takes and then the tool's own.
+/// The child's command: `argv` started in `cwd`, with the settings every tool takes and then the
+/// tool's own.
 pub(crate) fn command(
-    launch: &Launch<'_>,
+    argv: &[String],
+    cwd: &Path,
     configure: impl FnOnce(&mut Command),
 ) -> Result<Command, Failed> {
-    let (program, args) = launch
-        .argv
+    let (program, args) = argv
         .split_first()
         .ok_or_else(|| Failed::Start("the launcher is empty".into()))?;
     let mut command = Command::new(program);
-    command.args(args).current_dir(launch.cwd);
+    command.args(args).current_dir(cwd);
     for name in crate::tools::removed_env() {
         command.env_remove(name);
     }
@@ -65,30 +60,26 @@ mod tests {
     use super::*;
     use std::time::Instant;
 
-    fn launch(argv: &[String], limit: Duration) -> Launch<'_> {
-        Launch {
-            argv,
-            cwd: Path::new("."),
-            cores: 1,
-            limit,
-        }
+    fn launch(
+        argv: &[String],
+        limit: Duration,
+        configure: impl FnOnce(&mut Command),
+    ) -> Result<Output, Failed> {
+        let command = command(argv, Path::new("."), configure)?;
+        run(&command, 1, limit, Control::default())
     }
 
     fn sh(script: &str, limit: Duration) -> Result<Output, Failed> {
         let argv = ["sh", "-c", script].map(str::to_owned);
-        run(launch(&argv, limit), |_| {}, Control::default())
+        launch(&argv, limit, |_| {})
     }
 
     #[test]
     fn both_outputs_the_code_and_the_environment_come_through() {
         let argv = ["sh", "-c", "echo out $X; echo err >&2; exit 3"].map(str::to_owned);
-        let out = run(
-            launch(&argv, Duration::from_secs(10)),
-            |command| {
-                command.env("X", "1");
-            },
-            Control::default(),
-        )
+        let out = launch(&argv, Duration::from_secs(10), |command| {
+            command.env("X", "1");
+        })
         .expect("ran");
         assert_eq!(
             (out.code, out.stdout.as_str(), out.stderr.as_str()),
@@ -99,11 +90,7 @@ mod tests {
     #[test]
     fn a_missing_program_and_a_hung_one_are_failures() {
         let argv = ["fastgate-no-such-tool".to_owned()];
-        let missing = run(
-            launch(&argv, Duration::from_secs(5)),
-            |_| {},
-            Control::default(),
-        );
+        let missing = launch(&argv, Duration::from_secs(5), |_| {});
         assert!(matches!(missing, Err(Failed::Start(_))));
         // The deadline includes startup, and the stop must reach the pipe-holding grandchild
         // if the launcher got as far as exec.

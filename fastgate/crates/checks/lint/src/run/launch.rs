@@ -10,9 +10,11 @@ use fastgate_exec::process::owned::WorkPhase;
 use fastgate_workspace::check::Unit;
 #[cfg(unix)]
 use rustix::fs::{Access, AtFlags, CWD, accessat};
+use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Instant;
 
 pub(super) struct Inputs {
@@ -66,6 +68,42 @@ impl Inputs {
             return Err(changed(unit));
         }
         Ok(())
+    }
+
+    /// What decides the answer of `command` started from this launch: its program, words, folder
+    /// and the variables it sets or removes, the programs the launch resolved to, and the identity
+    /// of every file the launch reads.
+    pub(super) fn probe_key(&self, command: &Command) -> [u8; 32] {
+        let mut hash = Sha256::new();
+        let mut put = |bytes: &[u8]| {
+            hash.update(bytes.len().to_le_bytes());
+            hash.update(bytes);
+        };
+        put(command.get_program().as_encoded_bytes());
+        let args: Vec<_> = command.get_args().collect();
+        put(&args.len().to_le_bytes());
+        args.iter().for_each(|arg| put(arg.as_encoded_bytes()));
+        put(command
+            .get_current_dir()
+            .map_or(&[][..], |cwd| cwd.as_os_str().as_encoded_bytes()));
+        let mut envs: Vec<_> = command.get_envs().collect();
+        envs.sort_unstable();
+        put(&envs.len().to_le_bytes());
+        for (name, value) in envs {
+            put(name.as_encoded_bytes());
+            match value {
+                Some(value) => {
+                    put(b"set");
+                    put(value.as_encoded_bytes());
+                }
+                None => put(b"removed"),
+            }
+        }
+        for entry in [self.entries.launcher.as_deref(), Some(&self.entries.tool)] {
+            put(entry.map_or(&[][..], |entry| entry.as_os_str().as_encoded_bytes()));
+        }
+        put(&self.receipt.digest());
+        hash.finalize().into()
     }
 
     pub(super) fn finish(self, unit: &Unit, ctx: &Ctx<'_>) -> invoke::Result<()> {

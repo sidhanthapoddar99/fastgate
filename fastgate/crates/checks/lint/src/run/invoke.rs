@@ -1,6 +1,7 @@
 //! Invoke pinned tools and report structured failures without echoing their output.
 
 use super::Ctx;
+use super::launch::Inputs;
 use crate::language::Toolchain;
 use crate::parse::{self, Report, Warnings};
 use crate::process;
@@ -14,18 +15,11 @@ use std::process::Command;
 
 pub type Result<T> = std::result::Result<T, Box<Diagnostic>>;
 
-/// The tool's version, which must be the one the unit pins.
-pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
-    let words = version_words(unit);
-    let out = call(unit, ctx, &words, &[])?;
-
-    let found = match out.code {
-        Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
-        Some(0) => Err("unexpected version output on stderr".to_owned()),
-        c => Err(format!("it exited {c:?}")),
-    };
+/// The tool's version, which must be the one the unit pins. A unit takes the answer an earlier
+/// unit of the same command got from the same launch, so one tool is asked once per command.
+pub(super) fn version(unit: &Unit, ctx: &Ctx<'_>, launch: &Inputs) -> Result<String> {
     let tool = unit.tool.name();
-    match found {
+    match found_version(unit, ctx, launch)? {
         Ok(v) if v == unit.version => Ok(v),
         Ok(_) => Err(error(
             &code::TOOL_VERSION,
@@ -39,6 +33,31 @@ pub fn version(unit: &Unit, ctx: &Ctx<'_>) -> Result<String> {
             ),
         )),
     }
+}
+
+/// The version the tool's own record names, or why its output holds none. Only a version is kept
+/// for later units, so a probe that gave none is asked again.
+fn found_version(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    launch: &Inputs,
+) -> Result<std::result::Result<String, String>> {
+    let command = prepare(unit, ctx, &version_words(unit), &[], None)?;
+    let receipts = ctx.control.receipts;
+    let key = launch.probe_key(&command);
+    if let Some(seen) = receipts.and_then(|receipts| receipts.seen_version(&key)) {
+        return Ok(Ok(seen));
+    }
+    let out = start(unit, ctx, &command)?;
+    let found = match out.code {
+        Some(0) if out.stderr.is_empty() => version_in(unit.tool, &out.stdout),
+        Some(0) => Err("unexpected version output on stderr".to_owned()),
+        c => Err(format!("it exited {c:?}")),
+    };
+    if let (Ok(seen), Some(receipts)) = (&found, receipts) {
+        receipts.keep_version(key, seen);
+    }
+    Ok(found)
 }
 
 pub(super) fn version_words(unit: &Unit) -> Vec<String> {
@@ -78,21 +97,25 @@ fn call_with(
     env: &[(String, String)],
     program: Option<fastgate_workspace::check::Tool>,
 ) -> Result<Output> {
+    start(unit, ctx, &prepare(unit, ctx, words, env, program)?)
+}
+
+/// The command that runs the unit's tool, or `program` of its toolchain, with `words` and `env`.
+fn prepare(
+    unit: &Unit,
+    ctx: &Ctx<'_>,
+    words: &[String],
+    env: &[(String, String)],
+    program: Option<fastgate_workspace::check::Tool>,
+) -> Result<Command> {
     let toolchain = crate::language::toolchain(unit, ctx.root).transpose()?;
     let argv = command_line(unit, toolchain.as_deref(), program, words);
-    let cwd = unit.cwd(ctx.root);
-    let launch = process::Launch {
-        argv: &argv,
-        cwd: &cwd,
-        cores: ctx.threads,
-        limit: ctx.limit,
-    };
-    process::run(
-        launch,
-        environment(unit, ctx, env, toolchain.as_deref()),
-        ctx.control,
-    )
-    .map_err(|f| failed(unit, f))
+    let configure = environment(unit, ctx, env, toolchain.as_deref());
+    process::command(&argv, &unit.cwd(ctx.root), configure).map_err(|f| failed(unit, f))
+}
+
+fn start(unit: &Unit, ctx: &Ctx<'_>, command: &Command) -> Result<Output> {
+    process::run(command, ctx.threads, ctx.limit, ctx.control).map_err(|f| failed(unit, f))
 }
 
 /// The unit's launcher, its program, from its pinned toolchain when it has one, and `words`.
