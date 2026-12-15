@@ -208,24 +208,36 @@ impl Found {
         }
     }
 
-    /// Records the file that each word of a program's setting leads to from `folder`, because an
-    /// argument can be the script that the program runs, or that the word leads to none.
+    /// Records where the program a setting names, its first word, is found from `folder`: the
+    /// candidate the system starts. Each later word is an argument, recorded as the file it leads
+    /// to, because an argument can be the script that the program reads. A word that leads nowhere
+    /// is recorded as absent.
     fn program<'w>(
         &mut self,
         folder: &Path,
         search: &OsStr,
         words: impl IntoIterator<Item = &'w str>,
     ) -> Result<(), String> {
-        for word in words.into_iter().filter(|word| !word.is_empty()) {
+        let mut words = words.into_iter().filter(|word| !word.is_empty());
+        if let Some(word) = words.next() {
+            let place = crate::toolchain::program_path(folder, search, word);
+            self.place(word, place)?;
+        }
+        for word in words {
             let place = candidates(folder, search, word).find(|path| path.is_file());
-            let place = place.map(|path| canonical(&path)).transpose()?;
-            self.programs.insert(match &place {
-                Some(path) => format!("{word} is {}", path.display()),
-                None => format!("{word} is absent"),
-            });
-            if let Some(path) = place {
-                self.file(&path, true)?;
-            }
+            self.place(word, place)?;
+        }
+        Ok(())
+    }
+
+    fn place(&mut self, word: &str, place: Option<PathBuf>) -> Result<(), String> {
+        let place = place.map(|path| canonical(&path)).transpose()?;
+        self.programs.insert(match &place {
+            Some(path) => format!("{word} is {}", path.display()),
+            None => format!("{word} is absent"),
+        });
+        if let Some(path) = place {
+            self.file(&path, true)?;
         }
         Ok(())
     }
@@ -280,7 +292,9 @@ fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Re
         }
         // Cargo reads a path in a config from the folder that holds the config's own folder.
         let base = config.parent().and_then(Path::parent).unwrap_or(cwd);
-        found.program(base, search, programs(&doc))?;
+        for words in programs(&doc) {
+            found.program(base, search, words)?;
+        }
     }
     for folder in cwd.ancestors() {
         let mut names = false;
@@ -296,17 +310,18 @@ fn settings(cwd: &Path, env: &BTreeMap<String, String>, found: &mut Found) -> Re
 }
 
 /// The words of each setting in one Cargo config that names a program to run around the compiler or
-/// a test. Only a runner can have arguments.
-fn programs(config: &toml::Value) -> Vec<&str> {
+/// a test, one list per setting with the program first. Only a runner can have arguments.
+fn programs(config: &toml::Value) -> Vec<Vec<&str>> {
     let build = BUILD_PROGRAMS
         .iter()
-        .filter_map(|name| config.get("build")?.get(*name)?.as_str());
+        .filter_map(|name| config.get("build")?.get(*name)?.as_str())
+        .map(|program| vec![program]);
     let targets = config.get("target").and_then(toml::Value::as_table);
     let runners = targets
         .into_iter()
         .flat_map(|targets| targets.values())
         .filter_map(|target| target.get("runner"));
-    let words = runners.flat_map(|runner| match runner.as_array() {
+    let words = runners.map(|runner| match runner.as_array() {
         Some(words) => words.iter().filter_map(toml::Value::as_str).collect(),
         None => runner
             .as_str()

@@ -264,10 +264,21 @@ fn format_wrappers(
     parts.join(";")
 }
 
+/// Where the program `name` that a Cargo setting or variable names is found, searching `search`
+/// from `cwd`: the first candidate the system can start, because a Unix search passes over a file
+/// without an execute bit. Windows has no such bit, and the shared check there accepts only `.exe`,
+/// while a setting can name a file with another extension, so any file counts there: a key then
+/// holds more files, never fewer.
+pub(crate) fn program_path(cwd: &Path, search: &std::ffi::OsStr, name: &str) -> Option<PathBuf> {
+    let startable = |path: &PathBuf| match cfg!(unix) {
+        true => fastgate_base::executable::is_executable(path),
+        false => path.is_file(),
+    };
+    fastgate_base::executable::candidates(cwd, search, name).find(startable)
+}
+
 fn stamp_wrapper(tag: &str, cwd: &Path, path_env: &std::ffi::OsStr, prog: &str) -> String {
-    let found = fastgate_base::executable::candidates(cwd, path_env, prog)
-        .find(|p| fastgate_base::executable::is_executable(p));
-    let Some(path) = found else {
+    let Some(path) = program_path(cwd, path_env, prog) else {
         return format!("{tag}={prog}|missing");
     };
     let canon = fastgate_base::path::canonical(&path).unwrap_or(path);

@@ -35,6 +35,21 @@ impl Workspace {
         fs::write(path, body).unwrap();
     }
 
+    /// Writes an empty program at `name` that the system can start.
+    fn program(&self, name: &str) {
+        self.write(name, "");
+        #[cfg(unix)]
+        self.mode(name, 0o755);
+    }
+
+    /// Sets the permission bits of the file `name`.
+    #[cfg(unix)]
+    fn mode(&self, name: &str, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        let path = self.0.path().join(name);
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+    }
+
     /// What `cargo metadata --no-deps` says of the workspace, with `extra` path dependencies of
     /// `a` as `(name, folder)`.
     fn metadata(&self, extra: &[(&str, &str)]) -> String {
@@ -411,15 +426,11 @@ fn a_cargo_config_that_names_its_own_compiler_is_refused() {
 #[test]
 fn programs_around_the_compiler_and_the_tests_are_keyed() {
     let workspace = Workspace::new();
-    for name in [
-        "tools/wrap",
-        "my tools/outer",
-        "tools/run",
-        "tools/run.sh",
-        "bin/doc",
-    ] {
-        workspace.write(name, "");
+    for name in ["tools/wrap", "my tools/outer", "tools/run", "bin/doc"] {
+        workspace.program(name);
     }
+    // An argument is read, not started, so it is keyed without an execute bit.
+    workspace.write("tools/run.sh", "");
     workspace.write(
         ".cargo/config.toml",
         "[build]\nrustc-wrapper = 'my tools/outer'\nrustdoc = 'doc'\n\
@@ -451,9 +462,56 @@ fn programs_around_the_compiler_and_the_tests_are_keyed() {
         fact.unwrap().1.clone()
     };
     assert!(programs(&found).contains("not-installed is absent"));
-    workspace.write("bin/not-installed", "");
+    workspace.program("bin/not-installed");
     let (later, _) = workspace.inputs(&["a"], &[], &env).unwrap();
     assert_ne!(programs(&found), programs(&later));
+}
+
+/// The system starts the first candidate on the search path that it may execute, so a file before
+/// it without the execute bit is passed over, and the one that runs is the one keyed.
+#[cfg(unix)]
+#[test]
+fn a_program_on_the_search_path_is_the_first_one_the_system_can_start() {
+    let workspace = Workspace::new();
+    for name in [
+        "first/testrun",
+        "second/testrun",
+        "first/testwrap",
+        "second/testwrap",
+    ] {
+        workspace.write(name, "#!/bin/sh\n");
+    }
+    workspace.mode("second/testrun", 0o755);
+    workspace.mode("second/testwrap", 0o755);
+    workspace.write(
+        ".cargo/config.toml",
+        "[target.'cfg(unix)']\nrunner = 'testrun'\n",
+    );
+    let root = workspace.root();
+    let path = std::env::join_paths([root.join("first"), root.join("second")]).unwrap();
+    let path = path.to_str().unwrap();
+    let env = [("PATH", path), ("RUSTC_WRAPPER", "testwrap")];
+    let programs = |found: &PassInputs| {
+        let fact = found.facts.iter().find(|(name, _)| name == "programs");
+        fact.unwrap().1.clone()
+    };
+    let (found, _) = workspace.inputs(&["a"], &[], &env).unwrap();
+    for name in ["testrun", "testwrap"] {
+        let runs = root.join("second").join(name);
+        assert!(found.files.contains(&runs), "{name}: {found:?}");
+        assert!(!found.files.contains(&root.join("first").join(name)));
+        let named = format!("{name} is {}", runs.display());
+        assert!(programs(&found).contains(&named), "{}", programs(&found));
+    }
+    // With no candidate the system can start, the setting names no program, and one that appears
+    // later changes what the settings say.
+    workspace.mode("second/testrun", 0o644);
+    let (none, _) = workspace.inputs(&["a"], &[], &env).unwrap();
+    assert!(programs(&none).contains("testrun is absent"));
+    workspace.mode("first/testrun", 0o755);
+    let (later, _) = workspace.inputs(&["a"], &[], &env).unwrap();
+    let named = format!("testrun is {}", root.join("first/testrun").display());
+    assert!(programs(&later).contains(&named), "{}", programs(&later));
 }
 
 #[test]
