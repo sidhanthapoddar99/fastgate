@@ -4,6 +4,9 @@ use crate::input::{InputKind, declared_input};
 use std::fs;
 
 mod disabled;
+// The target triple is one of a key's parts, so the pinned bytes are those of this one platform.
+#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+mod verdict_key_bytes_do_not_move;
 
 /// An empty project folder and the results store of that project in a home of its own. Only the
 /// prune test, which runs on Linux, reads `home` and `project`.
@@ -18,8 +21,13 @@ pub(super) struct Fixture {
 
 impl Fixture {
     pub(super) fn new() -> Self {
+        Self::in_home(|_| {})
+    }
+
+    fn in_home(prepare: impl FnOnce(&Home)) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let home = Home::fixture(temp.path());
+        prepare(&home);
         let project = ProjectId::explicit("ordinary-tests").unwrap();
         Self {
             root: tempfile::tempdir().unwrap(),
