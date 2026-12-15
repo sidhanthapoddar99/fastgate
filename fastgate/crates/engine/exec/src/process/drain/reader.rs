@@ -75,8 +75,10 @@ fn read_watched(
         if !budget.charge(bytes) {
             return Err("tool output exceeded the combined byte limit".into());
         }
+        // The charge above bounds what is kept. Growth doubles, because an exact reserve
+        // reallocates on every chunk, and a heap that cannot grow in place copies it all each time.
         output
-            .try_reserve_exact(bytes)
+            .try_reserve(bytes)
             .map_err(|_| "could not retain bounded tool output")?;
         output.extend_from_slice(&chunk[..bytes]);
         watch(&chunk[..bytes]);
@@ -163,5 +165,15 @@ mod tests {
                 .filter_map(|r| r.as_ref().err())
                 .all(|why| why.contains("combined byte limit"))
         );
+    }
+
+    #[test]
+    fn a_capture_keeps_its_whole_budget_across_chunks_and_refuses_one_byte_more() {
+        let size = 3 * 8192 + 5;
+        let output = || io::repeat(b'x').take(size as u64);
+        let kept = read_bytes(output(), &ByteBudget::new(size)).expect("within the budget");
+        assert_eq!(kept, vec![b'x'; size]);
+        let refused = read_bytes(output(), &ByteBudget::new(size - 1)).unwrap_err();
+        assert!(refused.contains("combined byte limit"), "{refused}");
     }
 }
