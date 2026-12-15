@@ -13,12 +13,14 @@ mod pool;
 mod scan;
 mod seen;
 mod stamp;
+mod state;
 mod store;
 
 pub use changes::Changed;
 pub use git::HEAD_LOG;
 pub use opens::Opens;
 pub use seen::Kind;
+pub use state::{State, Thing};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};

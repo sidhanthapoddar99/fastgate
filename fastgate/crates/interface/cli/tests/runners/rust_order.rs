@@ -210,7 +210,8 @@ fn newer_outcome(home: &Home, status: &str) {
 #[test]
 fn the_prior_failure_stops_dispatch_and_keeps_the_neighbourhood() {
     let (sample, home, target) = sample(false);
-    let args = ["run", target, "--json"];
+    // With the cache, the case that fails would run twice, once to see what it opens.
+    let args = ["run", "--no-cache", target, "--json"];
     let (report, trace) = run(&sample, &home, &args, true);
     assert_eq!(
         trace.lines().collect::<Vec<_>>(),

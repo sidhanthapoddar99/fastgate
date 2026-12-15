@@ -64,6 +64,7 @@ fastgate-db = { workspace = true, features = ["test-fixtures"] }
 # isolation backend, which renders the reports of every platform's profile on Linux.
 fastgate-exec = { workspace = true, features = ["test-isolation", "test-scratch"] }
 fastgate-link = { workspace = true, features = ["test-link"] }
+fastgate-opens.workspace = true
 fastgate-queue = { workspace = true, features = ["test-machine", "test-queue"] }
 fastgate-run = { workspace = true, features = ["test-retirement", "test-sample", "test-scratch"] }
 # A test build never uses the account's own home.

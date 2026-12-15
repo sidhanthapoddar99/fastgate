@@ -83,6 +83,8 @@ pub struct RunCtx<'a> {
     /// The test files that keep their result. `Some` asks the tool to record what each test file
     /// opens.
     pub opened: Option<&'a Plan>,
+    /// What is known of each case, for a runner that starts each in a process of its own.
+    pub records: Option<&'a crate::records::Ledger>,
 }
 
 /// Work a runner leaves for after its target's report is made, because it is not the target's

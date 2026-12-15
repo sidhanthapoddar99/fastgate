@@ -24,6 +24,7 @@ use super::{capture::ByteBudget, drain};
 use fastgate_base::env::NATIVE_CASE_ENV_PREFIX;
 #[cfg(target_os = "linux")]
 use fastgate_base::reaper;
+use fastgate_opens::{Opened, Scope};
 use std::io;
 use std::path::Path;
 #[cfg(unix)]
@@ -40,6 +41,9 @@ const HELPER: &str = "__fastgate-native-case";
 /// The long-lived supervisor that runs one case after another.
 #[cfg(target_os = "linux")]
 const WORKER: &str = "__fastgate-native-cases";
+/// What a case opened, as its supervisor leaves it in the case's folder.
+#[cfg(target_os = "linux")]
+const OPENED: &str = "opened-files";
 #[cfg(unix)]
 const REPORT: &str = "process-outcome";
 #[cfg(unix)]
@@ -51,12 +55,16 @@ pub struct Finished {
     pub signal: Option<i32>,
     pub wall: Duration,
     pub timed_out: bool,
+    /// Something else than its time cap killed it, such as the system when its memory ran out.
+    pub killed: bool,
     pub leaked: bool,
     pub survivors: bool,
     pub stdout: Vec<u8>,
     pub stderr: Vec<u8>,
     pub cpu: Option<Duration>,
     pub peak_bytes: Option<u64>,
+    /// What the case opened, or why this machine did not record it. `None` when nobody asked.
+    pub opened: Option<Result<Opened, String>>,
 }
 
 #[cfg(unix)]
@@ -84,6 +92,14 @@ pub struct Request<'a> {
     pub isolated: bool,
     /// Inherited environment variables removed before applying `environment`.
     pub removed: &'a [&'a str],
+    /// Record what the case opens in this checkout. Only a pooled case is recorded, and only where
+    /// [`records`] finds no reason against it.
+    pub record: Option<&'a Scope>,
+}
+
+/// Why this system cannot record what a case opens, if it cannot.
+pub fn records() -> Result<(), &'static str> {
+    fastgate_opens::available()
 }
 
 /// A scoped worker may launch cases only while it is part of that verified allocation.
@@ -177,9 +193,11 @@ fn run_alone(request: Request<'_>) -> io::Result<Finished> {
 fn finished(outcome: Outcome, stdout: Vec<u8>, stderr: Vec<u8>) -> Finished {
     use std::os::unix::process::ExitStatusExt;
     let status = std::process::ExitStatus::from_raw(outcome.raw_status);
+    let killed = status.signal() == Some(nix::sys::signal::Signal::SIGKILL as i32);
     Finished {
         exit: status.code(),
         signal: status.signal(),
+        killed: killed && !outcome.timed_out,
         wall: outcome.wall,
         timed_out: outcome.timed_out,
         leaked: outcome.leaked,
@@ -188,6 +206,7 @@ fn finished(outcome: Outcome, stdout: Vec<u8>, stderr: Vec<u8>) -> Finished {
         stderr,
         cpu: outcome.cpu,
         peak_bytes: outcome.peak_bytes,
+        opened: None,
     }
 }
 

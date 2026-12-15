@@ -18,6 +18,7 @@ pub mod machine;
 pub mod opened;
 pub mod placement;
 pub mod process;
+pub mod records;
 pub mod session;
 pub mod skips;
 pub mod verdict_cache;

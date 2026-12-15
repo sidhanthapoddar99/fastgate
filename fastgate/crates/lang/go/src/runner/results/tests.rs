@@ -1,4 +1,5 @@
 use super::*;
+use fastgate_run::Replay;
 
 /// Keeps what reached the run's progress.
 #[derive(Default)]

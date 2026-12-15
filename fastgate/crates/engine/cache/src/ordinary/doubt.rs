@@ -84,6 +84,14 @@ impl Results {
         }
     }
 
+    /// What tells one time that a pass of `target` proved wrong from the next. What is kept beside
+    /// the passes names it, and so ends with them.
+    pub(super) fn doubt(&self, target: &str) -> String {
+        let mark = beside(&self.disabled(target), "doubted-").and_then(fs::symlink_metadata);
+        let when = mark.and_then(|mark| mark.modified());
+        when.map_or_else(|_| "none".into(), |when| format!("{when:?}"))
+    }
+
     /// Deletes every stored pass of the attempt's target, because a fresh run of one of them, over
     /// the same files throughout, gave another result.
     pub fn distrust_verdict(&self, attempt: &Attempt, reason: &str) -> Result<Distrust, Unkeyable> {

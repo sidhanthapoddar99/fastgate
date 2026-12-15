@@ -1,10 +1,17 @@
+//! A record that every checkout shares, as test files of a tool that runs many in one process use
+//! it.
+
 use super::*;
 use crate::declared::tests::whole::Checkout as Sample;
 use crate::declared::{RunInputs, Sees};
 use crate::ordinary::tests::Fixture;
-use crate::ordinary::{KeyedRun, VerdictScope};
+use crate::ordinary::{KeyedRun, VerdictKey, VerdictScope};
 use std::ffi::OsString;
-use std::time::Duration;
+
+const GROUP: Group<'_> = Group {
+    name: "",
+    identity: "",
+};
 
 /// A checkout with a target whose test files are `a`, `b` and so on, and the store of its records.
 struct Target {
@@ -14,30 +21,45 @@ struct Target {
     action: OsString,
 }
 
-fn strings(names: &[&str]) -> BTreeSet<String> {
-    names.iter().map(|name| (*name).to_owned()).collect()
+/// What a test file read, as a recorder tells it.
+#[derive(Debug, Clone, Default)]
+struct Reads {
+    files: Vec<&'static str>,
+    folders: Vec<&'static str>,
+    trees: Vec<&'static str>,
+    names: Vec<&'static str>,
+    always: Option<&'static str>,
 }
 
-fn reads(files: &[&str]) -> Opened {
-    Opened {
-        files: strings(files),
-        ..Opened::default()
-    }
-}
-
-fn recorded(shared: Opened, tests: &[(&str, Opened)]) -> Recorded {
-    let tests = tests.iter().cloned();
-    Recorded {
-        v: 1,
-        why: None,
-        shared,
-        tests: tests.map(|(file, own)| (file.to_owned(), own)).collect(),
+fn reads(files: &[&'static str]) -> Reads {
+    Reads {
+        files: files.to_vec(),
+        ..Reads::default()
     }
 }
 
 /// The names that configure the target's tools.
 fn settings(name: &str) -> bool {
     name == "settings"
+}
+
+impl Reads {
+    /// The places of all that it read, with the test file `own`.
+    fn places(&self, gathered: &mut Gathered, own: Option<&str>) -> Vec<u32> {
+        let path = |text: &str| Thing::Path(text.to_owned());
+        let file = self.files.iter().copied().chain(own);
+        let mut all: BTreeSet<Thing> = file.clone().map(path).collect();
+        all.extend(self.folders.iter().map(|text| Thing::Names((*text).into())));
+        all.extend(self.trees.iter().map(|text| Thing::Tree((*text).into())));
+        all.extend(self.names.iter().copied().chain(file).flat_map(asked));
+        let saw = |thing| Saw {
+            thing,
+            missing: None,
+        };
+        all.into_iter()
+            .map(|thing| gathered.thing(saw(thing)))
+            .collect()
+    }
 }
 
 impl Target {
@@ -76,57 +98,81 @@ impl Target {
         self.fixture.store.verdict_key(scope, target, run)
     }
 
-    /// Stores a run that `passed` some of the recorded test files and kept `kept`.
-    fn keep(&self, recorded: Recorded, passed: &[&str], kept: &[&str]) -> Result<(), String> {
-        let saved = SystemTime::now();
-        self.keep_from(saved, recorded, passed, kept)
+    fn records(&self, target: &str, look: &Look<'_>) -> Records {
+        let base = look.base(&self.key(target), &settings);
+        let base = [("base", base.as_str())];
+        self.fixture.store.opened(target, Place::Shared, &base)
+    }
+
+    /// Stores a run of the test files `ran`, of which those in `passed` passed, with `shared`
+    /// counting for each.
+    fn keep(&self, shared: Reads, ran: &[(&str, Reads)], passed: &[&str]) -> Result<(), String> {
+        self.keep_from(SystemTime::now(), shared, ran, passed)
     }
 
     fn keep_from(
         &self,
         saved: SystemTime,
-        recorded: Recorded,
+        shared: Reads,
+        ran: &[(&str, Reads)],
         passed: &[&str],
-        kept: &[&str],
     ) -> Result<(), String> {
-        let result = PassedFile {
-            origin: "first".into(),
-            saved,
-            cases: Vec::new(),
-        };
-        let passed = passed.iter().map(|file| ((*file).into(), result.clone()));
-        let proved = Proved {
-            recorded,
-            passed: passed.collect(),
-            kept: &strings(kept),
-            configures: &settings,
-        };
         let inputs = self.inputs();
-        let store = &self.fixture.store;
-        let stored = store.keep_files("t", &self.key("t"), inputs.whole().unwrap(), proved);
-        stored.map_err(|why| why.0)
+        let look = Look::shared(inputs.whole().unwrap());
+        let records = self.records("t", &look);
+        let mut gathered = Gathered::default();
+        let saw = shared.places(&mut gathered, None);
+        gathered.shared(GROUP, saw);
+        for (file, reads) in ran {
+            let ended = match (passed.contains(file), reads.always) {
+                (false, _) => Ended::Failed,
+                (true, Some(why)) => Ended::Every(why.into()),
+                (true, None) => Ended::Passed {
+                    saw: reads.places(&mut gathered, Some(file)),
+                    start: None,
+                    cases: Vec::new(),
+                },
+            };
+            gathered.ended(GROUP, file, ended);
+        }
+        let kept = records.keep(gathered, "first", &look, &|_| true);
+        kept.map_err(|why| why.0)?;
+        if saved < SystemTime::now() - Duration::from_secs(60) {
+            self.age(saved);
+        }
+        Ok(())
+    }
+
+    /// Makes every run of the record as old as `saved`.
+    fn age(&self, saved: SystemTime) {
+        let path = opened_path(&self.fixture.store.folder, "t");
+        let mut record: Record = read(&path).unwrap();
+        for run in &mut record.runs {
+            run.1 = saved;
+        }
+        write_ordinary(&path, &serde_json::to_vec(&record).unwrap()).unwrap();
     }
 
     /// The test files that keep their result now, or why none does.
     fn kept(&self) -> Result<Vec<String>, String> {
         let inputs = self.inputs();
-        let store = &self.fixture.store;
-        let kept = store.kept_files("t", &self.key("t"), inputs.whole().unwrap(), &settings);
+        let look = Look::shared(inputs.whole().unwrap());
+        let kept = self.records("t", &look).holding(&look, GROUP);
         kept.map(|kept| kept.into_keys().collect())
     }
 
     /// A first green run of both test files.
-    fn ran(shared: Opened, a: Opened, b: Opened) -> Self {
+    fn ran(shared: Reads, a: Reads, b: Reads) -> Self {
         let target = Self::new();
         target
-            .keep(recorded(shared, &[("a", a), ("b", b)]), &["a", "b"], &[])
+            .keep(shared, &[("a", a), ("b", b)], &["a", "b"])
             .unwrap();
         assert_eq!(target.kept().unwrap(), ["a", "b"]);
         target
     }
 
     fn plain() -> Self {
-        Self::ran(Opened::default(), reads(&["lib/one"]), reads(&["lib/two"]))
+        Self::ran(Reads::default(), reads(&["lib/one"]), reads(&["lib/two"]))
     }
 }
 
@@ -148,17 +194,17 @@ fn a_test_file_keeps_its_result_until_something_it_opened_changes() {
 #[test]
 fn a_new_file_counts_where_it_changes_a_lookup_or_a_list() {
     let looked = reads(&["lib/absent"]);
-    let listed = Opened {
-        folders: strings(&["lib"]),
-        ..Opened::default()
+    let listed = Reads {
+        folders: vec!["lib"],
+        ..Reads::default()
     };
-    let walked = Opened {
-        trees: strings(&["lib"]),
-        ..Opened::default()
+    let walked = Reads {
+        trees: vec!["lib"],
+        ..Reads::default()
     };
-    let asked = Opened {
-        names: strings(&["./more.js"]),
-        ..Opened::default()
+    let asked = Reads {
+        names: vec!["./more.js"],
+        ..Reads::default()
     };
     for (own, path, left) in [
         (&looked, "lib/absent", &["b"][..]),
@@ -172,7 +218,7 @@ fn a_new_file_counts_where_it_changes_a_lookup_or_a_list() {
         (&asked, "far/more/index.js", &["b"]),
         (&asked, "more.test.js", &["a", "b"]),
     ] {
-        let target = Target::ran(Opened::default(), own.clone(), reads(&["lib/two"]));
+        let target = Target::ran(Reads::default(), own.clone(), reads(&["lib/two"]));
         target.sample.write(path, "");
         assert_eq!(target.kept().unwrap(), left, "{own:?} and {path}");
         target.sample.remove(path);
@@ -183,9 +229,7 @@ fn a_new_file_counts_where_it_changes_a_lookup_or_a_list() {
         let target = Target::new();
         target.sample.write("lib/deep/one", "");
         let tests = [("a", own.clone()), ("b", reads(&["lib/two"]))];
-        target
-            .keep(recorded(Opened::default(), &tests), &["a", "b"], &[])
-            .unwrap();
+        target.keep(Reads::default(), &tests, &["a", "b"]).unwrap();
         target.sample.write("lib/deep/more", "");
         assert_eq!(target.kept().unwrap(), left, "{own:?}");
     }
@@ -196,7 +240,7 @@ fn what_counts_for_every_test_file_is_named() {
     let target = Target::ran(reads(&["lib/one"]), reads(&[]), reads(&["lib/two"]));
     target.sample.write("lib/one", "changed");
     let why = target.kept().unwrap_err();
-    assert_eq!(why, "`lib/one` changed, and every test file depends on it");
+    assert_eq!(why, "`lib/one` changed, and every test depends on it");
     target.sample.write("lib/one", "");
 
     target.sample.write("deep/settings", "");
@@ -210,8 +254,8 @@ fn what_counts_for_every_test_file_is_named() {
 fn another_key_and_another_target_keep_nothing() {
     let mut target = Target::plain();
     let inputs = target.inputs();
-    let (store, whole) = (&target.fixture.store, inputs.whole().unwrap());
-    let why = store.kept_files("other", &target.key("other"), whole, &settings);
+    let look = Look::shared(inputs.whole().unwrap());
+    let why = target.records("other", &look).holding(&look, GROUP);
     assert!(why.unwrap_err().contains("no earlier run"));
     target.action = "run --other".into();
     assert!(target.kept().unwrap_err().starts_with("the settings"));
@@ -223,8 +267,9 @@ fn a_link_that_leads_elsewhere_counts_for_every_test_file() {
     let target = Target::new();
     let link = target.sample.root().join("link");
     std::os::unix::fs::symlink("lib/one", &link).unwrap();
-    let tests = recorded(Opened::default(), &[("a", reads(&[]))]);
-    target.keep(tests, &["a"], &[]).unwrap();
+    target
+        .keep(Reads::default(), &[("a", reads(&[]))], &["a"])
+        .unwrap();
     assert_eq!(target.kept().unwrap(), ["a"]);
     std::fs::remove_file(&link).unwrap();
     std::os::unix::fs::symlink("lib/two", &link).unwrap();
@@ -232,39 +277,27 @@ fn a_link_that_leads_elsewhere_counts_for_every_test_file() {
 }
 
 #[test]
-fn a_later_run_takes_over_the_kept_files_and_drops_the_failed_one() {
+fn a_later_run_keeps_what_did_not_run_and_drops_the_failed_one() {
     let target = Target::plain();
     target.sample.write("lib/one", "changed");
-    let again = || {
-        recorded(
-            Opened::default(),
-            &[("a", reads(&["lib/one", "lib/three"]))],
-        )
-    };
-    target.keep(again(), &["a"], &["b"]).unwrap();
+    let again = || [("a", reads(&["lib/one", "lib/three"]))];
+    target.keep(Reads::default(), &again(), &["a"]).unwrap();
     assert_eq!(target.kept().unwrap(), ["a", "b"]);
     target.sample.write("lib/three", "");
     assert_eq!(target.kept().unwrap(), ["b"], "`a` has its new record");
 
     // `a` failed, so it has none, and `b` keeps its own.
-    target.keep(again(), &[], &["b"]).unwrap();
+    target.keep(Reads::default(), &again(), &[]).unwrap();
     assert_eq!(target.kept().unwrap(), ["b"]);
     target.sample.write("lib/two", "changed");
     assert!(target.kept().unwrap().is_empty());
-}
-
-#[test]
-fn kept_files_need_the_record_that_kept_them() {
-    let target = Target::plain();
-    target.sample.write("settings", "");
-    let tests = || recorded(Opened::default(), &[("a", reads(&[]))]);
-    let why = target.keep(tests(), &["a"], &["b"]).unwrap_err();
-    assert!(why.contains("another run replaced the record"), "{why}");
-    target.sample.remove("settings");
-    // What `b` opened changed after it was kept.
-    target.sample.write("lib/two", "changed");
-    target.keep(tests(), &["a"], &["b"]).unwrap();
-    assert_eq!(target.kept().unwrap(), ["a"]);
+    target.sample.write("lib/two", "");
+    target.sample.remove("lib/three");
+    assert_eq!(
+        target.kept().unwrap(),
+        ["b"],
+        "the edit was undone, and `a` failed"
+    );
 }
 
 #[test]
@@ -276,39 +309,31 @@ fn a_file_that_nothing_can_stand_for_keeps_its_test_file_out() {
     target.sample.write("held/one", "");
     target.sample.write("secret", "");
     target.sample.write("hidden/one", "");
-    let hidden = Opened {
-        folders: strings(&["hidden"]),
-        ..Opened::default()
+    let hidden = Reads {
+        folders: vec!["hidden"],
+        ..Reads::default()
     };
-    let always = Opened {
-        always: strings(&["it starts `sh`"]),
-        ..Opened::default()
+    let always = Reads {
+        always: Some("it starts `sh`"),
+        ..Reads::default()
     };
     let tests = [
         ("a", reads(&["secret"])),
         ("b", reads(&["lib/two", "held/one"])),
         ("lib/one", hidden),
-        ("lib/two", always.clone()),
+        ("lib/two", always),
     ];
-    let all = recorded(Opened::default(), &tests);
-    assert_eq!(all.always(), 1);
-    target
-        .keep(all, &["a", "b", "lib/one", "lib/two"], &[])
-        .unwrap();
+    let all = ["a", "b", "lib/one", "lib/two"];
+    target.keep(Reads::default(), &tests, &all).unwrap();
     assert_eq!(target.kept().unwrap(), ["b"]);
 
-    // The same for what counts for each of them, and then the earlier record is of no use.
-    let shared = recorded(reads(&["secret"]), &tests);
-    assert!(
-        target
-            .keep(shared, &["b"], &[])
-            .unwrap_err()
-            .contains("`secret`")
-    );
-    let why = target
-        .keep(recorded(always, &tests), &["b"], &[])
-        .unwrap_err();
-    assert!(why.contains("it starts `sh`"), "{why}");
+    // The same for what counts for each of them.
+    let why = target.keep(reads(&["secret"]), &tests, &["b"]).unwrap_err();
+    assert!(why.contains("`secret`"), "{why}");
+    assert_eq!(target.kept().unwrap(), ["b"], "the earlier record stays");
+    let inputs = target.inputs();
+    let look = Look::shared(inputs.whole().unwrap());
+    target.records("t", &look).forget();
     assert!(target.kept().unwrap_err().contains("no earlier run"));
 }
 
@@ -316,9 +341,11 @@ fn a_file_that_nothing_can_stand_for_keeps_its_test_file_out() {
 fn an_old_result_and_a_distrusted_target_keep_nothing() {
     let target = Target::plain();
     let month = Duration::from_secs(31 * 24 * 60 * 60);
-    let tests = recorded(Opened::default(), &[("a", reads(&[])), ("b", reads(&[]))]);
+    let tests = [("a", reads(&[])), ("b", reads(&[]))];
     let saved = SystemTime::now() - month;
-    target.keep_from(saved, tests, &["a", "b"], &[]).unwrap();
+    target
+        .keep_from(saved, Reads::default(), &tests, &["a", "b"])
+        .unwrap();
     assert!(target.kept().unwrap().is_empty());
 
     let target = Target::plain();
@@ -329,18 +356,16 @@ fn an_old_result_and_a_distrusted_target_keep_nothing() {
 }
 
 #[test]
-fn a_record_of_another_shape_is_refused() {
-    let parse = |text: &str| Recorded::parse(text).map(|_| ());
-    assert_eq!(
-        parse(r#"{"v":1,"why":null,"shared":{},"tests":{}}"#),
-        Ok(())
-    );
-    for text in [
-        "",
-        r#"{"v":2,"why":null,"shared":{},"tests":{}}"#,
-        r#"{"v":1,"why":null,"shared":{},"tests":{},"more":1}"#,
-        r#"{"v":1,"why":null,"tests":{}}"#,
-    ] {
-        assert!(parse(text).is_err(), "{text}");
-    }
+fn what_the_tool_read_for_a_test_that_kept_its_result_still_counts() {
+    let target = Target::ran(reads(&["lib/one"]), reads(&[]), reads(&["lib/two"]));
+    // Only `a` ran, so the tool did not read again what it read for `b`.
+    let only_a = [("a", reads(&[]))];
+    target.keep(Reads::default(), &only_a, &["a"]).unwrap();
+    target.sample.write("lib/one", "changed");
+    assert!(target.kept().unwrap_err().contains("`lib/one` changed"));
+    target.sample.write("lib/one", "");
+    let both = [("a", reads(&[])), ("b", reads(&["lib/two"]))];
+    target.keep(Reads::default(), &both, &["a", "b"]).unwrap();
+    target.sample.write("lib/one", "changed");
+    assert_eq!(target.kept().unwrap(), ["a", "b"], "each test ran without it");
 }

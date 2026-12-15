@@ -14,6 +14,7 @@ use crate::language::Languages;
 use crate::machine::{LoadWatch, memory_width};
 use crate::opened::{Opened, Plan};
 use crate::process::Launcher;
+use crate::records::Ledger;
 use crate::skips::SkipList;
 use crate::verdict;
 use crate::verdict::{CaseStatus, TargetStatus};
@@ -144,7 +145,7 @@ pub(super) fn run(
     progress: &mut dyn FnMut(Event<'_>),
     phase: &mut Phase,
     isolated_env: Option<BTreeMap<String, String>>,
-    plan: Option<Result<Plan, String>>,
+    (plan, records): (Option<Result<Plan, String>>, Option<&Ledger>),
 ) -> Leaf {
     let (plan, unrecorded) = match plan {
         Some(Ok(plan)) => (Some(plan), None),
@@ -201,6 +202,7 @@ pub(super) fn run(
         builder_compiler: t.compiler,
         afterwards: &afterwards,
         opened: plan.as_ref(),
+        records,
     };
     progress(in_part(
         Event::Start {
@@ -233,6 +235,11 @@ pub(super) fn run(
             pass.verdict.status = TargetStatus::NotRun;
             pass.verdict.diagnostics.push(*fault);
         }
+        // A neighbour of a failure runs to show how it ends now.
+        let ctx = RunCtx {
+            records: None,
+            ..ctx
+        };
         around::after(
             &ctx,
             req.languages,
@@ -272,6 +279,7 @@ pub(super) fn run(
         stale_guard: pass.stale_guard,
         compiled_inputs: pass.compiled_inputs,
         opened: pass.opened.or_else(|| unrecorded.map(Opened::off)),
+        records: records.map(|records| records.told().shown(&|s| launcher.redact(s))),
         wall: started.elapsed(),
         peak_scope: super::peak_scope(peak_bytes),
         peak_bytes,

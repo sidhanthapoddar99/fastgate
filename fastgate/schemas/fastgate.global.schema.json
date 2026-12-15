@@ -681,11 +681,11 @@
       "oneOf": [
         {
           "const": true,
-          "description": "The pass of a whole target, of the packages of a Rust target that a change reaches, and of each Vitest or Jest test file that an edit does not reach."
+          "description": "The pass of a whole target, of the packages of a Rust target that a change reaches, of each Vitest or Jest test file that an edit does not reach, and on Linux of each Rust case that opened nothing that changed."
         },
         {
           "const": "whole",
-          "description": "The pass of a whole target only."
+          "description": "The pass of a whole target only. fastgate then records no files that a test opens."
         },
         {
           "const": false,

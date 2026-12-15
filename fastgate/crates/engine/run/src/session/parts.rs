@@ -364,6 +364,9 @@ fn merge(
         let all = combined.opened.get_or_insert_default();
         all.add(&leaf.name, opened);
     }
+    if let Some(told) = leaf.records {
+        combined.records.get_or_insert_default().add(told);
+    }
     combined.diagnostics.extend(leaf.diagnostics);
     combined
         .cases

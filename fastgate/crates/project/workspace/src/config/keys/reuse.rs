@@ -8,7 +8,7 @@ use std::fmt;
 /// Which earlier passes a run may reuse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Reuse {
-    /// A whole target's, and a part's of one that changed.
+    /// A whole target's, a part's of one that changed, and a single Rust case's.
     #[default]
     Parts,
     /// A whole target's only.
@@ -64,9 +64,10 @@ impl JsonSchema for Reuse {
         schemars::json_schema!({
             "oneOf": [
                 { "const": true, "description": "The pass of a whole target, of the packages of a \
-        Rust target that a change reaches, and of each Vitest or Jest test file that an edit does not \
-        reach." },
-                { "const": "whole", "description": "The pass of a whole target only." },
+        Rust target that a change reaches, of each Vitest or Jest test file that an edit does not \
+        reach, and on Linux of each Rust case that opened nothing that changed." },
+                { "const": "whole", "description": "The pass of a whole target only. fastgate then \
+        records no files that a test opens." },
                 { "const": false, "description": "None. Every run behaves as with `--no-cache`." }
             ]
         })

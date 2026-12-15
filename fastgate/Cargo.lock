@@ -613,6 +613,7 @@ dependencies = [
  "fastgate-lang-web",
  "fastgate-link",
  "fastgate-lint",
+ "fastgate-opens",
  "fastgate-queue",
  "fastgate-run",
  "fastgate-schedule",
@@ -724,6 +725,7 @@ version = "0.0.0"
 dependencies = [
  "fastgate-base",
  "fastgate-diag",
+ "fastgate-opens",
  "firehazard",
  "getrandom 0.4.3",
  "libc",
@@ -872,6 +874,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "fastgate-opens"
+version = "0.0.0"
+dependencies = [
+ "libc",
+ "tempfile",
+]
+
+[[package]]
 name = "fastgate-queue"
 version = "0.0.0"
 dependencies = [
@@ -909,6 +919,7 @@ dependencies = [
  "fastgate-cache",
  "fastgate-diag",
  "fastgate-exec",
+ "fastgate-opens",
  "fastgate-store",
  "fastgate-workspace",
  "quick-xml",

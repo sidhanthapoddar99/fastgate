@@ -297,6 +297,7 @@ fn report(
         stale_guard: None,
         opened: None,
         compiled_inputs: None,
+        records: None,
         wall: samples.wall,
         peak_bytes: samples.peak,
         peak_scope: super::peak_scope(samples.peak),

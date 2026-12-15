@@ -10,6 +10,7 @@
 //! every first look has ended: it asks Git and the disk again. Any target whose inputs moved
 //! between looks, or whose snapshot thread panicked, runs fresh.
 
+use super::check::Checks;
 use super::key::{Built, action, effective_environment, settings, written_environment};
 use super::narrowed::{Found, Keys};
 use super::snapshot::{Snapshot, until};
@@ -149,6 +150,15 @@ pub(super) fn test_draws() -> bool {
         return mark.is_some_and(|mark| std::path::Path::new(&mark).exists());
     }
     false
+}
+
+/// How often the kept result of a case is checked.
+pub(super) fn case_rate(checks: Checks) -> SampleRate {
+    match checks {
+        Checks::Every => SampleRate::ALWAYS,
+        _ if test_draws() => SampleRate::ALWAYS,
+        _ => first_rate(),
+    }
 }
 
 impl<'a> Run<'a> {
@@ -486,6 +496,8 @@ impl<'a> Run<'a> {
                 launched,
                 sampled: None,
                 drawn: BTreeMap::new(),
+                record: None,
+                cases: None,
             },
             note,
         };

@@ -1,88 +1,88 @@
-//! What stands for each thing that a test file opened, as the checkout is now.
+//! What stands for each thing that a record names, as the checkout is now.
+//!
+//! A record that every checkout shares counts what Git lists: a file that Git does not list counts
+//! only when the key of the target holds it, and a folder by the names that Git lists in it,
+//! because what else lies there differs between checkouts. A record of one checkout counts what
+//! the disk holds, a file that Git does not list by its revision, also outside the checkout.
 
 use super::Configures;
 use crate::declared::Whole;
-use crate::files::{Files, Kind};
+use crate::files::{Files, Kind, State, Thing};
+use crate::key::feed;
+use crate::ordinary::VerdictKey;
 use fastgate_base::hex;
-use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::path::Path;
 
-/// What a record holds of a path or a name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub(super) enum With {
-    /// The content of the file, or that a folder or nothing is there.
-    File,
-    /// The names in the folder.
-    Folder,
-    /// Every path below the folder.
-    Tree,
-    /// Every file that an import of this name could find.
-    Name,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-pub(super) struct Thing(pub With, pub String);
-
-impl fmt::Display for Thing {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self.0 {
-            With::File => write!(f, "`{}`", self.1),
-            With::Folder | With::Tree => write!(f, "the list of files in `{}/`", self.1),
-            With::Name => write!(f, "the list of files named `{}`", self.1),
-        }
-    }
-}
-
-pub(super) struct Checkout<'a> {
-    whole: &'a Whole,
+/// The checkout as one run finds it.
+pub struct Look<'a> {
     files: &'a Files,
-    configures: &'a Configures<'a>,
+    /// The key that answers for files that Git does not list, in a shared record.
+    whole: Option<&'a Whole>,
     /// Each name that an import can give, with the digest of the files that could answer.
     names: OnceCell<BTreeMap<String, String>>,
 }
 
-impl<'a> Checkout<'a> {
-    pub(super) fn of(whole: &'a Whole, configures: &'a Configures<'a>) -> Self {
+impl<'a> Look<'a> {
+    /// For a record that every checkout of the project shares.
+    pub fn shared(whole: &'a Whole) -> Self {
+        Self::new(whole.listed(), Some(whole))
+    }
+
+    /// For a record of the checkout of `files` alone.
+    pub fn local(files: &'a Files) -> Self {
+        Self::new(files, None)
+    }
+
+    fn new(files: &'a Files, whole: Option<&'a Whole>) -> Self {
         Self {
-            configures,
+            files,
             whole,
-            files: whole.listed(),
             names: OnceCell::new(),
         }
     }
 
+    pub fn root(&self) -> &Path {
+        self.files.root()
+    }
+
     /// What stands for `thing`, or `None` where nothing can.
-    pub(super) fn state(&self, Thing(with, text): &Thing) -> Option<String> {
-        match with {
-            With::File => self.file(text),
-            With::Folder | With::Tree if self.unlisted(text) => None,
-            With::Folder => {
+    pub fn state(&self, thing: &Thing) -> Option<State> {
+        let full = self.files.root().join(thing.path());
+        match thing {
+            Thing::Path(text) => match self.whole {
+                Some(whole) => self.file(whole, text),
+                None => self.files.path_state(&full),
+            },
+            Thing::Names(text) | Thing::Tree(text) if self.unlisted(text) => None,
+            Thing::Names(text) if self.whole.is_some() => {
                 let below = self.files.below(text);
                 let first = below.map(|path| path.split('/').next().unwrap_or(path));
-                Some(digest(first.collect::<BTreeSet<_>>()))
+                Some(State::fixed(&digest(first.collect::<BTreeSet<_>>())))
             }
-            With::Tree => Some(digest(self.files.below(text))),
-            With::Name => {
+            Thing::Names(_) => self.files.names_state(&full),
+            Thing::Tree(text) => Some(State::fixed(&digest(self.files.below(text)))),
+            Thing::Name(text) => {
                 let names = self.names.get_or_init(|| names(self.files.below("")));
-                Some(names.get(text).cloned().unwrap_or_else(|| "none".into()))
+                Some(State::fixed(names.get(text).map_or("none", String::as_str)))
             }
         }
     }
 
-    fn file(&self, text: &str) -> Option<String> {
+    fn file(&self, whole: &Whole, text: &str) -> Option<State> {
         let path = Path::new(text);
         let there = self.files.file(path);
         if let Some(there) = there.filter(|there| there.kind != Kind::Absent) {
             let run = if there.executable { "x" } else { "" };
-            return Some(format!("{}{run}", hex::encode(there.digest)));
+            return Some(State::fixed(&format!(
+                "c{}{run}",
+                hex::encode(there.digest)
+            )));
         }
         if self.files.below(text).next().is_some() {
-            return Some("folder".into());
+            return Some(State::folder());
         }
         // Git lists nothing there. What the disk holds all the same is a file that Git ignores, or
         // one whose listed name has other letters on a disk that takes either.
@@ -94,27 +94,41 @@ impl<'a> Checkout<'a> {
             )
         });
         match gone {
-            true => Some("nothing".into()),
-            false => self
-                .whole
+            true => Some(State::missing()),
+            false => whole
                 .answers_for(&full)
-                .then(|| "held by the key".into()),
+                .then(|| State::fixed("held by the key")),
         }
     }
 
-    /// Whether there is a folder at `text` in which Git lists nothing, and that no key holds.
+    /// Whether a shared record finds a folder at `text` in which Git lists nothing, and that no key
+    /// holds.
     fn unlisted(&self, text: &str) -> bool {
+        let Some(whole) = self.whole else {
+            return false;
+        };
         let full = self.files.root().join(text);
         let listed = text.is_empty() || self.files.below(text).next().is_some();
-        !listed && full.exists() && !self.whole.answers_for(&full)
+        !listed && full.exists() && !whole.answers_for(&full)
+    }
+
+    /// What counts for every test of a shared record, whatever it opens: the target's key but for
+    /// the checkout's files, and of those the ones that configure tools or lead to other places.
+    pub fn base(&self, key: &VerdictKey, configures: &Configures<'_>) -> String {
+        let mut hash = Sha256::new();
+        for (name, value) in key.parts.iter().filter(|(name, _)| *name != "files") {
+            feed(&mut hash, name.as_bytes(), value.as_bytes());
+        }
+        hash.update(self.configs(configures));
+        hex::encode(hash.finalize())
     }
 
     /// The digest of every file that configures a tool, and of every link.
-    pub(super) fn configs(&self) -> [u8; 32] {
+    fn configs(&self, configures: &Configures<'_>) -> [u8; 32] {
         self.files.digest(&|path| {
             path.file_name()
                 .and_then(|name| name.to_str())
-                .is_none_or(self.configures)
+                .is_none_or(configures)
                 || self
                     .files
                     .file(path)
@@ -166,16 +180,17 @@ fn offered(path: &str) -> Vec<String> {
     offers
 }
 
-/// The names that a new file could have to answer an import of `request`. Its ending counts for
-/// nothing, because a file can answer to the name of what a compiler makes of it.
-pub(super) fn asked(request: &str) -> Vec<String> {
+/// The names that a new file could have to answer an import of `request`, each as a
+/// [`Thing::Name`]. Its ending counts for nothing, because a file can answer to the name of what a
+/// compiler makes of it.
+pub fn asked(request: &str) -> BTreeSet<Thing> {
     let lower = request.to_lowercase();
     let name = lower.trim_end_matches('/').rsplit('/').next().unwrap_or("");
     let bare = name.rsplit_once('.').map(|(start, _)| start);
     let names = [Some(name), bare].into_iter().flatten();
     names
         .filter(|name| !name.is_empty())
-        .map(str::to_owned)
+        .map(|name| Thing::Name(name.to_owned()))
         .collect()
 }
 
@@ -187,7 +202,9 @@ mod tests {
     fn a_new_file_is_found_under_every_name_an_import_can_use() {
         let finds = |request: &str, path: &str| {
             let offers = offered(path);
-            asked(request).iter().any(|name| offers.contains(name))
+            asked(request)
+                .iter()
+                .any(|name| offers.iter().any(|offer| offer == name.path()))
         };
         for (request, path) in [
             ("foo", "src/foo.ts"),

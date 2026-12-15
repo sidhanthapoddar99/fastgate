@@ -2,9 +2,18 @@
 //! changed. A tool that can tell what each test file opens gets a [`Plan`] before it starts, leaves
 //! the kept files out, and gives back an [`Opened`].
 
+mod recorded;
+
 use crate::case::{CaseId, CaseResult, Replay, Reported};
-use fastgate_cache::ordinary::{PassedCase, PassedFile, Recorded};
+use fastgate_cache::ordinary::{Group, Passed, PassedCase};
+pub(crate) use recorded::Recorded;
 use std::collections::BTreeMap;
+
+/// The one group of tests of a tool that runs its test files in one process.
+pub(crate) const FILES: Group<'_> = Group {
+    name: "",
+    identity: "",
+};
 
 /// What a tool leaves out of the target's run, and where its record starts.
 #[derive(Debug, Clone)]
@@ -14,7 +23,7 @@ pub struct Plan {
     /// The project's folder in it, which the IDs of its cases start at. Empty for the top.
     pub prefix: String,
     /// The test files that keep their result.
-    pub kept: BTreeMap<String, PassedFile>,
+    pub kept: BTreeMap<String, Passed>,
     /// Why none does.
     pub why: Option<String>,
 }
@@ -23,7 +32,7 @@ pub struct Plan {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Opened {
     /// The ones that did not run, with the result they kept.
-    pub kept: BTreeMap<String, PassedFile>,
+    pub kept: BTreeMap<String, Passed>,
     /// How many run every time, because no record can hold all that they read.
     pub always: usize,
     /// Why no test file kept its result, or why none can in the next run.
@@ -133,7 +142,7 @@ mod tests {
                 skipped: id.ends_with("later"),
                 took: Some(Duration::from_millis(7)),
             };
-            let passed = PassedFile {
+            let passed = Passed {
                 origin: "r1".into(),
                 saved: SystemTime::UNIX_EPOCH,
                 cases: ids.iter().map(case).collect(),

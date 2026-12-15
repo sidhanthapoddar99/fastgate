@@ -6,17 +6,16 @@ use super::decide::{first_rate, test_draws};
 use super::snapshot::{Snapshot, until};
 use super::{Pending, Run};
 use crate::case::CaseResult;
-use crate::opened::Plan;
+use crate::opened::{FILES, Plan};
 use crate::session::TargetReport;
 use crate::verdict::CaseStatus;
 use crate::{CaseId, Reported};
 use fastgate_cache::declared::Listing;
-use fastgate_cache::ordinary::{PassedCase, PassedFile, Proved, VerdictKey};
+use fastgate_cache::ordinary::{Look, Passed, PassedCase, Place, Records, VerdictKey};
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_workspace::config::Reuse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::SystemTime;
 
 /// The kept test files that a run starts all the same, by path, each with the run that its result
 /// is from.
@@ -34,13 +33,17 @@ impl Run<'_> {
         }
         let pending = self.pending.remove(target)?;
         let plan = records.and_then(|()| self.planned(target, &pending, stepped));
-        let drawn = match &plan {
-            Ok((_, drawn)) => drawn.clone(),
-            Err(_) => Drawn::new(),
+        let (plan, drawn, record) = match plan {
+            Ok((plan, drawn, record)) => (Ok(plan), drawn, Some(record)),
+            Err(why) => (Err(why), Drawn::new(), None),
         };
-        self.pending
-            .insert(target.into(), Pending { drawn, ..pending });
-        Some(plan.map(|(plan, _)| plan))
+        let pending = Pending {
+            drawn,
+            record,
+            ..pending
+        };
+        self.pending.insert(target.into(), pending);
+        Some(plan)
     }
 
     fn planned(
@@ -48,7 +51,7 @@ impl Run<'_> {
         target: &str,
         pending: &Pending,
         stepped: bool,
-    ) -> Result<(Plan, Drawn), String> {
+    ) -> Result<(Plan, Drawn, Records), String> {
         let again = match stepped {
             true => Some(self.again(target, pending)?),
             false => None,
@@ -57,13 +60,13 @@ impl Run<'_> {
         let whole = now.inputs.whole();
         let whole = whole.ok_or("the target declares its inputs, so it is kept only as a whole")?;
         let key = self.key_of(target, pending, now)?;
+        let look = Look::shared(whole);
+        let base = look.base(&key, &|name| self.configures(target, name));
+        let record = self.store.opened(target, Place::Shared, &[("base", &base)]);
         let kept = match pending.sampled.is_some() || !self.store.confirm_verdict(&pending.attempt)
         {
             true => Err("the run checks the target's stored pass".into()),
-            false => {
-                let configures = |name: &str| self.configures(target, name);
-                self.store.kept_files(target, &key, whole, &configures)
-            }
+            false => record.holding(&look, FILES),
         };
         let (mut kept, why) = match kept {
             Ok(kept) => (kept, None),
@@ -77,7 +80,7 @@ impl Run<'_> {
             kept,
             why,
         };
-        Ok((plan, drawn))
+        Ok((plan, drawn, record))
     }
 
     fn configures(&self, target: &str, name: &str) -> bool {
@@ -87,7 +90,7 @@ impl Run<'_> {
     }
 
     /// Takes out of `kept` what this run checks: now and then one test file.
-    fn draw(&mut self, kept: &mut BTreeMap<String, PassedFile>) -> Drawn {
+    fn draw(&mut self, kept: &mut BTreeMap<String, Passed>) -> Drawn {
         let files: Vec<String> = match self.checks {
             Checks::Every => kept.keys().cloned().collect(),
             _ if test_draws() => kept.keys().cloned().collect(),
@@ -134,33 +137,25 @@ impl Run<'_> {
     pub(super) fn keep_files(
         &mut self,
         target: &TargetReport,
-        pending: &Pending,
+        pending: &mut Pending,
         after: &Snapshot,
     ) -> Option<String> {
         let opened = target.opened.as_ref()?;
-        let recorded = opened.recorded.clone()?;
+        let recorded = opened.recorded.as_ref()?;
+        let record = pending.record.take()?;
         // An error outside the cases can be the end of a test file whose cases all passed.
         if target.ended_outside_its_cases() {
             return Some("an error outside the cases ended the run".into());
         }
-        let passed = opened.ran.iter().filter_map(|(file, ran)| {
-            let cases = green(ran, target)?;
-            let passed = PassedFile {
-                origin: self.run_id.into(),
-                saved: SystemTime::now(),
-                cases,
-            };
-            Some((file.clone(), passed))
-        });
-        let proved = Proved {
-            recorded,
-            passed: passed.collect(),
-            kept: &opened.kept.keys().cloned().collect(),
-            configures: &|name| self.configures(&target.name, name),
-        };
-        let whole = after.inputs.whole()?;
-        let key = self.key_of(&target.name, pending, after).ok()?;
-        let kept = self.store.keep_files(&target.name, &key, whole, proved);
+        if let Some(why) = recorded.refusal() {
+            record.forget();
+            return Some(why);
+        }
+        let passed = opened.ran.iter();
+        let passed = passed.filter_map(|(file, ran)| Some((file.clone(), green(ran, target)?)));
+        let gathered = recorded.gathered(&passed.collect());
+        let look = Look::shared(after.inputs.whole()?);
+        let kept = record.keep(gathered, self.run_id, &look, &|_| true);
         kept.err().map(|why| why.0)
     }
 

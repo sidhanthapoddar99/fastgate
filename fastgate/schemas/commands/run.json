@@ -673,6 +673,37 @@
             }
           }
         },
+        "kept_cases": {
+          "type": "object",
+          "description": "The Rust cases that kept the result of an earlier run, because neither their test program nor anything that they opened has changed, and why the others ran. A kept case is in `cases` too, with the time of its real run. Absent for a runner that does not start each case in a process of its own, and in a run that reuses nothing or that is kept to chosen cases.",
+          "required": ["cases", "always", "ran", "off"],
+          "additionalProperties": false,
+          "properties": {
+            "cases": { "type": "integer", "minimum": 0 },
+            "always": {
+              "type": "integer",
+              "minimum": 0,
+              "description": "The cases that run every time, because no record can hold all that they do, such as one that writes into the checkout."
+            },
+            "ran": {
+              "type": "array",
+              "description": "Why cases ran, the reason with the most cases first.",
+              "items": {
+                "type": "object",
+                "required": ["why", "cases"],
+                "additionalProperties": false,
+                "properties": {
+                  "why": { "type": "string" },
+                  "cases": { "type": "integer", "minimum": 1 }
+                }
+              }
+            },
+            "off": {
+              "type": ["string", "null"],
+              "description": "Why this machine records nothing, so that every case runs."
+            }
+          }
+        },
         "build_placement_reason": {
           "type": ["string", "null"],
           "description": "Why the outputs used disk, or which build lane they used."

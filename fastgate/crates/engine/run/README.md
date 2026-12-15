@@ -20,6 +20,7 @@ Runs a list of targets and judges them: the runner contract a language crate fil
 | `process` | `Launcher`, `Finished`, `Ended`, `Captured`, `NativeCase`, `GRACE` and `finish_case_group`: start a target's children in its slice, log every line with secrets hidden, and kill a tree that runs past its cap or outlives its child; `redact::Redactor` and `busy`, the CPU time a target's slice charged |
 | `placement` | `Placement`: where a target's build outputs went, on disk or in a RAM directory |
 | `width` | `split`, `leaf_width`, `test_width` and `TooWide`: how a lease's threads split across the targets ready to start |
+| `records` | `Ledger`, which answers for a single case from an earlier run, or starts it and records what it opens. `Starts` and `Ran` are what a runner gives it, and `Told` is what the report says of the kept cases |
 | `verdict_cache` | `Run`, `Scope`, `Reload` and `Notes`: the run's reused verdicts, which never replace the runner's judgment, and the check that now and then runs one of them fresh. `Check`, `Checked`, `Clean` and `covered` keep the passes of checks that no runner makes, such as a typecheck |
 
 `junit`, `driver` and `verdict` are also at the crate root, with `CaseId`, `CaseResult`, `Reported`, `CaseStatus`, `TargetStatus` and `Why`.
@@ -30,7 +31,8 @@ The `test-retirement` feature lets a fixture shorten the retirement grace. The `
 
 - `fastgate-exec`, for supervised children: scopes and slices, bounded capture, retirement, write usage, the run's guard and scratch.
 - `fastgate-workspace`, for the run config (`Run`, `RunKind`, `PerFile`, the default timeout) and the Git repo a declared verdict reads.
-- `fastgate-cache`, for the inputs and verdict keys behind `verdict_cache`.
+- `fastgate-cache`, for the inputs and verdict keys behind `verdict_cache`, and for what is known of single cases.
+- `fastgate-opens`, for the form of what a case opened.
 - `fastgate-store`, for the home, project IDs and the text log each target writes.
 - `fastgate-base`, for the `FASTGATE_*` variable names, the safe file reads and the secret-name rule its redactor reads.
 - `fastgate-diag`, because every fault is a `Diagnostic` and every exit code comes from it.

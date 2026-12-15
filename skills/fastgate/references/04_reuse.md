@@ -6,6 +6,7 @@ fastgate stores each pass with everything that can decide it. While none of that
 
 - A target runs every time?
 - What is reused
+- Single Rust cases
 - What counts as a change
 - Targets that always run
 - Typecheck units
@@ -46,6 +47,7 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | a whole test target of any runner, and each part of a `parts` target | yes |
 | the packages of a Rust target that an edit reaches | yes, for those packages alone |
 | each test file of a Vitest or Jest target that an edit does not reach | yes |
+| a Rust case in a target that runs | yes on Linux, while nothing that the case opened changed |
 | a `tsc`, `mypy` or `ty` unit | yes |
 | a lint or format unit, and a Clippy unit | no, it runs each time |
 | a run with `--filter` or `--case` | no |
@@ -55,11 +57,32 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | one run | `--no-cache` |
 | one target or unit | `cache-inputs = "never"` |
 | the whole project | `[cache] reuse = false`, which `--cache` does not override |
-| parts of a target, but not whole targets | `[cache] reuse = "whole"` |
+| parts of a target, test files and single Rust cases, but not whole targets | `[cache] reuse = "whole"`, which also stops the recording |
 
 - A pass with a retried case is never stored.
 - fastgate looks for a pass before it starts the steps in `needs`, so a reused target starts no step.
 - A run whose targets are all reused takes no share of the machine. It ends at once, also on a full machine, and reports `width` 0.
+
+## Single Rust cases
+
+On Linux, fastgate records which files each Rust case opens, looks for and lists, also in the programs that the case starts. A later run skips the case when its test program is the same file, its environment and toolchain are the same, and each recorded path still holds what it held. The case keeps its result and its time in the report.
+
+So an edit to a data file, a snapshot or a document runs only the cases that read it. An edit to Rust code runs every case of each test program that Cargo builds again.
+
+Read `targets[].kept_cases` in the JSON report:
+
+| Field | What it says |
+|---|---|
+| `cases` | how many cases kept their result |
+| `ran` | why the others ran, with a count for each reason |
+| `always` | how many of those run every time, because no record can hold what they do |
+| `off` | why this machine records nothing, so that every case runs. macOS and Windows have no recorder yet, and some containers refuse the one for Linux |
+
+- These cases run every time: one that writes into the checkout, uses the network or a socket of another program, or reads what another test left in the temporary folder. Give a test a temporary folder of its own, and fastgate can skip it.
+- A target with `database` or `case-wrap` has no records.
+- Recording adds about half a millisecond to a short case. fastgate records a case only when it has no record that holds.
+- A case that fails while it is recorded runs again without the recorder, and that run decides. When it then passes, fastgate does not record it again until its test program changes.
+- Each kept case has a chance of one in a hundred to run all the same, as a check. When it fails, fastgate deletes every stored result of the target and gives warning FG6037.
 
 ## What counts as a change
 
@@ -212,7 +235,7 @@ pytest and Bun do not have this. Their targets keep their pass only as a whole.
 
 ## Runs over a change: Rust and Go packages
 
-`gate` and `run --changed` run only the packages of a Rust target that an edit reaches, when the target names no `packages`. Such a pass answers only those packages, never a whole run. `[cache] reuse = "whole"` stores no such pass.
+`gate` and `run --changed` run only the packages of a Rust target that an edit reaches, when the target names no `packages`. Such a pass answers only those packages, never a whole run. `[cache] reuse = "whole"` stores no such pass. The records of single Rust cases serve both kinds of run.
 
 A Rust target's `data-readers` (`02_config.md` § Which packages a changed data file runs) lets a change to a data file run only some packages too. It only chooses the packages:
 

@@ -6,6 +6,7 @@ use fastgate_base::fs::claimed::Claimed as Folder;
 use fastgate_base::sync::lock;
 use fastgate_diag::{Diagnostic, codes::run as code};
 use fastgate_exec::capabilities::{Proof, Reach};
+use fastgate_opens::Scope;
 use fastgate_store::logs::TextLog;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -110,7 +111,9 @@ impl Launcher {
         &self,
         case: NativeCase<'_>,
     ) -> fastgate_diag::Result<fastgate_exec::process::native_case::Finished> {
-        use fastgate_base::env::{CASE_LEASE_ENV, LEASE_ENV, SLICE_ENV};
+        use fastgate_base::env::{
+            CASE_LEASE_ENV, LEASE_ENV, RUN_DIR_ENV, SLICE_ENV, TEMP_CONTROL_ENV,
+        };
         use fastgate_exec::process::native_case;
         let args: Vec<_> = self.wrap.iter().chain(case.argv).cloned().collect();
         let mut env = self.child_env(case.extra_env);
@@ -131,6 +134,15 @@ impl Launcher {
         if let Some(lease) = self.env.get(LEASE_ENV) {
             env.push((CASE_LEASE_ENV.to_owned(), lease.clone()));
         }
+        let scope = case.record.map(|root| {
+            let run = env.iter().find(|(name, _)| name == RUN_DIR_ENV);
+            let run = run.map(|(_, folder)| PathBuf::from(folder));
+            // The lease makes both folders for the run, the second in the first.
+            let lease = std::env::var_os(TEMP_CONTROL_ENV);
+            let temporary = lease.as_ref().and_then(|_| std::env::var_os("TMPDIR"));
+            let lease = [lease, temporary].into_iter().flatten().map(PathBuf::from);
+            Scope::new(root, case.folder.path(), lease.chain(run))
+        });
         self.work.case_started(Instant::now());
         let finished = native_case::run_beside_siblings(native_case::Request {
             argv: &args,
@@ -145,6 +157,7 @@ impl Launcher {
             pooled: case.pooled,
             isolated: self.isolated_environment,
             removed: &removed,
+            record: scope.as_ref(),
         });
         // A supervisor that failed reports no CPU, so the target's CPU stays unknown.
         let cpu = finished.as_ref().ok().and_then(|done| done.cpu);
@@ -225,6 +238,8 @@ pub struct NativeCase<'a> {
     /// that runs one case after another where the host has one, and keeps its own process group,
     /// limits and capture.
     pub pooled: bool,
+    /// Record what the case opens, in this checkout. Only a pooled case is recorded.
+    pub record: Option<&'a Path>,
 }
 
 /// Whether a case backend's stop reaches each case's whole tree and its retirement can be shown,

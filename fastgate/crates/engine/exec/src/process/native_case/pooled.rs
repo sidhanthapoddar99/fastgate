@@ -9,7 +9,7 @@
 mod exchange;
 
 use super::wire::{self, Order};
-use super::{CLEANUP, Finished, Request, WORKER, finished, stopped};
+use super::{CLEANUP, Finished, OPENED, Opened, Request, WORKER, finished, stopped};
 use crate::process::capture::ByteBudget;
 use crate::process::owned;
 use exchange::{Exchange, Trouble};
@@ -20,6 +20,7 @@ use std::io;
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -138,6 +139,7 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         .and_then(|end| end.checked_add(request.grace))
         .and_then(|end| end.checked_add(CLEANUP))
         .ok_or_else(|| io::Error::other("case timeout overflow"))?;
+    let record = request.record.map(|_| request.evidence.join(OPENED));
     let (mut supervisor, stdout, stderr) = {
         let _start = fastgate_base::trace::agg_span("case_start");
         let supervisor = take()?;
@@ -151,6 +153,7 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
             cwd: request.cwd,
             argv: request.argv,
             environment: request.environment,
+            record: record.as_deref().zip(request.record),
         };
         fastgate_base::trace::record_child_process();
         // On any error the supervisor is dropped, which stops its case and retires it.
@@ -173,10 +176,25 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
         Ok(outcome) => {
             lock(&IDLE).push(supervisor);
             let [stdout, stderr] = exchange.captured;
-            Ok(finished(outcome, stdout, stderr))
+            Ok(Finished {
+                opened: record.map(|file| opened(&file)),
+                ..finished(outcome, stdout, stderr)
+            })
         }
         Err(Trouble::Stopped) => Err(stopped()),
         Err(Trouble::Failed(error)) => Err(error),
         Err(Trouble::Unproved) => Err(exchange.unproved(&mut supervisor)),
+    }
+}
+
+/// Reads and removes what the supervisor wrote of a case: what the case opened, or why nothing was
+/// recorded.
+fn opened(file: &Path) -> Result<Opened, String> {
+    let bytes = std::fs::read(file).map_err(|why| format!("the record of a case is lost ({why})"));
+    let _ = std::fs::remove_file(file);
+    match bytes?.split_first() {
+        Some((b'+', record)) => Opened::decode(record).map_err(|why| why.to_string()),
+        Some((b'-', why)) => Err(String::from_utf8_lossy(why).into_owned()),
+        _ => Err("the record of a case is broken".into()),
     }
 }

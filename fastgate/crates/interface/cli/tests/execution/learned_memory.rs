@@ -184,10 +184,11 @@ fn rust_sample(in_build: bool) -> Sample {
     sample
 }
 
+/// Without the cache, because a case that fails while it is recorded has a second try.
 fn run_rust(sample: &Sample) -> (Value, i32, usize) {
     let out = sample
         .kept_command()
-        .args(["run", "heavy", "--json"])
+        .args(["run", "heavy", "--no-cache", "--json"])
         .output()
         .unwrap();
     let (doc, exit) = document(&out);

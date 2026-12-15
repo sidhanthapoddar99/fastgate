@@ -113,6 +113,8 @@ pub struct TargetReport {
     /// The test files that kept their result, or why none did, when the target's tool can tell what
     /// each one opens.
     pub opened: Option<crate::opened::Opened>,
+    /// What became of its cases, when each could keep the result of an earlier run.
+    pub records: Option<crate::records::Told>,
     pub wall: Duration,
     pub peak_bytes: Option<u64>,
     pub build_placement: crate::placement::Placement,
@@ -158,6 +160,7 @@ impl TargetReport {
             stale_guard: None,
             compiled_inputs: None,
             opened: None,
+            records: None,
             wall: Duration::ZERO,
             peak_bytes: None,
             build_placement: crate::placement::Placement::Disk(why.into()),
@@ -181,6 +184,7 @@ impl TargetReport {
             shared_build: self.shared_build.clone(),
             compiled_inputs: self.compiled_inputs.clone(),
             opened: self.opened.clone(),
+            records: self.records.clone(),
             ..Self::unmeasured(
                 &self.name,
                 self.status,
@@ -696,6 +700,7 @@ fn launch(
     let eligible = |cache: &&mut verdict_cache::Run<'_>| reuse::eligible(req, t, cache);
     let mut cache = cache.filter(eligible);
     let plan = cache.as_mut().and_then(|cache| cache.plan(t.name, stepped));
+    let records = cache.as_mut().and_then(|cache| cache.case_records(t.name));
     let compiler = cache
         .as_deref()
         .and_then(|cache| cache.compiler_answer(t.name))
@@ -708,7 +713,7 @@ fn launch(
         stage.progress,
         stage.phase,
         strict,
-        plan,
+        (plan, records.as_deref()),
     )
 }
 
