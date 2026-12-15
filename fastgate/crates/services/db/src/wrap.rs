@@ -9,6 +9,9 @@
 //! end means the wrapper died, and the session exits 3. The record holds the child's own time, so a
 //! budget judges the test, not the copy and the drop. The cleanup's result is kept apart from the
 //! test's: a failed cleanup leaves the copy's lease for the session's end to retry.
+//!
+//! The test's stdout and stderr pass through the wrapper with the copy's password masked, because
+//! the wrapper's caller never learns the password and so cannot hide it in what it shows.
 
 pub use crate::case_record::{BROKER_FAILED, CaseRecord, STARTED, broker_failures};
 use crate::case_record::{record_exit, write_record};
@@ -22,6 +25,8 @@ use std::ffi::OsString;
 use std::path::Path;
 use std::process::{Command, ExitStatus};
 use std::time::Instant;
+
+mod masked;
 
 /// How a wrapped case ended.
 #[derive(Debug)]
@@ -190,15 +195,28 @@ fn run_child(
     opened.bound.apply(&mut cmd);
     cmd.env(env::DB_COPY_ENV, &opened.lease.name);
     cmd.env(env::DB_RUN_ENV, &rf.run);
+    let password = opened
+        .bound
+        .set
+        .get("PGPASSWORD")
+        .map_or("", String::as_str);
+    let passing = masked::Passing::start(&mut cmd, password).map_err(|e| {
+        let why = format!("cannot pass the test's output on: {e}");
+        Diagnostic::error(&code::NO_START, why).boxed()
+    })?;
     let started = Instant::now();
-    let status = guard.run(cmd).map_err(|e| {
+    let status = guard.run(cmd);
+    let child_ms = fastgate_base::time::millis(started.elapsed());
+    // The test's own ends of the pipes closed with it. Its descendants may hold them still.
+    passing.finish(!descendants_retired());
+    let status = status.map_err(|e| {
         Diagnostic::error(
             &code::NO_START,
             format!("cannot start the test {}: {e}", program.to_string_lossy()),
         )
         .boxed()
     })?;
-    rec.child_ms = fastgate_base::time::millis(started.elapsed());
+    rec.child_ms = child_ms;
     status.ok_or_else(|| {
         Diagnostic::error(
             &code::CASE_NOT_RUN,

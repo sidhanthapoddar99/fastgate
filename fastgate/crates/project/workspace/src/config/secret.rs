@@ -2,10 +2,8 @@
 //! the config views. People without that access read all of them. Which names mark a secret is
 //! `fastgate_base::secret`.
 
+use fastgate_base::secret::MASK;
 use std::ops::Range;
-
-/// What a secret value is replaced with.
-pub const MASK: &str = "[redacted]";
 
 /// The userinfo password in every URL within an environment value, filter or argument.
 pub fn url_passwords(value: &str) -> impl Iterator<Item = &str> {

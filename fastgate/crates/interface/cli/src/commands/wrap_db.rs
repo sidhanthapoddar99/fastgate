@@ -1,7 +1,7 @@
 //! `fastgate wrap-db <test program> [arguments]…`: the wrapper a test runner puts around each
 //! database case. It runs about 650 times in one run of a large project, so it reads only the run file. It is a
-//! pass-through wrapper: the test's output and exit status are the caller's, so it prints nothing of
-//! its own on stdout and takes no `--json`.
+//! pass-through wrapper: the test's output, with the copy's password masked, and its exit status are
+//! the caller's, so it prints nothing of its own on stdout and takes no `--json`.
 
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use clap::{Arg, ArgMatches, Command};
@@ -56,7 +56,8 @@ fn command() -> Command {
              `after-copy` hook, run the test with every connection variable set for the copy, pass on any \
              termination signal, run `before-drop`, drop the copy, and record the case's own time beside \
              the run file. A `before-drop` or drop that fails is a warning, and the session's end tries \
-             again. Its stdout, stderr and exit status are the test's own: the test's exit code, \
+             again. Its stdout and stderr are the test's own with the copy's password masked, and its exit \
+             status is the test's: the test's exit code, \
              or, when a signal killed the test, the wrapper ends by the same signal after its cleanup. When the broker itself fails, the wrapper exits 3 \
              and records the case as broker-failed beside the run file, so the session reports it as \
              could-not-run. Invoke the wrapper with the test program and its arguments.",

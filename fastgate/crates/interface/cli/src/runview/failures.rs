@@ -140,7 +140,7 @@ impl CaseDisplay<'_> {
         if self.doctest {
             // Stable rustdoc's argument transport cannot pass the exact label to the harness.
             format!("{} --no-fail-fast {target}", self.run)
-        } else if self.filterable && !case.contains(fastgate_workspace::config::secret::MASK) {
+        } else if self.filterable && !case.contains(fastgate_base::secret::MASK) {
             format!(
                 "{} --no-fail-fast {target} --case {}",
                 self.run,

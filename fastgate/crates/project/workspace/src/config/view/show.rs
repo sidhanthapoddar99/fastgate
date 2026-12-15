@@ -58,7 +58,7 @@ fn mask(rows: &mut [Row]) {
         for v in values {
             if let Json::String(text) = v {
                 if secret_key {
-                    *text = crate::config::secret::MASK.to_owned();
+                    *text = fastgate_base::secret::MASK.to_owned();
                 } else {
                     let mut passwords: Vec<_> =
                         crate::config::secret::url_passwords(text).collect();

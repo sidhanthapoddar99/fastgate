@@ -125,7 +125,7 @@ impl Redactor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fastgate_workspace::config::secret::MASK;
+    use fastgate_base::secret::MASK;
 
     #[test]
     fn secret_values_are_hidden_and_others_kept() {

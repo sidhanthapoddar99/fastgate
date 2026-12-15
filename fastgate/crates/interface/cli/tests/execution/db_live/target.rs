@@ -463,28 +463,59 @@ fn a_small_server_makes_cases_wait_and_fails_none() {
 
 /// A case may print the variables that lead to its copy. The copy's password is a secret of the
 /// run as soon as the copy is made, so the report and the log hide it as they hide every other.
+/// A case that prints its copy's password, its URL and a variable made from the URL.
+const PRINTS_ITS_COPY: &str = r#"#[test] #[ignore] fn a() {
+    let password = var("PGPASSWORD").unwrap();
+    fs::write(PathBuf::from(var("SEEN").unwrap()).join("password"), &password).unwrap();
+    println!("password {password} url {} app {}", var("DATABASE_URL").unwrap(), var("APP_URL").unwrap());
+    eprint!("split {}", &password[..9]);
+    eprintln!("{} end", &password[9..]);
+    panic!("shown");
+}
+"#;
+
 #[test]
 fn a_case_that_prints_its_copy_shows_no_password() {
     let project = Project::new();
     let (head, _) = SOURCE.split_once("#[test]").unwrap();
-    let case = r#"#[test] #[ignore] fn a() {
-    let password = var("PGPASSWORD").unwrap();
-    fs::write(PathBuf::from(var("SEEN").unwrap()).join("password"), &password).unwrap();
-    println!("password {password} url {} app {}", var("DATABASE_URL").unwrap(), var("APP_URL").unwrap());
-    panic!("shown");
-}
-"#;
-    project.write("src/lib.rs", &format!("{head}{case}"));
+    project.write("src/lib.rs", &format!("{head}{PRINTS_ITS_COPY}"));
     commit(dir_of(&project), "a case that prints its copy");
     let out = project.command(&["run", "db", "--json"]).output().unwrap();
+    assert_no_password(&project, &out);
+}
+
+/// The same through `case-wrap = ["fastgate", "wrap-db"]` inside `db session`: the wrapper opens
+/// the copy itself, so the run never learns its password.
+#[test]
+fn a_wrapped_case_that_prints_its_copy_shows_no_password() {
+    let project = Project::new();
+    let (head, _) = SOURCE.split_once("#[test]").unwrap();
+    project.write("src/lib.rs", &format!("{head}{PRINTS_ITS_COPY}"));
+    let me = env!("CARGO_BIN_EXE_fastgate");
+    let wrapped = format!(
+        "[target.wrapped]\nrunner = \"rust\"\nlib = true\nrun-ignored = \"only\"\n\
+         budget = \"30s\"\ncase-wrap = [{me:?}, \"wrap-db\"]\n\n[cache]"
+    );
+    project.configure("[cache]", &wrapped);
+    commit(dir_of(&project), "a wrapped case that prints its copy");
+    let session = ["db", "session", "d", "--", me, "run", "wrapped", "--json"];
+    let out = project.command(&session).output().unwrap();
+    assert_no_password(&project, &out);
+}
+
+/// The run failed on the case, and neither its log nor its output shows the password the case
+/// printed.
+#[track_caller]
+fn assert_no_password(project: &Project, out: &std::process::Output) {
     let password = std::fs::read_to_string(project.seen.join("password")).unwrap();
     assert!(password.len() >= 16, "{password}");
     let printed =
         String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
-    let report = assert_json_exit(&out, 1);
+    let report = assert_json_exit(out, 1);
     let log = report["log"]["path"].as_str().expect("a log");
     let log = std::fs::read_to_string(log).unwrap();
     assert!(log.contains("password [redacted]"), "{log}");
+    assert!(log.contains("split [redacted] end"), "{log}");
     assert!(
         !log.contains(&password),
         "the log shows the copy's password: {log}"

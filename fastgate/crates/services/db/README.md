@@ -15,7 +15,7 @@ The broker runs on Linux only. On other systems the crate holds just `unavailabl
 | `copy` | `Copy`, `Created`, `plan`, `drop_copy`, `rename_sql`, `all_taken`, `DRAWS`: one copy per case, with its schemas renamed |
 | `lease` | `Lease`, `By`, `list`, `SUFFIX`: the file that says a copy is a run's and holds what its cleanup needs |
 | `lifecycle` | `open`, `cleanup`, `Opened`, `Cleaned`, `leased`, `urls`, `admissions`, `cases_dir_of`: a copy from its lease to its drop, shared by `wrap-db`, `db copy`, `db drop`, a session's end and `db gc` |
-| `wrap` | `wrap_scoped`, `Ended`, `case_name`: one case on its own copy, with the wrapper staying the test's parent |
+| `wrap` | `wrap_scoped`, `Ended`, `case_name`: one case on its own copy, with the wrapper staying the test's parent and passing its output on with the copy's password masked |
 | `handout` | `copy`, `drop`, `Handed`: `db copy` and `db drop` for a caller inside a run, such as a pytest fixture |
 | `bind` | `bind`, `Bound`, `clear_inherited`: the variables a case and its hooks run with, all naming their own copy |
 | `child` | `Guard`, `PassOn`, `pass_on`, `die_by`, `shell_code`: run a test as a child and stay its parent, pass termination signals on, and end by the child's signal or its shell exit code |

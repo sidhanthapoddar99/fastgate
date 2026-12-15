@@ -6,6 +6,9 @@
 //! only when it could be a secret, so `--private myrepo` or `SORT_KEY=1` does not blank every
 //! `myrepo` or `1` in a log.
 
+/// What a secret value is replaced with, wherever fastgate shows text that could hold one.
+pub const MASK: &str = "[redacted]";
+
 /// Words in a name that mark its value as a secret, after `-` reads as `_` and letters as capitals.
 /// `PRIVATE` also covers `PRIVATE_KEY`.
 const SECRET_WORDS: [&str; 10] = [
