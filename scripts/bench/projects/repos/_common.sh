@@ -16,12 +16,19 @@ declare -ga BREAKS=() MORE_TOOLS=()
 # before every run that the checkout still holds what configs/ holds now, and install it again if not.
 install_config() {      # $1 = checkout, $2 = the config's name, $3... = extra files
   local checkout=$1 repo=$2 file; shift 2
+  local own=(fastgate.toml)
   cp "$CONFIGS/$repo.fastgate.toml" "$checkout/fastgate.toml"
+  # The project's reads table, when the benchmark keeps one for this config.
+  if [[ -f $CONFIGS/$repo.reads.toml ]]; then
+    mkdir -p "$checkout/.fastgate"
+    cp "$CONFIGS/$repo.reads.toml" "$checkout/.fastgate/reads.toml"
+    own+=(.fastgate/reads.toml)
+  fi
   for file in "$@"; do cp "$CONFIGS/files/$file" "$checkout/$file"; done
-  if [[ -n $(git -C "$checkout" status --porcelain --ignored -- fastgate.toml "$@") ]]; then
-    git -C "$checkout" add -f fastgate.toml "$@"
+  if [[ -n $(git -C "$checkout" status --porcelain --ignored -- "${own[@]}" "$@") ]]; then
+    git -C "$checkout" add -f "${own[@]}" "$@"
     git -C "$checkout" -c user.name=fastgate-bench -c user.email=bench@localhost \
-      commit -q --no-verify -m "fastgate config for the benchmark" -- fastgate.toml "$@"
+      commit -q --no-verify -m "fastgate config for the benchmark" -- "${own[@]}" "$@"
   fi
   printf '%s\n' "$repo" "$@" > "$(git -C "$checkout" rev-parse --path-format=absolute --git-path fastgate-bench-config)"
 }
