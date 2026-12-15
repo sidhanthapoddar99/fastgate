@@ -100,7 +100,6 @@ pub(super) fn run(request: Request<'_>) -> io::Result<Finished> {
             || retired == Retire::Killed);
     let [stdout, stderr] = seen.take_captured();
     Ok(Finished {
-        opened: None,
         exit: seen.exit,
         signal: None,
         wall: seen.wall.unwrap_or_else(|| started.elapsed()),

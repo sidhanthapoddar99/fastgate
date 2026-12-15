@@ -19,7 +19,7 @@ Starts and supervises the process trees of fastgate's producers: it launches the
 | `isolation::systemd::retire` (Linux) | `slice` and `slice_reaping`, which retire a producer's slice and keep its faults |
 | `isolation::systemd::lease` (Linux) | `Slice`, `SliceOwnership`, `HeldUnit`, `MemoryHigh`, `CapBaseline`, `FailedScope`, `LauncherOom`, `SliceMemory`, `description`, `verify_memory_cap`, `applied`, `read_back` with `Asked`, `weight`, `EDIT_WEIGHT` and `SUITE_WEIGHT`: a queue lease's systemd slice, how it is made, owned, pinned and retired, and the OOM and memory evidence read from it. The `test-lease` feature adds `testing`, its hooks for the queue's tests |
 | `isolation::systemd::members`, `membership`, `memory_sample` (Linux) | the processes in a slice's cgroup tree; proof that a process sits in a pinned cgroup; memory samples of a cgroup with the reclaimable cache taken off |
-| `process::native_case` | `run`, `Request`, `Finished`, `verify_allocation` and `dispatch`: one native test case inside a verified allocation. A pooled case can be recorded: `records` says whether this system can, and `Finished::opened` is what the case opened, or why nothing was recorded |
+| `process::native_case` | `run`, `Request`, `Finished`, `verify_allocation` and `dispatch`: one native test case inside a verified allocation. |
 | `process::writes` | `Window`, `Reading`, `Usage`, `cgroup_bytes` and `sampling_available`: the kernel's write charges for a cgroup or the processes a supervisor reaps |
 | `process` | `Retire` (`Clean`, `Killed`, `Unknown`): how a process tree ended |
 | `scratch` | `Scratch` (`start`, `path`, `staging`, `producer`, `retain_for_recovery`, `sweep_only`) and `SharedOutputLock`: a run's private, locked scratch folder. Other systems use a portable version |
@@ -35,7 +35,6 @@ The `test-scratch` feature makes scratch come from the `FG_TEST_RUNTIME` fixture
 
 ## Depends on
 
-- `fastgate-opens`, for the recorder that a pool's helper starts its cases under.
 - `fastgate-base`, for the register of direct children every spawn joins, `/proc` stat fields, file locks, the `PATH` lookup, the credential-path check, hex and the `FASTGATE_*` variable names.
 - `fastgate-diag`, because a scratch folder that cannot start, a missing memory guard and a broken floor are `Diagnostic`s with run and queue codes.
 - `serde` and `serde_json`, for the scratch and slice claim files and the retirement records.

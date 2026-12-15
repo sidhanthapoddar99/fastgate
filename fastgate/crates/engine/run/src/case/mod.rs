@@ -55,9 +55,6 @@ pub enum Replay {
     No,
     /// The tool answered from a result that it saved.
     Tool,
-    /// Nothing that the case opened changed, so it did not run. For Vitest and Jest the case is a
-    /// test file, which the tool did not run.
-    Kept,
 }
 
 /// One case's result.

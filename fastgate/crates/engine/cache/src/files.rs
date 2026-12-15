@@ -13,14 +13,12 @@ mod pool;
 mod scan;
 mod seen;
 mod stamp;
-mod state;
 mod store;
 
 pub use changes::Changed;
 pub use git::HEAD_LOG;
 pub use opens::Opens;
 pub use seen::Kind;
-pub use state::{State, Thing};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
@@ -272,21 +270,6 @@ impl Files {
         let paths = &self.table.paths;
         let at = paths.partition_point(|known| known.as_str() < start.as_str());
         paths.get(at).is_some_and(|known| known.starts_with(&start))
-    }
-
-    /// Every path in the folder at `path`, relative to it and sorted, without the deleted ones. The
-    /// empty path is the checkout's top.
-    pub(crate) fn below(&self, path: &str) -> impl Iterator<Item = &str> {
-        let start = match path {
-            "" => String::new(),
-            path => format!("{path}/"),
-        };
-        let table = &self.table;
-        let at = table.paths.partition_point(|known| *known < start);
-        let rows = table.paths[at..].iter().zip(&table.seen[at..]);
-        let there = |seen: &Option<Seen>| seen.is_none_or(|seen| seen.kind != Kind::Absent);
-        rows.map_while(move |(known, seen)| Some((known.strip_prefix(&start)?, seen)))
-            .filter_map(move |(known, seen)| there(seen).then_some(known))
     }
 
     /// The folders of this checkout that its listed links lead to, relative to its top.

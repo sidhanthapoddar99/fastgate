@@ -16,12 +16,9 @@ use fastgate_run::case::{CaseId, CaseResult, Reported, output::Output};
 use fastgate_run::contract::{Filter, RunCtx};
 use fastgate_run::database::{Copy, Session};
 use fastgate_run::process::{Captured, NativeCase};
-use fastgate_run::records::{Ran, Starts};
 use fastgate_workspace::config::project::RunIgnored;
 use libtest::{case_summary, witness};
-use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -227,7 +224,6 @@ fn list(
         bytes: MAX_OUTPUT,
         stop: Some(stop),
         pooled: false,
-        record: None,
     })?;
     let names = if output.exit != Some(0) || output.timed_out || output.leaked || output.survivors {
         Err(format!("{} did not finish listing its tests", binary.id))
@@ -306,37 +302,7 @@ impl Case {
         let run = || {
             let copy = session.map(|session| session.copy(&self.name));
             let copy = copy.transpose()?;
-            let row = match ctx.records.filter(|_| copy.is_none()) {
-                Some(records) => {
-                    let starts = Starts {
-                        program: &self.binary.executable,
-                        cwd: &self.binary.cwd,
-                        env: &self.binary.env,
-                    };
-                    let recorded = Cell::new(None);
-                    let row = records.run(&starts, (&self.id, &self.name), &|record| {
-                        let ran = self.execute(ctx, deadline, (case_wrap, None), record)?;
-                        if record.is_some() {
-                            recorded.set(match &ran.row {
-                                Ok(row) if row.reported == Reported::Passed => None,
-                                Ok(row) => Some(row.log_block()),
-                                Err(why) => Some(format!("---- {} ----\n{}", self.id, why.cause)),
-                            });
-                        }
-                        Ok::<_, Box<Diagnostic>>(ran)
-                    })?;
-                    if let (Reported::Passed, Some(failed)) = (row.reported, recorded.take()) {
-                        ctx.launcher.note(&format!(
-                            "{failed}\nIt passed when it ran again and nothing recorded it."
-                        ));
-                    }
-                    row
-                }
-                None => {
-                    self.execute(ctx, deadline, (case_wrap, copy.as_ref()), None)?
-                        .row?
-                }
-            };
+            let row = self.execute(ctx, deadline, (case_wrap, copy.as_ref()))?;
             if row.reported != Reported::Passed {
                 ctx.launcher.note(&row.log_block());
             }
@@ -358,8 +324,7 @@ impl Case {
         ctx: &RunCtx<'_>,
         deadline: Instant,
         (case_wrap, copy): (&[String], Option<&Copy>),
-        record: Option<&Path>,
-    ) -> fastgate_diag::Result<Ran<Box<Diagnostic>>> {
+    ) -> fastgate_diag::Result<CaseResult> {
         let launcher = ctx.launcher;
         let folder = launcher.native_case_folder(ctx.folder, "rust")?;
         let cap = ctx
@@ -403,7 +368,6 @@ impl Case {
             bytes: CASE_CAPTURE,
             stop: None,
             pooled: true,
-            record,
         })?;
         let forced = output.leaked || output.survivors;
         let captures = Captured {
@@ -420,22 +384,13 @@ impl Case {
             let _judge = fastgate_base::trace::agg_target_span("judging", ctx.target);
             self.parse(ctx, &folder, captures, forced)
         };
-        let row = match row {
-            Ok(mut row) => {
-                row.cpu = output.cpu;
-                row.peak_bytes = output.peak_bytes;
-                folder
-                    .remove(OUTCOME_FILE)
-                    .map_err(|why| incomplete(ctx, why))?;
-                Ok(row)
-            }
-            Err(why) => Err(why),
-        };
-        Ok(Ran {
-            row,
-            opened: output.opened,
-            killed: output.killed,
-        })
+        let mut row = row?;
+        row.cpu = output.cpu;
+        row.peak_bytes = output.peak_bytes;
+        folder
+            .remove(OUTCOME_FILE)
+            .map_err(|why| incomplete(ctx, why))?;
+        Ok(row)
     }
 
     fn parse(

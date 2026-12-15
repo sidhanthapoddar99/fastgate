@@ -3,7 +3,6 @@
 //! types, so a new language is one runner, not a new tool.
 
 use crate::case::{CaseId, CaseResult};
-use crate::opened::{Opened, Plan};
 use crate::process::Launcher;
 use fastgate_workspace::config::Run;
 use serde::Serialize;
@@ -80,11 +79,6 @@ pub struct RunCtx<'a> {
     pub builder_compiler: BuilderCompiler<'a>,
     /// Work the runner leaves for after the target's report is made.
     pub afterwards: &'a Afterwards,
-    /// The test files that keep their result. `Some` asks the tool to record what each test file
-    /// opens.
-    pub opened: Option<&'a Plan>,
-    /// What is known of each case, for a runner that starts each in a process of its own.
-    pub records: Option<&'a crate::records::Ledger>,
 }
 
 /// Work a runner leaves for after its target's report is made, because it is not the target's
@@ -286,8 +280,6 @@ pub struct Executed {
     pub stale_guard: Option<fastgate_diag::StaleBuildGuard>,
     /// First-party inputs compiled into or named by build scripts of this target's build.
     pub compiled_inputs: Option<CompiledInputs>,
-    /// What came of [`RunCtx::opened`].
-    pub opened: Option<Opened>,
 }
 
 /// Recorded state of one first-party compiled or build-script input from the guard's build record.
@@ -403,7 +395,6 @@ impl Executed {
             binaries: Vec::new(),
             stale_guard: None,
             compiled_inputs: None,
-            opened: None,
         }
     }
 }

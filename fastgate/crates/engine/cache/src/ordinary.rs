@@ -19,7 +19,6 @@ mod binaries;
 mod doubt;
 mod hints;
 mod lookup;
-mod opened;
 mod recipe;
 mod sealed;
 mod verdict;
@@ -30,9 +29,6 @@ pub use doubt::Distrust;
 #[cfg(target_os = "linux")]
 pub(crate) use doubt::remembered;
 pub use lookup::{BoundLookup, Lookup};
-pub use opened::{
-    Configures, Ended, Gathered, Group, Known, Look, Passed, PassedCase, Place, Records, Saw, asked,
-};
 pub use verdict::{KeyedRun, VerdictKey, VerdictPass, VerdictScope, of_the_system};
 pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
 

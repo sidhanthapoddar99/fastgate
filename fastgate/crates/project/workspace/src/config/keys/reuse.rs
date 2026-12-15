@@ -1,4 +1,4 @@
-//! [`Reuse`]: a key that takes the word `"whole"` or `"opened"`, true or false.
+//! [`Reuse`]: a key that takes the word `"whole"`, true or false.
 
 #[cfg(feature = "schema")]
 use schemars::JsonSchema;
@@ -11,20 +11,22 @@ pub enum Reuse {
     /// A whole target's, and the packages' of a Rust target that a change reaches.
     #[default]
     Parts,
-    /// As `Parts`, and also each Vitest or Jest test file's and each Rust case's whose opened
-    /// files did not change. A trial: known cases can keep a wrong pass.
-    Opened,
     /// A whole target's only.
     Whole,
     /// None, as if every run had `--no-cache`.
     Nothing,
 }
 
+/// Why the word `"opened"` no longer loads. It kept passes by the files each test opened, and a
+/// pass kept that way could be wrong, so a config that still asks for it stops instead of running
+/// with less reuse than it says.
+const REMOVED: &str = "`reuse = \"opened\"` was a trial and has been removed, because a pass kept \
+     from the files a test opened could be wrong. Delete the line, or use true, \"whole\" or false";
+
 impl Serialize for Reuse {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
             Self::Parts => serializer.serialize_bool(true),
-            Self::Opened => serializer.serialize_str("opened"),
             Self::Whole => serializer.serialize_str("whole"),
             Self::Nothing => serializer.serialize_bool(false),
         }
@@ -39,7 +41,7 @@ impl<'de> Deserialize<'de> for Reuse {
             type Value = Reuse;
 
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("\"whole\", \"opened\", true or false")
+                f.write_str("\"whole\", true or false")
             }
 
             fn visit_bool<E: de::Error>(self, on: bool) -> Result<Self::Value, E> {
@@ -49,7 +51,7 @@ impl<'de> Deserialize<'de> for Reuse {
             fn visit_str<E: de::Error>(self, word: &str) -> Result<Self::Value, E> {
                 match word {
                     "whole" => Ok(Reuse::Whole),
-                    "opened" => Ok(Reuse::Opened),
+                    "opened" => Err(E::custom(REMOVED)),
                     _ => Err(E::invalid_value(de::Unexpected::Str(word), &self)),
                 }
             }
@@ -69,12 +71,7 @@ impl JsonSchema for Reuse {
         schemars::json_schema!({
             "oneOf": [
                 { "const": true, "description": "The pass of a whole target, and of the packages \
-        of a Rust target that a change reaches. fastgate records no files that a test opens." },
-                { "const": "opened", "description": "A trial. As `true`, and also the pass of each \
-        Vitest or Jest test file that an edit does not reach, and on Linux of each Rust case that \
-        opened nothing that changed. It records the files each test opens. It can still keep a \
-        wrong pass in cases that are known and being fixed, such as a folder link that now points \
-        elsewhere." },
+        of a Rust target that a change reaches." },
                 { "const": "whole", "description": "The pass of a whole target only." },
                 { "const": false, "description": "None. Every run behaves as with `--no-cache`." }
             ]

@@ -35,10 +35,6 @@ impl Checkout {
         fs::remove_file(self.dir.path().join(path)).unwrap();
     }
 
-    pub(crate) fn root(&self) -> &Path {
-        self.dir.path()
-    }
-
     /// The inputs now, for a language that derived `folders`.
     pub(crate) fn inputs(&self, sees: Sees, folders: &[PathBuf]) -> Result<RunInputs, Unkeyable> {
         let root = self.dir.path().join("app");

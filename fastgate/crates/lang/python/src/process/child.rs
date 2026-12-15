@@ -93,7 +93,6 @@ impl Ready {
             bytes: MAX_OUTPUT,
             stop: None,
             pooled: false,
-            record: None,
         })?;
         // A line that a crash cut off must not run into the first one of the other stream.
         let output = [&ended.stdout, &ended.stderr]

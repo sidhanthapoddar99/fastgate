@@ -263,7 +263,7 @@ fn one(
         }
     }
     // Another part may have written files since the parts were looked up together.
-    let leaf = launch(req, part, stage, cache.as_deref_mut(), true);
+    let leaf = launch(req, part, stage, cache.as_deref_mut());
     if let Some(cache) = cache {
         cache.part_ended(&leaf.report);
     }
@@ -360,13 +360,6 @@ fn merge(
     combined.peak_scope = super::peak_scope(combined.peak_bytes);
     combined.skipped += leaf.skipped;
     combined.skip_list.add(&leaf.name, leaf.skip_list);
-    if let Some(opened) = leaf.opened {
-        let all = combined.opened.get_or_insert_default();
-        all.add(&leaf.name, opened);
-    }
-    if let Some(told) = leaf.records {
-        combined.records.get_or_insert_default().add(told);
-    }
     combined.diagnostics.extend(leaf.diagnostics);
     combined
         .cases

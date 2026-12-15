@@ -10,7 +10,6 @@ Runs a list of targets and judges them: the runner contract a language crate fil
 |---|---|
 | `contract` | `Runner`, `RunCtx`, `Capabilities`, `Grain`, `Schedule`, `CasePriority`, `Listing`, `Filter`, `ResultSink`, `Report`, `RunEnd`, `Executed` and `ToolObservation`: what a runner can do, and how it builds, lists and runs cases and where its results go |
 | `language` | the `Language` and `Builds` traits, `Languages` (the registry the CLI fills) and `CaseMemory`: the runner and hooks a language crate adds for the targets it runs |
-| `opened` | `Plan` and `Opened`: the test files that keep an earlier result, what the tool's recorder is told, and what came of it. `Plan::join` splits both between the parts of a target |
 | `machine` | the `Machine` and `Share` traits, `WorkCheck`, `memory_width`, `LoadWatch`, `Seen` and the `OVER_FULL_*` limits: the run's share of the machine, which the CLI fills from the queue, and how loaded the machine was while it ran |
 | `database` | the `Databases` and `Session` traits and `Copy`: the test databases that a target's cases run on, which the CLI fills from the broker |
 | `session` | `run`, `Request`, `Report`, `TargetReport`, `StepReport`, `NoWork`, `ReusedPass`, `exit_of`, `run_redactor`, `start_budget`, the fail-fast types (`Stopped`, `Phase`, `Move`, `CaseOutcome`, `NativeStop`, `TargetCompletion`), `PartReport`, `StopReason`, and `graph`, the readiness of steps and targets in one frozen selection |
@@ -21,7 +20,6 @@ Runs a list of targets and judges them: the runner contract a language crate fil
 | `pinned` | `Tool`, `Archive`, `Found`: a program fastgate brings itself, one pinned version, fetched once into the home's `tools/` and checked against a hash in the code. `Tool::get` never fails a run. It knows nothing of what a tool is for, so any crate above this one can pin another |
 | `placement` | `Placement`: where a target's build outputs went, on disk or in a RAM directory |
 | `width` | `split`, `leaf_width`, `test_width` and `TooWide`: how a lease's threads split across the targets ready to start |
-| `records` | `Ledger`, which answers for a single case from an earlier run, or starts it and records what it opens. `Starts` and `Ran` are what a runner gives it, and `Told` is what the report says of the kept cases |
 | `verdict_cache` | `Run`, `Scope`, `Reload` and `Notes`: the run's reused verdicts, which never replace the runner's judgment, and the check that now and then runs one of them fresh. `Check`, `Checked`, `Clean` and `covered` keep the passes of checks that no runner makes, such as a typecheck |
 
 `junit`, `driver` and `verdict` are also at the crate root, with `CaseId`, `CaseResult`, `Reported`, `CaseStatus`, `TargetStatus` and `Why`.
@@ -32,8 +30,7 @@ The `test-retirement` feature lets a fixture shorten the retirement grace. The `
 
 - `fastgate-exec`, for supervised children: scopes and slices, bounded capture, retirement, write usage, the run's guard and scratch.
 - `fastgate-workspace`, for the run config (`Run`, `RunKind`, `PerFile`, the default timeout) and the Git repo a declared verdict reads.
-- `fastgate-cache`, for the inputs and verdict keys behind `verdict_cache`, and for what is known of single cases.
-- `fastgate-opens`, for the form of what a case opened.
+- `fastgate-cache`, for the inputs and verdict keys behind `verdict_cache`.
 - `fastgate-store`, for the home, project IDs and the text log each target writes.
 - `fastgate-base`, for the `FASTGATE_*` variable names, the safe file reads and the secret-name rule its redactor reads.
 - `fastgate-diag`, because every fault is a `Diagnostic` and every exit code comes from it.

@@ -18,7 +18,6 @@ fastgate-workspace.workspace = true
 fastgate-diag.workspace = true
 fastgate-store.workspace = true
 fastgate-exec.workspace = true
-fastgate-opens.workspace = true
 quick-xml.workspace = true
 serde.workspace = true
 serde_json.workspace = true

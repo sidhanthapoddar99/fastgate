@@ -5,11 +5,9 @@ use crate::common::{LIGHT_JOBS, Sample, code, git_command, write, write_script};
 use serde_json::Value;
 use std::path::PathBuf;
 
-mod breaks;
 mod bun;
 mod crashed;
 mod lease;
-mod opened;
 mod real;
 mod said;
 
@@ -25,8 +23,6 @@ done
 cat "$dir/stderr" >&2
 cat "$dir/header"
 test ! -s "$dir/report" || cat "$dir/report" > "$FASTGATE_EVENTS"
-test -z "$FASTGATE_OPENED" || cp "$FASTGATE_OPENED/plan.json" "$dir/plan"
-test ! -e "$dir/opened" || cp "$dir/opened" "$FASTGATE_OPENED/opened.json"
 test ! -e "$dir/hangs" || exec sleep 60
 exit "$(cat "$dir/exit")"
 "#;

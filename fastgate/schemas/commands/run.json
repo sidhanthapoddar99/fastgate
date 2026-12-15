@@ -654,56 +654,6 @@
             "cases": { "type": "integer", "minimum": 1 }
           }
         },
-        "kept_files": {
-          "type": "object",
-          "description": "The Vitest or Jest test files that kept the result of an earlier run, because nothing that they opened has changed, and their cases. They are in `cases` too, each with the time of its real run. Absent for a tool that cannot tell what each test file opens, and in a run that reuses nothing or that is kept to chosen cases.",
-          "required": ["files", "cases", "always", "why"],
-          "additionalProperties": false,
-          "properties": {
-            "files": { "type": "integer", "minimum": 0 },
-            "cases": { "type": "integer", "minimum": 0 },
-            "always": {
-              "type": "integer",
-              "minimum": 0,
-              "description": "The test files of this run that run every time, because no record can hold all that they read, such as one that starts another program."
-            },
-            "why": {
-              "type": ["string", "null"],
-              "description": "Why no test file kept its result, or why none can in the next run."
-            }
-          }
-        },
-        "kept_cases": {
-          "type": "object",
-          "description": "The Rust cases that kept the result of an earlier run, because neither their test program nor anything that they opened has changed, and why the others ran. A kept case is in `cases` too, with the time of its real run. Absent for a runner that does not start each case in a process of its own, and in a run that reuses nothing or that is kept to chosen cases.",
-          "required": ["cases", "always", "ran", "off"],
-          "additionalProperties": false,
-          "properties": {
-            "cases": { "type": "integer", "minimum": 0 },
-            "always": {
-              "type": "integer",
-              "minimum": 0,
-              "description": "The cases that run every time, because no record can hold all that they do, such as one that writes into the checkout."
-            },
-            "ran": {
-              "type": "array",
-              "description": "Why cases ran, the reason with the most cases first.",
-              "items": {
-                "type": "object",
-                "required": ["why", "cases"],
-                "additionalProperties": false,
-                "properties": {
-                  "why": { "type": "string" },
-                  "cases": { "type": "integer", "minimum": 1 }
-                }
-              }
-            },
-            "off": {
-              "type": ["string", "null"],
-              "description": "Why this machine records nothing, so that every case runs."
-            }
-          }
-        },
         "build_placement_reason": {
           "type": ["string", "null"],
           "description": "Why the outputs used disk, or which build lane they used."

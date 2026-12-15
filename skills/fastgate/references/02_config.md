@@ -389,7 +389,7 @@ Its hints are advice and no fault, such as a project with tests that no target c
 | `[step.<name>]` | a preparation command that several targets `needs`, run once per run |
 | `[share]` | the most of the machine this project may hold at once (`06_queue-and-status.md`) |
 | `[selection]` | `ignore-untracked`: untracked paths that never count as changed |
-| `[cache]` | `reuse` (`true`, `"opened"`, `"whole"` or `false`; `"opened"` is a trial that keeps single test files and Rust cases, and can keep a wrong pass), `exclude`, `include-ignored` (`04_reuse.md`), and the variable keys below |
+| `[cache]` | `reuse` (`true`, `"whole"` or `false`; the removed `"opened"` stops the config from loading), `exclude`, `include-ignored` (`04_reuse.md`), and the variable keys below |
 | `[log]` | where each run writes its log and report |
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
 | `[ram]`, `[retention]`, `[reserve]` (global config only) | memory for Rust builds, how much to keep, and the part of the machine fastgate never takes |

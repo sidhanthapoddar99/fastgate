@@ -261,12 +261,6 @@ fn target_json(shown: &Shown<'_>, t: &TargetReport) -> Value {
     if let Some(cached) = super::cached::document(&t.cases) {
         doc["cached_by_go"] = cached;
     }
-    if let Some(opened) = &t.opened {
-        doc["kept_files"] = super::cached::kept(opened);
-    }
-    if let Some(told) = &t.records {
-        doc["kept_cases"] = super::cached::kept_cases(told);
-    }
     if let Some(note) = shown.verdict_notes.get(&t.name) {
         doc["cache"] = json!(note);
     }

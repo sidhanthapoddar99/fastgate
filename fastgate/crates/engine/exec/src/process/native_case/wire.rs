@@ -7,7 +7,6 @@
 //! line, or `error ` and why it could not supervise the case, after which it ends.
 
 use super::report::{self, Outcome};
-use fastgate_opens::Scope;
 use rustix::net::{
     RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, ReturnFlags, SendAncillaryBuffer,
     SendAncillaryMessage, SendFlags, recvmsg, send, sendmsg,
@@ -18,7 +17,7 @@ use std::mem::MaybeUninit;
 use std::os::fd::{AsFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 /// The largest case frame either side accepts. Arguments and variables past this could not be
@@ -36,8 +35,6 @@ pub(super) struct Order<'a> {
     pub(super) cwd: &'a Path,
     pub(super) argv: &'a [String],
     pub(super) environment: &'a [(String, String)],
-    /// Record what the case opens: the file to write it to, and whose files it is about.
-    pub(super) record: Option<(&'a Path, &'a Scope)>,
 }
 
 /// One case as the supervisor received it.
@@ -49,7 +46,6 @@ pub(super) struct Case {
     pub(super) cwd: OsString,
     pub(super) argv: Vec<OsString>,
     pub(super) environment: Vec<(OsString, OsString)>,
-    pub(super) record: Option<(PathBuf, Scope)>,
     pub(super) stdout: OwnedFd,
     pub(super) stderr: OwnedFd,
 }
@@ -130,15 +126,6 @@ fn encode(request: &Order<'_>) -> io::Result<Vec<u8>> {
         field(name.as_bytes())?;
         field(value.as_bytes())?;
     }
-    let record = request.record.into_iter().flat_map(|(file, scope)| {
-        let shared = scope.shared.iter().map(PathBuf::as_path);
-        [file, &scope.root, &scope.own].into_iter().chain(shared)
-    });
-    let record: Vec<_> = record.collect();
-    field(record.len().to_string().as_bytes())?;
-    for path in record {
-        field(path.as_os_str().as_bytes())?;
-    }
     if payload.len() > FRAME_LIMIT {
         return Err(io::Error::other("the case request is too large"));
     }
@@ -209,17 +196,6 @@ fn decode(payload: &[u8], stdout: OwnedFd, stderr: OwnedFd) -> io::Result<Case> 
     let environment = (0..count)
         .map(|_| Ok((fields.text()?, fields.text()?)))
         .collect::<io::Result<Vec<_>>>()?;
-    let count = fields.count()?;
-    let mut record = (0..count)
-        .map(|_| fields.text().map(PathBuf::from))
-        .collect::<io::Result<Vec<_>>>()?
-        .into_iter();
-    let record = record.next().map(|file| {
-        let (root, own) = record.next().zip(record.next()).ok_or_else(invalid)?;
-        let shared = record.collect();
-        io::Result::Ok((file, Scope { root, own, shared }))
-    });
-    let record = record.transpose()?;
     if fields.0.next().is_some() || argv.is_empty() {
         return Err(invalid());
     }
@@ -231,7 +207,6 @@ fn decode(payload: &[u8], stdout: OwnedFd, stderr: OwnedFd) -> io::Result<Case> 
         cwd,
         argv,
         environment,
-        record,
         stdout,
         stderr,
     })
@@ -297,11 +272,6 @@ mod tests {
         let (parent, supervisor) = UnixStream::pair().unwrap();
         let argv = ["/bin/echo".to_owned(), "a b".to_owned(), String::new()];
         let environment = [("NAME".to_owned(), "=value=".to_owned())];
-        let scope = Scope {
-            root: "/repo".into(),
-            own: "/run".into(),
-            shared: vec!["/tmp/1".into(), "/tmp/2".into()],
-        };
         let request = Order {
             argv: &argv,
             environment: &environment,
@@ -310,7 +280,6 @@ mod tests {
             grace: Duration::from_secs(2),
             isolated: true,
             removed: &["LC_ALL"],
-            record: Some((Path::new("/run/opened"), &scope)),
         };
         let (mut out, out_write) = std::io::pipe().unwrap();
         let (_err, err_write) = std::io::pipe().unwrap();
@@ -326,7 +295,6 @@ mod tests {
             case.environment,
             [(OsString::from("NAME"), OsString::from("=value="))]
         );
-        assert_eq!(case.record, Some(("/run/opened".into(), scope)));
         std::io::Write::write_all(&mut std::fs::File::from(case.stdout), b"seen").unwrap();
         drop(case.stderr);
         let mut seen = String::new();

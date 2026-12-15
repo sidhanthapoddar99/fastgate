@@ -4,11 +4,9 @@
 mod bun;
 mod chosen;
 mod node;
-mod opened;
 mod report;
 
 use crate::Folder;
-pub(crate) use opened::{configures, records};
 
 use chosen::Chosen;
 use fastgate_diag::{Diagnostic, codes::run as code};
@@ -87,18 +85,16 @@ impl WebRunner<'_> {
         };
         let mut results = Results::new(filter, sink);
         let _run = fastgate_base::trace::target_span("web_test", ctx.target);
-        let (ended, record) = match self.suite.tool {
-            SuiteTool::Bun { isolate } => (bun::run(&start, isolate, &mut results)?, None),
+        let ended = match self.suite.tool {
+            SuiteTool::Bun { isolate } => bun::run(&start, isolate, &mut results)?,
             _ => node::run(&start, self.jest_cache, self.fresh, &mut results)?,
         };
-        let opened = ctx.opened.zip(record).map(|(plan, record)| {
-            let (opened, kept) = plan.join(&results.masked(ctx.launcher), record);
-            kept.into_iter().for_each(|row| results.case(row));
-            opened
-        });
-        let mut executed = report::executed(ctx, self.suite.tool.name(), &ended, results);
-        executed.opened = opened;
-        Ok(executed)
+        Ok(report::executed(
+            ctx,
+            self.suite.tool.name(),
+            &ended,
+            results,
+        ))
     }
 }
 

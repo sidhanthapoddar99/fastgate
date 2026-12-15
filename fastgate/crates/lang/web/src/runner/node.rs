@@ -1,7 +1,6 @@
 //! Vitest and Jest: Node starts the tool from the project's own `node_modules`, and fastgate's
 //! reporter writes each case to a file of this start alone.
 
-use super::opened::{self, Recording};
 use super::report::Results;
 use super::{OLDEST_JEST, OLDEST_VITEST, Start, stopped};
 use crate::{Folder, install};
@@ -17,30 +16,22 @@ const JEST: &str = include_str!("../../../../../reporters/jest.cjs");
 /// How often new results are read while the tool prints.
 const PAUSE: Duration = Duration::from_millis(50);
 
-/// Runs the tool. Gives what its recorder left too, when the run has a plan for it.
+/// Runs the tool.
 pub(super) fn run(
     start: &Start<'_>,
     jest_cache: Folder<'_>,
     fresh: bool,
     results: &mut Results<'_>,
-) -> fastgate_diag::Result<(Ended, Option<Result<String, String>>)> {
+) -> fastgate_diag::Result<Ended> {
     let ctx = start.ctx;
-    let mut cache = match start.suite.tool {
+    let cache = match start.suite.tool {
         SuiteTool::Vitest => None,
         _ => Some(jest_cache()?),
     };
-    if let Some(folder) = cache.as_mut().filter(|_| ctx.opened.is_some()) {
-        let own = opened::jest_cache(folder);
-        *folder = own.map_err(|e| stopped(ctx, &format!("no folder for Jest's cache: {e}")))?;
-    }
-    let (mut program, ours) = match &cache {
+    let (program, ours) = match &cache {
         None => vitest(start)?,
         Some(cache) => jest(start, cache, fresh)?,
     };
-    let recording = ctx
-        .opened
-        .map(|plan| Recording::begin(start, plan, cache.as_deref()));
-    let recording = recording.transpose()?;
     let events = start.folder.join("events");
     let root = fastgate_base::path::canonical(ctx.root)
         .map_err(|e| stopped(ctx, &format!("the project's folder could not be read: {e}")))?;
@@ -48,10 +39,7 @@ pub(super) fn run(
         (EVENTS_ENV.to_owned(), events.to_string_lossy().into_owned()),
         (ROOT_ENV.to_owned(), root.to_string_lossy().into_owned()),
     ];
-    if let Some(recording) = &recording {
-        program.splice(1..1, recording.node());
-        env.extend(recording.env());
-    } else if fresh {
+    if fresh {
         env.push(("VITEST_FS_MODULE_CACHE".to_owned(), "false".to_owned()));
     }
     let seen = RefCell::new(Seen {
@@ -73,7 +61,7 @@ pub(super) fn run(
     let retired = ctx.launcher.freeze().map_err(|fault| fault.cause);
     let tool = start.suite.tool.name();
     seen.into_inner().finish(retired.err(), tool, &ended);
-    Ok((ended, recording.map(|recording| recording.end())))
+    Ok(ended)
 }
 
 /// What starts the tool, and the flags fastgate gives it.

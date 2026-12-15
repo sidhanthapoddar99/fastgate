@@ -7,25 +7,22 @@
 use super::unix::{self, Limits, Watch};
 use super::wire::{self, Case};
 use fastgate_base::env::NATIVE_CASE_ENV_PREFIX;
-use fastgate_opens::{Recorder, Scope};
 use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 
 /// Serves cases until the parent closes its end of the control socket, which is this process's
 /// standard input.
 pub(super) fn serve() -> io::Result<()> {
     let control = UnixStream::from(std::io::stdin().as_fd().try_clone_to_owned()?);
     let mut watch = Watch::install()?;
-    let mut recording = Recording::default();
     loop {
         watch.idle(control.as_fd())?;
-        let Some(mut case) = wire::receive_case(&control)? else {
+        let Some(case) = wire::receive_case(&control)? else {
             return Ok(());
         };
-        let record = case.record.take();
         let before = super::unix_usage();
         let limits = Limits {
             cap: case.cap,
@@ -34,52 +31,12 @@ pub(super) fn serve() -> io::Result<()> {
         let outcome = unix::run_case(
             &mut watch,
             control.as_fd(),
-            || recording.spawn(case, record.as_ref().map(|(_, scope)| scope)),
+            || command(case)?.spawn(),
             limits,
             Some(before),
         );
-        if let Some((file, _)) = record
-            && outcome.is_ok()
-        {
-            // The parent reads a file that is not there as a case without a record.
-            let _ = std::fs::write(file, recording.take());
-        }
         wire::answer(&control, &outcome)?;
         outcome?;
-    }
-}
-
-/// The recorder of this supervisor, started for the first case that asks for it.
-#[derive(Default)]
-struct Recording(Option<Result<Recorder, String>>);
-
-impl Recording {
-    /// Starts the case, under the recorder when it has a `scope` and this machine allows one.
-    fn spawn(&mut self, case: Case, scope: Option<&Scope>) -> io::Result<Child> {
-        let mut command = command(case)?;
-        let Some(scope) = scope else {
-            return command.spawn();
-        };
-        match self.0.get_or_insert_with(Self::start) {
-            Ok(recorder) => recorder.spawn(command, scope.clone()),
-            Err(_) => command.spawn(),
-        }
-    }
-
-    fn start() -> Result<Recorder, String> {
-        Recorder::start().map_err(|why| {
-            format!("this machine does not let fastgate see which files a test opens ({why})")
-        })
-    }
-
-    /// What the last recorded case opened, as the parent reads it. The case and all that it left
-    /// have ended.
-    fn take(&self) -> Vec<u8> {
-        match &self.0 {
-            Some(Ok(recorder)) => [&b"+"[..], &recorder.take().encode()].concat(),
-            Some(Err(why)) => format!("-{why}").into(),
-            None => b"-nothing was recorded".into(),
-        }
     }
 }
 

@@ -20,7 +20,6 @@ mod rust_held;
 mod rust_insta;
 mod rust_libraries;
 mod rust_one_call;
-mod rust_opened;
 mod rust_order;
 mod rust_overrides;
 mod rust_overrides_cases;
