@@ -323,6 +323,28 @@ fn an_ignored_file_a_test_reads_through_a_link_to_its_folder_counts_by_content()
     }
 }
 
+/// Package `a` reads the tracked `seeds/value.txt` through a link to its folder, named like a log
+/// file, in a folder of the package that Git ignores.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_folder_named_like_a_log_file_counts_what_it_leads_to() {
+    let sample = project(Some(TABLE), |dir| {
+        ignore(dir, "/a/gen/");
+        write(dir, "seeds/value.txt", "ok\n");
+        std::fs::create_dir_all(dir.join("a/gen")).unwrap();
+        std::os::unix::fs::symlink("../../seeds", dir.join("a/gen/in.log")).unwrap();
+        write(
+            dir,
+            "a/a_test.go",
+            &a_test(&["../data/input.txt", "gen/in.log/value.txt"]),
+        );
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("seeds/value.txt", "broken\n");
+    broke(&sample);
+}
+
 #[cfg(target_os = "linux")]
 #[test]
 fn a_c_compiler_of_the_checkout_keeps_no_pass_where_go_s_own_c_code_builds_with_it() {

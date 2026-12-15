@@ -64,8 +64,8 @@ fn a_link_to_a_folder_inside_an_ignored_folder_of_a_package_narrows_nothing() {
 }
 
 /// Package `a`'s docs are made of `docs/guide.md`, with no example, past `form`, the attribute's
-/// name. The doctests narrow, so an edit nobody reads keeps the pass, and one that adds a failing
-/// example to the guide runs them.
+/// name. A target that runs doctests narrows nothing, so an edit nobody reads runs them too, and
+/// one that adds a failing example to the guide fails.
 fn a_guide_counts_by_content(form: &str) {
     let sample = doctested(|dir| {
         write(dir, "docs/guide.md", "Plain words.\n");
@@ -75,10 +75,7 @@ fn a_guide_counts_by_content(form: &str) {
         );
         package(dir, "a", &top, "");
     });
-    ran(&sample);
-    kept(&sample);
-    sample.write("docs/notes.md", "other notes\n");
-    kept(&sample);
+    narrows_nothing(&sample);
     sample.write("docs/guide.md", "```\nassert!(false);\n```\n");
     let (exit, report, _) = run(&sample);
     assert_eq!(exit, 1, "the guide's doctest runs: {report}");
@@ -232,6 +229,64 @@ fn docs_named_by_a_raw_identifier_count_by_content() {
     a_guide_counts_by_content("r#doc");
 }
 
+/// After the doctests passed and kept their pass, `path` changes to `text`, and the run must fail,
+/// or say that it could not run when rustdoc cannot build the crate.
+fn fails_once_changed(sample: &Sample, path: &str, text: &str) {
+    ran(sample);
+    kept(sample);
+    sample.write(path, text);
+    let (exit, report, _) = run(sample);
+    assert!(
+        matches!(exit, 1 | 3),
+        "the doctests read {path} again: {report}"
+    );
+}
+
+#[test]
+fn a_source_included_under_another_name_counts_by_content() {
+    // Only rustdoc builds the crate with `doctest` set, and it records no file it reads.
+    let sample = doctested(|dir| {
+        write(dir, "docs/items.rs", "pub fn from_docs() {}\n");
+        let top = "#[cfg(doctest)]\nuse std::include as load_items;\n\
+                   #[cfg(doctest)]\nload_items!(\"../../../docs/items.rs\");";
+        package(dir, "a", top, "");
+    });
+    fails_once_changed(&sample, "docs/items.rs", "compile_error!(\"changed\");\n");
+}
+
+#[test]
+fn a_doc_attribute_whose_name_a_macro_gives_counts_by_content() {
+    let sample = doctested(|dir| {
+        write(dir, "docs/guide.md", "Plain words.\n");
+        let top = "#[cfg(doctest)]\nmacro_rules! guided { ($name:ident) => {\n    \
+                   #[$name = include_str!(\"../../../docs/guide.md\")] pub fn guided() {}\n}; }\n\
+                   #[cfg(doctest)]\nguided!(doc);";
+        package(dir, "a", top, "");
+    });
+    fails_once_changed(&sample, "docs/guide.md", "```\nassert!(false);\n```\n");
+}
+
+#[test]
+fn an_example_after_an_html_comment_counts_by_content() {
+    // The marker belongs to the comment, so the indented line is a code block.
+    let block = "/// <!--\n/// - note -->\n///\n///     \
+                 assert_eq!(include_str!(\"../../../docs/example.txt\").trim(), \"ok\");\n\
+                 pub fn shared() {}";
+    let sample = doctested(|dir| package(dir, "a", block, ""));
+    fails_once_changed(&sample, "docs/example.txt", "bad\n");
+}
+
+#[test]
+fn a_guide_that_git_ignores_counts_by_content_where_the_table_narrows_nothing() {
+    let sample = doctested(|dir| {
+        append(dir, ".gitignore", "/docs/guide.md\n");
+        write(dir, "docs/guide.md", "```\nassert!(true);\n```\n");
+        let top = "#![cfg_attr(doctest, doc = include_str!(\"../../../docs/guide.md\"))]";
+        package(dir, "a", top, "");
+    });
+    fails_once_changed(&sample, "docs/guide.md", "```\nassert!(false);\n```\n");
+}
+
 /// Gives package `a` the path package `m` outside the workspace, whose build script reads
 /// `docs/version.txt` and does not tell Cargo.
 fn with_path_package(dir: &Path) {
@@ -363,7 +418,7 @@ fn checked(sample: &Sample) -> (Vec<String>, i32) {
 }
 
 #[test]
-fn the_check_reads_path_packages_outside_the_workspace_and_names_doctests_it_cannot_list() {
+fn the_check_reads_path_packages_outside_the_workspace_and_says_doctests_narrow_nothing() {
     let sample = doctested(|dir| {
         with_path_package(dir);
         let read = "/// ```\n/// include_str!(concat!(\"x\"));\n/// ```\npub fn f() {}";
@@ -378,7 +433,7 @@ fn the_check_reads_path_packages_outside_the_workspace_and_names_doctests_it_can
     assert_eq!(exit, 0, "{causes:?}");
     assert_eq!(causes.len(), 2, "{causes:?}");
     assert!(causes[0].contains("`m` has a build script"), "{causes:?}");
-    assert!(causes[1].contains("the docs of `a`"), "{causes:?}");
+    assert!(causes[1].contains("runs doctests"), "{causes:?}");
     sample.write(".fastgate/reads.toml", &format!("{TABLE}\"m\" = []\n"));
     let (causes, _) = checked(&sample);
     assert_eq!(causes.len(), 1, "{causes:?}");

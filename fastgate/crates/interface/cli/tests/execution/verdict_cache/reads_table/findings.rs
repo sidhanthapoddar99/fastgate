@@ -162,6 +162,27 @@ fn a_git_ignored_link_to_a_folder_inside_a_package_narrows_nothing() {
 
 #[cfg(unix)]
 #[test]
+fn a_link_to_a_folder_named_like_a_log_file_counts_what_it_leads_to() {
+    // The link sits in a folder of the package that Git ignores, and leads to tracked files.
+    let sample = project_with(Some(TABLE), |dir| {
+        ignore(dir, "/crates/a/gen/");
+        write(dir, "seeds/value.txt", "ok\n");
+        fs::create_dir_all(dir.join("crates/a/gen")).unwrap();
+        link(dir, "crates/a/gen/in.log", "../../../seeds");
+        let body = format!(
+            "{READS_DATA}\n    {}",
+            reads_ok("crates/a/gen/in.log/value.txt")
+        );
+        package(dir, "a", "", &body);
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("seeds/value.txt", "bad\n");
+    breaks_a(&sample);
+}
+
+#[cfg(unix)]
+#[test]
 fn a_link_among_the_looks_keeps_no_pass() {
     // Only whether something is at a looked-for path counts, and its kind. A link stays a link
     // while what it leads to comes and goes, so no key can hold it.

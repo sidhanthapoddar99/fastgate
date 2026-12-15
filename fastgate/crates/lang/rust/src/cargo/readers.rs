@@ -97,9 +97,8 @@ pub fn check_table(loaded: &Loaded, section: &Section) -> Vec<Diagnostic> {
         Some(Diagnostic::error(&READS_TABLE_BAD, cause).at(entry.source.clone()))
     });
     let unlisted = unlisted.into_iter().map(|why| {
-        let cause = format!(
-            "`{FILE}`: the table narrows no Rust target that runs these doctests, because {why}"
-        );
+        let cause =
+            format!("`{FILE}`: the table narrows no Rust target that runs doctests, because {why}");
         Diagnostic::warning(&READS_TABLE_BAD, cause)
     });
     let found = wrong.chain(unpromised(section, &promises));

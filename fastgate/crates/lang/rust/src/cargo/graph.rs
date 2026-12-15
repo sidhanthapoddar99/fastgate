@@ -233,7 +233,7 @@ impl Graph {
     }
 
     /// Why each path package of this workspace needs an entry of its own in the reads table, by
-    /// its name, and, when `doctests` run, why what they read cannot all be listed.
+    /// its name, and, when `doctests` run, why the table narrows nothing for them.
     pub(super) fn promises(
         &self,
         doctests: bool,
@@ -249,8 +249,8 @@ impl Graph {
         };
         let folders = path_packages.filter_map(folder).collect();
         let local = crate::pass::local_packages(&self.inventory, &folders);
-        let unlisted = doctests.then(|| crate::pass::doctests::scan(&local).err());
-        (crate::pass::promises(&local), unlisted.flatten())
+        let unlisted = doctests.then(|| crate::pass::doctests::UNLISTED.to_owned());
+        (crate::pass::promises(&local), unlisted)
     }
 
     fn configured(

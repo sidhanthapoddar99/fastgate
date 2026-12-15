@@ -233,7 +233,8 @@ fn collect(
         }
         let takes = globs.named(path) || wanted.seen.takes(path);
         let lifted = !excluded(&look.exclude, path.as_ref()) || globs.lifts(path, &look.exclude);
-        if !lifted || globs.made(path) || noise(path) && !globs.named(path) {
+        let link = std::fs::symlink_metadata(look.root.join(path)).is_ok_and(|it| it.is_symlink());
+        if !lifted || globs.made(path) || noise(path, link) && !globs.named(path) {
             continue;
         }
         if takes {
@@ -302,9 +303,12 @@ fn name(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 
-fn noise(path: &str) -> bool {
+/// Whether the file at `path` is one that tools and editors leave. A link never is, because it can
+/// lead to a folder whose files count, whatever its name.
+fn noise(path: &str, link: bool) -> bool {
     let name = name(path);
-    name == ".DS_Store"
+    let left = name == ".DS_Store"
         || name.starts_with(".coverage")
-        || NOISE.iter().any(|ending| name.ends_with(ending))
+        || NOISE.iter().any(|ending| name.ends_with(ending));
+    !link && left
 }

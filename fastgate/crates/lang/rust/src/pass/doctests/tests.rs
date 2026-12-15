@@ -37,177 +37,65 @@ fn package(root: &Path, source: &str) -> Package {
     }
 }
 
-fn reach_of(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
+fn reach_of(root: &Path) -> BTreeSet<PathBuf> {
     let package = package(root, "crates/a/src/lib.rs");
     scan(&[(&package, root.join("crates/a"))])
 }
 
-/// A doc example that reads `path`.
-fn read(path: &str) -> String {
-    format!("/// ```\n/// include_str!(\"{path}\");\n/// ```\npub fn f() {{}}\n")
-}
-
-/// Docs made of the file at `path`.
-fn guide(path: &str) -> String {
-    format!("#![doc = include_str!(\"{path}\")]\n")
+#[test]
+fn the_files_a_library_names_outside_its_package_are_found_in_every_source() {
+    let lib = "#![cfg_attr(doctest, doc = include_str!(\"../../../docs/x.txt\"))]\npub mod deep;\n";
+    let (_dir, root) = checkout(lib);
+    let deep = "#[cfg(doctest)]\ninclude!(\"../../../docs/y.rs\");\n\
+                const OWN: &str = include_str!(\"lib.rs\");\nconst GONE: &str = include_str!(\"gone.txt\");\n";
+    fs::write(root.join("crates/a/src/deep.rs"), deep).expect("deep");
+    fs::write(root.join("docs/y.rs"), "").expect("y");
+    let found = BTreeSet::from([root.join("docs/x.txt"), root.join("docs/y.rs")]);
+    assert_eq!(reach_of(&root), found);
 }
 
 #[test]
-fn a_doc_example_cannot_be_listed() {
-    let (_dir, root) = checkout(&read("lib.rs"));
-    let why = reach_of(&root).expect_err("an example");
-    assert!(why.contains("doc example"), "{why}");
-}
-
-#[test]
-fn docs_with_no_example_count_the_files_outside_the_package_that_make_them() {
-    let (_dir, root) = checkout(&format!(
-        "{}/// Plain words.\npub fn f() {{}}\n",
-        guide("../../../docs/x.txt")
-    ));
-    assert_eq!(reach_of(&root), Ok([root.join("docs/x.txt")].into()));
-    let (_dir, root) = checkout("/// Plain words.\npub fn f() {}\n");
-    assert_eq!(reach_of(&root), Ok(BTreeSet::new()));
-}
-
-#[test]
-fn a_read_nobody_can_name_cannot_be_listed() {
-    let cases = [
-        // No plain path.
-        "/// ```\n/// include_str!(concat!(\"../\", \"x\"));\n/// ```\npub fn f() {}\n".to_owned(),
-        // A file that is not there.
-        read("../../../docs/none.txt"),
-        // Docs whose own blocks name a file.
-        "#![doc = include_str!(\"../../../docs/x.txt\")]\n".to_owned(),
-        // A module above the package's folder, and one that is not among its sources.
-        "#[path = \"../../../docs/m.rs\"]\nmod m;\n".to_owned(),
-        "#[path = \"none.rs\"]\nmod m;\n".to_owned(),
-    ];
-    for lib in cases {
-        let (_dir, root) = checkout(&lib);
-        if lib.starts_with("#![doc") {
-            let docs = "```\ninclude_bytes!(\"y\");\n```\n";
-            fs::write(root.join("docs/x.txt"), docs).expect("x");
-        }
-        assert!(reach_of(&root).is_err(), "{lib}");
-    }
-}
-
-#[test]
-fn a_module_placed_at_one_of_the_package_s_own_sources_is_read_with_them() {
-    // The module's docs are made of a file outside the package, which counts.
-    let (_dir, root) = checkout("#[path = \"inner/m.rs\"]\nmod m;\n");
-    fs::create_dir_all(root.join("crates/a/src/inner")).expect("inner");
-    let docs = guide("../../../../docs/x.txt");
-    fs::write(root.join("crates/a/src/inner/m.rs"), docs).expect("m");
-    assert_eq!(reach_of(&root), Ok([root.join("docs/x.txt")].into()));
-}
-
-#[cfg(unix)]
-#[test]
-fn a_link_among_the_sources_or_on_the_way_to_a_read_cannot_be_listed() {
-    let (_dir, root) = checkout(&guide("../../../linked/x.txt"));
-    std::os::unix::fs::symlink(root.join("docs"), root.join("linked")).expect("link");
-    assert!(reach_of(&root).is_err());
-    let (_dir, root) = checkout("pub mod extra;\n");
-    fs::write(root.join("docs/extra.rs"), "pub fn f() {}\n").expect("extra");
-    let link = root.join("crates/a/src/extra.rs");
-    std::os::unix::fs::symlink(root.join("docs/extra.rs"), link).expect("link");
-    assert!(reach_of(&root).is_err());
-}
-
-#[test]
-fn a_library_whose_source_lies_outside_its_package_cannot_be_listed() {
+fn build_folders_other_packages_and_unlexable_sources_add_nothing() {
     let (_dir, root) = checkout("pub fn f() {}\n");
-    fs::create_dir_all(root.join("shared")).expect("shared");
-    fs::write(root.join("shared/lib.rs"), "pub fn f() {}\n").expect("lib");
-    let package = package(&root, "shared/lib.rs");
-    assert!(scan(&[(&package, root.join("crates/a"))]).is_err());
-}
-
-#[test]
-fn build_folders_and_other_packages_are_not_read() {
-    let (_dir, root) = checkout("pub fn f() {}\n");
-    let bad = "/// ```\n/// include_str!(concat!(\"x\"));\n/// ```\npub fn f() {}\n";
+    let names = "const X: &str = include_str!(\"../../../../docs/x.txt\");\n";
     for folder in ["crates/a/src/target", "crates/a/src/nested/src"] {
         fs::create_dir_all(root.join(folder)).expect("folder");
-        fs::write(root.join(folder).join("gen.rs"), bad).expect("source");
+        fs::write(root.join(folder).join("gen.rs"), names).expect("source");
     }
     fs::write(root.join("crates/a/src/target/CACHEDIR.TAG"), "").expect("tag");
     fs::write(root.join("crates/a/src/nested/Cargo.toml"), "").expect("manifest");
-    assert_eq!(reach_of(&root), Ok(BTreeSet::new()));
-}
-
-#[cfg(unix)]
-#[test]
-fn a_library_reached_through_a_link_cannot_be_listed() {
-    // rustc places `mod extra;` beside the link, a folder the link's target does not show.
-    let (_dir, root) = checkout("pub mod extra;\n");
-    let folder = root.join("crates/a");
-    fs::create_dir_all(folder.join("other")).expect("other");
-    fs::rename(folder.join("src/lib.rs"), folder.join("other/lib.rs")).expect("moved");
-    std::os::unix::fs::symlink("../other/lib.rs", folder.join("src/lib.rs")).expect("link");
-    fs::write(folder.join("src/extra.rs"), read("../../../docs/x.txt")).expect("extra");
-    assert!(reach_of(&root).is_err());
+    fs::write(
+        root.join("crates/a/src/open.rs"),
+        "include_str!(\"../../../docs/x.txt",
+    )
+    .expect("open");
+    assert_eq!(reach_of(&root), BTreeSet::new());
 }
 
 #[test]
-fn a_library_whose_own_doctests_do_not_run_is_read_too() {
-    // Its exported macros can make docs in a library whose doctests run.
+fn every_library_is_read_while_any_runs_doctests() {
+    // A library's exported macros can bring a file into the docs of one whose doctests run.
     let (_dir, root) = checkout("pub fn f() {}\n");
     fs::create_dir_all(root.join("crates/d/src")).expect("d");
-    let made =
-        "#[macro_export]\nmacro_rules! doc_fn { ($d:expr) => { #[doc = $d] pub fn made() {} }; }\n";
+    let made = "#[macro_export]\nmacro_rules! guide { () => { include_str!(\"../../../docs/x.txt\") }; }\n";
     fs::write(root.join("crates/d/src/lib.rs"), made).expect("d lib");
     let a = package(&root, "crates/a/src/lib.rs");
     let mut d = package(&root, "crates/d/src/lib.rs");
     d.name = "d".into();
+    d.manifest_path = root.join("crates/d/Cargo.toml");
     d.targets[0].doctest = false;
     let local = [(&a, root.join("crates/a")), (&d, root.join("crates/d"))];
-    assert!(scan(&local).is_err());
-    // Nothing runs doctests, so nothing is read.
+    assert_eq!(scan(&local), BTreeSet::from([root.join("docs/x.txt")]));
     let mut a = a;
     a.targets[0].doctest = false;
     let local = [(&a, root.join("crates/a")), (&d, root.join("crates/d"))];
-    assert_eq!(scan(&local), Ok(BTreeSet::new()));
+    assert_eq!(scan(&local), BTreeSet::new());
 }
 
+#[cfg(unix)]
 #[test]
-fn a_module_that_may_lie_in_a_skipped_folder_cannot_be_listed() {
-    for (marker, module) in [
-        ("CACHEDIR.TAG", "#[cfg(doctest)]\npub mod extra;\n"),
-        ("Cargo.toml", "#[cfg(doctest)]\npub mod extra;\n"),
-        (
-            "CACHEDIR.TAG",
-            "macro_rules! m { ($n:ident) => { mod $n; } }\n",
-        ),
-    ] {
-        let (_dir, root) = checkout(module);
-        fs::create_dir_all(root.join("crates/a/src/extra")).expect("extra");
-        fs::write(root.join("crates/a/src/extra").join(marker), "").expect("marker");
-        fs::write(
-            root.join("crates/a/src/extra/mod.rs"),
-            read("../../../../docs/x.txt"),
-        )
-        .expect("module");
-        let found = reach_of(&root);
-        assert!(
-            found
-                .as_ref()
-                .is_err_and(|why| why.contains("leaves out") || why.contains("macro")),
-            "{marker}: {module}: {found:?}"
-        );
-    }
-}
-
-#[test]
-fn a_library_whose_source_is_no_rust_file_cannot_be_listed() {
-    let (_dir, root) = checkout("pub fn f() {}\n");
-    fs::write(
-        root.join("crates/a/src/lib.in"),
-        read("../../../docs/x.txt"),
-    )
-    .expect("lib");
-    let package = package(&root, "crates/a/src/lib.in");
-    assert!(scan(&[(&package, root.join("crates/a"))]).is_err());
+fn a_file_reached_through_a_link_counts_where_it_lies() {
+    let (_dir, root) = checkout("const X: &str = include_str!(\"../../../linked/x.txt\");\n");
+    std::os::unix::fs::symlink("docs", root.join("linked")).expect("link");
+    assert_eq!(reach_of(&root), BTreeSet::from([root.join("docs/x.txt")]));
 }

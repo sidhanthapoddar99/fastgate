@@ -197,7 +197,7 @@ impl<'a> Walk<'a> {
             };
             if child.folder {
                 next.push((at, take));
-            } else if take == Take::Whole || take == Take::Seen && !noise(&at) {
+            } else if take == Take::Whole || take == Take::Seen && !noise(&at, child.link) {
                 self.add(at, child.size);
             }
         }
@@ -285,6 +285,7 @@ impl<'a> Walk<'a> {
             let meta = entry.metadata().ok();
             children.push(Child {
                 folder: kind.is_dir() || kind.is_symlink() && self.leads_away(&entry.path(), &name),
+                link: kind.is_symlink(),
                 size: meta.as_ref().map_or(0, fs::Metadata::len),
                 program: meta.is_some_and(|meta| runs(&name, &meta)),
                 name,

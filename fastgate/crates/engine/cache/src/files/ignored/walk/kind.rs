@@ -38,6 +38,7 @@ pub(super) enum Kind {
 pub(super) struct Child {
     pub(super) name: String,
     pub(super) folder: bool,
+    pub(super) link: bool,
     pub(super) size: u64,
     pub(super) program: bool,
 }

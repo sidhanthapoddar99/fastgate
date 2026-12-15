@@ -1,7 +1,7 @@
 //! What a reads table needs to know of a Rust target before it may narrow the target's key. Cargo's
 //! full graph names every path package the target builds, also those outside the workspace and
 //! those a `[patch]` brings in. Each one whose build reads on its own must promise what it reads,
-//! and what the doctests read must all be listed.
+//! and a target that runs doctests narrows nothing.
 
 use super::{canonical, doctests, local_packages, promises};
 use crate::metadata::{Query, graph::Metadata};
@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 pub(super) struct Listed {
     /// The packages that need an entry of their own, with why.
     pub(super) promised: BTreeMap<String, &'static str>,
-    /// Files outside the packages that their doctests read.
+    /// Files outside the packages that their doctests may read, which count in every key.
     pub(super) files: BTreeSet<PathBuf>,
     /// Why the target's reads cannot all be listed, so the table narrows nothing.
     pub(super) unlisted: Option<String>,
@@ -53,10 +53,8 @@ pub(super) fn listed(
         ..Listed::default()
     };
     if test.runs_doctests() {
-        match doctests::scan(&local) {
-            Ok(files) => listed.files = files,
-            Err(why) => listed.unlisted = Some(why),
-        }
+        listed.files = doctests::scan(&local);
+        listed.unlisted = Some(doctests::UNLISTED.to_owned());
     }
     listed
 }
