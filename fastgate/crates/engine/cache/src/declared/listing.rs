@@ -11,7 +11,7 @@ use super::refusal;
 use super::stamps::Stamps;
 use super::whole::Shared;
 use crate::Unkeyable;
-use crate::files::{Changed, Files};
+use crate::files::Files;
 use crate::input::{InputKind, InputStamp};
 use crate::inventory::{Reached, map_paths, reached_by, text, unit_paths};
 use fastgate_base::fs::file::is_absent;
@@ -108,20 +108,17 @@ impl<'a> Listing<'a> {
     }
 
     /// Looks again at the checkout of an earlier look, and names what moved since that look began.
+    /// When something moved, the look that found it is this moment's look.
     pub fn after(
         place: Arc<Place<'a>>,
         files: &Arc<Files>,
         until: Instant,
     ) -> Result<Self, Unkeyable> {
         let _list = fastgate_base::trace::span("cache_checkout_list");
-        match files.again(until) {
-            Ok(()) => Ok(Self::of(place, Arc::clone(files), Vec::new())),
-            Err(Changed::Unknown(why)) => Err(Unkeyable(why)),
-            Err(Changed::Files(moved)) => {
-                let files = Files::look(&place.repo, &place.folder, &place.exclude, until)?;
-                Ok(Self::of(place, Arc::new(files), moved))
-            }
-        }
+        Ok(match files.later(until)? {
+            None => Self::of(place, Arc::clone(files), Vec::new()),
+            Some((later, moved)) => Self::of(place, Arc::new(later), moved),
+        })
     }
 
     /// The moment after this one.

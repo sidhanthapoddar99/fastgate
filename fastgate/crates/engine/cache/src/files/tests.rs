@@ -131,7 +131,7 @@ impl Fixture {
 }
 
 /// Looks from now on treat every stamp so far as old enough to vouch.
-fn later() {
+pub(crate) fn later() {
     AHEAD.set(Duration::from_secs(10));
 }
 

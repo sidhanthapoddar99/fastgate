@@ -81,14 +81,17 @@ pub struct Files {
     nested: BTreeSet<String>,
     table: Table,
     whole: OnceLock<[u8; 32]>,
-    /// The index this look began with.
+    /// The index this look began with, or for a look that found a move, the one its earlier look
+    /// began with.
     kept: Option<Kept>,
     /// How many files this look read.
     hashed: usize,
+    /// How many rows this look read that the index on disk lacks.
+    unwritten: usize,
 }
 
 /// What the index on disk said, for the questions about what changed.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Kept {
     written: SystemTime,
     table: Table,
@@ -117,11 +120,12 @@ impl Files {
         let empty = Table::default();
         let was = kept.as_ref().map_or(&empty, |kept| &kept.table);
         let scan = scan(look, &mut list, was)?;
-        if kept.is_none() || scan.stale > STALE {
+        let wrote = kept.is_none() || scan.stale > STALE;
+        if wrote {
             // A lost index costs time and never an answer.
             let _ = store::write(&index, &root, &scan);
         }
-        let hashed = scan.read;
+        let (hashed, unwritten) = (scan.read, if wrote { 0 } else { scan.stale });
         fastgate_base::trace::record_files_hashed(hashed as u64);
         Ok(Self {
             repo: repo.clone(),
@@ -136,6 +140,7 @@ impl Files {
             whole: OnceLock::new(),
             kept,
             hashed,
+            unwritten,
         })
     }
 
@@ -310,4 +315,4 @@ impl Files {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

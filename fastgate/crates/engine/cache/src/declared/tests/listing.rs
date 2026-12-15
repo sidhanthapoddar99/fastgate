@@ -39,6 +39,30 @@ fn one_listing_serves_its_moment_and_a_new_one_sees_later_changes() {
     assert_ne!(edited(later.stamps()), edited(&first));
 }
 
+/// The look that found what moved is the next moment's look, so the files that did not move are
+/// not read again, even with no index on disk.
+#[test]
+fn a_moved_listing_reads_only_the_files_that_moved() {
+    let fixture = Fixture::new("", "default", Some("test.sh"));
+    let root = fixture.project.root.clone();
+    let tools = [shell()];
+    let request = fixture.request(&root, &tools);
+    crate::files::tests::later();
+    let first = look(&request).unwrap();
+    fs::write(root.join("test.sh"), "exit 1\n# edited\n").unwrap();
+    INDEXES.with(|folder| {
+        for entry in fs::read_dir(folder.path()).unwrap() {
+            let path = entry.unwrap().path();
+            fs::remove_file(&path)
+                .or_else(|_| fs::remove_dir_all(&path))
+                .unwrap();
+        }
+    });
+    let next = first.next(deadline()).unwrap();
+    assert_eq!(next.moved().as_slice(), [PathBuf::from("test.sh")]);
+    assert_eq!(next.files().hashed(), 1);
+}
+
 #[test]
 fn a_listing_that_maps_its_files_once_finds_what_a_fresh_mapping_finds() {
     let fixture = Fixture::new("sub", "default", Some("test.sh"));

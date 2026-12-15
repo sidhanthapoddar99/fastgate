@@ -100,6 +100,32 @@ fn the_index_is_private_and_is_written_only_when_much_of_it_is_old() {
     assert_ne!(bytes(), first);
 }
 
+/// A look that found a move counts the rows that the index on disk lacks, also those of the look
+/// before it, and writes the index once they are many.
+#[test]
+fn a_moved_look_rewrites_the_index_once_enough_rows_are_stale() {
+    let paths: Vec<String> = (0..130).map(|n| format!("f{n:03}")).collect();
+    let fixture = Fixture::new(&paths.iter().map(String::as_str).collect::<Vec<_>>());
+    later();
+    let first = fixture.look();
+    let edit = |paths: &[String]| paths.iter().for_each(|path| fixture.write(path, "edited"));
+    edit(&paths[..60]);
+    let (second, _) = first.later(until()).expect("a look").expect("a move");
+    assert_eq!(second.hashed(), 60);
+    assert_eq!(
+        fixture.look().hashed(),
+        60,
+        "60 rows are not enough to write"
+    );
+    edit(&paths[60..120]);
+    let (third, _) = second.later(until()).expect("a look").expect("a move");
+    assert_eq!(third.hashed(), 60);
+    let trusted = fixture.look();
+    assert_eq!(trusted.hashed(), 0);
+    assert_eq!(trusted.whole(), third.whole());
+    assert_eq!(trusted.whole(), fixture.afresh().whole());
+}
+
 #[test]
 fn a_look_out_of_time_gives_no_digest_and_keeps_its_list() {
     let fixture = Fixture::new(&["a"]);

@@ -119,6 +119,43 @@ fn a_repository_inside_the_checkout_gives_no_key_until_it_is_ignored() {
     assert!(files.file(Path::new("tracked/new")).is_some());
 }
 
+/// The look that found a move is the checkout at that moment, so a change after it is named by the
+/// next look.
+#[test]
+fn a_change_after_a_moved_look_is_named_by_the_next_again() {
+    let fixture = Fixture::new(&["a", "b"]);
+    later();
+    let files = fixture.look();
+    fixture.write("a", "edited");
+    let (next, moved) = files.later(until()).expect("a look").expect("a move");
+    assert_eq!(moved, names(&["a"]));
+    assert_eq!(next.whole(), fixture.afresh().whole());
+    fixture.write("b", "edited");
+    assert_eq!(next.again(until()), changed(&["b"]));
+}
+
+#[test]
+fn a_moved_look_gives_the_refusals_a_fresh_look_gives() {
+    let fixture = Fixture::new(&["a"]);
+    later();
+    let files = fixture.look();
+    fixture.write("nested/x", "x");
+    git(&fixture.root.join("nested"), &["init", "-q"]);
+    #[cfg(unix)]
+    link(fixture.home.path(), fixture.root.join("away"));
+    let (next, _) = files.later(until()).expect("a look").expect("a move");
+    let fresh = fixture.afresh();
+    let refused = |files: &Files| -> Vec<(PathBuf, String)> {
+        let refused = files.refused();
+        refused
+            .map(|(path, why)| (path.into(), why.into()))
+            .collect()
+    };
+    assert_eq!(refused(&next).len(), if cfg!(unix) { 2 } else { 1 });
+    assert_eq!(refused(&next), refused(&fresh));
+    assert_eq!(next.whole(), fresh.whole());
+}
+
 #[test]
 fn a_submodule_is_listed_like_the_rest() {
     let inner = Fixture::new(&["lib/x", ".env.x"]);

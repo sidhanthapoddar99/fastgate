@@ -2,14 +2,15 @@
 
 use super::git::HEAD_LOG;
 use super::list::list;
-use super::scan::{Table, look, scan};
+use super::scan::{Scan, Table, look, scan};
 use super::seen::{Kind, Seen};
 use super::stamp::{self, Stamp};
-use super::{Files, Stop};
+use super::{Files, STALE, store};
 use crate::Unkeyable;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 use std::time::{Instant, SystemTime};
 
 /// What a later look found.
@@ -19,12 +20,6 @@ pub enum Changed {
     Files(Vec<PathBuf>),
     /// The later look gave no answer, so nothing is known to be unchanged.
     Unknown(String),
-}
-
-impl From<Stop> for Changed {
-    fn from(stop: Stop) -> Self {
-        Self::Unknown(Unkeyable::from(stop).0)
-    }
 }
 
 impl std::fmt::Display for Changed {
@@ -42,30 +37,69 @@ impl std::fmt::Display for Changed {
     }
 }
 
-impl Changed {
-    /// An error when there is a path to name.
-    pub(super) fn none_of(paths: Vec<PathBuf>) -> Result<(), Self> {
-        match paths.is_empty() {
-            true => Ok(()),
-            false => Err(Self::Files(paths)),
-        }
-    }
-}
-
 impl Files {
     /// Looks again. Nothing moved since this look began only when the answer is `Ok`: no path came
     /// or went, and every file has the revision it had, so an edit that was undone counts too. A
     /// move of HEAD is named as [`HEAD_LOG`]: files can come with a branch and go with it.
     pub fn again(&self, until: Instant) -> Result<(), Changed> {
+        match self.later(until) {
+            Ok(None) => Ok(()),
+            Ok(Some((_, moved))) => Err(Changed::Files(moved)),
+            Err(why) => Err(Changed::Unknown(why.0)),
+        }
+    }
+
+    /// Looks again as [`Files::again`] does. When something moved, gives that look, whole and
+    /// finished, with what moved. This look's rows save reading a file only where its stamps
+    /// still vouch, as the index on disk does for [`Files::look`].
+    pub(crate) fn later(&self, until: Instant) -> Result<Option<(Files, Vec<PathBuf>)>, Unkeyable> {
         let look = look(&self.root, &self.exclude, until);
         let mut list = list(&self.repo, &look)?;
         let head = list.heads != self.heads;
-        let now = scan(look, &mut list, &self.table)?.finish()?;
-        let mut moved = moved(&self.table, &now);
+        let scan = scan(look, &mut list, &self.table)?;
+        let (read, stale) = (scan.read, scan.stale);
+        let table = scan.finish()?;
+        let mut moved = moved(&self.table, &table);
         if head {
             moved.push(HEAD_LOG.into());
         }
-        Changed::none_of(moved)
+        if moved.is_empty() {
+            return Ok(None);
+        }
+        let mut unwritten = self.unwritten + stale;
+        if unwritten > STALE {
+            self.write(&table);
+            unwritten = 0;
+        }
+        fastgate_base::trace::record_files_hashed(read as u64);
+        let files = Files {
+            repo: self.repo.clone(),
+            root: self.root.clone(),
+            folder: self.folder.clone(),
+            exclude: self.exclude.clone(),
+            heads: list.heads,
+            index: list.index,
+            trees: list.trees,
+            nested: list.nested,
+            table,
+            whole: OnceLock::new(),
+            kept: self.kept.clone(),
+            hashed: read,
+            unwritten,
+        };
+        Ok(Some((files, moved)))
+    }
+
+    /// Writes `table` as this checkout's index. A lost index costs time and never an answer.
+    fn write(&self, table: &Table) {
+        let index = store::path(&self.folder, &self.root, &self.exclude);
+        let scan = Scan {
+            paths: Arc::clone(&table.paths),
+            rows: table.seen.iter().map(|seen| Ok(*seen)).collect(),
+            read: 0,
+            stale: 0,
+        };
+        let _ = store::write(&index, &self.root, &scan);
     }
 
     /// The files that changed at or after `when` in this checkout, for a message that says why a
