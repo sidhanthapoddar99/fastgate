@@ -15,6 +15,7 @@
 //! promise this crate relies on: a file a program reads and the table leaves out can change without
 //! the program running again. So a table that cannot be read is an error, never an empty table.
 
+mod disk;
 mod selector;
 
 use fastgate_diag::{Diagnostic, Location, codes::select::READS_TABLE_BAD};
@@ -22,6 +23,7 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+use disk::on_disk;
 pub use selector::Selector;
 
 /// Where the table lives, relative to the project's folder.
@@ -144,8 +146,9 @@ impl Table {
     }
 
     /// An error for each `reads` glob that matches none of the `tracked` files, relative to the
-    /// project's folder. The files may have moved, and their readers then read files that the
-    /// table does not name.
+    /// project's folder at `root`, or files there that Git ignores, such as build output that a
+    /// test reads. The files may have moved, and their readers then read files that the table does
+    /// not name.
     pub fn unmatched(&self, root: &Path, tracked: &[String]) -> Vec<Diagnostic> {
         // The index lists a submodule as one path, a folder on disk, and none of its files.
         let submodules: Vec<&String> = tracked
@@ -158,9 +161,11 @@ impl Table {
         let entries = self.sections.values().flat_map(|section| &section.entries);
         let globs = entries.flat_map(|entry| entry.reads.iter().map(move |glob| (entry, glob)));
         globs
-            .filter(|(_, glob)| !matches_any(glob, tracked) && !into_submodule(glob))
+            .filter(|(_, glob)| {
+                !matches_any(glob, tracked) && !into_submodule(glob) && !on_disk(root, glob)
+            })
             .map(|(entry, glob)| {
-                let cause = format!("`{FILE}`: the glob `{glob}` matches no tracked file");
+                let cause = format!("`{FILE}`: the glob `{glob}` matches no file");
                 Diagnostic::error(&READS_TABLE_BAD, cause).at(entry.source.clone())
             })
             .collect()

@@ -248,7 +248,7 @@ fn the_check_names_each_entry_that_does_not_fit_the_project() {
     let says = [
         "no package `nobody`",
         "has no program `a --test gone`",
-        "`moved/*.txt` matches no tracked file",
+        "`moved/*.txt` matches no file",
     ];
     assert_eq!(causes.len(), says.len(), "{causes:?}");
     for said in says {
@@ -283,7 +283,7 @@ fn reads_table_checks_native_suite_targets_and_globs_by_language() {
         .map(|d| d["cause"].as_str().unwrap())
         .collect();
     assert_eq!(faults.len(), 3, "{faults:?}");
-    for text in ["`py`", "`gone`", "`lost/**` matches no tracked file"] {
+    for text in ["`py`", "`gone`", "`lost/**` matches no file"] {
         assert!(
             faults.iter().any(|cause| cause.contains(text)),
             "{faults:?}"

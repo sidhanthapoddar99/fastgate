@@ -137,20 +137,35 @@ fn a_project_without_a_table_has_none_and_an_unreadable_one_is_an_error() {
 }
 
 #[test]
-fn a_glob_that_matches_no_tracked_file_is_an_error() {
-    let table =
-        parse("[rust]\n\"a\" = [\"data/**\", \"docs\", \"gone/*.txt\"]\n").expect("a table");
+fn a_glob_that_matches_no_tracked_file_and_no_file_on_disk_is_an_error() {
+    let folder = tempfile::tempdir().expect("folder");
+    let write = |path: &str| {
+        let path = folder.path().join(path);
+        std::fs::create_dir_all(path.parent().expect("a folder")).expect("folders");
+        std::fs::write(path, "").expect("a file");
+    };
+    // Build output that Git ignores, and a folder whose files of one kind moved away.
+    write("web/dist/js/app.js");
+    write("moved/a.csv");
+    std::fs::create_dir_all(folder.path().join("empty/dist")).expect("an empty folder");
+    let globs = [
+        "data/**",
+        "docs",
+        "gone/*.txt",
+        "web/dist/**",
+        "moved/*.json",
+        "empty/dist/**",
+    ];
+    let list = globs.map(|glob| format!("\"{glob}\"")).join(", ");
+    let table = parse(&format!("[rust]\n\"a\" = [{list}]\n")).expect("a table");
     let tracked = ["data/x.txt".to_owned(), "docs/a/b.md".to_owned()];
-    let faults: Vec<_> = table
-        .unmatched(Path::new("/p"), &tracked)
-        .into_iter()
-        .map(|it| it.cause)
-        .collect();
-    assert_eq!(faults.len(), 1, "{faults:?}");
-    assert!(
-        faults[0].contains("`gone/*.txt` matches no tracked file"),
-        "{faults:?}"
-    );
+    let faults: Vec<_> = table.unmatched(folder.path(), &tracked);
+    let faults: Vec<_> = faults.into_iter().map(|it| it.cause).collect();
+    assert_eq!(faults.len(), 3, "{faults:?}");
+    for glob in ["gone/*.txt", "moved/*.json", "empty/dist/**"] {
+        let said = format!("`{glob}` matches no file");
+        assert!(faults.iter().any(|it| it.contains(&said)), "{faults:?}");
+    }
 }
 
 #[test]
