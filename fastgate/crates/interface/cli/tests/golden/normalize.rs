@@ -124,8 +124,9 @@ fn text_masks() -> &'static [(Regex, &'static str)] {
             // Who started a run: the agent, the person or the script that runs these tests.
             (r"\x22started_by\x22: \{[^}]*\}", "\"started_by\": \"<starter>\""),
             (r"\bstarted by [A-Za-z][A-Za-z -]*", "started by <starter>"),
-            // The gate's run and lease IDs: a hex clock, a hex process ID and a sequence.
-            (r"\b[0-9a-f]{11}-[0-9a-f]{4,8}-[0-9]+\b", "<gate-run>"),
+            // The gate's run and lease IDs: a hex clock, a hex process ID of one to eight digits,
+            // and a sequence.
+            (r"\b[0-9a-f]{11}-[0-9a-f]{1,8}-[0-9]+\b", "<gate-run>"),
             // Seconds a rung took, as the gate prints them.
             (r"\([0-9]+\.[0-9]{3} s\)", "(<secs> s)"),
             // Milliseconds a native check took, as its summary line prints them.
@@ -259,15 +260,17 @@ impl Masks {
     }
 }
 
+#[cfg(test)]
+fn masked(text: &str) -> String {
+    text_masks()
+        .iter()
+        .fold(text.to_owned(), |text, (re, mask)| {
+            re.replace_all(&text, *mask).into_owned()
+        })
+}
+
 #[test]
 fn advice_and_a_hex_name_without_a_letter_are_masked() {
-    let masked = |text: &str| {
-        text_masks()
-            .iter()
-            .fold(text.to_owned(), |text, (re, mask)| {
-                re.replace_all(&text, *mask).into_owned()
-            })
-    };
     let advice = "{\n  \"ok\": true,\n  \"insights\": [\n    {\n      \"files\": []\n    }\n  ],\n  \"next\": []\n}";
     assert_eq!(masked(advice), "{\n  \"ok\": true,\n  \"next\": []\n}");
     let of_a_gate = advice
@@ -278,4 +281,21 @@ fn advice_and_a_hex_name_without_a_letter_are_masked() {
         masked("<project-name>-790371414696"),
         "<project-name>-<hex>"
     );
+}
+
+/// A gate's run ID carries its process ID in hex, which has fewer than four digits once process
+/// IDs wrap below 4096.
+#[test]
+fn a_gate_run_id_is_masked_whatever_its_process_id() {
+    for id in [
+        "1a27a68dd9c-423-0",
+        "1a27a68dd9c-7-3",
+        "1a27a68dd9c-3fffff-12",
+    ] {
+        assert_eq!(
+            masked(&format!("\"lease\": \"{id}\"")),
+            "\"lease\": \"<gate-run>\"",
+            "{id}"
+        );
+    }
 }
