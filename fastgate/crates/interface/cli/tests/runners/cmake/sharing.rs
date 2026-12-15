@@ -7,6 +7,7 @@ use serde_json::Value;
 use std::fs;
 use std::path::PathBuf;
 
+mod configure;
 mod own;
 
 const LISTS: &str = "
