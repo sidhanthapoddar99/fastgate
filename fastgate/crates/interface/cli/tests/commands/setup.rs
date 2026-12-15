@@ -21,7 +21,7 @@ fn with_no_terminal_it_asks_nothing_changes_nothing_and_says_how_to_run_it() {
         text.contains("Run `fastgate setup` in a terminal"),
         "{text}"
     );
-    assert!(text.contains("/plugin install fastgate"), "{text}");
+    assert!(text.contains("sids-plugin-marketplace"), "{text}");
     assert!(
         !s.home.path().join("fastgate").exists(),
         "the home is not made"

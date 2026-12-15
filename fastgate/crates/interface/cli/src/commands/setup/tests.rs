@@ -233,5 +233,5 @@ fn with_no_terminal_the_text_says_how_to_run_it_and_how_to_teach_an_agent() {
     let shown = text(How::NotAsked, &[], &[], &[]);
     assert!(shown.contains("nothing was changed"), "{shown}");
     assert!(shown.contains("`fastgate setup`"), "{shown}");
-    assert!(shown.contains("/plugin install fastgate"), "{shown}");
+    assert!(shown.contains("sids-plugin-marketplace"), "{shown}");
 }
