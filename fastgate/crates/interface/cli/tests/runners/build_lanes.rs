@@ -68,7 +68,8 @@ fn main() { print!("{}", app::value()); }
 /// let want = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/want")).unwrap();
 /// assert_eq!(app::value().to_string(), want);
 /// ```
-pub fn value() -> u32 { outside::one() * include!("value") }
+mod number;
+pub fn value() -> u32 { outside::one() * number::VALUE }
 #[test] fn unit() { assert_eq!(value().to_string(), std::fs::read_to_string("want").unwrap()); }
 #[test] fn waits() {
     while std::path::Path::new("slow").exists() {
@@ -138,9 +139,18 @@ impl Lab {
     /// tells one value's code from another's.
     fn give(root: &Path, value: u32, want: u32) {
         let app = root.join("app");
-        write(&app, "src/value", &value.to_string());
+        write(
+            &app,
+            "src/number.rs",
+            &format!("pub const VALUE: u32 = {value};"),
+        );
         write(&app, "want", &want.to_string());
-        let files = ["src/value", "src/lib.rs", "src/main.rs", "tests/whole.rs"];
+        let files = [
+            "src/number.rs",
+            "src/lib.rs",
+            "src/main.rs",
+            "tests/whole.rs",
+        ];
         let mut touch = Command::new("touch");
         touch.args(["-d", "@1600000000"]).args(files);
         assert!(touch.current_dir(app).status().expect("touch").success());
@@ -315,7 +325,7 @@ fn checkouts_take_turns_and_each_gets_its_own_result() {
     let Some(lab) = Lab::new() else { return };
     let (a, b) = (lab.first(), lab.checkout("b", 2));
     // A first fill that fails leaves the lane to the next run.
-    write(a, "app/src/value", "compile_error!(\"no code\")");
+    write(a, "app/src/number.rs", "compile_error!(\"no code\");");
     let report = lab.run(a);
     report.went(report.exit.max(1), "lane", "");
     let (failed, filled) = lab.cold();
@@ -376,7 +386,7 @@ fn a_checkout_edited_copied_or_brought_back_in_a_lane_gets_the_code_it_has() {
     Lab::give(a, 3, 3);
     let edited = lab.run(a);
     edited.built_in(1, 0);
-    edited.rebuilt("app/src/value");
+    edited.rebuilt("app/src/number.rs");
     Lab::give(a, 1, 1);
     lab.run(a).built_in(1, 0);
     let copy = lab.more.path().join("copy");
