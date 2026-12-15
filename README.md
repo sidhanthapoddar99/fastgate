@@ -59,80 +59,6 @@ A lucky green is worse when an agent acts on it and a tool remembers it. So fast
 
 The price is small: about 2 seconds for ruff's 10,000 tests. Two tests that use the same file, port or database can still disturb each other, as with `cargo test`. Doctests run as Cargo runs them. The other languages keep their own tool's way of running tests.
 
-## Output written for agents, not eyes
-
-When no person sits at the terminal, tens of thousands of characters of passing lines only crowd the agent's context. When fastgate's output goes through a pipe, which is how coding agents read a command, it turns short by itself. You can ask for the same format by name with `--agent`, or get one document with `--json` on any command. The full log is always written to a file, so nothing is lost.
-
-Here is the real output for one broken test in [ruff](https://github.com/astral-sh/ruff):
-
-```text
-fastgate run: 1 target · about 853 cases · about 1.2s
-fastgate run: red · 1 of 1 target failed · 853 cases, 1 failed · 2.7s · width 1.5 of 24 · waiting 6%
-✗ source ruff_source_file line_index::tests::ascii_index crates/ruff_source_file/src/line_index.rs:754:9 assertion `left != right` failed
-  left: [0]
-  right: [0]
-  rerun: fastgate run --no-fail-fast source --case 'ruff_source_file line_index::tests::ascii_index'
-next: fix crates/ruff_source_file/src/line_index.rs:754:9
-log: ~/.fastgate/logs/ruff-92baf5516513-8c61474c9a1a/logs/1797274407740-1319992/run.log
-```
-
-Every failure tells the agent what to do next: where it broke (file and line), the values, the exact command that runs only that test again, the next step and the log's path. For fastgate's own errors, it prints an error code that `fastgate explain <code>` explains. On the next run in that checkout, the test that failed last starts first.
-
-With many failures, fastgate shows the first six and counts the rest. Across two packages of ruff (853 tests, the same broken test in each tool, 2026-12-15):
-
-| What the agent has to read | `cargo test` | fastgate |
-|---|---|---|
-| everything passes | 68,267 characters | 252 |
-| one test fails | 69,149 characters | 597 |
-| nine tests fail | 71,587 characters | 2,199 |
-
-In that run `cargo test -q` still printed 50,921 characters for one failure, because ruff's own test harness ignores `-q`.
-
-The exit code says what happened, so an agent never takes "nothing ran" for green: `0` means all ran and passed, `1` means something failed, `2` means wrong usage or config, and `3` means it could not run or could not be judged.
-
-## Many agents, one machine
-
-An agent does not work alone in one checkout anymore. Several share one machine, each editing its own branch and running tests after every change:
-
-- **Reruns that cost almost nothing, even in a new worktree.** Passes travel across checkouts, branches and reverted changes, so every new worktree starts from what already passed. In ruff, that means 0.25 s instead of 46.1 s when nothing changed, 2.1 s instead of 46.2 s after a small edit, and 10.0 s instead of 298 s in a new worktree.
-- **One queue for every agent.** Ten agents can start tests at the same time. One queue shares the machine's cores and memory between all runs, so none of them crashes the others. `fastgate queue why` says what a waiting run waits for.
-- **Suites by name and dated skips.** Slow suites that agents should run only when asked, such as an end-to-end suite, live in `.fastgate/targets/`. `.fastgate/skip.toml` leaves one test out until a date, with a reason, and every run says so (Rust, pytest, CMake and per-file commands).
-- **Tests, lint, type checks and clean databases.** fastgate runs each language with your project's own tool. `fastgate gate` runs lint (rustfmt, Clippy, Ruff, Oxlint), type checks (tsc, mypy and more) and tests for your uncommitted changes in one go. One shared PostgreSQL server gives every test case a clean copy.
-- **Old Rust builds clean themselves up.** Cargo never removes the old incremental builds in `target/`. Once a day, after a run has given its answer, fastgate removes those that no build has used for at least two days, and it always keeps the newest eight of each crate (Linux). `[retention] clean-old-builds = false` in the global config turns it off.
-
-## One screen for the person watching over them
-
-When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It only reads. Its pages (Now, Runs, Errors, Speed, Disk, Analytics, Improve and Setup) show what every agent runs now, what failed and why, what is slow, and how much each agent tests.
-
-**Now** shows every run on the machine, how far it is, and why one waits:
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-now-dark.svg">
-    <img src="assets/tui-now-light.svg" width="880" alt="fastgate's live view, page Now: three runs from three projects work side by side, one of them past its usual time, two more wait in line, and the detail says what holds the first one up. The last finished runs and a ten-minute chart of the processor and memory stand below.">
-  </picture>
-</p>
-
-**Runs** lists every run with its result and time, and shows where the selected one's time went:
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-runs-dark.svg">
-    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run shows where its time went, what it wrote and the command that runs it again.">
-  </picture>
-</p>
-
-**Analytics** adds up the runs kept, by day and by who started them:
-
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-analytics-dark.svg">
-    <img src="assets/tui-analytics-light.svg" width="880" alt="fastgate's live view, page Analytics: a bar for each of the last seven days, split by the agent or person that started its runs, the week's runs, tests and time against the week before, and the numbers of the selected day.">
-  </picture>
-</p>
-
-The pictures show sample data.
-
 ## Supported languages
 
 <p>
@@ -228,6 +154,80 @@ One EC2 m7a.2xlarge (8 cores, 32 GB), December 2026, with fastgate's default set
 - **The first run** builds and tests everything, so it often takes about as long as your own command.
 - **After an edit, only Rust and Go run just what the edit can reach.** The other languages run the whole target again. pytest and Bun still finish sooner, because fastgate spreads their files over the cores. If your tool can pick the related tests itself, as `vitest --changed` does, that is faster there today.
 - **Four worktrees at once** run one after another, which keeps the machine inside its memory. Some tools finish sooner side by side.
+
+## Output written for agents, not eyes
+
+When no person sits at the terminal, tens of thousands of characters of passing lines only crowd the agent's context. When fastgate's output goes through a pipe, which is how coding agents read a command, it turns short by itself. You can ask for the same format by name with `--agent`, or get one document with `--json` on any command. The full log is always written to a file, so nothing is lost.
+
+Here is the real output for one broken test in [ruff](https://github.com/astral-sh/ruff):
+
+```text
+fastgate run: 1 target · about 853 cases · about 1.2s
+fastgate run: red · 1 of 1 target failed · 853 cases, 1 failed · 2.7s · width 1.5 of 24 · waiting 6%
+✗ source ruff_source_file line_index::tests::ascii_index crates/ruff_source_file/src/line_index.rs:754:9 assertion `left != right` failed
+  left: [0]
+  right: [0]
+  rerun: fastgate run --no-fail-fast source --case 'ruff_source_file line_index::tests::ascii_index'
+next: fix crates/ruff_source_file/src/line_index.rs:754:9
+log: ~/.fastgate/logs/ruff-92baf5516513-8c61474c9a1a/logs/1797274407740-1319992/run.log
+```
+
+Every failure tells the agent what to do next: where it broke (file and line), the values, the exact command that runs only that test again, the next step and the log's path. For fastgate's own errors, it prints an error code that `fastgate explain <code>` explains. On the next run in that checkout, the test that failed last starts first.
+
+With many failures, fastgate shows the first six and counts the rest. Across two packages of ruff (853 tests, the same broken test in each tool, 2026-12-15):
+
+| What the agent has to read | `cargo test` | fastgate |
+|---|---|---|
+| everything passes | 68,267 characters | 252 |
+| one test fails | 69,149 characters | 597 |
+| nine tests fail | 71,587 characters | 2,199 |
+
+In that run `cargo test -q` still printed 50,921 characters for one failure, because ruff's own test harness ignores `-q`.
+
+The exit code says what happened, so an agent never takes "nothing ran" for green: `0` means all ran and passed, `1` means something failed, `2` means wrong usage or config, and `3` means it could not run or could not be judged.
+
+## Many agents, one machine
+
+An agent does not work alone in one checkout anymore. Several share one machine, each editing its own branch and running tests after every change:
+
+- **Reruns that cost almost nothing, even in a new worktree.** Passes travel across checkouts, branches and reverted changes, so every new worktree starts from what already passed. In ruff, that means 0.25 s instead of 46.1 s when nothing changed, 2.1 s instead of 46.2 s after a small edit, and 10.0 s instead of 298 s in a new worktree.
+- **One queue for every agent.** Ten agents can start tests at the same time. One queue shares the machine's cores and memory between all runs, so none of them crashes the others. `fastgate queue why` says what a waiting run waits for.
+- **Suites by name and dated skips.** Slow suites that agents should run only when asked, such as an end-to-end suite, live in `.fastgate/targets/`. `.fastgate/skip.toml` leaves one test out until a date, with a reason, and every run says so (Rust, pytest, CMake and per-file commands).
+- **Tests, lint, type checks and clean databases.** fastgate runs each language with your project's own tool. `fastgate gate` runs lint (rustfmt, Clippy, Ruff, Oxlint), type checks (tsc, mypy and more) and tests for your uncommitted changes in one go. One shared PostgreSQL server gives every test case a clean copy.
+- **Old Rust builds clean themselves up.** Cargo never removes the old incremental builds in `target/`. Once a day, after a run has given its answer, fastgate removes those that no build has used for at least two days, and it always keeps the newest eight of each crate (Linux). `[retention] clean-old-builds = false` in the global config turns it off.
+
+## One screen for the person watching over them
+
+When agents run the tests on their own, you still need to see what the whole machine is doing. `fastgate tui` is for you. It only reads. Its pages (Now, Runs, Errors, Speed, Disk, Analytics, Improve and Setup) show what every agent runs now, what failed and why, what is slow, and how much each agent tests.
+
+**Now** shows every run on the machine, how far it is, and why one waits:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-now-dark.svg">
+    <img src="assets/tui-now-light.svg" width="880" alt="fastgate's live view, page Now: three runs from three projects work side by side, one of them past its usual time, two more wait in line, and the detail says what holds the first one up. The last finished runs and a ten-minute chart of the processor and memory stand below.">
+  </picture>
+</p>
+
+**Runs** lists every run with its result and time, and shows where the selected one's time went:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-runs-dark.svg">
+    <img src="assets/tui-runs-light.svg" width="880" alt="fastgate's live view, page Runs: the runs of the last week with their result, project, what ran and how long it took. The detail of the selected run shows where its time went, what it wrote and the command that runs it again.">
+  </picture>
+</p>
+
+**Analytics** adds up the runs kept, by day and by who started them:
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/tui-analytics-dark.svg">
+    <img src="assets/tui-analytics-light.svg" width="880" alt="fastgate's live view, page Analytics: a bar for each of the last seven days, split by the agent or person that started its runs, the week's runs, tests and time against the week before, and the numbers of the selected day.">
+  </picture>
+</p>
+
+The pictures show sample data.
 
 ## Commands and config
 
