@@ -38,7 +38,7 @@ impl Language for Dotnet {
         _ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
         suite(run)?;
-        Some(pass::inputs(root, env))
+        Some(pass::inputs(root, run.cwd.as_deref().unwrap_or(root), env))
     }
 }
 

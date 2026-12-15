@@ -39,9 +39,15 @@ const INSTALLED: [&str; 4] = ["sdk", "host/fxr", "shared", "packs"];
 /// Folders that hold no project of the checkout.
 const SKIPPED: [&str; 5] = ["bin", "obj", "artifacts", "node_modules", ".git"];
 
-pub(crate) fn inputs(root: &Path, env: &BTreeMap<String, String>) -> Result<PassInputs, String> {
+/// What a pass of the target in `root` depends on beside its files. `cwd` is the folder the target
+/// starts in, from which a relative entry of its `PATH` leads.
+pub(crate) fn inputs(
+    root: &Path,
+    cwd: &Path,
+    env: &BTreeMap<String, String>,
+) -> Result<PassInputs, String> {
     let get = |name: &str| env.get(name).cloned();
-    let (program, install) = sdk::installed(root, &get)
+    let (program, install) = sdk::installed(cwd, &get)
         .ok_or("the `dotnet` that PATH finds lies in no SDK folder, so its version is not known")?;
     let mut inputs = PassInputs {
         folders: vec![root.to_owned()],

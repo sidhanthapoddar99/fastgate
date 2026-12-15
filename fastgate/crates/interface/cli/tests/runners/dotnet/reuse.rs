@@ -118,3 +118,30 @@ fn the_files_a_target_adds_after_the_sdk_hold_its_pass() {
     std::fs::write(&theirs, "<Project><Target Name='X' /></Project>").expect("a file");
     assert!(!reused(&project, dir), "the file changed");
 }
+
+/// The key looks for `dotnet` from the folder the target starts in, as the target does, so a
+/// relative entry of `PATH` leads both to the same program.
+#[cfg(unix)]
+#[test]
+fn a_relative_search_path_keys_the_dotnet_the_target_starts() {
+    let project = Project::new("cwd = 'sub'");
+    project.reports("one", A, &[("Adds", "Passed")]);
+    let root = project.sample.dir.path();
+    let search = format!("{}:/usr/bin:/bin", project.bin.path().display());
+    project.configure(&search, "bin:/usr/bin:/bin");
+    let solution = "<Solution><Project Path=\"A/A.csproj\" /></Solution>";
+    project.sample.write("sub/All.slnx", solution);
+    project.sample.write("sub/A/A.csproj", "<Project/>");
+    std::os::unix::fs::symlink(project.bin.path(), root.join("sub/bin")).expect("a link");
+    // Another `dotnet`, where the same entry leads from the project's root.
+    std::fs::create_dir_all(root.join("bin/sdk/8.0.100")).expect("a folder");
+    write_script(&root.join("bin/dotnet"), "#!/bin/sh\nexit 1\n");
+    std::fs::remove_dir_all(root.join(".fastgate-settings")).expect("removed");
+    commit(root, "the solution");
+    assert!(!reused(&project, root));
+    assert!(reused(&project, root));
+    let program = project.bin.path().join("dotnet");
+    let text = std::fs::read_to_string(&program).expect("the stand-in");
+    std::fs::write(&program, format!("{text}# edited\n")).expect("written");
+    assert!(!reused(&project, root), "the dotnet that runs changed");
+}

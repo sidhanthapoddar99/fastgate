@@ -42,7 +42,8 @@ impl Machine {
         let at = |folder: &str| self.path(folder).display().to_string();
         let env = [("PATH", at("sdk")), ("HOME", at("home"))];
         let env: BTreeMap<String, String> = env.map(|(name, at)| (name.into(), at)).into();
-        inputs(&self.path("work/repo"), &env)
+        let root = self.path("work/repo");
+        inputs(&root, &root, &env)
     }
 
     /// Whether `change` gives other inputs.
