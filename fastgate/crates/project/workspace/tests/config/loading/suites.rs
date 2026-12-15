@@ -79,7 +79,7 @@ fn container_images_are_names_and_no_options_patterns_or_variables() {
 
 #[test]
 fn reuse_takes_a_word_or_a_flag_and_a_project_wins_over_the_machine() {
-    use fastgate_workspace::config::Reuse::{Nothing, Parts, Whole};
+    use fastgate_workspace::config::Reuse::{Nothing, Opened, Parts, Whole};
     let load = |project: &str, machine: &str| {
         let config = format!("{project}\n{TARGET}");
         Setup::new(&[("fastgate.toml", &config)], &[("fastgate.toml", machine)]).load(&[], &[])
@@ -88,6 +88,7 @@ fn reuse_takes_a_word_or_a_flag_and_a_project_wins_over_the_machine() {
         ("", "", Parts),
         ("cache.reuse = true", "", Parts),
         ("cache.reuse = 'whole'", "", Whole),
+        ("cache.reuse = 'opened'", "", Opened),
         ("cache.reuse = false", "", Nothing),
         ("", "cache.reuse = false", Nothing),
         ("cache.reuse = 'whole'", "cache.reuse = false", Whole),
@@ -101,7 +102,8 @@ fn reuse_takes_a_word_or_a_flag_and_a_project_wins_over_the_machine() {
     ] {
         let faults = load(line, "").expect_err("refused");
         assert_eq!(faults.len(), 1, "{faults:#?}");
-        let want = format!("`cache.reuse`: expected \"whole\", true or false, found {found}");
+        let want =
+            format!("`cache.reuse`: expected \"whole\", \"opened\", true or false, found {found}");
         assert_eq!((faults[0].code.id, &*faults[0].cause), (code, &*want));
     }
 }

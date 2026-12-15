@@ -250,8 +250,8 @@ fn a_red_run_and_a_filtered_one_store_nothing() {
     project.edit("alpha", "edited");
     project.fail_alpha(true);
     for _ in 0..2 {
-        // A case that fails while it is recorded runs again without the recorder.
-        project.run_in(project.root(), &CHANGED, (1, &["alpha", "alpha"]));
+        // Nothing is recorded by default, so the failing case runs once.
+        project.run_in(project.root(), &CHANGED, (1, &["alpha"]));
     }
     project.fail_alpha(false);
     for _ in 0..2 {

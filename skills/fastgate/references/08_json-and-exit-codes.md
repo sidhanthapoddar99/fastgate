@@ -43,7 +43,7 @@ The fields of `run` in detail:
 | `failures[]` | `target`, `case`, `why`, `cause`, `location`, `rerun` and `log` of each failed case |
 | `next_action` | the next move, when there is one. `kind` is `fix` (with `location`), `rerun` (with `command`), `wait` or `setup` |
 | `targets[]` | each target's `name`, `status`, `cases`, `log`, and `cache.why` for why it was reused or ran |
-| `targets[].kept_files` | for Vitest and Jest: `files` and `cases` that kept an earlier result, `always` and `why` (`04_reuse.md`). Absent for other runners |
+| `targets[].kept_files` | for Vitest and Jest with `[cache] reuse = "opened"`: `files` and `cases` that kept an earlier result, `always` and `why` (`04_reuse.md`). Absent for other runners |
 
 In a gate, the `details` of the test rung hold the fields of `run`. `verdict` and `next_action` are there only when the rung did not pass. Measurements such as `phases` and `effective_width` can be null.
 

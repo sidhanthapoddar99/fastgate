@@ -228,6 +228,9 @@ fn sample(runner: &str, modules: &str, more: &[(&str, &str)]) -> Sample {
         .chain(more)
         .map(|(path, text)| ((*path).to_owned(), written(text, jest)));
     files.extend(written);
+    let config =
+        format!("[target.web]\nrunner = '{runner}'\nthreads = 2\n[cache]\nreuse = 'opened'\n");
+    files.push(("fastgate.toml".to_owned(), config));
     let files: Vec<_> = files
         .iter()
         .map(|(a, b)| (a.as_str(), b.as_str()))

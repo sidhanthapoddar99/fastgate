@@ -108,3 +108,6 @@ elsewhere keeps its pass. "never" always runs the target.
 [cache] reuse sets it for the whole project or machine. false reuses nothing, as --no-cache
 does, and --cache does not override it. true, the default, reuses the pass of a whole target,
 and that of the packages of a Rust target that a change reaches. "whole" reuses only the first.
+"opened" is a trial: it also records the files each test opens and keeps each Vitest or Jest
+test file and, on Linux, each Rust case that opened nothing that changed. It can still keep a
+wrong pass in a few known cases that are being fixed.

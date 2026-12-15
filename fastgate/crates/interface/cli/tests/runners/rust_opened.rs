@@ -5,7 +5,7 @@ use crate::common::cargo::{generate_lockfile, write_workspace};
 use crate::common::{Sample, commit, document};
 use serde_json::{Value, json};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// One case for each shape of what a test can open. Each passes while `data` is as it is made.
@@ -28,6 +28,16 @@ struct Project(Sample);
 
 impl Project {
     fn new(config: &str) -> Self {
+        let cache = if config.contains("[cache]") {
+            ""
+        } else {
+            "[cache]\nreuse = \"opened\"\n"
+        };
+        Self::with(&format!("{config}\n{cache}"))
+    }
+
+    /// The same, without the setting that turns recording on unless `config` holds it.
+    fn with(config: &str) -> Self {
         let sample = Sample::new();
         sample.write(
             "fastgate.toml",
@@ -287,4 +297,34 @@ fn a_kernel_that_refuses_the_recorder_turns_it_off_and_every_case_runs() {
         assert!(off.contains("does not let fastgate see"), "{kept}");
         let _ = outer.take();
     }
+}
+
+/// Recording is a trial that a project turns on, so by default every case runs and nothing is
+/// recorded.
+#[test]
+fn by_default_nothing_is_recorded_and_every_case_runs() {
+    let project = Project::with("");
+    for text in ["", "x", "y"] {
+        if !text.is_empty() {
+            project.0.write("note", text);
+        }
+        assert!(project.run(0).is_null(), "a case was kept");
+    }
+    assert!(no_record(project.0.home.path()), "a record was written");
+}
+
+/// Whether no record of opened files lies anywhere below `home`.
+fn no_record(home: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(home) else {
+        return true;
+    };
+    entries.flatten().all(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            return no_record(&path);
+        }
+        // A record of opened files is the only stored file that holds both of these keys.
+        let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
+        !(text.contains("\"things\":") && text.contains("\"groups\":"))
+    })
 }

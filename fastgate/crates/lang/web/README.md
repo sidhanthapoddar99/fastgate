@@ -30,7 +30,7 @@ A pass needs a whole report, a clean exit, one passed case and no error outside 
 
 ## Test files that keep their result
 
-After an edit, Vitest and Jest run only the test files that the edit can reach. fastgate knows them from a record of what each test file really opened, not from a scan of its imports.
+With `[cache] reuse = "opened"`, after an edit, Vitest and Jest run only the test files that the edit can reach. It is a trial: a few known cases can still keep a wrong pass, and they are being fixed. Without that setting fastgate loads no recorder and every test file runs. fastgate knows them from a record of what each test file really opened, not from a scan of its imports.
 
 1. **Record.** A green run writes down, for each test file, every file that it read, looked for or imported, and every folder that it listed. What the tool itself and its setup files open counts for each test file.
 2. **Compare.** Before the next run, a test file keeps its result when nothing in its record changed, and when no new file could change a lookup or a list in it.
@@ -38,17 +38,17 @@ After an edit, Vitest and Jest run only the test files that the edit can reach. 
 
 Every test file runs when one of these changed: a config file of the tools, `package.json`, a lock file, an installed package, the environment, the tool's version, a link, or the target's settings. A test file that failed stores nothing, so it runs until it passes. In about one run in a hundred, fastgate runs one kept test file all the same. If that file fails, fastgate says so and deletes every stored pass of the target.
 
-`[cache] reuse = "whole"` turns this off, and `--no-cache` ignores it. A test that a recorder could break is worse than a slow one, so a recorder that fails never fails a test: the run keeps nothing and says why.
+Any other `reuse` value leaves this off, and `--no-cache` ignores it. A test that a recorder could break is worse than a slow one, so a recorder that fails never fails a test: the run keeps nothing and says why.
 
 ### Which runners have it
 
 | Runner | Records opened files | Why, or why not | What fastgate reuses |
 |---|---|---|---|
-| Vitest | yes: 4.1.12, 5.0.3 and 5.1.2 | Each test file has a process or a thread of its own. Node can load the recorder before anything else, the same way on Linux, Windows and macOS | the target's pass, and each test file that an edit does not reach |
-| Jest | yes: 29.7.0 and 30.5.2 | Each test file has a module registry of its own, and Jest opens its files through functions that the recorder can watch | the same |
+| Vitest | with `reuse = "opened"`, a trial: 4.1.12, 5.0.3 and 5.1.2 | Each test file has a process or a thread of its own. Node can load the recorder before anything else, the same way on Linux, Windows and macOS | the target's pass, and each test file that an edit does not reach |
+| Jest | with `reuse = "opened"`, a trial: 29.7.0 and 30.5.2 | Each test file has a module registry of its own, and Jest opens its files through functions that the recorder can watch | the same |
 | Bun | no | Bun has other hooks than Node. Nobody has shown that they see every file a test opens | the target's pass |
 | pytest | no | The test files of one process share it. A file can use what an earlier one loaded, and no hook tells. A process for each file closes the cases we know, but costs too much: pydantic's tests took 80 s of CPU instead of 50 s, and 107 s with recording, measured on a busy workstation | the target's pass |
-| Rust | not yet | It is being built | the target's pass. `gate` and `run --changed` run only the packages that an edit reaches |
+| Rust | with `reuse = "opened"`, a trial, on Linux | Each case has a process of its own, and the kernel tells which files it opens | the target's pass, and each case that opened nothing that changed. `gate` and `run --changed` run only the packages that an edit reaches |
 | Go | no | Go does it itself: it knows the files and the variables that a package's tests read, and answers from its own saved result | the target's pass, and Go's saved result of each unchanged package. fastgate drops that result where the tests can read a file that Go does not see |
 | CTest (C and C++) | no | A test is any program. There is no way to watch what one opens that works the same on Linux, Windows and macOS | the target's pass, and the build: only what changed is compiled |
 | .NET | no | One start of `dotnet test` runs every module, and .NET has no hook that tells which test opened a file on each system | the target's pass, and the build: only what changed is compiled |

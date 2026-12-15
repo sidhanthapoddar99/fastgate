@@ -11,6 +11,18 @@ struct Two(Project);
 
 impl Two {
     fn new(target: &str) -> Self {
+        let two = Self::with(target);
+        let config = two.0.sample.dir.path().join("fastgate.toml");
+        let text = std::fs::read_to_string(&config).expect("the config");
+        two.edit(
+            "fastgate.toml",
+            &format!("{text}[cache]\nreuse = 'opened'\n"),
+        );
+        two
+    }
+
+    /// The same, without the setting that turns recording on.
+    fn with(target: &str) -> Self {
         let project = Project::new(target);
         for name in ["b.test.ts", "one", "two"] {
             project.sample.write(name, "");
@@ -189,7 +201,7 @@ fn a_setting_a_flag_and_a_filter_turn_it_off() {
     let text = std::fs::read_to_string(&config).unwrap();
     two.edit(
         "fastgate.toml",
-        &format!("{text}\n[cache]\nreuse = 'whole'\n"),
+        &text.replace("reuse = 'opened'", "reuse = 'whole'"),
     );
     let (_, kept, doc) = two.run(&[]);
     assert!(kept.is_null(), "{doc:#}");
@@ -225,4 +237,39 @@ fn a_kept_result_that_a_check_finds_wrong_is_told_and_every_pass_goes() {
     two.gives(&["a", "b"], "passed", &json!({}));
     let doc = run(&two);
     assert_eq!(doc["targets"][0]["kept_files"]["files"], 0, "{doc:#}");
+}
+
+/// Recording is a trial that a project turns on, so by default no tool loads the recorder and no
+/// test file keeps its result.
+#[test]
+fn by_default_nothing_is_recorded_and_every_test_file_runs() {
+    for runner in [VITEST, "runner = 'jest'"] {
+        let two = Two::with(runner);
+        two.run(&[]);
+        assert!(!two.0.told("args").contains("--require"), "{runner}");
+        two.edit("one", "changed");
+        let (left_out, kept, doc) = two.run(&[]);
+        assert!(left_out.is_empty() && kept.is_null(), "{runner}: {doc:#}");
+        assert!(!two.0.told("args").contains("--require"), "{runner}");
+        assert!(
+            no_record(two.0.sample.home.path()),
+            "{runner}: a record was written"
+        );
+    }
+}
+
+/// Whether no record of opened files lies anywhere below `home`.
+fn no_record(home: &std::path::Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(home) else {
+        return true;
+    };
+    entries.flatten().all(|entry| {
+        let path = entry.path();
+        if path.is_dir() {
+            return no_record(&path);
+        }
+        // A record of opened files is the only stored file that holds both of these keys.
+        let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
+        !(text.contains("\"things\":") && text.contains("\"groups\":"))
+    })
 }

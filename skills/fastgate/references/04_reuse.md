@@ -6,6 +6,7 @@ fastgate stores each pass with everything that can decide it. While none of that
 
 - A target runs every time?
 - What is reused
+- Turn on the reuse of test files and single cases
 - Single Rust cases
 - What counts as a change
 - Targets that always run
@@ -46,8 +47,8 @@ Look at the other targets too. A target that writes into a shared folder makes e
 |---|---|
 | a whole test target of any runner, and each part of a `parts` target | yes |
 | the packages of a Rust target that an edit reaches | yes, for those packages alone |
-| each test file of a Vitest or Jest target that an edit does not reach | yes |
-| a Rust case in a target that runs | yes on Linux, while nothing that the case opened changed |
+| each test file of a Vitest or Jest target that an edit does not reach | only with `[cache] reuse = "opened"` |
+| a Rust case in a target that runs | only with `[cache] reuse = "opened"`, on Linux, while nothing that the case opened changed |
 | a `tsc`, `mypy` or `ty` unit | yes |
 | a lint or format unit, and a Clippy unit | no, it runs each time |
 | a run with `--filter` or `--case` | no |
@@ -57,15 +58,24 @@ Look at the other targets too. A target that writes into a shared folder makes e
 | one run | `--no-cache` |
 | one target or unit | `cache-inputs = "never"` |
 | the whole project | `[cache] reuse = false`, which `--cache` does not override |
-| parts of a target, test files and single Rust cases, but not whole targets | `[cache] reuse = "whole"`, which also stops the recording |
+| the packages of a Rust target, but not whole targets | `[cache] reuse = "whole"` |
 
 - A pass with a retried case is never stored.
 - fastgate looks for a pass before it starts the steps in `needs`, so a reused target starts no step.
 - A run whose targets are all reused takes no share of the machine. It ends at once, also on a full machine, and reports `width` 0.
 
+## Turn on the reuse of test files and single cases
+
+`[cache] reuse = "opened"` keeps the result of each Vitest or Jest test file and each Rust case that an edit does not reach. Without it, fastgate records nothing, and every test file and case of a target that runs runs. It is a trial: a few known cases can still keep a wrong pass, such as a folder link that now points elsewhere, and they are being fixed. Turn it on only where a wrong pass costs little, and use `--no-cache` before a merge.
+
+```toml
+[cache]
+reuse = "opened"
+```
+
 ## Single Rust cases
 
-On Linux, fastgate records which files each Rust case opens, looks for and lists, also in the programs that the case starts. A later run skips the case when its test program is the same file, its environment and toolchain are the same, and each recorded path still holds what it held. The case keeps its result and its time in the report.
+With `reuse = "opened"`, on Linux, fastgate records which files each Rust case opens, looks for and lists, also in the programs that the case starts. A later run skips the case when its test program is the same file, its environment and toolchain are the same, and each recorded path still holds what it held. The case keeps its result and its time in the report.
 
 So an edit to a data file, a snapshot or a document runs only the cases that read it. An edit to Rust code runs every case of each test program that Cargo builds again.
 
@@ -208,7 +218,7 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 
 ## Vitest and Jest: the test files an edit can reach
 
-After an edit, a target with `runner = "vitest"` or `runner = "jest"` runs only the test files that the edit can reach. The others keep the result of their last green run. This needs no flag and no setting. The first green run records what each test file really read, looked for, listed and imported. A later run compares that with the checkout.
+With `[cache] reuse = "opened"`, after an edit, a target with `runner = "vitest"` or `runner = "jest"` runs only the test files that the edit can reach. The others keep the result of their last green run. Without that setting every test file runs. The first green run records what each test file really read, looked for, listed and imported. A later run compares that with the checkout.
 
 The report says `12 test files reused`. With `--json`, each target's `kept_files` holds:
 
@@ -235,7 +245,7 @@ pytest and Bun do not have this. Their targets keep their pass only as a whole.
 
 ## Runs over a change: Rust and Go packages
 
-`gate` and `run --changed` run only the packages of a Rust target that an edit reaches, when the target names no `packages`. Such a pass answers only those packages, never a whole run. `[cache] reuse = "whole"` stores no such pass. The records of single Rust cases serve both kinds of run.
+`gate` and `run --changed` run only the packages of a Rust target that an edit reaches, when the target names no `packages`. Such a pass answers only those packages, never a whole run. `[cache] reuse = "whole"` stores no such pass. With `reuse = "opened"`, the records of single Rust cases serve both kinds of run.
 
 A Rust target's `data-readers` (`02_config.md` § Which packages a changed data file runs) lets a change to a data file run only some packages too. It only chooses the packages:
 

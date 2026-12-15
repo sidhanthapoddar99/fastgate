@@ -19,7 +19,7 @@ impl Run<'_> {
         let run = self.scoped.get(target);
         let run = run.or_else(|| self.loaded.config.runs.get(target))?;
         let alone = matches!(&run.kind, RunKind::Rust(rust) if rust.database.is_none());
-        if !alone || self.shadow.is_some() || self.loaded.config.reuse != Reuse::Parts {
+        if !alone || self.shadow.is_some() || self.loaded.config.reuse != Reuse::Opened {
             return None;
         }
         let rate = case_rate(self.checks);

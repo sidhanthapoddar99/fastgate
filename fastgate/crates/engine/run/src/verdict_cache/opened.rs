@@ -28,7 +28,7 @@ impl Run<'_> {
     pub(crate) fn plan(&mut self, target: &str, stepped: bool) -> Option<Result<Plan, String>> {
         let run = self.loaded.config.runs.get(target)?;
         let records = self.languages.of(run)?.records(&self.loaded.root, run)?;
-        if self.shadow.is_some() || self.loaded.config.reuse != Reuse::Parts {
+        if self.shadow.is_some() || self.loaded.config.reuse != Reuse::Opened {
             return None;
         }
         let pending = self.pending.remove(target)?;

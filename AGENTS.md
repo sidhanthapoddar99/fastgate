@@ -37,7 +37,7 @@ These bind every agent on every change.
 
 | Axis | Choice |
 |---|---|
-| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. The queue admits work across checkouts. An unchanged test target or typecheck unit answers from its last pass, and any edit runs the tests it can reach again: by a record of opened files, each Vitest or Jest test file and, on Linux, each Rust case. |
+| Product | one CLI; no general backend service, frontend, desktop or mobile app, data engine or operator plane. The queue admits work across checkouts. An unchanged test target or typecheck unit answers from its last pass. With the trial `reuse = "opened"`, an edit reruns only the Vitest or Jest test files and Linux Rust cases whose opened files changed. |
 | App shape | the `<cli>` surface: a Cargo workspace at `fastgate/`, crates under `fastgate/crates/`, gate target `fastgate` |
 | Development sign-in | none, no user accounts |
 | Schema owner and migration style | none: the program's own SQLite store is owned by `fastgate-analytics` |

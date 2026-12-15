@@ -384,11 +384,15 @@
       "oneOf": [
         {
           "const": true,
-          "description": "The pass of a whole target, of the packages of a Rust target that a change reaches, of each Vitest or Jest test file that an edit does not reach, and on Linux of each Rust case that opened nothing that changed."
+          "description": "The pass of a whole target, and of the packages of a Rust target that a change reaches. fastgate records no files that a test opens."
+        },
+        {
+          "const": "opened",
+          "description": "A trial. As `true`, and also the pass of each Vitest or Jest test file that an edit does not reach, and on Linux of each Rust case that opened nothing that changed. It records the files each test opens. It can still keep a wrong pass in cases that are known and being fixed, such as a folder link that now points elsewhere."
         },
         {
           "const": "whole",
-          "description": "The pass of a whole target only. fastgate then records no files that a test opens."
+          "description": "The pass of a whole target only."
         },
         {
           "const": false,

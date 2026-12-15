@@ -126,12 +126,9 @@ fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
         "{doc:#}"
     );
     assert_eq!(doc["targets"][0]["tool"], "vitest 5.1.2", "{doc:#}");
+    // Recording is a trial that a project turns on, so the tool starts without the recorder.
     let args: Vec<_> = project.told("args").lines().map(str::to_owned).collect();
-    let (recorder, args) = args.split_at(2);
-    assert!(
-        recorder[0] == "--require" && recorder[1].ends_with("recorder/record.cjs"),
-        "{recorder:?}"
-    );
+    assert!(!args.iter().any(|arg| arg == "--require"), "{args:?}");
     assert!(
         args[0].ends_with("node_modules/vitest/./vitest.mjs"),
         "{args:?}"
@@ -178,7 +175,7 @@ fn jest_keeps_its_cache_in_the_home_and_writes_no_snapshot() {
         .find_map(|arg| arg.strip_prefix("--cacheDirectory="));
     let cache = PathBuf::from(cache.expect("a cache folder"));
     assert!(
-        cache.starts_with(home) && cache.ends_with("jest/recorded-1"),
+        cache.starts_with(home) && cache.ends_with("jest"),
         "{cache:?}"
     );
     assert!(!args.contains("--no-cache"));
