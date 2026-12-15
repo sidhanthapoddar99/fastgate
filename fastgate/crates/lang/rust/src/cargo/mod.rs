@@ -5,11 +5,11 @@ mod catalog;
 mod dependencies;
 mod graph;
 pub mod hints;
-mod known;
+pub(crate) mod known;
 pub mod readers;
 mod scope;
 
-pub use known::{answers, receive};
+pub use known::{answers, keep_on_disk, receive};
 pub use scope::{Scopes, scope_changed, scoped_runs};
 
 use catalog::Catalog;

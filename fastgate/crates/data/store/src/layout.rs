@@ -141,10 +141,13 @@ pub enum CacheShare {
     Cmake,
     /// What each pytest target's test files cost and need, one small file per target.
     Pytest,
+    /// What Cargo said of each checkout's workspace, with the proof each later use checks. Apart
+    /// from the lanes, because a lanes folder says that the project shares its builds.
+    Cargo,
 }
 
 impl CacheShare {
-    pub const ALL: [CacheShare; 8] = [
+    pub const ALL: [CacheShare; 9] = [
         Self::Lint,
         Self::Results,
         Self::Go,
@@ -153,6 +156,7 @@ impl CacheShare {
         Self::Lanes,
         Self::Cmake,
         Self::Pytest,
+        Self::Cargo,
     ];
 
     /// The subfolder's name inside the project's cache folder.
@@ -166,6 +170,7 @@ impl CacheShare {
             Self::Lanes => "lanes",
             Self::Cmake => "cmake",
             Self::Pytest => "pytest",
+            Self::Cargo => "cargo",
         }
     }
 
@@ -180,6 +185,7 @@ impl CacheShare {
             Self::Lanes => "fastgate-lang-rust",
             Self::Cmake => "fastgate-lang-cmake",
             Self::Pytest => "fastgate-lang-python",
+            Self::Cargo => "fastgate-lang-rust",
         }
     }
 }
@@ -201,15 +207,10 @@ mod tests {
     }
 
     #[test]
-    fn every_cache_share_has_one_unique_name_and_its_own_owner() {
-        let (mut names, mut owners) = (BTreeSet::new(), BTreeSet::new());
+    fn every_cache_share_has_one_unique_name_and_an_owner() {
+        let mut names = BTreeSet::new();
         for share in CacheShare::ALL {
             assert!(names.insert(share.name()), "{} twice", share.name());
-            assert!(
-                owners.insert(share.owner()),
-                "{} owns two shares",
-                share.owner()
-            );
             assert!(share.owner().starts_with("fastgate-"));
         }
     }

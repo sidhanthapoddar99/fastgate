@@ -367,6 +367,8 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         refuse_write_cap(guard)?;
     }
     crate::frame::worker::receive_known(ctx, fastgate_link::report::SEAL);
+    let opened = &Checkout::new(&loaded.root);
+    runview::keep_cargo_answers(loaded, || Ok(opened.repo()?.common_dir()?));
     let mut picked = runview::pick(loaded, m)?;
     let filter = filter_of(m);
     if filter.is_some() {
@@ -383,7 +385,6 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let fail_fast = !m.get_flag("no-fail-fast") && loaded.config.fail_fast;
     let max_output = max_output(m);
     let nothing = runview::nothing_to_run(&picked);
-    let opened = &Checkout::new(&loaded.root);
     let project = {
         let _span = fastgate_base::trace::span("change_detection");
         runview::project_id_with(loaded, || Ok(opened.repo()?.common_dir()?))?

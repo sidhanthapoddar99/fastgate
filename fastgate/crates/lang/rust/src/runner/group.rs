@@ -72,6 +72,7 @@ pub(super) fn build(
         shared::Built {
             made,
             shared_build: None,
+            recorded: false,
         }
     } else {
         shared::build(

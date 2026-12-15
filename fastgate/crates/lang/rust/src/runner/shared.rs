@@ -10,12 +10,14 @@
 //! A record is keyed by the run's own ID, which every worker of one run shares and no other run
 //! has, even one started inside the same queue lease, and by the exact command, folder, wrapper,
 //! configured variables and the variables Cargo and rustc read from the process. So a record never
-//! crosses runs or settings: a later run always asks Cargo, which sees every source edit.
+//! crosses runs or settings: a later run always builds through Cargo, which sees every source
+//! edit. Only a metadata answer reaches later runs, through [`kept`], which proves it anew.
 //!
 //! The run can also fund a target's builds with the threads of the targets that wait for them, as
 //! [`funding`] says.
 
 pub(super) mod funding;
+mod kept;
 
 use super::cargo::{GuardedBuild, Stream, capture_streamed, guarded_build};
 use super::pool::slots::Member;
@@ -69,6 +71,8 @@ struct Record {
 pub(super) struct Built {
     pub made: GuardedBuild,
     pub shared_build: Option<SharedBuild>,
+    /// Whether the answer was read back from an earlier target's record, not made by this call.
+    pub recorded: bool,
 }
 
 /// Builds the extra-env list for `CARGO_INCREMENTAL` when fastgate overrides incremental mode.
@@ -124,17 +128,32 @@ pub(super) fn build(
     shared(ctx, &call, (Some(member), stream), deadline)
 }
 
-/// Cargo's metadata answer for `argv`: read back from an earlier target of this run while every
-/// manifest it names is unchanged, else from a new call. Only an answer Cargo gave in full is
-/// kept, so a target never inherits another target's failed call. The record sits in the run's
-/// own folder, which holds every target's own folder.
+/// Cargo's metadata answer for `argv`: the one an earlier run kept while a new call would say the
+/// same, else [`this_run`]'s, which later runs may then take.
 pub(super) fn metadata(
     ctx: &RunCtx<'_>,
     argv: &[String],
     deadline: Instant,
 ) -> fastgate_diag::Result<Captured> {
+    let question = kept::question(ctx, argv, deadline);
+    if let Some(answer) = question.as_ref().and_then(kept::recalled) {
+        return Ok(answer);
+    }
+    let answer = this_run(ctx, argv, deadline)?;
+    // Only a call made after the question shows what Cargo says of the files the question saw.
+    if let Some(question) = question.as_ref().filter(|_| !answer.recorded) {
+        kept::remember(question, &answer.made.captured);
+    }
+    Ok(answer.made.captured)
+}
+
+/// Cargo's metadata answer for `argv`: read back from an earlier target of this run while every
+/// manifest it names is unchanged, else from a new call. Only an answer Cargo gave in full is
+/// kept, so a target never inherits another target's failed call. The record sits in the run's
+/// own folder, which holds every target's own folder.
+fn this_run(ctx: &RunCtx<'_>, argv: &[String], deadline: Instant) -> fastgate_diag::Result<Built> {
     let Some(run) = ctx.folder.path().parent() else {
-        return fresh(
+        let made = fresh(
             ctx,
             argv,
             &[],
@@ -143,8 +162,12 @@ pub(super) fn metadata(
             None,
             false,
             deadline,
-        )
-        .map(|built| built.captured);
+        )?;
+        return Ok(Built {
+            made,
+            shared_build: None,
+            recorded: false,
+        });
     };
     let call = Shared {
         folder: run.join(METADATA),
@@ -155,7 +178,7 @@ pub(super) fn metadata(
         keeps: |answer| answer.end.exit == Some(0) && !answer.end.killed,
         guard: None,
     };
-    shared(ctx, &call, (None, None), deadline).map(|built| built.made.captured)
+    shared(ctx, &call, (None, None), deadline)
 }
 
 /// `call`, shared through its record. `member` is the target's place in the run's case pool, whose
@@ -184,6 +207,7 @@ fn shared(
         .map(|made| Built {
             made,
             shared_build: None,
+            recorded: false,
         })
     };
     if ctx.invocation.is_empty() {
@@ -239,6 +263,7 @@ fn shared(
                 compiler: cached.compiler.clone(),
             }),
             made: cached,
+            recorded: true,
         });
     }
     let shown = stream.map(|stream| Stream {
@@ -271,6 +296,7 @@ fn shared(
     Ok(Built {
         made,
         shared_build: (is_build && followed_live).then_some(SharedBuild { compiler: None }),
+        recorded: false,
     })
 }
 

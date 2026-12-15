@@ -1,6 +1,6 @@
-//! Cargo's full answer about the workspace, which a command asks for once. Its later processes take
-//! that answer after the wait for the queue, but only while a new call would say the same: each
-//! change here is one that Git does not show, so only the answer's own proof can see it.
+//! Cargo's full answer about the workspace, which a command asks for once. Its later processes and
+//! later commands take that answer, but only while a new call would say the same: each change
+//! here is one that Git does not show, so only the answer's own proof can see it.
 
 use super::busy::Busy;
 use crate::common::cargo::{generate_lockfile, write_crate};
@@ -101,6 +101,18 @@ impl Project {
             .count()
     }
 
+    /// How many times the runner asked Cargo for the workspace's own packages.
+    fn runner_answers(&self) -> usize {
+        let asked = self.noted("asked");
+        let runner = |a: &&String| a.contains("--no-deps") && !a.contains("--offline");
+        asked.iter().filter(runner).count()
+    }
+
+    /// The report and exit of a gate over the checkout's changes.
+    fn gate(&self) -> (Value, i32) {
+        document(&self.fastgate(&["gate", "--json"]).output().unwrap())
+    }
+
     fn fastgate(&self, words: &[&str]) -> Command {
         let mut command = self.sample.kept_command();
         command.args(words).env("PATH", &self.path);
@@ -135,16 +147,54 @@ fn touch(path: &Path) {
 }
 
 #[test]
-fn a_command_asks_for_the_full_answer_once_and_the_next_command_asks_anew() {
+fn a_later_command_takes_the_full_answer_until_a_file_it_rests_on_changes() {
     let project = Project::quiet(ONE);
     let (report, exit) = project.waits(&RUN, || {});
     assert_eq!((exit, project.full_answers()), (0, 1), "{report}");
     assert_eq!(project.noted("ran"), ["alpha"], "{report}");
     project.edit("alpha", "edited again");
-    let gate = project.fastgate(&["gate", "--json"]).output().unwrap();
-    let (report, exit) = document(&gate);
-    assert_eq!((exit, project.full_answers()), (0, 2), "{report}");
+    let (report, exit) = project.gate();
+    assert_eq!(
+        (exit, project.full_answers()),
+        (0, 1),
+        "a source edit: {report}"
+    );
     assert_eq!(project.noted("ran"), ["alpha", "alpha"], "{report}");
+    touch(&project.root().join("Cargo.lock"));
+    project.edit("alpha", "edited once more");
+    // Old enough again that the new answer is kept, so the gate asks once.
+    std::thread::sleep(Duration::from_millis(2100));
+    let (report, exit) = project.gate();
+    assert_eq!(
+        (exit, project.full_answers()),
+        (0, 2),
+        "a lock file: {report}"
+    );
+}
+
+#[test]
+fn a_later_run_takes_its_runners_answer_until_a_file_it_rests_on_changes() {
+    let project = Project::quiet(ONE);
+    let (report, exit) = project.waits(&RUN, || {});
+    assert_eq!((exit, project.runner_answers()), (0, 1), "{report}");
+    project.edit("alpha", "edited again");
+    let (report, exit) = project.gate();
+    assert_eq!(
+        (exit, project.runner_answers()),
+        (0, 1),
+        "a source edit: {report}"
+    );
+    write(
+        project.root(),
+        "crates/alpha/tests/new.rs",
+        "#[test]\nfn new() {}\n",
+    );
+    let (report, exit) = project.gate();
+    assert_eq!(
+        (exit, project.runner_answers()),
+        (0, 2),
+        "a new target: {report}"
+    );
 }
 
 #[test]

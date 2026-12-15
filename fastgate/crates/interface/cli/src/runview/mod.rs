@@ -185,6 +185,32 @@ pub(crate) fn project_id_with(
     })
 }
 
+/// Lets Cargo's answers reach later commands through the project's cache folder in the home, once
+/// a command has made the home. Anything that cannot be opened only leaves Cargo to be asked again.
+pub(crate) fn keep_cargo_answers(
+    loaded: &Loaded,
+    common_dir: impl FnOnce() -> Result<std::path::PathBuf, Failure>,
+) {
+    static KEPT: std::sync::Once = std::sync::Once::new();
+    if KEPT.is_completed() {
+        return;
+    }
+    let Ok(located) = fastgate_store::locate() else {
+        return;
+    };
+    if !located.path.join(fastgate_store::VERSION_FILE).is_file() {
+        return;
+    }
+    let Ok(project) = project_id_with(loaded, common_dir) else {
+        return;
+    };
+    let home = fastgate_store::Home::open(&located);
+    let folder = home.and_then(|home| home.cache_dir(fastgate_store::CacheShare::Cargo, &project));
+    if let Ok((folder, _)) = folder {
+        KEPT.call_once(|| fastgate_lang_rust::cargo::keep_on_disk(folder));
+    }
+}
+
 /// The project's ID and its history open for reading, without creating a home: `None` when there
 /// is no history yet.
 pub(crate) fn history(loaded: &Loaded) -> Result<(ProjectId, Option<Reader>), Failure> {

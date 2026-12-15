@@ -283,6 +283,7 @@ pub(super) fn changed_from(
     tracked: Option<&[String]>,
 ) -> Result<Made, Failure> {
     let _span = fastgate_base::trace::span("selection");
+    crate::runview::keep_cargo_answers(loaded, || Ok(repo.common_dir()?));
     let changes = Changes {
         paths: changed.paths,
         outside: changed.outside,

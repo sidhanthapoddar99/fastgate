@@ -30,10 +30,15 @@ pub(crate) fn quiet_before_now() -> (i64, i64) {
     })
 }
 
-/// Cargo's configs from `cwd` up and in its home, with the files they include. One that is absent
-/// counts as absent, so one that appears shows. `None` when one is newer than `before`.
-pub(crate) fn configs(cwd: &Path, before: (i64, i64)) -> Option<Stamps> {
-    let configs = crate::inputs::cargo_configs_from(cwd, |name| std::env::var_os(name)).ok()?;
+/// Cargo's configs from `cwd` up and in the home that `given` places, with the files they include.
+/// `given` says what a variable holds for Cargo. One that is absent counts as absent, so one that
+/// appears shows. `None` when one is newer than `before`.
+pub(crate) fn configs_with(
+    cwd: &Path,
+    before: (i64, i64),
+    given: impl Fn(&str) -> Option<std::ffi::OsString>,
+) -> Option<Stamps> {
+    let configs = crate::inputs::cargo_configs_from(cwd, given).ok()?;
     configs
         .into_iter()
         .map(|path| or_absent(&path, Some(before)).map(|state| (path, state)))

@@ -49,7 +49,11 @@ from subprocess output. A harness that rejects the flag or exits without a
 verdict leaves the case could-not-run. The flag can be replaced when libtest
 offers a separate stable verdict channel.
 
-Changed selections use Cargo metadata. A leaf edit can build one package, an
+Changed selections use Cargo metadata. fastgate keeps Cargo's answer for each
+checkout at `cache/<project>/cargo` in the home, and a later run takes it
+while Cargo, its configs, every manifest, the lock file and each file that Cargo
+makes a target of by its place are unchanged since before Cargo was asked; anything
+else asks Cargo again. A leaf edit can build one package, an
 integration-test edit can build one named harness, and a shared crate edit can
 build its dependent packages. Changes to manifests or an uncertain mapping keep
 the configured selection. Default Rust runs also run the doctests, in one Cargo
