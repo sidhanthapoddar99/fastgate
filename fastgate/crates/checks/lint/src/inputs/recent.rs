@@ -3,6 +3,7 @@
 #[cfg(target_os = "linux")]
 mod access;
 mod ancestors;
+mod left_out;
 #[cfg(not(target_os = "linux"))]
 mod portable;
 #[cfg(not(target_os = "linux"))]
@@ -12,6 +13,7 @@ mod roots;
 #[cfg(target_os = "linux")]
 use access::Reader;
 pub(crate) use ancestors::Ancestors;
+pub use left_out::LeftOut;
 pub(crate) use roots::{Roots, nearest_package};
 #[cfg(target_os = "linux")]
 use rustix::fd::{AsFd, OwnedFd};
@@ -30,9 +32,7 @@ use std::ffi::{CStr, OsStr};
 use std::io;
 #[cfg(target_os = "linux")]
 use std::os::unix::ffi::OsStrExt;
-#[cfg(target_os = "linux")]
-use std::path::PathBuf;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 #[cfg(target_os = "linux")]
 use std::sync::{
     Mutex,
@@ -46,11 +46,12 @@ pub(crate) struct Window {
     not_before: (i64, i64),
     threads: usize,
     reader: Reader,
+    left_out: LeftOut,
 }
 
 #[cfg(target_os = "linux")]
 impl Window {
-    pub(crate) fn start(threads: usize) -> io::Result<Self> {
+    pub(crate) fn start(threads: usize, left_out: LeftOut) -> io::Result<Self> {
         let clock = ClockId::RealtimeCoarse;
         let now = clock_gettime(clock);
         let tick = clock_getres(clock);
@@ -62,6 +63,7 @@ impl Window {
             ),
             threads,
             reader: Reader::current()?,
+            left_out,
         })
     }
 
@@ -148,6 +150,9 @@ impl Scanner<'_> {
                 return Err(invalid());
             }
             let child = path.join(OsStr::from_bytes(name.to_bytes()));
+            if self.window.left_out.leaves_out(&child) {
+                continue;
+            }
             let meta = at(&child, statat(&fd, name, AtFlags::SYMLINK_NOFOLLOW))?;
             at(&child, self.window.check(&meta))?;
             match FileType::from_raw_mode(meta.st_mode) {
@@ -296,13 +301,38 @@ pub(super) fn changed(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 
-#[cfg(target_os = "linux")]
+/// `result` with `path` in its error, which keeps its kind, so a change still reads as one. An
+/// error that already names a path keeps it, because that one is nearer the cause.
 fn at<T>(path: &Path, result: Result<T, impl Into<io::Error>>) -> io::Result<T> {
     result.map_err(|why| {
         let why = why.into();
-        io::Error::new(why.kind(), format!("{}: {why}", path.display()))
+        if why.get_ref().is_some_and(|inner| inner.is::<At>()) {
+            return why;
+        }
+        let path = path.to_owned();
+        io::Error::new(why.kind(), At { path, why })
     })
 }
+
+/// The path a scan error names, when it names one.
+pub fn failed_at(why: &io::Error) -> Option<&Path> {
+    let at = why.get_ref()?.downcast_ref::<At>()?;
+    Some(&at.path)
+}
+
+#[derive(Debug)]
+struct At {
+    path: PathBuf,
+    why: io::Error,
+}
+
+impl std::fmt::Display for At {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.path.display(), self.why)
+    }
+}
+
+impl std::error::Error for At {}
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests;

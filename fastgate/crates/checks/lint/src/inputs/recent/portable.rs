@@ -1,6 +1,7 @@
-//! Filesystem change checks for native inputs on macOS and Windows.
+//! Filesystem change checks for native inputs on macOS and Windows. The scan leaves out what
+//! `LeftOut` names, as on Linux.
 
-use super::{Roots, changed, invalid, safe};
+use super::{LeftOut, Roots, at, changed, invalid, safe};
 use fastgate_base::fs::file::{self, FileId};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -12,12 +13,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 #[derive(Debug, Deserialize, Serialize)]
 pub(crate) struct Window {
     started: SystemTime,
+    left_out: LeftOut,
 }
 
 impl Window {
-    pub(crate) fn start(_: usize) -> io::Result<Self> {
+    pub(crate) fn start(_: usize, left_out: LeftOut) -> io::Result<Self> {
         Ok(Self {
             started: SystemTime::now(),
+            left_out,
         })
     }
 
@@ -61,6 +64,11 @@ struct Scan<'a> {
 
 impl Scan<'_> {
     fn tree(&mut self, path: &Path, trees: &mut Vec<PathBuf>) -> io::Result<()> {
+        let listed = self.list(path, trees);
+        at(path, listed)
+    }
+
+    fn list(&mut self, path: &Path, trees: &mut Vec<PathBuf>) -> io::Result<()> {
         let path = physical(path)?;
         let directory = fastgate_base::fs::regular::open_plain_dir(&path)?;
         let id = file::id_from_file(&directory)?;
@@ -70,8 +78,9 @@ impl Scan<'_> {
         self.window.check(&directory.metadata()?)?;
         for entry in path.read_dir()? {
             let entry = entry?;
-            if entry.file_name() != ".git" {
-                self.visit(&entry.path(), trees)?;
+            let child = entry.path();
+            if entry.file_name() != ".git" && !self.window.left_out.leaves_out(&child) {
+                self.visit(&child, trees)?;
             }
         }
         if file::id_at(&path)? != id {
@@ -81,6 +90,11 @@ impl Scan<'_> {
     }
 
     fn visit(&mut self, path: &Path, trees: &mut Vec<PathBuf>) -> io::Result<()> {
+        let seen = self.see(path, trees);
+        at(path, seen)
+    }
+
+    fn see(&mut self, path: &Path, trees: &mut Vec<PathBuf>) -> io::Result<()> {
         safe(path)?;
         let meta = path.symlink_metadata()?;
         self.window.check(&meta)?;

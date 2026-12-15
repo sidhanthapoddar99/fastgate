@@ -1,6 +1,7 @@
 //! Bind native inventory paths to the identity of the file and every link used to reach it.
 
 use super::recent::{Ancestors, Roots, Window};
+pub use super::recent::{LeftOut, failed_at};
 use fastgate_base::fs::{file, inspect};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -21,8 +22,6 @@ pub struct FileReceipt {
     roots: Roots,
     ancestors: Ancestors,
     window: Option<Window>,
-    /// A check took the version an earlier check's probe gave.
-    kept_version: bool,
     /// What the window said, from the first check of it: whether it met a FIFO. That check comes
     /// once every tool has ended and before any pass is kept, and anything added after it drops
     /// the answer.
@@ -119,13 +118,6 @@ impl FileReceipt {
         self.files.is_empty() && self.window.is_none()
     }
 
-    /// Whether a check took the version an earlier check's probe gave. The scan window is then
-    /// the only guard for a file that version comes from and no receipt binds, so a window that
-    /// could not be read at all must fail the command.
-    pub fn used_kept_version(&self) -> bool {
-        self.kept_version
-    }
-
     /// One digest of every bound name with its kind and identity, the facts `verify` compares.
     pub(crate) fn digest(&self) -> [u8; 32] {
         let mut digest = Sha256::new();
@@ -149,17 +141,20 @@ pub struct FileReceipts {
 }
 
 impl FileReceipts {
+    /// Starts the one scan window of a command over the checkout at `root`, which leaves out
+    /// what `left_out` names.
     pub fn start_scan(
         &self,
         root: &Path,
         threads: usize,
+        left_out: LeftOut,
         closed_scratch: impl FnOnce() -> BTreeSet<PathBuf>,
     ) -> io::Result<()> {
         let mut roots = Roots::default();
         roots.tree(root.to_owned());
         let mut ancestors = Ancestors::default();
         ancestors.record(&roots)?;
-        let window = Window::start(threads)?;
+        let window = Window::start(threads, left_out)?;
         roots.closed_scratch = closed_scratch();
         self.add(FileReceipt {
             roots,
@@ -217,7 +212,6 @@ impl FileReceipts {
         all.ancestors.add(receipt.ancestors)?;
         all.roots.add(receipt.roots);
         all.files.extend(receipt.files);
-        all.kept_version |= receipt.kept_version;
         Ok(())
     }
 
@@ -241,10 +235,10 @@ impl FileReceipts {
     /// command, to a file the version comes from that no launch receipt binds, such as a Python
     /// package's own version module.
     pub(crate) fn seen_version(&self, key: &[u8; 32]) -> Option<String> {
-        let mut all = self.all.lock().ok().filter(|all| all.window.is_some())?;
-        let seen = self.versions.lock().ok()?.get(key).cloned()?;
-        all.kept_version = true;
-        Some(seen)
+        if !self.all.lock().is_ok_and(|all| all.window.is_some()) {
+            return None;
+        }
+        self.versions.lock().ok()?.get(key).cloned()
     }
 
     /// Keeps the version the probe `key` names gave, while the scan window runs.

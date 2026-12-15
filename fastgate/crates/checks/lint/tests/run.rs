@@ -2,7 +2,7 @@
 
 use crate::common::{Project, codes, run_one};
 use fastgate_diag::findings::{Status, UnitResult};
-use fastgate_lint::inputs::receipt::{FileReceipt, FileReceipts};
+use fastgate_lint::inputs::receipt::{FileReceipt, FileReceipts, LeftOut};
 use fastgate_lint::{Control, Ctx};
 use fastgate_workspace::check::{Tool, Unit};
 use std::collections::BTreeSet;
@@ -113,8 +113,9 @@ fn in_one_command(p: &Project, units: &[&Unit], receipts: &FileReceipts) -> Vec<
 
 fn scanning(p: &Project) -> FileReceipts {
     let receipts = FileReceipts::default();
+    let none = LeftOut::default();
     receipts
-        .start_scan(p.root(), 1, BTreeSet::new)
+        .start_scan(p.root(), 1, none, BTreeSet::new)
         .expect("a scan window");
     receipts
 }
@@ -133,11 +134,6 @@ fn units_of_one_tool_in_one_command_ask_its_version_once() {
         assert_eq!(result.version.as_deref(), Some("0.17.6"));
     }
     assert_eq!(probes(&p), 1, "{}", p.calls());
-    let receipt = receipts.finish().expect("the command's receipt");
-    assert!(
-        receipt.used_kept_version(),
-        "the second unit leans on the window"
-    );
 }
 
 /// The command's receipts refuse the second identity of the tool, and the new tool is asked
@@ -171,7 +167,6 @@ fn without_a_scan_window_each_unit_asks_its_tool() {
     let results = in_one_command(&p, &[&first, &second], &receipts);
     assert!(results.iter().all(|r| r.status() == Status::Passed));
     assert_eq!(probes(&p), 2, "{}", p.calls());
-    assert!(!receipts.finish().expect("receipt").used_kept_version());
 }
 
 #[test]

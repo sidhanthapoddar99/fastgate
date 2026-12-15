@@ -331,7 +331,7 @@
               ]
             }
           },
-          "description": "File and folder names to leave out of every key, such as a report that a test writes. A path\nthat Git tracks and an input that a target names in full still count.",
+          "description": "File and folder names to leave out of every key, such as a report that a test writes, and\nout of the scan by which lint and typecheck see a file change while they check, such as a\ndatabase volume that no check reads. A path that Git tracks and an input that a target names\nin full still count.",
           "default": []
         },
         "strip-session-env": {

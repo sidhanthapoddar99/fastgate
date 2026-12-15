@@ -147,8 +147,10 @@ pub struct CacheSection {
     /// With git-ignore off, still skip the built-in list of Git-ignored directories in owner rules.
     #[serde(default = "default_excludes")]
     pub default_excludes: Sourced<bool>,
-    /// File and folder names to leave out of every key, such as a report that a test writes. A path
-    /// that Git tracks and an input that a target names in full still count.
+    /// File and folder names to leave out of every key, such as a report that a test writes, and
+    /// out of the scan by which lint and typecheck see a file change while they check, such as a
+    /// database volume that no check reads. A path that Git tracks and an input that a target names
+    /// in full still count.
     #[serde(default)]
     #[cfg_attr(feature = "schema", schemars(extend("items" = {"type": "string", "pattern": r"^[^/\\*?\[\]{}\x00]+$", "not": {"enum": [".", ".."]}})))]
     pub exclude: Vec<Sourced<String>>,
@@ -185,6 +187,15 @@ pub enum EnvMode {
     Inherit,
     /// Forward only declared variables (`env` and `pass-env`) and the built-in tool list.
     Strict,
+}
+
+impl CacheSection {
+    /// Whether `exclude` takes `name`: one literal file or folder name.
+    pub fn takes_exclusion(name: &str) -> bool {
+        !name.is_empty()
+            && !matches!(name, "." | "..")
+            && !name.contains(['/', '\\', '*', '?', '[', ']', '{', '}', '\0'])
+    }
 }
 
 impl Default for CacheSection {

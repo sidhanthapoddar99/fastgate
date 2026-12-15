@@ -8,6 +8,7 @@ use crate::commands::native_check::{
 use crate::frame::spec::{Failure, Outcome};
 use fastgate_diag::findings::UnitResult;
 use fastgate_exec::process::capture::Session;
+use fastgate_lint::inputs::receipt::LeftOut;
 use fastgate_lint::{Control, Job, run_jobs};
 use fastgate_queue::Lease;
 use fastgate_workspace::check::Tool;
@@ -113,12 +114,16 @@ pub(in crate::commands::native_check) fn check(
             ..Control::default()
         },
     );
-    let scan_start = observed
-        .receipts
-        .start_scan(&loaded.root, threads, || {
-            cargo_test_scratch(&loaded.root, repo, pick, &jobs)
-        })
-        .err();
+    // A unit that runs unwatched could keep a pass over an edit made while it ran.
+    let start = |left_out| {
+        observed
+            .receipts
+            .start_scan(&loaded.root, threads, left_out, || {
+                cargo_test_scratch(&loaded.root, repo, pick, &jobs)
+            })
+    };
+    let started = left_out(loaded, pick).and_then(start);
+    started.map_err(|why| super::super::scan_failed(&why, loaded, pick))?;
     let scheduled = schedule::run(&jobs, (home, project), |job| {
         let capped = loaded
             .config
@@ -139,26 +144,24 @@ pub(in crate::commands::native_check) fn check(
     }
     // A pass is kept only once the files every tool read are known to have held still until the
     // tools ended. A failure here gives the command FG9013 and keeps nothing.
-    let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded);
+    let verify = |receipt: &mut _| super::super::verify_receipt(receipt, loaded, pick);
     let held = observed.receipts.check(verify);
-    // A window that could not be read, with no change seen, only warns, and the starter says so
-    // at the command's end.
-    let _unread = held.map_err(|why| super::super::scan_failed(&why, loaded))??;
+    held.map_err(|why| super::super::scan_failed(&why, loaded, pick))??;
     let settled = settle(answers, &fresh);
     if let Some(ground) = ground.as_ref().filter(|_| !answered.is_empty()) {
         ground.look_again(&mut answered);
     }
     let units = [fresh.clone(), shared, answered].concat();
-    let outcome = report(units, &scheduled.skipped, settled)
-        .diagnostics(scheduled.warnings)
-        .diagnostics(scan_start.map(|why| {
-            let redactor = fastgate_run::session::run_redactor(&loaded.config, None);
-            fastgate_diag::Diagnostic::warning(
-                &fastgate_diag::codes::home::HOME_IO,
-                redactor.apply(&super::super::scan_refusal(&why)),
-            )
-        }));
+    let outcome = report(units, &scheduled.skipped, settled).diagnostics(scheduled.warnings);
     Ok(Checked { outcome, fresh })
+}
+
+/// What the scan leaves out: each name `[cache] exclude` lists, unless Git tracks that path or
+/// something below it.
+fn left_out(loaded: &Loaded, pick: &Pick) -> std::io::Result<LeftOut> {
+    let names = loaded.project.cache.exclude.iter();
+    let names = names.map(|name| name.value.clone()).collect();
+    LeftOut::new(&loaded.root, names, &pick.tracked)
 }
 
 fn cargo_test_scratch(

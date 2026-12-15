@@ -66,9 +66,8 @@ pub(in crate::commands) fn borrowed_rung(
     }
 
     let mut evidence = observed.finish()?;
-    let warning = verify_receipt(&mut evidence.live, loaded)?;
-    if warning.is_none()
-        && evidence.live.has_window()
+    verify_receipt(&mut evidence.live, loaded, pick)?;
+    if evidence.live.has_window()
         && let Some((binding, clippy)) = binding.zip(clippy)
     {
         clippy.remember(binding, evidence.live, fresh);
@@ -80,5 +79,5 @@ pub(in crate::commands) fn borrowed_rung(
             .collect::<std::collections::BTreeMap<_, _>>();
         report = report.field("shared_clippy", aliases);
     }
-    Ok(report.diagnostics(warning))
+    Ok(report)
 }

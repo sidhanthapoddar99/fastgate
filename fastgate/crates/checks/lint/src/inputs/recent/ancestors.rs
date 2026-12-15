@@ -1,6 +1,6 @@
 //! Bind the directories and names used to resolve scanned inputs.
 
-use super::{Roots, Window, changed, invalid, safe};
+use super::{Roots, Window, at, changed, invalid, safe};
 use fastgate_base::fs::file;
 #[cfg(target_os = "linux")]
 use rustix::fs::{AtFlags, CWD, FileType, Stat, statat};
@@ -47,7 +47,8 @@ impl Ancestors {
             if self.directories.contains_key(path) {
                 break;
             }
-            self.directories.insert(path.to_owned(), directory(path)?);
+            self.directories
+                .insert(path.to_owned(), at(path, directory(path))?);
             let languages = crate::language::all().flat_map(|language| language.resolution_names());
             for name in crate::tools::resolution_names().chain(languages) {
                 self.record_name(path.join(name))?;
@@ -58,7 +59,7 @@ impl Ancestors {
 
     fn record_name(&mut self, name: PathBuf) -> io::Result<()> {
         if let std::collections::btree_map::Entry::Vacant(entry) = self.names.entry(name) {
-            let before = observe(entry.key(), None)?;
+            let before = at(entry.key(), observe(entry.key(), None))?;
             entry.insert(before);
         }
         Ok(())
@@ -66,12 +67,12 @@ impl Ancestors {
 
     pub(crate) fn verify(&self, window: &Window) -> io::Result<()> {
         for (path, id) in &self.directories {
-            if directory(path)? != *id {
+            if at(path, directory(path))? != *id {
                 return Err(changed("a native input ancestor changed during the check"));
             }
         }
         for (path, before) in &self.names {
-            if observe(path, Some(window))? != *before {
+            if at(path, observe(path, Some(window)))? != *before {
                 return Err(changed(
                     "a native input resolution name changed during the check",
                 ));
@@ -228,6 +229,7 @@ mod tests {
             not_before: (i64::MAX, 0),
             threads: 1,
             reader: Reader::current()?,
+            left_out: crate::inputs::recent::LeftOut::default(),
         })
     }
 

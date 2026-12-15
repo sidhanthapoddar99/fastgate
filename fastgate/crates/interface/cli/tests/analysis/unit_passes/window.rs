@@ -1,7 +1,9 @@
-//! A check whose scan window saw a change keeps no pass, even when the changed file is one no key
+//! A check whose scan window fails keeps no pass, even when the file that failed it is one no key
 //! holds.
 
 use super::Project;
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
 
 /// Checks `py` once, and expects FG9013 for the reason `cause` names.
 #[track_caller]
@@ -22,4 +24,11 @@ fn a_check_that_ends_fg9013_leaves_no_pass_for_the_next_one() {
     refused(&project, "changed");
     project.write(".git/during", "true\n");
     project.settled("py", "the window failed");
+
+    let log = project.root().join("out/log");
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o000)).unwrap();
+    project.write("app/a.py", "a = 3\n");
+    refused(&project, "permission denied");
+    fs::set_permissions(&log, fs::Permissions::from_mode(0o644)).unwrap();
+    project.settled("py", "the window could not be read");
 }

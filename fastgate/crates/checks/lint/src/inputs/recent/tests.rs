@@ -1,6 +1,109 @@
 use super::*;
 use std::fs::{self, File, Permissions};
+use std::io::Write;
 use std::os::unix::fs::{PermissionsExt, symlink};
+
+/// The later of a stat's change and write times.
+fn stamp(stat: &Stat) -> (i64, i64) {
+    (stat.st_mtime, stat.st_mtime_nsec as i64).max((stat.st_ctime, stat.st_ctime_nsec as i64))
+}
+
+/// A window start just after every stamp `paths` carry. A file's stamp can be later than a coarse
+/// clock reading taken after the change, so the stamps themselves set the start.
+fn after_the_stamps_of(paths: &[&Path]) -> (i64, i64) {
+    let latest = paths
+        .iter()
+        .map(|path| stamp(&statat(CWD, *path, AtFlags::SYMLINK_NOFOLLOW).unwrap()))
+        .max()
+        .unwrap();
+    match latest {
+        (seconds, 999_999_999) => (seconds + 1, 0),
+        (seconds, nanos) => (seconds, nanos + 1),
+    }
+}
+
+/// A window from `not_before` that leaves out `left_out`.
+fn window(not_before: (i64, i64), left_out: LeftOut) -> Window {
+    Window {
+        not_before,
+        threads: 2,
+        reader: Reader::current().unwrap(),
+        left_out,
+    }
+}
+
+/// `names` left out below `project`, where Git tracks `tracked`.
+fn declared(project: &Path, names: &[&str], tracked: &[&str]) -> LeftOut {
+    let names = names.iter().map(|name| (*name).to_owned()).collect();
+    let tracked: Vec<_> = tracked.iter().map(|path| (*path).to_owned()).collect();
+    LeftOut::new(project, names, &tracked).unwrap()
+}
+
+#[test]
+fn a_declared_folder_is_left_out_while_a_file_in_it_changes_unless_git_tracks_something_in_it() {
+    let project = tempfile::tempdir().unwrap();
+    let project = project.path().canonicalize().unwrap();
+    let volume = project.join("pgdata");
+    fs::create_dir_all(volume.join("base")).unwrap();
+    let file = volume.join("base/data");
+    let mut data = File::create(&file).unwrap();
+    let not_before = after_the_stamps_of(&[&project, &volume, &volume.join("base"), &file]);
+    // The database writes until its file's stamp falls inside the window.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut written = false;
+    while !written && std::time::Instant::now() < deadline {
+        data.write_all(b"rows").unwrap();
+        written = stamp(&fstat(&data).unwrap()) >= not_before;
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(written, "the file changed inside the window");
+    let mut roots = Roots::default();
+    roots.tree(project.clone());
+    let left_out = declared(&project, &["pgdata"], &[]);
+    assert!(!window(not_before, left_out).verify(&roots).unwrap());
+    let tracked = declared(&project, &["pgdata"], &["pgdata/README"]);
+    let error = window(not_before, tracked).verify(&roots).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+    assert_eq!(failed_at(&error), Some(file.as_path()));
+}
+
+#[test]
+fn a_declared_name_cannot_hide_a_direct_or_linked_input() {
+    let project = tempfile::tempdir().unwrap();
+    let closed = project.path().join("volumes/private");
+    fs::create_dir_all(&closed).unwrap();
+    let directory = File::open(&closed).unwrap();
+    let original = directory.metadata().unwrap().permissions();
+    directory
+        .set_permissions(Permissions::from_mode(0o000))
+        .unwrap();
+    if open_directory(CWD, &closed).is_ok() {
+        // This user has permission to read through the closed mode.
+        directory.set_permissions(original).unwrap();
+        return;
+    }
+    let mut roots = Roots::default();
+    roots.tree(project.path().to_owned());
+    let undeclared = window((i64::MAX, 0), LeftOut::default()).verify(&roots);
+    let left_out = window((i64::MAX, 0), declared(project.path(), &["private"], &[]));
+    let incidental = left_out.verify(&roots);
+    let link = project.path().join("input-link");
+    symlink(&closed, link).unwrap();
+    let linked = left_out.verify(&roots);
+    roots.tree(closed);
+    let direct = left_out.verify(&roots);
+    directory.set_permissions(original).unwrap();
+
+    assert!(!incidental.unwrap());
+    for error in [
+        undeclared.unwrap_err(),
+        linked.unwrap_err(),
+        direct.unwrap_err(),
+    ] {
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(error.to_string().contains("volumes/private"));
+    }
+}
 
 #[test]
 fn closed_cargo_scratch_cannot_hide_a_direct_or_linked_input() {
@@ -25,6 +128,7 @@ fn closed_cargo_scratch_cannot_hide_a_direct_or_linked_input() {
         not_before: (i64::MAX, 0),
         threads: 2,
         reader: Reader::current().unwrap(),
+        left_out: LeftOut::default(),
     };
     let incidental = window.verify(&roots);
     let link = project.path().join("input-link");
@@ -58,6 +162,7 @@ fn searchable_cargo_scratch_can_hide_a_named_input() {
         not_before: (i64::MAX, 0),
         threads: 2,
         reader: Reader::current().unwrap(),
+        left_out: LeftOut::default(),
     };
 
     directory
@@ -103,6 +208,7 @@ fn closed_cargo_scratch_directories_still_observe_the_window() {
         not_before: (cutoff.as_secs().try_into().unwrap(), 0),
         threads: 2,
         reader: Reader::current().unwrap(),
+        left_out: LeftOut::default(),
     };
     let result = window.verify(&roots);
     directory.set_permissions(original).unwrap();
@@ -122,6 +228,7 @@ fn a_stable_dangling_link_supplies_no_input_but_a_missing_root_is_an_error() {
         not_before: (i64::MAX, 0),
         threads: 2,
         reader: Reader::current().unwrap(),
+        left_out: LeftOut::default(),
     };
     window.verify(&roots).unwrap();
     roots.tree(link);
@@ -158,6 +265,7 @@ fn a_temporary_creation_beside_a_dangling_link_changes_its_scanned_namespace() {
         not_before: threshold,
         threads: 2,
         reader: Reader::current().unwrap(),
+        left_out: LeftOut::default(),
     };
     assert!(window.verify(&roots).is_err());
 }

@@ -36,10 +36,9 @@ pub(super) fn execute(
     if ctx.run_worker.is_some() {
         return Ok((report, receipt));
     }
-    let mut warnings: Vec<_> = verify_receipt(&mut receipt.live, &loaded)?
-        .into_iter()
-        .collect();
-    if report.exit_code(ctx.json) == 0 && warnings.is_empty() {
+    verify_receipt(&mut receipt.live, &loaded, &pick)?;
+    let mut warnings = Vec::new();
+    if report.exit_code(ctx.json) == 0 {
         warnings.extend(measured.and_then(super::history::Pending::record));
     }
     let report = worker::warnings(report, ctx.json, warnings)?;

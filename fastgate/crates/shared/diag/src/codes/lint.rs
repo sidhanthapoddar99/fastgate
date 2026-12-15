@@ -98,7 +98,12 @@ pub const INPUT_CHANGED: Code = Code {
     title: "a file the check read changed while it ran",
     explain: "fastgate compares file metadata before and after a check. A tracked file, selected \
 untracked file, or checker configuration changed during the run, so the check has no verdict for \
-the current files. Stop the edits and run the check again.",
+the current files. Stop the edits and run the check again. When the cause says permission denied, \
+a file or folder the check reads could not be read, Git-ignored ones included, so no change could be \
+ruled out: give the user that runs fastgate read access to it, or, if no check reads it, list its \
+name in `[cache] exclude`, such as `exclude = [\"pgdata\"]` under `[cache]` for a database volume. \
+The scan leaves out a listed name below the checkout, as every key does, unless Git tracks that \
+path or something below it.",
     next: Some("fastgate config show"),
 };
 

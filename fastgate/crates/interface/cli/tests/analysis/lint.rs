@@ -1,7 +1,7 @@
 //! The public changed-only check through Git, the queue and the native report parser.
 
 mod fifo;
-mod kept_version;
+mod scan_window;
 mod sizing;
 
 use crate::common;
@@ -835,7 +835,7 @@ exec sh "$@"
 }
 
 #[test]
-fn a_stably_unreadable_scan_leaf_preserves_the_lint_verdict() {
+fn a_stably_unreadable_scan_leaf_gives_the_lint_no_verdict() {
     use std::os::unix::fs::PermissionsExt;
 
     for linked in [false, true] {
@@ -854,12 +854,13 @@ fn a_stably_unreadable_scan_leaf_preserves_the_lint_verdict() {
         fs::set_permissions(&target, fs::Permissions::from_mode(0o000)).unwrap();
         fs::write(root.join("app/a.py"), "edited\n").unwrap();
         let (doc, out) = sample.json(&["lint", "python"]);
-        assert_eq!(code(&out), 1, "{doc}");
-        assert_eq!(doc["units"][0]["status"], "failed", "{doc}");
+        assert_eq!(code(&out), 3, "{doc}");
+        assert!(doc.to_string().contains("FG9013"), "{doc}");
         assert!(
             doc.to_string().contains("scan refused: permission denied"),
             "{doc}"
         );
+        assert!(doc.to_string().contains("Git ignores"), "{doc}");
         assert!(doc.to_string().contains(target.to_str().unwrap()), "{doc}");
     }
 }

@@ -1,5 +1,6 @@
 //! Check each layer's path syntax. The effective layer later resolves the filesystem links.
 
+use crate::config::CacheSection;
 use crate::config::load::path;
 use crate::config::tree::{Node, Value, join_index, join_key};
 use crate::select::{Pattern, matcher::PatternSet};
@@ -118,13 +119,10 @@ fn check_value(node: &Node, key: &str, kind: Kind, faults: &mut Vec<Diagnostic>)
 
 fn syntax(text: &str, kind: Kind) -> Result<(), String> {
     if matches!(kind, Kind::FolderName) {
-        return if text.is_empty()
-            || matches!(text, "." | "..")
-            || text.contains(['/', '\\', '*', '?', '[', ']', '{', '}', '\0'])
-        {
-            Err("a cache exclusion must be one literal directory name".into())
-        } else {
+        return if CacheSection::takes_exclusion(text) {
             Ok(())
+        } else {
+            Err("a cache exclusion must be one literal directory name".into())
         };
     }
     path::validate(text).map_err(str::to_owned)?;

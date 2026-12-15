@@ -96,6 +96,7 @@ One file does not count: the file that this command's own output goes to, as in 
 | files that no test reads, such as docs | a rule with `ignore = true`. A target that names such a file in `reads` still counts it |
 | files outside its packages that no Rust test reads | a reads table, § The reads table |
 | a file or folder name that tests or editors write, and that Git does not track | `[cache] exclude = ["report.xml"]` |
+| a folder that no check reads, but that lint or typecheck cannot read or that changes while they check, such as a database volume | `[cache] exclude = ["pgdata"]`. Their scan for edits during the check then leaves it out too, unless Git tracks something in it |
 | credential files | `[cache] exclude = [".env"]` |
 
 fastgate never opens a `.env` file. A tracked, unchanged one counts by Git's ID of its content. Any other one counts by path, size and time, so another worktree runs the target again until `exclude` names it.
