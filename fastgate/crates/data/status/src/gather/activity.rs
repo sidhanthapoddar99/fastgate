@@ -53,7 +53,10 @@ impl Reader {
     pub(super) fn part(&self) -> Part<Activity> {
         match self.stored.as_ref().map(|s| &s.read) {
             Some(Ok(Some(Some(read)))) => Part::Read(read.activity.clone()),
-            Some(Ok(_)) => Part::None {
+            Some(Ok(Some(None))) => Part::Unknown {
+                why: super::commands::OLDER_STORE.into(),
+            },
+            Some(Ok(None)) => Part::None {
                 why: "no runs yet: the store holds no commands".into(),
             },
             Some(Err(why)) => Part::Unknown { why: why.clone() },

@@ -27,6 +27,40 @@ fn the_case_lists_say_why_they_were_not_read_until_a_view_wants_them() {
     assert_eq!(why(&g), "not read yet");
 }
 
+/// A store that an older fastgate wrote last may still hold commands in its own layout, so its
+/// commands and their sums are unknown, with the reason, and never zero runs.
+#[test]
+fn a_store_older_than_the_kept_commands_says_unknown_and_why() {
+    use fastgate_analytics::store::MIGRATIONS;
+    let home = tempfile::tempdir().expect("temp");
+    let path = fastgate_store::Area::Store.path(home.path());
+    std::fs::create_dir_all(path.parent().expect("a folder")).expect("the store's folder");
+    // Schema 9 is the first that keeps commands.
+    let before = MIGRATIONS
+        .iter()
+        .position(|m| m.version == 9)
+        .expect("the commands step");
+    drop(fastgate_analytics::Store::open_at(&path, &MIGRATIONS[..before]).expect("a store"));
+    let mut g = Gatherer::new(Setup {
+        home: Ok(home.path().to_owned()),
+        ..setup()
+    });
+    g.capabilities = Some(Vec::new());
+    g.want_activity(true);
+    let status = g.first();
+    let commands = status.commands.as_ref().expect("the commands part");
+    assert_eq!(unknown_why(commands), Some(commands::OLDER_STORE));
+    assert_eq!(unknown_why(&status.activity), Some(commands::OLDER_STORE));
+}
+
+/// The reason of a part that is unknown, `None` for any other part.
+fn unknown_why<T>(part: &Part<T>) -> Option<&str> {
+    match part {
+        Part::Unknown { why } => Some(why),
+        _ => None,
+    }
+}
+
 #[test]
 fn the_activity_is_read_only_while_a_view_wants_it_and_then_stays() {
     let home = tempfile::tempdir().expect("temp");

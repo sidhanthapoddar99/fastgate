@@ -7,6 +7,10 @@ use crate::stored::{Stamp, Stored};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+/// Why the kept commands are unknown when an older fastgate wrote the store last.
+pub(crate) const OLDER_STORE: &str = "an older fastgate wrote the store last, so its kept commands are read once this \
+     version has recorded a command";
+
 #[derive(Default)]
 pub(super) struct Reader(Option<Stored<Read>>);
 
@@ -37,7 +41,7 @@ impl Reader {
 
     /// When the oldest kept command started.
     pub(super) fn oldest_ms(&self) -> Option<i64> {
-        self.kept()?.commands.oldest_ms
+        self.kept()?.commands.as_ref()?.oldest_ms
     }
 
     pub(super) fn disks(&self) -> Kept<'_> {
@@ -50,7 +54,13 @@ impl Reader {
 
     pub(super) fn part(&self) -> Part<Commands> {
         match self.0.as_ref().map(|stored| &stored.read) {
-            Some(Ok(Some(read))) => Part::Read(read.commands.clone()),
+            Some(Ok(Some(Read {
+                commands: Some(commands),
+                ..
+            }))) => Part::Read(commands.clone()),
+            Some(Ok(Some(Read { commands: None, .. }))) => Part::Unknown {
+                why: OLDER_STORE.into(),
+            },
             Some(Ok(None)) => Part::None {
                 why: "no runs yet: the store holds no commands".into(),
             },
