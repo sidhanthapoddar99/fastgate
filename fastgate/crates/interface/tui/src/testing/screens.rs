@@ -45,7 +45,7 @@ pub(crate) fn committed(file: &str, screens: &[(String, String)]) {
     );
 }
 
-/// Draws what these keys show, at every size and in the six themes, with 24-bit colour, with 256
+/// Draws what these keys show, at every size and in the nine themes, with 24-bit colour, with 256
 /// colours and with none. It fails when drawing panics, when a page gives more than it has room
 /// for, when a word is too faint to read, or when nothing says that the parts are unknown.
 pub(crate) fn fits(doc: &Status, keys: &str) {

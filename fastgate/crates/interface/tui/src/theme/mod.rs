@@ -111,6 +111,9 @@ impl Theme {
             Scheme::Green => &palettes::GREEN,
             Scheme::Dark => &palettes::DARK,
             Scheme::Grey => &palettes::GREY,
+            Scheme::Onyx => &palettes::ONYX,
+            Scheme::Abyss => &palettes::ABYSS,
+            Scheme::Ember => &palettes::EMBER,
         }
     }
 

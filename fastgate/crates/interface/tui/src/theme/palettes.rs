@@ -145,3 +145,75 @@ pub(super) const GREY: Palette = Palette {
         Shade((160, 160, 160), 247),
     ],
 };
+
+/// Silver on pure black: the brightest words need attention, and the signs keep their hue.
+pub(super) const ONYX: Palette = Palette {
+    bg: (0, 0, 0),
+    raised: Shade((38, 38, 38), 235),
+    panel: Shade((10, 10, 10), 232),
+    border: Shade((56, 56, 56), 237),
+    text: (228, 228, 228),
+    dim: (160, 160, 160),
+    faint: (100, 100, 100),
+    accent: (255, 255, 255),
+    ok: (110, 230, 190),
+    warn: (236, 200, 80),
+    bad: (240, 90, 80),
+    info: (120, 176, 232),
+    measure: Shade((150, 160, 176), 247),
+    phases: [
+        Shade((150, 146, 170), 247),
+        Shade((222, 214, 250), 189),
+        Shade((150, 130, 240), 105),
+        Shade((196, 184, 255), 183),
+        Shade((176, 170, 214), 146),
+    ],
+};
+
+/// Cyan on pure black.
+pub(super) const ABYSS: Palette = Palette {
+    bg: (0, 0, 0),
+    raised: Shade((18, 34, 50), 235),
+    panel: Shade((6, 10, 16), 232),
+    border: Shade((30, 52, 74), 236),
+    text: (214, 228, 242),
+    dim: (140, 162, 186),
+    faint: (84, 102, 124),
+    accent: (64, 220, 255),
+    ok: (150, 232, 150),
+    warn: (240, 204, 96),
+    bad: (255, 104, 120),
+    info: (120, 150, 255),
+    measure: Shade((96, 150, 200), 68),
+    phases: [
+        Shade((156, 146, 160), 247),
+        Shade((236, 214, 244), 225),
+        Shade((196, 128, 224), 176),
+        Shade((226, 184, 242), 183),
+        Shade((204, 180, 214), 182),
+    ],
+};
+
+/// Orange on pure black.
+pub(super) const EMBER: Palette = Palette {
+    bg: (0, 0, 0),
+    raised: Shade((46, 34, 26), 235),
+    panel: Shade((14, 10, 8), 232),
+    border: Shade((70, 52, 40), 237),
+    text: (238, 228, 216),
+    dim: (172, 156, 140),
+    faint: (112, 100, 88),
+    accent: (255, 150, 64),
+    ok: (90, 224, 200),
+    warn: (246, 214, 92),
+    bad: (230, 80, 100),
+    info: (120, 184, 236),
+    measure: Shade((196, 150, 110), 173),
+    phases: [
+        Shade((140, 150, 162), 246),
+        Shade((204, 228, 252), 189),
+        Shade((80, 164, 236), 75),
+        Shade((160, 206, 255), 153),
+        Shade((166, 192, 218), 146),
+    ],
+};

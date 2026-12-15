@@ -9,7 +9,7 @@ use ratatui::text::{Line, Span};
 
 const NAME: u16 = 14;
 
-/// `violet, 1 of 6`.
+/// `violet, 1 of 9`.
 pub(super) fn value(cx: &Cx<'_>) -> String {
     let scheme = cx.theme.scheme;
     let at = Scheme::ALL.iter().position(|s| *s == scheme).unwrap_or(0);

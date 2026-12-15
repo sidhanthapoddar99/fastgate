@@ -24,7 +24,7 @@ pub(super) const WORDS: &[(&str, &str)] = &[
     ),
     (
         "Theme",
-        "On its row, Enter steps through six themes and keeps your choice. With NO_COLOR set \
+        "On its row, Enter steps through nine themes and keeps your choice. With NO_COLOR set \
          the view has no colour.",
     ),
 ];

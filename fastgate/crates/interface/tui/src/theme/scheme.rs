@@ -8,16 +8,22 @@ pub enum Scheme {
     Green,
     Dark,
     Grey,
+    Onyx,
+    Abyss,
+    Ember,
     Terminal,
 }
 
 impl Scheme {
-    pub const ALL: [Scheme; 6] = [
+    pub const ALL: [Scheme; 9] = [
         Self::Violet,
         Self::Blue,
         Self::Green,
         Self::Dark,
         Self::Grey,
+        Self::Onyx,
+        Self::Abyss,
+        Self::Ember,
         Self::Terminal,
     ];
 
@@ -29,6 +35,9 @@ impl Scheme {
             Self::Green => "green",
             Self::Dark => "dark",
             Self::Grey => "grey",
+            Self::Onyx => "onyx",
+            Self::Abyss => "abyss",
+            Self::Ember => "ember",
             Self::Terminal => "terminal",
         }
     }
@@ -41,6 +50,9 @@ impl Scheme {
             Self::Green => "green on dark teal",
             Self::Dark => "amber on true black",
             Self::Grey => "greyscale, no colour at all",
+            Self::Onyx => "silver on pure black",
+            Self::Abyss => "cyan on pure black",
+            Self::Ember => "orange on pure black",
             Self::Terminal => "your terminal's own 16 colours",
         }
     }

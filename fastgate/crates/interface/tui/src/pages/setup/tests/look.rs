@@ -8,13 +8,18 @@ use crate::theme::Scheme;
 const THEME: &str = "down down down down down";
 
 #[test]
-fn enter_steps_through_the_six_themes_and_back_on_its_own_row() {
+fn enter_steps_through_the_nine_themes_and_back_on_its_own_row() {
     let mut stage = stage(story(), THEME, 120, 40);
     let mut seen = Vec::new();
-    for _ in 0..6 {
+    for _ in 0..Scheme::ALL.len() {
         seen.push(stage.app().theme.scheme.name());
         let shown = stage.screen(120, 40);
-        let name = format!("{}, {} of 6", seen[seen.len() - 1], seen.len());
+        let name = format!(
+            "{}, {} of {}",
+            seen[seen.len() - 1],
+            seen.len(),
+            Scheme::ALL.len()
+        );
         assert!(shown.contains(&format!("▌{name}")), "{shown}");
         assert!(shown.contains("Enter change theme"), "{shown}");
         stage.press("enter");
@@ -40,7 +45,7 @@ fn the_theme_row_shows_a_sample_and_says_when_no_colour_can_show() {
     for width in [80, 120] {
         let shown = stage(story(), "", width, 24).screen(width, 24);
         assert!(
-            line(&shown, "violet, 1 of 6").contains("✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒"),
+            line(&shown, "violet, 1 of 9").contains("✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒"),
             "{shown}"
         );
     }
@@ -51,7 +56,7 @@ fn the_theme_row_shows_a_sample_and_says_when_no_colour_can_show() {
     let shown = plain.screen(120, 40);
     // Beside the detail the row has no room for the words, and the detail says them.
     assert!(
-        shown.contains("blue, 2 of 6") && shown.contains("because NO_COLOR is set"),
+        shown.contains("blue, 2 of 9") && shown.contains("because NO_COLOR is set"),
         "{shown}"
     );
     let wide = plain.screen(200, 50);
