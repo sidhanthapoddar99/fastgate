@@ -184,7 +184,7 @@ impl Reader<'_> {
         let PassInputs {
             mut folders,
             packages,
-            files,
+            mut files,
             mut facts,
             python,
             ignored,
@@ -202,7 +202,7 @@ impl Reader<'_> {
         let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
         let table = self.reads.filter(|_| check.is_none() && auto);
         let kind = (&run.kind, &ignored, promised.as_slice());
-        let spoken = table.and_then(|table| table_reads(table, kind));
+        let spoken = table.and_then(|table| table_reads(table, target, kind));
         let spoken = match spoken {
             Some(read) => Some(counted(read, loaded, (&mut beside, &mut facts))?),
             None => None,
@@ -210,7 +210,16 @@ impl Reader<'_> {
         // Only the target's own program runs, so what its programs read is all it reads. Reads that
         // nobody can list leave the table nothing to narrow by.
         let alone = beside_it.is_empty() && run.wrap.is_empty() && unlisted.is_none();
-        let narrowed = alone && spoken.unwrap_or(false);
+        let mut narrowed = alone && spoken.unwrap_or(false);
+        if narrowed && let RunKind::Suite(suite) = &run.kind {
+            if let Some(extra) = super::suites::inputs(suite, listing, launched) {
+                files.extend(extra);
+                // pytest otherwise declares the whole project as its source folder.
+                folders.clear();
+            } else {
+                narrowed = false;
+            }
+        }
         let wide = (narrowed && !packages.is_empty()).then(|| folders.clone());
         if wide.is_some() {
             // The table names what the tests read beyond their packages, so those are the folders.
@@ -237,6 +246,7 @@ impl Reader<'_> {
             over: match ignored {
                 _ if declares => Over::Declared,
                 Ignored::OwnPackages if narrowed => Over::Narrowed(Sees::Folders),
+                Ignored::Everything if narrowed => Over::Narrowed(Sees::Everything),
                 Ignored::Everything => Over::Whole(Sees::Everything),
                 Ignored::OwnPackages => Over::Whole(Sees::Folders),
             },
@@ -379,16 +389,20 @@ fn counted(
     Ok(read.narrows)
 }
 
-/// What the reads table says a Rust or Go target of `kind` reads, when its language keeps each
-/// program to its own packages' ignored files. A target with a test database also reads what
+/// What the reads table says a target of `kind` reads. A target with a test database also reads what
 /// builds the database, which the table does not describe, so the table does not narrow its key.
 fn table_reads<'t>(
     table: &'t Table,
+    target: &str,
     (kind, ignored, promised): (&RunKind, &Ignored, &[String]),
 ) -> Option<Reads<'t>> {
     let (language, database) = match kind {
         RunKind::Rust(rust) => (Language::Rust, rust.database.is_some()),
         RunKind::Go(_) => (Language::Go, false),
+        RunKind::Suite(suite) => {
+            let language = super::suites::language(suite)?;
+            return fastgate_reuse::whole::suite(table, language, target);
+        }
         _ => return None,
     };
     let mut read = matches!(ignored, Ignored::OwnPackages)

@@ -187,6 +187,25 @@ The table is a promise, like `cache-inputs = "declared"`: a file that a test rea
 - In about one run in a hundred, fastgate runs a reused target again and compares (FG6037).
 - `--no-cache` runs everything.
 
+### pytest, Bun, Vitest and Jest
+
+For native test targets, use the target names from `fastgate.toml`. The example covers the pytest target `api` and the Bun, Vitest or Jest target `ui`.
+
+```toml
+# .fastgate/reads.toml
+[python]
+api = ["contracts/**"]
+
+[web]
+ui = { reads = ["fixtures/**"], looks = ["optional"] }
+```
+
+An entry promises that the suite, including its dependencies and installed plugins, reads only ordinary static imports and the files you declare. Include any other input, even one read by a library. A missing read can leave a wrong pass. Use `[]` only when there are no other reads. Leave out the entry or write `["**"]` if you cannot make the promise. An entry named `"*"` makes the same promise for **every** target of that language. Its reads and looks add to a named entry's. Run `fastgate check` to catch a wrong target or a glob matching no tracked file. It cannot tell whether the list is complete.
+
+The import scan can add files to that list. It counts default test names across the checkout, their imports, possible matches for ambiguous names, package settings and lockfiles. An edit to an existing unrelated source file or document can then leave the whole pass in place. File names still count everywhere. Git-ignored files keep their usual checks.
+
+This applies to simple suites using default discovery and `cache-inputs = "auto"`. A wrapper, step, launcher, custom arguments or explicit test paths keep the whole checkout counting. So do setup files, custom test configuration, path aliases, dynamic imports, apparent file reads, unsupported import syntax, links, ignored sources or an incomplete scan. A warning sign anywhere in the project's sources can be enough, even in a comment. No test is skipped individually.
+
 ## Targets that always run
 
 `fastgate why <target>` gives the reason. A target runs each time when:

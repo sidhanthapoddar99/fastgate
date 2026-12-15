@@ -14,6 +14,7 @@ use env::Search;
 use fastgate_run::contract::{Runner, Schedule};
 use fastgate_run::language::{Ask, CaseMemory, Language, PassInputs, ToolQuery};
 use fastgate_workspace::config::{Run, Suite, SuiteTool};
+use fastgate_workspace::imports::python::is_test_file;
 use runner::PytestRunner;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -31,13 +32,6 @@ impl<'a> Python<'a> {
     pub fn new(records: Folder<'a>) -> Self {
         Self { records }
     }
-}
-
-/// Whether a path is named as pytest names a test file by default, before any run has said which
-/// files are tests.
-pub(crate) fn is_test_file(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    name.starts_with("test_") && name.ends_with(".py") || name.ends_with("_test.py")
 }
 
 /// The target's pytest suite, and whether its files may run in groups.

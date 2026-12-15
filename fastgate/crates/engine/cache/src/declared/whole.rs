@@ -69,7 +69,13 @@ impl Whole {
         let (ignored, opened) = match opened {
             Some(opened) => {
                 let narrow = walk(derived.folders)?;
-                match narrow.folder_links.is_empty() {
+                // The suite scan sees only files Git lists. An ignored test or setup file
+                // may import any listed file, even one no listed test imports.
+                let unscanned = matches!(sees, Sees::Everything)
+                    && narrow
+                        .paths()
+                        .any(fastgate_workspace::imports::suite::unscanned);
+                match !unscanned && narrow.folder_links.is_empty() {
                     true => (narrow, Some(opened)),
                     false => (walk(wide)?, None),
                 }

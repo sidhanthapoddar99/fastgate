@@ -55,7 +55,7 @@ fn a_rust_entry_names_a_package_or_one_of_its_programs() {
 #[test]
 fn what_the_table_cannot_promise_is_an_error() {
     let cases = [
-        ("[python]\n\"a\" = [\"x\"]\n", "is no language"),
+        ("[unknown]\n\"a\" = [\"x\"]\n", "is no language"),
         ("[rust]\n\"a --tests\" = [\"x\"]\n", "names no program"),
         ("[rust]\n\"a b\" = [\"x\"]\n", "names no program"),
         ("[go]\n\"a --test b\" = [\"x\"]\n", "names no program"),

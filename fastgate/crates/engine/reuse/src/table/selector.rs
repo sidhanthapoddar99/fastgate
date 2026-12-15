@@ -1,6 +1,6 @@
 //! Which programs an entry of the reads table is about. Each language names its programs its own
 //! way: Rust as Cargo's flags do (`"api"`, `"api --test fixtures"`), Go by import path, CMake by the
-//! executable's target and .NET by the test project's name. `"*"` is every program.
+//! executable's target, .NET by project and Python and web suites by target name. `"*"` is every program.
 
 use super::Language;
 use std::fmt;
@@ -59,6 +59,7 @@ impl Selector {
             _ => format!(
                 "`{text}` names no program; write \"*\" or one {} name",
                 match language {
+                    Language::Python | Language::Web => "test target",
                     Language::Go => "package import path",
                     Language::Cmake => "executable target",
                     _ => "test project",

@@ -10,6 +10,7 @@ use std::ops::Range;
 pub mod graph;
 pub mod js;
 pub mod python;
+pub mod suite;
 #[cfg(test)]
 mod tests;
 

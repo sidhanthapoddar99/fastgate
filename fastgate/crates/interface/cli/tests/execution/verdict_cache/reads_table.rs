@@ -258,3 +258,35 @@ fn the_check_names_each_entry_that_does_not_fit_the_project() {
         );
     }
 }
+
+#[test]
+fn reads_table_checks_native_suite_targets_and_globs_by_language() {
+    let sample = Sample::new();
+    sample.write("fastgate.toml", "[target.test]\nrunner='bun'\n[target.py]\nrunner='pytest'\n[target.unit]\nrunner='vitest'\n[target.other]\nrunner='jest'\n");
+    sample.write(
+        ".fastgate/reads.toml",
+        "[web]\ntest=[]\nunit=[]\nother=[]\npy=[]\n'*'=['lost/**']\n[python]\npy=[]\ngone=[]\n",
+    );
+    commit(sample.dir.path(), "suite reads");
+    let output = sample
+        .kept_command()
+        .args(["check", "--json"])
+        .output()
+        .unwrap();
+    let (doc, exit) = document(&output);
+    assert_eq!(exit, 2, "{doc}");
+    let faults: Vec<_> = doc["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|d| d["code"] == "FG4016")
+        .map(|d| d["cause"].as_str().unwrap())
+        .collect();
+    assert_eq!(faults.len(), 3, "{faults:?}");
+    for text in ["`py`", "`gone`", "`lost/**` matches no tracked file"] {
+        assert!(
+            faults.iter().any(|cause| cause.contains(text)),
+            "{faults:?}"
+        );
+    }
+}

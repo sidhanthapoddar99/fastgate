@@ -3,7 +3,7 @@
 //! files of the target's packages, the files its build named, and those the table names. Any other
 //! file counts by its name, so adding or removing one still runs the target.
 
-use crate::table::{EVERYTHING, FILE, Language, Section, Selector, Table};
+use crate::table::{EVERYTHING, Entry, FILE, Language, Section, Selector, Table};
 use fastgate_diag::Location;
 use std::path::Path;
 
@@ -27,20 +27,41 @@ pub struct Reads<'t> {
 /// project can say what they read, even nothing, so the table narrows only with an entry of each.
 pub fn reads<'t>(table: &'t Table, language: Language, promised: &[String]) -> Option<Reads<'t>> {
     let section: &Section = table.section(language)?;
-    let narrows = !section.reads_everything() && missing(section, promised).is_empty();
+    let narrows = missing(section, promised).is_empty();
+    Some(collect(section.entries().iter(), narrows))
+}
+
+/// For an interpreted suite only an explicit promise for this target or every target counts.
+/// Both entries apply together, including when either says it reads everything.
+pub fn suite<'t>(table: &'t Table, language: Language, target: &str) -> Option<Reads<'t>> {
+    let entries = table.section(language)?.entries().iter();
+    let mut selected = entries
+        .filter(|entry| entry.program.selects(target, ""))
+        .peekable();
+    selected.peek()?;
+    Some(collect(selected, true))
+}
+
+fn collect<'t>(entries: impl Iterator<Item = &'t Entry>, mut narrows: bool) -> Reads<'t> {
     let mut globs = vec![(FILE.to_owned(), None)];
-    for entry in section.entries() {
-        let named = entry.reads.iter().filter(|glob| *glob != EVERYTHING);
-        globs.extend(named.map(|glob| (glob.clone(), Some(&entry.source))));
+    let mut looks = Vec::new();
+    for entry in entries {
+        for glob in &entry.reads {
+            if glob == EVERYTHING {
+                narrows = false;
+            } else {
+                globs.push((glob.clone(), Some(&entry.source)));
+            }
+        }
+        looks.extend(entry.looks.iter().map(String::as_str));
     }
-    let mut looks: Vec<&str> = section.looks().collect();
     looks.sort_unstable();
     looks.dedup();
-    Some(Reads {
+    Reads {
         globs,
         looks,
         narrows,
-    })
+    }
 }
 
 /// The packages in `promised` that `section` holds no entry of their own for.
@@ -87,7 +108,7 @@ pub fn looked(root: &Path, looks: &[&str]) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{looked, reads};
+    use super::{looked, reads, suite};
     use crate::table::{FILE, Language, Table};
     use std::path::Path;
 
@@ -164,5 +185,18 @@ mod tests {
         assert!(looked(root, &["to-d"]).is_none());
         assert!(looked(root, &["to-d/x.yaml"]).is_none());
         assert!(looked(root, &["d/x.yaml", "absent/x.yaml"]).is_some());
+    }
+
+    #[test]
+    fn suite_entries_require_a_matching_promise_and_combine_it_with_the_wildcard() {
+        let text = "[web]\nother=['**']\napp=['data/**']\n'*'={looks=['mark']}\n[python]\npy=[]";
+        let table = table(text);
+        let read = suite(&table, Language::Web, "app").unwrap();
+        assert!(read.narrows);
+        assert_eq!(read.looks, ["mark"]);
+        assert_eq!(read.globs[1].0, "data/**");
+        assert!(!suite(&table, Language::Web, "other").unwrap().narrows);
+        assert!(suite(&table, Language::Python, "app").is_none());
+        assert!(suite(&table, Language::Python, "py").unwrap().narrows);
     }
 }

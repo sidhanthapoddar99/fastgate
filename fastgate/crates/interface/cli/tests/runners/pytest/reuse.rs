@@ -137,3 +137,86 @@ fn settings_above_the_checkout_count_until_it_has_its_own() {
         .run_in(&tree, &[])
         .reused(true, "nobody reads those above now");
 }
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn reads_table_counts_transitive_imports_and_package_initializers() {
+    let suite = Suite::new(&[
+        (".fastgate/reads.toml", "[python]\npy = []\n"),
+        (
+            "test_a.py",
+            "from app.api import value\ndef test_value(): assert value == 1\n",
+        ),
+        ("app/__init__.py", ""),
+        ("app/api.py", "from .value import value\n"),
+        ("app/value.py", "value = 1\n"),
+        ("unused.py", "value = 2\n"),
+        ("notes.md", "old"),
+    ]);
+    suite.run(&[]).reused(false, "a fresh pass");
+    suite.write("notes.md", "new");
+    suite.write("unused.py", "value = 3\n");
+    suite.run(&[]).reused(true, "no test reaches the edit");
+    suite.write("app/__init__.py", "flag = True\n");
+    suite.run(&[]).reused(false, "an initializer");
+    suite.write("app/value.py", "value = 100\n");
+    assert_eq!(suite.run(&[]).exit, 1);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn reads_table_never_hides_a_data_read_behind_an_import() {
+    let suite = Suite::new(&[
+        (".fastgate/reads.toml", "[python]\n'*' = []\n"),
+        (
+            "test_a.py",
+            "from app import read\ndef test_data(): assert read() == 'ok'\n",
+        ),
+        ("app.py", "def read(): return open('data.txt').read()\n"),
+        ("data.txt", "ok"),
+        ("notes.md", "old"),
+    ]);
+    suite.run(&[]).reused(false, "a fresh pass");
+    suite.run(&[]).reused(true, "no change");
+    suite.write("notes.md", "new");
+    suite.run(&[]).reused(false, "an uncertain read");
+    suite.write("data.txt", "broken");
+    assert_eq!(suite.run(&[]).exit, 1);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn reads_table_keeps_pytest_text_doctests() {
+    let suite = Suite::new(&[
+        (".fastgate/reads.toml", "[python]\npy = []\n"),
+        ("test_a.py", "def test_a(): pass\n"),
+        ("test-example.txt", ">>> 1 + 1\n2\n"),
+    ]);
+    suite.run(&[]).reused(false, "a fresh pass");
+    suite.run(&[]).reused(true, "unchanged");
+    suite.write("test-example.txt", ">>> 1 + 1\n3\n");
+    let ran = suite.run(&[]);
+    assert_eq!(ran.exit, 1, "{}", ran.doc);
+}
+
+#[test]
+#[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
+fn reads_table_plugin_environment_can_load_another_file() {
+    let suite = Suite::with(
+        "env = { PYTEST_PLUGINS = 'helper' }",
+        &[
+            (".fastgate/reads.toml", "[python]\npy = []\n"),
+            ("test_a.py", "def test_a(): pass\n"),
+            ("helper.py", "def pytest_sessionstart(session): pass\n"),
+            ("notes.md", "old"),
+        ],
+    );
+    suite.run(&[]).reused(false, "a fresh pass");
+    suite.write("notes.md", "new");
+    suite.run(&[]).reused(false, "custom plugin");
+    suite.write(
+        "helper.py",
+        "def pytest_sessionstart(session): raise Exception('broken')\n",
+    );
+    assert_ne!(suite.run(&[]).exit, 0);
+}

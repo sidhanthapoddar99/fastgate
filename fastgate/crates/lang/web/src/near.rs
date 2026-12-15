@@ -8,13 +8,14 @@
 
 use crate::install::folders;
 use fastgate_run::contract::CasePriority;
-use fastgate_workspace::imports::{Sources, js};
+use fastgate_workspace::imports::{
+    Sources,
+    js::{self, is_test_file},
+};
 use fastgate_workspace::near::{Near, Steps, placed};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// The endings of a code file that a test tool runs.
-const CODE: [&str; 8] = [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"];
 /// The files that hold Jest's settings, besides `package.json`.
 const JEST_CONFIGS: [&str; 7] = [
     "jest.config.js",
@@ -25,17 +26,6 @@ const JEST_CONFIGS: [&str; 7] = [
     "jest.config.cts",
     "jest.config.json",
 ];
-
-/// Whether a path is named as Vitest and Jest name a test file by default: `.test.` or `.spec.`
-/// before a code ending, or any code file in a `__tests__` folder.
-pub(crate) fn is_test_file(path: &str) -> bool {
-    let Some(stem) = CODE.iter().find_map(|end| path.strip_suffix(end)) else {
-        return false;
-    };
-    let name = stem.rsplit('/').next().unwrap_or(stem);
-    let marked = [".test", ".spec"].iter().any(|mark| name.ends_with(mark));
-    marked || path.split('/').any(|part| part == "__tests__")
-}
 
 /// Starts the scan beside the run. `changed` and `history` are the run's. Its answer goes to
 /// `file`, and dropping what this gives closes that file.

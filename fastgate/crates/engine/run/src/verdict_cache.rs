@@ -17,12 +17,14 @@ mod reach;
 mod self_selecting;
 mod shadow;
 mod snapshot;
+mod suites;
 mod tools;
 
 pub use answered::{Answer, Answered, Asked, Moved};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
+pub use suites::check_suite_reads;
 pub use tools::{SharedMetadata, run as ask_tool};
 
 use crate::language::Languages;

@@ -23,7 +23,7 @@ pub fn reads(path: &str) -> bool {
     is_code(path) || is_config(path)
 }
 
-fn is_code(path: &str) -> bool {
+pub(super) fn is_code(path: &str) -> bool {
     path.ends_with(".py")
 }
 
@@ -178,4 +178,11 @@ impl Scan {
         }
         named
     }
+}
+
+/// Whether a path is named as pytest names a test file by default, before any run has said which
+/// files are tests.
+pub fn is_test_file(path: &str) -> bool {
+    let name = file_name(path);
+    name.starts_with("test_") && name.ends_with(".py") || name.ends_with("_test.py")
 }

@@ -137,6 +137,9 @@ fn reads_table(
     if git_ok {
         diagnostics.extend(table.unmatched(&loaded.root, tracked));
     }
+    diagnostics.extend(fastgate_run::verdict_cache::check_suite_reads(
+        loaded, &table,
+    ));
     if let Some(rust) = table.section(Language::Rust) {
         diagnostics.extend(fastgate_lang_rust::cargo::readers::check_table(
             loaded, rust,

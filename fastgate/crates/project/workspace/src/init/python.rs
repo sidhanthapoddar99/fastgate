@@ -3,8 +3,9 @@
 
 use super::Scan;
 use super::links::Project;
-use super::tree::{folder, join, name, upward, within};
+use super::tree::{folder, join, upward, within};
 use crate::config::keys::target::Runner;
+use crate::imports::python::is_test_file;
 use std::collections::BTreeSet;
 use toml::{Table, Value};
 
@@ -35,7 +36,7 @@ pub(super) fn find(scan: &mut Scan<'_>) {
             continue;
         };
         let source = join(at, file);
-        if scan.tree.under(at).any(is_test) {
+        if scan.tree.under(at).any(is_test_file) {
             taken.push(at);
             let python = python(scan, at);
             let config = scan.suite(Runner::Pytest, at, &[&python, "-m", "pytest"]);
@@ -68,12 +69,6 @@ fn needs_pytest(scan: &mut Scan<'_>, at: &str) -> bool {
         paths: Vec::new(),
     });
     needed
-}
-
-/// The names pytest collects by default.
-fn is_test(file: &str) -> bool {
-    let name = name(file);
-    name.ends_with("_test.py") || (name.starts_with("test_") && name.ends_with(".py"))
 }
 
 /// The Python of uv's environment, which lies beside its lockfile. `uv run` may install packages,

@@ -36,17 +36,26 @@ pub const CONFIGURE: &str = "(configure)";
 /// A glob that names every file, for a program whose reads nobody can list.
 pub const EVERYTHING: &str = "**";
 
-/// The languages whose builds name their programs' inputs.
+/// The languages with a reads table section.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Language {
     Rust,
     Go,
     Cmake,
     Dotnet,
+    Python,
+    Web,
 }
 
 impl Language {
-    pub const ALL: [Self; 4] = [Self::Rust, Self::Go, Self::Cmake, Self::Dotnet];
+    pub const ALL: [Self; 6] = [
+        Self::Rust,
+        Self::Go,
+        Self::Cmake,
+        Self::Dotnet,
+        Self::Python,
+        Self::Web,
+    ];
 
     /// The section's name in the table.
     pub fn name(self) -> &'static str {
@@ -55,6 +64,8 @@ impl Language {
             Self::Go => "go",
             Self::Cmake => "cmake",
             Self::Dotnet => "dotnet",
+            Self::Python => "python",
+            Self::Web => "web",
         }
     }
 }

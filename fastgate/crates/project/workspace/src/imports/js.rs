@@ -43,14 +43,14 @@ pub fn reads(path: &str) -> bool {
     is_code(path) || config || base || name == "package.json" || name == "bunfig.toml"
 }
 
-fn is_code(path: &str) -> bool {
+pub(super) fn is_code(path: &str) -> bool {
     ENDINGS
         .iter()
         .any(|end| *end != ".json" && path.ends_with(end))
 }
 
 /// A file that gives a test tool its settings.
-fn is_config(path: &str) -> bool {
+pub(super) fn is_config(path: &str) -> bool {
     let names = [
         "vitest.config",
         "vite.config",
@@ -195,4 +195,26 @@ struct Scan {
     side: BTreeSet<String>,
     /// The files where an import that leads nowhere reaches everything.
     strict: BTreeSet<usize>,
+}
+
+/// The endings of a code file that a test tool runs.
+const CODE: [&str; 8] = [".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts"];
+
+/// Whether a path is named as Vitest and Jest name a test file by default: `.test.` or `.spec.`
+/// before a code ending, or any code file in a `__tests__` folder.
+pub fn is_test_file(path: &str) -> bool {
+    let Some(stem) = CODE.iter().find_map(|end| path.strip_suffix(end)) else {
+        return false;
+    };
+    let name = stem.rsplit('/').next().unwrap_or(stem);
+    let marked = [".test", ".spec"].iter().any(|mark| name.ends_with(mark));
+    marked || path.split('/').any(|part| part == "__tests__")
+}
+
+/// Bun also discovers dash-separated names. Jest can discover a file named test or spec.
+pub(super) fn test_variant(path: &str) -> bool {
+    let name = file_name(path);
+    CODE.iter()
+        .filter_map(|end| name.strip_suffix(end))
+        .any(|stem| stem.ends_with("test") || stem.ends_with("spec") || path.contains("__tests__/"))
 }

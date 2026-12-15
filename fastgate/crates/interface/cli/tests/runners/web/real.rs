@@ -284,3 +284,5 @@ fn bun_names_a_broken_file_and_says_why_it_found_no_test() {
     assert_eq!(exit, 3, "{doc:#}");
     says(&doc, "FG6021", ".test");
 }
+
+mod reads_table;

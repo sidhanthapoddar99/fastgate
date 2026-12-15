@@ -186,6 +186,11 @@ impl Files {
 }
 
 impl Ignored {
+    /// Files of the checkout counted individually, outside any installed packages.
+    pub(crate) fn paths(&self) -> impl Iterator<Item = &str> {
+        self.files.keys().map(String::as_str)
+    }
+
     /// The digest of the installed packages.
     pub fn installed(&self) -> [u8; 32] {
         digest(&self.installed)
