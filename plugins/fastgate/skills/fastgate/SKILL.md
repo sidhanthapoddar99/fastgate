@@ -35,6 +35,7 @@ Both work on every command. The verdict line of `run` and `gate` ends with the c
 | Know why a target runs again | § A target runs every time |
 | Know why a run waits | `fastgate queue`, then `references/06_queue-and-status.md` |
 | Use the result in a script or CI | § Exit codes, then `references/08_json-and-exit-codes.md` and `references/09_wiring.md` |
+| Report a crash, a wrong pass or an unclear error in fastgate itself | `references/11_report.md` |
 
 ## Set it up
 
@@ -152,7 +153,8 @@ Stop and ask the user before:
 
 - installing or upgrading fastgate;
 - `FASTGATE_GUARD=off` on Linux, because it removes the memory guard;
-- `fastgate queue cancel` on a run you did not start, because the queue holds every project's runs on the machine.
+- `fastgate queue cancel` on a run you did not start, because the queue holds every project's runs on the machine;
+- `fastgate report send --yes`, because it posts a public issue that cannot be taken back. Show the user the drafted file first.
 
 ## Hard limits
 
@@ -180,4 +182,5 @@ Stop and ask the user before:
 | How do I read `--json` and the event stream? | `references/08_json-and-exit-codes.md` |
 | How do I call fastgate from a gate script or CI? | `references/09_wiring.md` |
 | What do the most common FG codes mean? | `references/10_fg-codes.md` |
+| How do I report a problem with fastgate itself to its maintainers? | `references/11_report.md` |
 | What does a config for a common shape of project look like? Each template's top comment names the tree it fits | `templates/rust-workspace/`, `templates/python/`, `templates/js-workspaces/`, `templates/go/`, `templates/cmake/`, `templates/dotnet/`, `templates/fullstack/` (Rust, PostgreSQL, Redis and a frontend), `templates/monorepo/` (several languages) |

@@ -283,6 +283,9 @@ The commands you and your agents use most:
 | `fastgate why <target>` | Says why something ran or was skipped |
 | `fastgate queue why` | Says what a waiting run waits for |
 | `fastgate tui` | Opens the live view |
+| `fastgate report draft` | Writes a redacted report about a problem in fastgate itself, for you to read. `fastgate report send <file>` then posts exactly that file as an issue on fastgate's GitHub, after your yes |
+
+`fastgate report send` is the only command that sends a report anywhere, and it sends only through your own logged-in `gh`, so fastgate stores no token. Without `gh` it prints a new-issue link and the file to paste. A draft sends nothing about you or your project: with `gh` logged in, only the run's FG codes go out, to find open issues that may be the same. [The report guide](plugins/fastgate/skills/fastgate/references/11_report.md) says when an agent should report.
 
 `fastgate.toml` is short. `init` writes it, and you can edit it:
 
