@@ -1,15 +1,18 @@
 //! Runs the questions a language asks its own tools while it keys a pass, in the target's
 //! environment and nothing else, each at most once per phase across concurrent snapshots: once
-//! while the run looks passes up, and once again after its commands, before it stores any. Each
-//! `(query, effective_env)` gets one `OnceLock` cell so two threads asking the same question wait
-//! for a single tool invocation.
+//! while the run looks passes up, and once again after its commands, before it stores any, unless
+//! the answer of the phase before still holds. Each `(query, effective_env)` gets one `OnceLock`
+//! cell so two threads asking the same question wait for a single tool invocation.
 
+mod kept;
 mod shared;
 
 pub use shared::SharedMetadata;
 
-use crate::language::ToolQuery;
+use crate::language::{Settles, ToolQuery};
+use fastgate_cache::files::Files;
 use fastgate_store::CaseKeys;
+use kept::{Earlier, Moment};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::io::Read;
@@ -41,6 +44,10 @@ pub(super) struct Answers {
     local: Mutex<BTreeMap<Asked, AnswerCell>>,
     shared: Option<SharedMetadata>,
     recorded: Mutex<SharedMetadata>,
+    /// The look at the checkout that this phase's snapshots took.
+    moment: Mutex<Moment>,
+    /// What the phase before answered, for the questions whose answer it settles.
+    earlier: Option<Earlier>,
     #[cfg(test)]
     calls: AtomicUsize,
     #[cfg(test)]
@@ -54,6 +61,8 @@ impl Answers {
             local: Mutex::new(BTreeMap::new()),
             shared: None,
             recorded: Mutex::new(SharedMetadata::default()),
+            moment: Mutex::default(),
+            earlier: None,
             #[cfg(test)]
             calls: AtomicUsize::new(0),
             #[cfg(test)]
@@ -83,15 +92,35 @@ impl Answers {
 
     /// Clears all cached and inherited probe answers while keeping the store's HMAC key.
     pub(super) fn reset(&mut self) {
-        self.shared = None;
-        self.local
+        self.next_phase();
+        self.earlier = None;
+    }
+
+    /// Begins a new phase, once commands ran that may have changed a tool: every question is asked
+    /// again, but one whose answer this phase's own look at the checkout and other answers settle
+    /// may keep it, as [`Self::ask_settled`] says. A phase that asked nothing leaves the answers of
+    /// the one before, which each use checks again.
+    pub(super) fn next_phase(&mut self) {
+        let moment = self
+            .moment
             .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+            .unwrap_or_else(PoisonError::into_inner);
+        let local = self.local.get_mut().unwrap_or_else(PoisonError::into_inner);
+        let (moment, local) = (std::mem::take(moment), std::mem::take(local));
+        if !matches!(moment, Moment::Unseen) || !local.is_empty() {
+            self.earlier = Earlier::of(moment, local);
+        }
+        self.shared = None;
         *self
             .recorded
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner) = SharedMetadata::default();
+    }
+
+    /// Notes that a snapshot of this phase took the look `files` at the checkout.
+    pub(super) fn look_at(&self, files: &Arc<Files>) {
+        let mut moment = self.moment.lock().unwrap_or_else(PoisonError::into_inner);
+        moment.see(files);
     }
 
     pub(super) fn export_shared(&self) -> SharedMetadata {
@@ -118,12 +147,69 @@ impl Answers {
         env: &BTreeMap<String, String>,
         limit: Duration,
     ) -> Result<String, String> {
+        self.answer(query, (effective, env), limit, || None)
+    }
+
+    /// Like [`Self::ask`], for a snapshot that took the look `files` at the checkout. While no
+    /// file of the checkout moved since the phase before, which then made its snapshots under the
+    /// same look, and each question of `settled_by` answers what it counts as it did then, the
+    /// answer of the phase before is the answer. An empty `settled_by` asks the tool again.
+    pub(super) fn ask_settled(
+        &self,
+        query: &ToolQuery,
+        (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
+        (files, settled_by): (&Arc<Files>, &[Settles]),
+    ) -> Result<String, String> {
+        let kept = || self.kept(query, (effective, env), (files, settled_by));
+        self.answer(query, (effective, env), LIMIT, kept)
+    }
+
+    /// The answer of the phase before to `query`, when it still holds.
+    fn kept(
+        &self,
+        query: &ToolQuery,
+        (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
+        (files, settled_by): (&Arc<Files>, &[Settles]),
+    ) -> Option<String> {
+        // A question that settles itself would wait for its own answer.
+        let itself = settled_by.iter().any(|by| by.query == *query);
+        if settled_by.is_empty() || itself {
+            return None;
+        }
+        let earlier = self.earlier.as_ref()?;
+        let asked = |query: &ToolQuery| (query.clone(), effective.to_vec());
+        let answer = earlier.answer(&asked(query), files)?;
+        for by in settled_by {
+            let was = earlier.answer(&asked(&by.query), files)?;
+            let now = self.ask(&by.query, effective, env).ok()?;
+            if (by.counted)(&now) != (by.counted)(was) {
+                return None;
+            }
+            // A file outside the look could have changed while no file of the checkout did.
+            let named = (by.rests_on)(&now)?;
+            if !named.iter().all(|path| kept::holds(files, path)) {
+                return None;
+            }
+        }
+        Some(answer.to_owned())
+    }
+
+    fn answer(
+        &self,
+        query: &ToolQuery,
+        (effective, env): (&[(OsString, OsString)], &BTreeMap<String, String>),
+        limit: Duration,
+        kept: impl FnOnce() -> Option<String>,
+    ) -> Result<String, String> {
         let asked = (query.clone(), effective.to_vec());
         let cell = {
             let mut local = self.local.lock().unwrap_or_else(PoisonError::into_inner);
             Arc::clone(local.entry(asked).or_default())
         };
         cell.get_or_init(|| {
+            if let Some(answer) = kept() {
+                return Ok(answer);
+            }
             if let Some(answer) = self
                 .shared
                 .as_ref()

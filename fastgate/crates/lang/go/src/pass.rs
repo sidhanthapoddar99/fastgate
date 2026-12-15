@@ -4,7 +4,7 @@
 //! the target runs fresh.
 
 use crate::{goflags, wide::Module};
-use fastgate_run::language::{Ask, Ignored, PassInputs, ToolQuery};
+use fastgate_run::language::{Ask, Ignored, PassInputs, Settles, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,6 +22,10 @@ const WITHOUT: [&str; 5] = [
 
 /// Flags in `GOFLAGS` that name a file with other sources or other modules, which no key holds.
 const ELSEWHERE: [&str; 2] = ["modfile", "overlay"];
+
+/// The questions of Go's release and of its settings.
+const VERSION: [&str; 1] = ["version"];
+const SETTINGS: [&str; 2] = ["env", "-json"];
 
 const FIELDS: &str = "-json=ImportPath,Name,Dir,Standard,Module,GoFiles,CgoFiles,CFiles,CXXFiles,\
 MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles";
@@ -45,19 +49,13 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
         return Err("the target is not a Go target".into());
     };
     let cwd = run.cwd.as_deref().unwrap_or(root);
-    let question = |program: &str, args: &[&str]| {
-        ask(&ToolQuery {
-            program: program.into(),
-            args: args.iter().map(|&arg| arg.into()).collect(),
-            cwd: cwd.to_owned(),
-        })
-    };
+    let question = |program: &str, args: &[&str]| ask(&query(cwd, program, args));
     let mut list = vec!["list", "-deps", "-test", FIELDS];
     list.extend(go.packages.iter().map(String::as_str));
     // Each answer takes Go's start, so the three are asked at the same moment.
     let (version, settings, printed) = std::thread::scope(|threads| {
-        let version = threads.spawn(|| question("go", &["version"]));
-        let settings = threads.spawn(|| question("go", &["env", "-json"]));
+        let version = threads.spawn(|| question("go", &VERSION));
+        let settings = threads.spawn(|| question("go", &SETTINGS));
         let printed = question("go", &list);
         let failed = || "a question to Go did not end".to_owned();
         (
@@ -82,6 +80,55 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
     };
     own(&printed?, settings.vendor(), &mut found)?;
     Ok(found)
+}
+
+/// The question `program` with `args`, asked from `cwd`.
+fn query(cwd: &Path, program: &str, args: &[&str]) -> ToolQuery {
+    ToolQuery {
+        program: program.into(),
+        args: args.iter().map(|&arg| arg.into()).collect(),
+        cwd: cwd.to_owned(),
+    }
+}
+
+/// What settles Go's list of packages beside the checkout's files: Go's release and its settings,
+/// which hold the platform, the build tags, the module mode and the files that name the modules.
+/// The settings count as the key holds them, because one names a new temporary folder each time.
+/// Every other question is asked again once the run's commands ran.
+pub(crate) fn settled_by(asked: &ToolQuery) -> Vec<Settles> {
+    let lists = asked.program == "go" && asked.args.first().is_some_and(|word| word == "list");
+    if !lists {
+        return Vec::new();
+    }
+    let release = Settles {
+        query: query(&asked.cwd, "go", &VERSION),
+        counted: str::to_owned,
+        rests_on: |_| Some(Vec::new()),
+    };
+    let settings = Settles {
+        query: query(&asked.cwd, "go", &SETTINGS),
+        counted: counted_settings,
+        rests_on: module_files,
+    };
+    vec![release, settings]
+}
+
+/// The files that name the main modules, `go.mod` and `go.work`, as `go env -json` printed them.
+/// Each one decides the list, also one outside the checkout. `None` for text that is not settings.
+fn module_files(printed: &str) -> Option<Vec<PathBuf>> {
+    let settings = Settings::read(printed).ok()?;
+    let named = ["GOMOD", "GOWORK"].map(|name| settings.get(name));
+    let named = named
+        .into_iter()
+        .filter(|file| !matches!(*file, "" | "off"));
+    Some(named.map(PathBuf::from).collect())
+}
+
+/// The settings that `go env -json` printed, as a key holds them. Text that is not settings counts
+/// whole.
+fn counted_settings(printed: &str) -> String {
+    let fact = Settings::read(printed).map(|settings| settings.fact().1);
+    fact.unwrap_or_else(|_| printed.to_owned())
 }
 
 /// Go's settings, also those of its own settings file.

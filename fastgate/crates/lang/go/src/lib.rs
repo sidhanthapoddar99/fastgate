@@ -11,7 +11,7 @@ mod wide;
 
 use cache::Source;
 use fastgate_run::contract::{Runner, Schedule};
-use fastgate_run::language::{Ask, Language, PassInputs};
+use fastgate_run::language::{Ask, Language, PassInputs, Settles, ToolQuery};
 use fastgate_run::machine::Share;
 use fastgate_workspace::config::{Config, Run, RunKind};
 use fastgate_workspace::select::Changes;
@@ -100,6 +100,10 @@ impl Language for Go<'_> {
         ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
         self.runs(run).then(|| pass::inputs(root, run, ask))
+    }
+
+    fn settled_by(&self, query: &ToolQuery) -> Vec<Settles> {
+        pass::settled_by(query)
     }
 }
 

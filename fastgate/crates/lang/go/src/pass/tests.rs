@@ -92,3 +92,74 @@ fn what_go_does_not_say_gives_no_key() {
         assert!(found(printed).is_err(), "{printed}");
     }
 }
+
+/// Only the list of packages is kept from before a run's commands to after them, and what settles
+/// it are the very questions of Go's release and settings that a key asks beside it.
+#[test]
+fn the_list_is_settled_by_the_release_and_the_settings_that_a_key_asks() {
+    use fastgate_workspace::config::{Find, LoadOptions, load};
+    use std::sync::Mutex;
+    let dir = tempfile::tempdir().expect("project");
+    let path = dir.path().join("fastgate.toml");
+    std::fs::write(&path, "[target.go]\nrunner = 'go'\n").expect("config");
+    let loaded = load(&LoadOptions::files_only(Find::File(path))).expect("loads");
+    let asked = Mutex::new(Vec::new());
+    let ask = |query: &ToolQuery| {
+        asked.lock().expect("asked").push(query.clone());
+        Err("not here".to_owned())
+    };
+    assert!(inputs(&loaded.root, &loaded.config.runs["go"], &ask).is_err());
+    let mut asked = asked.into_inner().expect("asked");
+    asked.sort();
+    let list = asked.iter().find(|query| query.args[0] == "list");
+    let list = list.expect("the list is asked").clone();
+    let mut settled: Vec<_> = settled_by(&list).into_iter().map(|by| by.query).collect();
+    settled.push(list);
+    settled.sort();
+    assert_eq!(settled, asked);
+    let others = asked.iter().filter(|query| query.args[0] != "list");
+    for other in others {
+        assert!(settled_by(other).is_empty(), "{other:?}");
+    }
+}
+
+/// A setting that names a new temporary folder each time does not count, and every other does.
+#[test]
+fn the_settings_count_as_the_key_holds_them() {
+    let list = query(Path::new("/w"), "go", &["list"]);
+    let settings = &settled_by(&list)[1];
+    assert_eq!(settings.query.args, SETTINGS);
+    let printed = |flags: &str, os: &str| {
+        let all = BTreeMap::from([("GOGCCFLAGS", flags), ("GOOS", os)]);
+        serde_json::to_string(&all).expect("text")
+    };
+    let counted = |flags, os| (settings.counted)(&printed(flags, os));
+    assert_eq!(
+        counted("-f=/tmp/go-build1", "linux"),
+        counted("-f=/tmp/go-build2", "linux")
+    );
+    assert_ne!(
+        counted("-f=/tmp/go-build1", "linux"),
+        counted("-f=/tmp/go-build1", "darwin")
+    );
+}
+
+/// The files that name the main modules are those that the list rests on, wherever they lie.
+#[test]
+fn the_list_rests_on_the_files_that_name_the_modules() {
+    let list = query(Path::new("/w"), "go", &["list"]);
+    let [release, settings] = &settled_by(&list)[..] else {
+        panic!("two questions settle the list");
+    };
+    assert_eq!((release.rests_on)("go version go1.27.4"), Some(Vec::new()));
+    let printed = |module: &str, work: &str| {
+        let all = BTreeMap::from([("GOMOD", module), ("GOWORK", work)]);
+        serde_json::to_string(&all).expect("text")
+    };
+    let named = |module, work| (settings.rests_on)(&printed(module, work));
+    assert_eq!(named("/w/go.mod", ""), Some(paths(&["/w/go.mod"])));
+    let both = Some(paths(&["/w/go.mod", "/far/go.work"]));
+    assert_eq!(named("/w/go.mod", "/far/go.work"), both);
+    assert_eq!(named("/w/go.mod", "off"), Some(paths(&["/w/go.mod"])));
+    assert_eq!((settings.rests_on)("not settings"), None);
+}

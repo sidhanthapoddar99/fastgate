@@ -11,6 +11,7 @@ mod cases;
 mod crashed;
 mod folders;
 mod headers;
+mod probes;
 mod rests;
 mod reuse;
 mod seed;

@@ -330,8 +330,9 @@ impl<'a> Run<'a> {
         let leaves = std::mem::take(&mut self.leaves);
         let ended_targets: Vec<&TargetReport> = report.targets.iter().chain(&leaves).collect();
         // The tools answered before the commands ran. Asking again after them is what lets a
-        // compiler that changed during the run refuse the store.
-        self.answers.reset();
+        // compiler that changed during the run refuse the store. An answer that the look at the
+        // checkout and the answers asked again still settle is kept.
+        self.answers.next_phase();
         let mut jobs: Vec<(usize, Pending)> = Vec::new();
         let mut skipped: BTreeMap<usize, Cow<'static, str>> = BTreeMap::new();
         for (index, target) in ended_targets.iter().enumerate() {
@@ -669,7 +670,7 @@ impl Run<'_> {
     /// A target of a multi-target serial run ran its commands, which may have changed a tool that
     /// the next target's key names.
     pub(crate) fn commands_ran(&mut self) {
-        self.answers.reset();
+        self.answers.next_phase();
     }
 }
 
@@ -716,6 +717,8 @@ mod compiled_tests;
 mod decide_tests;
 #[cfg(test)]
 mod proof_tests;
+#[cfg(test)]
+mod settled_tests;
 #[cfg(test)]
 mod shared_build_tests;
 #[cfg(test)]

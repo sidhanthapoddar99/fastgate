@@ -158,6 +158,7 @@ impl Reader<'_> {
         listing: &Listing<'_>,
     ) -> Result<Snapshot, Unkeyable> {
         fastgate_base::trace::record_input_snapshot();
+        self.answers.look_at(listing.files());
         let loaded = self.loaded;
         let run = &loaded.config.runs[target];
         let above = self.above.get(target).map_or(&[][..], Vec::as_slice);
@@ -182,7 +183,7 @@ impl Reader<'_> {
         } = match check {
             Some(check) => check.inputs.clone(),
             None => self
-                .derived(target, environment, launched)?
+                .derived(target, (environment, launched), listing.files())?
                 .unwrap_or_default(),
         };
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
@@ -299,19 +300,24 @@ impl Reader<'_> {
         Ok((facts, reach.engines))
     }
 
-    /// What the target's language adds to its inputs, `None` for a command, which has none. A
-    /// language that cannot name its toolchain proves no pass.
+    /// What the target's language adds to its inputs at the look `files`, `None` for a command,
+    /// which has none. A language that cannot name its toolchain proves no pass.
     fn derived(
         &self,
         target: &str,
-        environment: &[(OsString, OsString)],
-        launched: &BTreeMap<String, String>,
+        (environment, launched): (&[(OsString, OsString)], &BTreeMap<String, String>),
+        files: &Arc<Files>,
     ) -> Result<Option<PassInputs>, Unkeyable> {
         let run = &self.loaded.config.runs[target];
         if matches!(run.kind, RunKind::Command { .. } | RunKind::PerFile(_)) {
             return Ok(None);
         }
-        let ask = |query: &_| self.answers.ask(query, environment, launched);
+        let ask = |query: &ToolQuery| {
+            let settled_by = self.languages.settled_by(run, query);
+            let place = (files, &settled_by[..]);
+            self.answers
+                .ask_settled(query, (environment, launched), place)
+        };
         self.languages
             .pass_inputs(&self.loaded.root, run, launched, &ask)
             .ok_or_else(|| Unkeyable("this runner does not name its toolchain yet".into()))?

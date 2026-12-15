@@ -1,0 +1,242 @@
+//! A run keeps the answer that its language's questions settle, such as Go's list of packages, from
+//! its look before the commands to its look after them, while no file moved and those questions
+//! answer the same. Otherwise it asks again, and a change during the run stores no pass.
+
+use super::{Run, Scope, check::Checks};
+use crate::language::{Ask, Ignored, Language, Languages, PassInputs, Settles, ToolQuery};
+use crate::session::{Report, TargetReport};
+use crate::{CaseId, CaseResult, CaseStatus, Reported, TargetStatus};
+use fastgate_base::fs::claimed::Claimed as Folder;
+use fastgate_store::{Home, ProjectId};
+use fastgate_workspace::config::{Find, LoadOptions, Loaded, Run as TargetConfig, RunKind, load};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+static NONE: BTreeMap<String, TargetConfig> = BTreeMap::new();
+
+/// A language that asks what Go asks: the release, the settings and the list, which the first two
+/// settle. Each prints a file beside the checkout, and notes in `ran` that it ran.
+struct StubGo {
+    beside: PathBuf,
+}
+
+impl StubGo {
+    fn question(&self, cwd: &Path, name: &str) -> ToolQuery {
+        let shown = |name: &str| self.beside.join(name).display().to_string();
+        let (ran, file) = (shown("ran"), shown(name));
+        ToolQuery {
+            program: "sh".into(),
+            args: vec!["-c".into(), format!("echo {name} >> {ran}; cat {file}")],
+            cwd: cwd.to_owned(),
+        }
+    }
+
+    /// How often the question `name` ran.
+    fn ran(&self, name: &str) -> usize {
+        let ran = fs::read_to_string(self.beside.join("ran")).unwrap_or_default();
+        ran.lines().filter(|line| *line == name).count()
+    }
+}
+
+impl Language for StubGo {
+    fn runs(&self, run: &TargetConfig) -> bool {
+        matches!(run.kind, RunKind::Go(_))
+    }
+
+    fn runner<'a>(
+        &'a self,
+        _run: &'a TargetConfig,
+        _schedule: crate::contract::Schedule<'a>,
+    ) -> Option<Box<dyn crate::contract::Runner + 'a>> {
+        None
+    }
+
+    fn pass_inputs(
+        &self,
+        root: &Path,
+        _run: &TargetConfig,
+        _env: &BTreeMap<String, String>,
+        ask: &Ask<'_>,
+    ) -> Option<Result<PassInputs, String>> {
+        let facts = ["version", "env", "list"].map(|name| {
+            let told = ask(&self.question(root, name))?;
+            Ok((name.to_owned(), told))
+        });
+        Some(
+            facts
+                .into_iter()
+                .collect::<Result<_, String>>()
+                .map(|facts| PassInputs {
+                    folders: vec![root.join("pkg")],
+                    facts,
+                    ignored: Ignored::OwnPackages,
+                    ..PassInputs::default()
+                }),
+        )
+    }
+
+    fn settled_by(&self, query: &ToolQuery) -> Vec<Settles> {
+        let lists = query
+            .args
+            .last()
+            .is_some_and(|words| words.ends_with("/list"));
+        let settles = ["version", "env"].into_iter().filter(|_| lists);
+        let settles = settles.map(|name| Settles {
+            query: self.question(&query.cwd, name),
+            counted: str::to_owned,
+            rests_on: |_| Some(Vec::new()),
+        });
+        settles.collect()
+    }
+}
+
+struct Checkout {
+    dir: tempfile::TempDir,
+    loaded: Loaded,
+    home: Home,
+    project: ProjectId,
+    env: BTreeMap<String, String>,
+    go: StubGo,
+}
+
+impl Checkout {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("repo");
+        fs::create_dir_all(root.join("pkg")).unwrap();
+        fs::write(root.join("fastgate.toml"), "[target.go]\nrunner = \"go\"\n").unwrap();
+        fs::write(root.join("pkg/a.go"), "package pkg\n").unwrap();
+        let path = std::env::var("PATH").unwrap_or_default();
+        for args in [&["init", "-q"][..], &["add", "--", "."]] {
+            let mut git = Command::new("git");
+            git.args(args)
+                .current_dir(&root)
+                .env_clear()
+                .env("PATH", &path);
+            assert!(git.status().unwrap().success());
+        }
+        let beside = dir.path().join("beside");
+        fs::create_dir(&beside).unwrap();
+        let loaded = load(&LoadOptions::files_only(Find::Upward(root))).unwrap();
+        let checkout = Self {
+            project: ProjectId::from_git_common_dir(&loaded.root.join(".git")),
+            loaded,
+            home: Home::fixture(dir.path().join("home")),
+            env: BTreeMap::from([("PATH".to_owned(), path)]),
+            go: StubGo { beside },
+            dir,
+        };
+        checkout.tool("version", "go1.27.4");
+        checkout.tool("env", "{\"GOOS\":\"linux\"}");
+        checkout.tool("list", "pkg");
+        checkout
+    }
+
+    fn tool(&self, name: &str, prints: &str) {
+        fs::write(self.go.beside.join(name), prints).unwrap();
+    }
+
+    fn asked(&self) -> Vec<(String, BTreeMap<String, String>)> {
+        vec![("go".into(), self.env.clone())]
+    }
+
+    /// Decides the target, lets `during` change what the run may change, and ends the run green.
+    /// Gives how often the list and the settings ran, and the target's note.
+    fn run(&self, name: &str, during: impl FnOnce()) -> ((usize, usize), String) {
+        let languages = Languages::new().with(&self.go);
+        let dir = Folder::claim(&self.dir.path().join(name)).unwrap();
+        let options = self.loaded.options.clone();
+        let scope = Scope {
+            loaded: &self.loaded,
+            scoped: &NONE,
+            home: &self.home,
+            project: &self.project,
+            run_id: "test-run",
+            dir: &dir,
+            languages: &languages,
+            shadow: false,
+        };
+        let mut run = Run::new(scope, Box::new(move || Some(options.clone()))).unwrap();
+        run.checks = Checks::Drawn;
+        let decided = run.decide_all(&self.asked());
+        let why = match decided.reused.is_empty() {
+            true => {
+                during();
+                // As a session does once the target's commands ended.
+                run.commands_ran();
+                let finished = run.finish(&passing("go"), Ok(()));
+                finished.notes["go"].why.clone()
+            }
+            false => "reused".into(),
+        };
+        ((self.go.ran("list"), self.go.ran("env")), why)
+    }
+}
+
+fn passing(name: &str) -> Report {
+    let mut result = CaseResult::new(CaseId(format!("{name}::ok")), Reported::Passed, None);
+    result.retries = Some(0);
+    let judged = crate::verdict::Judged {
+        case_key: None,
+        result,
+        status: CaseStatus::Passed,
+        why: None,
+    };
+    let unmeasured = TargetReport::unmeasured(
+        name,
+        TargetStatus::Passed,
+        format!("{name}.log").into(),
+        "fixture",
+    );
+    Report {
+        no_work: None,
+        targets: vec![TargetReport {
+            cases: vec![judged],
+            ..unmeasured
+        }],
+        filter: None,
+        steps: Vec::new(),
+        width: 1,
+        queue: "none".into(),
+        seen: Default::default(),
+        diagnostics: Vec::new(),
+        stopped: None,
+    }
+}
+
+const STORED: &str = "a verified pass was stored";
+
+#[test]
+fn the_list_from_before_the_commands_keys_the_pass_they_prove() {
+    let checkout = Checkout::new();
+    let (ran, why) = checkout.run("first", || {});
+    assert_eq!(
+        ran,
+        (1, 2),
+        "the settings are asked again and the list is kept"
+    );
+    assert!(why.contains(STORED), "{why}");
+    let (ran, why) = checkout.run("second", || {});
+    assert_eq!((ran, why.as_str()), ((2, 3), "reused"));
+}
+
+#[test]
+fn a_file_written_during_the_run_asks_the_list_again_and_stores_nothing() {
+    let checkout = Checkout::new();
+    let root = checkout.loaded.root.clone();
+    let write = || fs::write(root.join("pkg/b.go"), "package pkg\n").unwrap();
+    let (ran, why) = checkout.run("first", write);
+    assert_eq!(ran, (2, 2), "{why}");
+    assert!(!why.contains(STORED), "{why}");
+}
+
+#[test]
+fn settings_changed_during_the_run_ask_the_list_again_and_store_nothing() {
+    let checkout = Checkout::new();
+    let change = || checkout.tool("env", "{\"GOOS\":\"darwin\"}");
+    let (ran, why) = checkout.run("first", change);
+    assert_eq!(ran, (2, 2), "{why}");
+    assert!(!why.contains(STORED), "{why}");
+}

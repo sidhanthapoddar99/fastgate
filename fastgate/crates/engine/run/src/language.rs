@@ -26,6 +26,19 @@ pub struct ToolQuery {
     pub cwd: PathBuf,
 }
 
+/// A question whose answer settles the answer of another one together with the checkout's files,
+/// and the part of its answer that does, such as settings without one that names a new temporary
+/// folder each time.
+#[derive(Debug, Clone)]
+pub struct Settles {
+    pub query: ToolQuery,
+    pub counted: fn(&str) -> String,
+    /// The files that its answer names and that the settled answer rests on too, such as the file
+    /// that names the modules, or `None` when that cannot be told. The settled answer is kept only
+    /// while the look at the checkout holds each of them.
+    pub rests_on: fn(&str) -> Option<Vec<PathBuf>>,
+}
+
 /// Runs a language's question and gives what the tool printed. Questions may be asked from several
 /// threads at once.
 pub type Ask<'a> = dyn Fn(&ToolQuery) -> Result<String, String> + Sync + 'a;
@@ -119,6 +132,14 @@ pub trait Language: Sync {
     ) -> Option<Result<PassInputs, String>> {
         None
     }
+
+    /// The questions that settle the answer to `query`, one that `pass_inputs` asks, together with
+    /// the checkout's files: while no file of the checkout came, went or changed, and the counted
+    /// part of each answer is the same, `query` answers the same. A run then keeps that answer
+    /// from before its commands to after them. Empty for a question that is asked again each time.
+    fn settled_by(&self, _query: &ToolQuery) -> Vec<Settles> {
+        Vec::new()
+    }
 }
 
 /// Where a target's build outputs go. One crate decides it for every target, because the build
@@ -203,6 +224,12 @@ impl<'a> Languages<'a> {
         ask: &Ask<'_>,
     ) -> Option<Result<PassInputs, String>> {
         self.of(run)?.pass_inputs(root, run, env, ask)
+    }
+
+    /// The questions that settle the answer to `query` for the target, from its own language.
+    pub fn settled_by(&self, run: &Run, query: &ToolQuery) -> Vec<Settles> {
+        self.of(run)
+            .map_or_else(Vec::new, |language| language.settled_by(query))
     }
 
     /// Every language's unexported variable prefixes.
