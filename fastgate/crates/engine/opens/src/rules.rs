@@ -34,6 +34,7 @@ impl Rules {
     }
 
     /// The checkout.
+    #[cfg(target_os = "linux")]
     pub(crate) fn root(&self) -> &Path {
         &self.root
     }
