@@ -305,21 +305,27 @@ fn only_a_job_its_maker_sees_empty_gets_a_proof_its_readers_trust() {
     let lease = lease();
     let dir = tempfile::tempdir().expect("a folder");
     let proof = dir.path().join("launch").join("proof");
-    let home = Home::target(Some(&lease), 0, None, Duration::from_secs(5)).expect("a home");
+    // The test runner is outside the lease. A case explicitly places the
+    // suspended child in both Jobs, so its target really holds a nested process.
+    let target = Home::target(Some(&lease), 0, None, Duration::from_secs(5)).expect("a target");
+    let (outer, _) = target.held_job().expect("the target's Job");
+    let home = target
+        .case(0, Instant::now() + Duration::from_secs(10))
+        .expect("a case home");
     let placed = Placed::default();
     let producer = start(&home, "sleep", None, &placed).expect("started");
     assert!(
-        lease.note_empty(&proof).is_err(),
+        outer.note_empty(&proof).is_err(),
         "a Job that holds a nested process is not empty"
     );
     assert!(!proof.exists());
-    home.kill().expect("the target's Job ended");
+    home.kill().expect("the case's Job ended");
     let (_, exited) = ended_within(producer, Duration::from_secs(10)).expect("it ended");
     assert_eq!(
         home.retire(vec![exited], Sharing::Exclusive).retire,
         Retire::Clean
     );
-    lease.note_empty(&proof).expect("the proof is written");
+    outer.note_empty(&proof).expect("the proof is written");
     let me = Identity::this().expect("this process");
     assert!(crate::isolation::job::emptied::read_for(&proof, &me));
 }
