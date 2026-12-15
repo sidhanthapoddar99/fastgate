@@ -73,18 +73,14 @@ fn command() -> Command {
         )
 }
 
-fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
-    let budget = budget::Report::observe(args)?;
+/// What doctor prints about the machine without a fix or a RAM proposal: write accounting, the
+/// disks and the isolation backend with what it can enforce.
+pub(crate) fn findings() -> Result<String, Failure> {
     let disk = disk::Report::observe()?;
-    let mut report = io_accounting::Report::inspect();
-    if args.contains_id("fix") {
-        report
-            .fix(
-                |preview| confirm::confirm(ctx.json, preview),
-                fastgate_exec::capabilities::writes::install,
-            )
-            .map_err(|error| Diagnostic::error(&code::DOCTOR_FIX, error.to_string()))?;
-    }
+    Ok(io_text(&io_accounting::Report::inspect()) + &disk.text() + &isolation_block().text())
+}
+
+fn io_text(report: &io_accounting::Report) -> String {
     let mut text = format!("Write accounting: {}\n", report.source);
     if let Some(reason) = &report.reason {
         text.push_str(reason);
@@ -97,12 +93,32 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     if report.applied {
         text.push_str("Installed the drop-in and reloaded the system manager.\n");
     }
-    text.push_str(&budget.text());
-    text.push_str(&disk.text());
-    let isolation = isolation::Block::of(
+    text
+}
+
+fn isolation_block() -> isolation::Block {
+    isolation::Block::of(
         &fastgate_exec::isolation::host::declared(true),
         &fastgate_queue::signals::read(),
-    );
+    )
+}
+
+fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
+    let budget = budget::Report::observe(args)?;
+    let disk = disk::Report::observe()?;
+    let mut report = io_accounting::Report::inspect();
+    if args.contains_id("fix") {
+        report
+            .fix(
+                |preview| confirm::confirm(ctx.json, preview),
+                fastgate_exec::capabilities::writes::install,
+            )
+            .map_err(|error| Diagnostic::error(&code::DOCTOR_FIX, error.to_string()))?;
+    }
+    let mut text = io_text(&report);
+    text.push_str(&budget.text());
+    text.push_str(&disk.text());
+    let isolation = isolation_block();
     text.push_str(&isolation.text());
     Ok(Outcome::new()
         .text(text)

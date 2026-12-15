@@ -175,6 +175,17 @@ pub const PATCH_CHURN: Code = Code {
     next: Some("git log --since=yesterday --stat"),
 };
 
+pub const REPORT_NO_RUN: Code = Code {
+    id: "FG1019",
+    exit: ExitClass::Usage,
+    title: "the run a report names is not there",
+    explain: "`fastgate report draft --run <id>` names a run that this checkout's retained run \
+history does not hold, so the report would describe a run nobody can see. Run IDs are in the \
+first line of `fastgate last`; without `--run`, the draft takes the last run in this checkout.\n\n\
+Example: `fastgate report draft --title t --what w --run 1-1` when no run 1-1 was kept.",
+    next: Some("fastgate last"),
+};
+
 pub const ALL: &[&Code] = &[
     &USAGE,
     &UNKNOWN_COMMAND,
@@ -191,6 +202,7 @@ pub const ALL: &[&Code] = &[
     &TERMINAL,
     &WEAKENED_TEST,
     &PATCH_CHURN,
+    &REPORT_NO_RUN,
     &PANIC,
     &INTERNAL,
 ];

@@ -27,3 +27,10 @@ fn parse(text: &str) -> Option<&str> {
     let version = text.strip_suffix('\n')?;
     fastgate_base::version::parse_semver(version).map(|_| version)
 }
+
+/// Whether this binary is a release, which embeds its version, or a development build.
+pub(crate) const BUILD: &str = if cfg!(fastgate_embedded_version) {
+    "release build"
+} else {
+    "development build"
+};

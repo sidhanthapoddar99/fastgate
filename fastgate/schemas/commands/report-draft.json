@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate report draft --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The report's file in the home's reports folder, which the person reads before it is sent."
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The file's size in bytes."
+        },
+        "redactions": {
+          "type": "array",
+          "description": "Each rule that took something out of the report, with how many times; a rule that matched nothing is not listed.",
+          "items": {
+            "type": "object",
+            "required": [
+              "rule",
+              "count"
+            ],
+            "properties": {
+              "rule": {
+                "enum": [
+                  "secret",
+                  "checkout",
+                  "home",
+                  "path",
+                  "project",
+                  "host",
+                  "user"
+                ]
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 1
+              }
+            }
+          }
+        },
+        "codes": {
+          "type": "array",
+          "description": "The FG codes the run's report names, once each.",
+          "items": {
+            "type": "string",
+            "pattern": "^FG[0-9]{4}$"
+          }
+        },
+        "gh": {
+          "enum": [
+            "logged-in",
+            "logged-out",
+            "missing"
+          ],
+          "description": "Whether gh is on PATH and logged in to github.com."
+        },
+        "similar": {
+          "type": "array",
+          "description": "Up to five open issues in fastgate's repository that name one of the codes; empty when gh is not logged in.",
+          "maxItems": 5,
+          "items": {
+            "type": "object",
+            "required": [
+              "number",
+              "title",
+              "url"
+            ],
+            "properties": {
+              "number": {
+                "type": "integer"
+              },
+              "title": {
+                "type": "string"
+              },
+              "url": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

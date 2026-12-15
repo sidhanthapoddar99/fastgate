@@ -1,6 +1,9 @@
 //! Read settled run reports in publication order from the project's log directory.
 
+use crate::frame::spec::Failure;
+use fastgate_diag::{Diagnostic, codes};
 use fastgate_store::{Area, ProjectId};
+use fastgate_workspace::config::Loaded;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -31,6 +34,11 @@ pub(crate) struct Saved {
 }
 
 impl Saved {
+    /// The run's report as it was saved.
+    pub(crate) fn report(&self) -> &Value {
+        &self.report
+    }
+
     pub(crate) fn text(&self) -> String {
         let id = self.report["run_id"].as_str().unwrap_or("unknown");
         let command = self.report["command"].as_str().unwrap_or("run");
@@ -58,10 +66,77 @@ pub(crate) fn directory(home: &Path, project: &ProjectId) -> PathBuf {
         .join("logs")
 }
 
+/// Where one checkout keeps its retained runs: the home's log folder for its project, and the
+/// folder `log.dir` names.
+pub(crate) struct History {
+    pub root: PathBuf,
+    pub directory: PathBuf,
+    configured: Option<PathBuf>,
+}
+
+impl History {
+    pub(crate) fn of(loaded: &Loaded) -> Result<Self, Failure> {
+        let root = super::canonical_worktree(&loaded.root)?;
+        let project = super::project_id(loaded)?;
+        let home = fastgate_store::locate()?;
+        Ok(Self {
+            root,
+            directory: directory(&home.path, &project),
+            configured: loaded.config.log.dir.clone(),
+        })
+    }
+
+    /// The newest run, or the newest failed one.
+    pub(crate) fn last(&self, failed: bool) -> Result<Option<Saved>, Failure> {
+        self.read(last(self.directories(), &self.root, failed))
+    }
+
+    /// The run whose ID is `id`.
+    pub(crate) fn by_id(&self, id: &str) -> Result<Option<Saved>, Failure> {
+        self.read(by_id(self.directories(), &self.root, id))
+    }
+
+    fn directories(&self) -> impl Iterator<Item = &Path> {
+        std::iter::once(self.directory.as_path()).chain(self.configured.as_deref())
+    }
+
+    fn read(&self, found: io::Result<Option<Saved>>) -> Result<Option<Saved>, Failure> {
+        found.map_err(|error| {
+            Diagnostic::error(
+                &codes::home::HOME_IO,
+                format!("cannot read retained run history: {error}"),
+            )
+            .at(fastgate_diag::Location::file(&self.directory))
+            .next("fastgate status")
+            .into()
+        })
+    }
+}
+
 pub(crate) fn last(
     directories: impl IntoIterator<Item = impl AsRef<Path>>,
     worktree: &Path,
     failed: bool,
+) -> io::Result<Option<Saved>> {
+    newest(directories, worktree, |report| {
+        !failed || report["exit_code"] == 1
+    })
+}
+
+/// The retained run of `worktree` whose ID is `id`.
+pub(crate) fn by_id(
+    directories: impl IntoIterator<Item = impl AsRef<Path>>,
+    worktree: &Path,
+    id: &str,
+) -> io::Result<Option<Saved>> {
+    newest(directories, worktree, |report| report["run_id"] == id)
+}
+
+/// The newest retained run of `worktree` whose report `keep` accepts.
+fn newest(
+    directories: impl IntoIterator<Item = impl AsRef<Path>>,
+    worktree: &Path,
+    keep: impl Fn(&Value) -> bool,
 ) -> io::Result<Option<Saved>> {
     let mut ready = Vec::new();
     for directory in directories {
@@ -81,7 +156,7 @@ pub(crate) fn last(
                         .canonicalize()
                         .is_ok_and(|canonical| canonical == worktree)
             })
-            && (!failed || saved.report["exit_code"] == 1)
+            && keep(&saved.report)
         {
             saved.log_available = log_available(&saved.log_path)?;
             return Ok(Some(saved));

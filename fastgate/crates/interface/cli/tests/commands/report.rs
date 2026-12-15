@@ -1,0 +1,269 @@
+//! `fastgate report draft` and `send`, against a fake `gh` that logs its calls and never reaches
+//! GitHub.
+
+use crate::common::{Sample, code, stdout, write_script};
+use serde_json::Value;
+use std::path::{Path, PathBuf};
+
+const REPO: &str = "sidhanthapoddar99/fastgate";
+
+/// A fake `gh` first on `PATH`: it logs each call's words to `gh.log` in the sample's home, answers
+/// `auth status` with `logged_in`, lists one open issue, and on `issue create` keeps the body file
+/// as `gh-body` and prints the issue's URL.
+fn fake_gh(s: &Sample, logged_in: bool) -> String {
+    let bin = s.home.path().join("gh-bin");
+    std::fs::create_dir_all(&bin).expect("fake gh folder");
+    let home = s.home.path().display();
+    let auth = if logged_in { 0 } else { 1 };
+    write_script(
+        &bin.join("gh"),
+        &format!(
+            r#"#!/bin/sh
+printf '%s\n' "$*" >> '{home}/gh.log'
+case "$1 $2" in
+  "auth status") exit {auth} ;;
+  "issue list") echo '[{{"number":12,"title":"A pass kept after an edit","url":"https://github.com/{REPO}/issues/12"}}]' ;;
+  "issue create")
+    while [ $# -gt 0 ]; do
+      if [ "$1" = --body-file ]; then cp "$2" '{home}/gh-body'; fi
+      if [ "$1" = --title ]; then printf '%s' "$2" > '{home}/gh-title'; fi
+      shift
+    done
+    echo "https://github.com/{REPO}/issues/99" ;;
+  *) echo "the fake gh has no answer for: $*" >&2; exit 2 ;;
+esac
+"#
+        ),
+    );
+    format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    )
+}
+
+/// The fake gh's calls, one line each.
+fn gh_calls(s: &Sample) -> Vec<String> {
+    std::fs::read_to_string(s.home.path().join("gh.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `PATH` with no `gh` in any of its folders.
+fn without_gh() -> String {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let kept: Vec<PathBuf> = std::env::split_paths(&path)
+        .filter(|dir| !dir.join("gh").exists())
+        .collect();
+    std::env::join_paths(kept)
+        .expect("a PATH")
+        .into_string()
+        .expect("UTF-8")
+}
+
+const WHAT: &str = "The run answered from its pass after I edited src/lib.rs.";
+
+fn draft(s: &Sample, path: &str, what: &str, env: &[(&str, &str)]) -> (Value, PathBuf) {
+    let args = [
+        "report",
+        "draft",
+        "--title",
+        "A pass kept after an edit",
+        "--what",
+        what,
+    ];
+    let mut all = vec![("PATH", path)];
+    all.extend(env);
+    let (doc, out) = s.json_env(&args, &all);
+    assert_eq!(code(&out), 0, "{}", stdout(&out));
+    let file = PathBuf::from(doc["path"].as_str().expect("the report's path"));
+    (doc, file)
+}
+
+fn read(path: &Path) -> String {
+    std::fs::read_to_string(path).expect("the drafted report")
+}
+
+#[test]
+fn a_draft_holds_the_facts_writes_one_file_and_sends_nothing() {
+    let s = Sample::new();
+    let path = fake_gh(&s, true);
+    let (doc, file) = draft(&s, &path, WHAT, &[]);
+    assert_eq!(
+        file.parent(),
+        Some(s.home.path().join("fastgate/reports").as_path())
+    );
+    let text = read(&file);
+    assert!(text.starts_with("# A pass kept after an edit\n"), "{text}");
+    for part in [
+        "## What happened",
+        "after I edited src/lib.rs",
+        "## fastgate",
+        "version:",
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        "Isolation:",
+        "## The run",
+        "## Doctor",
+        "## Config",
+        "target.t.command",
+    ] {
+        assert!(text.contains(part), "the report holds {part}:\n{text}");
+    }
+    assert_eq!(doc["bytes"], text.len());
+    assert!(
+        !gh_calls(&s)
+            .iter()
+            .any(|call| call.starts_with("issue create")),
+        "a draft sends nothing: {:?}",
+        gh_calls(&s)
+    );
+}
+
+#[test]
+fn a_draft_leaves_out_the_home_the_checkout_names_and_secrets() {
+    let s = Sample::new();
+    let path = fake_gh(&s, true);
+    let home = s.home.path().display().to_string();
+    let checkout = s.dir.path().canonicalize().expect("checkout");
+    let checkout = checkout.display().to_string();
+    let project = s
+        .dir
+        .path()
+        .file_name()
+        .expect("a name")
+        .to_string_lossy()
+        .into_owned();
+    let what = format!(
+        "fgfixtureuser on fgfixturehost saw {home}/notes.txt and {checkout}/src/a.rs fail in \
+         {project}, with the token fgfixture-secret-value in /var/tmp/fgfixture-scratch/x"
+    );
+    let (doc, file) = draft(
+        &s,
+        &path,
+        &what,
+        &[
+            ("USER", "fgfixtureuser"),
+            ("HOSTNAME", "fgfixturehost"),
+            ("API_TOKEN", "fgfixture-secret-value"),
+        ],
+    );
+    let text = read(&file);
+    for private in [
+        "fgfixtureuser",
+        "fgfixturehost",
+        "fgfixture-secret-value",
+        home.as_str(),
+        checkout.as_str(),
+        project.as_str(),
+        "/var/tmp/fgfixture-scratch",
+    ] {
+        assert!(!text.contains(private), "{private} left in:\n{text}");
+    }
+    for kept in [
+        "<user>",
+        "<host>",
+        "[redacted]",
+        "~/notes.txt",
+        "src/a.rs",
+        "<project>",
+        "<path>",
+    ] {
+        assert!(text.contains(kept), "{kept} missing:\n{text}");
+    }
+    let rules: Vec<&str> = doc["redactions"]
+        .as_array()
+        .expect("redactions")
+        .iter()
+        .map(|r| r["rule"].as_str().expect("a rule"))
+        .collect();
+    for rule in [
+        "secret", "checkout", "home", "project", "user", "host", "path",
+    ] {
+        assert!(rules.contains(&rule), "{rule} not listed: {rules:?}");
+    }
+    let said = stdout(&s.run_env(
+        &["report", "draft", "--title", "t", "--what", &what],
+        &[
+            ("PATH", &path),
+            ("USER", "fgfixtureuser"),
+            ("API_TOKEN", "fgfixture-secret-value"),
+        ],
+    ));
+    assert!(
+        !said.contains("fgfixture-secret-value") && !said.contains("fgfixtureuser"),
+        "{said}"
+    );
+}
+
+#[test]
+fn a_failed_run_s_codes_and_only_its_codes_look_for_open_issues() {
+    let s = Sample::new();
+    s.write(
+        "fastgate.toml",
+        "[target.t]\nrunner = \"command\"\ncommand = [\"false\"]\n",
+    );
+    let path = fake_gh(&s, true);
+    let out = s.run_env(&["run"], &[("PATH", &path)]);
+    assert_eq!(code(&out), 1, "{}", stdout(&out));
+    let (doc, file) = draft(&s, &path, WHAT, &[]);
+    let text = read(&file);
+    let codes: Vec<&str> = doc["codes"]
+        .as_array()
+        .expect("codes")
+        .iter()
+        .map(|c| c.as_str().expect("a code"))
+        .collect();
+    assert!(!codes.is_empty(), "{text}");
+    for c in &codes {
+        assert!(text.contains(c), "{c}:\n{text}");
+    }
+    let calls = gh_calls(&s);
+    let search = calls
+        .iter()
+        .find(|call| call.starts_with("issue list"))
+        .unwrap_or_else(|| panic!("no search: {calls:?}"));
+    assert!(search.contains(&format!("--repo {REPO}")), "{search}");
+    let query = search.split("--search ").nth(1).expect("a query");
+    let query = query.split(" --").next().expect("the query's words");
+    for word in query.split(' ') {
+        assert!(
+            word == "OR" || codes.contains(&word),
+            "only codes go out: {search}"
+        );
+    }
+    assert_eq!(doc["similar"][0]["number"], 12);
+}
+
+#[test]
+fn a_run_that_is_not_there_is_an_error_and_writes_nothing() {
+    let s = Sample::new();
+    let path = fake_gh(&s, true);
+    let out = s.run_env(
+        &[
+            "report", "draft", "--title", "t", "--what", "w", "--run", "1-1",
+        ],
+        &[("PATH", &path)],
+    );
+    let said = format!("{}{}", stdout(&out), crate::common::stderr(&out));
+    assert_eq!(code(&out), 2, "{said}");
+    assert!(said.contains("FG1019"), "{said}");
+    assert!(
+        !s.home
+            .path()
+            .join("fastgate/reports")
+            .read_dir()
+            .is_ok_and(|mut d| d.next().is_some())
+    );
+}
+
+#[test]
+fn without_gh_a_draft_is_still_written_and_says_nothing_was_searched() {
+    let s = Sample::new();
+    let (doc, file) = draft(&s, &without_gh(), WHAT, &[]);
+    assert!(file.is_file());
+    assert_eq!(doc["gh"], "missing");
+    assert_eq!(doc["similar"], serde_json::json!([]));
+}

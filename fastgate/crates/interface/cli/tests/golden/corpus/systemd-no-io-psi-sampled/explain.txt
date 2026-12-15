@@ -83,6 +83,7 @@ Every error code, its exit code and its title:
   FG1016  3  the terminal could not be used
   FG1017  1  the diff weakens a check
   FG1018  1  repeated fixes without a line-count reduction
+  FG1019  2  the run a report names is not there
   FG1900  70  fastgate crashed
   FG1999  3  fastgate hit an internal error
   FG2001  2  no fastgate.toml was found

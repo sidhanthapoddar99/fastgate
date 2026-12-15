@@ -2,9 +2,8 @@
 
 use super::load_args::{CONFIG_VARS, load_args};
 use crate::frame::spec::{Ctx, Doc, Example, Exit, Failure, Group, Outcome, Spec};
-use crate::runview::{canonical_worktree, project_id, retained, started};
+use crate::runview::{retained, started};
 use clap::{Arg, ArgAction, ArgMatches, Command};
-use fastgate_diag::{Diagnostic, Location, codes::home as code};
 
 pub(crate) const SPEC: Spec = Spec {
     name: "last",
@@ -70,21 +69,10 @@ fn command() -> Command {
 
 fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
     let loaded = crate::selection::load(m)?;
-    let root = canonical_worktree(&loaded.root)?;
-    let project = project_id(&loaded)?;
-    let home = fastgate_store::locate()?;
     let failed = m.get_flag("failed");
-    let directory = retained::directory(&home.path, &project);
-    let directories = [Some(directory.as_path()), loaded.config.log.dir.as_deref()];
-    let latest =
-        retained::last(directories.into_iter().flatten(), &root, failed).map_err(|error| {
-            Diagnostic::error(
-                &code::HOME_IO,
-                format!("cannot read retained run history: {error}"),
-            )
-            .at(Location::file(&directory))
-            .next("fastgate status")
-        })?;
+    let history = retained::History::of(&loaded)?;
+    let latest = history.last(failed)?;
+    let (root, directory) = (&history.root, &history.directory);
     let text = latest.as_ref().map_or_else(
         || {
             let kind = if failed { " failed" } else { "" };
@@ -92,7 +80,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         },
         |saved| saved.text(),
     );
-    let newer = started::newest(&directory, &root);
+    let newer = started::newest(directory, root);
     let (text, exit) = match &newer {
         Some(newer) => (unreported(newer) + &text, Exit::CouldNotRun),
         None => (text, Exit::Passed),
@@ -101,7 +89,7 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .text(text)
         .exit(exit)
         .field("newer", newer.as_ref().map(document))
-        .field("worktree", &root)
+        .field("worktree", root)
         .field("failed", failed)
         .field("last", latest)
         .diagnostics(loaded.warnings))

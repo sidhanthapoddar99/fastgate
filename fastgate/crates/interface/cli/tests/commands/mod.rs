@@ -6,6 +6,7 @@ mod config;
 mod doctor;
 mod home;
 mod init;
+mod report;
 mod rust_native;
 pub(crate) mod schemas;
 mod scratch;

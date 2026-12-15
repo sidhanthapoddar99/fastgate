@@ -27,6 +27,7 @@ pub(crate) mod load_args;
 mod native_check;
 pub(crate) mod plan;
 pub(crate) mod queue;
+pub(crate) mod report;
 pub(crate) mod run;
 pub(crate) mod schema;
 pub(crate) mod setup;
@@ -63,4 +64,5 @@ pub(crate) const ALL: &[&Spec] = &[
     &db::SPEC,
     &wrap_db::SPEC,
     &queue::SPEC,
+    &report::SPEC,
 ];

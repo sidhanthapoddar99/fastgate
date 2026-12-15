@@ -33,10 +33,11 @@ pub enum Area {
     Tools,
     Db,
     Tui,
+    Reports,
 }
 
 impl Area {
-    pub const ALL: [Area; 9] = [
+    pub const ALL: [Area; 10] = [
         Self::Config,
         Self::Store,
         Self::Cache,
@@ -46,6 +47,7 @@ impl Area {
         Self::Tools,
         Self::Db,
         Self::Tui,
+        Self::Reports,
     ];
 
     /// The entry's name inside the home.
@@ -60,6 +62,7 @@ impl Area {
             Self::Tools => "tools",
             Self::Db => "db",
             Self::Tui => "tui.toml",
+            Self::Reports => "reports",
         }
     }
 
@@ -67,7 +70,7 @@ impl Area {
         match self {
             Self::Config | Self::Store | Self::Tui => Kind::File,
             Self::Cache | Self::Runs | Self::Logs => Kind::PerProject,
-            Self::Queue | Self::Tools | Self::Db => Kind::Dir,
+            Self::Queue | Self::Tools | Self::Db | Self::Reports => Kind::Dir,
         }
     }
 
@@ -82,7 +85,7 @@ impl Area {
             Self::Logs => "fastgate-store",
             Self::Tools => "fastgate-run",
             Self::Db => "fastgate-db",
-            Self::Tui => "fastgate-store",
+            Self::Tui | Self::Reports => "fastgate-store",
         }
     }
 
@@ -104,6 +107,10 @@ impl Area {
             Self::Tui => {
                 "the live view's own settings, such as its colour theme, kept out of fastgate.toml \
                  so fastgate versions without the view never read them"
+            }
+            Self::Reports => {
+                "drafted reports about fastgate, each a redacted Markdown file that is sent to \
+                 its maintainers only when the person says yes"
             }
         }
     }
