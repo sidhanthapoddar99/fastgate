@@ -1,0 +1,14 @@
+{
+  "name": "fastgate",
+  "version": "0.1.0",
+  "description": "Set up, run and read fastgate, which runs only the tests, lint and type checks a change needs, and shares one machine fairly between coding agents.",
+  "author": {
+    "name": "Sidhantha Poddar",
+    "url": "https://github.com/sidhanthapoddar99"
+  },
+  "homepage": "https://github.com/sidhanthapoddar99/fastgate",
+  "repository": "https://github.com/sidhanthapoddar99/fastgate",
+  "license": "MIT",
+  "keywords": ["fastgate", "testing", "ci", "lint", "typecheck", "monorepo", "agents"],
+  "skills": "./"
+}

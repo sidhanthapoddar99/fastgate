@@ -53,9 +53,9 @@ pub(crate) const SPEC: Spec = Spec {
 };
 
 /// How to teach a coding agent fastgate. Setup never edits an agent's own settings.
-const SKILL: &str = "To teach your coding agent fastgate, run `/plugin install fastgate \
---marketplace sidhanthapoddar99/fastgate` in Claude Code, or `npx skills add \
-sidhanthapoddar99/fastgate --skill fastgate` for Codex, Cursor, Gemini CLI and others.";
+const SKILL: &str = "To teach your coding agent fastgate, add the marketplace \
+sidhanthapoddar99/sids-plugin-marketplace and install fastgate from it in Claude Code or Codex, \
+or run `npx skills add sidhanthapoddar99/fastgate --skill fastgate` for Cursor, Gemini CLI and others.";
 
 fn command() -> Command {
     Command::new("setup")

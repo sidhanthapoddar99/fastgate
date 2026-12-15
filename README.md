@@ -101,13 +101,25 @@ fastgate run: green · 3 targets · 3 cases · reused from the last pass, nothin
 
 The fastgate skill tells an agent how to set up fastgate, prove a change and read a failure. `fastgate --skill` prints a short guide it can read at any time.
 
+The skill ships in [Sid's plugin marketplace](https://github.com/sidhanthapoddar99/sids-plugin-marketplace), for Claude Code and Codex.
+
 Claude Code, in a session:
 
 ```text
-/plugin install fastgate --marketplace sidhanthapoddar99/fastgate
+/plugin marketplace add sidhanthapoddar99/sids-plugin-marketplace
+/plugin install fastgate@sids-plugin-marketplace
 ```
 
-Codex, Cursor, Gemini CLI, Antigravity and others:
+Codex:
+
+```sh
+codex plugin marketplace add sidhanthapoddar99/sids-plugin-marketplace
+codex plugin add fastgate@sids-plugin-marketplace
+```
+
+Start a new thread after installing, because that is when Codex picks up new skills.
+
+Cursor, Gemini CLI, Antigravity and others:
 
 ```sh
 npx skills add sidhanthapoddar99/fastgate --skill fastgate
