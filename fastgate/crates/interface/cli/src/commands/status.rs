@@ -25,10 +25,6 @@ pub(crate) const SPEC: Spec = Spec {
                 does: "The last recorded result of each target in this worktree",
             },
             Example {
-                run: "fastgate status --machine",
-                does: "What runs, what waits, the machine and fastgate's share, read once",
-            },
-            Example {
                 run: "fastgate status --machine --json --activity 7",
                 does: "Also the runs, tests, time and memory of the last 7 days by hour, day, starter and project",
             },
