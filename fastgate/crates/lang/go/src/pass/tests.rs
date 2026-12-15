@@ -37,9 +37,12 @@ fn a_flag_that_names_files_elsewhere_gives_no_key() {
 fn the_c_compilers_count_only_where_go_calls_them() {
     let named = |cgo| {
         let settings = settings(&[("CGO_ENABLED", cgo), ("CXX", "g++")]).expect("read");
-        settings.compilers().map(str::to_owned).collect::<Vec<_>>()
+        let named = settings
+            .compilers()
+            .map(|(name, setting)| format!("{name}={setting}"));
+        named.collect::<Vec<_>>()
     };
-    assert_eq!(named("1"), ["gcc", "g++"]);
+    assert_eq!(named("1"), ["CC=gcc", "CXX=g++"]);
     assert!(named("0").is_empty());
 }
 
@@ -66,6 +69,26 @@ fn only_the_modules_a_person_can_edit_are_folders_and_name_their_files() {
         "/w/a/dist/app.js",
     ];
     assert_eq!(found.files, paths(&files));
+}
+
+#[test]
+fn a_command_named_like_a_test_program_is_the_person_s_own() {
+    // Only the program Go writes for `x/a` is left out: in `x/a`'s folder, from one file of its
+    // cache. A command whose import path ends in `.test` is built from the person's files.
+    let printed = r#"
+{"ImportPath":"x/a","Name":"a","Dir":"/w/a","Module":{"Main":true,"Dir":"/w"},"GoFiles":["a.go"]}
+{"ImportPath":"x/cmd/demo.test","Name":"main","Dir":"/w/cmd/demo.test",
+ "Module":{"Main":true,"Dir":"/w"},"GoFiles":["main.go"]}
+{"ImportPath":"x/a.test","Name":"main","Dir":"/w/b","Module":{"Main":true,"Dir":"/w"},
+ "GoFiles":["/cache/b001/_testmain.go"]}
+{"ImportPath":"x/c.test","Name":"main","Dir":"/w/c","Module":{"Main":true,"Dir":"/w"},
+ "GoFiles":["/cache/b002/_testmain.go"]}
+"#;
+    let found = found(printed).expect("read");
+    assert_eq!(
+        found.packages,
+        paths(&["/w/a", "/w/b", "/w/c", "/w/cmd/demo.test"])
+    );
 }
 
 /// A `go.work`, or another module that it names, decides these without a change in any own file.
@@ -166,7 +189,7 @@ fn the_list_rests_on_the_files_that_name_the_modules() {
 }
 
 #[test]
-fn a_package_whose_code_can_include_any_file_needs_its_own_entry() {
+fn the_code_beside_go_that_each_package_builds_is_named() {
     let printed = r#"
 {"ImportPath":"x/c","Name":"c","Dir":"/w/c","Module":{"Main":true,"Dir":"/w"},"CgoFiles":["c.go"]}
 {"ImportPath":"x/c [x/c.test]","Name":"c","Dir":"/w/c","Module":{"Main":true,"Dir":"/w"},
@@ -178,8 +201,26 @@ fn a_package_whose_code_can_include_any_file_needs_its_own_entry() {
 {"ImportPath":"lib","Name":"lib","Dir":"/mod/lib","Module":{"Dir":"/mod/lib","Version":"v1.0.0"},
  "CgoFiles":["lib.go"]}
 "#;
-    let found = found(printed).expect("read");
-    assert_eq!(found.promised, ["x/c", "x/s"]);
+    let listed = listed::read(printed).expect("read");
+    let native: Vec<_> = listed
+        .own
+        .iter()
+        .map(|own| (own.path.as_str(), own.native))
+        .collect();
+    let cgo = Some("builds C code with cgo");
+    assert_eq!(
+        native,
+        [
+            ("x/c", cgo),
+            ("x/c", cgo),
+            ("x/s", Some("builds assembly")),
+            ("x/plain", None)
+        ]
+    );
+    assert_eq!(
+        listed.foreign.as_deref(),
+        Some("`lib` builds C code with cgo")
+    );
 }
 
 #[test]
@@ -301,8 +342,8 @@ fn a_flag_that_stamps_the_git_state_gives_no_key() {
 }
 
 #[test]
-fn c_code_that_is_not_the_person_s_own_leaves_nothing_to_narrow_by_where_it_can_read_the_checkout()
-{
+fn c_code_whose_headers_go_does_not_see_keeps_no_pass() {
+    let own = r#"{"ImportPath":"x/c","Name":"c","Dir":"/w/c","Module":{"Main":true,"Dir":"/w"},"GoFiles":["c.go"],"SFiles":["c.s"]}"#;
     let released = r#"{"ImportPath":"dep","Name":"dep","Dir":"/mod/dep@v1","Module":{"Dir":"/mod/dep@v1","Version":"v1.0.0"},"CgoFiles":["dep.go"]}"#;
     let standard = r#"{"ImportPath":"runtime/cgo","Name":"cgo","Dir":"/go/src/runtime/cgo","Standard":true,"CgoFiles":["cgo.go"]}"#;
     let defaults = [
@@ -312,41 +353,70 @@ fn c_code_that_is_not_the_person_s_own_leaves_nothing_to_narrow_by_where_it_can_
         ("CGO_FFLAGS", "-O2 -g"),
         ("CGO_LDFLAGS", "-O2 -g"),
     ];
-    let why = |printed: &str, own: &[(&str, &str)]| {
+    let why = |printed: &str, own: &[(&str, &str)], compiler: Option<&str>| {
         let mut all = defaults.to_vec();
         all.extend(own.iter().copied());
         let read = settings(&all).expect("read");
         let env = BTreeMap::from([("CPATH".to_owned(), String::new())]);
-        foreign_c(&listed::read(printed).expect("listed"), &read, &env)
+        let listed = listed::read(printed).expect("listed");
+        native(&listed, &read, &env, compiler.map(str::to_owned))
     };
-    assert!(why(released, &[]).is_some_and(|why| why.contains("`dep` uses cgo")));
-    assert_eq!(why(standard, &[]), None);
-    let flags = why(standard, &[("CGO_CFLAGS", "-I/w/include")]);
-    assert!(flags.is_some_and(|why| why.contains("CGO_CFLAGS")));
+    let says = |why: Option<String>, said: &str| why.is_some_and(|why| why.contains(said));
+    assert!(says(why(own, &[], None), "`x/c` builds assembly"));
+    assert!(says(
+        why(released, &[], None),
+        "`dep` builds C code with cgo"
+    ));
+    assert_eq!(why(standard, &[], None), None);
+    let flags = why(standard, &[("CGO_CFLAGS", "-I/w/include")], None);
+    assert!(says(flags, "CGO_CFLAGS"));
+    let odd = why(standard, &[], Some("`CC` holds arguments"));
+    assert!(says(odd, "`CC` holds arguments"));
 }
 
+#[cfg(unix)]
 #[test]
-fn each_word_of_a_c_compiler_that_names_a_program_counts_by_content() {
+fn every_file_the_path_may_find_for_a_c_compiler_counts_with_whether_it_is_a_program() {
+    use std::os::unix::fs::PermissionsExt;
     let folder = tempfile::tempdir().expect("folder");
-    let tools = folder.path().join("my tools");
-    std::fs::create_dir_all(&tools).expect("tools");
-    for name in ["wrap", "mycc"] {
-        std::fs::write(tools.join(name), "#!/bin/sh\n").expect("script");
+    let (first, second) = (folder.path().join("first"), folder.path().join("my tools"));
+    for (dir, mode) in [(&first, 0o644), (&second, 0o755)] {
+        std::fs::create_dir_all(dir).expect("tools");
+        std::fs::write(dir.join("mycc"), "#!/bin/sh\n").expect("script");
+        let mode = std::fs::Permissions::from_mode(mode);
+        std::fs::set_permissions(dir.join("mycc"), mode).expect("mode");
     }
+    let search = std::env::join_paths([&first, &second]).expect("path");
     let read = settings(&[
         ("CGO_ENABLED", "1"),
-        ("CC", "wrap mycc -m64"),
-        ("CXX", "'my tools/wrap' -x"),
+        ("CC", "mycc"),
+        ("CXX", "'my tools/mycc' -x"),
     ])
     .expect("read");
     let asked = |_: &str, _: &[&str]| Ok(String::new());
+    let real = |path: PathBuf| fastgate_base::path::canonical(path).expect("real");
+    let outside = Path::new("/nowhere");
     let mut facts = Vec::new();
-    let found = compilers(
-        &read,
-        (folder.path(), tools.as_os_str()),
-        &asked,
-        &mut facts,
+    let found = compilers(&read, (outside, folder.path(), &search), &asked, &mut facts);
+    let (cc, cxx) = (real(first.join("mycc")), real(second.join("mycc")));
+    assert_eq!(found.files, [cc.clone(), cxx.clone(), cxx.clone()]);
+    let listed = |name: &str| {
+        facts
+            .iter()
+            .find(|(it, _)| it == name)
+            .map(|(_, it)| it.clone())
+    };
+    let lines = format!(
+        "{}: file\n{}: program",
+        first.join("mycc").display(),
+        second.join("mycc").display()
     );
-    let real = |name: &str| fastgate_base::path::canonical(tools.join(name)).expect("real");
-    assert_eq!(found, [real("wrap"), real("mycc"), real("wrap")]);
+    assert_eq!(listed("CC found"), Some(lines));
+    assert_eq!(found.odd.as_deref(), Some("`CXX` holds arguments"));
+    let inside = real(folder.path().to_owned());
+    let found = compilers(&read, (&inside, folder.path(), &search), &asked, &mut facts);
+    assert_eq!(
+        found.odd.as_deref(),
+        Some("`CC` is a program of the checkout")
+    );
 }

@@ -57,6 +57,27 @@ fn a_git_ignored_file_the_table_names_counts_by_content() {
 }
 
 #[test]
+fn a_git_ignored_file_the_table_names_counts_while_the_table_narrows_nothing() {
+    let table = "[rust]\n\"a\" = [\"data/**\", \"fixtures/**\"]\n";
+    let sample = project_with(Some(table), |dir| {
+        ignore(dir, "/fixtures/gen.json");
+        write(dir, "fixtures/gen.json", "ok\n");
+        write(dir, "fixtures/anchor.json", "{}\n");
+        write(dir, "docs/example.txt", "ok\n");
+        // The doctests run, and one reads a file past a comment, which leaves them unlisted.
+        let config = "[target.rust]\nrunner = 'rust'\nbudget = '30s'\n";
+        write(dir, "fastgate.toml", config);
+        let block = "/// ```\n/// assert_eq!(include_str! /* source */ (\"../../../docs/example.txt\").trim(), \"ok\");\n/// ```\npub fn shared() {}";
+        let body = format!("{READS_DATA}\n    {}", reads_ok("fixtures/gen.json"));
+        package(dir, "a", block, &body);
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("fixtures/gen.json", "bad\n");
+    breaks_a(&sample);
+}
+
+#[test]
 fn a_git_ignored_file_the_target_includes_counts_by_content() {
     let sample = project_with(Some(TABLE), |dir| {
         ignore(dir, "/generated/");
@@ -141,9 +162,9 @@ fn a_git_ignored_link_to_a_folder_inside_a_package_narrows_nothing() {
 
 #[cfg(unix)]
 #[test]
-fn a_link_among_the_looks_narrows_nothing() {
+fn a_link_among_the_looks_keeps_no_pass() {
     // Only whether something is at a looked-for path counts, and its kind. A link stays a link
-    // while what it leads to comes and goes.
+    // while what it leads to comes and goes, so no key can hold it.
     let table = "[rust]\n\"a\" = [\"data/**\"]\n\"*\" = { looks = [\".insta.yaml\"] }\n";
     let sample = project_with(Some(table), |dir| {
         write(dir, "config/insta.yaml", "x\n");
@@ -152,11 +173,7 @@ fn a_link_among_the_looks_narrows_nothing() {
         package(dir, "a", "", &format!("{READS_DATA}\n    {there}"));
     });
     ran(&sample);
-    kept(&sample);
-    // So even an edit that no program reads runs the target.
-    sample.write("docs/notes.md", "other notes\n");
     ran(&sample);
-    // A tracked link counts by where it leads, with or without a table.
     let dir = sample.dir.path();
     fs::remove_file(dir.join(".insta.yaml")).unwrap();
     link(dir, ".insta.yaml", "config/none.yaml");
@@ -176,18 +193,16 @@ fn with_doctest(table: &str, assert: &str) -> Sample {
 }
 
 #[test]
-fn a_file_a_doctest_includes_counts_by_content_and_other_edits_keep_the_pass() {
+fn a_doc_example_narrows_nothing() {
+    // rustdoc builds the example with no record of the files it reads.
     let assert = r#"assert_eq!(include_str!("../../../docs/example.txt").trim(), "ok");"#;
     let sample = with_doctest(TABLE, assert);
     ran(&sample);
     kept(&sample);
+    sample.write("docs/notes.md", "other notes\n");
+    ran(&sample);
     sample.write("docs/example.txt", "bad\n");
     breaks_a(&sample);
-    // Undone, the edit leaves the key of the pass.
-    sample.write("docs/example.txt", "ok\n");
-    kept(&sample);
-    sample.write("docs/notes.md", "other notes\n");
-    kept(&sample);
 }
 
 #[test]

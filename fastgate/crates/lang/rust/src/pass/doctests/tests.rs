@@ -42,19 +42,31 @@ fn reach_of(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     scan(&[(&package, root.join("crates/a"))])
 }
 
+/// A doc example that reads `path`.
 fn read(path: &str) -> String {
     format!("/// ```\n/// include_str!(\"{path}\");\n/// ```\npub fn f() {{}}\n")
 }
 
-#[test]
-fn a_doctest_that_reads_outside_its_package_counts_that_file() {
-    let (_dir, root) = checkout(&read("../../../docs/x.txt"));
-    assert_eq!(reach_of(&root), Ok([root.join("docs/x.txt")].into()));
+/// Docs made of the file at `path`.
+fn guide(path: &str) -> String {
+    format!("#![doc = include_str!(\"{path}\")]\n")
 }
 
 #[test]
-fn a_doctest_that_reads_inside_its_package_adds_nothing() {
+fn a_doc_example_cannot_be_listed() {
     let (_dir, root) = checkout(&read("lib.rs"));
+    let why = reach_of(&root).expect_err("an example");
+    assert!(why.contains("doc example"), "{why}");
+}
+
+#[test]
+fn docs_with_no_example_count_the_files_outside_the_package_that_make_them() {
+    let (_dir, root) = checkout(&format!(
+        "{}/// Plain words.\npub fn f() {{}}\n",
+        guide("../../../docs/x.txt")
+    ));
+    assert_eq!(reach_of(&root), Ok([root.join("docs/x.txt")].into()));
+    let (_dir, root) = checkout("/// Plain words.\npub fn f() {}\n");
     assert_eq!(reach_of(&root), Ok(BTreeSet::new()));
 }
 
@@ -83,9 +95,10 @@ fn a_read_nobody_can_name_cannot_be_listed() {
 
 #[test]
 fn a_module_placed_at_one_of_the_package_s_own_sources_is_read_with_them() {
+    // The module's docs are made of a file outside the package, which counts.
     let (_dir, root) = checkout("#[path = \"inner/m.rs\"]\nmod m;\n");
     fs::create_dir_all(root.join("crates/a/src/inner")).expect("inner");
-    let docs = read("../../../../docs/x.txt");
+    let docs = guide("../../../../docs/x.txt");
     fs::write(root.join("crates/a/src/inner/m.rs"), docs).expect("m");
     assert_eq!(reach_of(&root), Ok([root.join("docs/x.txt")].into()));
 }
@@ -93,7 +106,7 @@ fn a_module_placed_at_one_of_the_package_s_own_sources_is_read_with_them() {
 #[cfg(unix)]
 #[test]
 fn a_link_among_the_sources_or_on_the_way_to_a_read_cannot_be_listed() {
-    let (_dir, root) = checkout(&read("../../../linked/x.txt"));
+    let (_dir, root) = checkout(&guide("../../../linked/x.txt"));
     std::os::unix::fs::symlink(root.join("docs"), root.join("linked")).expect("link");
     assert!(reach_of(&root).is_err());
     let (_dir, root) = checkout("pub mod extra;\n");

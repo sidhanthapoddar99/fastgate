@@ -200,15 +200,17 @@ impl Reader<'_> {
         let mut beside_it: Vec<Vec<String>> = steps.iter().map(words).collect();
         beside_it.extend(hooks(loaded, run));
         let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
-        // Only the target's own program runs, so what its programs read is all it reads.
-        let alone = check.is_none() && auto && beside_it.is_empty() && run.wrap.is_empty();
-        // Reads that nobody can list leave the table nothing to narrow by.
-        let alone = alone && unlisted.is_none();
-        let table = self.reads.filter(|_| alone);
-        let narrowed = table.is_some_and(|table| {
-            let target = (&run.kind, &ignored, promised.as_slice());
-            narrow(table, loaded, target, (&mut beside, &mut facts))
-        });
+        let table = self.reads.filter(|_| check.is_none() && auto);
+        let kind = (&run.kind, &ignored, promised.as_slice());
+        let spoken = table.and_then(|table| table_reads(table, kind));
+        let spoken = match spoken {
+            Some(read) => Some(counted(read, loaded, (&mut beside, &mut facts))?),
+            None => None,
+        };
+        // Only the target's own program runs, so what its programs read is all it reads. Reads that
+        // nobody can list leave the table nothing to narrow by.
+        let alone = beside_it.is_empty() && run.wrap.is_empty() && unlisted.is_none();
+        let narrowed = alone && spoken.unwrap_or(false);
         let wide = (narrowed && !packages.is_empty()).then(|| folders.clone());
         if wide.is_some() {
             // The table names what the tests read beyond their packages, so those are the folders.
@@ -353,19 +355,18 @@ impl Reader<'_> {
     }
 }
 
-/// Narrows the key of a target of `kind` to what the reads table says its programs read: their
-/// globs join the target's reads, and what they look for joins its facts. Whether it narrowed.
-fn narrow(
-    table: &Table,
+/// Adds what the reads table says the programs of a target read to its key: their globs join its
+/// reads, and what they look for joins its facts. Whether the table may narrow the key. A path
+/// looked for that is a link, or has one on the way, is an error, because what a program finds
+/// there can change while the kind stays.
+fn counted(
+    read: Reads<'_>,
     loaded: &Loaded,
-    (kind, ignored, promised): (&RunKind, &Ignored, &[String]),
     (beside, facts): (&mut Beside, &mut Vec<(String, String)>),
-) -> bool {
-    let Some(read) = table_reads(table, kind, ignored, promised) else {
-        return false;
-    };
+) -> Result<bool, Unkeyable> {
     let Some(looked) = looked(&loaded.root, &read.looks) else {
-        return false;
+        let why = "a path that the reads table looks for is a link, or cannot be read";
+        return Err(Unkeyable(why.to_owned()));
     };
     let pattern = |(glob, source): &(String, Option<&Location>)| Pattern {
         glob: glob.clone(),
@@ -375,24 +376,24 @@ fn narrow(
     };
     beside.reads.extend(read.globs.iter().map(pattern));
     facts.push(("looks".into(), looked));
-    true
+    Ok(read.narrows)
 }
 
-/// What the reads table says a Rust or Go target of `kind` reads, when its language names what its
-/// programs are built from and keeps each program to its own packages' ignored files. A target with
-/// a test database also reads what builds the database, which the table does not describe.
+/// What the reads table says a Rust or Go target of `kind` reads, when its language keeps each
+/// program to its own packages' ignored files. A target with a test database also reads what
+/// builds the database, which the table does not describe, so the table does not narrow its key.
 fn table_reads<'t>(
     table: &'t Table,
-    kind: &RunKind,
-    ignored: &Ignored,
-    promised: &[String],
+    (kind, ignored, promised): (&RunKind, &Ignored, &[String]),
 ) -> Option<Reads<'t>> {
-    let language = match kind {
-        RunKind::Rust(rust) if rust.database.is_none() => Language::Rust,
-        RunKind::Go(_) => Language::Go,
+    let (language, database) = match kind {
+        RunKind::Rust(rust) => (Language::Rust, rust.database.is_some()),
+        RunKind::Go(_) => (Language::Go, false),
         _ => return None,
     };
-    matches!(ignored, Ignored::OwnPackages)
+    let mut read = matches!(ignored, Ignored::OwnPackages)
         .then(|| fastgate_reuse::whole::reads(table, language, promised))
-        .flatten()
+        .flatten()?;
+    read.narrows &= !database;
+    Some(read)
 }

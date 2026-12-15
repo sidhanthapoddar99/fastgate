@@ -3,41 +3,44 @@
 //! files of the target's packages, the files its build named, and those the table names. Any other
 //! file counts by its name, so adding or removing one still runs the target.
 
-use crate::table::{FILE, Language, Section, Selector, Table};
+use crate::table::{EVERYTHING, FILE, Language, Section, Selector, Table};
 use fastgate_diag::Location;
 use std::path::Path;
 
-/// What the table says the programs of one target read and look for.
+/// What the table says the programs of one target read and look for. A key counts both whether
+/// or not the table narrows it, because an ignored file the table names counts only through it.
 pub struct Reads<'t> {
     /// Each glob, with where the table writes it. The table itself is one of them, so an edit to
-    /// it is an edit to the key.
+    /// it is an edit to the key. `**` is left out: it would make every ignored file count, a build
+    /// folder among them, so no pass would ever be kept, and a key the table cannot narrow counts
+    /// the rest as it would with no table.
     pub globs: Vec<(String, Option<&'t Location>)>,
     pub looks: Vec<&'t str>,
+    /// Whether the table may narrow the key: none of its programs may read any file, and each
+    /// package in `promised` has an entry of its own.
+    pub narrows: bool,
 }
 
-/// What the programs of a target of `language` read, `None` when the table says nothing about the
-/// language, one of its programs may read any file, or a package in `promised` has no entry of its
-/// own, so the whole checkout counts. `promised` names the target's packages whose build may read
-/// files that no tool names, such as a Rust package with a build script or a proc macro: only the
-/// project can say what they read, even nothing, so each needs its own entry.
+/// What the programs of a target of `language` read and look for, `None` when the table says
+/// nothing about the language. `promised` names the target's packages whose build may read files
+/// that no tool names, such as a Rust package with a build script or a proc macro: only the
+/// project can say what they read, even nothing, so the table narrows only with an entry of each.
 pub fn reads<'t>(table: &'t Table, language: Language, promised: &[String]) -> Option<Reads<'t>> {
     let section: &Section = table.section(language)?;
-    if section.reads_everything() || !missing(section, promised).is_empty() {
-        return None;
-    }
+    let narrows = !section.reads_everything() && missing(section, promised).is_empty();
     let mut globs = vec![(FILE.to_owned(), None)];
     for entry in section.entries() {
-        globs.extend(
-            entry
-                .reads
-                .iter()
-                .map(|glob| (glob.clone(), Some(&entry.source))),
-        );
+        let named = entry.reads.iter().filter(|glob| *glob != EVERYTHING);
+        globs.extend(named.map(|glob| (glob.clone(), Some(&entry.source))));
     }
     let mut looks: Vec<&str> = section.looks().collect();
     looks.sort_unstable();
     looks.dedup();
-    Some(Reads { globs, looks })
+    Some(Reads {
+        globs,
+        looks,
+        narrows,
+    })
 }
 
 /// The packages in `promised` that `section` holds no entry of their own for.
@@ -101,16 +104,17 @@ mod tests {
         let globs: Vec<_> = found.globs.iter().map(|(glob, _)| glob.as_str()).collect();
         assert_eq!(globs, [FILE, "x/**", "y"]);
         assert_eq!(found.looks, [".git"]);
-        assert!(
-            reads(&table, Language::Go, &[]).is_none(),
-            "no section, no narrowing"
-        );
+        assert!(found.narrows);
+        assert!(reads(&table, Language::Go, &[]).is_none(), "no section");
     }
 
     #[test]
-    fn a_program_that_reads_anything_keeps_the_whole_checkout() {
+    fn a_program_that_reads_anything_narrows_nothing_and_the_other_reads_still_count() {
         let table = table("[rust]\n\"a\" = [\"x/**\"]\n\"tool\" = [\"**\"]\n");
-        assert!(reads(&table, Language::Rust, &[]).is_none());
+        let found = reads(&table, Language::Rust, &[]).expect("a section");
+        assert!(!found.narrows);
+        let globs: Vec<_> = found.globs.iter().map(|(glob, _)| glob.as_str()).collect();
+        assert_eq!(globs, [FILE, "x/**"]);
     }
 
     #[test]
@@ -118,9 +122,17 @@ mod tests {
         let promised = ["gen".to_owned()];
         let table_of = |text: &str| table(text);
         let others = table_of("[rust]\n\"a\" = [\"x/**\"]\n\"gen --lib\" = [\"y\"]\n");
-        assert!(reads(&others, Language::Rust, &promised).is_none());
+        let found = reads(&others, Language::Rust, &promised).expect("a section");
+        assert!(!found.narrows);
+        let globs: Vec<_> = found.globs.iter().map(|(glob, _)| glob.as_str()).collect();
+        assert_eq!(
+            globs,
+            [FILE, "x/**", "y"],
+            "what the table names still counts"
+        );
         let own = table_of("[rust]\n\"a\" = [\"x/**\"]\n\"gen\" = []\n");
         let found = reads(&own, Language::Rust, &promised).expect("promised");
+        assert!(found.narrows);
         let globs: Vec<_> = found.globs.iter().map(|(glob, _)| glob.as_str()).collect();
         assert_eq!(globs, [FILE, "x/**"]);
     }

@@ -1,9 +1,12 @@
-//! What the doctests of a Rust target's own packages read outside their folders. No dependency file
-//! names it, so each file that a doc block or a doc attribute includes by a plain path counts by
-//! content. The scan reads each library's own source folder and accepts only what it understands
-//! in full. Anything else means the doctests' reads cannot be listed: a link among the sources, a
-//! library whose source lies outside its package or is no Rust file, an `include!`, a macro in a
-//! doc attribute, a module it cannot place, or one that may lie in a folder the scan leaves out.
+//! Whether the doctests of a Rust target's own packages can be keyed by what they read, and the
+//! files outside their folders that make their docs. rustdoc builds each example of the docs as a
+//! program of its own and records no file it reads, so docs that may hold one leave the reads
+//! unlisted. The scan reads each library's own source folder and accepts only what it understands
+//! in full. Anything else leaves them unlisted too: a link among the sources, a library whose
+//! source lies outside its package or is no Rust file, an `include!`, a macro in a doc attribute,
+//! a module it cannot place, or one that may lie in a folder the scan leaves out. A file that
+//! `#[doc = include_str!(..)]` names with no example counts by content, because an edit may add
+//! one.
 
 use crate::metadata::graph::Package;
 use fastgate_reuse::rust::docs::{self, Read};
@@ -13,8 +16,8 @@ use std::path::{Component, Path, PathBuf};
 /// The kinds of target that can export macros to another package's doctests.
 const LIBRARIES: [&str; 4] = ["lib", "rlib", "dylib", "proc-macro"];
 
-/// The files outside the packages that the doctests of `local`, each package with its folder,
-/// read; or why they cannot all be listed. When any of them runs doctests, every library among
+/// The files outside the packages that make the docs of `local`, each package with its folder;
+/// or why the reads of their doctests cannot be listed. When any of them runs doctests, every library among
 /// them is read, because a macro one exports can make docs in another.
 pub(crate) fn scan(local: &[(&Package, PathBuf)]) -> Result<BTreeSet<PathBuf>, String> {
     let mut files = BTreeSet::new();
@@ -63,7 +66,7 @@ struct Walked {
     skipped: Vec<PathBuf>,
 }
 
-/// Adds what the docs of the library at `source` read outside `folder` to `files`. Every source
+/// Adds the files outside `folder` that make the docs of the library at `source` to `files`. Every source
 /// below the library's folder is read, because any of them may be one of its modules.
 fn read(folder: &Path, source: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
     let top = source.parent().ok_or("its library has no folder")?;
@@ -134,7 +137,8 @@ fn walk(at: &Path, walked: &mut Walked) -> Result<(), String> {
     Ok(())
 }
 
-/// Adds what the docs of `source`, whose text is `text`, read outside `folder` to `files`.
+/// Adds the files outside `folder` that make the docs of `source`, whose text is `text`, to
+/// `files`.
 fn file(
     folder: &Path,
     (source, text): (&Path, &str),
@@ -152,13 +156,16 @@ fn file(
     for read in found {
         match read {
             Read::Unknown(why) => return Err(format!("{why} in {shown}")),
-            Read::Doctest(path) => counted(folder, &base.join(path), files)?,
             Read::Docs(path) => {
                 let path = base.join(path);
                 counted(folder, &path, files)?;
                 let text = std::fs::read_to_string(&path).map_err(|why| why.to_string())?;
-                if !docs::in_text(&text).is_empty() {
-                    return Err(format!("{} names files of its own", path.display()));
+                if docs::holds_example(&text) {
+                    return Err(format!(
+                        "{} may hold a doc example, which rustdoc builds with no record of the \
+                         files it reads",
+                        path.display()
+                    ));
                 }
             }
             Read::Module(path) if sources.contains(&lexical(&base.join(&path))) => {}

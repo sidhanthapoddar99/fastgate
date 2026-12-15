@@ -153,10 +153,6 @@ fn go_table(
     go: &fastgate_reuse::table::Section,
 ) -> Vec<Diagnostic> {
     use fastgate_lang_go::table::{Entry, Section, check_table};
-    let missing = |names: &[String]| -> Vec<String> {
-        let missing = fastgate_reuse::whole::missing(go, names).into_iter();
-        missing.map(str::to_owned).collect()
-    };
     let entries = go.entries().iter().map(|entry| Entry {
         package: entry.program.package(),
         source: &entry.source,
@@ -164,7 +160,6 @@ fn go_table(
     let section = Section {
         file: fastgate_reuse::table::FILE,
         entries: entries.collect(),
-        missing: &missing,
     };
     check_table(loaded, &section)
 }

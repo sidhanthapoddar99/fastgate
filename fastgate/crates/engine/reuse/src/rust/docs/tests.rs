@@ -1,8 +1,4 @@
-use super::{Read, in_text, modules, reads};
-
-fn doctest(path: &str) -> Read {
-    Read::Doctest(path.into())
-}
+use super::{Read, holds_example, modules, reads};
 
 fn unknown(source: &str) -> bool {
     let found = reads(source).expect("lexes");
@@ -10,53 +6,82 @@ fn unknown(source: &str) -> bool {
 }
 
 #[test]
-fn a_doc_block_that_includes_a_file_reads_its_path() {
-    let source = r#"
-/// ```
-/// let text = include_str!("../../docs/example.txt");
-/// let bytes = std::include_bytes!(r"data.bin");
-/// let more = include_str!["more.txt",];
-/// ```
-pub fn f() {}
-
-//! ```
-//! include_str!("../top.md");
-//! ```
-"#;
-    assert_eq!(
-        reads(source).expect("lexes"),
-        [
-            doctest("../../docs/example.txt"),
-            doctest("data.bin"),
-            doctest("more.txt"),
-            doctest("../top.md"),
-        ]
-    );
-}
-
-#[test]
-fn plain_comments_and_prose_read_nothing() {
-    // rustc records what `include_str!` in code reads, and a plain comment is no doc block.
-    let source = "// include_str!(\"x\")\nconst X: &str = include_str!(\"y\");\n/// `include_str!` reads a file.\npub fn f() {}\n";
-    assert_eq!(reads(source).expect("lexes"), []);
-    assert_eq!(in_text("features include"), []);
-    assert_eq!(in_text("my_include_str!(\"x\")"), []);
-}
-
-#[test]
-fn a_call_whose_path_is_no_plain_string_is_unknown() {
-    let cases = [
-        "include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/x\"))",
-        "include_str!(\"a\\nb\")",
-        "include_str!(",
-        "include_str!",
-        "include_str",
-        "include!(\"gen.rs\")",
-    ];
-    for text in cases {
-        let found = in_text(text);
-        assert!(matches!(found[..], [Read::Unknown(_)]), "{text}: {found:?}");
+fn docs_with_an_example_are_unknown_however_the_example_is_written() {
+    for source in [
+        "/// ```\n/// let text = include_str!(\"../../docs/example.txt\");\n/// ```\npub fn f() {}\n",
+        "//! ~~~\n//! assert!(true);\n//! ~~~\n",
+        // A fence inside a list item or a quote.
+        "/// 1. Run it:\n///\n///    ```\n///    assert!(true);\n///    ```\npub fn f() {}\n",
+        "/// > ```\n/// > assert!(true);\n/// > ```\npub fn f() {}\n",
+        // An indented code block, alone, after a list marker or a quote's `>`.
+        "/// Text.\n///\n///     assert!(true);\npub fn f() {}\n",
+        "/// -     assert!(true);\npub fn f() {}\n",
+        "/// >     assert!(true);\npub fn f() {}\n",
+        "/// Text.\n///\n/// \t\tassert!(true);\npub fn f() {}\n",
+        // A doc string, with its fence spelled by escapes, or one column further in beside doc
+        // comments.
+        "#[doc = \"```\\nassert!(true);\\n```\"]\npub fn f() {}\n",
+        "#[doc = \"\\x60\\x60\\x60\\nassert!(true);\\n\\u{60}``\"]\npub fn f() {}\n",
+        "#[doc = r#\"```\"#]\npub fn f() {}\n",
+        "/// Text.\n#[doc = \"\"]\n#[doc = \"    assert!(true);\"]\npub fn f() {}\n",
+        // A line that only looks like a list item leaves a code block where it is.
+        "/// Text\n/// 2. on.\n///\n///       assert!(true);\npub fn f() {}\n",
+        "/// * * *\n///      assert!(true);\npub fn f() {}\n",
+        "/// Text\n/// -\n///      assert!(true);\npub fn f() {}\n",
+        "/// - a\n///\n/// Out of the list.\n///\n///      assert!(true);\npub fn f() {}\n",
+        // Beside an included file, whose lines may be indented less.
+        "#![doc = include_str!(\"../README.md\")]\n//!     assert!(true);\n",
+    ] {
+        assert!(unknown(source), "{source}");
     }
+}
+
+#[test]
+fn docs_without_an_example_read_nothing() {
+    // rustc records what `include_str!` in code reads, and a plain comment is no doc block.
+    let source = "// include_str!(\"x\")\nconst X: &str = include_str!(\"y\");\n\
+/// `include_str!` reads a file, and `` ` `` is a backtick.\n\
+///\n\
+/// 1. A step\n\
+///    that goes on.\n\
+///    - A point\n\
+///      that goes on.\n\
+/// > A quote.\n\
+#[doc = \"   Three columns in.\"]\n\
+pub fn f() {}\n\
+    /// Docs of an item indented with its code.\n\
+    ///    Three columns past the shared one.\n\
+    fn g() {}\n";
+    assert_eq!(reads(source).expect("lexes"), []);
+}
+
+#[test]
+fn a_block_doc_comment_is_unknown() {
+    assert!(unknown("/** Docs. */\npub fn f() {}\n"));
+    assert!(unknown("/*! Docs. */\n"));
+}
+
+#[test]
+fn an_included_file_holds_an_example_from_three_columns_in() {
+    assert!(holds_example("Text.\n\n```\nassert!(true);\n```\n"));
+    // rustdoc may count its lines one column further in, and share no indent.
+    assert!(holds_example("Text.\n\n   assert!(true);\n"));
+    assert!(!holds_example(
+        "Text.\n\n  Two columns in.\n\n- A point\n  that goes on.\n"
+    ));
+}
+
+#[test]
+fn a_doc_string_the_scan_cannot_unescape_is_unknown() {
+    for source in [
+        "#[doc = \"\\q\"]\npub fn f() {}\n",
+        "#[doc = \"\\x80\"]\npub fn f() {}\n",
+        "#[doc = b\"x\"]\npub fn f() {}\n",
+    ] {
+        assert!(unknown(source), "{source}");
+    }
+    let joined = "#[doc = \"A line \\\n      that goes on, \\u{2014} and on.\"]\npub fn f() {}\n";
+    assert_eq!(reads(joined).expect("lexes"), []);
 }
 
 #[test]
@@ -139,23 +164,6 @@ fn a_plain_comment_inside_an_attribute_or_a_call_hides_nothing() {
     ] {
         assert!(unknown(source), "{source}");
     }
-}
-
-#[test]
-fn a_comment_inside_a_file_macro_in_doc_text_is_unknown() {
-    for text in [
-        "include_str! /* source */ (\"../docs/example.txt\")",
-        "include_str /* source */ !(\"../docs/example.txt\")",
-        "include_bytes! // source\n(\"data.bin\")",
-        "r#include_str! /* source */ (\"x\")",
-    ] {
-        let found = in_text(text);
-        assert!(matches!(found[..], [Read::Unknown(_)]), "{text}: {found:?}");
-    }
-    // Prose names the word with no comment after it.
-    assert_eq!(in_text("files to include/exclude"), []);
-    let source = "/// ```\n/// include_str! /* source */ (\"x.txt\");\n/// ```\npub fn f() {}\n";
-    assert!(unknown(source));
 }
 
 #[test]

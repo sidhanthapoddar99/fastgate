@@ -7,7 +7,7 @@
 use crate::goflags;
 use crate::listed::{self, Listed};
 use crate::settings::Settings;
-use fastgate_base::executable::candidates;
+use fastgate_base::executable::{candidates, is_executable};
 use fastgate_run::language::{Ask, Ignored, PassInputs, Settles, ToolQuery};
 use fastgate_workspace::config::{Run, RunKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -46,92 +46,130 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
         unlisted: settings.unlisted(),
         ..PassInputs::default()
     };
-    let files = beside(&settings, (cwd, run), &question, &mut found);
+    let top = fastgate_base::path::canonical(root).map_err(|why| why.to_string())?;
+    let (files, compiler) = beside(&settings, (&top, cwd, run), &question, &mut found);
     let listed = listed::read(&printed?)?;
-    let foreign = foreign_c(&listed, &settings, &run.env);
-    found.unlisted = found.unlisted.take().or(foreign);
+    if let Some(why) = native(&listed, &settings, &run.env, compiler) {
+        return Err(why);
+    }
     own(listed, (settings.vendor(), files), &mut found)?;
     Ok(found)
 }
 
-/// The files beside the checkout's that set how the programs build: the workspace's, the C
-/// compilers' and the profile that `-pgo` names. A profile that is no file leaves the reads of the
-/// build unlisted.
+/// The files beside the checkout's, `top`, that set how the programs build: the workspace's, the C
+/// compilers' and the profile that `-pgo` names, and why a C compiler setting may lead C code into
+/// the checkout. A profile that is no file leaves the reads of the build unlisted.
 fn beside(
     settings: &Settings,
-    (cwd, run): (&Path, &Run),
+    (top, cwd, run): (&Path, &Path, &Run),
     question: &Question<'_>,
     found: &mut PassInputs,
-) -> Vec<PathBuf> {
+) -> (Vec<PathBuf>, Option<String>) {
     let search = run.env.get("PATH").map_or_else(
         || std::env::var_os("PATH").unwrap_or_default(),
         OsString::from,
     );
     let mut files = settings.work();
-    files.extend(compilers(
-        settings,
-        (cwd, &search),
-        question,
-        &mut found.facts,
-    ));
+    let compilers = compilers(settings, (top, cwd, &search), question, &mut found.facts);
+    files.extend(compilers.files);
     match settings.profile(cwd) {
         Ok(profile) => files.extend(profile),
         Err(why) => found.unlisted = found.unlisted.take().or(Some(why)),
     }
-    files
+    (files, compilers.odd)
 }
 
-/// Why C code of a package that is not the person's own may read files of the checkout that no
-/// tool names: a released or vendored package with C, SWIG or assembly code, whose flags can name
-/// any folder, or Go's own C code built with flags or include paths that someone set.
-fn foreign_c(
+/// Why Go's build cache may hand the tests an object built before an edit, so that no pass of the
+/// target may be kept: a package of the person's own, or a released or vendored one, builds C,
+/// SWIG or assembly code, and the cache does not see a header that it includes from outside its
+/// folder; or Go's own C code is built with flags, include paths or a compiler setting, `compiler`,
+/// that someone changed and that can lead it to headers of the checkout.
+fn native(
     listed: &Listed,
     settings: &Settings,
     env: &BTreeMap<String, String>,
+    compiler: Option<String>,
 ) -> Option<String> {
-    if let Some(why) = &listed.foreign {
-        return Some(why.clone());
+    let kept = "whose headers Go's build cache does not see, so no pass of the target is kept";
+    let own = listed.own.iter().find_map(|own| {
+        let builds = own.native?;
+        Some(format!("`{}` {builds}", own.path))
+    });
+    if let Some(builds) = own.or_else(|| listed.foreign.clone()) {
+        return Some(format!("{builds}, {kept}"));
     }
     let package = listed.standard_cgo.as_ref()?;
-    let changed = settings.c_changed(env)?;
+    let changed = settings
+        .c_changed(env)
+        .map(|name| format!("`{name}` is set"));
     Some(format!(
-        "`{changed}` is set, and Go's own `{package}` builds C code with it, which can read files \
-         that no tool names"
+        "{}, and Go's own `{package}` builds C code with it, {kept}",
+        changed.or(compiler)?
     ))
 }
 
 /// Asks a program of Go's environment, with its arguments, and gives what it printed.
 type Question<'a> = dyn Fn(&str, &[&str]) -> Result<String, String> + 'a;
 
-/// The version report of each C compiler that Go calls, as a fact, and the file of each word of
-/// its setting that names a program, by its path or found on `search`, Go's `PATH`: a script of
-/// the checkout can change what it builds and report the same version. The words are split as Go
-/// splits them.
+/// The C compilers that Go calls, as the key counts them.
+#[derive(Default)]
+struct Compilers {
+    /// Each file that a compiler setting's program may be, found on Go's `PATH`.
+    files: Vec<PathBuf>,
+    /// Why a setting may lead C code into the checkout: it holds arguments, such as `-I`, or its
+    /// program is one of the checkout's, which can pass any.
+    odd: Option<String>,
+}
+
+/// The version report of each C compiler that Go calls, as a fact, and each file that its program
+/// may be: each one its name finds by its path or on `search`, Go's `PATH`, with whether it is a
+/// program, because Go starts the first one that is, and a script of the checkout can change what
+/// it builds and report the same version. The words are split as Go splits them.
 fn compilers(
     settings: &Settings,
-    (cwd, search): (&Path, &OsStr),
+    (top, cwd, search): (&Path, &Path, &OsStr),
     question: &Question<'_>,
     facts: &mut Vec<(String, String)>,
-) -> Vec<PathBuf> {
-    let mut files = Vec::new();
-    for compiler in settings.compilers() {
-        let words: Vec<String> = goflags::words(compiler.as_bytes())
+) -> Compilers {
+    let mut found = Compilers::default();
+    for (name, setting) in settings.compilers() {
+        let words: Vec<String> = goflags::words(setting.as_bytes())
             .map(|word| String::from_utf8_lossy(word).into_owned())
             .collect();
         let Some((program, args)) = words.split_first() else {
             continue;
         };
-        let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
-        args.push("--version");
-        let told = question(program, &args);
-        // Without one, Go builds no C code and says so.
-        facts.push((compiler.to_owned(), told.unwrap_or_default()));
-        for word in &words {
-            let found = candidates(cwd, search, word).find(|path| path.is_file());
-            files.extend(found.and_then(|path| fastgate_base::path::canonical(path).ok()));
+        if !args.is_empty() {
+            found
+                .odd
+                .get_or_insert_with(|| format!("`{name}` holds arguments"));
         }
+        let mut asked: Vec<&str> = args.iter().map(String::as_str).collect();
+        asked.push("--version");
+        // Without one, Go builds no C code and says so.
+        let told = question(program, &asked).unwrap_or_default();
+        facts.push((name.to_owned(), told));
+        let mut lines = Vec::new();
+        for path in candidates(cwd, search, program).filter(|path| path.is_file()) {
+            let kind = if is_executable(&path) {
+                "program"
+            } else {
+                "file"
+            };
+            lines.push(format!("{}: {kind}", path.display()));
+            let Ok(real) = fastgate_base::path::canonical(&path) else {
+                continue;
+            };
+            if real.starts_with(top) {
+                found
+                    .odd
+                    .get_or_insert_with(|| format!("`{name}` is a program of the checkout"));
+            }
+            found.files.push(real);
+        }
+        facts.push((format!("{name} found"), lines.join("\n")));
     }
-    files
+    found
 }
 
 /// The question `program` with `args`, asked from `cwd`.
@@ -184,9 +222,8 @@ fn counted_settings(printed: &str) -> String {
 }
 
 /// The folders of the person's own modules that the tests are built from, the folder of each of
-/// their packages and the files that they are built from, with each module's `go.mod`, and those
-/// of them that need an entry of their own in the reads table. `beside` are files that set how
-/// they build. Vendored code is built from the folder of the `vendor` list, which is then a
+/// their packages and the files that they are built from, with each module's `go.mod`. `beside`
+/// are files that set how they build. Vendored code is built from the folder of the `vendor` list, which is then a
 /// package of its own.
 fn own(
     listed: Listed,
@@ -200,12 +237,10 @@ fn own(
         .map(Path::to_owned)
         .collect();
     let mut files: BTreeSet<PathBuf> = vendor.into_iter().chain(beside).collect();
-    let mut promised = BTreeSet::new();
     for own in listed.own {
         folders.insert(own.module);
         packages.insert(own.dir);
         files.extend(own.files.into_iter().chain(own.go_mod));
-        promised.extend(own.promise.map(|_| own.path));
     }
     if let Some(private) = files.iter().find(|path| fastgate_base::forbidden(path)) {
         let shown = private.display();
@@ -219,7 +254,6 @@ fn own(
     found.folders = folders.into_iter().collect();
     found.packages = packages.into_iter().collect();
     found.files = files.into_iter().collect();
-    found.promised = promised.into_iter().collect();
     Ok(())
 }
 

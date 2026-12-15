@@ -124,8 +124,13 @@ impl Beside {
                 made: DOTNET_MADE.map(|glob| unplaced(glob.to_owned())).into(),
                 ..Self::default()
             },
-            // Its language names its programs, with the versions they report, as facts.
-            RunKind::Go(_) | RunKind::Suite(_) | RunKind::Parts(_) => Self::default(),
+            // Its language names the compilers, with the versions they report, as facts. A
+            // program of the checkout's can stand in for Go and report the same version.
+            RunKind::Go(_) => Self {
+                required: vec!["go".to_owned()],
+                ..Self::default()
+            },
+            RunKind::Suite(_) | RunKind::Parts(_) => Self::default(),
         }
     }
 }

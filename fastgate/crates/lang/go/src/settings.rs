@@ -122,12 +122,13 @@ impl Settings {
         ("go env".to_owned(), lines.join("\n"))
     }
 
-    pub(crate) fn compilers(&self) -> impl Iterator<Item = &str> {
+    /// Each setting of a C compiler that Go calls, by its name, while cgo is on.
+    pub(crate) fn compilers(&self) -> impl Iterator<Item = (&'static str, &str)> {
         let names = ["CC", "CXX"].into_iter();
         let names = names.filter(|_| self.get("CGO_ENABLED") == "1");
         names
-            .map(|name| self.get(name))
-            .filter(|name| !name.is_empty())
+            .map(|name| (name, self.get(name)))
+            .filter(|(_, setting)| !setting.is_empty())
     }
 
     /// Why Go may read files that no tool names: a program that `GOFLAGS` names, which can read

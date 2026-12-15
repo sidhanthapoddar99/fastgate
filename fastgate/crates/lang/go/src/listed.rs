@@ -1,7 +1,6 @@
 //! The packages that `go list -deps -test` prints for the test programs of a target, read the one
 //! way that a pass's key and `fastgate check` both need: which of them are the person's own, where
-//! each lies and what it is built from, and which can read files outside their folder that no tool
-//! names.
+//! each lies and what it is built from, and which build C, SWIG or assembly code beside Go.
 
 use crate::wide::Module;
 use serde::Deserialize;
@@ -12,26 +11,14 @@ use std::path::{Path, PathBuf};
 pub(crate) const FIELDS: &str = "-json=ImportPath,Name,Dir,Standard,Module,GoFiles,CgoFiles,CFiles,\
 CXXFiles,MFiles,HFiles,FFiles,SFiles,SwigFiles,SwigCXXFiles,SysoFiles,EmbedFiles";
 
-/// The lists whose files a C compiler or Go's assembler reads, which can include a file of any
-/// folder, with why a package that has one needs an entry of its own in the reads table. Go names
-/// only the files of the package's own folder.
-const INCLUDING: [(&str, &str); 4] = [
-    (
-        "CgoFiles",
-        "uses cgo, whose C code can read files that no tool names",
-    ),
-    (
-        "SwigFiles",
-        "uses SWIG, whose code can read files that no tool names",
-    ),
-    (
-        "SwigCXXFiles",
-        "uses SWIG, whose code can read files that no tool names",
-    ),
-    (
-        "SFiles",
-        "has assembly, which can include files that no tool names",
-    ),
+/// The lists whose files a C compiler or Go's assembler reads, with what the package builds. Go
+/// names only the files of the package's own folder, and its build cache does not see a header
+/// that such code includes from anywhere else.
+const NATIVE: [(&str, &str); 4] = [
+    ("CgoFiles", "builds C code with cgo"),
+    ("SwigFiles", "builds C code with SWIG"),
+    ("SwigCXXFiles", "builds C++ code with SWIG"),
+    ("SFiles", "builds assembly"),
 ];
 
 /// A package as `go list` prints it, with every list of the files that it is built from.
@@ -57,8 +44,8 @@ pub(crate) struct Own {
     pub(crate) go_mod: Option<PathBuf>,
     /// Each file it is built from.
     pub(crate) files: Vec<PathBuf>,
-    /// Why it needs an entry of its own in the reads table, when it does.
-    pub(crate) promise: Option<&'static str>,
+    /// The code beside Go that it builds, when it builds any.
+    pub(crate) native: Option<&'static str>,
 }
 
 /// Every package that the test programs are built from.
@@ -68,8 +55,8 @@ pub(crate) struct Listed {
     /// The release of each module that is not the person's own. A released module is known by its
     /// version and its sum.
     pub(crate) releases: BTreeSet<String>,
-    /// Why a package that is neither the person's own nor Go's may read files that no tool names:
-    /// its C, SWIG or assembly code, whose own flags and the person's can name any folder.
+    /// A package that is neither the person's own nor Go's and builds C, SWIG or assembly code,
+    /// with what it builds.
     pub(crate) foreign: Option<String>,
     /// A package of Go's own that builds C code, with the C flags that the person may set.
     pub(crate) standard_cgo: Option<String>,
@@ -77,22 +64,25 @@ pub(crate) struct Listed {
 
 /// The packages in what `go list` printed.
 pub(crate) fn read(printed: &str) -> Result<Listed, String> {
-    let mut listed = Listed::default();
+    let mut packages = Vec::new();
     for package in serde_json::Deserializer::from_str(printed).into_iter::<Package>() {
-        let package = package
-            .map_err(|why| format!("`go list` printed something else than packages: {why}"))?;
+        packages.push(
+            package
+                .map_err(|why| format!("`go list` printed something else than packages: {why}"))?,
+        );
+    }
+    let mut listed = Listed::default();
+    for package in &packages {
         let mine = match &package.module {
             None => !package.standard,
             Some(module) => module.own(),
         };
-        // `p.test` is the program of package `p`. Go writes its source itself.
-        let generated = package.name == "main" && package.import_path.ends_with(".test");
         if !mine {
             listed
                 .releases
                 .extend(package.module.iter().map(Module::release));
-            listed.foreign_code(&package);
-        } else if !generated {
+            listed.foreign_code(package);
+        } else if !package.test_main(&packages) {
             listed.own.push(package.own()?);
         }
     }
@@ -115,9 +105,9 @@ impl Listed {
             if package.has("CgoFiles") {
                 self.standard_cgo.get_or_insert_with(path);
             }
-        } else if let Some(why) = package.including() {
+        } else if let Some(builds) = package.native() {
             self.foreign
-                .get_or_insert_with(|| format!("`{}` {why}", path()));
+                .get_or_insert_with(|| format!("`{}` {builds}", path()));
         }
     }
 }
@@ -129,17 +119,46 @@ impl Package {
         names.is_some_and(|names| !names.is_empty())
     }
 
-    /// Why the package can read files of any folder, when it can.
-    fn including(&self) -> Option<&'static str> {
-        let found = INCLUDING.iter().find(|(list, _)| self.has(list));
-        found.map(|(_, why)| *why)
+    /// The code beside Go that the package builds, when it builds any.
+    fn native(&self) -> Option<&'static str> {
+        let found = NATIVE.iter().find(|(list, _)| self.has(list));
+        found.map(|(_, builds)| *builds)
     }
 
-    fn own(self) -> Result<Own, String> {
-        let promise = self.including();
+    /// Whether the package is the program Go writes to run the tests of another, `p.test` for
+    /// package `p`: a `main` package in `p`'s folder built from one source of Go's own cache and
+    /// nothing else. A command of the person's own may have such a name too.
+    fn test_main(&self, packages: &[Package]) -> bool {
+        let Some(tested) = self.import_path.strip_suffix(".test") else {
+            return false;
+        };
+        let lists = self
+            .files
+            .iter()
+            .filter(|(_, names)| names.as_array().is_some_and(|names| !names.is_empty()));
+        let only = lists.map(|(list, _)| list.as_str()).collect::<Vec<_>>() == ["GoFiles"];
+        let synthetic = self
+            .files
+            .get("GoFiles")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(|names| match &names[..] {
+                [name] => name
+                    .as_str()
+                    .is_some_and(|name| Path::new(name).is_absolute()),
+                _ => false,
+            });
+        let beside = |other: &Package| {
+            let path = other.import_path.split(" [").next().unwrap_or_default();
+            path == tested && other.dir == self.dir
+        };
+        self.name == "main" && only && synthetic && packages.iter().any(beside)
+    }
+
+    fn own(&self) -> Result<Own, String> {
+        let native = self.native();
         let mut files = Vec::new();
-        for names in self.files.into_values() {
-            let names: Vec<String> = serde_json::from_value(names)
+        for names in self.files.values() {
+            let names: Vec<String> = serde_json::from_value(names.clone())
                 .map_err(|_| "`go list` gave a package's files in an unknown form")?;
             files.extend(names.into_iter().map(|name| self.dir.join(name)));
         }
@@ -151,8 +170,8 @@ impl Package {
             module: module.map_or(self.dir.as_path(), Module::folder).to_owned(),
             go_mod: module.and_then(Module::go_mod).map(Path::to_owned),
             files,
-            promise,
-            dir: self.dir,
+            native,
+            dir: self.dir.clone(),
         })
     }
 }

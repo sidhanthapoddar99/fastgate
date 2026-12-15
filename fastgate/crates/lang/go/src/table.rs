@@ -1,7 +1,7 @@
 //! What `fastgate check` finds in the reads table's `[go]` section, over the packages that the
 //! tests of every Go target are built from: an error for each entry that names none of them, and a
-//! warning for each package that needs an entry of its own and has none. The CLI hands the section
-//! in, so this crate reads no table itself.
+//! warning for each package that builds C, SWIG or assembly code, because a target built from it
+//! keeps no pass. The CLI hands the section in, so this crate reads no table itself.
 
 use crate::listed;
 use fastgate_diag::{Diagnostic, Location, codes::select::READS_TABLE_BAD};
@@ -15,8 +15,6 @@ pub struct Section<'a> {
     /// Where the table lives, relative to the project's folder.
     pub file: &'a str,
     pub entries: Vec<Entry<'a>>,
-    /// The packages among those it is given that the section holds no entry of their own for.
-    pub missing: &'a dyn Fn(&[String]) -> Vec<String>,
 }
 
 /// One entry of the section.
@@ -27,8 +25,8 @@ pub struct Entry<'a> {
     pub source: &'a Location,
 }
 
-/// Each package of the tests by its import path, with its folder and why it needs an entry of its
-/// own, when it does.
+/// Each package of the tests by its import path, with its folder and the code beside Go that it
+/// builds, when it builds any.
 type Known = BTreeMap<String, (PathBuf, Option<&'static str>)>;
 
 /// What `fastgate check` finds in `section`, over every Go target of `loaded`.
@@ -47,7 +45,7 @@ pub fn check_table(loaded: &Loaded, section: &Section<'_>) -> Vec<Diagnostic> {
     };
     let entries = section.entries.iter();
     let wrong = entries.filter_map(|entry| unknown(&loaded.root, &known, section.file, entry));
-    wrong.chain(unpromised(&known, section)).collect()
+    wrong.chain(native(&known, section.file)).collect()
 }
 
 /// The packages that the tests of each Go target are built from, `None` without a Go target.
@@ -64,7 +62,7 @@ fn packages(loaded: &Loaded) -> Result<Option<Known>, String> {
         }
         for own in list(cwd, &go.packages, &run.env)?.own {
             let (_, why) = known.entry(own.path).or_insert((own.dir, None));
-            *why = why.or(own.promise);
+            *why = why.or(own.native);
         }
     }
     Ok((!asked.is_empty()).then_some(known))
@@ -115,22 +113,19 @@ fn unknown(root: &Path, known: &Known, file: &str, entry: &Entry<'_>) -> Option<
     Some(Diagnostic::error(&READS_TABLE_BAD, cause).at(entry.source.clone()))
 }
 
-/// A warning for each package that needs an entry of its own and has none, given with why.
-fn unpromised(known: &Known, section: &Section<'_>) -> Vec<Diagnostic> {
-    let needs = known.iter().filter(|(_, (_, why))| why.is_some());
-    let names: Vec<String> = needs.map(|(path, _)| path.clone()).collect();
-    let warning = |name: String| {
-        let why = known
-            .get(&name)
-            .and_then(|(_, why)| *why)
-            .unwrap_or_default();
+/// A warning for each package that builds C, SWIG or assembly code: Go's build cache does not see
+/// a header that such code includes from outside its folder, so no table can say when a build of
+/// it is fresh, and a target built from it keeps no pass.
+fn native(known: &Known, file: &str) -> Vec<Diagnostic> {
+    let builds = known
+        .iter()
+        .filter_map(|(path, (_, builds))| Some((path, (*builds)?)));
+    let warning = |(name, builds): (&String, &str)| {
         let cause = format!(
-            "`{}`: the package `{name}` {why}, so the table narrows no target that builds it \
-             until it holds an entry of its own for `{name}`, the promise of what it reads \
-             outside its folder, even `\"{name}\" = []`",
-            section.file
+            "`{file}`: the package `{name}` {builds}, whose headers Go's build cache does not see, \
+             so a Go target built from it keeps no pass"
         );
         Diagnostic::warning(&READS_TABLE_BAD, cause)
     };
-    (section.missing)(&names).into_iter().map(warning).collect()
+    builds.map(warning).collect()
 }

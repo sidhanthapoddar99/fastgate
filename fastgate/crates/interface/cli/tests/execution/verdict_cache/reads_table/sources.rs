@@ -63,19 +63,30 @@ fn a_link_to_a_folder_inside_an_ignored_folder_of_a_package_narrows_nothing() {
     narrows_nothing(&sample);
 }
 
-#[test]
-fn docs_named_past_a_comment_in_their_attribute_count_by_content() {
+/// Package `a`'s docs are made of `docs/guide.md`, with no example, past `form`, the attribute's
+/// name. The doctests narrow, so an edit nobody reads keeps the pass, and one that adds a failing
+/// example to the guide runs them.
+fn a_guide_counts_by_content(form: &str) {
     let sample = doctested(|dir| {
-        write(dir, "docs/guide.md", "```\nassert!(true);\n```\n");
+        write(dir, "docs/guide.md", "Plain words.\n");
         // Only rustdoc expands it, so no build of the library names the guide.
-        let top = "#![cfg_attr(\n    doctest,\n    // the guide\n    doc = include_str!(\"../../../docs/guide.md\")\n)]";
-        package(dir, "a", top, "");
+        let top = format!(
+            "#![cfg_attr(\n    doctest,\n    // the guide\n    {form} = include_str!(\"../../../docs/guide.md\")\n)]"
+        );
+        package(dir, "a", &top, "");
     });
     ran(&sample);
     kept(&sample);
+    sample.write("docs/notes.md", "other notes\n");
+    kept(&sample);
     sample.write("docs/guide.md", "```\nassert!(false);\n```\n");
     let (exit, report, _) = run(&sample);
-    assert_eq!(exit, 1, "the guide's doctest runs again: {report}");
+    assert_eq!(exit, 1, "the guide's doctest runs: {report}");
+}
+
+#[test]
+fn docs_named_past_a_comment_in_their_attribute_count_by_content() {
+    a_guide_counts_by_content("doc");
 }
 
 #[cfg(unix)]
@@ -161,6 +172,42 @@ fn a_file_macro_past_a_comment_in_an_included_guide_counts_by_content() {
     fails_once_the_example_breaks(&sample);
 }
 
+/// The doctest of `block` passes, keeps its pass, and fails once the examples change.
+fn a_doctest_reads_the_examples(block: &str) {
+    let sample = doctested(|dir| {
+        write(dir, "docs/example.rs", "\"ok\"\n");
+        package(dir, "a", block, "");
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/example.txt", "bad\n");
+    sample.write("docs/example.rs", "\"bad\"\n");
+    let (exit, report, _) = run(&sample);
+    assert_eq!(exit, 1, "the doctest reads the example again: {report}");
+}
+
+#[test]
+fn a_file_macro_a_doc_block_renames_counts_by_content() {
+    let read = "concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/example.txt\")";
+    a_doctest_reads_the_examples(&format!(
+        "/// ```\n/// use std::include_str as fixture;\n/// assert_eq!(fixture!({read}).trim(), \"ok\");\n/// ```\npub fn shared() {{}}"
+    ));
+}
+
+#[test]
+fn a_file_macro_split_over_two_lines_of_a_doc_comment_counts_by_content() {
+    a_doctest_reads_the_examples(
+        "/// ```\n/// let v: &str = include\n/// !(\"../../../docs/example.rs\");\n/// assert_eq!(v.trim(), \"ok\");\n/// ```\npub fn shared() {}",
+    );
+}
+
+#[test]
+fn a_file_macro_a_doc_string_spells_with_an_escape_counts_by_content() {
+    a_doctest_reads_the_examples(
+        "#[doc = \"```\\nassert_eq!(\\x69nclude_str!(\\\"../../../docs/example.txt\\\").trim(), \\\"ok\\\");\\n```\"]\npub fn shared() {}",
+    );
+}
+
 #[test]
 fn a_doctested_module_in_a_folder_marked_as_a_build_counts_by_content() {
     // Only rustdoc loads the module, and rustc finds it whatever else its folder holds.
@@ -182,16 +229,7 @@ fn a_doctested_module_in_a_folder_marked_as_a_build_counts_by_content() {
 
 #[test]
 fn docs_named_by_a_raw_identifier_count_by_content() {
-    let sample = doctested(|dir| {
-        write(dir, "docs/guide.md", "```\nassert!(true);\n```\n");
-        let top = "#![cfg_attr(doctest, r#doc = include_str!(\"../../../docs/guide.md\"))]";
-        package(dir, "a", top, "");
-    });
-    ran(&sample);
-    kept(&sample);
-    sample.write("docs/guide.md", "```\nassert!(false);\n```\n");
-    let (exit, report, _) = run(&sample);
-    assert_eq!(exit, 1, "the guide's doctest runs again: {report}");
+    a_guide_counts_by_content("r#doc");
 }
 
 /// Gives package `a` the path package `m` outside the workspace, whose build script reads
