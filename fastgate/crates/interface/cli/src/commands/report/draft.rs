@@ -93,7 +93,8 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("codes", &codes)
         .field("gh", reach)
         .field("similar", &similar)
-        .diagnostics(checkout.warnings()))
+        .diagnostics(checkout.warnings())
+        .next(format!("fastgate report send {}", path.display())))
 }
 
 fn one_line<'a>(m: &'a ArgMatches, name: &str) -> Result<&'a str, Failure> {

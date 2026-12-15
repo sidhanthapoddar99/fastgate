@@ -267,3 +267,113 @@ fn without_gh_a_draft_is_still_written_and_says_nothing_was_searched() {
     assert_eq!(doc["gh"], "missing");
     assert_eq!(doc["similar"], serde_json::json!([]));
 }
+
+fn issue_created(s: &Sample) -> bool {
+    gh_calls(s)
+        .iter()
+        .any(|call| call.starts_with("issue create"))
+}
+
+#[test]
+fn a_logged_in_gh_gets_exactly_the_drafted_file_and_its_title() {
+    let s = Sample::new();
+    let path = fake_gh(&s, true);
+    let (_, file) = draft(&s, &path, WHAT, &[]);
+    let file_arg = file.display().to_string();
+    let (doc, out) = s.json_env(&["report", "send", &file_arg, "--yes"], &[("PATH", &path)]);
+    assert_eq!(code(&out), 0, "{doc}");
+    assert_eq!(doc["sent"], true);
+    assert_eq!(doc["url"], format!("https://github.com/{REPO}/issues/99"));
+    let sent = std::fs::read(s.home.path().join("gh-body")).expect("the body gh got");
+    assert_eq!(sent, std::fs::read(&file).expect("the draft"));
+    let title = std::fs::read_to_string(s.home.path().join("gh-title")).expect("the title");
+    assert_eq!(title, "A pass kept after an edit");
+    let create = gh_calls(&s)
+        .into_iter()
+        .find(|call| call.starts_with("issue create"))
+        .expect("one create");
+    assert!(create.contains(&format!("--repo {REPO}")), "{create}");
+}
+
+#[test]
+fn without_a_logged_in_gh_the_person_gets_a_link_and_nothing_is_sent() {
+    for logged_out in [true, false] {
+        let s = Sample::new();
+        let path = if logged_out {
+            fake_gh(&s, false)
+        } else {
+            without_gh()
+        };
+        let (_, file) = draft(&s, &path, WHAT, &[]);
+        let file_arg = file.display().to_string();
+        let (doc, out) = s.json_env(&["report", "send", &file_arg, "--yes"], &[("PATH", &path)]);
+        assert_eq!(code(&out), 0, "{doc}");
+        assert_eq!(doc["sent"], false);
+        let link = doc["link"].as_str().expect("a new-issue link");
+        assert!(
+            link.starts_with(&format!(
+                "https://github.com/{REPO}/issues/new?title=A%20pass%20kept"
+            )),
+            "{link}"
+        );
+        assert!(link.contains("&body="), "{link}");
+        assert!(link.len() < 4096, "{link}");
+        assert!(!issue_created(&s), "{:?}", gh_calls(&s));
+        let said = stdout(&s.run_env(&["report", "send", &file_arg, "--yes"], &[("PATH", &path)]));
+        assert!(said.contains(&file_arg) && said.contains("paste"), "{said}");
+    }
+}
+
+#[test]
+fn with_no_terminal_and_no_yes_nothing_is_sent() {
+    let s = Sample::new();
+    let path = fake_gh(&s, true);
+    let (_, file) = draft(&s, &path, WHAT, &[]);
+    let file_arg = file.display().to_string();
+    let out = s.run_env(&["report", "send", &file_arg], &[("PATH", &path)]);
+    let said = format!("{}{}", stdout(&out), crate::common::stderr(&out));
+    assert_eq!(code(&out), 2, "{said}");
+    assert!(said.contains("FG1022") && said.contains("--yes"), "{said}");
+    assert!(!issue_created(&s), "{:?}", gh_calls(&s));
+}
+
+#[test]
+fn a_body_over_github_s_limit_or_a_file_that_is_no_report_is_refused_before_gh() {
+    let s = Sample::new();
+    let path = fake_gh(&s, true);
+    let long = s.home.path().join("long.md");
+    std::fs::write(&long, format!("# Too long\n\n{}\n", "é".repeat(65_536))).expect("long");
+    let plain = s.home.path().join("plain.md");
+    std::fs::write(&plain, "no title line\n").expect("plain");
+    let missing = s.home.path().join("missing.md");
+    for (file, code_id) in [(&long, "FG1021"), (&plain, "FG1020"), (&missing, "FG1020")] {
+        let arg = file.display().to_string();
+        let out = s.run_env(&["report", "send", &arg, "--yes"], &[("PATH", &path)]);
+        let said = format!("{}{}", stdout(&out), crate::common::stderr(&out));
+        assert_eq!(code(&out), 2, "{said}");
+        assert!(said.contains(code_id), "{said}");
+    }
+    assert!(gh_calls(&s).is_empty(), "{:?}", gh_calls(&s));
+}
+
+#[test]
+fn a_gh_that_fails_to_create_the_issue_is_an_error() {
+    let s = Sample::new();
+    let path = fake_gh(&s, true);
+    let (_, file) = draft(&s, &path, WHAT, &[]);
+    let bin = s.home.path().join("gh-bin/gh");
+    let script = std::fs::read_to_string(&bin).expect("fake gh");
+    let script = script.replace(
+        "\"issue create\")",
+        "\"issue create\") echo 'HTTP 502' >&2; exit 1 ;;\n  \"never\")",
+    );
+    write_script(&bin, &script);
+    let arg = file.display().to_string();
+    let out = s.run_env(&["report", "send", &arg, "--yes"], &[("PATH", &path)]);
+    let said = format!("{}{}", stdout(&out), crate::common::stderr(&out));
+    assert_eq!(code(&out), 3, "{said}");
+    assert!(
+        said.contains("FG1023") && said.contains("HTTP 502"),
+        "{said}"
+    );
+}

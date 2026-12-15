@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "fastgate report send --json",
+  "allOf": [
+    {
+      "$ref": "envelope.json"
+    },
+    {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "The report file, resolved; with gh, its bytes are the issue's body as they are."
+        },
+        "title": {
+          "type": "string",
+          "description": "The issue's title, from the file's first line."
+        },
+        "sent": {
+          "type": "boolean",
+          "description": "Whether gh created the issue. False when gh is missing or logged out, or the person said no."
+        },
+        "url": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "The new issue, when it was sent."
+        },
+        "link": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "Without a logged-in gh: a new-issue link with the title and the report's first words; the person pastes the whole file into it."
+        },
+        "gh": {
+          "enum": [
+            "logged-in",
+            "logged-out",
+            "missing"
+          ],
+          "description": "Whether gh is on PATH and logged in to github.com."
+        }
+      }
+    }
+  ]
+}

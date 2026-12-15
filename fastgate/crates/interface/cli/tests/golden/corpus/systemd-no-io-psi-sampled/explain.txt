@@ -84,6 +84,10 @@ Every error code, its exit code and its title:
   FG1017  1  the diff weakens a check
   FG1018  1  repeated fixes without a line-count reduction
   FG1019  2  the run a report names is not there
+  FG1020  2  the file is not a report
+  FG1021  2  the report is longer than an issue may be
+  FG1022  2  a report is sent only after a yes
+  FG1023  3  gh could not create the issue
   FG1900  70  fastgate crashed
   FG1999  3  fastgate hit an internal error
   FG2001  2  no fastgate.toml was found

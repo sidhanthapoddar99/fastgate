@@ -186,6 +186,47 @@ Example: `fastgate report draft --title t --what w --run 1-1` when no run 1-1 wa
     next: Some("fastgate last"),
 };
 
+pub const REPORT_NOT_A_REPORT: Code = Code {
+    id: "FG1020",
+    exit: ExitClass::Usage,
+    title: "the file is not a report",
+    explain: "`fastgate report send <file>` sends a report that `fastgate report draft` wrote: a \
+readable UTF-8 file whose first line is `# ` and the issue's title. The named file is missing, \
+unreadable, or its first line is no title, so nothing was sent.\n\n\
+Example: `fastgate report send notes.txt` for a file that starts with plain text.",
+    next: Some("fastgate report draft --help"),
+};
+
+pub const REPORT_TOO_LONG: Code = Code {
+    id: "FG1021",
+    exit: ExitClass::Usage,
+    title: "the report is longer than an issue may be",
+    explain: "GitHub takes at most 65,536 characters in an issue's body, and the report is \
+longer, so nothing was sent. Shorten its longest section, such as the run's output, read it \
+again, and send it again.",
+    next: Some("fastgate report send --help"),
+};
+
+pub const REPORT_NOT_CONFIRMED: Code = Code {
+    id: "FG1022",
+    exit: ExitClass::Usage,
+    title: "a report is sent only after a yes",
+    explain: "`fastgate report send` posts to a public issue tracker, which cannot be taken back, \
+so it asks first on a terminal. With no terminal to ask on, or with `--json`, it sends only \
+with `--yes`, which an agent passes after the person has read the file and said yes.",
+    next: Some("fastgate report send --help"),
+};
+
+pub const REPORT_NOT_SENT: Code = Code {
+    id: "FG1023",
+    exit: ExitClass::CouldNotRun,
+    title: "gh could not create the issue",
+    explain: "`gh issue create` failed or did not answer in time, so the report may not be on \
+GitHub. gh's own words follow. A call that timed out may still have created the issue: look at \
+fastgate's open issues on GitHub before sending it again.",
+    next: Some("fastgate report send --help"),
+};
+
 pub const ALL: &[&Code] = &[
     &USAGE,
     &UNKNOWN_COMMAND,
@@ -203,6 +244,10 @@ pub const ALL: &[&Code] = &[
     &WEAKENED_TEST,
     &PATCH_CHURN,
     &REPORT_NO_RUN,
+    &REPORT_NOT_A_REPORT,
+    &REPORT_TOO_LONG,
+    &REPORT_NOT_CONFIRMED,
+    &REPORT_NOT_SENT,
     &PANIC,
     &INTERNAL,
 ];
