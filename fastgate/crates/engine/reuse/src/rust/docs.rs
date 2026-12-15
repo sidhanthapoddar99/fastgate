@@ -35,7 +35,9 @@ pub fn mentions(source: &str) -> bool {
 
 /// Every read of the docs of `source`, `None` when the text does not lex.
 pub fn reads(source: &str) -> Option<Vec<Read>> {
-    let tokens = tokens(source)?;
+    let mut tokens = tokens(source)?;
+    // A plain comment between the parts of an attribute or a call changes nothing they read.
+    tokens.retain(|token| token.kind != Kind::Comment);
     let mut found = Vec::new();
     let mut depth = 0usize;
     for (at, token) in tokens.iter().enumerate() {

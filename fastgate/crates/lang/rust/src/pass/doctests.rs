@@ -10,25 +10,55 @@ use fastgate_reuse::rust::docs::{self, Read};
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
+/// The kinds of target that can export macros to another package's doctests.
+const LIBRARIES: [&str; 4] = ["lib", "rlib", "dylib", "proc-macro"];
+
 /// The files outside the packages that the doctests of `local`, each package with its folder,
-/// read; or why they cannot all be listed.
+/// read; or why they cannot all be listed. When any of them runs doctests, every library among
+/// them is read, because a macro one exports can make docs in another.
 pub(crate) fn scan(local: &[(&Package, PathBuf)]) -> Result<BTreeSet<PathBuf>, String> {
     let mut files = BTreeSet::new();
-    for (package, folder) in local {
-        for target in package.targets.iter().filter(|target| target.doctest) {
-            let place = |why: String| format!("the doctests of `{}`: {why}", package.name);
-            let source = fastgate_base::path::canonical(&target.src_path)
-                .map_err(|why| place(format!("{} ({why})", target.src_path.display())))?;
-            let top = source.parent().filter(|top| top.starts_with(folder));
-            let top = top.ok_or_else(|| place("its library lies outside its package".into()))?;
-            library(folder, top, &mut files).map_err(place)?;
-        }
+    let targets = || {
+        local.iter().flat_map(|(package, folder)| {
+            package
+                .targets
+                .iter()
+                .map(move |target| (*package, folder, target))
+        })
+    };
+    if !targets().any(|(_, _, target)| target.doctest) {
+        return Ok(files);
+    }
+    let library = |kind: &String| LIBRARIES.contains(&kind.as_str());
+    for (package, folder, target) in targets().filter(|(_, _, it)| it.kind.iter().any(library)) {
+        let place = |why: String| format!("the docs of `{}`: {why}", package.name);
+        let top = top(package, folder, &target.src_path).map_err(place)?;
+        read(folder, &top, &mut files).map_err(place)?;
     }
     Ok(files)
 }
 
+/// The folder of the library's source at `source`, inside the package's folder `folder`, which
+/// is resolved. An error for a source outside the package, or one reached through a link, because
+/// rustc places its modules beside the path it is given, where the link's target shows nothing.
+fn top(package: &Package, folder: &Path, source: &Path) -> Result<PathBuf, String> {
+    let (manifest, source) = (lexical(&package.manifest_path), lexical(source));
+    let inside = manifest
+        .parent()
+        .and_then(|at| source.strip_prefix(at).ok());
+    let inside = inside.ok_or_else(|| "its library lies outside its package".to_owned())?;
+    let source = folder.join(inside);
+    let real = fastgate_base::path::canonical(&source)
+        .map_err(|why| format!("{} ({why})", source.display()))?;
+    if real != source {
+        return Err(format!("{} is reached through a link", source.display()));
+    }
+    let top = source.parent().ok_or("its library has no folder")?;
+    Ok(top.to_owned())
+}
+
 /// Adds what the docs of the library whose sources lie in `top` read outside `folder` to `files`.
-fn library(folder: &Path, top: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+fn read(folder: &Path, top: &Path, files: &mut BTreeSet<PathBuf>) -> Result<(), String> {
     let mut sources = BTreeSet::new();
     walk(top, &mut sources)?;
     for source in &sources {

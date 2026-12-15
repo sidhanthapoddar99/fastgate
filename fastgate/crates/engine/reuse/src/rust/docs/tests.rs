@@ -124,3 +124,19 @@ fn a_module_is_placed_only_at_a_rust_file_below_its_folder_at_the_top_of_the_fil
         assert!(unknown(source), "{source}");
     }
 }
+
+#[test]
+fn a_plain_comment_inside_an_attribute_or_a_call_hides_nothing() {
+    let source = "#![\n    // the guide\n    doc = include_str!(\"../guide.md\")\n]\n";
+    assert_eq!(
+        reads(source).expect("lexes"),
+        [Read::Docs("../guide.md".into())]
+    );
+    for source in [
+        "#[cfg_attr(unix, // shared\n path = \"../../shared/m.rs\")]\nmod m;\n",
+        "include /* made */ !(\"../shared/gen.rs\");\n",
+        "#![cfg_attr(doc, /* the guide */ doc = core::include_str!(\"../x.md\"))]\n",
+    ] {
+        assert!(unknown(source), "{source}");
+    }
+}

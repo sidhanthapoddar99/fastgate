@@ -124,3 +124,37 @@ fn build_folders_and_other_packages_are_not_read() {
     fs::write(root.join("crates/a/src/nested/Cargo.toml"), "").expect("manifest");
     assert_eq!(reach_of(&root), Ok(BTreeSet::new()));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_library_reached_through_a_link_cannot_be_listed() {
+    // rustc places `mod extra;` beside the link, a folder the link's target does not show.
+    let (_dir, root) = checkout("pub mod extra;\n");
+    let folder = root.join("crates/a");
+    fs::create_dir_all(folder.join("other")).expect("other");
+    fs::rename(folder.join("src/lib.rs"), folder.join("other/lib.rs")).expect("moved");
+    std::os::unix::fs::symlink("../other/lib.rs", folder.join("src/lib.rs")).expect("link");
+    fs::write(folder.join("src/extra.rs"), read("../../../docs/x.txt")).expect("extra");
+    assert!(reach_of(&root).is_err());
+}
+
+#[test]
+fn a_library_whose_own_doctests_do_not_run_is_read_too() {
+    // Its exported macros can make docs in a library whose doctests run.
+    let (_dir, root) = checkout("pub fn f() {}\n");
+    fs::create_dir_all(root.join("crates/d/src")).expect("d");
+    let made =
+        "#[macro_export]\nmacro_rules! doc_fn { ($d:expr) => { #[doc = $d] pub fn made() {} }; }\n";
+    fs::write(root.join("crates/d/src/lib.rs"), made).expect("d lib");
+    let a = package(&root, "crates/a/src/lib.rs");
+    let mut d = package(&root, "crates/d/src/lib.rs");
+    d.name = "d".into();
+    d.targets[0].doctest = false;
+    let local = [(&a, root.join("crates/a")), (&d, root.join("crates/d"))];
+    assert!(scan(&local).is_err());
+    // Nothing runs doctests, so nothing is read.
+    let mut a = a;
+    a.targets[0].doctest = false;
+    let local = [(&a, root.join("crates/a")), (&d, root.join("crates/d"))];
+    assert_eq!(scan(&local), Ok(BTreeSet::new()));
+}

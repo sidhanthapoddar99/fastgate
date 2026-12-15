@@ -1,7 +1,7 @@
 //! Where a package's sources, docs and builds come from. Whatever the reads of a target cannot be
 //! listed from, the table narrows nothing for it: even an edit that no test reads runs it.
 
-use super::{READS_DATA, TABLE, kept, package, project_with, ran};
+use super::{READS_DATA, TABLE, kept, package, project_with, ran, run};
 use crate::common::Sample;
 use std::fs;
 use std::path::Path;
@@ -59,6 +59,70 @@ fn a_link_to_a_folder_inside_an_ignored_folder_of_a_package_narrows_nothing() {
         link(dir, "crates/a/gen/linked_docs", "../../../docs");
         let read = "assert!(std::path::Path::new(&format!(\"{root}/crates/a/gen/linked_docs/notes.md\")).exists());";
         package(dir, "a", "", &format!("{READS_DATA}\n    {read}"));
+    });
+    narrows_nothing(&sample);
+}
+
+#[test]
+fn docs_named_past_a_comment_in_their_attribute_count_by_content() {
+    let sample = doctested(|dir| {
+        write(dir, "docs/guide.md", "```\nassert!(true);\n```\n");
+        // Only rustdoc expands it, so no build of the library names the guide.
+        let top = "#![cfg_attr(\n    doctest,\n    // the guide\n    doc = include_str!(\"../../../docs/guide.md\")\n)]";
+        package(dir, "a", top, "");
+    });
+    ran(&sample);
+    kept(&sample);
+    sample.write("docs/guide.md", "```\nassert!(false);\n```\n");
+    let (exit, report, _) = run(&sample);
+    assert_eq!(exit, 1, "the guide's doctest runs again: {report}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_library_reached_through_a_link_narrows_nothing() {
+    // rustc places `mod extra;` beside the link, where the link's target shows no source.
+    let sample = doctested(|dir| {
+        package(dir, "a", "pub mod extra;", "");
+        fs::create_dir_all(dir.join("crates/a/other")).unwrap();
+        fs::rename(
+            dir.join("crates/a/src/lib.rs"),
+            dir.join("crates/a/other/lib.rs"),
+        )
+        .unwrap();
+        link(dir, "crates/a/src/lib.rs", "../other/lib.rs");
+        write(
+            dir,
+            "crates/a/src/extra.rs",
+            &doctest("../../../docs/example.txt"),
+        );
+    });
+    narrows_nothing(&sample);
+}
+
+#[test]
+fn a_doc_macro_from_a_library_whose_own_doctests_do_not_run_narrows_nothing() {
+    let sample = doctested(|dir| {
+        let made = "#[macro_export]\nmacro_rules! doc_fn { ($d:expr) => { #[doc = $d] pub fn made() {} }; }";
+        package(dir, "d", made, "");
+        append(dir, "crates/d/Cargo.toml", "\n[lib]\ndoctest = false\n");
+        package(dir, "a", "d::doc_fn!(\"```\\nassert!(true);\\n```\");", "");
+        append(
+            dir,
+            "crates/a/Cargo.toml",
+            "\n[dependencies]\nd = { path = '../d' }\n",
+        );
+        write(
+            dir,
+            "Cargo.toml",
+            "[workspace]\nresolver = '3'\nmembers = ['crates/a', 'crates/b', 'crates/d']\n",
+        );
+        write(
+            dir,
+            "Cargo.lock",
+            "version = 4\n\n[[package]]\nname = 'a'\nversion = '0.1.0'\ndependencies = ['d']\n\n\
+             [[package]]\nname = 'b'\nversion = '0.1.0'\n\n[[package]]\nname = 'd'\nversion = '0.1.0'\n",
+        );
     });
     narrows_nothing(&sample);
 }
@@ -209,7 +273,7 @@ fn the_check_reads_path_packages_outside_the_workspace_and_names_doctests_it_can
     assert_eq!(exit, 0, "{causes:?}");
     assert_eq!(causes.len(), 2, "{causes:?}");
     assert!(causes[0].contains("`m` has a build script"), "{causes:?}");
-    assert!(causes[1].contains("the doctests of `a`"), "{causes:?}");
+    assert!(causes[1].contains("the docs of `a`"), "{causes:?}");
     sample.write(".fastgate/reads.toml", &format!("{TABLE}\"m\" = []\n"));
     let (causes, _) = checked(&sample);
     assert_eq!(causes.len(), 1, "{causes:?}");
