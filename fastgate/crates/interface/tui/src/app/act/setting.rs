@@ -111,12 +111,13 @@ impl App {
                 return Vec::new();
             }
         };
-        if let Some(scheme) = named.2 {
-            self.theme = self.theme.with(scheme);
-        }
         self.notice = Some(Notice::Said(self.saved_in(&named, &files)));
-        self.offered = Offered::Reading;
-        self.need = Need::Document;
+        // A theme says what it always said, also that it does not show without colour.
+        if let (Some(scheme), Some(file)) = (named.2, files.first()) {
+            self.theme = self.theme.with(scheme);
+            self.notice = Some(self.saved(Ok(file.clone())));
+        }
+        // The rows keep the choices they have until the new ones come, so the selected row stays.
         vec![Effect::ReadSetup]
     }
 

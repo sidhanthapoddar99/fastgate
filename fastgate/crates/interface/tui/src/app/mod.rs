@@ -207,7 +207,7 @@ impl App {
         }
     }
 
-    fn saved(&self, saved: Result<String, String>) -> Notice {
+    pub(crate) fn saved(&self, saved: Result<String, String>) -> Notice {
         let theme = self.theme.scheme.name();
         match saved {
             Err(why) => Notice::Failed(format!("The theme is not saved: {why}")),

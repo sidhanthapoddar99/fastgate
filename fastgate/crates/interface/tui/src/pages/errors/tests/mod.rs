@@ -159,7 +159,7 @@ fn today_still_lists_what_broke_yesterday_and_nothing_passed_since() {
     });
     let screen = page(doc, FULL, "t t");
     // `t` went from 7 days to 30 and round to today, on the filter line under the title.
-    line(&screen, " t  Today  7 days  30 days ");
+    line(&screen, " t [Today]  7 days   30 days ");
     line(&screen, "unused variable:");
     assert!(
         !screen.contains("connection refused"),

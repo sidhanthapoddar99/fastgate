@@ -18,11 +18,17 @@ pub(crate) struct Which<'a> {
 }
 
 /// The lines in `width` cells, each beside its name in the first `names` cells.
-pub(crate) fn lines(cx: &Cx<'_>, which: &Which<'_>, (width, names): (u16, u16)) -> Vec<Line<'static>> {
+pub(crate) fn lines(
+    cx: &Cx<'_>,
+    which: &Which<'_>,
+    (width, names): (u16, u16),
+) -> Vec<Line<'static>> {
     let (t, words) = (cx.theme, &cx.facts.names);
     let cells = width.saturating_sub(names);
     let folder = path_lines(&words.path(which.worktree), usize::from(cells));
-    let folder = folder.into_iter().map(|l| Line::from(t.span(Role::Text, l)));
+    let folder = folder
+        .into_iter()
+        .map(|l| Line::from(t.span(Role::Text, l)));
     let project = wrapped(t, Role::Text, &words.full(which.project), cells);
     let mut lines = under(t, ("Project", names), project);
     lines.extend(under(t, ("Folder", names), folder.collect()));

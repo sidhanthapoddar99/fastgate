@@ -29,7 +29,13 @@ pub(in crate::pages::now) fn detail(cx: &Cx<'_>, r: &CommandRun, room: Room) -> 
     let mut lines = which::first(facts, judged(cx, r, room), room.rows);
     let left = usize::from(room.rows).saturating_sub(lines.len());
     let of = super::history::command(r);
-    lines.extend(super::history::lines(cx, &run_name(r), &of, room.width, left));
+    lines.extend(super::history::lines(
+        cx,
+        &run_name(r),
+        &of,
+        room.width,
+        left,
+    ));
     lines.truncate(usize::from(room.rows));
     Detail {
         title: Line::raw("Details"),
@@ -48,7 +54,12 @@ fn judged(cx: &Cx<'_>, r: &CommandRun, room: Room) -> Vec<Line<'static>> {
         took.clear();
     }
     let under = again.len() + took.len();
-    let mut lines = broke(cx, r, room.width, usize::from(room.rows).saturating_sub(under));
+    let mut lines = broke(
+        cx,
+        r,
+        room.width,
+        usize::from(room.rows).saturating_sub(under),
+    );
     lines.extend(took);
     lines.extend(again);
     lines

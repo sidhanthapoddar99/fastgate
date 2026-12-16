@@ -4,22 +4,22 @@
  ╭───────╮  Setup   What may fastgate …  ~/projects/fastgate/.worktrees/slot-3
  │ 1 ●3  │
  │ 2     │ ╭ Version ──╮ ╭ Abilities ─────╮ ╭ Settings ──╮ ╭ Machines ────────╮
- │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 3          │ │ none             │
- │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ 3 changed  │ │ runs stay here   │
+ │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 2          │ │ none             │
+ │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ 2 changed  │ │ runs stay here   │
  │ 5     │ ╰───────────╯ ╰────────────────╯ ╰────────────╯ ╰──────────────────╯
  │ 6     │ ╭ Abilities ───────────────────────────────────────────────────────╮
  │ 7     │ │▌! off      Bytes a run is writing right now                      │
  │ ·     │ │ ✓ on       4 more are on                                         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │▌8 !1  │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │ 9     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Config ──────────────────────────────────────────────────────────╮
- │ ?     │ │ SETTING, CHANGED ONES FIRST  VALUE      SET IN                   │
- │       │ │ reserve.cpu                  8 threads  …astgate/fastgate.toml:3 │
+ │▌8 !1  │ ╭ Setup · Enter or a click changes one ─────────────────── 3 of 6 ─╮
+ │ 9     │ │ Colours of the live view          violet   ✓ recommended         │
+ │ ·     │ │ Cores tests may use               24 cores (75%)   ✓ recommended │
+ │ ·     │ │ Tips after a run                  on   ✓ recommended             │
+ │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
+ │       │ ╭ Config ──────────────────────────────────────────────────────────╮
+ │       │ │ SETTING, CHANGED ONES FIRST  VALUE      SET IN                   │
  │       │ │ reserve.memory               16 GiB     …astgate/fastgate.toml:4 │
  │       │ │ retention.max-trace-bytes    256.0 MiB  …astgate/fastgate.toml:9 │
- │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter open  / find  c copy                        ? explain  q quit
@@ -29,8 +29,8 @@
  ╭────────────────────╮  Setup   What may fastgate use on this machine?          ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ Version ──────────────╮ ╭ Abilities ───────────────╮ ╭ Settings ─────╮ ╭ Machines ──────────╮
- │ Errors        ✗2 3 │ │ 0.1.230               │ │ 4 of 5 on                │ │ 3             │ │ none               │
- │                    │ │ 1 older this week     │ │ ! 1 can be turned on     │ │ 3 changed     │ │ runs stay here     │
+ │ Errors        ✗2 3 │ │ 0.1.230               │ │ 4 of 5 on                │ │ 2             │ │ none               │
+ │                    │ │ 1 older this week     │ │ ! 1 can be turned on     │ │ 2 changed     │ │ runs stay here     │
  │ Speed            4 │ ╰───────────────────────╯ ╰──────────────────────────╯ ╰───────────────╯ ╰────────────────────╯
  │ Disk             5 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────╮
  │ Analytics        6 │ │▌! off      Bytes a run is writing right now                                                 │
@@ -39,18 +39,18 @@
  │ Remote CI        · │ │ ✓ on       Hold a run to its write limit                                                    │
  │ Slop guard       · │ │ ✓ on       How worn the disk is                                                             │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │▌Setup         !1 8 │ ╭ Theme ──────────────────────────────────────────────────────────────────────────────────────╮
- │ Setup project    9 │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆   Enter takes the next one                         │
- │ Setup local      · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Settings in use  · │ ╭ Config ─────────────────────────────────────────────────────────────────────────────────────╮
- │ Help             ? │ │ SETTING, CHANGED ONES FIRST                                                       VALUE     │
- │                    │ │ reserve.cpu                                                                       8 threads │
- │                    │ │ reserve.memory                                                                    16 GiB    │
- │                    │ │ retention.max-trace-bytes                                                         256.0 MiB │
- │                    │ │                                                                                             │
- │ MACHINE            │ │                                                                                             │
- │ Processor      72% │ │                                                                                             │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                                                             │
+ │▌Setup         !1 8 │ ╭ Setup · Enter or a click changes one ───────────────────────────────────────────────────────╮
+ │ Setup project    9 │ │ Colours of the live view                       violet   ✓ recommended                       │
+ │ Setup local      · │ │ Cores tests may use                            24 cores (75%)   ✓ recommended               │
+ │ Settings in use  · │ │ Tips after a run                               on   ✓ recommended                           │
+ │ Help             ? │ │ Stored passes, and their room per project      512 MiB   ✓ recommended                      │
+ │                    │ │ Clean old Rust builds: after how many days     2 days   ✓ recommended                       │
+ │                    │ │ Clean old Rust builds: copies of each crate …  4   ✓ recommended                            │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Config ─────────────────────────────────────────────────────────────────────────────────────╮
+ │ MACHINE            │ │ SETTING, CHANGED ONES FIRST                                                       VALUE     │
+ │ Processor      72% │ │ reserve.memory                                                                    16 GiB    │
+ │ ━━━━━━━━━━╸━━╸──── │ │ retention.max-trace-bytes                                                         256.0 MiB │
  │ 18.8/23.1/32       │ │                                                                                             │
  │                    │ │                                                                                             │
  │ Memory         65% │ │                                                                                             │
@@ -70,8 +70,8 @@
  ╭────────────────────╮  Setup   What may fastgate use on this machine?                                                  ~/projects/fastgate/.worktrees/slot-3
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ Version ─────────────────────────╮ ╭ Abilities ──────────────────╮ ╭ Settings ─────────────────────╮ ╭ Other machines ──────────────╮
- │ Errors        ✗2 3 │ │ 0.1.230                          │ │ 4 of 5 on                   │ │ 3                             │ │ none                         │
- │                    │ │ 1 older one ran this week        │ │ ! 1 can be turned on        │ │ 3 changed from default        │ │ runs stay on this one        │
+ │ Errors        ✗2 3 │ │ 0.1.230                          │ │ 4 of 5 on                   │ │ 2                             │ │ none                         │
+ │                    │ │ 1 older one ran this week        │ │ ! 1 can be turned on        │ │ 2 changed from default        │ │ runs stay on this one        │
  │ Speed            4 │ ╰──────────────────────────────────╯ ╰─────────────────────────────╯ ╰───────────────────────────────╯ ╰──────────────────────────────╯
  │ Disk             5 │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │ Analytics        6 │ │▌! off      Bytes a run is writing right now                                                                                         │
@@ -80,18 +80,18 @@
  │ Remote CI        · │ │ ✓ on       Hold a run to its write limit                                                                                            │
  │ Slop guard       · │ │ ✓ on       How worn the disk is                                                                                                     │
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │▌Setup         !1 8 │ ╭ Theme ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Setup project    9 │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆   Enter takes the next one                                                                 │
- │ Setup local      · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Settings in use  · │ ╭ Config ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
- │ Help             ? │ │ SETTING, CHANGED ONES FIRST  VALUE      SET IN                                                                                      │
- │                    │ │ reserve.cpu                  8 threads  ~/.fastgate/fastgate.toml:3                                                                 │
+ │▌Setup         !1 8 │ ╭ Setup · Enter or a click changes one ───────────────────────────────────────────────────────────────────────────────────────────────╮
+ │ Setup project    9 │ │ Colours of the live view                                 violet   ✓ recommended                                                     │
+ │ Setup local      · │ │ Cores tests may use                                      24 cores (75%)   ✓ recommended                                             │
+ │ Settings in use  · │ │ Tips after a run                                         on   ✓ recommended                                                         │
+ │ Help             ? │ │ Stored passes, and their room per project                512 MiB   ✓ recommended                                                    │
+ │                    │ │ Clean old Rust builds: after how many days               2 days   ✓ recommended                                                     │
+ │                    │ │ Clean old Rust builds: copies of each crate always kept  4   ✓ recommended                                                          │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Config ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │ SETTING, CHANGED ONES FIRST  VALUE      SET IN                                                                                      │
  │                    │ │ reserve.memory               16 GiB     ~/.fastgate/fastgate.toml:4                                                                 │
  │                    │ │ retention.max-trace-bytes    256.0 MiB  ~/.fastgate/fastgate.toml:9                                                                 │
- │                    │ │                                                                                                                                     │
- │                    │ │                                                                                                                                     │
- │                    │ │                                                                                                                                     │
- │                    │ │                                                                                                                                     │
  │                    │ │                                                                                                                                     │
  │                    │ │                                                                                                                                     │
  │                    │ │                                                                                                                                     │
@@ -119,25 +119,25 @@
  ╭───────╮  Setup   What may fastgate …  ~/projects/fastgate/.worktrees/slot-3
  │ 1 ●3  │
  │ 2     │ ╭ Version ──╮ ╭ Abilities ─────╮ ╭ Settings ──╮ ╭ Machines ────────╮
- │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 3          │ │ none             │
- │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ 3 changed  │ │ runs stay here   │
+ │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 2          │ │ none             │
+ │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ 2 changed  │ │ runs stay here   │
  │ 5     │ ╰───────────╯ ╰────────────────╯ ╰────────────╯ ╰──────────────────╯
  │ 6     │ ╭ Abilities ───────────────────────────────────────────────────────╮
  │ 7     │ │ ! off      Bytes a run is writing right now                      │
  │ ·     │ │ ✓ on       4 more are on                                         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │▌8 !1  │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │ 9     │ │▌violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Config ──────────────────────────────────────────────────────────╮
- │ ?     │ │ SETTING, CHANGED ONES FIRST  VALUE      SET IN                   │
- │       │ │ reserve.cpu                  8 threads  …astgate/fastgate.toml:3 │
+ │▌8 !1  │ ╭ Setup · Enter or a click changes one ─────────────────── 3 of 6 ─╮
+ │ 9     │ │▌Colours of the live view          violet   ✓ recommended         │
+ │ ·     │ │ Cores tests may use               24 cores (75%)   ✓ recommended │
+ │ ·     │ │ Tips after a run                  on   ✓ recommended             │
+ │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
+ │       │ ╭ Config ──────────────────────────────────────────────────────────╮
+ │       │ │ SETTING, CHANGED ONES FIRST  VALUE      SET IN                   │
  │       │ │ reserve.memory               16 GiB     …astgate/fastgate.toml:4 │
  │       │ │ retention.max-trace-bytes    256.0 MiB  …astgate/fastgate.toml:9 │
- │       │ │                                                                  │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
- ↑↓ select  Enter change theme  / find  c copy                ? explain  q quit
+ ↑↓ select  Enter change  / find  c copy                      ? explain  q quit
 === Nothing could be read, 80 by 24 ===
   ◆ fastgate  0.1.230                                            read just now
 
@@ -154,12 +154,12 @@
  │▌8     │ │ ? unknown  Hold a run to its write limit                         │
  │ 9     │ │ ? unknown  How worn the disk is                                  │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │ ?     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
- │       │ │                                                                  │
+ │ ·     │ ╭ Setup · Enter or a click changes one ─────────────────── 5 of 6 ─╮
+ │ ?     │ │ Colours of the live view          violet   ✓ recommended         │
+ │       │ │ Cores tests may use               24 cores (75%)   ✓ recommended │
+ │       │ │ Tips after a run                  on   ✓ recommended             │
+ │       │ │ Stored passes, and their room p…  512 MiB   ✓ recommended        │
+ │       │ │ Clean old Rust builds: after ho…  2 days   ✓ recommended         │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter open  / find                                ? explain  q quit

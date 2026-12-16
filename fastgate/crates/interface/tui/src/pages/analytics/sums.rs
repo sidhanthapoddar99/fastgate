@@ -312,7 +312,10 @@ mod tests {
         assert_eq!(narrow[7], Span::Hours { from: 21, to: 23 });
         assert_eq!(spans(Days::Today, 47, 23).len(), 24);
         // An hour still running stays in the last slot, which may be short.
-        assert_eq!(spans(Days::Today, 20, 22).last(), Some(&Span::Hours { from: 21, to: 22 }));
+        assert_eq!(
+            spans(Days::Today, 20, 22).last(),
+            Some(&Span::Hours { from: 21, to: 22 })
+        );
         // 30 days need 59 cells; in 58 they fall into weeks.
         assert_eq!(spans(Days::Month, 59, 9).len(), 30);
         assert!(matches!(spans(Days::Month, 58, 9)[0], Span::Week { .. }));

@@ -43,15 +43,15 @@ const KEYS: &[(u64, &str)] = &[
     (24_750, "down"),
     (27_500, "1"),
 ];
-/// Setup's theme row steps on during this time, from the first theme to the last.
+/// Setup's theme is picked on during this time, from the first theme to the last.
 const THEMES: (u64, u64) = (25_000, 27_000);
 
 /// The tours whose pictures are made: the theme each starts in, and the one it ends in.
 pub(crate) const TOURS: [(Scheme, Scheme); 2] =
     [(Scheme::Violet, Scheme::Onyx), (Scheme::Onyx, Scheme::Onyx)];
 
-/// The keys of a tour that starts in one theme and ends in another: Enter on the theme row once
-/// for each step between them, or round all of them back to the same one.
+/// The keys of a tour that starts in one theme and ends in another: the next theme picked in Setup's
+/// pop-up once for each step between them, or round all of them back to the same one.
 fn keys(from: Scheme, to: Scheme) -> Vec<(u64, &'static str)> {
     let mut steps = 1;
     let mut at = from.next();
@@ -61,7 +61,20 @@ fn keys(from: Scheme, to: Scheme) -> Vec<(u64, &'static str)> {
     }
     let (start, end) = THEMES;
     let gap = (end - start) / (steps - 1).max(1) / FRAME_MS * FRAME_MS;
-    let themes = (0..steps).map(|n| (start + n * gap, "enter"));
+    // Each step opens the theme's pop-up, takes the next one and saves it; past the last theme
+    // the next is the first.
+    let mut at = from;
+    let themes = (0..steps).map(|n| {
+        let next = at.next();
+        let wraps = Scheme::ALL.iter().position(|s| *s == next) == Some(0);
+        at = next;
+        let keys = if wraps {
+            "enter home enter"
+        } else {
+            "enter down enter"
+        };
+        (start + n * gap, keys)
+    });
     let mut all: Vec<(u64, &str)> = KEYS.iter().copied().chain(themes).collect();
     all.sort_by_key(|(ms, _)| *ms);
     all

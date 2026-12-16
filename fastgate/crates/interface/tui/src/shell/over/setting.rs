@@ -30,7 +30,7 @@ pub(crate) fn popup(app: &App, cx: &Cx<'_>) -> Option<(Rect, Popup, Theme)> {
             let theme = drawn_in(&app.theme, choice);
             (over, of_choice(&theme, choice, room), theme)
         }
-        None => (over, of_row(app, cx, page, room)?, app.theme.clone()),
+        None => (over, of_row(app, cx, page, room)?, app.theme),
     })
 }
 
@@ -42,7 +42,7 @@ fn drawn_in(theme: &Theme, choice: &Choice) -> Theme {
         .flatten()
     {
         Some(scheme) => theme.with(scheme),
-        None => theme.clone(),
+        None => *theme,
     }
 }
 

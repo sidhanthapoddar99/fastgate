@@ -85,15 +85,21 @@ fn a_long_command_is_shown_with_its_end_marked() {
 #[test]
 fn a_saved_theme_shows_at_once_and_without_colour_it_says_why_not() {
     let mut s = Stage::new(story());
-    s.press("8 / theme enter enter");
-    assert!(s.did.contains(&Effect::SaveTheme(Scheme::Blue)));
+    // Setup's theme row opens its pop-up; the next theme is picked and saved.
+    s.press("8 / colours enter enter down enter");
+    let blue = Scheme::ALL.iter().position(|s| *s == Scheme::Blue);
+    let saved = Effect::SaveSetup {
+        key: "theme".into(),
+        picked: blue.expect("a theme"),
+    };
+    assert!(s.did.contains(&saved), "{:?}", s.did);
     assert_eq!(
         said(s.app()),
         "blue is saved. It does not show here, because NO_COLOR is set."
     );
     let exact = Theme::exact(Scheme::Violet);
     let mut s = Stage::new(story()).theme(exact);
-    s.press("8 / theme enter enter");
+    s.press("8 / colours enter enter down enter");
     assert_eq!(said(s.app()), "blue is saved in ~/.fastgate/tui.toml.");
     assert_eq!(s.app().theme.scheme, Scheme::Blue);
 }

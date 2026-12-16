@@ -156,7 +156,9 @@ fn a_disk_that_cannot_be_asked_says_why_and_what_helps() {
     for word in ["udisks", "service", "running", "systemctl", "udisks2"] {
         assert!(narrow.contains(word), "{word}:\n{narrow}");
     }
-    assert!(!narrow.contains('…'), "{narrow}");
+    // Under the title, whose question gives way at this width, no word is cut.
+    let body: Vec<&str> = narrow.lines().skip(3).collect();
+    assert!(!body.iter().any(|l| l.contains('…')), "{narrow}");
 }
 
 #[test]
@@ -305,8 +307,9 @@ fn each_settings_page_lists_its_own_layer_and_current_settings_lists_all() {
     let page = |keys: &str| settings(doc.clone(), keys, 200, 60).screen(200, 60);
     let (project, local, all) = (page("esc up up enter"), page("esc up enter"), page(""));
     let machine = stage(doc.clone(), "", 200, 60).screen(200, 60);
-    // Set in the home, for every project on the machine.
-    assert!(machine.contains("reserve.cpu"), "{machine}");
+    // Set in the home, for every project on the machine: setup's choice, not a second row.
+    assert!(machine.contains("Cores tests may use"), "{machine}");
+    assert!(!machine.contains("reserve.cpu"), "{machine}");
     assert!(!project.contains("reserve.cpu") && !local.contains("reserve.cpu"));
     // Set in the project's shared file.
     assert!(project.contains("target.fastgate.runner"), "{project}");

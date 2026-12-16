@@ -210,8 +210,8 @@ fn the_open_tab_and_the_chip_in_use_stand_out_and_no_two_chips_touch() {
         let frame = Frame::of((160, 48));
         let app: &crate::app::App = s.app();
         for (row, found) in [
-            (frame.title, tab_chips(&app, frame.title)),
-            (frame.filter, chips(&app, frame.filter)),
+            (frame.title, tab_chips(app, frame.title)),
+            (frame.filter, chips(app, frame.filter)),
         ] {
             let line = text.lines().nth(usize::from(row.y)).expect("the line");
             assert!(found.len() >= 2, "{line}");
@@ -245,8 +245,13 @@ fn in_use(app: &crate::app::App, chip: crate::shell::bars::filter::Chip) -> bool
 type Found = (ratatui::layout::Rect, crate::shell::bars::filter::Chip);
 
 /// The chips in use, as one array where exactly one is, and the others.
-fn split(found: &[Found], on: impl Fn(crate::shell::bars::filter::Chip) -> bool) -> ([Found; 1], Vec<Found>) {
+fn split(
+    found: &[Found],
+    on: impl Fn(crate::shell::bars::filter::Chip) -> bool,
+) -> ([Found; 1], Vec<Found>) {
     let (used, rest): (Vec<Found>, Vec<Found>) = found.iter().partition(|(_, c)| on(*c));
-    let used: [Found; 1] = used.try_into().unwrap_or_else(|u: Vec<Found>| panic!("{} in use", u.len()));
+    let used: [Found; 1] = used
+        .try_into()
+        .unwrap_or_else(|u: Vec<Found>| panic!("{} in use", u.len()));
     (used, rest)
 }

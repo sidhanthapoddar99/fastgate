@@ -399,7 +399,7 @@ fn the_live_view_saves_one_choice_and_writes_only_its_key() {
         .expect("off");
     assert_eq!(
         save("general.show-insights", off).expect("saved"),
-        [global.clone()]
+        std::slice::from_ref(&global)
     );
     let text = std::fs::read_to_string(&global).expect("read");
     assert_eq!(

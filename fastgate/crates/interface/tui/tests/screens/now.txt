@@ -133,21 +133,21 @@
  │ Setup project    9 │ │ ○  ● harbor     web       slot-2    ● Claude    it needs 12.0 GiB            ~28s       48s │
  │ Setup local      · │ │ ○  ● fastgate   fastgate  slot-1    ● Codex     it needs 8 threads        ~2m 36s       12s │
  │ Settings in use  · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Help             ? │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ notebook · rust in main ──────────────────╮
- │                    │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ started 14:31 by you                      │
- │                    │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Threads      2.9 busy of the 3 threads it │
- │                    │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │              holds                        │
- │                    │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ │
- │ MACHINE            │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Memory       1.4 of the 3.9 GiB it holds  │
- │ Processor      72% │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │              ━━━━━━━━━━────────────────── │
- │ ━━━━━━━━━━╸━━╸──── │ │ ✓ ● notebook  gate       you       24s  13:55 │ │ Holds up     harbor · web in slot-2 and   │
- │ 18.8/23.1/32       │ │ ! ● lumen     gate       you        6s  13:48 │ │              fastgate · fastgate in       │
- │                    │ │ ✓ ● docs-site gate       you       11s  13:40 │ │              slot-1                       │
- │ Memory         65% │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │ Last runs    one passed, in 20s, at 13:55 │
- │ ━━━━━━━━━━━╸────── │ ╰───────────────────────────────────────────────╯ │                                           │
- │ 18.6/41.3/64.0 GiB │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │                                           │
- │                    │ │ Processor ┈┈┈┈▂▃▃▂▁┈┈┈┈┈┈┈┈┈▂▃▃▃▁┈ 32 threads │ │                                           │
- │ Writes    212 MB/s │ │ 72% now    ▅▇▆████▇▇▆▄▃▃▃▅▇▆████▇▆          0 │ │                                           │
+ │ Help             ? │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ Details ── ! 41s, 11s over the usual 30s ─╮
+ │                    │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Project      notebook                     │
+ │                    │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Folder       ~/projects/notebook          │
+ │                    │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by you                │
+ │                    │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Ran on       this machine, dev-desktop    │
+ │ MACHINE            │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ System       Ubuntu 24.04.1 LTS · x86_64  │
+ │ Processor      72% │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ Threads      2.9 busy of the 3 threads it │
+ │ ━━━━━━━━━━╸━━╸──── │ │ ✓ ● notebook  gate       you       24s  13:55 │ │              holds                        │
+ │ 18.8/23.1/32       │ │ ! ● lumen     gate       you        6s  13:48 │ │              ━━━━━━━━━━━━━━━━━━━━━━━━━━━─ │
+ │                    │ │ ✓ ● docs-site gate       you       11s  13:40 │ │ Memory       1.4 of the 3.9 GiB it holds  │
+ │ Memory         65% │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │              ━━━━━━━━━━────────────────── │
+ │ ━━━━━━━━━━━╸────── │ ╰───────────────────────────────────────────────╯ │ Holds up     harbor · web in slot-2 and   │
+ │ 18.6/41.3/64.0 GiB │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │              fastgate · fastgate in       │
+ │                    │ │ Processor ┈┈┈┈▂▃▃▂▁┈┈┈┈┈┈┈┈┈▂▃▃▃▁┈ 32 threads │ │              slot-1                       │
+ │ Writes    212 MB/s │ │ 72% now    ▅▇▆████▇▇▆▄▃▃▃▅▇▆████▇▆          0 │ │ Last runs    one passed, in 20s, at 13:55 │
  │                    │ │ Memory    ┈▂▂▁▁┈┈┈┈┈┈┈┈┈┈▁▂▂▂▂▂▂▁▁ 64.0 GiB   │ │                                           │
  │ fastgate slot-3    │ │ 65% now    ▄▄▄▃▂▇▇▇▆▆▇▇▂▃▃▄▄▄▄▄▄▃▃        0   │ │                                           │
  │ ○ this project     │ │            10 minutes ago      now            │ │                                           │
@@ -172,7 +172,7 @@
  │ ·     │ │    PROJECT      TARGET          WHERE   BY          TOOK    WHEN │
  │ ·     │ │▌✗  ● harbor     api             slot-2  ● Claude  2m 31s   13:14 │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ harbor · api in slot-2  ✗ failed ─────────────── by Claude Code ─╮
+ │       │ ╭ Details ────────────────────────────────────────────── ✗ failed ─╮
  │       │ │ Cause        create returns 201 (left 409, right 201), at        │
  │       │ │              crates/api/tests/projects.rs:118                    │
  │       │ │ Run it again fastgate run api                           c copies │
@@ -188,19 +188,19 @@
  │ Errors        ✗2 3 │ │ none           │ │ none           │ │ 49 runs              │ │ 57m 06s                      │
  │                    │ │                │ │                │ │ ✓ 43  ✗ 5  ! 1       │ │ by 70 passes reused          │
  │ Speed            4 │ ╰────────────────╯ ╰────────────────╯ ╰──────────────────────╯ ╰──────────────────────────────╯
- │ Disk             5 │ ╭ Nothing is running. These finished last ──────╮ ╭ harbor · web in slot-3  ✗ failed ─────────╮
- │ Analytics        6 │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ What broke   1 of 183 tests failed        │
- │ Improve          7 │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Cause        timed out after 30s waiting  │
- │                    │ │▌✗ ● harbor    web      ● Agy       58s  14:24 │ │              for .sidebar, at             │
- │ Remote CI        · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              tests/sidebar.spec.ts:31     │
- │ Slop guard       · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Run it again fastgate run web    c copies │
- │                    │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │                                           │
- │ Setup         !1 8 │ │ ✓ ● notebook  gate       you       24s  13:55 │ │                                           │
- │ Setup project    9 │ │ ! ● lumen     gate       you        6s  13:48 │ │                                           │
- │ Setup local      · │ │ ✓ ● docs-site gate       you       11s  13:40 │ │                                           │
- │ Settings in use  · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │                                           │
- │ Help             ? │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │                                           │
- │                    │ ╰───────────────────────────────────────────────╯ │                                           │
+ │ Disk             5 │ ╭ Nothing is running. These finished last ──────╮ ╭ Details ─────────────────────── ✗ failed ─╮
+ │ Analytics        6 │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Project      harbor                       │
+ │ Improve          7 │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Folder       ~/projects/harbor/           │
+ │                    │ │▌✗ ● harbor    web      ● Agy       58s  14:24 │ │              .worktrees/slot-3            │
+ │ Remote CI        · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Started      14:24, by Antigravity        │
+ │ Slop guard       · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Ran on       this machine, dev-desktop    │
+ │                    │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ System       Ubuntu 24.04.1 LTS · x86_64  │
+ │ Setup         !1 8 │ │ ✓ ● notebook  gate       you       24s  13:55 │ │ What broke   1 of 183 tests failed        │
+ │ Setup project    9 │ │ ! ● lumen     gate       you        6s  13:48 │ │ Cause        timed out after 30s waiting  │
+ │ Setup local      · │ │ ✓ ● docs-site gate       you       11s  13:40 │ │              for .sidebar, at             │
+ │ Settings in use  · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │              tests/sidebar.spec.ts:31     │
+ │ Help             ? │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ It took      58s                          │
+ │                    │ ╰───────────────────────────────────────────────╯ │ Run it again fastgate run web    c copies │
  │                    │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │                                           │
  │                    │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │                                           │
  │                    │ │ 72% now                                       │ │                                           │

@@ -11,8 +11,8 @@ pub(crate) mod opened;
 mod runs;
 mod setup;
 mod soon;
-mod which;
 mod speed;
+mod which;
 pub(crate) use act::{Copied, Enter};
 
 use crate::cx::{Cx, Gap};

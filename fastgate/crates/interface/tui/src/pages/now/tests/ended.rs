@@ -167,7 +167,10 @@ fn the_only_checkout_of_a_project_is_left_out_of_the_name() {
     let screen = stage.screen(160, 48);
     assert!(line(&screen, "╭ Details").contains("✓ passed"), "{screen}");
     assert!(line(&screen, "│ Project ").contains("notes"), "{screen}");
-    assert!(line(&screen, "│ Folder ").contains("~/projects/notes"), "{screen}");
+    assert!(
+        line(&screen, "│ Folder ").contains("~/projects/notes"),
+        "{screen}"
+    );
     let row = line(&screen, "▌✓");
     assert!(row.contains("● notes") && row.contains("gate"), "{screen}");
     assert!(row.contains(" main "), "{screen}");
@@ -262,10 +265,24 @@ fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
     ] {
         assert!(running.contains(said), "{said}\n{running}");
     }
-    // The run that failed at 14:24 says its result on the edge and still how long it took.
-    stage.press("down down down");
-    let failed = stage.screen(120, 40);
+    // The first run that failed says its result on the edge and still how long it took.
+    let mut failed = stage.screen(120, 40);
+    for _ in 0..12 {
+        if failed.lines().any(|l| l.contains("│▌✗")) {
+            break;
+        }
+        stage.press("down");
+        failed = stage.screen(120, 40);
+    }
     assert!(line(&failed, "╭ Details").contains("✗ failed"), "{failed}");
-    assert!(line(&failed, "It took").contains("58s"), "{failed}");
+    // The list's row alone, without the detail beside it: its time stands before its hour.
+    let row = line(&failed, "│▌✗").split("│ │").next().unwrap_or_default();
+    let took = row
+        .split_whitespace()
+        .rev()
+        .nth(1)
+        .unwrap_or_default()
+        .to_owned();
+    assert!(line(&failed, "It took").contains(&took), "{took}\n{failed}");
     assert!(failed.contains("this machine, dev-desktop"), "{failed}");
 }

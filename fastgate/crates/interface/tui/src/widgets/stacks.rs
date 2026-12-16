@@ -256,9 +256,14 @@ mod tests {
         for (count, cells) in [(24, 47), (24, 57), (15, 60), (7, 90), (30, 61), (92, 200)] {
             assert!(Spacing::fits(count, cells), "{count} in {cells}");
             let spacing = Spacing::of(count, cells);
-            let full: Vec<Bar> = (0..count).map(|_| Some(vec![(1.0, Style::new())])).collect();
+            let full: Vec<Bar> = (0..count)
+                .map(|_| Some(vec![(1.0, Style::new())]))
+                .collect();
             let line = text(&bars(&t, &full, 1.0, 1, spacing)).remove(0);
-            assert!(line.chars().count() <= usize::from(cells), "{count} in {cells}: {line}");
+            assert!(
+                line.chars().count() <= usize::from(cells),
+                "{count} in {cells}: {line}"
+            );
             // Every bar stands alone: its cells, then a blank one before the next.
             let blocks: Vec<&str> = line.split(' ').filter(|b| !b.is_empty()).collect();
             assert_eq!(blocks.len(), count, "{count} in {cells}: {line}");

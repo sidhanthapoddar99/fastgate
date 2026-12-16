@@ -265,7 +265,9 @@ impl Theme {
         let ground = self.selected();
         match (on, self.is_plain() || self.is_own()) {
             (true, true) => Style::new().add_modifier(Modifier::BOLD | Modifier::UNDERLINED),
-            (true, false) => ground.patch(self.style(Role::Accent)).add_modifier(Modifier::BOLD),
+            (true, false) => ground
+                .patch(self.style(Role::Accent))
+                .add_modifier(Modifier::BOLD),
             (false, true) => self.style(Role::Dim),
             (false, false) => ground.patch(self.style(Role::Dim)),
         }

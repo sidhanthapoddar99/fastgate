@@ -124,7 +124,11 @@ pub(super) fn cells(
             let room = usize::from(widths.last().copied().unwrap_or(0));
             look::cells(cx, widths.len(), room)
         }
-        Place::Choice(at) => look::choice_cells(cx, &setup.choices[at], widths),
+        Place::Choice(at) => {
+            let widest = setup.choices.iter().map(|c| crate::fmt::cells(&c.title));
+            let titles = widest.max().unwrap_or(0);
+            look::choice_cells(cx, &setup.choices[at], widths, titles)
+        }
         Place::Offer => look::offer_cells(cx, widths.len()),
         Place::Warning(at) => {
             let text = format!("! {}", warning(cx, at).unwrap_or_default());

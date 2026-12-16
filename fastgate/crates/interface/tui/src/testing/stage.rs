@@ -25,6 +25,8 @@ pub(crate) struct Stage {
     /// Keeps logs back until [`Stage::answer`], as a slow disk does.
     pub(crate) slow: bool,
     kept: Vec<(u64, PathBuf)>,
+    /// Setup's choices as the program would read them, with every pick saved so far.
+    setup: Vec<crate::setup::Choice>,
 }
 
 impl Stage {
@@ -54,12 +56,40 @@ impl Stage {
             did: Vec::new(),
             slow: false,
             kept: Vec::new(),
+            setup: super::choices::all(),
         };
         stage.wait(0);
         // The view starts in the menu. Most tests are about a page, so the stage goes into it; a
         // test of the menu presses `esc` first.
         stage.press("enter");
         stage
+    }
+
+    /// The choices, the theme's on the theme the view shows, as the program reads it from its
+    /// file.
+    fn read_setup(&self) -> Vec<crate::setup::Choice> {
+        let scheme = self.app.borrow().theme.scheme;
+        let mut read = self.setup.clone();
+        for choice in read.iter_mut().filter(|c| c.theme) {
+            let at = choice.options.iter().position(|o| o.label == scheme.name());
+            choice.picked = at.unwrap_or(choice.picked);
+        }
+        read
+    }
+
+    /// Keeps the pick, and names the file only when it changed, as the program does.
+    fn save_setup(&mut self, key: &str, picked: usize) -> Vec<String> {
+        let Some(choice) = self.setup.iter_mut().find(|c| c.key == key) else {
+            return Vec::new();
+        };
+        let changed = choice.picked != picked;
+        choice.picked = picked;
+        // The program keeps the theme in the view's own file.
+        let file = match choice.theme {
+            true => format!("{}/.fastgate/tui.toml", story::HOME),
+            false => super::choices::FILE.to_owned(),
+        };
+        changed.then_some(file).into_iter().collect()
     }
 
     pub(crate) fn theme(self, theme: Theme) -> Self {
@@ -113,12 +143,18 @@ impl Stage {
                     key: key.clone(),
                     read: Ok(format!("What {key} does.")),
                 }),
-                Effect::ReadSetup => self.send(Msg::Offered(Ok(super::choices::all()))),
-                Effect::SaveSetup { key, picked } => self.send(Msg::SetupSaved {
-                    key: key.clone(),
-                    picked: *picked,
-                    saved: Ok(vec![super::choices::FILE.to_owned()]),
-                }),
+                Effect::ReadSetup => {
+                    let read = self.read_setup();
+                    self.send(Msg::Offered(Ok(read)));
+                }
+                Effect::SaveSetup { key, picked } => {
+                    let saved = self.save_setup(key, *picked);
+                    self.send(Msg::SetupSaved {
+                        key: key.clone(),
+                        picked: *picked,
+                        saved: Ok(saved),
+                    });
+                }
                 Effect::SaveTheme(_) => {
                     let file = format!("{}/.fastgate/tui.toml", story::HOME);
                     self.send(Msg::ThemeSaved(Ok(file)));
