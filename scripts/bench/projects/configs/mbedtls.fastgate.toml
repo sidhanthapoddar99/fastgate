@@ -1,4 +1,9 @@
 # fastgate.toml for mbedtls v3.6.8, with the build type of the own command.
+
+[boundary.library]
+paths = ["**"]
+
 [target.cmake]
+boundary = "library"
 runner = "cmake"
 configure = ["-DCMAKE_BUILD_TYPE=Release"]

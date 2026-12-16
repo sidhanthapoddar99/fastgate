@@ -1,6 +1,6 @@
 # When a pass is reused, and when a target runs again
 
-fastgate stores each pass with everything that can decide it. While none of that changes, the target answers from the stored pass, in any worktree of the repository. The output then says `reused from the last pass, nothing ran`. This is on by default and needs no setting.
+fastgate can reuse a successful test when the declared inputs, build facts and settings still match. A complete declaration matters because a missing input can hide a change. The output then says `reused from the last pass, nothing ran`. This is on by default and needs no setting.
 
 ## Contents
 
@@ -25,6 +25,8 @@ fastgate stores each pass with everything that can decide it. While none of that
 
    | The `cache:` line says | Do this |
    |---|---|
+   | the boundary or reads must be committed | Review the file named in the message. Its bytes must match the committed version at `HEAD` |
+   | FG2048 or a watch could not run | See § What counts as a change. Check the path and the platform before retrying |
    | `x` appeared during the command, or changed during the command | Write `x` to a temporary folder. Or, if no test reads `x`, add it to `.gitignore` and to `[cache] exclude` |
    | the ignored `x` changed during the command | Add the name the message gives to `[cache] exclude`, if no test reads it |
    | `x` was written during the command and holds what it held before | Run once more. When the next run writes `x` too, its pass is stored |
@@ -33,7 +35,7 @@ fastgate stores each pass with everything that can decide it. While none of that
    | the target always runs, because `ssh` or `kubectl` has a state that no file shows | Leave it. fastgate cannot see that state, so it runs the target each time |
    | the target sets `cache-inputs = "never"` | Remove the key, if files alone decide the result |
 
-3. Run the target twice. The second run must say `reused from the last pass, nothing ran`.
+3. Repeat the same run to check eligibility. Inspect `fastgate why <target>` if the second run still launches the target. A fresh run can be required.
 
 Never exclude a file that a test reads, because fastgate would then reuse a pass after that file changed.
 
@@ -43,7 +45,7 @@ Look at the other targets too. A target that writes into a shared folder makes e
 
 | Check | Reused |
 |---|---|
-| a whole test target of any runner, and each part of a `parts` target | yes |
+| a whole test target of any runner, and each part of a `parts` target | when the declarations and input checks allow it |
 | the packages of a Rust target that an edit reaches | yes, for those packages alone |
 | a single test file or test case inside a target that runs | no, every test of a target that runs runs |
 | a `tsc`, `mypy` or `ty` unit | yes |
@@ -63,24 +65,50 @@ Look at the other targets too. A target that writes into a shared folder makes e
 
 ## What counts as a change
 
-By default (`cache-inputs = "auto"`) the whole checkout counts, also what lies above the project's own folder. An edit to any of it makes the target run. When you undo the edit, the old pass holds again. A Rust target counts less once the project has a reads table: § The reads table.
+### The project's promise
 
-**Files in Git.** Every file that Git tracks or would add counts by its content. A new untracked file counts too, unless Git ignores it.
+For a test target, start with its boundary's paths and each boundary it uses, transitively. Apply each boundary's filters as described in `02_config.md` § Boundaries, filters and warnings. Add the target's explicit `reads`, the runner's build inputs, programs, settings and dependencies. An ordinary edit outside this set leaves the target's pass intact. A shared input can invalidate several targets.
+
+Review the paths against the code, test fixtures and build scripts. For reuse, Git must have the exact project file and relevant configuration fragments at `HEAD`. This includes files that define boundaries, root filters, the target's assignment or its reads. An unstaged, staged-only or local change to these declarations can still drive selection and a fresh run. It cannot establish a new reusable pass. Commit the reviewed files through the project's usual workflow.
+
+On Linux fastgate watches omitted paths while an eligible test runs. An observed open outside the inputs can veto reuse, even if another process opened the file. When the watch detects an unaccounted read, fastgate keeps no pass for the affected target and reports FG2048. A quiet watch cannot certify a declaration. Metadata checks and attempts to open missing files can go unseen.
+
+Linux watches inside small ignored folders up to 5,000 files and 256 MiB. A larger tree gets a direct-child watch and a warning (FG2051). Fastgate can still reuse a pass there. Include deeper inputs explicitly. Tool caches and editor state are outside this watch. A command that selects tests from a cache, such as `pytest --lf` or `pytest --ff`, cannot provide a reusable pass.
+
+On macOS and Windows, fastgate relies on the committed declarations without watching file opens. FG2052 appears on the first reuse per checkout, in `check` and in `why` for a cached target. A missing declaration can cause a stale pass. Set `warnings.runtime-watch = false` to suppress this notice.
+
+Choose the fix that describes the dependency. A shared fixture belongs in a boundary's `paths`. For a default-ignored input inside those paths, use `include`. For a single consumer, use `reads` even outside the boundary. Disabling `warnings.ignored-read` hides the diagnostic and leaves the refusal in place.
+
+```toml
+[boundary.billing]
+paths = ["billing/**"]
+include = ["billing/docs/tax-example.md"]
+
+[target.invoices]
+boundary = "billing"
+runner = "pytest"
+cwd = "billing"
+reads = ["fixtures/vat.csv"]
+```
+
+### File inputs
+
+Tracked and new untracked files in scope count by content unless Git ignores them or a more specific check applies.
 
 One file does not count: the file that this command's own output goes to, as in `fastgate run > out.txt`. That holds only when Git does not track the file and it is empty when the run starts. A file that already holds text and that `>>` adds to counts. The file of `| tee out.txt` counts too, because fastgate cannot see who writes it. Put such files outside the project or in `.gitignore`.
 
-**Files that Git ignores.**
+**Files Git ignores inside the scope.** Boundary filters still apply. For real inputs in Git-ignored folders, declare the paths explicitly.
 
 - A folder of up to 5,000 files and 256 MiB counts by content. A larger one counts by path, size and time.
-- Reports and state that tools keep for themselves do not count: `coverage`, `test-results`, `.cache`, `__pycache__`, `.pytest_cache`, `.turbo`, `.gradle`, `.idea` and `*.log`. A link counts whatever its name, by where it leads. In Cargo's `target`, only the programs count.
-- A folder counts when it is empty or holds only files that do not count. A test that writes into `out/` fails in a worktree without it, so such a worktree runs the target once for itself.
-- For a Rust or Go target, only ignored files inside its own packages count. Other ignored folders are not watched, such as a `web/dist` that a Rust server serves. `fastgate why <target>` names them. When a test reads one, name it in the target's `reads` or `include-ignored`.
+- A link whose destination fastgate cannot verify can prevent reuse. Build outputs needed for tests still count through the build facts.
+- If a test needs a folder to exist, have its setup create that folder. An ignored output directory may be missing in another worktree.
+- For a Rust or Go target, check ignored inputs outside the package folders, such as `web/dist` served by a Rust server. Name them in the target’s `reads` and check the Git-ignore policy with `fastgate why <target>`.
 
-**Installed packages.** `node_modules`, `vendor` and a Python environment count by the package manager's own record of them. Code that a tool generated into a dot folder of `node_modules` counts by content.
+**Installed packages.** `node_modules`, `vendor` and a Python environment count by the package manager's own record of them. If a test also reads generated data there, name the input explicitly.
 
 **Programs and settings.**
 
-- the target's settings and every variable it sees, apart from the threads and memory it is given;
+- the target’s settings and effective environment, including resource grants the runner exposes;
 - the programs that the command, its `wrap` and its steps start by their first word. Behind a version manager such as mise, pyenv or rustup, the version it picks counts;
 - for a command, also each common tool on `PATH`: shells, Git, compilers, `make`, `cmake`, `ninja`, `node`, `npm`, `pnpm`, `yarn`, `bun`, `deno`, `tsc`, `python`, `uv`, `go`, `cargo`, `rustc`, `java`, `mvn`, `dotnet`, `swift`, `ruby`, `perl`, `php`, `just` and `mise`;
 - the state of Git, when a script of the command, a step or a wrapper mentions `git`. Such a target runs again after each commit;
@@ -93,8 +121,7 @@ One file does not count: the file that this command's own output goes to, as in 
 
 | What | Write |
 |---|---|
-| files that no test reads, such as docs | a rule with `ignore = true`. A target that names such a file in `reads` still counts it |
-| files outside its packages that no Rust test reads | a reads table, § The reads table |
+| files that no test reads | put their globs in the boundary’s `ignore`. Check built-in exclusions first, because docs and common outputs are already skipped |
 | a file or folder name that tests or editors write, and that Git does not track | `[cache] exclude = ["report.xml"]` |
 | a folder that no check reads, but that lint or typecheck cannot read or that changes while they check, such as a database volume | `[cache] exclude = ["pgdata"]`. Their scan for edits during the check then leaves it out too, unless Git tracks something in it |
 | credential files | `[cache] exclude = [".env"]` |
@@ -103,15 +130,17 @@ fastgate never opens a `.env` file. A tracked, unchanged one counts by Git's ID 
 
 ## The reads table (`.fastgate/reads.toml`)
 
-By default every file of the checkout counts, so a Rust target runs again after an edit that none of its tests can see, such as a page in `docs/`. A reads table says what the tests read beyond their own package's folder. While it has a `[rust]` section, an edit counts for a Rust target only when it is to:
+A reads table is optional. It describes additional file inputs and existence checks for individual runners. Keep the project boundaries complete and use target `reads` for files that should select that target on a change. A reads table does not replace a boundary or tell `--changed` which targets to run. Review and commit it with the project.
+
+### Rust targets
+
+For an eligible Rust target using `cache-inputs = "auto"`, account for these inputs when reviewing the `[rust]` section.
 
 - a file of a package that the target tests, or of a local package they depend on, inside the workspace or outside it, or brought in by `[patch]`;
 - a file that the compiler read for a program of the target, such as one that `include_str!` names in code, or that a build script names with `rerun-if-changed`;
 - a file that the table or the target's own `reads` names;
 - a file that Git ignores, wherever the target can see one without a table, such as a path that `include-ignored` names;
 - Cargo's files: the workspace's `Cargo.toml` and `Cargo.lock`, its `.cargo/config.toml` files, the toolchain file, and the table itself.
-
-Every other file counts by its name alone, so adding, removing or renaming one still runs the target. An edit to `README.md`, a page in `docs/` or a web app's code keeps the pass, and the target answers at once.
 
 ```toml
 # .fastgate/reads.toml
@@ -124,18 +153,18 @@ Every other file counts by its name alone, so adding, removing or renaming one s
 - One entry for each program: `"*"` for every program, a package as `"api"`, or one of its programs as `"api --lib"`, `"api --test fixtures"`, `"api --bin tool"`, `"api --bench speed"` or `"api --example demo"`.
 - `reads` are globs, relative to the project's folder. A file they match counts by content. A folder's name counts every file below it.
 - `looks` are paths where only whether something is there counts, and what kind of thing: a config file that the tests look for, or `.git`.
-- A program whose reads nobody can list gets `reads = ["**"]`. Then every file counts again for every Rust target.
+- Use `reads = ["**"]` to decline a narrower promise for a program. If you cannot bound the target’s inputs, set `cache-inputs = "never"` on the target.
 - A package whose build can read files that no tool names needs an entry of its own, even `"gen" = []`: one with a build script or a proc macro, a local one outside the workspace too. The entry promises everything the package reads outside its folder. Until it has one, the table narrows no target that builds the package, and `fastgate check` names it.
 - The table narrows nothing for a target that runs doctests, and no entry changes that: rustdoc builds the crate and each example as programs of their own and records no file that they read. With a table or without one, fastgate reads every Rust source in the folder of each local library of such a target for the files they name in `include!`, `include_str!` or `include_bytes!`, by a plain path such as `#[doc = include_str!("../README.md")]` or from the package's folder such as `concat!(env!("CARGO_MANIFEST_DIR"), "/../docs/guide.md")`, and counts those by content in every key, also when Git ignores them, inside the package too. A fixed file that the build script writes below `OUT_DIR`, such as `concat!(env!("OUT_DIR"), "/gen.rs")`, keeps the pass, because the build script and its inputs stand for it. Fastgate parses Markdown to find examples that rustdoc compiles and keys literal file macro inputs by content. If an example or source cannot be read completely, FG4022 names the location once per checkout. The pass can still be reused. A computed path, alias or unreadable example can hide an ignored input. List it under `include-ignored` or run with `--no-cache` until you can account for it. A file that a test reads at run time counts as any test's read does: name one that Git ignores in `include-ignored`. A target with `lib = true` or `bins`, and no doctests, narrows as usual.
 - A macro from a registry crate that reads files while it compiles, such as `include_dir!`, `rust-embed`, sqlx's offline data or askama's templates, does so where fastgate cannot see. Name those files in the entry of the package that uses the macro.
-- The table narrows nothing for a target while a link leads to a folder and sits in one of the target's packages, leads into one or holds one, whether Git tracks it or ignores it, and whatever its name, also one such as `.cache`. Every file counts then, as without a table, and so does the link's text, so a link that leads elsewhere runs the target. A target keeps no pass while a `looks` path is a link or lies behind one, because what the link leads to can change while the link stays.
+- The table narrows nothing for a target while a link leads to a folder and sits in one of the target's packages, leads into one or holds one, whether Git tracks it or ignores it, and whatever its name, also one such as `.cache`. The link itself can also prevent a pass. A target keeps no pass while a `looks` path is a link or lies behind one, because what the link leads to can change while the link stays.
 - Where the table narrows nothing, what it names still counts, also a file that Git ignores, and so do its `looks`. Only `"**"` adds nothing, because it would count every ignored file, a build folder among them.
-- These targets keep counting every file: one with `wrap`, `needs` or `database`. A target with `cache-inputs = "declared"` keeps its own rule.
-- A table that cannot be read changes nothing: every file counts, as without one, and `fastgate check` says why.
+- Do not rely on the table to narrow targets that use `wrap`, `needs` or `database`. A target with `cache-inputs = "declared"` uses the explicit input settings below.
+- Fix an unreadable table before relying on reuse. `fastgate check` reports the cause.
 
 ### Go targets
 
-A `[go]` section narrows a Go target the same way, under the same conditions: `cache-inputs = "auto"`, and no `wrap` or `needs`. While the table has a `[go]` section, an edit counts for a Go target only when it is to:
+Review these additional inputs for Go targets using `cache-inputs = "auto"` and a `[go]` section.
 
 - a file in the folder of a package that the target's tests are built from, or below that folder, in the person's own modules: the main module, each module of `go.work`, and a module that `replace` takes from a local folder;
 - the `vendor` folder, when Go builds from it;
@@ -148,7 +177,7 @@ A `[go]` section narrows a Go target the same way, under the same conditions: `c
 - a file that the table or the target's own `reads` names, also one that Git ignores;
 - the table itself.
 
-Every other file counts by its name alone, as for Rust. A module from the module cache counts by its version.
+A module from the module cache counts by its version.
 
 ```toml
 # .fastgate/reads.toml
@@ -168,7 +197,7 @@ Every other file counts by its name alone, as for Rust. A module from the module
 
 ### A CMake configure
 
-CMake configures again when a file its configure read has changed. Its trace names the files that the project's own commands read, but not those a program read that the configure started in the checkout, such as `execute_process(COMMAND python3 scripts/generate.py)`. Such a program could read any file there, so every edit anywhere in the checkout configures again. The `"(configure)"` entry of a `[cmake]` section says what those programs read:
+CMake configures again when a file its configure read has changed. Its trace names the files that the project's own commands read, but not those a program read that the configure started in the checkout, such as `execute_process(COMMAND python3 scripts/generate.py)`. Such programs can require a fresh configure because the trace cannot prove their inputs. The `"(configure)"` entry of a `[cmake]` section says what those programs read:
 
 ```toml
 # .fastgate/reads.toml
@@ -178,9 +207,9 @@ CMake configures again when a file its configure read has changed. Its trace nam
 
 - Only an edit to a file the `reads` globs name, or something coming or going at a `looks` path, then configures again, beside the files CMake's own commands read, which always count. Such a configure starts from an empty CMake cache, because the program may have set a cached value from what it read.
 - The entry speaks for every configure of the project. Adding, changing or removing it configures again once, with an empty cache.
-- A link inside the checkout where a `reads` glob reaches, to a file or to a folder, or a `looks` path through a link, makes every file count, because fastgate records the link, not what it leads to.
+- A link inside the checkout where a `reads` glob reaches, to a file or to a folder, or a `looks` path through a link, prevents narrowing the configure inputs because a link can redirect a read.
 - A `reads` glob may not name `.git`: fastgate never counts the files there, so `fastgate check` stops on it. Put `.git` or a path inside it in `looks` to count whether it is there.
-- Without the entry, or with a table that cannot be read, every file counts, as before. `reads = ["**"]` says the same in the table.
+- An absent entry, an unreadable table or `reads = ["**"]` provides no narrower promise for the configure step.
 
 ### A CMake test program
 
@@ -193,7 +222,7 @@ On Linux, a CTest test whose program the build made can keep its own pass, so af
 test_suite_x509 = ["tests/data_files/**"]
 ```
 
-- The test keeps its pass while each of these holds: the program's bytes; each library the system's loader finds for it, asked of the loader with `--list` in the test's working folder under its variables; everything in its working folder, by content, but for CMake's own files and the other tests' programs; each file and folder that its command, the value after a flag's `=`, a part of an `ENVIRONMENT` value or `REQUIRED_FILES` names, inside the checkout or outside it, or that nothing is there; the files that every entry for it names, with the names of every file in the checkout; its command and properties; CMake's version; the target's settings. Paths count from the build folder and the checkout, also through the link a shared build reaches the checkout by, so worktrees share the passes.
+- The test keeps its pass while each of these holds: the program's bytes; each library the system's loader finds for it, asked of the loader with `--list` in the test's working folder under its variables; everything in its working folder, by content, but for CMake's own files and the other tests' programs; each file and folder that its command, the value after a flag's `=`, a part of an `ENVIRONMENT` value or `REQUIRED_FILES` names, inside the checkout or outside it, or that nothing is there; the inputs named by each entry for the test; its command and properties; CMake's version; the target's settings. Paths count from the build folder and the checkout, also through the link a shared build reaches the checkout by, so worktrees share the passes.
 - The entry is a promise for what none of these shows: a file the test opens outside its working folder by a name of its own, a program it starts, a library it loads by name with `dlopen`, and what those read. List those files in the entry. `fastgate check` names the programs whose command and variables named no file in the last run, because their passes rest on the entry alone.
 - A test keeps a pass only from a first attempt that passed within its budget while its key held from before the run to after it, so a test that writes into another's working folder while that one runs keeps it from storing a pass. A run in which any test ran a second time stores none, because the files the first call left are removed before that attempt. When a test that passed keeps no pass because its key changed while it ran, the target's log says which parts changed and names the files of each working folder that came, went or changed, so the test that writes there can be found. A run that checks the target's own kept pass runs every test.
 - Every other test runs as before, because fastgate cannot be sure of its key: one with no entry; one whose name another test shares; one whose library the loader finds by a path that is not whole, such as a relative `RPATH`; a named path that is not there and climbs with `..`; a named file that cannot be read, or a folder of more than 200,000 files; a fixture's setup, cleanup or user; one with `DEPENDS`, or that another test runs after; one whose program the loader does not start, such as a script, or that a link outside the build and the checkout holds, or that runs in a folder outside them; one with `ENVIRONMENT_MODIFICATION`; and every test on macOS and Windows.
@@ -221,11 +250,7 @@ ui = { reads = ["fixtures/**"], looks = ["optional"] }
 
 An entry promises that the suite, including its dependencies and installed plugins, reads only ordinary static imports and the files you declare. Include any other input, even one read by a library. A missing read can leave a wrong pass. Use `[]` only when there are no other reads. Leave out the entry or write `["**"]` if you cannot make the promise. An entry named `"*"` makes the same promise for **every** target of that language. Its reads and looks add to a named entry's. Run `fastgate check` to catch a wrong target or a glob matching no tracked file. It cannot tell whether the list is complete.
 
-The import scan can add files to that list. It counts default test names across the checkout, their imports, possible matches for ambiguous names, package settings and lockfiles. An edit to an existing unrelated source file or document can then leave the whole pass in place. File names still count everywhere. Git-ignored files keep their usual checks.
-
-Narrowing applies to a small subset of suites using default discovery at the checkout root and `cache-inputs = "auto"`. The scan accepts plain local Python imports, simple definitions, assignments and assertions without calls. For web tests it accepts static imports, simple constants and basic test and expectation calls. Other syntax, even in an unrelated source, keeps every file counting.
-
-The whole checkout also counts with a wrapper, prerequisite step, launcher, custom arguments or test paths, another working directory, runtime environment overrides, links, ignored sources, incomplete input or a setup file. The scan checks parent directories for settings that can change discovery. A Python environment with a path hook or a `pytest11` plugin, including pytest-xdist, keeps every file counting. No test is skipped individually.
+Treat the import scan as additional evidence. Default discovery, ambiguous imports, runtime hooks, custom arguments and plugins can all change what a suite reads. The scan cannot grant permission to omit a file from the project declaration. List non-code inputs explicitly and check surprising reruns with `fastgate why <target>`.
 
 ## Targets that always run
 
@@ -253,7 +278,11 @@ A database in Docker gives the same result each time when it starts empty from t
 [step.stack]
 command = ["docker", "compose", "--file", "compose.test.yaml", "up", "--detach", "--wait"]
 
+[boundary.backend]
+paths = ["src/**", "tests/**", "pyproject.toml", "compose.test.yaml"]
+
 [target.api]
+boundary = "backend"
 runner = "pytest"
 needs = ["stack"]
 container-images = ["postgres:17", "redis:8"]
@@ -261,7 +290,7 @@ container-images = ["postgres:17", "redis:8"]
 
 Start the containers in a step, as here. A step runs from the project's folder, once per run, before the first target that needs it. It passes only when its command exits 0 and every process it started has ended, so the services must run outside it, as containers do. fastgate stops nothing that a step started, so make the command safe to run again, as `up --detach --wait` is. Do not start them in `wrap`, because `wrap` runs around each process of the target, and pytest starts one for each group of files.
 
-The target then keeps its pass until one of the images has another ID, or anything else in its key changes. Compose files and Dockerfiles are files of the checkout, so they count already. With `cache-inputs = "declared"`, name them in `reads`.
+The target then keeps its pass until one of the images has another ID, or anything else in its key changes. Include the Compose files and Dockerfiles in the boundary or the target’s `reads`, because an image name alone cannot describe how a container starts.
 
 Set it only when each of these holds:
 
@@ -315,11 +344,11 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 
 - In about one run in a hundred, fastgate runs one reused target again and compares the two results. On a difference it deletes every stored pass of the target. After a second difference within 30 days, the target reuses nothing for 30 days.
 - A target that fails loses its pass for the same files, also under `--no-cache`, `--filter` or `--case`.
-- `fastgate run --cache-shadow` runs every target fresh and reuses nothing. Each target's JSON row then has a `shadow` record. `eligible_ms` is the time that reuse would have saved. `agreement` says whether the fresh run proved the same pass, and `disagreed` means that fastgate missed a change. Use it before you trust reuse on a new project.
+- `fastgate run --cache-shadow` runs every selected target fresh and reuses nothing. Each target's JSON row then has a `shadow` record. `eligible_ms` is the time that reuse would have saved. `agreement` says whether the fresh run proved the same pass, and `disagreed` means that fastgate missed a change. Use it before you trust reuse on a new project.
 
 ## Runs over a change: Rust and Go packages
 
-`gate` and `run --changed` run only the packages of a Rust target that an edit reaches, from Cargo's own graph. That holds for a target that sets none of `packages`, `features`, `lib`, `bins`, `tests`, `test`, `doc = true`, `filter`, `cwd`, `env`, `wrap` and `needs`, because fastgate then keeps the exact selection the config gives. A target that sets one runs all its packages on every change. So keep those keys off the target that covers a whole workspace, and put them on smaller targets that name their `packages`. Such a pass answers only those packages, never a whole run. `[cache] reuse = "whole"` stores no such pass.
+After boundary selection, `gate` and `run --changed` can narrow a Rust target to the packages an edit reaches through Cargo’s graph. That holds for a target that sets none of `packages`, `features`, `lib`, `bins`, `tests`, `test`, `doc = true`, `filter`, `cwd`, `env`, `wrap` and `needs`, because fastgate then keeps the exact selection the config gives. A selected target that sets one runs all its configured packages. So keep those keys off the target that covers a whole workspace, and put them on smaller targets that name their `packages`. Such a pass answers only those packages, never a whole run. `[cache] reuse = "whole"` stores no such pass.
 
 A Rust target's `data-readers` (`02_config.md` § Which packages a changed data file runs) lets a change to a data file run only some packages too. It only chooses the packages:
 
@@ -339,7 +368,7 @@ This can hide a failure when the started program reads Go source that the change
 
 ## Declared inputs (`cache-inputs = "declared"`)
 
-With `"declared"`, an edit elsewhere in the checkout keeps the pass. It is a promise that the target reads nothing in the checkout outside its packages, its `reads` and its `owns`. Use it only when you can keep that promise, because fastgate cannot see a file that a test opens while it runs, such as one through `CARGO_MANIFEST_DIR/..`.
+With `"declared"`, the project promises to name the target’s inputs. The target still needs a boundary. Account for the files that the target reads indirectly, such as paths reached through `CARGO_MANIFEST_DIR/..`, because the runtime watch cannot prove the list complete.
 
 You must name these in `reads`:
 

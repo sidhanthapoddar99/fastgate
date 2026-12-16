@@ -9,29 +9,15 @@
 #   README.md             read by no test
 # fastgate builds in a folder of its own, one per checkout and set of options, so leave `-B` and
 # `-S` out of `configure`. To start from a configure preset, name it with `preset`.
-# The slow tests are in `.fastgate/targets/slow.toml`, so they run only by name.
+# The slow tests are in `.fastgate/targets/slow.toml`, so they are opt-in.
+
+[boundary.native]
+paths = ["CMakeLists.txt", "cmake/**", "src/**", "include/**", "tests/**", "fastgate.toml", ".fastgate/**"]
+runner = "cmake"
+configure = ["-DSHOP_BUILD_TESTS=ON"]
+profile = "Debug"
 
 [target.cpp]
+boundary = "native"
 description = "Every CTest test but the slow ones"
-runner = "cmake"
-configure = ["-DSHOP_BUILD_TESTS=ON"]   # a target whose CTest lists no test fails
-profile = "Debug"                       # the build type
 args = ["-LE", "slow"]                  # words for CTest: leave out the label `slow`
-
-# Files no test reads. A change to only these runs nothing and passes.
-[[rule]]
-paths = ["**/*.md", "docs/**"]
-ignore = true
-
-[[rule]]
-paths = [
-    "CMakeLists.txt",
-    "cmake/**",
-    "src/**",
-    "include/**",
-    "tests/**",
-    "fastgate.toml",
-    ".fastgate/**",
-    ".gitignore",
-]
-owner = "cpp"

@@ -1,9 +1,10 @@
 # The browser suite, which starts the backend and the frontend itself through the project's own
-# script. It is slow, so it runs only by name:
+# script. It is slow, so it is opt-in:
 #   fastgate run e2e
 # It names no images, so it runs every time, which suits an end-to-end suite. A plain command is
 # one case, so `budget` limits the whole suite.
 [target.e2e]
+boundary = "system"
 description = "The end-to-end suite in a browser"
 runner = "command"
 command = ["bun", "run", "test:e2e"]

@@ -1,6 +1,6 @@
 # The queue, and what `fastgate status` shows
 
-Every fastgate run takes a share of threads and memory, called a lease, before it builds or tests. While the machine is full, the run waits its turn. There is one queue per user account, so your run may wait behind another agent's run in another repository.
+Run the queue and status commands from a project with `fastgate.toml`, even when inspecting the whole machine. A fastgate run takes a share of threads and memory, called a lease, before it builds or tests. While the machine is full, the run waits its turn. There is one queue per user account, so your run may wait behind another agent's run in another repository.
 
 ## Why a run waits
 

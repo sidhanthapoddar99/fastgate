@@ -8,41 +8,38 @@
 #   testdata/          files that api's store tests read
 #   README.md          read by no test
 # `.fastgate/reads.toml` says what api's tests read outside their package. The tests behind the
-# integration build tag are in `.fastgate/targets/integration.toml`, so they run only by name.
+# integration build tag are in `.fastgate/targets/integration.toml`, so they are opt-in.
 # fastgate has no Go lint unit. Run `go vet` or golangci-lint from the project's own gate script.
 
-# One target per module, run in its folder, as `go test ./...` there.
+[boundary.workspace]
+paths = ["go.work", "go.work.sum", ".mise.toml", "fastgate.toml", ".fastgate/**"]
+
+[boundary.library]
+paths = ["shared/**"]
+uses = ["workspace"]
+
+# Only the API's store tests read the top-level fixtures.
+[boundary.http]
+paths = ["api/**", "testdata/**"]
+uses = ["library"]
+
+[boundary.jobs]
+paths = ["worker/**"]
+uses = ["library"]
+
 [target.api]
+boundary = "http"
 runner = "go"
 cwd = "api"
-owns = ["api/**"]
 
 [target.worker]
+boundary = "jobs"
 runner = "go"
 cwd = "worker"
-owns = ["worker/**"]
 
 # A change in shared reaches the modules that import it.
 [target.shared]
+boundary = "library"
 runner = "go"
 cwd = "shared"
-owns = ["shared/**"]
 reaches = ["api", "worker"]
-
-# Files that every module reads: the workspace, the Go pin and fastgate's own config.
-[group.everything]
-reaches = ["@default"]
-
-[[rule]]
-paths = ["go.work", ".mise.toml", "fastgate.toml", ".fastgate/**", ".gitignore"]
-owner = "everything"
-
-# The top testdata folder is read by api's tests alone.
-[[rule]]
-paths = ["testdata/**"]
-owner = "api"
-
-# Files no test reads. A change to only these runs nothing and passes.
-[[rule]]
-paths = ["**/*.md", "docs/**"]
-ignore = true

@@ -36,6 +36,8 @@ When this skill and the installed program disagree, follow the program, because 
 
 ## Prove a change
 
+Only `init`, help and version work outside a project. Each test target belongs to a named boundary in `fastgate.toml`. Review and commit the declarations before relying on pass reuse. `fastgate run --all` includes opt-in targets. Check side effects before running them.
+
 Run fastgate on the checkout you edited. From another folder, add `--dir <folder>` or `--worktree <branch>` to any command, because a green for another checkout proves nothing about your change. The verdict line of `run` and `gate` ends with the checkout it tested, so read it before you report.
 
 ```sh
@@ -51,7 +53,7 @@ fastgate gate --all                        # the whole project, with lint and ty
 
 ## When you run this skill
 
-Decide these yourself and keep going: names, rule order, `owns` globs, an `ignore` rule for a file no check reads, which projects that `init` left out to add, and which command proves the change.
+Decide these yourself and keep going: names, boundary paths and dependencies, filters for files no check reads, which projects that `init` left out to add, and which command proves the change.
 
 Decide these yourself, then name each one in your reply, because each one makes fastgate prove less and the user must know what it left out:
 

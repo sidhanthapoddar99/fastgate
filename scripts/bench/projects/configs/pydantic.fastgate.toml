@@ -1,6 +1,12 @@
 # fastgate.toml for pydantic 25159a9291: the root's pytest suite, as `pytest` runs it. pydantic-core/ has a
 # suite of its own, which that command does not run.
-# No rule ignores docs/, because tests/test_docs.py runs the examples there.
+# tests/test_docs.py runs the examples under docs/.
+
+[boundary.suite]
+paths = ["**"]
+include = ["docs/**", "tests/**/*.md"]
+
 [target.python]
+boundary = "suite"
 runner = "pytest"
 budget = "1m"

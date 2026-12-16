@@ -5,63 +5,63 @@
 # wasm32-wasip1 has no threads, and regex-automata's four pool thread_owner tests spawn threads, which aborts the whole
 # test binary; the own command skips the same test.
 
-[project]
+[general]
 id = "regex"
 
-[defaults]
+[test]
 budget = "30m"
 
-[group.everything]
-reaches = ["@default"]
+[boundary.workspace]
+paths = ["Cargo.toml", "Cargo.lock", ".cargo/**"]
 
-# regex-test is the shared test-data harness of regex, regex-automata and regex-lite.
-[group.test-harness]
-reaches = ["regex", "regex-automata", "regex-lite"]
-
-[[rule]]
-paths = ["**/*.md", ".github/**", "bench/**", "fuzz/**", "record/**", "regex-cli/**", "regex-capi/**",
-         "Cross.toml", "rustfmt.toml", "cliff.toml", "LICENSE-*", "UNICODE.md", "bump", "tag",
-         "test", ".gitignore", ".ignore", ".vim/**", "examples/**"]
-ignore = true
-
-[[rule]]
+[boundary.harness]
 paths = ["regex-test/**", "testdata/**"]
-owner = "test-harness"
+uses = ["workspace"]
 
-[[rule]]
-paths = ["Cargo.toml"]
-owner = "everything"
+[boundary.syntax]
+paths = ["regex-syntax/**"]
+uses = ["workspace"]
+
+[boundary.automata]
+paths = ["regex-automata/**"]
+uses = ["syntax", "harness"]
+
+[boundary.lite]
+paths = ["regex-lite/**"]
+uses = ["harness"]
+
+[boundary.main]
+paths = ["src/**", "tests/**", "build.rs"]
+uses = ["automata"]
 
 [target.regex-syntax]
+boundary = "syntax"
 runner = "command"
 command = ["cargo", "test", "--target", "wasm32-wasip1", "--locked", "--no-fail-fast", "-p", "regex-syntax"]
 env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime" }
 threads = 8
-owns = ["regex-syntax/**"]
-reaches = ["regex-automata", "regex"]
 description = "regex-syntax's tests on wasm32-wasip1"
 
 [target.regex-automata]
+boundary = "automata"
 runner = "command"
 command = ["cargo", "test", "--target", "wasm32-wasip1", "--locked", "--no-fail-fast", "-p", "regex-automata", "--", "--skip", "util::pool::tests::thread_owner"]
 env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime" }
 threads = 8
-owns = ["regex-automata/**"]
-reaches = ["regex"]
 description = "regex-automata's tests on wasm32-wasip1"
 
 [target.regex-lite]
+boundary = "lite"
 runner = "command"
 command = ["cargo", "test", "--target", "wasm32-wasip1", "--locked", "--no-fail-fast", "-p", "regex-lite"]
 env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime" }
 threads = 8
-owns = ["regex-lite/**"]
 description = "regex-lite's tests on wasm32-wasip1"
 
 [target.regex]
+boundary = "main"
 runner = "command"
 command = ["cargo", "test", "--target", "wasm32-wasip1", "--locked", "--no-fail-fast", "-p", "regex"]
 env = { CARGO_TARGET_WASM32_WASIP1_RUNNER = "wasmtime" }
 threads = 8
-owns = ["src/**", "tests/**", "build.rs"]
 description = "the regex crate's tests on wasm32-wasip1"

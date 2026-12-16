@@ -278,7 +278,9 @@ The commands you and your agents use most:
 | Command | What it does |
 |---|---|
 | `fastgate init` | Writes `fastgate.toml` from your project, and a `.fastgate/` folder for suites that run by name |
-| `fastgate run` | Runs every test that has no valid pass |
+| `fastgate run` | Runs the default test targets that need a fresh pass |
+| `fastgate run --all` | Checks all boundaries, including targets normally run by name |
+| `fastgate run frontend api` | Checks only the named boundaries or targets |
 | `fastgate run --changed main` | Runs only what your branch can affect |
 | `fastgate gate` | Lint, type checks and tests for your uncommitted changes |
 | `fastgate run --dir <folder>` | Runs in another folder, as if you had gone there first. `--worktree <name>` does the same for a worktree. Both work on every command |
@@ -289,25 +291,44 @@ The commands you and your agents use most:
 
 `fastgate report send` is the only command that sends a report anywhere, and it sends only through your own logged-in `gh`, so fastgate stores no token. Without `gh` it prints a new-issue link and the file to paste. A draft sends nothing about you or your project: with `gh` logged in, only the run's FG codes go out, to find open issues that may be the same. [The report guide](plugins/fastgate/skills/fastgate/references/11_report.md) says when an agent should report.
 
-`fastgate.toml` is short. `init` writes it, and you can edit it:
+Every project needs a `fastgate.toml`. Run `fastgate init` to generate a starting point, then review and commit the paths and inputs. Only init, help and version work outside a project.
+
+### Project boundaries
+
+A boundary groups paths and supplies settings to its targets. A target belongs to one boundary. Its own settings override the boundary, which overrides the project defaults. Overlapping paths belong to all matching boundaries. Use `uses` for a one-way dependency. Here an edit to packages/ui selects the browser tests. An edit to apps/web leaves the API alone.
 
 ```toml
-[target.core]
-runner = "rust"
-packages = ["core"]
+ignore = ["**/*.scratch"]
 
-[target.web]
+[boundary.ui]
+paths = ["packages/ui/**"]
+
+[boundary.frontend]
+paths = ["apps/web/**", "apps/admin/**"]
+uses = ["ui"]
 runner = "bun"
-cwd = "web"
+budget = "30s"
 
-[target.docs]
-runner = "command"
-command = ["sh", "scripts/check-docs.sh"]
+[boundary.backend]
+paths = ["services/api/**"]
+include = ["services/api/docs/examples.md"]
+
+[target.browser]
+boundary = "frontend"
+cwd = "apps/web"
+
+[target.api]
+boundary = "backend"
+runner = "go"
+cwd = "services/api"
+reads = ["testdata/rates.json"]
 ```
 
-By default every file of the checkout counts for a pass. A Rust or Go project can say in `.fastgate/reads.toml` what its tests read outside their own packages. Then an edit that no test reads, such as a README or a web page, keeps every Rust and Go pass. A package with a build script or a proc macro needs an entry of its own there, because fastgate cannot see what those read. Rust doctests keep all tracked files in the key. Fastgate also counts files it can identify in doctest examples. If some inputs are unknown it warns once per checkout with FG4022 and can still store the pass. Name any extra ignored inputs in `include-ignored` to prevent stale results. A Go target built from cgo, SWIG or unverified assembly keeps no pass because Go can miss external headers. Assembly in a pinned dependency can qualify when its includes resolve only to the Go toolchain or Go's own generated header. The files that a registry macro such as `include_dir!` reads go in the entry of the package that uses it. A CMake project whose configure runs a program in the checkout, such as a script that generates sources, configures again after every edit, unless its `"(configure)"` entry in the same table names what that program reads. On Linux, a `[cmake]` entry for a test program, or `"*"`, lets each CTest test keep a pass of its own, so an edit runs only the tests whose program, loaded libraries, working folder or named files it changed. `fastgate check` checks the table against the workspace, and [the reuse guide](plugins/fastgate/skills/fastgate/references/04_reuse.md) explains it.
+Use `fastgate run --changed main` to check affected boundaries. An unrelated change outside all boundaries adds nothing. By default, dependency directories, build output, editor files, caches, logs, documentation, licences and changelogs are ignored. A project or boundary can add `ignore` globs. Use `include` to bring an ignored input back. Lockfiles, installed dependency records, programs, settings, compiler inputs and explicit `reads` still count.
 
-Native pytest, Bun, Vitest and Jest targets can also keep a whole pass across unrelated edits. A matching `[python]` or `[web]` entry must promise what the suite reads. The import scan can add files or make the whole checkout count again. See [which suites qualify](plugins/fastgate/skills/fastgate/references/04_reuse.md#pytest-bun-vitest-and-jest).
+**Only declare a file irrelevant when the build and tests never depend on it.** Fastgate checks the project declaration against Git HEAD. On Linux an observed open of an excluded file can veto storage and warn with the path. In ignored folders larger than 5,000 files or 256 MiB, only direct opens are watched. On macOS and Windows the committed declaration stands alone. Include any inputs that would otherwise go unseen. Rust doctest scans retain known file inputs and warn once with FG4022 if other inputs are uncertain. See [reuse and its limits](plugins/fastgate/skills/fastgate/references/04_reuse.md).
+
+Fastgate warns about starting outside every boundary or selecting only other boundaries. Set `project-dir-check = false` under `[warnings]` to silence those two warnings. Separate switches cover code with no owner, tracked ignored paths, forced includes and unexpected reads. See [the configuration guide](plugins/fastgate/skills/fastgate/references/02_config.md).
 
 ## Other ways to install
 
