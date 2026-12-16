@@ -311,3 +311,23 @@ fn unlexable_rust_examples_mentioning_include_are_unsure_even_without_a_call() {
         assert!(document(markdown).unsure.is_some(), "{markdown}");
     }
 }
+
+#[test]
+fn only_a_file_macro_that_may_read_an_unnamed_file_marks_the_read_unnamed() {
+    let renamed = "/// ```\n/// use std::include_str as fixture;\n/// fixture!(\"x\");\n/// ```\npub fn f() {}";
+    let through =
+        "macro_rules! m { ($read:ident) => { #[doc = $read!(\"x.md\")] pub fn f() {} }; }";
+    let made = "fn a() {}\ninclude!(env!(\"X\"));";
+    for (source, line) in [(renamed, 2), (through, 1), (made, 2)] {
+        let found = read(source);
+        assert_eq!(
+            found.unnamed.map(|(_, at)| at),
+            Some(Some(line)),
+            "{source}"
+        );
+    }
+    // An example that does not parse is only unsure.
+    let found = document("    # examples include other languages\n    print('unterminated");
+    assert!(found.unsure.is_some());
+    assert_eq!(found.unnamed, None);
+}

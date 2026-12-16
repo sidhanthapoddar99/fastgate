@@ -153,7 +153,11 @@ fn graphed(
             .and_then(|g| g.as_ref().ok())
             .map(|p| local_packages(p, &found.folders))
             .unwrap_or(listed_here);
-        let scan = doctests::scan(&local);
+        // The scan reads no source outside the checkout, whose top is a few looks up at most.
+        let checkout = fastgate_workspace::git::checkout_root(root)
+            .or_else(|| fastgate_base::path::canonical(root).ok())
+            .unwrap_or_else(|| root.to_owned());
+        let scan = doctests::scan(&local, &checkout);
         found.files.extend(scan.files);
         found.warning = scan.warning.or_else(|| {
             let missing = found

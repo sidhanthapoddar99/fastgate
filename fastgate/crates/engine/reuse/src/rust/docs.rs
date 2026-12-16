@@ -60,23 +60,59 @@ pub struct Named {
     pub unsure: Option<&'static str>,
     /// First uncertain line in the source or Markdown document, counting from one.
     pub line: Option<usize>,
+    /// Why a file macro may read a file that no path above names, at the first line where one may:
+    /// one under another name, one called through a macro's argument, or one whose path the scan
+    /// cannot work out. Rustdoc can then read any file. An example that the scan cannot parse
+    /// leaves it unset and only makes the source `unsure`, because such text is most often no
+    /// example at all, such as another language's code brought in as a string.
+    pub unnamed: Option<(&'static str, Option<usize>)>,
 }
 
 impl Named {
+    /// A file macro may read a file that no path names.
     fn uncertain(&mut self, why: &'static str, line: Option<usize>) {
-        if self.unsure.is_none() || line.is_some_and(|n| self.line.is_none_or(|old| n < old)) {
+        self.doubt(why, line);
+        if self.unnamed.is_none_or(|(_, old)| earlier(line, old)) {
+            self.unnamed = Some((why, line));
+        }
+    }
+
+    /// The scan cannot read part of the text.
+    fn doubt(&mut self, why: &'static str, line: Option<usize>) {
+        if self.unsure.is_none() || earlier(line, self.line) {
             self.unsure = Some(why);
             self.line = line;
         }
     }
 
-    fn extend(&mut self, other: Self) {
-        self.files.extend(other.files);
-        self.modules.extend(other.modules);
+    /// The doubts of `other`, without the paths it names.
+    fn doubts(&mut self, other: &Self) {
         if let Some(why) = other.unsure {
-            self.uncertain(why, other.line);
+            self.doubt(why, other.line);
+        }
+        if let Some((why, line)) = other.unnamed {
+            self.uncertain(why, line);
         }
     }
+
+    fn extend(&mut self, other: Self) {
+        self.doubts(&other);
+        self.files.extend(other.files);
+        self.modules.extend(other.modules);
+    }
+
+    /// Moves each line this names by `to`, as for text that is part of a larger one.
+    fn moved(&mut self, to: impl Fn(Option<usize>) -> Option<usize>) {
+        self.line = to(self.line);
+        if let Some((_, line)) = &mut self.unnamed {
+            *line = to(*line);
+        }
+    }
+}
+
+/// Whether `line` comes before `old`, where a known line comes before an unknown one.
+fn earlier(line: Option<usize>, old: Option<usize>) -> bool {
+    line.is_some_and(|n| old.is_none_or(|old| n < old))
 }
 
 fn line_at(text: &str, offset: usize) -> usize {

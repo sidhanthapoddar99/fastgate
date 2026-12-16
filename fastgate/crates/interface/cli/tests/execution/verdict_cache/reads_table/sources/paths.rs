@@ -142,7 +142,8 @@ fn warning(first: &Value, file: &str) -> String {
     cause.to_owned()
 }
 
-fn warned(sample: &Sample, file: &str) -> String {
+/// The first run warns once at `file` and stores a pass, which the next run reuses without a warning.
+pub(super) fn warned(sample: &Sample, file: &str) -> String {
     let cause = warning(&ran(sample), file);
     let (exit, report, counts) = run(sample);
     assert_eq!((exit, counts), (0, [0, 0]), "{report}");

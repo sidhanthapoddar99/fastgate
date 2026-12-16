@@ -41,7 +41,7 @@ pub(super) fn in_source(source: &str, all: &[Token], mut joined: Assembled) -> N
                 {
                     let mut other = document(&markdown);
                     if other.unsure.is_some() {
-                        other.line = Some(line_at(source, token.start));
+                        other.moved(|_| Some(line_at(source, token.start)));
                     }
                     found.extend(other);
                 }
@@ -117,10 +117,10 @@ impl Comments {
         } else {
             document(&self.markdown)
         };
-        other.line = other
-            .line
-            .and_then(|line| self.offsets.get(line - 1))
-            .map(|&offset| line_at(source, offset));
+        other.moved(|line| {
+            let offset = line.and_then(|line| self.offsets.get(line - 1));
+            offset.map(|&offset| line_at(source, offset))
+        });
         found.extend(other);
         self.markdown.clear();
         self.offsets.clear();
@@ -132,10 +132,7 @@ impl Comments {
 fn assembled(markdown: &str) -> Named {
     let mut found = document(markdown);
     if !markdown.contains('`') && !markdown.contains("~~~") && names_a_file_macro(markdown) {
-        let bare = reads(markdown);
-        if let Some(why) = bare.unsure {
-            found.uncertain(why, bare.line);
-        }
+        found.doubts(&reads(markdown));
     }
     found
 }
@@ -169,9 +166,8 @@ pub(super) fn document(markdown: &str) -> Named {
             }
             Event::End(TagEnd::CodeBlock) if rust => {
                 let mut other = reads(&code);
-                if let Some(line) = &mut other.line {
-                    *line += line_at(markdown, start) - 1;
-                }
+                let above = line_at(markdown, start) - 1;
+                other.moved(|line| line.map(|line| line + above));
                 found.extend(other);
                 rust = false;
             }
@@ -237,7 +233,7 @@ fn reads(code: &str) -> Named {
     };
     let mut found = code.named(None);
     if let Some(offset) = unbalanced(&code.tokens) {
-        found.uncertain(UNREADABLE, Some(line_at(&body, offset)));
+        found.doubt(UNREADABLE, Some(line_at(&body, offset)));
     }
     found
 }
