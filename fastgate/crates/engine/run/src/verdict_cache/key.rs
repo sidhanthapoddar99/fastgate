@@ -230,7 +230,7 @@ mod tests {
     use fastgate_workspace::config::{Find, LoadOptions, TargetSetting, load};
     use std::{collections::BTreeSet, fs};
 
-    const BASE: &str = "[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\n";
+    const BASE: &str = "[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\n";
 
     fn load_fixture(cfg: &str) -> fastgate_workspace::config::Loaded {
         let dir = tempfile::tempdir().unwrap();
@@ -240,6 +240,7 @@ mod tests {
             "[workspace]\nmembers = [\"a\"]\n",
         )
         .unwrap();
+        let cfg = format!("[boundary.suite]\npaths = ['**']\n{cfg}");
         fs::write(dir.path().join("fastgate.toml"), cfg).unwrap();
         load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap()
     }
@@ -278,8 +279,8 @@ mod tests {
 
     #[test]
     fn old_style_and_new_style_configs_produce_identical_typed_key_parts() {
-        let old_plain = "[project]\nid = \"old-pass\"\n[defaults]\ntier = \"fast\"\nbudget = \"30s\"\nfail_fast = true\n[rust]\nbuild-once = true\none-target = \"alone\"\n[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\n";
-        let new_plain = "[general]\nid = \"old-pass\"\ntier = \"fast\"\n[test]\nbudget = \"30s\"\nfail-fast = true\n[rust.test]\nbuild-once = true\none-target = \"alone\"\n[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\n";
+        let old_plain = "[project]\nid = \"old-pass\"\n[defaults]\ntier = \"fast\"\nbudget = \"30s\"\nfail_fast = true\n[rust]\nbuild-once = true\none-target = \"alone\"\n[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\n";
+        let new_plain = "[general]\nid = \"old-pass\"\ntier = \"fast\"\n[test]\nbudget = \"30s\"\nfail-fast = true\n[rust.test]\nbuild-once = true\none-target = \"alone\"\n[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\n";
         let (a_old, s_old) = key_parts(old_plain);
         let (a_new, s_new) = key_parts(new_plain);
         assert_eq!(a_old, a_new);
@@ -305,7 +306,7 @@ mod tests {
         let spell_a = format!(
             "{new_plain}[rust.test.profile]\nopt-level = 0\ndebug = false\nincremental = true\n"
         );
-        let spell_b = "[general]\nid = \"old-pass\"\ntier = \"fast\"\n[test]\nbudget = \"30000ms\"\nfail-fast = true\n[rust.test]\nbuild-once = true\none-target = \"alone\"\n[rust.test.profile]\nopt-level = 0\ndebug = \"none\"\nincremental = true\n[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\n";
+        let spell_b = "[general]\nid = \"old-pass\"\ntier = \"fast\"\n[test]\nbudget = \"30000ms\"\nfail-fast = true\n[rust.test]\nbuild-once = true\none-target = \"alone\"\n[rust.test.profile]\nopt-level = 0\ndebug = \"none\"\nincremental = true\n[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\n";
         assert_eq!(key_parts(&spell_a), key_parts(spell_b));
     }
 
@@ -349,7 +350,7 @@ mod tests {
     #[test]
     fn every_target_setting_mutation_matches_its_pass_key_flag() {
         // Explicit budget so changing tier does not trigger HEAVY_WITHOUT_BUDGET.
-        let rust_base = "[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\nbudget = \"30s\"\n";
+        let rust_base = "[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\nbudget = \"30s\"\n";
         let loaded_base = load_fixture(rust_base);
         let def = &loaded_base.project.target["t"].value;
         let base_key = key_parts(rust_base);
@@ -358,7 +359,7 @@ mod tests {
             let mutated = match setting {
                 TargetSetting::Threads => format!("[rust.test]\nthreads = 2\n{rust_base}"),
                 TargetSetting::Budget => {
-                    "[target.t]\nrunner = \"rust\"\npackages = [\"a\"]\nbudget = \"45s\"\n"
+                    "[target.t]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"a\"]\nbudget = \"45s\"\n"
                         .to_owned()
                 }
                 TargetSetting::Timeout => format!("{rust_base}timeout = \"5m\"\n"),
@@ -425,26 +426,26 @@ mod tests {
         }
 
         // Command with junit: action is Some and budget/timeout/threads change settings.
-        let junit_base = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\n";
+        let junit_base = "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\n";
         let loaded_junit = load_fixture(junit_base);
         let junit_def = &loaded_junit.project.target["t"].value;
         let junit_key = key_parts(junit_base);
         for (setting, cfg) in [
             (
                 TargetSetting::Budget,
-                "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"20s\"\n",
+                "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"20s\"\n",
             ),
             (
                 TargetSetting::Timeout,
-                "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\ntimeout = \"5m\"\n",
+                "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\ntimeout = \"5m\"\n",
             ),
             (
                 TargetSetting::Threads,
-                "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\nthreads = 2\n",
+                "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\nthreads = 2\n",
             ),
             (
                 TargetSetting::FailFast,
-                "[test]\nfail-fast = false\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\n",
+                "[test]\nfail-fast = false\n[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\njunit = true\nbudget = \"10s\"\n",
             ),
         ] {
             assert_eq!(
@@ -456,7 +457,7 @@ mod tests {
 
         // A `parts` target has no pass of its own, so nothing of it enters a key.
         let parts = load_fixture(
-            "[target.t]\nrunner = \"parts\"\nparts = [\"u\"]\n[target.u]\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"opt-in\"\n",
+            "[target.t]\nboundary = 'suite'\nrunner = \"parts\"\nparts = [\"u\"]\n[target.u]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"opt-in\"\n",
         );
         assert!(
             action(
@@ -493,7 +494,7 @@ mod tests {
 
     #[test]
     fn each_runner_and_everything_around_a_target_has_its_own_action() {
-        let command = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+        let command = "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\n";
         let step = |body: &str| {
             format!(
                 "{command}needs = [\"s\"]\n[step.s]\ncommand = [\"make\"]\ninputs = [\"a\"]\n{body}"
@@ -510,10 +511,10 @@ mod tests {
             step("wrap = [\"env\"]\n"),
             step("").replace("[\"make\"]", "[\"make\", \"all\"]"),
             step("").replace("inputs = [\"a\"]", "inputs = [\"b\"]"),
-            "[target.t]\nrunner = \"command\"\nper-file = { command = [\"true\", \"{file}\"], files = [\"a/*\"] }\n".into(),
-            "[target.t]\nrunner = \"command\"\nper-file = { command = [\"true\", \"{file}\"], files = [\"b/*\"] }\n".into(),
-            "[target.t]\nrunner = \"go\"\npackages = [\"./...\"]\n".into(),
-            "[target.t]\nrunner = \"go\"\npackages = [\"./a\"]\n".into(),
+            "[target.t]\nboundary = 'suite'\nrunner = \"command\"\nper-file = { command = [\"true\", \"{file}\"], files = [\"a/*\"] }\n".into(),
+            "[target.t]\nboundary = 'suite'\nrunner = \"command\"\nper-file = { command = [\"true\", \"{file}\"], files = [\"b/*\"] }\n".into(),
+            "[target.t]\nboundary = 'suite'\nrunner = \"go\"\npackages = [\"./...\"]\n".into(),
+            "[target.t]\nboundary = 'suite'\nrunner = \"go\"\npackages = [\"./a\"]\n".into(),
         ];
         let actions: BTreeSet<_> = configs.iter().map(|config| key_parts(config).0).collect();
         assert_eq!(actions.len(), configs.len(), "{actions:#?}");

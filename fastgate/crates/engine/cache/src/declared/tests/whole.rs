@@ -15,7 +15,7 @@ impl Checkout {
             dir: tempfile::tempdir().unwrap(),
             made: Vec::new(),
         };
-        let target = "[target.t]\nrunner = \"command\"\ncommand = [\"tool\"]\n";
+        let target = "[boundary.suite]\npaths=['**']\n[target.t]\nboundary='suite'\nrunner = \"command\"\ncommand = [\"tool\"]\n";
         checkout.write("app/fastgate.toml", &format!("{target}{config}"));
         checkout.write("app/src.txt", "one");
         checkout.write("beside.txt", "one");
@@ -45,7 +45,6 @@ impl Checkout {
         let derived = Derived {
             folders,
             files: &[],
-            wide: None,
         };
         verdict(&request, &derived)
     }

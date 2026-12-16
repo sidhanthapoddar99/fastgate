@@ -56,7 +56,7 @@ impl Files {
         let look = look(&self.root, &self.exclude, until);
         let mut list = list(&self.repo, &look)?;
         let head = list.heads != self.heads;
-        let scan = scan(look, &mut list, &self.table)?;
+        let scan = scan(look, &mut list, &self.table, self.scopes.clone())?;
         let (read, stale) = (scan.read, scan.stale);
         let table = scan.finish()?;
         let mut moved = moved(&self.table, &table);
@@ -74,6 +74,7 @@ impl Files {
         fastgate_base::trace::record_files_hashed(read as u64);
         let files = Files {
             repo: self.repo.clone(),
+            scopes: self.scopes.clone(),
             root: self.root.clone(),
             folder: self.folder.clone(),
             exclude: self.exclude.clone(),

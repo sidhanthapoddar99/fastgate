@@ -1,0 +1,234 @@
+use super::Watch;
+use std::fs;
+use std::os::unix::{fs::symlink, net::UnixListener};
+use std::path::Path;
+use tempfile::TempDir;
+
+const GUIDE: &str = "docs/guide.md";
+
+fn fixture() -> TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("docs")).unwrap();
+    fs::write(dir.path().join(GUIDE), "old").unwrap();
+    dir
+}
+
+fn start(root: &Path) -> Watch {
+    Watch::start(root, &[GUIDE.into()]).unwrap()
+}
+
+#[test]
+fn other_files_in_the_same_folder_do_not_contradict_the_promise() {
+    let dir = fixture();
+    let root = dir.path();
+    let watch = start(root);
+    fs::write(root.join("docs/other"), "x").unwrap();
+    fs::read(root.join("docs/other")).unwrap();
+    watch.finish().unwrap();
+}
+
+#[test]
+fn an_open_alone_identifies_the_offending_file_among_many() {
+    let dir = fixture();
+    let root = dir.path();
+    fs::write(root.join("other"), "x").unwrap();
+    let watch = Watch::start(root, &["other".into(), GUIDE.into()]).unwrap();
+    let _still_open = fs::File::open(root.join(GUIDE)).unwrap();
+    assert!(watch.finish().unwrap_err().contains(GUIDE));
+}
+
+#[test]
+fn a_read_through_another_name_is_still_a_read() {
+    let dir = fixture();
+    let root = dir.path();
+    symlink("docs", root.join("alias")).unwrap();
+    let watch = start(root);
+    fs::read(root.join("alias/../docs/guide.md")).unwrap();
+    assert!(watch.finish().unwrap_err().contains(GUIDE));
+}
+
+#[test]
+fn setup_writes_and_teardown_restores_are_still_changes() {
+    let dir = fixture();
+    let watch = start(dir.path());
+    let file = dir.path().join(GUIDE);
+    fs::write(&file, "new").unwrap();
+    fs::write(&file, "old").unwrap();
+    assert!(watch.finish().unwrap_err().contains(GUIDE));
+}
+
+#[test]
+fn changing_a_parent_even_temporarily_invalidates_the_watch() {
+    let dir = fixture();
+    let root = dir.path();
+    let watch = start(root);
+    fs::rename(root.join("docs"), root.join("away")).unwrap();
+    fs::rename(root.join("away"), root.join("docs")).unwrap();
+    assert!(watch.finish().unwrap_err().contains("docs"));
+}
+
+#[test]
+fn missing_and_replaced_names_never_become_proved_inputs_by_a_failed_create() {
+    let dir = fixture();
+    let root = dir.path();
+    let watch = start(root);
+    let file = root.join(GUIDE);
+    assert!(fs::File::create_new(&file).is_err());
+    fs::rename(&file, root.join("saved")).unwrap();
+    assert!(Watch::start(root, &[GUIDE.into()]).is_err());
+    fs::File::create_new(&file).unwrap();
+    assert!(watch.finish().unwrap_err().contains(GUIDE));
+}
+
+#[test]
+fn links_and_sockets_cannot_be_watched_as_regular_files() {
+    let dir = fixture();
+    let root = dir.path();
+    symlink("docs", root.join("via")).unwrap();
+    symlink(GUIDE, root.join("link")).unwrap();
+    let _socket = UnixListener::bind(root.join("socket")).unwrap();
+    for name in ["via/guide.md", "link", "socket"] {
+        assert!(Watch::start(root, &[name.into()]).is_err(), "{name}");
+    }
+    assert!(Watch::start(&root.join("via"), &["guide.md".into()]).is_err());
+}
+
+#[test]
+fn ambiguous_spellings_and_private_names_are_rejected() {
+    let dir = fixture();
+    let root = dir.path();
+    for name in [
+        "./docs/guide.md",
+        "docs//guide.md",
+        "docs/../docs/guide.md",
+        "docs/./guide.md",
+        ".env.local",
+        "",
+    ] {
+        assert!(Watch::start(root, &[name.into()]).is_err(), "{name}");
+    }
+    let absolute = root.join(GUIDE).to_str().unwrap().to_owned();
+    assert!(Watch::start(root, &[absolute]).is_err());
+}
+
+#[test]
+fn hard_links_duplicate_watches_and_oversized_tables_are_rejected() {
+    let dir = fixture();
+    let root = dir.path();
+    assert!(Watch::start(root, &[GUIDE.into(), GUIDE.into()]).is_err());
+    assert!(Watch::start(root, &vec![GUIDE.into(); 65_537]).is_err());
+    fs::hard_link(root.join(GUIDE), root.join("other")).unwrap();
+    assert!(Watch::start(root, &[GUIDE.into()]).is_err());
+}
+
+#[test]
+fn adding_a_hard_link_temporarily_invalidates_the_watch() {
+    let dir = fixture();
+    let root = dir.path();
+    let watch = start(root);
+    fs::hard_link(root.join(GUIDE), root.join("other")).unwrap();
+    fs::remove_file(root.join("other")).unwrap();
+    assert!(watch.finish().unwrap_err().contains(GUIDE));
+}
+
+#[test]
+fn a_hit_rechecks_the_file_kind_without_opening_the_file() {
+    let dir = fixture();
+    let root = dir.path();
+    let watch = start(root);
+    Watch::validate(root, &[GUIDE.into()]).unwrap();
+    watch.finish().unwrap();
+    fs::rename(root.join(GUIDE), root.join("old")).unwrap();
+    symlink("../old", root.join(GUIDE)).unwrap();
+    assert!(Watch::validate(root, &[GUIDE.into()]).is_err());
+}
+
+#[test]
+fn a_compiler_stamp_never_silences_a_second_unaccounted_read() {
+    let dir = fixture();
+    let root = dir.path();
+    let compiled = root.join("source");
+    fs::write(&compiled, "compiled").unwrap();
+    let covered = std::collections::BTreeSet::from([compiled.clone()]);
+    let watch = Watch::start(root, &["source".into(), GUIDE.into()]).unwrap();
+    for _ in 0..100 {
+        fs::read(&compiled).unwrap();
+    }
+    fs::read(root.join(GUIDE)).unwrap();
+    assert!(watch.finish_with(&covered).unwrap_err().contains(GUIDE));
+    let next = Watch::start(root, &["source".into()]).unwrap();
+    fs::read(&compiled).unwrap();
+    next.finish_with(&covered).unwrap();
+}
+
+#[test]
+fn a_write_or_a_lock_open_is_never_ignored_for_a_compiled_input() {
+    let dir = fixture();
+    let root = dir.path();
+    let file = root.join(GUIDE);
+    let covered = std::collections::BTreeSet::from([file.clone()]);
+    let watch = start(root);
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&file)
+        .unwrap();
+    lock.try_lock().unwrap();
+    drop(lock);
+    assert!(watch.finish_with(&covered).unwrap_err().contains(GUIDE));
+    let watch = start(root);
+    fs::write(&file, "old").unwrap();
+    assert!(watch.finish_with(&covered).unwrap_err().contains(GUIDE));
+}
+
+#[test]
+fn a_socket_replacing_a_path_temporarily_cannot_preserve_the_contract() {
+    let dir = fixture();
+    let root = dir.path();
+    let watch = start(root);
+    let file = root.join(GUIDE);
+    let saved = file.with_extension("saved");
+    fs::rename(&file, &saved).unwrap();
+    let listener = UnixListener::bind(&file).unwrap();
+    drop(listener);
+    fs::rename(&saved, &file).unwrap();
+    assert!(watch.finish().unwrap_err().contains(GUIDE));
+}
+
+#[test]
+fn an_ignored_folder_reports_the_opened_child_without_reading_its_contents() {
+    let dir = fixture();
+    let watch = Watch::start(dir.path(), &["docs".into()]).unwrap();
+    fs::read(dir.path().join(GUIDE)).unwrap();
+    assert!(watch.finish().unwrap_err().contains(GUIDE));
+}
+
+#[test]
+fn a_recursive_watch_identifies_deeper_unlisted_paths() {
+    let dir = fixture();
+    let root = dir.path();
+    fs::create_dir(root.join("docs/nested")).unwrap();
+    fs::write(root.join("docs/nested/hidden"), "a").unwrap();
+    let watch = Watch::start(root, &["docs".into()]).unwrap();
+    fs::read(root.join("docs/nested/hidden")).unwrap();
+    assert!(watch.finish().unwrap_err().contains("docs/nested/hidden"));
+    Watch::validate(root, &["docs".into()]).unwrap();
+}
+
+#[test]
+fn a_large_tree_warns_and_keeps_watching_its_immediate_children() {
+    let dir = fixture();
+    let root = dir.path();
+    fs::create_dir(root.join("docs/.cache")).unwrap();
+    let file = root.join("docs/.cache/file");
+    fs::File::create(&file).unwrap().set_len(257 << 20).unwrap();
+    let watch = Watch::start(root, &["docs".into()]).unwrap();
+    fs::File::open(&file).unwrap();
+    watch.finish().unwrap();
+    fs::rename(file, root.join("docs/large")).unwrap();
+    let watch = Watch::start(root, &["docs".into()]).unwrap();
+    assert_eq!(watch.unwatched(), ["docs"]);
+    fs::File::open(root.join("docs/large")).unwrap();
+    assert!(watch.finish().unwrap_err().contains("docs/large"));
+    Watch::validate(root, &["docs".into()]).unwrap();
+}

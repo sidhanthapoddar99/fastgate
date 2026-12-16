@@ -17,6 +17,8 @@ const ALLOWED_KEYS: &[&str] = &[
     "warnings.tracked-ignored",
     "warnings.force-include",
     "warnings.ignored-read",
+    "warnings.unwatched-folder",
+    "warnings.runtime-watch",
     "test.budget",
     "test.fail-fast",
     "test.threads",

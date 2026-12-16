@@ -1,0 +1,192 @@
+mod tree;
+use fastgate_base::path::checkout_label;
+pub use tree::shallow;
+
+const MAX_PATHS: usize = 65_536;
+use fastgate_base::fs::{file, inspect::Identity};
+use rustix::fd::OwnedFd;
+use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
+use std::collections::{BTreeMap, BTreeSet};
+use std::mem::MaybeUninit;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+
+/// One kernel queue per running target. Only its first event matters: anything in it
+/// vetoes storage, including loss of a watch or a queue overflow.
+pub struct Watch {
+    fd: OwnedFd,
+    shallow: Vec<String>,
+    names: BTreeMap<i32, (PathBuf, Stamp)>,
+}
+
+/// A new sibling changes a folder's timestamps without moving its watched children.
+#[derive(PartialEq, Eq)]
+enum Stamp {
+    Folder(file::FileId),
+    File(Identity),
+}
+
+impl Stamp {
+    fn read(path: &Path, folder: bool) -> Result<Self, String> {
+        let meta = std::fs::symlink_metadata(path).map_err(|why| why.to_string())?;
+        if folder && meta.is_dir() {
+            return Ok(Self::Folder(file::id_from_metadata(&meta)));
+        }
+        if !folder && meta.is_file() && meta.nlink() == 1 {
+            return Ok(Self::File(Identity::from(&meta)));
+        }
+        Err("expected a plain folder or a regular file without links".into())
+    }
+
+    fn flags(&self) -> WatchFlags {
+        let events = match self {
+            Self::Folder(_) => {
+                WatchFlags::ONLYDIR | WatchFlags::MOVE_SELF | WatchFlags::DELETE_SELF
+            }
+            Self::File(_) => WatchFlags::ALL_EVENTS,
+        };
+        // MASK_CREATE refuses two different names for one watch descriptor.
+        events | WatchFlags::DONT_FOLLOW | WatchFlags::MASK_CREATE
+    }
+}
+
+impl Watch {
+    pub fn unwatched(&self) -> &[String] {
+        &self.shallow
+    }
+
+    pub fn start(root: &Path, paths: &[String]) -> Result<Self, String> {
+        if paths.len() > MAX_PATHS || fastgate_base::forbidden(root) {
+            return Err("cannot watch this boundary list".into());
+        }
+        let real = fastgate_base::path::canonical(root).map_err(|why| why.to_string())?;
+        if real.as_os_str() != root.as_os_str() {
+            return Err("the project path for boundary has a link or an alias".into());
+        }
+        let flags = CreateFlags::CLOEXEC | CreateFlags::NONBLOCK;
+        let mut watch = Self {
+            fd: inotify::init(flags).map_err(|why| format!("cannot watch boundary: {why}"))?,
+            names: BTreeMap::new(),
+            shallow: Vec::new(),
+        };
+        let mut folders = BTreeSet::new();
+        for name in paths {
+            if name.len() >= 4096
+                || !checkout_label(name)
+                || fastgate_base::forbidden(Path::new(name))
+            {
+                return Err("invalid path in boundary".into());
+            }
+            let path = root.join(name);
+            let parents: Vec<_> = path.ancestors().skip(1).collect();
+            for parent in parents.into_iter().rev() {
+                if folders.insert(parent.to_owned()) {
+                    watch.add(parent, true, name)?;
+                }
+            }
+            if path.is_dir() {
+                watch.add_tree(&path, name)?;
+            } else {
+                watch.add(&path, false, name)?;
+            }
+        }
+        Ok(watch)
+    }
+
+    fn add(&mut self, path: &Path, folder: bool, name: &str) -> Result<(), String> {
+        // A list of a thousand unrelated deep paths must not exhaust a user's watch pool.
+        if self.names.len() >= 4 * MAX_PATHS {
+            return Err(format!("too many folders to watch `{name}` in boundary"));
+        }
+        let failed = |why: String| format!("cannot watch `{name}` in boundary: {why}");
+        let stamp = Stamp::read(path, folder).map_err(failed)?;
+        let id = inotify::add_watch(&self.fd, path, stamp.flags())
+            .map_err(|why| failed(why.to_string()))?;
+        if Stamp::read(path, folder).map_err(failed)? != stamp {
+            return Err(failed("the path changed while installing its watch".into()));
+        }
+        if self.names.insert(id, (path.to_owned(), stamp)).is_some() {
+            return Err(failed("two paths share a watch".into()));
+        }
+        Ok(())
+    }
+
+    /// Check the paths before draining the queue so a change during verification counts too.
+    pub fn finish_with(self, covered: &BTreeSet<PathBuf>) -> Result<(), String> {
+        for (path, stamp) in self.names.values() {
+            let current = Stamp::read(path, matches!(stamp, Stamp::Folder(_)));
+            if current.as_ref().ok() != Some(stamp) {
+                return Err(format!("boundary path `{}` changed", path.display()));
+            }
+        }
+        let mut buffer = [MaybeUninit::uninit(); 512];
+        let mut events = inotify::Reader::new(&self.fd, &mut buffer);
+        let reads = ReadFlags::OPEN | ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE;
+        // A compiler can open many files more than once. One unknown event or
+        // more queued events than we can check makes the whole result unusable.
+        for _ in 0..65_536 {
+            let event = match events.next() {
+                Err(rustix::io::Errno::AGAIN) => return Ok(()),
+                Err(why) => return Err(format!("could not check boundary: {why}")),
+                Ok(event) => event,
+            };
+            let known = self.names.get(&event.wd());
+            if !reads.contains(event.events())
+                || !known.is_some_and(|(path, _)| covered.contains(path))
+            {
+                if let Some((path, _)) = known
+                    && let Some(name) = event.file_name()
+                {
+                    use std::os::unix::ffi::OsStrExt;
+                    let leaf = path.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
+                    return Err(format!(
+                        "ignored entry `{}` was opened or changed",
+                        leaf.display()
+                    ));
+                }
+                return Err(self.reason(event.wd(), event.events()));
+            }
+        }
+        Err("too many events to verify the boundary".into())
+    }
+
+    fn reason(&self, id: i32, events: ReadFlags) -> String {
+        if events.contains(ReadFlags::QUEUE_OVERFLOW) {
+            return "the boundary event queue overflowed".into();
+        }
+        let Some((path, _)) = self.names.get(&id) else {
+            return "an unknown boundary watch reported an event".into();
+        };
+        format!("boundary contradicted at `{}` ({events:?})", path.display())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn unplaced_events_and_overflow_are_faults() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("data"), "test").unwrap();
+    let mut watch = Watch::start(dir.path(), &["data".into()]).unwrap();
+    assert!(
+        watch
+            .reason(-1, ReadFlags::QUEUE_OVERFLOW)
+            .contains("overflow")
+    );
+    watch.names.clear();
+    std::fs::read(dir.path().join("data")).unwrap();
+    assert!(watch.finish().unwrap_err().contains("unknown"));
+}
+
+#[cfg(test)]
+#[test]
+fn a_lost_file_watch_cannot_pass_for_no_event() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("data"), "test").unwrap();
+    let watch = Watch::start(dir.path(), &["data".into()]).unwrap();
+    let file = watch
+        .names
+        .iter()
+        .find(|(_, (_, stamp))| matches!(stamp, Stamp::File(_)));
+    inotify::remove_watch(&watch.fd, *file.unwrap().0).unwrap();
+    assert!(watch.finish().unwrap_err().contains("data"));
+}

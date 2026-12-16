@@ -149,6 +149,10 @@ pub struct Warnings {
     pub force_include: bool,
     /// Warn when a test opens a file its boundary ignores.
     pub ignored_read: bool,
+    /// Warn when only immediate child opens can be watched.
+    pub unwatched_folder: bool,
+    /// Explain when the platform cannot observe opens outside a boundary.
+    pub runtime_watch: bool,
 }
 
 impl Default for Warnings {
@@ -161,6 +165,8 @@ impl Default for Warnings {
             tracked_ignored: true,
             force_include: true,
             ignored_read: true,
+            unwatched_folder: true,
+            runtime_watch: true,
         }
     }
 }

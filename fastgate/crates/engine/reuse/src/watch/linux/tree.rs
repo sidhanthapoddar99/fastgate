@@ -1,0 +1,74 @@
+//! Observe unlisted folders without including their names or contents in the key.
+use super::{Stamp, Watch};
+use fastgate_base::ignored::{CACHES, READ_BYTES, READ_FILES};
+use rustix::fs::inotify::{self, WatchFlags};
+use std::path::Path;
+
+impl Watch {
+    pub(super) fn add_tree(&mut self, root: &Path, name: &str) -> Result<(), String> {
+        let Some(branches) = branches(root, name)? else {
+            self.shallow.push(name.to_owned());
+            return self.branch(root, name);
+        };
+        for path in branches {
+            self.branch(&path, name)?;
+        }
+        Ok(())
+    }
+
+    // A watch on a folder sees its immediate children, including future files.
+    // Enumerate before installing watches so our own walk cannot veto a pass.
+    fn branch(&mut self, path: &Path, name: &str) -> Result<(), String> {
+        let stamp = Stamp::read(path, true)?;
+        let flags = stamp.flags() | WatchFlags::OPEN | WatchFlags::ACCESS;
+        let id = inotify::add_watch(&self.fd, path, flags)
+            .map_err(|why| format!("cannot watch ignored folder `{name}`: {why}"))?;
+        if self.names.insert(id, (path.to_owned(), stamp)).is_some() {
+            return Err(format!("ambiguous ignored folder `{name}`"));
+        }
+        Ok(())
+    }
+}
+
+fn branches(root: &Path, name: &str) -> Result<Option<Vec<std::path::PathBuf>>, String> {
+    let mut pending = vec![root.to_owned()];
+    let mut branches = Vec::new();
+    let mut files = 0;
+    let mut bytes = 0u64;
+    let failed = |e| format!("cannot observe ignored folder `{name}`: {e}");
+    while let Some(path) = pending.pop() {
+        if branches.len() + pending.len() >= READ_FILES {
+            return Ok(None);
+        }
+        for entry in std::fs::read_dir(&path).map_err(failed)? {
+            let entry = entry.map_err(failed)?;
+            let file = entry.path();
+            let meta = std::fs::symlink_metadata(&file).map_err(failed)?;
+            if meta.is_dir() {
+                if !entry
+                    .file_name()
+                    .to_str()
+                    .is_some_and(|s| CACHES.contains(&s))
+                {
+                    pending.push(file);
+                }
+            } else {
+                files += 1;
+                bytes = bytes.saturating_add(meta.len());
+                if files > READ_FILES || bytes > READ_BYTES {
+                    return Ok(None);
+                }
+                if !meta.is_file() {
+                    return Err(format!("unwatchable entry in ignored folder `{name}`"));
+                }
+            }
+        }
+        branches.push(path);
+    }
+    Ok(Some(branches))
+}
+
+/// Whether this ignored path would receive a direct-child watch only.
+pub fn shallow(root: &Path) -> bool {
+    root.is_dir() && matches!(branches(root, ""), Ok(None))
+}

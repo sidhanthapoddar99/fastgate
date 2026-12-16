@@ -3,28 +3,35 @@ use crate::CaseId;
 use fastgate_workspace::config::{Config, Find, LoadOptions};
 
 const PROJECT: &str = r#"
+[boundary.suite]
+paths = ['**']
 [step.prepare]
 command = ['true']
 [step.local]
 command = ['true']
 [target.assemble]
+boundary = 'suite'
 runner = 'parts'
 parts = ['first', 'second']
 needs = ['prepare']
 [target.first]
+boundary = 'suite'
 runner = 'command'
 selection = 'opt-in'
 command = ['true']
 needs = ['local']
 [target.second]
+boundary = 'suite'
 runner = 'command'
 selection = 'opt-in'
 command = ['true']
 [target.consumer]
+boundary = 'suite'
 runner = 'command'
 command = ['true']
 needs = ['prepare']
 [target.peer]
+boundary = 'suite'
 runner = 'command'
 command = ['true']
 "#;

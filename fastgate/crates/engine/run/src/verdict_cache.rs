@@ -2,6 +2,7 @@
 
 mod answered;
 mod around;
+mod boundary;
 mod check;
 mod checks;
 mod compiled;
@@ -21,6 +22,7 @@ mod suites;
 mod tools;
 
 pub use answered::{Answer, Answered, Asked, Moved};
+pub use boundary::platform_warning;
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
@@ -172,6 +174,7 @@ pub struct Finished {
 }
 
 struct Pending {
+    watch: Option<Result<fastgate_reuse::watch::Watch, String>>,
     attempt: Attempt,
     key: VerdictKey,
     /// The key of the same target built with its group, when the build folder decides which of the
@@ -358,7 +361,7 @@ impl<'a> Run<'a> {
         let mut jobs: Vec<(usize, Pending)> = Vec::new();
         let mut skipped: BTreeMap<usize, Cow<'static, str>> = BTreeMap::new();
         for (index, target) in ended_targets.iter().enumerate() {
-            let Some(pending) = self.pending.remove(&target.name) else {
+            let Some(mut pending) = self.pending.remove(&target.name) else {
                 continue;
             };
             if target.reused.is_none()
@@ -374,7 +377,9 @@ impl<'a> Run<'a> {
             if target.ran_red() && self.can_have_a_pass(&target.name, &pending) {
                 self.store.remember_failure(&pending.failed, self.run_id);
             }
-            if !retired {
+            if let Some(reason) = self.contradiction(target, &mut pending) {
+                skipped.insert(index, Cow::Owned(reason));
+            } else if !retired {
                 skipped.insert(index, Cow::Borrowed("the run did not retire cleanly"));
             } else if let Err(why) = &cap {
                 skipped.insert(index, Cow::Owned(why.clone()));
@@ -497,6 +502,14 @@ impl<'a> Run<'a> {
             return Ok(
                 "the target built alone after its group's build failed, so its pass is not stored",
             );
+        }
+        if target.status == TargetStatus::Passed
+            && target
+                .cases
+                .iter()
+                .any(|c| c.result.replayed != crate::Replay::No)
+        {
+            return Ok("a replayed case supplied no evidence about boundary reads");
         }
         let pass = self.proved_pass(target);
         let known = self.store.rewrites(&target.name);
@@ -682,6 +695,13 @@ impl Run<'_> {
     /// for one it did not, because then no key holds its settings.
     pub(crate) fn programs(&self, target: &str) -> Option<crate::contract::Programs> {
         use fastgate_reuse::program::Mode;
+        if self
+            .pending
+            .get(target)
+            .is_some_and(|p| !p.before.omitted.is_empty())
+        {
+            return None;
+        }
         let settled = self.settled.get(target)?.clone();
         // A run that checks the target's own kept pass runs every test, so no kept test answers.
         let checking = self

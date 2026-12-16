@@ -5,6 +5,8 @@
 //! every file again and keeps only the earlier selection mapping, when no file came or went.
 
 mod git_state;
+mod scoped;
+pub(crate) use scoped::Scopes;
 
 use super::excludes::{Entries, GitIgnored};
 use super::refusal;

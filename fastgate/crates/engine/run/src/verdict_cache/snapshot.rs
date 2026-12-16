@@ -53,6 +53,7 @@ fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<Stri
 /// The inputs of a target at one moment, and the facts its language named that no file holds.
 pub(super) struct Snapshot {
     pub(super) warning: Option<String>,
+    pub(super) omitted: Vec<String>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     pub(super) inputs: RunInputs,
@@ -139,6 +140,7 @@ pub(super) struct Reader<'a> {
     checked: &'a BTreeMap<String, Check>,
     /// The project's reads table, when it has one that could be read.
     reads: Option<&'a Table>,
+    repo: &'a fastgate_workspace::git::Repo,
 }
 
 impl<'a> Run<'a> {
@@ -150,6 +152,7 @@ impl<'a> Run<'a> {
             configs: &self.configs,
             above: &self.above,
             checked: &self.checked,
+            repo: &self.place.repo,
             reads: self.reads.as_ref().ok().and_then(Option::as_ref),
         }
     }
@@ -183,8 +186,8 @@ impl Reader<'_> {
         }
         // A command has no language, so any ignored file may be its input.
         let PassInputs {
-            mut folders,
-            packages,
+            folders,
+            packages: _,
             mut files,
             mut facts,
             python,
@@ -205,28 +208,21 @@ impl Reader<'_> {
         let table = self.reads.filter(|_| check.is_none() && auto);
         let kind = (&run.kind, &ignored, promised.as_slice());
         let spoken = table.and_then(|table| table_reads(table, target, kind));
-        let spoken = match spoken {
-            Some(read) => Some(counted(read, loaded, (&mut beside, &mut facts))?),
-            None => None,
-        };
-        // Only the target's own program runs, so what its programs read is all it reads. Reads that
-        // nobody can list leave the table nothing to narrow by.
-        let alone = beside_it.is_empty() && run.wrap.is_empty() && unlisted.is_none();
-        let mut narrowed = alone && spoken.unwrap_or(false);
-        if narrowed && run.kind.suite().is_some() {
-            if let Some(extra) = super::suites::inputs(run, listing, environment, python.as_deref())
+        if let Some(read) = spoken {
+            counted(read, loaded, (&mut beside, &mut facts))?;
+        }
+        if check.is_none() {
+            super::boundary::committed(loaded, self.repo, target)?;
+            if let Some(why) = unlisted {
+                return Err(Unkeyable(why));
+            }
+            facts.extend(super::boundary::grants(launched));
+            if run.kind.suite().is_some()
+                && let Some(extra) =
+                    super::suites::inputs(run, listing, environment, python.as_deref())
             {
                 files.extend(extra);
-                // pytest otherwise declares the whole project as its source folder.
-                folders.clear();
-            } else {
-                narrowed = false;
             }
-        }
-        let wide = (narrowed && !packages.is_empty()).then(|| folders.clone());
-        if wide.is_some() {
-            // The table names what the tests read beyond their packages, so those are the folders.
-            folders = packages;
         }
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let which = around::which(self.answers, cwd, (environment, launched));
@@ -247,9 +243,6 @@ impl Reader<'_> {
                 opens: check.map(|check| &check.opens),
             },
             over: match ignored {
-                _ if declares => Over::Declared,
-                Ignored::OwnPackages if narrowed => Over::Narrowed(Sees::Folders),
-                Ignored::Everything if narrowed => Over::Narrowed(Sees::Everything),
                 Ignored::Everything => Over::Whole(Sees::Everything),
                 Ignored::OwnPackages => Over::Whole(Sees::Folders),
             },
@@ -257,7 +250,6 @@ impl Reader<'_> {
         let derived = Derived {
             folders: &folders,
             files: &files,
-            wide: wide.as_deref(),
         };
         let images = definition.map_or(&[][..], |target| &target.value.container_images);
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
@@ -290,9 +282,16 @@ impl Reader<'_> {
             let limit = containers::LIMIT;
             self.answers.ask_within(query, environment, launched, limit)
         })?);
-        let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
+        let mut inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
+        let omitted = if check.is_some() {
+            Vec::new()
+        } else {
+            let paths = inputs.scope_to_boundary(&request, target)?;
+            super::boundary::omitted(&inputs, paths)?
+        };
         Ok(Snapshot {
             warning,
+            omitted,
             files: Arc::clone(listing.files()),
             inputs,
             facts,

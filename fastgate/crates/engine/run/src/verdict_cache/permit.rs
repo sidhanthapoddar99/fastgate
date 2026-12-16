@@ -58,7 +58,9 @@ mod tests {
         for folder in [".git", "models"] {
             std::fs::create_dir(dir.path().join(folder)).unwrap();
         }
-        let text = format!("[target.t]\n{body}{rest}");
+        let text = format!(
+            "[boundary.suite]\npaths = ['**']\n[target.t]\nboundary = 'suite'\n{body}{rest}"
+        );
         std::fs::write(dir.path().join("fastgate.toml"), text).unwrap();
         load(&LoadOptions::files_only(Find::Upward(dir.path().into()))).unwrap()
     }

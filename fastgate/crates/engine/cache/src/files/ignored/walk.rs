@@ -52,6 +52,7 @@ pub(super) struct Walk<'a> {
     pub(super) installed: Vec<String>,
     /// Folders and files that nobody watches.
     pub(super) unwatched: Vec<PathBuf>,
+    pub(super) uncovered: Vec<PathBuf>,
     /// Every folder that counts and is empty or holds a file of its own, also one whose files do
     /// not count. A test that writes into it fails in a checkout that lacks it. One that holds only
     /// folders is there when they are, and says nothing when all of them are caches.
@@ -78,10 +79,23 @@ impl<'a> Walk<'a> {
             packages: Packages::default(),
             installed: Vec::new(),
             unwatched: Vec::new(),
+            uncovered: Vec::new(),
             counted: Vec::new(),
             folder_links: Vec::new(),
             entries: 0,
         }
+    }
+
+    /// No bytes under an omitted directory are read by this walk. The watcher
+    /// must be able to observe its real name, so a link cannot stand in for it.
+    pub(super) fn omit(&mut self, path: &str) -> Result<(), Stop> {
+        if self.globs.scoped() && known(name(path)) != Some(Kind::Cache) {
+            if is_link(&self.look.root.join(path)) {
+                return Err(refused(path, "is a link across a test boundary"));
+            }
+            self.uncovered.push(path.into());
+        }
+        Ok(())
     }
 
     /// Takes what counts in a folder that Git named.
@@ -89,7 +103,7 @@ impl<'a> Walk<'a> {
         let at = Path::new(path);
         let out = excluded(&self.look.exclude, at) && !self.globs.lifts(path, &self.look.exclude);
         if out || self.globs.made(path) {
-            return Ok(());
+            return self.omit(path);
         }
         match self.take(path, Take::Named) {
             Some(take) => {
@@ -103,7 +117,7 @@ impl<'a> Walk<'a> {
                 if known(name(path)) != Some(Kind::Cache) {
                     self.unwatched.push(at.to_owned());
                 }
-                Ok(())
+                self.omit(path)
             }
         }
     }
@@ -113,7 +127,7 @@ impl<'a> Walk<'a> {
         let out = excluded(&self.look.exclude, Path::new(path));
         let take = self.take(path, Take::Named);
         let takes = take.is_some_and(|take| take != Take::Named);
-        if takes && !out && known(name(path)) != Some(Kind::Cache) {
+        if takes && !out && self.globs.folder(path) && known(name(path)) != Some(Kind::Cache) {
             self.counted.push(path.to_owned());
         }
     }
@@ -158,9 +172,13 @@ impl<'a> Walk<'a> {
         next: &mut Vec<(String, Take)>,
     ) -> Result<(), Stop> {
         let by_name = known(name(path));
-        let spelled = self.globs.spells(path);
+        let traverse = self.globs.folder(path);
+        if take != Take::Whole && !traverse && !self.installed_or_built(path) {
+            return self.omit(path);
+        }
+        let spelled = self.globs.spells(path) || self.globs.scoped() && traverse;
         if by_name == Some(Kind::Cache) && !spelled {
-            return Ok(());
+            return self.omit(path);
         }
         let (children, kind) = match by_name {
             Some(kind) if !spelled => (Vec::new(), kind),
@@ -188,8 +206,20 @@ impl<'a> Walk<'a> {
         if take != Take::Named && (holds_a_file || children.is_empty()) {
             self.counted.push(path.to_owned());
         }
-        self.children(path, take, children, next);
-        Ok(())
+        self.children(path, take, children, next)
+    }
+
+    /// Package records and Cargo programs still count when their folders do not.
+    fn installed_or_built(&self, path: &str) -> bool {
+        let folder = self.look.root.join(path);
+        match name(path) {
+            "node_modules" => self.wanted.node,
+            "vendor" if self.wanted.vendor => VENDOR.iter().any(|file| folder.join(file).is_file()),
+            _ => {
+                self.wanted.python && folder.join("pyvenv.cfg").is_file()
+                    || self.wanted.programs && folder.join(".rustc_info.json").is_file()
+            }
+        }
     }
 
     /// Takes the files that count of a folder of no known kind, and its folders for later.
@@ -199,10 +229,11 @@ impl<'a> Walk<'a> {
         take: Take,
         children: Vec<Child>,
         next: &mut Vec<(String, Take)>,
-    ) {
+    ) -> Result<(), Stop> {
         for child in children {
             let at = format!("{path}/{}", child.name);
             let Some(take) = self.take(&at, take) else {
+                self.omit(&at)?;
                 continue;
             };
             if child.folder_link {
@@ -210,10 +241,15 @@ impl<'a> Walk<'a> {
             }
             if child.folder {
                 next.push((at, take));
-            } else if take == Take::Whole || take == Take::Seen && !noise(&at, child.link) {
+            } else if take == Take::Whole
+                || take == Take::Seen && self.globs.file(&at) && !noise(&at, child.link)
+            {
                 self.add(at, child.size);
+            } else {
+                self.omit(&at)?;
             }
         }
+        Ok(())
     }
 
     /// What counts of a folder of a known kind.
@@ -226,7 +262,8 @@ impl<'a> Walk<'a> {
     ) -> Result<(), Stop> {
         let whole = take == Take::Whole;
         match kind {
-            Kind::Files | Kind::Cache => {}
+            Kind::Files => {}
+            Kind::Cache => {}
             Kind::Cargo if whole || self.wanted.programs => self.programs(path, children)?,
             Kind::Cargo => {}
             Kind::Node if whole || self.wanted.node => {

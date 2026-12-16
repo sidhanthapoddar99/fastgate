@@ -1,6 +1,10 @@
 //! A target that used another target's build keeps a pass only when that build was of the same files
 //! and the same compiler.
 
+pub(super) const CONFIG: &str = "[boundary.suite]\npaths = ['in.txt']\n\
+    [target.a]\nboundary = 'suite'\nrunner = 'command'\ncommand = ['true']\n\
+    cache-inputs = 'declared'\nreads = ['in.txt']\n";
+
 pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Snapshot {
     use fastgate_cache::declared::{
         Derived, Listing, Over, Place, Request, collect_shared_verdict,
@@ -38,6 +42,7 @@ pub(super) fn snapshot_fixture(rustc: &str, dir: &std::path::Path) -> super::Sna
     let inputs = collect_shared_verdict(&req, &Derived::default(), &listing, until).unwrap();
     super::Snapshot {
         warning: None,
+        omitted: Vec::new(),
         files: std::sync::Arc::clone(listing.files()),
         inputs,
         facts: vec![("rustc".into(), rustc.into())],
@@ -68,32 +73,9 @@ fn shared_build_check_requires_matching_coordinator_digest_and_compiler() {
     use std::time::Duration;
 
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(
-        dir.path().join("fastgate.toml"),
-        "[target.a]\nrunner = 'command'\ncommand = ['true']\ncache-inputs = 'declared'\nreads = ['in.txt']\n",
-    )
-    .unwrap();
+    std::fs::write(dir.path().join("fastgate.toml"), CONFIG).unwrap();
     std::fs::write(dir.path().join("in.txt"), "hello\n").unwrap();
-    for args in [
-        &["init", "-q"][..],
-        &["add", "-A"],
-        &[
-            "-c",
-            "user.name=t",
-            "-c",
-            "user.email=t@e.invalid",
-            "commit",
-            "-qm",
-            "init",
-        ],
-    ] {
-        let out = std::process::Command::new("git")
-            .current_dir(dir.path())
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(out.status.success(), "{out:?}");
-    }
+    super::tests::committed_checkout(dir.path());
 
     let snap1 = snapshot_fixture("rustc 1.100.1", dir.path());
     let digest1 = snap1.digest();

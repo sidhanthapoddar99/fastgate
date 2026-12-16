@@ -4,6 +4,7 @@
 
 mod kept;
 mod made;
+mod scope;
 
 use super::listing::Listing;
 use super::{Derived, Opens, Request, Sees, refusal};
@@ -20,6 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 type IgnoredCell = Arc<OnceLock<Result<Arc<Ignored>, Unkeyable>>>;
+type IgnoredKey = (Wanted, Option<String>);
 
 /// What the targets of one moment share, so that a hundred of them cost little more than one.
 #[derive(Default)]
@@ -28,7 +30,7 @@ pub(super) struct Shared {
     entries: OnceLock<Result<Entries, Unkeyable>>,
     /// The folders that listed links lead to.
     linked: OnceLock<Vec<PathBuf>>,
-    ignored: Mutex<Vec<(Wanted, IgnoredCell)>>,
+    ignored: Mutex<Vec<(IgnoredKey, IgnoredCell)>>,
 }
 
 /// The whole checkout as one target's key holds it.
@@ -37,52 +39,26 @@ pub struct Whole {
     made: Made,
     ignored: Arc<Ignored>,
     moved: Arc<Vec<PathBuf>>,
-    /// What the tool opens, and the digest of the checkout as it sees it.
+    /// A tool's file kinds or a test boundary's exact inventory, and its digest.
     opens: Option<(Opens, [u8; 32])>,
 }
 
 impl Whole {
-    /// `opened`, when given, names the only files that count by content, for a target that no
-    /// check tool's own list describes. Where a link to a folder lies among the ignored files the
-    /// target sees, it leads to files that `opened` may count by name alone, so every file counts.
-    /// Without `opened`, the ignored files that count are those of the folders a key with no table
-    /// watches, which can be wider than the narrowed ones.
     pub(super) fn of(
         request: &Request<'_>,
         (derived, sees): (&Derived<'_>, Sees),
         listing: &Listing<'_>,
         until: Instant,
-        opened: Option<Opens>,
     ) -> Result<Self, Unkeyable> {
         let kept = kept(request, listing)?;
         let mut refused = listing.files().refused();
         if let Some((_, why)) = refused.find(|(path, _)| kept.holds(path)) {
             return Err(Unkeyable(why.into()));
         }
-        let walk = |folders: &[PathBuf]| {
-            // A folder outside the checkout is refused, because no file there is keyed.
-            let folders = super::inside(listing.files().root(), folders)?;
-            let wanted = wanted(request, listing, (folders, sees), until)?;
-            ignored(listing, wanted, until)
-        };
-        let wide = derived.wide.unwrap_or(derived.folders);
-        let (ignored, opened) = match opened {
-            Some(opened) => {
-                let narrow = walk(derived.folders)?;
-                // The suite scan sees only files Git lists. An ignored test or setup file
-                // may import any listed file, even one no listed test imports.
-                let unscanned = matches!(sees, Sees::Everything)
-                    && narrow
-                        .paths()
-                        .any(fastgate_workspace::imports::suite::unscanned);
-                match !unscanned && narrow.folder_links.is_empty() {
-                    true => (narrow, Some(opened)),
-                    false => (walk(wide)?, None),
-                }
-            }
-            None => (walk(wide)?, None),
-        };
-        let opens = request.around.opens.cloned().or(opened).map(|opens| {
+        let folders = super::inside(listing.files().root(), derived.folders)?;
+        let wanted = wanted(request, listing, (folders, sees), until)?;
+        let ignored = ignored(listing, request, wanted, until)?;
+        let opens = request.around.opens.cloned().map(|opens| {
             let digest = kept.files.digest_opening(&|_| true, Some(&opens));
             (opens, digest)
         });
@@ -313,8 +289,7 @@ fn wanted(
         reads: reads(request),
         whole,
         made: request.around.made.to_vec(),
-        // Only a check tool's own list narrows what ignored files count. A target narrowed by
-        // the reads table keys them as `Whole` does, because the table cannot list them all.
+        // Only a check tool's own list narrows what ignored files count.
         opens: tool.cloned(),
     })
 }
@@ -329,23 +304,35 @@ fn entries<'l>(listing: &'l Listing<'_>, until: Instant) -> Result<&'l Entries, 
 /// The ignored state as `wanted` asks for it, read once for every target that asks the same.
 fn ignored(
     listing: &Listing<'_>,
+    request: &Request<'_>,
     wanted: Wanted,
     until: Instant,
 ) -> Result<Arc<Ignored>, Unkeyable> {
     let files = listing.files();
     let entries = entries(listing, until)?;
+    let target = request.targets.first().copied().filter(|_| {
+        files.is_scoped() && request.targets.len() == 1 && request.around.opens.is_none()
+    });
+    let key = (wanted, target.map(str::to_owned));
     let cell = {
         let cells = listing.whole.ignored.lock();
         let mut cells = cells.unwrap_or_else(PoisonError::into_inner);
-        match cells.iter().find(|(known, _)| *known == wanted) {
+        match cells.iter().find(|(known, _)| *known == key) {
             Some((_, cell)) => Arc::clone(cell),
             None => {
                 let cell = IgnoredCell::default();
-                cells.push((wanted.clone(), Arc::clone(&cell)));
+                cells.push((key.clone(), Arc::clone(&cell)));
                 cell
             }
         }
     };
-    let read = || files.ignored(entries, &wanted, until).map(Arc::new);
+    let read = || {
+        let scope =
+            target.map(|name| fastgate_workspace::boundary::Scope::new(request.project, name));
+        let scope = scope.transpose().map_err(Unkeyable)?;
+        files
+            .ignored_for(entries, &key.0, until, scope)
+            .map(Arc::new)
+    };
     cell.get_or_init(read).clone()
 }

@@ -98,7 +98,7 @@ mod tests {
             |case: &&str| format!("[[skip]]\ncase = '{case}'\nreason = 'r'\nuntil = 2999-01-01\n");
         let mut text: String = cases.iter().map(skip).collect();
         text.push_str("[[skip]]\ncase = 'a over'\nreason = 'r'\nuntil = 2000-01-01\n");
-        text.push_str("[target.t]\nrunner = 'pytest'\n");
+        text.push_str("[boundary.suite]\npaths = ['**']\n[target.t]\nboundary = 'suite'\nrunner = 'pytest'\n");
         std::fs::write(&file, text).expect("config");
         let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("loads");
         loaded.config.runs["t"].clone()

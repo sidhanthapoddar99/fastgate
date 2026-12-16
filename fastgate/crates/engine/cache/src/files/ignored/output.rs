@@ -14,9 +14,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-/// A folder counts by content up to these sizes, and by path, size and time above them.
-const READ_FILES: usize = 5_000;
-const READ_BYTES: u64 = 256 << 20;
+use fastgate_base::ignored::{READ_BYTES, READ_FILES};
 /// Ignored files beside listed ones count by content up to this many.
 const READ_LOOSE: usize = 2_000;
 /// The index of ignored files is written when a look had to read more than this, because reading

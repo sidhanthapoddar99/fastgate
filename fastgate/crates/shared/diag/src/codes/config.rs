@@ -275,6 +275,8 @@ pub const ALL: &[&Code] = &[
     &BOUNDARY_READ,
     &TRACKED_IGNORED,
     &FORCE_INCLUDE,
+    &UNWATCHED_FOLDER,
+    &NO_RUNTIME_WATCH,
 ];
 
 pub const IGNORED_CACHE_EXCLUDES: Code = Code {
@@ -418,5 +420,21 @@ pub const FORCE_INCLUDE: Code = Code {
     exit: ExitClass::Usage,
     title: "a boundary includes files that fastgate ignores by default",
     explain: "These files count because include names them. Check that each file is an input. Set warnings.force-include to false to silence this warning.",
+    next: Some("fastgate config show"),
+};
+
+pub const UNWATCHED_FOLDER: Code = Code {
+    id: "FG2051",
+    exit: ExitClass::Usage,
+    title: "only direct reads in a large ignored folder are watched",
+    explain: "Deep reads there can escape observation. Put test inputs in the boundary's include or the target's reads. Set warnings.unwatched-folder to false to silence this warning.",
+    next: Some("fastgate config show"),
+};
+
+pub const NO_RUNTIME_WATCH: Code = Code {
+    id: "FG2052",
+    exit: ExitClass::Usage,
+    title: "this platform cannot watch reads outside a boundary",
+    explain: "Only Linux watches omitted files. A pass on this platform relies on the committed boundaries and reads. Set warnings.runtime-watch to false to hide this warning.",
     next: Some("fastgate config show"),
 };

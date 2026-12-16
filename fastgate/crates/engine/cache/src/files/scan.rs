@@ -15,7 +15,7 @@ use std::time::{Instant, SystemTime};
 pub(super) struct Table {
     /// Sorted.
     pub(super) paths: Arc<Vec<String>>,
-    /// `None` where the config takes a credential file out, and where the look was refused.
+    /// `None` for an omitted file, an excluded credential or a refused look.
     pub(super) seen: Arc<Vec<Option<Seen>>>,
     /// Why nothing stands for a listed path, such as a link to a folder outside the checkout.
     pub(super) refused: Arc<BTreeMap<String, String>>,
@@ -97,7 +97,12 @@ fn now() -> SystemTime {
 }
 
 /// Looks at every file of `list`. `was` saves reading a file whose stamps still vouch.
-pub(super) fn scan(look: Look, list: &mut List, was: &Table) -> Result<Scan, Stop> {
+pub(super) fn scan(
+    look: Look,
+    list: &mut List,
+    was: &Table,
+    scopes: Option<Arc<crate::declared::Scopes>>,
+) -> Result<Scan, Stop> {
     #[cfg(test)]
     super::tests::after_git_lists();
     let vouched = list.vouched(&look, was)?;
@@ -110,6 +115,20 @@ pub(super) fn scan(look: Look, list: &mut List, was: &Table) -> Result<Scan, Sto
         let hint = known.near(at, path).and_then(|at| known.seen[at]);
         if let Some(why) = refused.get(path) {
             return Err(Stop::Refused(why.clone()));
+        }
+        // Keep names for the read watch, but never manufacture a digest for omitted bytes.
+        if scopes
+            .as_ref()
+            .is_some_and(|scope| !scope.needs(Path::new(path)))
+        {
+            let full = look.root.join(path);
+            match std::fs::symlink_metadata(&full) {
+                Ok(meta) if meta.is_file() => return Ok((None, false)),
+                Ok(meta) if meta.is_symlink() => {
+                    return Err(Stop::Refused(format!("cannot scope the link `{path}`")));
+                }
+                _ => {}
+            }
         }
         let found = match vouched.get(path) {
             Some(seen) => *seen,
