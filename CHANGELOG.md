@@ -34,6 +34,7 @@ Known limits of 0.3.0:
 - An ignored file that no config names, edited with its size and write time kept, can still be answered by Go's own saved results. The same holds in 0.2.
 - A target whose first run in a fresh checkout makes files that its `rewrites` names runs once more before it reuses, because that first pass was keyed without them. Where no test reads what those files held before the run, `[cache] exclude` reuses from the second run.
 - Two builds of the same version share their stored passes. A binary built or patched locally can so answer from a pass that another build of that version stored. Give such a build its own `FASTGATE_HOME`.
+- The four tests that run the real .NET SDK have not run: they need packages from NuGet, and the test harness gives a test no network. The .NET runner is tested against a stand-in for `dotnet` only.
 - On macOS and Windows nothing watches the files a test opens, so the committed config stands alone there. FG2052 says so once per project.
 
 Also:
