@@ -23,7 +23,7 @@ mod suites;
 mod tools;
 
 pub use answered::{Answer, Answered, Asked, Moved};
-pub use boundary::platform_warning;
+pub use boundary::{Audit, Unclaimed, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
@@ -128,6 +128,8 @@ pub struct Run<'a> {
     /// Each looked-up target's digest of the key parts that no file holds, which its test
     /// programs' own keys hold.
     settled: BTreeMap<String, String>,
+    /// Whether the run is a read audit, which answers from no pass and stores or keeps nothing.
+    audit: bool,
     /// The project's reads table: `None` when it has none, an error when it could not be read, in
     /// which case each target counts the whole checkout as it would without one.
     reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
@@ -175,6 +177,8 @@ pub struct Finished {
     pub notes: Notes,
     pub shadow: BTreeMap<String, Shadow>,
     pub stale_shared_build: Vec<(String, StaleSharedBuild)>,
+    /// What a read audit found for each target it watched.
+    pub audits: Vec<Audit>,
 }
 
 struct Pending {
@@ -244,6 +248,7 @@ impl<'a> Run<'a> {
             run_started: None,
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
+            audit: false,
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             records: None,
             #[cfg(test)]
@@ -362,6 +367,9 @@ impl<'a> Run<'a> {
     /// memory cap, read once every target here has ended: an `Err` gives why no pass is stored,
     /// because an allocation the cap refused can end in a passing exit.
     pub fn finish(mut self, report: &Report, cap: Result<(), String>) -> Finished {
+        if self.audit {
+            return self.finish_audit(report);
+        }
         let retired = fastgate_diag::exit_code(&report.diagnostics) == 0;
         let leaves = std::mem::take(&mut self.leaves);
         let ended_targets: Vec<&TargetReport> = report.targets.iter().chain(&leaves).collect();
@@ -483,6 +491,7 @@ impl<'a> Run<'a> {
             notes,
             shadow,
             stale_shared_build,
+            audits: Vec::new(),
         }
     }
 

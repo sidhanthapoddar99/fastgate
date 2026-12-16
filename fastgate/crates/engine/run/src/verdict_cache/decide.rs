@@ -299,7 +299,10 @@ impl<'a> Run<'a> {
         });
         let inputs = taken.iter().flatten().map(|snapshot| &snapshot.inputs);
         let (known, root) = (&self.place.hints, &self.loaded.root);
-        if let Some(hints) = self.store.keep_hints(root, known, inputs) {
+        // A read audit keeps nothing a later run reads, the stamps that save a read included.
+        if !self.audit
+            && let Some(hints) = self.store.keep_hints(root, known, inputs)
+        {
             Arc::make_mut(&mut self.place).hints = hints;
         }
         taken
@@ -543,6 +546,11 @@ impl<'a> Run<'a> {
     /// or outside shadow mode a match drawn for a sample. Shadow mode checks a match as a hit
     /// would, then runs fresh to compare.
     fn sort(&mut self, looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
+        // A read audit runs every target fresh, whatever the store holds.
+        if self.audit {
+            self.wait(looked, None);
+            return None;
+        }
         match decision {
             Lookup::Hit(pass) => Some(Matched { looked, pass }),
             Lookup::Sample(pass) if self.shadow.is_some() => Some(Matched { looked, pass }),
@@ -575,7 +583,10 @@ impl<'a> Run<'a> {
         } = looked;
         pending.sampled = sampled;
         self.plan_watch(&target, &mut pending);
-        self.look_learned(&target, &mut pending);
+        // A read audit reports what a pass would count with no record: it reads none.
+        if !self.audit {
+            self.look_learned(&target, &mut pending);
+        }
         self.decisions
             .insert(target.clone(), (Some(pending.key.clone()), note));
         self.pending.insert(target, pending);

@@ -365,6 +365,9 @@ pub(super) struct Work<'a> {
     /// Which targets may reuse a verified pass, and the arguments the run's decisions reload its
     /// config with; `None` when the run reuses nothing.
     pub reuse: Option<&'a clap::ArgMatches>,
+    /// Whether the run is a read audit, which keeps no times and no learned memory, because
+    /// what it ran under a wide watch is not an ordinary run.
+    pub audit: bool,
 }
 
 impl Work<'_> {
@@ -619,7 +622,9 @@ pub(super) fn launch(
         next_ask,
     )?;
     let _report = fastgate_base::trace::span("report");
-    forecast::record(history, &finished.0, judged);
+    if !work.audit {
+        forecast::record(history, &finished.0, judged);
+    }
     if let Some(timing) = &mut timings
         && let [target] = work.picked.targets.as_slice()
     {
@@ -641,7 +646,9 @@ pub(super) fn launch(
         })
         .collect();
     let outcome = with_handoff_waits(ctx, outcome, waits)?;
-    keep_timings(ctx, home, work, &outcome, timings.into_iter().collect());
+    if !work.audit {
+        keep_timings(ctx, home, work, &outcome, timings.into_iter().collect());
+    }
     builds::expire_lanes(home);
     Ok(outcome)
 }

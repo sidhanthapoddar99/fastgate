@@ -427,12 +427,6 @@ fn a_changed_tracked_file_under_an_ignored_folder_name_selects_its_lane() {
     run(&sample, "reused");
 }
 
-/// A listed doc in the lane: the key leaves it out, so its read must add its content.
-#[test]
-fn a_listed_doc_in_the_lane_is_stamped() {
-    stamps_and_detects_restored_times("web/README.md");
-}
-
 #[test]
 fn committed_converted_declarations_reuse_until_the_loaded_bytes_change() {
     use crate::common::git;

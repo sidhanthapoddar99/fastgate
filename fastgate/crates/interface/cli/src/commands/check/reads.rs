@@ -1,0 +1,200 @@
+//! `fastgate check --reads <target>`: run the target once under a watch of the whole checkout,
+//! and name each file it opened that its pass does not count, with the config line that would.
+//! It answers from no pass, stores none and keeps nothing a later run reads. Exit 0 once the
+//! report ran, whatever it found; 2 for an unknown target or a config error; 3 when nothing could
+//! be watched, because an empty list would read as a target that reads nothing.
+
+mod lines;
+
+use crate::frame::spec::{Ctx, Failure, Outcome};
+use crate::selection;
+use clap::ArgMatches;
+use fastgate_diag::{Diagnostic, codes::config as code};
+use fastgate_run::verdict_cache::Audit;
+use fastgate_workspace::config::Loaded;
+use lines::{Found, Line};
+use serde::Serialize;
+use serde_json::Value;
+
+/// What the JSON document's `reads` holds.
+#[derive(Serialize)]
+struct Report<'a> {
+    target: &'a str,
+    /// The run's own exit code and its target's status, as `fastgate run --json` gives them.
+    run: Ran,
+    /// Whether every folder was watched. A list from a partial watch may miss files.
+    complete: bool,
+    gaps: Vec<String>,
+    files: Vec<Found>,
+    lines: Vec<Line>,
+}
+
+#[derive(Serialize)]
+struct Ran {
+    exit_code: Option<u64>,
+    status: Option<String>,
+}
+
+pub(super) fn run(ctx: &Ctx, m: &ArgMatches, target: &str) -> Result<Outcome, Failure> {
+    let (options, mut diagnostics) = super::load_options(m)?;
+    let loaded = match fastgate_workspace::config::load(&options) {
+        Ok(loaded) => loaded,
+        Err(d) => {
+            diagnostics.extend(selection::missing::name_projects(&options, d));
+            return Err(Failure(diagnostics));
+        }
+    };
+    let picked = crate::runview::named(&loaded, &[target.to_owned()])?;
+    watchable(fastgate_reuse::observe::AVAILABLE)?;
+    let (mut outcome, audits) = crate::commands::run::audit::run(ctx, m, &loaded, &picked)?;
+    let ran = ran(&mut outcome);
+    report(&loaded, target, ran, audits, diagnostics)
+}
+
+/// Refuses on a system that cannot watch file opens, where a report would list nothing.
+fn watchable(available: bool) -> Result<(), Failure> {
+    match available {
+        true => Ok(()),
+        false => Err(Diagnostic::error(
+            &code::READS_UNWATCHED,
+            "this system cannot watch which files a program opens; only Linux can, so run \
+             `fastgate check --reads` there",
+        )
+        .into()),
+    }
+}
+
+/// The run's own JSON document, as its worker reported it.
+fn ran(outcome: &mut Outcome) -> Value {
+    let printed = outcome.supervised_output();
+    let text = printed.map(|printed| printed.stdout.as_str()).unwrap_or("");
+    serde_json::from_str(text).unwrap_or(Value::Null)
+}
+
+fn report(
+    loaded: &Loaded,
+    target: &str,
+    run: Value,
+    audits: Vec<Audit>,
+    mut diagnostics: Vec<Diagnostic>,
+) -> Result<Outcome, Failure> {
+    let watched: Vec<&Audit> = audits.iter().filter(|a| a.unwatched.is_none()).collect();
+    if watched.is_empty() {
+        return Err(unwatched(target, &run, &audits, diagnostics));
+    }
+    let mut files = Vec::new();
+    let mut gaps = Vec::new();
+    for audit in &watched {
+        files.extend(lines::found(&loaded.project, &audit.target, &audit.files));
+        gaps.extend(audit.gaps.iter().cloned());
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path).then(a.place.cmp(&b.place)));
+    files.dedup_by(|a, b| a.path == b.path && a.place == b.place);
+    gaps.sort();
+    gaps.dedup();
+    if let Some(first) = gaps.first() {
+        let more = match gaps.len() {
+            1 => String::new(),
+            n => format!(" ({} more)", n - 1),
+        };
+        diagnostics.push(Diagnostic::warning(
+            &code::READS_PARTIAL,
+            format!(
+                "not every folder was watched: {first}{more}. The list may miss files read there"
+            ),
+        ));
+    }
+    let report = Report {
+        target,
+        run: Ran {
+            exit_code: run["exit_code"].as_u64(),
+            status: run["targets"][0]["status"].as_str().map(str::to_owned),
+        },
+        complete: gaps.is_empty(),
+        lines: lines::lines(loaded, &files),
+        files,
+        gaps,
+    };
+    let summary = super::summary(loaded);
+    Ok(Outcome::new()
+        .text(text(&report))
+        .field("summary", &summary)
+        .field("reads", &report)
+        .diagnostics(diagnostics)
+        .next(format!("fastgate run {target}")))
+}
+
+/// Why nothing was watched: the first audit's reason, or what the run itself said.
+fn unwatched(
+    target: &str,
+    run: &Value,
+    audits: &[Audit],
+    mut diagnostics: Vec<Diagnostic>,
+) -> Failure {
+    let said = run["diagnostics"].as_array().into_iter().flatten();
+    let cause = said
+        .filter(|d| d["severity"] == "error")
+        .find_map(|d| d["cause"].as_str());
+    let why = match (audits.iter().find_map(|a| a.unwatched.as_deref()), cause) {
+        (Some(why), _) | (None, Some(why)) => why.to_owned(),
+        (None, None) => "the run reported no target it watched".to_owned(),
+    };
+    diagnostics.push(Diagnostic::error(
+        &code::READS_UNWATCHED,
+        format!("the reads of `{target}` were not watched: {why}"),
+    ));
+    Failure(diagnostics)
+}
+
+fn text(report: &Report<'_>) -> String {
+    let target = report.target;
+    let status = report.run.status.as_deref().unwrap_or("not judged");
+    let mut text = format!("ran `{target}` once ({status}) under a watch of the whole checkout\n");
+    if report.files.is_empty() {
+        text.push_str(&format!(
+            "`{target}` opened no file that its pass does not count\n"
+        ));
+    } else {
+        text.push_str(&format!(
+            "`{target}` opened {} file(s) that its pass does not count, so an edit to them reuses the pass:\n",
+            report.files.len()
+        ));
+        for file in &report.files {
+            text.push_str(&format!("  {}  {}\n", file.path, kind(file)));
+        }
+    }
+    let mut file = None;
+    for line in &report.lines {
+        if file != Some(&line.file) {
+            file = Some(&line.file);
+            text.push_str(&format!(
+                "\nto count them on every system, commit these lines in {}:\n",
+                line.file.display()
+            ));
+        }
+        text.push_str(&format!("\n[{}]\n{}\n", line.section, line.line));
+    }
+    text.push_str(&format!(
+        "\na file another program opened while `{target}` ran shows up here too, because the \
+         kernel does not say which program opened a file\n"
+    ));
+    text
+}
+
+/// What kind of file `file` is, in words.
+fn kind(file: &Found) -> &'static str {
+    match (&file.place, file.git, file.counted_on_linux) {
+        (None, ..) => "outside the project's folder, so no line in its config can name it",
+        (Some(_), "ignored", true) => {
+            "ignored by Git; a run on Linux already counts it once a test opens it"
+        }
+        (Some(_), "ignored", false) => "ignored by Git, and no run watches it",
+        (Some(place), ..) if place.key == "include" => {
+            "listed by Git, in a boundary whose filters leave it out"
+        }
+        (Some(_), ..) => "listed by Git, outside the target's boundaries",
+    }
+}
+
+#[cfg(test)]
+mod tests;

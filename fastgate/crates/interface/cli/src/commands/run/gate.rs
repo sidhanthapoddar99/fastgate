@@ -144,7 +144,7 @@ impl Tests<'_> {
     }
 }
 
-fn coordinator<'a>(ctx: &Ctx<'a>) -> Ctx<'a> {
+pub(super) fn coordinator<'a>(ctx: &Ctx<'a>) -> Ctx<'a> {
     Ctx {
         run_worker: None,
         path: vec!["run".into()],
@@ -200,6 +200,7 @@ pub(super) fn work<'a>(
         write_cap: None,
         checkout,
         reuse: None,
+        audit: false,
     }
 }
 

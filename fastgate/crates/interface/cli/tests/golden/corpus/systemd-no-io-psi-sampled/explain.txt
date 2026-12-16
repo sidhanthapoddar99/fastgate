@@ -145,6 +145,8 @@ Every error code, its exit code and its title:
   FG2052  2  this platform cannot watch reads outside a boundary
   FG2053  2  a boundary's settings file and fastgate.toml disagree
   FG2054  2  a boundary's settings file cannot be read
+  FG2055  3  the files a target reads could not be watched
+  FG2056  3  the read audit did not watch every folder
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD

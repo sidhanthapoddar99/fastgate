@@ -4,11 +4,13 @@
 //! an earlier pass. A file Git lists is never watched: the kernel names no reader, and any program
 //! on the machine may read a listed file during a run.
 
+mod audit;
 mod learned;
 mod notice;
 mod observed;
 mod watch;
 
+pub use audit::{Audit, Unclaimed};
 pub(super) use learned::Recorded;
 pub(super) use watch::Watch;
 
@@ -16,6 +18,7 @@ use super::{Pending, Run};
 use crate::session::TargetReport;
 use crate::verdict::TargetStatus;
 use fastgate_cache::Unkeyable;
+use fastgate_cache::declared::Whole;
 use fastgate_diag::Diagnostic;
 use fastgate_workspace::{config::Loaded, git::Repo};
 use std::collections::{BTreeMap, BTreeSet};
@@ -90,6 +93,26 @@ impl Contracts {
     }
 }
 
+/// What the key of a target counts as its run ends: a file of the key, a tool's stamp of a file,
+/// a file its build read, or a file an earlier pass learned, each by its absolute path.
+struct Claims<'p> {
+    compiled: BTreeSet<PathBuf>,
+    stamped: BTreeSet<PathBuf>,
+    whole: Option<&'p Whole>,
+    /// The checkout's top, below which `learned` names its files.
+    top: &'p Path,
+    learned: &'p Recorded,
+}
+
+impl Claims<'_> {
+    fn holds(&self, path: &Path) -> bool {
+        self.compiled.contains(path)
+            || self.stamped.contains(path)
+            || self.whole.is_some_and(|whole| whole.answers_for(path))
+            || self.learned.holds(self.top, path)
+    }
+}
+
 /// A compiler-proved file already contributes its bytes through the independent
 /// stamp checked before publication and on lookup. Its open is claimed.
 fn compiled(root: &Path, target: &TargetReport) -> Result<BTreeSet<PathBuf>, String> {
@@ -115,6 +138,9 @@ impl Run<'_> {
     /// Plans the watch of a target that runs fresh: the ignored entries its key leaves out, in
     /// its reach.
     pub(super) fn plan_watch(&self, target: &str, pending: &mut Pending) {
+        if self.audit {
+            return self.plan_audit(pending);
+        }
         let before = &pending.before;
         let Some(whole) = before.inputs.whole() else {
             return;
@@ -142,6 +168,24 @@ impl Run<'_> {
         }
     }
 
+    /// What the key of `target`, whose look before its run is in `pending`, counts.
+    fn claims<'p>(
+        &self,
+        target: &TargetReport,
+        pending: &'p Pending,
+    ) -> Result<Claims<'p>, String> {
+        let stamps = pending.before.inputs.stamps().iter();
+        Ok(Claims {
+            compiled: compiled(&self.loaded.root, target)?,
+            stamped: stamps
+                .map(|stamp| stamp.path_from(&self.loaded.root))
+                .collect(),
+            whole: pending.before.inputs.whole(),
+            top: pending.before.files.root(),
+            learned: &pending.learned,
+        })
+    }
+
     pub(super) fn warn_platform_once(&mut self) {
         if let Some(warning) = platform_warning(self.loaded)
             && self.store.first_watch_notice(&self.loaded.root)
@@ -166,26 +210,15 @@ impl Run<'_> {
             return None;
         }
         let whole = pending.before.inputs.whole()?;
-        let compiled = match compiled(&self.loaded.root, target) {
-            Ok(compiled) => compiled,
+        let claims = match self.claims(target, pending) {
+            Ok(claims) => claims,
             Err(why) => return Some(format!("{why}, so no pass is stored")),
         };
-        let stamps = pending.before.inputs.stamps();
-        let stamped: BTreeSet<PathBuf> = stamps
-            .iter()
-            .map(|stamp| stamp.path_from(&self.loaded.root))
-            .collect();
         let root = pending.before.files.root();
-        let claims = |path: &Path| {
-            compiled.contains(path)
-                || stamped.contains(path)
-                || whole.answers_for(path)
-                || pending.learned.holds(root, path)
-        };
         let view = observed::View {
             root,
             uncovered: whole.uncovered(),
-            claims: &claims,
+            claims: &|path| claims.holds(path),
         };
         let done = observed::conclude(observed, &view, observed::BOUND);
         if let Some((path, name)) = &done.changed {

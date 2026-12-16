@@ -32,10 +32,25 @@ pub fn paths(project: &ProjectFile, target: &str) -> Vec<String> {
         .collect()
 }
 
+/// The names of a target's boundary and of each boundary it uses, transitively, its own first. A
+/// diamond names each once, and a target with no boundary has none.
+pub fn lanes(project: &ProjectFile, target: &str) -> Vec<String> {
+    let named = named_dependencies(project, target).unwrap_or_default();
+    named.into_iter().map(|(name, _)| name.to_owned()).collect()
+}
+
 fn dependencies<'a>(
     project: &'a ProjectFile,
     target: &str,
 ) -> Result<Vec<&'a BoundaryDef>, String> {
+    let named = named_dependencies(project, target)?;
+    Ok(named.into_iter().map(|(_, boundary)| boundary).collect())
+}
+
+fn named_dependencies<'a>(
+    project: &'a ProjectFile,
+    target: &str,
+) -> Result<Vec<(&'a str, &'a BoundaryDef)>, String> {
     let boundary = project
         .target
         .get(target)
@@ -48,11 +63,11 @@ fn dependencies<'a>(
         if !seen.insert(name) {
             continue;
         }
-        let entry = project
+        let (name, entry) = project
             .boundary
-            .get(name)
+            .get_key_value(name)
             .ok_or_else(|| format!("no boundary `{name}`"))?;
-        result.push(&entry.value);
+        result.push((name.as_str(), &entry.value));
         pending.extend(entry.value.uses.iter().rev().map(|u| u.value.as_str()));
     }
     Ok(result)

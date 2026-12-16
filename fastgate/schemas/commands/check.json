@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "fastgate check --json",
-  "description": "The config's diagnostics, and a summary when it loaded.",
+  "description": "The config's diagnostics, and a summary when it loaded. With --reads, also what one run of the target opened that its pass does not count.",
   "allOf": [
     {
       "$ref": "envelope.json"
@@ -55,6 +55,169 @@
               "additionalProperties": false
             }
           ]
+        },
+        "reads": {
+          "description": "With --reads: one fresh run of the target under a watch of the whole checkout. A file another program opened meanwhile shows up too.",
+          "type": "object",
+          "properties": {
+            "target": {
+              "type": "string"
+            },
+            "run": {
+              "description": "The run's own exit code and its target's status, as `fastgate run --json` gives them; null where the run did not say.",
+              "type": "object",
+              "properties": {
+                "exit_code": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "status": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "exit_code",
+                "status"
+              ],
+              "additionalProperties": false
+            },
+            "complete": {
+              "type": "boolean",
+              "description": "Whether every folder was watched. A list from a partial watch may miss files."
+            },
+            "gaps": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "What could not be watched."
+            },
+            "files": {
+              "type": "array",
+              "description": "Each file the target opened that its pass does not count, sorted by path.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Relative to the checkout's top."
+                  },
+                  "own": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "description": "Relative to the project's folder; null outside it."
+                  },
+                  "git": {
+                    "enum": [
+                      "listed",
+                      "ignored"
+                    ]
+                  },
+                  "counted_on_linux": {
+                    "type": "boolean",
+                    "description": "Whether an ordinary run on Linux already counts the file once a test opens it."
+                  },
+                  "place": {
+                    "oneOf": [
+                      {
+                        "type": "null"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "table": {
+                            "type": "string",
+                            "description": "The table's name as its header writes it, such as `boundary.front`."
+                          },
+                          "key": {
+                            "enum": [
+                              "include",
+                              "reads"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "table",
+                          "key"
+                        ],
+                        "additionalProperties": false
+                      }
+                    ],
+                    "description": "Where the line that counts it goes; null for a file outside the project's folder."
+                  }
+                },
+                "required": [
+                  "path",
+                  "own",
+                  "git",
+                  "counted_on_linux",
+                  "place"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "lines": {
+              "type": "array",
+              "description": "One line per place, with every path that goes there.",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "table": {
+                    "type": "string"
+                  },
+                  "key": {
+                    "enum": [
+                      "include",
+                      "reads"
+                    ]
+                  },
+                  "paths": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "file": {
+                    "type": "string",
+                    "description": "The file to add the line to, from the project's folder: the config file that holds the table, or the boundary's settings file when its include lives there."
+                  },
+                  "section": {
+                    "type": "string",
+                    "description": "The section header the line goes under, without brackets: the table, or `include` in a settings file."
+                  },
+                  "line": {
+                    "type": "string",
+                    "description": "The text to add under the section: a TOML key, or one pattern per line in a settings file."
+                  }
+                },
+                "required": [
+                  "table",
+                  "key",
+                  "file",
+                  "section",
+                  "paths",
+                  "line"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "target",
+            "run",
+            "complete",
+            "gaps",
+            "files",
+            "lines"
+          ],
+          "additionalProperties": false
         }
       },
       "if": {
