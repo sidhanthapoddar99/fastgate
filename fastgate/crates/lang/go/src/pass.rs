@@ -98,6 +98,9 @@ fn native(
     if let Some(builds) = own.or_else(|| listed.foreign.clone()) {
         return Some(format!("{builds}, {kept}"));
     }
+    if let Err(why) = listed.verify_assembly(settings) {
+        return Some(format!("{why}, so no pass of the target is kept"));
+    }
     let package = listed.standard_cgo.as_ref()?;
     let changed = settings
         .c_changed(env)
@@ -237,6 +240,9 @@ fn own(
         .map(Path::to_owned)
         .collect();
     let mut files: BTreeSet<PathBuf> = vendor.into_iter().chain(beside).collect();
+    for package in listed.assembly {
+        files.extend(package.files());
+    }
     for own in listed.own {
         folders.insert(own.module);
         packages.insert(own.dir);

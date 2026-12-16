@@ -2,6 +2,8 @@
 //! way that a pass's key and `fastgate check` both need: which of them are the person's own, where
 //! each lies and what it is built from, and which build C, SWIG or assembly code beside Go.
 
+mod assembly;
+
 use crate::wide::Module;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,6 +60,7 @@ pub(crate) struct Listed {
     /// A package that is neither the person's own nor Go's and builds C, SWIG or assembly code,
     /// with what it builds.
     pub(crate) foreign: Option<String>,
+    pub(crate) assembly: Vec<assembly::Sources>,
     /// A package of Go's own that builds C code, with the C flags that the person may set.
     pub(crate) standard_cgo: Option<String>,
 }
@@ -105,6 +108,9 @@ impl Listed {
             if package.has("CgoFiles") {
                 self.standard_cgo.get_or_insert_with(path);
             }
+        } else if let Some(sources) = assembly::Sources::of(package) {
+            self.releases.insert(sources.release());
+            self.assembly.push(sources);
         } else if let Some(builds) = package.native() {
             self.foreign
                 .get_or_insert_with(|| format!("`{}` {builds}", path()));

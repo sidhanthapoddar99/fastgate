@@ -420,3 +420,53 @@ fn every_file_the_path_may_find_for_a_c_compiler_counts_with_whether_it_is_a_pro
         Some("`CC` is a program of the checkout")
     );
 }
+
+#[test]
+fn a_released_assembly_package_needs_a_sum_and_only_covered_includes() {
+    let root = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(root.path()).unwrap();
+    let cache = root.join("mod");
+    let dir = cache.join("example.test/dep@v1.0.0");
+    let manifest = root.join("go.mod");
+    std::fs::create_dir_all(&dir).unwrap();
+    let hash = "h1:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    let sum = format!("example.test/dep v1.0.0 {hash}\n");
+    std::fs::write(root.join("go.sum"), &sum).unwrap();
+    let settings = settings(&[
+        ("GOMODCACHE", cache.to_str().unwrap()),
+        ("GOMOD", manifest.to_str().unwrap()),
+    ])
+    .unwrap();
+    let package = serde_json::json!({
+        "ImportPath":"example.test/dep", "Name":"dep", "Dir":dir,
+        "Module":{"Path":"example.test/dep","Dir":dir,"Version":"v1.0.0","Sum":hash},
+        "SFiles":["asm.s"],
+    });
+    let why = |pkg: &serde_json::Value, source: &str| {
+        std::fs::write(dir.join("asm.s"), source).unwrap();
+        let listed = listed::read(&pkg.to_string()).unwrap();
+        native(&listed, &settings, &BTreeMap::new(), None)
+    };
+    let safe = "#include \"textflag.h\"\nTEXT ·value(SB), NOSPLIT, $0-8\n";
+    assert_eq!(why(&package, safe), None);
+    for bad in [
+        "/* // */ #include \"../../external.h\"",
+        "#include \"../../external.h\"",
+        "#include \"/other.h\"",
+        "#define P \"/other.h\"\n#include P",
+        "#include \"..\\x2fother.h\"",
+    ] {
+        assert!(why(&package, bad).is_some(), "{bad}");
+    }
+    let mut changed = package.clone();
+    changed["Module"]["Replace"] = serde_json::json!({"Dir":root});
+    assert!(why(&changed, safe).is_some());
+    changed = package.clone();
+    changed["Module"]["Sum"] = serde_json::json!("");
+    assert!(why(&changed, safe).is_some());
+    std::fs::write(dir.join("textflag.h"), "#include \"/other.h\"").unwrap();
+    assert!(why(&package, safe).is_some());
+    std::fs::remove_file(dir.join("textflag.h")).unwrap();
+    std::fs::write(root.join("go.sum"), "").unwrap();
+    assert!(why(&package, safe).is_some());
+}

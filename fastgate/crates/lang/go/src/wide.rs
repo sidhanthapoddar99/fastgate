@@ -58,6 +58,7 @@ pub(crate) struct Module {
     /// The module's own file of settings, empty where Go read none.
     go_mod: PathBuf,
     version: String,
+    sum: String,
     replace: Option<Box<Module>>,
 }
 
@@ -79,6 +80,19 @@ impl Module {
             .flatten()
             .collect::<Vec<_>>()
             .join(" => ")
+    }
+
+    /// An unreplaced release with the checksum Go obtained for its archive.
+    pub(crate) fn pinned(&self) -> Option<(&str, &str, &str)> {
+        if self.main || self.replace.is_some() || self.version.is_empty() {
+            return None;
+        }
+        let hash = self.sum.strip_prefix("h1:")?.strip_suffix('=')?;
+        (hash.len() == 43
+            && hash
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/".contains(&b)))
+        .then_some((&self.path, &self.version, &self.sum))
     }
 
     pub(crate) fn folder(&self) -> &Path {
