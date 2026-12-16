@@ -257,7 +257,7 @@ Keys every test target can take:
 | `boundary` | name of this target’s one boundary, required even for an opt-in suite |
 | `reaches` | targets or groups this target's own changes reach too |
 | `reads` | globs that select this target whatever their owner, even an ignored path |
-| `rewrites` | project-relative files or globs of files that this target alone writes again during its run, such as `["data/input.txt"]` or `["packages/*/types/**"]`. Set on a boundary, it holds for every target of that boundary. No `!` entry, absolute path, `.` or `..`. It must be committed (`04_reuse.md` § Files a run writes) |
+| `rewrites` | project-relative files or globs of files that this target alone writes again or creates during its run, such as `["data/input.txt"]` or `["packages/*/types/**"]`. A file it creates keeps the pass for the next run. Set on a boundary, it holds for every target of that boundary. No `!` entry, absolute path, `.` or `..`. It must be committed (`04_reuse.md` § Files a run writes) |
 | `covered-by` | targets that run this one's work too; when one is selected, this one is skipped |
 | `selection` | `default` (in the full run and selected by changes), `affected` (selected by changes), `opt-in` (skipped by automatic selection). Explicit names and `run --all` can run all three. A target in `.fastgate/` starts as `opt-in`, any other as `default` |
 | `tier`, `budget`, `timeout` | § Time limits |

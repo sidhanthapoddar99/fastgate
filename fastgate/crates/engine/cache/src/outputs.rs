@@ -15,6 +15,8 @@
 //! root, a tag and `[cache] exclude` prove anything: a name such as `coverage` is also a source
 //! folder, and only Git's ignore is the project's word that a folder so named is not source. A
 //! path that Git ignores is asked with [`Outputs::ignored`], where every proof counts.
+//! An empty folder, which Git can neither track, ignore nor list, holds no source, so it is
+//! asked as a path that Git ignores: a cache name takes it out, as it does an ignored folder.
 
 use crate::Unkeyable;
 use crate::globs::GlobScope;

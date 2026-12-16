@@ -19,7 +19,7 @@ pub use listing::{Hints, Listing, Place};
 pub use managers::Which;
 pub use programs::search;
 pub use stamps::Stamps;
-pub use whole::{Outputs, PutBack, Whole};
+pub use whole::{Created, FoundFiles, Outputs, Whole};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};

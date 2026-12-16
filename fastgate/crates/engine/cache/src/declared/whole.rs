@@ -2,10 +2,11 @@
 //! add, and the ignored state that its runner can see. Only an `ignore` rule takes a file that Git
 //! tracks out, and `[cache] exclude` any other one, because both say that no target reads it.
 
+mod created;
+mod found;
 mod kept;
 mod linked;
 mod made;
-mod put_back;
 mod scope;
 
 use super::listing::Listing;
@@ -13,10 +14,11 @@ use super::{Derived, Opens, Request, Sees, refusal};
 use crate::Unkeyable;
 use crate::files::ignored::{Entries, Ignored, Wanted, Where};
 use crate::files::{HEAD_LOG, Kind};
+pub use created::Created;
 use fastgate_workspace::select::Pattern;
+pub use found::FoundFiles;
 use kept::{Kept, kept, reads, rewrites};
 use made::Made;
-pub use put_back::PutBack;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -46,7 +48,16 @@ pub struct Outputs {
     pub warning: Option<(PathBuf, String)>,
     /// The files that were written during the command, hold what they held, and that the config
     /// does not say the run writes, when they are why no pass is stored.
-    pub put_back: PutBack,
+    pub put_back: FoundFiles,
+    /// The ignored files that the key counts and that appeared during the run, which the config
+    /// does not say the run writes. The pass holds them as they were before, so the next look
+    /// counts them and the next run starts the target again.
+    pub appeared: FoundFiles,
+    /// Such files that the config says the run writes.
+    pub appeared_written: FoundFiles,
+    /// What every counted ignored path that appeared during the run comes to, over all of them,
+    /// not only those the two lists above name.
+    pub created: Created,
 }
 
 /// The whole checkout as one target's key holds it.
@@ -195,10 +206,10 @@ impl Whole {
             .map_or(ignored, Err);
         if changed.is_err() {
             // The refusal names no file put back, so no fix for one is offered beside it.
-            out.put_back = PutBack::default();
+            out.put_back = FoundFiles::default();
         }
         changed?;
-        if let Some(why) = out.put_back.why() {
+        if let Some(why) = out.put_back.why_put_back() {
             return Err(refusal(&why));
         }
         let head = Path::new(HEAD_LOG);
@@ -265,8 +276,10 @@ impl Whole {
     ) -> Result<(), Unkeyable> {
         let now = &after.ignored;
         let mut change = None;
+        let mut created = Vec::new();
         for path in self.ignored.moved(now) {
             if publishing && self.ignored.appeared(now, &path) {
+                created.push(path);
                 continue;
             }
             if self.ignored.same(now, &path) {
@@ -280,6 +293,7 @@ impl Whole {
             }
             change.get_or_insert(path);
         }
+        self.sort_created(created, out, now);
         if let Some(path) = change {
             let name = now.line(&path);
             return Err(refusal(&format!(
