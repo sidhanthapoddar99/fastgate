@@ -10,8 +10,8 @@ use crate::pages::opened::{fault, words};
 use crate::pages::{Copied, Detail, Room};
 use crate::say;
 use crate::theme::Role;
-use crate::theme::Theme;
-use crate::widgets::{ends, label, wrapped};
+use crate::pages::which::{self, Which};
+use crate::widgets::{ends, label, under, wrapped};
 use fastgate_status::CommandRun;
 use ratatui::text::{Line, Span};
 
@@ -25,14 +25,16 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
         Set::Small => super::row::told_reused(cx, run),
         Set::Full | Set::Wide => Vec::new(),
     };
-    let facts = details(cx, run, room.width);
+    let which = Which {
+        project: &run.project,
+        worktree: &run.worktree,
+        started_ms: Some(run.started_ms),
+        by: &run.started_by,
+    };
+    let facts = which::lines(cx, &which, (room.width, NAME));
     let mut judged = took(cx, row, run, room.width);
     judged.extend(why(cx, run, room.width));
-    // Where not all fits, how it went comes before which run it was, which the list also says.
-    let lines = match facts.len() + judged.len() <= usize::from(room.rows) {
-        true => facts.into_iter().chain(judged).collect::<Vec<_>>(),
-        false => judged.into_iter().chain(facts).collect(),
-    };
+    let lines = which::first(facts, judged, room.rows);
     let again = Copied::run(run, None).lines(cx, ("Run it again", NAME), room.width);
     // The list's bars have their signs here, last, so they give way first.
     let signs = match super::row::set(cx, false) {
@@ -53,64 +55,6 @@ pub(super) fn detail(cx: &Cx<'_>, row: &Row, run: &CommandRun, room: Room) -> De
         right: result(cx, run),
         lines: lines.take(usize::from(room.rows)).collect(),
     }
-}
-
-/// Which run it was: the project by its whole name, its folder, when and by whom it started, and
-/// the machine it ran on.
-fn details(cx: &Cx<'_>, run: &CommandRun, width: u16) -> Vec<Line<'static>> {
-    let (t, names) = (cx.theme, &cx.facts.names);
-    let by = say::starter::by(&run.started_by).map(|by| format!(", {by}"));
-    let started = format!(
-        "{}{}",
-        say::moment(&cx.facts.time, run.started_ms),
-        by.unwrap_or_default()
-    );
-    let host = cx.doc.host.as_deref().map(|h| format!(", {h}"));
-    let machine = format!("this machine{}", host.unwrap_or_default());
-    // Only this machine's runs are kept, so its system is theirs.
-    let (system, role) = match &cx.doc.system {
-        Some(system) => (system.clone(), Role::Text),
-        None => ("unknown".to_owned(), Role::Dim),
-    };
-    let cells = width.saturating_sub(NAME);
-    let folder = path_lines(&names.path(&run.worktree), usize::from(cells));
-    let folder = folder
-        .into_iter()
-        .map(|l| Line::from(t.span(Role::Text, l)))
-        .collect();
-    let mut lines = under(
-        t,
-        ("Project", NAME),
-        wrapped(t, Role::Text, &names.full(&run.project), cells),
-    );
-    lines.extend(under(t, ("Folder", NAME), folder));
-    for (name, text, role) in [
-        ("Started", started, Role::Text),
-        ("Ran on", machine, Role::Text),
-        ("System", system, role),
-    ] {
-        lines.extend(under(t, (name, NAME), wrapped(t, role, &text, cells)));
-    }
-    lines
-}
-
-/// A path in lines of `cells`, broken after a `/` where one fits, so no folder's name is split
-/// where it need not be.
-fn path_lines(path: &str, cells: usize) -> Vec<String> {
-    let mut lines = vec![String::new()];
-    for part in path.split_inclusive(['/', '\\']) {
-        let line = lines.last_mut().expect("one line at least");
-        if line.is_empty() || fmt::cells(line) + fmt::cells(part) <= cells {
-            line.push_str(part);
-        } else {
-            lines.push(part.to_owned());
-        }
-    }
-    let width = u16::try_from(cells).unwrap_or(u16::MAX);
-    lines
-        .iter()
-        .flat_map(|line| crate::widgets::broken(line, width))
-        .collect()
 }
 
 /// How long it took, failed or not, held against its usual time.
@@ -141,15 +85,6 @@ fn result(cx: &Cx<'_>, run: &CommandRun) -> Line<'static> {
         _ => return Line::default(),
     };
     Line::from(cx.theme.span(role, text))
-}
-
-/// The first line beside its name, the others under it.
-fn under(t: &Theme, (name, names): (&str, u16), lines: Vec<Line<'static>>) -> Vec<Line<'static>> {
-    let named = lines.into_iter().enumerate().map(|(at, line)| {
-        let name = if at == 0 { name } else { "" };
-        label(t, name, names, line.spans)
-    });
-    named.collect()
 }
 
 /// What broke first and where, or what is not known of a run that was stopped too early. Words

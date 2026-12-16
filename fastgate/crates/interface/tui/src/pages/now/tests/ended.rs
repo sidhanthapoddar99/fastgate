@@ -165,7 +165,9 @@ fn the_only_checkout_of_a_project_is_left_out_of_the_name() {
     stage.styled(160, 48);
     stage.press("down down");
     let screen = stage.screen(160, 48);
-    assert!(screen.contains("╭ notes · gate  ✓ passed"), "{screen}");
+    assert!(line(&screen, "╭ Details").contains("✓ passed"), "{screen}");
+    assert!(line(&screen, "│ Project ").contains("notes"), "{screen}");
+    assert!(line(&screen, "│ Folder ").contains("~/projects/notes"), "{screen}");
     let row = line(&screen, "▌✓");
     assert!(row.contains("● notes") && row.contains("gate"), "{screen}");
     assert!(row.contains(" main "), "{screen}");
@@ -240,4 +242,30 @@ fn a_target_keeps_the_letters_of_its_name() {
         line(&screen, "What broke").contains("  broken "),
         "{screen}"
     );
+}
+
+#[test]
+fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
+    let mut stage = Stage::new(story());
+    stage.screen(120, 40);
+    // The list leads with the first in line; the last running run stands above it.
+    stage.press("up");
+    let running = stage.screen(120, 40);
+    for said in [
+        "╭ Details",
+        "Project      fastgate",
+        "~/projects/fastgate/",
+        "Started",
+        "this machine, dev-desktop",
+        "Ubuntu 24.04.1 LTS",
+        "Threads",
+    ] {
+        assert!(running.contains(said), "{said}\n{running}");
+    }
+    // The run that failed at 14:24 says its result on the edge and still how long it took.
+    stage.press("down down down");
+    let failed = stage.screen(120, 40);
+    assert!(line(&failed, "╭ Details").contains("✗ failed"), "{failed}");
+    assert!(line(&failed, "It took").contains("58s"), "{failed}");
+    assert!(failed.contains("this machine, dev-desktop"), "{failed}");
 }

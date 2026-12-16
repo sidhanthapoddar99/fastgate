@@ -37,11 +37,24 @@ pub(crate) fn told(
     width: u16,
     names: u16,
 ) -> Vec<Line<'static>> {
-    let mut lines = wrapped(t, Role::Text, text, width.saturating_sub(names)).into_iter();
-    let first = lines.next().unwrap_or_default();
-    let mut out = vec![label(t, name, names, first.spans)];
-    out.extend(lines.map(|line| label(t, "", names, line.spans)));
-    out
+    let lines = wrapped(t, Role::Text, text, width.saturating_sub(names));
+    match lines.is_empty() {
+        true => vec![label(t, name, names, Vec::new())],
+        false => under(t, (name, names), lines),
+    }
+}
+
+/// The first line beside its name, the others under it in the same column.
+pub(crate) fn under(
+    t: &Theme,
+    (name, names): (&str, u16),
+    lines: Vec<Line<'static>>,
+) -> Vec<Line<'static>> {
+    let named = lines.into_iter().enumerate().map(|(at, line)| {
+        let name = if at == 0 { name } else { "" };
+        label(t, name, names, line.spans)
+    });
+    named.collect()
 }
 
 /// As [`told`], in at most `most` lines. The last one says that there is more.
