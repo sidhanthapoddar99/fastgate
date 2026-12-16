@@ -154,8 +154,16 @@ fn step_into<'a>(node: &'a Value, step: &str) -> Option<(&'a Value, String)> {
     Some((each, "<name>".to_owned()))
 }
 
-/// Follows a `$ref` to its definition.
+/// Follows a `$ref` to its definition, and past the word a boundary key may take instead of its
+/// value, which points it at the boundary's settings file.
 fn resolve<'a>(v: &'a Value, defs: Option<&'a Map<String, Value>>) -> &'a Value {
+    use crate::config::load::settings_file::{FILE_WORD, SETTINGS_WORD};
+    let word = |c: &Value| matches!(c.get("const").and_then(Value::as_str), Some(w) if w == FILE_WORD || w == SETTINGS_WORD);
+    if let Some([own, other]) = v.get("anyOf").and_then(Value::as_array).map(Vec::as_slice)
+        && word(other)
+    {
+        return resolve(own, defs);
+    }
     match v.get("$ref").and_then(Value::as_str) {
         Some(r) => r
             .strip_prefix("#/$defs/")

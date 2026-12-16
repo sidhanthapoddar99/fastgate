@@ -36,6 +36,10 @@ fn config(sample: &Sample) -> Option<String> {
 const WRITTEN: &str =
     "# Written by `fastgate init`. Paths are relative to this file. `fastgate check` measures it.
 
+# Settings every boundary inherits. Docs such as Markdown, docs/ and README do not count as inputs.
+[boundaries]
+docs = \"exclude\"
+
 [boundary.scope-go]
 paths = [\"*\", \"Game/**\"]
 

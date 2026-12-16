@@ -2,6 +2,7 @@
 //! Schemas and `config explain` all read.
 
 pub mod beta;
+pub mod boundaries;
 pub mod database;
 pub mod global;
 pub mod options;

@@ -329,10 +329,16 @@ fn ordered_parts_only_name_distinct_opt_in_leaf_targets() {
 fn explicit_rules_come_in_file_order_then_one_rule_per_boundary() {
     let m = sample().model;
     let origins: Vec<_> = m.rules.iter().map(|r| r.origin.clone()).collect();
+    // The sample's `[boundaries]` leaves docs out, and `web` takes them back in.
     let boundary = |name: &str| RuleOrigin::Boundary {
         name: name.into(),
         ignore: vec![],
         include: vec![],
+        docs: if name == "web" {
+            fastgate_workspace::config::keys::boundaries::Docs::Include
+        } else {
+            fastgate_workspace::config::keys::boundaries::Docs::Exclude
+        },
     };
     let explicit = RuleOrigin::Explicit;
     assert_eq!(

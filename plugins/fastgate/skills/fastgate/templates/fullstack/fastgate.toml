@@ -14,6 +14,9 @@
 # `.fastgate/targets/e2e.toml`, so it is opt-in.
 # Set each `version` to what the tool's `--version` prints.
 
+[boundaries]                 # Settings every boundary inherits.
+docs = "exclude"            # Markdown, docs/ and README are no test input.
+
 # A schema change reaches both applications. An edit in one application stays there.
 [boundary.contract]
 paths = ["schema/**", "fastgate.toml", ".fastgate/**"]

@@ -55,7 +55,7 @@ impl Found {
     }
 
     /// Records the text read from a consulted file.
-    fn read(&mut self, file: &Path, text: io::Result<String>) -> Option<String> {
+    pub(super) fn read(&mut self, file: &Path, text: io::Result<String>) -> Option<String> {
         let text = self.keep(text.map_err(|e| vec![unreadable(file, &e)]))?;
         self.contents.insert(file.to_owned(), Some(text.clone()));
         Some(text)

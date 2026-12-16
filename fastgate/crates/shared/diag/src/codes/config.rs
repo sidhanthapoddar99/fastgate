@@ -278,6 +278,8 @@ pub const ALL: &[&Code] = &[
     &FORCE_INCLUDE,
     &UNWATCHED_FOLDER,
     &NO_RUNTIME_WATCH,
+    &BOUNDARY_SETTINGS,
+    &SETTINGS_FILE_BAD,
 ];
 
 pub const IGNORED_CACHE_EXCLUDES: Code = Code {
@@ -438,4 +440,33 @@ pub const NO_RUNTIME_WATCH: Code = Code {
     title: "this platform cannot watch reads outside a boundary",
     explain: "A warning. Only Linux watches the ignored files a test opens that its boundary's key leaves out. On this platform a pass relies on the committed boundaries, include and reads, so a file the tests read that none of them names can change without starting the target again. Name such files in include or reads. Set warnings.runtime-watch to false to hide this warning.",
     next: Some("fastgate config show"),
+};
+
+pub const BOUNDARY_SETTINGS: Code = Code {
+    id: "FG2053",
+    exit: ExitClass::Usage,
+    title: "a boundary's settings file and fastgate.toml disagree",
+    explain: "A key of `[boundary.<name>]` set to `\"fastgate.file\"` reads its list from the section of \
+the same name in `.fastgate/boundaries/<name>/settings`, and a key set to `\"fastgate.settings\"` reads \
+its value from that file's `[settings]`. fastgate does not start when the two disagree, because a list \
+it quietly ignored could store a wrong pass. The causes: a list or setting given both in the TOML and in \
+the file; a section or setting that no key points at; a pointer with no file, section or line to read; \
+the wrong word for the key, as `\"fastgate.file\"` fits only `paths`, `ignore` and `include`; a pointer \
+outside fastgate.toml and its includes, or in `[boundaries]`; and a folder or file under \
+`.fastgate/boundaries/` that names no declared boundary or is not a `settings` file. Fix: keep each \
+value in one place and make the TOML key point at the file, or remove the stray file.",
+    next: Some("fastgate check"),
+};
+
+pub const SETTINGS_FILE_BAD: Code = Code {
+    id: "FG2054",
+    exit: ExitClass::Usage,
+    title: "a boundary's settings file cannot be read",
+    explain: "`.fastgate/boundaries/<name>/settings` takes section headers `[paths]`, `[ignore]`, \
+`[include]` and `[settings]`, each at most once; pattern lines in the list sections, as in .gitignore; \
+`key = value` lines in `[settings]`; blank lines and `#` comments. Every path counts from the project \
+root. A line outside a section, an unknown section, a pattern Git would read another way (braces, a \
+backslash escape other than a leading `\\#`, a name starting with `!`), or a plain pattern after a `!` \
+line is refused, with its line. Fix the named line; write every `!` line after the lines it takes back.",
+    next: Some("fastgate check"),
 };

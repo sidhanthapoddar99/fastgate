@@ -169,12 +169,14 @@ fn row(
 /// The rows of `table`, a finished look's, with each path that `scopes` needs and the look left
 /// out looked at now. `was` saves reading a file whose stamps still vouch. Git is not asked again:
 /// the paths are the look's, and a path it refused stays refused. A credential file has its row
-/// already, because every scope needs one.
+/// already, because every scope needs one. `untracked` is the look's own answer from Git, so a
+/// path counts here as it did in the look.
 pub(super) fn widen(
     look: Look,
     table: &Table,
     was: &Table,
-    (scopes, untracked): (&crate::declared::Scopes, &BTreeSet<String>),
+    scopes: &crate::declared::Scopes,
+    untracked: &BTreeSet<String>,
 ) -> Scan {
     let left_out = |(at, (path, seen)): (usize, (&str, Option<Seen>))| {
         let wanted = seen.is_none() && !table.refused.contains_key(path);

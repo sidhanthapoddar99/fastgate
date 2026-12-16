@@ -16,6 +16,9 @@ ignored-read = true
 unwatched-folder = true
 runtime-watch = true
 
+[boundaries]
+docs = "exclude"
+
 [boundary.api]
 paths = ["apps/platform-api/**", "apps/agent-gateway/**", "Cargo.*", "src/**"]
 uses = ["protocol"]
@@ -27,6 +30,7 @@ paths = ["apps/packages/agent-protocol/**"]
 
 [boundary.web]
 paths = ["apps/web/**"]
+docs = "include"
 rewrites = ["apps/web/fixtures/snapshot.json"]
 
 [general]

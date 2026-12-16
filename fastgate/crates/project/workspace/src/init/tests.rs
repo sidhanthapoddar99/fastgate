@@ -329,3 +329,22 @@ fn a_name_from_the_project_never_ends_a_comment() {
         found.config()
     );
 }
+
+/// Every written config says that docs do not count, once, for every boundary.
+#[test]
+fn the_written_config_excludes_docs_for_every_boundary() {
+    let files = [
+        ("Cargo.toml", "[package]\nname='x'\n"),
+        ("src/lib.rs", RUST_TEST),
+    ];
+    let found = all_built(&files);
+    let text = found.config();
+    assert!(
+        text.contains("\n[boundaries]\ndocs = \"exclude\"\n"),
+        "{text}"
+    );
+    let dir = tree(&files);
+    let loaded = check(dir.path(), &found, &files);
+    let docs = loaded.project.boundaries.docs.as_ref().map(|d| d.value);
+    assert_eq!(docs, Some(crate::config::keys::boundaries::Docs::Exclude));
+}
