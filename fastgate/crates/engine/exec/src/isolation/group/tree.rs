@@ -8,8 +8,10 @@
 //! must not escape by it. A process table that cannot be read whole gives no answer, never an
 //! empty tree.
 
+mod counter;
+
 use super::table::{self, Task};
-use fastgate_base::proc::{stat_path, vanished};
+use fastgate_base::proc::stat_path;
 use nix::sys::wait::{Id, WaitPidFlag, waitid};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::RwLock;
@@ -144,7 +146,7 @@ pub fn sample_writes() -> Result<u64, String> {
         let expected = procs
             .get(&pid)
             .ok_or("the write meter's process is missing")?;
-        if let Some(bytes) = sample_process_writes(pid, expected)? {
+        if let Some(bytes) = counter::sample(pid, expected)? {
             total = total
                 .checked_add(bytes)
                 .ok_or("the write counter overflowed")?;
@@ -154,50 +156,6 @@ pub fn sample_writes() -> Result<u64, String> {
         }
     }
     Ok(total)
-}
-
-fn sample_process_writes(pid: u32, expected: &Task) -> Result<Option<u64>, String> {
-    use rustix::fs::{Mode, OFlags, open, openat};
-    use std::fs::File;
-    use std::io::{self, Read};
-
-    let read = || -> io::Result<Option<u64>> {
-        let dir = open(
-            format!("/proc/{pid}"),
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-            Mode::empty(),
-        )?;
-        let file = |name: &str| -> io::Result<Vec<u8>> {
-            let fd = openat(
-                &dir,
-                name,
-                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-                Mode::empty(),
-            )?;
-            let mut data = Vec::new();
-            File::from(fd).take(4096).read_to_end(&mut data)?;
-            Ok(data)
-        };
-        let malformed = || io::Error::new(io::ErrorKind::InvalidData, "malformed process counter");
-        let still_owned = || -> io::Result<bool> {
-            let stat = Task::parse(&file("stat")?).ok_or_else(malformed)?;
-            // wait() can transfer a dead child's charge to the parent before proc unlinks it.
-            Ok(!stat.dead && (stat.started, stat.parent) == (expected.started, expected.parent))
-        };
-        if !still_owned()? {
-            return Ok(None);
-        }
-        let rows = file("io")?;
-        let bytes = std::str::from_utf8(&rows)
-            .ok()
-            .and_then(crate::process::writes::proc_bytes)
-            .ok_or_else(malformed)?;
-        Ok(still_owned()?.then_some(bytes))
-    };
-    match read() {
-        Err(e) if vanished(&e) => Ok(None),
-        other => other.map_err(|e| format!("process {pid} write counter could not be read: {e}")),
-    }
 }
 
 /// Every live process seen and the scan's first observation error. A partial scan

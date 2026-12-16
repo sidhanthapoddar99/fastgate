@@ -21,7 +21,7 @@ impl Meter {
         let (mode, before) = if let Some(before) = slice.and_then(HeldUnit::write_bytes) {
             (Source::Cgroup, before)
         } else {
-            (Source::ProcessTree, process_writes()?)
+            (Source::ProcessTree, process_writes("baseline")?)
         };
         Ok(Self {
             limit,
@@ -42,7 +42,7 @@ impl Meter {
             Source::Cgroup => slice
                 .and_then(HeldUnit::write_bytes)
                 .ok_or_else(|| unavailable("the owned cgroup counter could not be read"))?,
-            Source::ProcessTree => process_writes()?,
+            Source::ProcessTree => process_writes("poll")?,
         };
         // Reaping during a proc sample can temporarily lower the sum, so it may still be
         // below baseline on a partial pass. The pinned cgroup counter must remain monotonic.
@@ -57,11 +57,11 @@ impl Meter {
     }
 }
 
-fn process_writes() -> Result<u64, String> {
+fn process_writes(stage: &str) -> Result<u64, String> {
     fastgate_base::bounded_io::with_deadline(|| {
         tree::sample_writes().map_err(std::io::Error::other)
     })
-    .map_err(unavailable)
+    .map_err(|why| unavailable(format_args!("{stage}: {why}")))
 }
 
 fn unavailable(why: impl std::fmt::Display) -> String {
