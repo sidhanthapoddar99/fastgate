@@ -274,7 +274,8 @@ changed during the run. Such a file can decide a result, so the pass counts for 
 stored, and the next run starts the target again. Earlier passes stay. Most often the tests \
 themselves write it, such as a log or a database. If the target is the only program that writes \
 the file during its run, commit the `rewrites` line the message prints: it names every such file of \
-the run at once, by a glob for a folder that holds several, and the key takes any glob of files. \
+the run at once, each by its path while they are few, and by a glob of a folder only where Git \
+lists no other file in it, and the key takes any glob of files. \
 When no test reads what an earlier run left there, name its folder in `[cache] exclude`. fastgate \
 then reuses the pass while nothing else changes.",
     next: Some("fastgate help config-files"),

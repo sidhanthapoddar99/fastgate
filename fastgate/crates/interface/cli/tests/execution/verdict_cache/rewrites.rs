@@ -129,7 +129,7 @@ fn generates(extra: &str) -> Project {
 /// Writes the file `$f` again with the bytes it holds.
 const REWRITE_ONE: &str = "kept=$(cat \"$f\"); printf '%s' \"$kept\" > \"$f\";";
 
-/// One run names every file put back at once, in one line that a glob of a folder shortens, and a
+/// One run names every file put back at once, each by its path while they are few, and a
 /// committed glob keeps the pass while an edit to a file it matches still counts.
 #[test]
 fn files_a_run_generates_again_are_named_in_one_line_and_a_glob_keeps_the_pass() {
@@ -142,7 +142,8 @@ fn files_a_run_generates_again_are_named_in_one_line_and_a_glob_keeps_the_pass()
             why.contains("and 3 more files were written during the command"),
             "{report}"
         );
-        let line = "[target.t]\nrewrites = [\"gen/one/d.d.ts\", \"gen/types/*\"]\n";
+        let line = "[target.t]\nrewrites = [\"gen/one/d.d.ts\", \"gen/types/a.d.ts\", \
+                    \"gen/types/b.d.ts\", \"gen/types/c.d.ts\"]\n";
         assert!(why.contains(line), "{report}");
         assert!(
             why.contains("A glob such as `gen/one/**` is accepted too"),
@@ -162,6 +163,25 @@ fn files_a_run_generates_again_are_named_in_one_line_and_a_glob_keeps_the_pass()
         project.write("data/input.txt", "three");
     });
     put_back_unstored(&report);
+}
+
+/// Two files written again beside a tracked file that the run leaves alone are each named by their
+/// path, never by a glob of their folder, which would declare the tracked file too.
+#[test]
+fn files_put_back_beside_a_tracked_file_are_named_exactly() {
+    let project = Project::command(COMMAND);
+    for path in ["seeds/a_seed", "seeds/b_seed", "seeds/kept.txt"] {
+        project.write(path, "kept");
+    }
+    let again = format!("for f in seeds/a_seed seeds/b_seed; do {REWRITE_ONE} done\n");
+    project.write("note", &format!("{NOTE}{again}"));
+    commit(project.root(), "a suite that writes two seeds again");
+    let report = project.fresh("the suite writes the seeds again");
+    let why = why(&report);
+    let line = "[target.t]\nrewrites = [\"seeds/a_seed\", \"seeds/b_seed\"]\n";
+    assert!(why.contains(line), "{report}");
+    assert!(!why.contains("seeds/*"), "{report}");
+    assert!(!why.contains("seeds/**"), "{report}");
 }
 
 /// An outside writer that puts an included ignored file back looks the same on every run.
