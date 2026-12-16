@@ -273,6 +273,9 @@ pub const GLOBAL_KEYS: &[&str] = &[
     "db",
 ];
 
+/// Only this key from the machine's retention table is a project setting.
+pub const PASS_LIMIT: [&str; 2] = ["retention", "max-pass-bytes"];
+
 /// The sections a global config shares with project files. They are the lowest file layer
 /// under the project's own values.
 pub const SHARED_SECTIONS: &[&str] = &[

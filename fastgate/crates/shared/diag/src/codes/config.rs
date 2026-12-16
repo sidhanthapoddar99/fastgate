@@ -126,8 +126,8 @@ pub const NOT_IN_INCLUDE: Code = Code {
     title: "this key is not allowed in this config file",
     explain: "Each config key belongs to specific files: `general.min-version`, `general.id`, and \
 `general.include` belong only in `fastgate.toml`; `config-dir` and `[share]` belong in `fastgate.toml` \
-or `fastgate.local.toml`; `[ram]`, `[retention]`, `[reserve]`, and `[db]` belong in the global \
-`fastgate.toml`; and targets, rules, steps, and groups belong in project files.",
+or `fastgate.local.toml`. The global `fastgate.toml` owns `[ram]`, `[reserve]`, `[db]` and \
+all of `[retention]` except `max-pass-bytes`. Targets, rules, steps and groups belong in project files.",
     next: Some("fastgate help config-files"),
 };
 

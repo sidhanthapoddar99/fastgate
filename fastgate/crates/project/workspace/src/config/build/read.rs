@@ -28,6 +28,7 @@ pub fn read_project(root: &Node, sink: &Sink) -> ProjectFile {
         typecheck: section(top, "typecheck", sink),
         selection: section(top, "selection", sink),
         cache: section(top, "cache", sink),
+        retention: section(top, "retention", sink),
         log: section(top, "log", sink),
         beta: section(top, "beta", sink),
         external: each_in_table(top, "external", sink),

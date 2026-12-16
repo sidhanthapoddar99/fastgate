@@ -483,7 +483,21 @@ Its hints are advice and no fault, such as a project with tests that no target c
 | `[cache]` | `reuse` (`true`, `"whole"` or `false`; the removed `"opened"` stops the config from loading), `exclude`, `include-ignored` (`04_reuse.md`), and the variable keys below |
 | `[log]` | where each run writes its log and report |
 | `[external]` | named folders outside Git that targets read. Such a target always runs |
-| `[ram]`, `[retention]`, `[reserve]` (global config only) | memory for Rust builds, how much to keep, and the part of the machine fastgate never takes |
+| `[retention]` | `max-pass-bytes` sets the space for stored passes across this project's worktrees. Only the global config can set `max-trace-bytes` and `clean-old-builds` |
+| `[ram]`, `[reserve]` (global config only) | memory for Rust builds and the part of the machine fastgate never takes |
+
+## Room for stored passes
+
+To keep up to 1 GiB of passes for one project after pruning, put this in its `fastgate.toml`.
+
+```toml
+[retention]
+max-pass-bytes = 1073741824
+```
+
+Use a whole number of bytes. The global config sets the default (512 MiB per project). The project overrides it and `fastgate.local.toml` wins over both. Check the value and its source with `fastgate config show --effective`.
+
+All worktrees share one store. After reporting its result, a run that leaves the project over its limit removes the oldest passes until at most 90% of the limit is in use. Zero clears the project's passes after each run. A busy store waits for a later run. For manual cleanup, `fastgate cache prune` previews what would go and `fastgate cache prune --apply` applies the limit last recorded by a run or the current machine default.
 
 ## The variables a test sees
 
