@@ -22,15 +22,19 @@ pub(crate) enum Group {
     Lint,
     Setup,
     Reference,
+    /// Commands few runs need, such as `uninstall`. Only the long help lists them, so `-h` stays
+    /// within one screen.
+    Rare,
 }
 
 impl Group {
-    pub(crate) const ALL: [Group; 5] = [
+    pub(crate) const ALL: [Group; 6] = [
         Self::Start,
         Self::Results,
         Self::Lint,
         Self::Setup,
         Self::Reference,
+        Self::Rare,
     ];
 
     pub(crate) const fn title(self) -> &'static str {
@@ -40,7 +44,13 @@ impl Group {
             Self::Lint => "Lint and judge",
             Self::Setup => "Config, tools and storage",
             Self::Reference => "Help and reference",
+            Self::Rare => "Rarely needed",
         }
+    }
+
+    /// Whether `-h` lists this group; the long help lists every group.
+    pub(crate) const fn in_short_help(self) -> bool {
+        !matches!(self, Self::Rare)
     }
 }
 

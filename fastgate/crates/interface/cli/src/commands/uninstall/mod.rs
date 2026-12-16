@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const SPEC: Spec = Spec {
     name: "uninstall",
-    group: Group::Setup,
+    group: Group::Rare,
     command,
     run,
     docs: &[Doc {

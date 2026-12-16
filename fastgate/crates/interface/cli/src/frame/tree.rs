@@ -73,6 +73,9 @@ fn groups(long: bool) -> String {
         .unwrap_or(0);
     let mut out = String::new();
     for group in Group::ALL {
+        if !long && !group.in_short_help() {
+            continue;
+        }
         let members: Vec<&Spec> = commands::ALL
             .iter()
             .copied()
