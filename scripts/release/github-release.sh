@@ -5,8 +5,9 @@
 #
 #   bash scripts/release/github-release.sh <part> [--changelog <file>] [--notes-add <file>] [--not-latest] [<file to attach>…]
 #
-# The tag is `versions.sh --tag <part>`, on the commit RELEASE_SHA names. The new-release path
-# also runs the full uncached gate on that exact checkout. The text is the version's
+# The tag is `versions.sh --tag <part>`, on the commit RELEASE_SHA names, which must be the clean
+# checkout it runs in. The workflow runs the whole gate on that commit in jobs of its own, with no
+# token that can write, and calls this only after they all passed. The text is the version's
 # section of the changelog (notes.sh), or the notes GitHub writes from the commits when it has none;
 # --notes-add puts a file's text before either, such as which systems the release covers.
 # A release that already exists is left as it is, and its files are not looked for, so a rerun
@@ -45,17 +46,6 @@ release_require_checkout() {
   [[ -z $dirty ]] || die "the release checkout has uncommitted changes"
 }
 
-release_fresh_gate() {
-  release_require_checkout
-  say "· full uncached gate before publishing"
-  # The publishing process has credentials. Give the gate only its runtime settings.
-  env -i "PATH=$PATH" "HOME=$HOME" "CI=${CI:-}" "XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-}" \
-    "DBUS_SESSION_BUS_ADDRESS=${DBUS_SESSION_BUS_ADDRESS:-}" \
-    WORKTREE_ONLY=0 ./ctl gate --all --rerun ||
-    die "the uncached release gate failed; nothing published"
-  release_require_checkout
-}
-
 version=$(bash "$here/versions.sh" --current "$part")
 tag=$(bash "$here/versions.sh" --tag "$part")
 newest=$(bash "$here/versions.sh" --newest "$part")
@@ -65,7 +55,7 @@ fi
 state=$(bash "$here/published.sh" github-release "$GITHUB_REPOSITORY" "$tag")
 if [[ $state == published ]]; then ok "the release $tag already exists; nothing to do"; exit 0; fi
 for f in ${files[@]+"${files[@]}"}; do [[ -f $f ]] || die "$f does not exist, so the release would ship without it"; done
-release_fresh_gate
+release_require_checkout
 
 notes=$(mktemp); trap 'rm -f "$notes"' EXIT
 if [[ -n $changelog ]] || (( $(bash "$here/versions.sh" --parts | wc -l) == 1 )); then

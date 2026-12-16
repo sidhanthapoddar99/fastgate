@@ -46,12 +46,12 @@ These bind every agent on every change.
 | Gate ladder | `lint typecheck test check` |
 | Optional pieces added | none |
 | Package stage | published program: prebuilt binaries on GitHub Releases; `publish = false` for crates.io |
-| CI and releases | `.github/workflows/release-fastgate.yml`, part `fastgate`: a version tag `v<x.y.z>` builds six systems, tries each file on its own kind of machine and publishes the OS groups whose files all passed; `v<x.y.z>-<name>` does the same and publishes nothing. Nothing else starts a build. `install.sh` at the root installs a release. `scripts/release/try-binary.sh` is the try |
+| CI and releases | `.github/workflows/release-fastgate.yml`, part `fastgate`: a version tag `v<x.y.z>` builds six systems, tries each file on its own kind of machine, runs the whole gate beside them in read-only jobs and, once it passed, publishes the OS groups whose files all passed; `v<x.y.z>-<name>` does the same and publishes nothing. Nothing else starts a build. `install.sh` installs a release. `scripts/release/try-binary.sh` is the try |
 | Versioned parts | `fastgate` from `fastgate/VERSION`. The CLI and libraries keep Cargo version `0.0.0`. Release builds embed the product version. Dev and test binaries look it up at runtime. A version raise keeps their bytes. |
 | Licence | MIT: `LICENSE` at the root, `license` in the workspace |
 | Docs home | `../fastgate-docs/`, its own unpublished repo beside this one: the agent-ks tracker, committed on its `main` |
 | Sibling repos | none |
-| Test runner | `ctl test` runs `cargo test --workspace --locked --no-fail-fast` under the template memory lid, including doctests. |
+| Test runner | `ctl test` runs `cargo test --workspace --locked --no-fail-fast` under the template memory lid, including doctests; `--only` and `--skip` narrow it by test name. |
 | Benchmarks | `ctl aws` runs `scripts/bench/` on AWS servers tagged `project=fastgate`: one, or several side by side, each with a name. Private projects stay in the folder `BENCH_PRIVATE_DIR` names, never in this repo, because it may be published. |
 | State machines | the explicit form is an enum with one move function; every allowed move goes through it, with a test for each move |
 | Gate selection | The app owns its Cargo workspace and Rust suites. Licences, `fastgate/VERSION` and skill prose reach only the check rung. Skill templates reach the app because its tests read them. Paths with no owner run the full ladder. |
@@ -177,4 +177,4 @@ A review pass is a check by a second party, a person or another model, on a froz
 
 ## Escalation
 
-For any structural decision this brief does not cover, or when a rule here looks wrong, load the `project-setup` skill and follow it. Do not improvise a pattern inline, because a pattern with no home cannot be found by the next agent. The `project-testing` skill's `references/04_review.md` is the full catalogue of review passes.
+For any structural decision this brief does not cover, or when a rule here looks wrong, load the `project-setup` skill and follow it. Do not improvise a pattern inline, because a pattern with no home cannot be found by the next agent.

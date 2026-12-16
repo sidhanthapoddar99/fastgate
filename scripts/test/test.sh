@@ -10,8 +10,9 @@ usage() { print_help "gate test" "Run the app test suites." \
 'gate test [app…] [-q]
   ctl gate test <app> [-q] -- <filter>
   ctl gate test --changed [ref] [--dry-run] [-q]
+  ctl gate test [app…] (--only <filter> | --skip <filter>)… [-q]
   ctl gate test -h' \
-"Targets  (no app or `all`: every suite below whose folder exists)
+"Targets  (no app or 'all': every suite below whose folder exists)
 $(gate_target_help test)
 
 Tests by ecosystem and their name filters
@@ -23,6 +24,10 @@ With no app, the command takes the ladder lock. Named and changed runs can run a
 Options
   --changed [ref] select suites reached by uncommitted changes, or by changes since ref
   --dry-run       with --changed, list the selected targets
+  --only FILTER   run only the tests whose names hold FILTER, in every test program and doctest of
+                  each suite; give it again to add a filter
+  --skip FILTER   leave out the tests whose names hold FILTER; give it again to leave out more. The
+                  release workflow cuts the test rung into parts with these two
   -q, --quiet     show counts on success and full output on failure
   -h, --help      show this help
 
@@ -31,7 +36,7 @@ shell wins over .env. ctl gate --help lists them."; }
 
 is_help "${1:-}" && { usage; exit 0; }
 test_args=("$@")
-names=() changed=0 ref="" dry=0 name_filter=""
+names=() changed=0 ref="" dry=0 name_filter="" only=() skip=()
 while (( $# )); do
   case "$1" in
     --changed)
@@ -42,6 +47,10 @@ while (( $# )); do
         ref=$2; shift
       fi ;;
     --dry-run) dry=1 ;;
+    --only|--skip)
+      [[ -n ${2:-} && $2 != -* ]] || die "$1 needs a test name filter that does not start with -"
+      if [[ $1 == --only ]]; then only+=("$2"); else skip+=("$2"); fi
+      shift ;;
     -h|--help) usage; exit 0 ;;
     --)
       [[ $# == 2 && -n $2 ]] || die "give one nonempty test name filter after --"
@@ -55,6 +64,9 @@ if [[ -n $name_filter ]]; then
   [[ ${#names[@]} == 1 && ${names[0]} != all && $changed == 0 ]] || die "a test name filter needs one named app"
 fi
 (( ! dry || changed )) || die "--dry-run needs --changed"
+if (( ${#only[@]} + ${#skip[@]} )); then
+  [[ -z $name_filter && $changed == 0 ]] || die "--only and --skip narrow every suite; give no -- filter and no --changed"
+fi
 if (( changed )); then
   (( ${#names[@]} == 0 )) || die "--changed selects the test targets; give no app names"
   source "$CTL_ROOT/scripts/gate/_changed.sh"
@@ -99,11 +111,18 @@ run_filtered_suite() (
   return "$result"
 )
 
-# run_suite <cargo test command…> — run it, narrowed to the name filter when one was given
+# run_suite <cargo test command…> — run it, narrowed to the name filter or to --only and --skip.
+# libtest runs a test whose name holds one of the --only filters, or any test when there is none,
+# and leaves out every test whose name holds a --skip filter, in each test program and doctest.
 run_suite() {
-  if [[ -z $name_filter ]]; then "$@"; return; fi
-  if [[ $name_filter == -* ]]; then set -- "$@" -- -- "$name_filter"
-  else set -- "$@" "$name_filter"; fi
+  local filter args=()
+  if [[ -n $name_filter ]]; then
+    if [[ $name_filter == -* ]]; then set -- "$@" -- -- "$name_filter"
+    else set -- "$@" "$name_filter"; fi
+  elif (( ${#only[@]} + ${#skip[@]} )); then
+    for filter in ${skip[@]+"${skip[@]}"}; do args+=(--skip "$filter"); done
+    set -- "$@" -- ${only[@]+"${only[@]}"} ${args[@]+"${args[@]}"}
+  else "$@"; return; fi
   run_filtered_suite '^test result: ok\. [1-9][0-9]* passed;' "$@"
 }
 
@@ -125,6 +144,8 @@ done
 if (( rc != 0 )); then err "tests failed"; (( ${#not_run[@]} )) && err "could not run either: ${not_run[*]} (named above)"
 elif (( ${#not_run[@]} )); then
   err "could not run: ${not_run[*]} — nothing was proved there (named above); $ran other suite(s) passed"; rc=3
+elif (( ran == 0 && ${#only[@]} + ${#skip[@]} )); then
+  err "no suite ran, so the filtered run proved nothing"; rc=3
 elif (( ran == 0 )); then warn "no suite ran — nothing proved; the rung passes until the first test lands"
 else ok "tests passed — $ran suite(s) ran"; fi
 exit $rc

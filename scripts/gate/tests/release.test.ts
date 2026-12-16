@@ -259,3 +259,153 @@ test("a file the six systems do not name stops the sorting", async () => {
   expect(done.code).toBe(1);
   expect(done.err).toContain("is not a file of the six systems");
 });
+
+// The release workflow's gate: every rung on every tag, in jobs that hold no write token, before publish.
+type Shard = { shard: string; tests: string };
+const workflow = Bun.YAML.parse(await Bun.file(join(root, ".github/workflows/release-fastgate.yml")).text()) as {
+  jobs: Record<string, { needs?: string | string[]; if?: string; permissions?: Record<string, string>; steps: { run?: string; env?: Record<string, string>; with?: Record<string, string> }[]; strategy?: { matrix: { include: Shard[] } } }>;
+};
+const GATE_JOBS = ["gate-static", "gate-tests", "gate"];
+const needs = (job: string) => [workflow.jobs[job].needs ?? []].flat();
+const SHARDS = workflow.jobs["gate-tests"].strategy!.matrix.include;
+const words = (shard: Shard) => shard.tests.trim().split(/\s+/);
+
+test("the gate jobs run on every tag, a test tag too, and start beside the builds", () => {
+  for (const job of GATE_JOBS) {
+    expect(workflow.jobs[job]).toBeDefined();
+    expect(workflow.jobs[job].if ?? "").not.toContain("ref_name");
+  }
+  for (const job of ["gate-static", "gate-tests"]) expect(needs(job)).toEqual(["plan"]);
+  expect(needs("gate")).toEqual(["gate-static", "gate-tests"]);
+});
+
+test("publish needs every gate job, and a gate that did not pass ships nothing", () => {
+  expect(needs("publish")).toContain("gate");
+  expect(workflow.jobs.publish.if).toContain("needs.gate.result == 'success'");
+  const text = JSON.stringify(workflow.jobs.publish);
+  expect(text).not.toContain("ctl gate");
+  expect(text).not.toContain("gate-part.sh");
+});
+
+test("the gate jobs can only read, and no token or secret reaches them", () => {
+  for (const job of GATE_JOBS) {
+    expect(workflow.jobs[job].permissions).toEqual({ contents: "read" });
+    const text = JSON.stringify(workflow.jobs[job]);
+    for (const word of ["secrets.", "github.token", "GH_TOKEN", "GITHUB_TOKEN"]) expect(text).not.toContain(word);
+  }
+});
+
+test("the gate jobs cover every rung the ladder lists", async () => {
+  const all = await readFile(join(root, "scripts/gate/all.sh"), "utf8");
+  const rungs = all.match(/^RUNGS=\(([^)]*)\)/m)![1].trim().split(/\s+/);
+  const runs = GATE_JOBS.flatMap((job) => workflow.jobs[job].steps.map((s) => s.run ?? "")).join("\n");
+  const statics = runs.match(/gate-part\.sh ((?:lint|typecheck|check| )+)/)![1].trim().split(/\s+/);
+  const covered = new Set([...statics, ...(runs.includes("gate-part.sh test ") ? ["test"] : [])]);
+  expect([...covered].sort()).toEqual([...rungs].sort());
+});
+
+// A named shard runs the tests whose names hold one of its --only filters; rest skips every such
+// filter. A skip no shard runs would leave its tests unrun, and a filter rest does not skip would run
+// its tests twice, so the two lists must be the same.
+test("rest skips exactly the filters the named shards run, and every shard has filters of one kind", () => {
+  const names = SHARDS.map((s) => s.shard);
+  expect(new Set(names).size).toBe(names.length);
+  expect(names.filter((n) => n === "rest")).toEqual(["rest"]);
+  const pairs = (shard: Shard) => {
+    const w = words(shard);
+    expect(w.length % 2).toBe(0);
+    return Array.from({ length: w.length / 2 }, (_, i) => [w[2 * i], w[2 * i + 1]]);
+  };
+  const filters: string[] = [];
+  for (const shard of SHARDS.filter((s) => s.shard !== "rest")) {
+    for (const [flag, filter] of pairs(shard)) {
+      expect(flag).toBe("--only");
+      expect(filter).not.toStartWith("-");
+      filters.push(filter);
+    }
+    expect(pairs(shard).length).toBeGreaterThan(0);
+  }
+  expect(new Set(filters).size).toBe(filters.length);
+  const rest = pairs(SHARDS.find((s) => s.shard === "rest")!);
+  for (const [flag] of rest) expect(flag).toBe("--skip");
+  expect(rest.map(([, skip]) => skip).sort()).toEqual([...filters].sort());
+});
+
+test("the test shards install the pinned toolchain, and tee keeps a failing gate red", () => {
+  const steps = workflow.jobs["gate-tests"].steps;
+  expect(steps.some((s) => (s.run ?? "").trim() === "rustup toolchain install")).toBe(true);
+  for (const job of ["gate-static", "gate-tests"]) {
+    const tees = workflow.jobs[job].steps.filter((s) => (s.run ?? "").includes("| tee"));
+    expect(tees.length).toBe(1);
+    for (const s of tees) expect(s.run!).toContain("set -o pipefail");
+  }
+});
+
+// ctl gate test --only and --skip against a stand-in for cargo, which prints the arguments it got and
+// one libtest result line with $FAKE_PASSED passing tests. GATE_LID stands for the inner half of a
+// lidded run, so no systemd scope or ladder lock is taken here.
+const FAKE_CARGO = `#!/usr/bin/env bash
+printf 'cargo-args:'; printf ' [%s]' "$@"; printf '\\n'
+printf 'test result: ok. %s passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\\n' "$FAKE_PASSED"
+`;
+
+async function fake_test(args: string[], passed = 1) {
+  const bin = await mkdtemp(join(fixture, "cargo-"));
+  await writeFile(join(bin, "cargo"), FAKE_CARGO, { mode: 0o755 });
+  const done = Bun.spawnSync(["bash", "scripts/test/test.sh", ...args], { cwd: root,
+    env: { PATH: `${bin}:${process.env.PATH}`, HOME: process.env.HOME!, GATE_LID: "4096", FAKE_PASSED: String(passed) } });
+  return { code: done.exitCode, out: done.stdout.toString() + done.stderr.toString() };
+}
+
+test("a shard's filters reach libtest as filters and skips after cargo's own flags", async () => {
+  const done = await fake_test(["--only", "a::", "--only", "b::", "--skip", "a::slow"]);
+  expect(done.out).toContain("cargo-args: [test] [--workspace] [--locked] [--no-fail-fast] [--] [a::] [b::] [--skip] [a::slow]");
+  expect(done.code).toBe(0);
+  for (const shard of SHARDS) {
+    const each = await fake_test(words(shard));
+    expect(each.out).toContain(`[--no-fail-fast] [--] ${words(shard).filter((w) => w !== "--only").map((w) => `[${w}]`).join(" ")}`);
+    expect(each.code).toBe(0);
+  }
+});
+
+test("a filtered run with no passing test fails, and so do a filter that looks like a flag and one beside --changed", async () => {
+  const empty = await fake_test(["--skip", "a::"], 0);
+  expect(empty.out).toContain("matched no passing test");
+  expect(empty.code).toBe(1);
+  const flag = await fake_test(["--only", "--skip"]);
+  expect(flag.out).toContain("--only needs a test name filter that does not start with -");
+  expect(flag.code).not.toBe(0);
+  const changed = await fake_test(["--only", "a::", "--changed"]);
+  expect(changed.out).toContain("--only and --skip narrow every suite");
+  expect(changed.code).not.toBe(0);
+});
+
+// The shards rest on libtest: under `-- <filters>` a test runs when its name holds one of them, and
+// under `-- --skip <filter>…` when it holds none, in unit tests, integration tests and doctests alike,
+// whatever libtest prints after a name. A workspace with each kind shows that the shards' union is
+// the whole run.
+test("named shards and rest together run every test of a real workspace once, doctests included", async () => {
+  const ws = await mkdtemp(join(fixture, "ws-"));
+  await mkdir(join(ws, "a/src"), { recursive: true });
+  await mkdir(join(ws, "a/tests"), { recursive: true });
+  await writeFile(join(ws, "Cargo.toml"), '[workspace]\nmembers = ["a"]\nresolver = "3"\n');
+  await writeFile(join(ws, "a/Cargo.toml"), '[package]\nname = "a"\nversion = "0.1.0"\nedition = "2024"\n');
+  await writeFile(join(ws, "a/src/lib.rs"), [
+    "/// ```", "/// assert_eq!(a::add(1, 2), 3);", "/// ```", "pub fn add(x: i32, y: i32) -> i32 { x + y }",
+    "pub mod runners {", "    /// ```compile_fail", '    /// let x: i32 = "no";', "    /// ```", "    pub fn go() {}",
+    "    #[cfg(test)] mod tests { #[test] fn one() {} #[test] #[should_panic] fn panics() { panic!() } }", "}",
+    "pub mod execution { #[cfg(test)] mod tests { #[test] fn two() {} #[test] #[ignore] fn slow() {} } }", ""].join("\n"));
+  await writeFile(join(ws, "a/tests/it.rs"), "mod runners { #[test] fn three() {} }\nmod analysis { #[test] fn four() {} }\n");
+  const ran = (args: string[]) => {
+    const done = Bun.spawnSync(["cargo", "test", "--workspace", "--no-fail-fast", "--", ...args],
+      { cwd: ws, env: { ...process.env, CARGO_TARGET_DIR: join(ws, "target"), CARGO_TERM_COLOR: "never" } });
+    expect(done.exitCode).toBe(0);
+    return [...done.stdout.toString().matchAll(/^test (.+) \.\.\. ok$/gm)].map((m) => m[1]);
+  };
+  const whole = ran([]);
+  expect(whole.length).toBe(7);
+  const named = [["runners::"], ["execution::"]];
+  const parts = [...named.map((filters) => ran(filters)), ran(named.flat().flatMap((f) => ["--skip", f]))];
+  for (const part of parts) expect(part.length).toBeGreaterThan(0);
+  expect(parts.flat().sort()).toEqual([...whole].sort());
+}, 180_000);
