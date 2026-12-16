@@ -7,6 +7,7 @@ The live view and setup, rebuilt. No config change: a 0.3.0 config loads as it i
 - `fastgate setup` runs in pages, with a slider for an amount set by hand, memory counted against the whole machine, and old Rust builds kept by days and copies. Stored passes can be turned off there. Its last page opens the live view.
 - The installer shows its download, and never asks an agent anything.
 - The live view (`fastgate tui`) has a Settings section where every setting can be read and changed: what is in force, Global (General, Test, Resources, Storage, Remote, Experimental and one page per language), Project and Project local (boundaries, targets, rules, and the project's config files, each opened read-only), and Integrations. A setting opens in a centred box over a dimmed page.
+- A setting opens in a large box that scales with the window, and its options, bars and sliders scale with it. `fastgate setup` takes the same roomier pages where the window has room.
 - A boundary's settings file (`.fastgate/boundaries/<name>/settings`) is written and read as the project's own.
 - The live view takes the mouse: clicks select pages and rows, and the wheel scrolls. A Details section shows the selected run, with its time even when it failed. Analytics' tabs are chips, and the machine panel reads fastgate, in use and total.
 

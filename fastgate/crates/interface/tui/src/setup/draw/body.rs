@@ -22,7 +22,7 @@ pub(super) fn lines(
                 .map(|w| welcome(w, theme, width, room))
                 .unwrap_or_default(),
         ),
-        Page::Choice(at) => choice(&form.choices[at], theme, width),
+        Page::Choice(at) => fitted(&form.choices[at], theme, width, room, true),
         Page::Review => untagged(review(form, plan, theme, width)),
         Page::Done => untagged(sections(form.done(), theme, width)),
     };
@@ -37,10 +37,41 @@ pub(crate) fn choice_page(
     width: usize,
     room: usize,
 ) -> (Vec<Line<'static>>, Vec<Option<usize>>) {
-    let (mut lines, mut tags) = self::choice(choice, theme, width);
-    lines.remove(0);
-    tags.remove(0);
+    let (lines, tags) = fitted(choice, theme, width, room, false);
     scrolled(lines, tags, room)
+}
+
+/// A choice's page with air between its options and its bars where `room` rows hold that, else
+/// close together. Without its title, a page with air starts on a blank line in its place.
+fn fitted(
+    choice: &Choice,
+    theme: &Theme,
+    width: usize,
+    room: usize,
+    titled: bool,
+) -> (Vec<Line<'static>>, Vec<Option<usize>>) {
+    let page = |choice: &Choice, airy: bool| {
+        let (mut lines, mut tags) = self::choice(choice, theme, width, airy);
+        match (titled, airy) {
+            (true, _) => {}
+            (false, true) => lines[0] = Line::default(),
+            (false, false) => {
+                lines.remove(0);
+                tags.remove(0);
+            }
+        }
+        (lines, tags)
+    };
+    // The tallest of the options decides, so a move between them never changes the spacing.
+    let tall = |picked| {
+        let choice = Choice {
+            picked,
+            ..choice.clone()
+        };
+        page(&choice, true).0.len()
+    };
+    let airy = rows(choice).iter().all(|row| tall(row.shown) <= room);
+    page(choice, airy)
 }
 
 /// The `room` rows that show the options whole, from the top where they fit.
@@ -128,6 +159,7 @@ fn choice(
     choice: &Choice,
     theme: &Theme,
     width: usize,
+    airy: bool,
 ) -> (Vec<Line<'static>>, Vec<Option<usize>>) {
     let text_width = width.saturating_sub(2 * MARGIN.len());
     let mut out = vec![Line::from(vec![
@@ -144,7 +176,13 @@ fn choice(
     }
     out.push(Line::default());
     let mut tags = vec![None; out.len()];
+    let mut above = None;
     for (line, option) in options(choice, theme, width) {
+        if airy && above.is_some_and(|above| above != option) {
+            out.push(Line::default());
+            tags.push(None);
+        }
+        above = Some(option);
         out.push(line);
         tags.push(Some(option));
     }
@@ -155,17 +193,18 @@ fn choice(
         picked
             .sketch
             .as_ref()
-            .map(|s| sketch::lines(s, theme, text_width))
+            .map(|s| sketch::lines(s, theme, text_width, airy))
             .unwrap_or_default()
     };
     if !drawn.is_empty() {
-        out.push(Line::default());
+        out.extend(vec![Line::default(); 1 + usize::from(airy)]);
         out.extend(wrap(&choice.shows, text_width).into_iter().map(|part| {
             Line::from(vec![
                 Span::raw(MARGIN),
                 Span::styled(part, theme.style(Role::Dim)),
             ])
         }));
+        out.extend(airy.then(Line::default));
         out.extend(drawn);
     }
     tags.resize(out.len(), None);

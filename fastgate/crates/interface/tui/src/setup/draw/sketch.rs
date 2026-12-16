@@ -6,22 +6,26 @@ use crate::theme::{Role, Theme};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
-/// The most cells a meter has; a whole of more units is scaled to it.
-const CELLS: u64 = 48;
-/// The most cells a slider's track has.
-const TRACK: usize = 32;
+/// The most cells a bar has, so its words stay near it on a very wide screen. A bar takes what
+/// its page leaves, so it grows with the window, and every page's bars are as wide.
+const CELLS: usize = 120;
 
-pub(super) fn lines(sketch: &Sketch, theme: &Theme, width: usize) -> Vec<Line<'static>> {
+pub(super) fn lines(
+    sketch: &Sketch,
+    theme: &Theme,
+    width: usize,
+    airy: bool,
+) -> Vec<Line<'static>> {
     match sketch {
-        Sketch::Meter(meter) => self::meter(meter, theme),
+        Sketch::Meter(meter) => self::meter(meter, theme, width, airy),
         Sketch::Lines(lines) => sample(lines, theme, width),
-        Sketch::Chart(lanes) => chart(lanes, theme, width),
+        Sketch::Chart(lanes) => chart(lanes, theme, width, airy),
     }
 }
 
 /// Each lane's bar on one time scale, its label on the left and its note on the right, and a key
 /// under them. Each kind has its own sign, so the chart reads without colour.
-fn chart(lanes: &[Lane], theme: &Theme, width: usize) -> Vec<Line<'static>> {
+fn chart(lanes: &[Lane], theme: &Theme, width: usize, airy: bool) -> Vec<Line<'static>> {
     let widest = |text: fn(&Lane) -> &str| {
         lanes
             .iter()
@@ -39,12 +43,13 @@ fn chart(lanes: &[Lane], theme: &Theme, width: usize) -> Vec<Line<'static>> {
             .max(1),
         cells: width
             .saturating_sub(MARGIN.len() + label_width + note_width + 6)
-            .clamp(10, 60) as u64,
+            .clamp(10, CELLS) as u64,
     };
-    let mut out: Vec<Line<'static>> = lanes
-        .iter()
-        .map(|lane| self::lane(lane, label_width, scale, theme))
-        .collect();
+    let mut out = Vec::new();
+    for lane in lanes {
+        out.push(self::lane(lane, label_width, scale, theme));
+        out.extend(airy.then(Line::default));
+    }
     out.push(key(label_width, theme));
     out
 }
@@ -116,13 +121,19 @@ fn bar(theme: &Theme, plain: &'static str) -> &'static str {
     if theme.is_plain() { plain } else { "▆" }
 }
 
+/// The sign of a part on one line of a tall bar: `colour` where colour tells the parts apart, else
+/// the part's own.
+fn sign_of<'a>(theme: &Theme, colour: &'a str, plain: &'a str) -> &'a str {
+    if theme.is_plain() { plain } else { colour }
+}
+
 /// One cell for each unit, such as a core, where they fit, and a word for each part under it.
-fn meter(meter: &Meter, theme: &Theme) -> Vec<Line<'static>> {
+fn meter(meter: &Meter, theme: &Theme, width: usize, airy: bool) -> Vec<Line<'static>> {
     if meter.whole == 0 {
         return Vec::new();
     }
-    // Every meter is as wide as every other; a part that is there gets a cell.
-    let cells = CELLS;
+    // A part that is there gets a cell.
+    let cells = width.saturating_sub(MARGIN.len()).clamp(10, CELLS) as u64;
     let cell = |n: u64| (n.min(meter.whole) * cells + meter.whole / 2) / meter.whole;
     let filled = cell(meter.filled).max(u64::from(meter.filled > 0));
     let taken = cell(meter.filled + meter.taken)
@@ -143,21 +154,27 @@ fn meter(meter: &Meter, theme: &Theme) -> Vec<Line<'static>> {
         key.push(Span::styled(format!("{} ", bar(theme, "▓")), busy));
         key.push(Span::styled(meter.taken_is.clone(), theme.style(Role::Dim)));
     }
-    key.push(Span::raw("    "));
-    key.push(Span::styled(format!("{} ", bar(theme, "░")), rest));
-    key.push(Span::styled(meter.rest_is.clone(), theme.style(Role::Dim)));
-    vec![
+    if !meter.rest_is.is_empty() {
+        key.push(Span::raw("    "));
+        key.push(Span::styled(format!("{} ", bar(theme, "░")), rest));
+        key.push(Span::styled(meter.rest_is.clone(), theme.style(Role::Dim)));
+    }
+    let drawn = |sign: &str| {
         Line::from(vec![
             Span::raw(MARGIN.repeat(2)),
-            Span::styled(bar(theme, "█").repeat(to(filled)), full),
-            Span::styled(bar(theme, "▓").repeat(to(taken)), busy),
+            Span::styled(sign_of(theme, sign, "█").repeat(to(filled)), full),
+            Span::styled(sign_of(theme, sign, "▓").repeat(to(taken)), busy),
             Span::styled(
-                bar(theme, "░").repeat(to(cells.saturating_sub(filled + taken))),
+                sign_of(theme, sign, "░").repeat(to(cells.saturating_sub(filled + taken))),
                 rest,
             ),
-        ]),
-        Line::from(key),
-    ]
+        ])
+    };
+    // With air around it the bar is two lines tall and stands apart from its words.
+    match airy {
+        true => vec![drawn("█"), drawn("▆"), Line::default(), Line::from(key)],
+        false => vec![drawn("▆"), Line::from(key)],
+    }
 }
 
 /// Where the picked option stands in its row: the first option, a knob on a track, the last.
@@ -171,7 +188,7 @@ pub(super) fn slider(
     let (first, last) = choice.row_of(choice.picked);
     let (least, most) = (&choice.options[first].label, &choice.options[last].label);
     let words = least.chars().count() + most.chars().count() + 4;
-    let track = room.checked_sub(words).filter(|n| *n >= 8)?.min(TRACK);
+    let track = room.checked_sub(words).filter(|n| *n >= 8)?.min(CELLS);
     let steps = (last - first).max(1);
     let at = ((choice.picked - first) * (track - 1) + steps / 2) / steps;
     let dim = theme.style(Role::Dim);

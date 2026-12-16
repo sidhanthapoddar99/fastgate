@@ -9,12 +9,38 @@ use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
 use ratatui::text::Line;
 
-/// The widest a box gets, so a line stays easy to read on a wide window.
-const MOST: u16 = 110;
-/// The share of the page's width the box takes, in percent.
-const WIDE: u16 = 80;
-/// The share of the page's height the box may take at most, in percent.
-const TALL: u16 = 85;
+/// How one side of the box follows the page's: a share of it in percent, between a least and a
+/// most number of cells, and never more than the page has.
+struct Side {
+    share: u16,
+    least: u16,
+    most: u16,
+}
+
+impl Side {
+    fn of(&self, page: u16) -> u16 {
+        let share = u32::from(page) * u32::from(self.share) / 100;
+        let share = u16::try_from(share).unwrap_or(u16::MAX);
+        share.clamp(self.least, self.most).min(page)
+    }
+}
+
+/// At most so wide that a line stays easy to read.
+const WIDTH: Side = Side {
+    share: 92,
+    least: 72,
+    most: 170,
+};
+const HEIGHT: Side = Side {
+    share: 58,
+    least: 20,
+    most: 54,
+};
+/// What a box with more lines than [`HEIGHT`] gives it may grow to.
+const GROWN: Side = Side {
+    share: 94,
+    ..HEIGHT
+};
 /// The rows inside under its lines: a blank one, then the keys.
 const FOOT: u16 = 2;
 
@@ -28,9 +54,7 @@ pub(crate) struct Popup {
 
 /// The box's whole width over `over`, edges included.
 fn outer(over: Rect) -> u16 {
-    (over.width * WIDE / 100)
-        .min(MOST)
-        .max(SIDES.min(over.width))
+    WIDTH.of(over.width)
 }
 
 /// The cells inside a box over `over`, for its lines.
@@ -40,15 +64,16 @@ pub(crate) fn width(over: Rect) -> u16 {
 
 /// The most rows of lines a box over `over` holds.
 pub(crate) fn room(over: Rect) -> u16 {
-    (over.height * TALL / 100).saturating_sub(EDGES + FOOT)
+    GROWN.of(over.height).saturating_sub(EDGES + FOOT)
 }
 
-/// Where the box of `lines` rows stands over `over`: as tall as its lines need, up to its most,
-/// and in the middle both ways.
+/// Where the box of `lines` rows stands over `over`: scaled with it, taller where its lines need
+/// that, and in the middle both ways.
 pub(crate) fn area(over: Rect, lines: usize) -> Rect {
     let width = outer(over);
     let lines = u16::try_from(lines).unwrap_or(u16::MAX).min(room(over));
-    let height = (lines + EDGES + FOOT).min(over.height);
+    let height = HEIGHT.of(over.height).max(lines + EDGES + FOOT);
+    let height = height.min(over.height);
     Rect::new(
         over.x + over.width.saturating_sub(width) / 2,
         over.y + over.height.saturating_sub(height) / 2,
@@ -113,21 +138,30 @@ mod tests {
         let (top, bottom) = (area.y - over.y, over.bottom() - area.bottom());
         assert!(left.abs_diff(right) <= 1, "{size:?}: {left} | {right}");
         assert!(top.abs_diff(bottom) <= 1, "{size:?}: {top} over {bottom}");
-        assert_eq!(area.width, (over.width * 80 / 100).min(110), "{size:?}");
-        assert!(area.height <= over.height * 85 / 100, "{size:?}: {area:?}");
         (over, area)
     }
 
     #[test]
-    fn the_box_stands_in_the_middle_of_the_page_at_120_by_40_and_200_by_60() {
-        for size in [(120, 40), (200, 60)] {
+    fn the_box_scales_with_the_page_between_its_least_and_its_most_in_the_middle_of_it() {
+        for size in [(80, 24), (120, 40), (135, 65), (200, 60)] {
             let (_, long) = centred(size, 500);
-            let (_, short) = centred(size, 3);
-            assert_eq!(short.height, 3 + EDGES + FOOT, "as tall as its lines");
-            assert!(long.height > short.height, "a long one grows to its most");
+            let (over, short) = centred(size, 3);
+            assert_eq!(short.width, long.width, "{size:?}: one width for every box");
+            assert!(long.height >= short.height, "{size:?}: a long one grows");
+            for area in [short, long] {
+                assert_eq!(area, area.intersection(over), "{size:?}: on the page");
+                assert!((WIDTH.least.min(over.width)..=WIDTH.most).contains(&area.width));
+                assert!((HEIGHT.least.min(over.height)..=HEIGHT.most).contains(&area.height));
+            }
         }
-        let (over, wide) = centred((200, 60), 10);
-        assert_eq!(wide.width, MOST, "at most {MOST} cells on {over:?}");
+        // Between the two it is the page's share, so a larger window has a larger box.
+        let sides = |size| (centred(size, 3).1.width, centred(size, 3).1.height);
+        let (small, large) = (sides((120, 40)), sides((180, 60)));
+        assert!(
+            small.0 < large.0 && small.1 < large.1,
+            "{small:?} {large:?}"
+        );
+        assert_eq!(sides((400, 200)), (WIDTH.most, HEIGHT.most));
     }
 
     #[test]
