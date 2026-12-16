@@ -12,12 +12,14 @@
 
 mod migrate;
 pub(crate) mod peek;
+mod stamp;
 
 pub(crate) use migrate::{
     ASKED_SCHEMA, CASE_KEYS_SCHEMA, CASE_SETS_SCHEMA, COMMANDS_SCHEMA, COMPLETION_SCHEMA,
     KEYED_CASE_ROWS, NATIVE_TIMINGS_SCHEMA, SAVED_SCHEMA, STARTER_SCHEMA, TIMINGS_SCHEMA,
 };
 pub use migrate::{MIGRATIONS, Migration, OLDEST_KEY, Schema, check_usable, schema as read_schema};
+pub use stamp::StoreStamp;
 
 use fastgate_base::fs::regular::{self, Refused};
 use fastgate_diag::{Diagnostic, Location, codes::home as code};

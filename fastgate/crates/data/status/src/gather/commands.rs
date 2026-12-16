@@ -3,7 +3,8 @@
 use super::disks::Kept;
 use crate::doc::{Commands, Part};
 use crate::read::commands::{Read, read};
-use crate::stored::{Stamp, Stored};
+use crate::stored::Stored;
+use fastgate_analytics::store::StoreStamp;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -19,7 +20,7 @@ impl Reader {
     pub(super) fn refresh(
         &mut self,
         home: &Path,
-        stamp: Stamp,
+        stamp: Option<StoreStamp>,
         (now, at_ms): (Instant, u64),
         every: Duration,
     ) {
@@ -30,7 +31,7 @@ impl Reader {
             i64::try_from(at_ms)
                 .is_ok_and(|at_ms| !(today.starts_ms..today.ends_ms).contains(&at_ms))
         });
-        if new_day || !Stored::stands(self.0.as_ref(), &stamp, now, every) {
+        if new_day || !Stored::stands(self.0.as_ref(), stamp, now, every) {
             self.0 = Some(Stored::read(home, stamp, now, |r| read(r, at_ms)));
         }
     }
