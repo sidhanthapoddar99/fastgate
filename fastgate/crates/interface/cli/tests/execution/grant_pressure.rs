@@ -1,6 +1,7 @@
 //! A real job can outgrow its admission forecast without being throttled or rerun.
 
 use crate::common::{LIGHT_JOBS, Sample, code, stdout};
+use fastgate_queue::history::{Measured, estimate};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf};
 
@@ -39,6 +40,7 @@ import os
 import signal
 import subprocess
 import sys
+from contextlib import ExitStack
 from pathlib import Path
 
 path = Path("/sys/fs/cgroup" + Path("/proc/self/cgroup").read_text().split("::", 1)[1].strip())
@@ -50,13 +52,35 @@ for group in (path, *path.parents):
 else:
     raise RuntimeError("no job grant")
 size = int(Path("asked").read_text())
-if (size << 20) > int(limit) and len(sys.argv) == 1:
-    status = subprocess.run([
-        "/bin/bash", "quiet-oom.sh", str(group), limit,
-        sys.executable, __file__, "capped",
-    ], check=False).returncode
+# Split one over-cap allocation. A second fault can trigger another OOM before the
+# first victim releases its pages. Keep two smaller parts preferable to the wrapper.
+parts = 2
+part_mib = 64
+if len(sys.argv) > 1:
+    Path("/proc/self/oom_score_adj").write_text("1000")
+    if sys.argv[1] == "part":
+        held = bytearray(part_mib << 20)
+        print("ready", flush=True)
+        sys.stdin.read()
+        sys.exit(0)
+    size -= parts * part_mib
+elif (size << 20) > int(limit):
+    command = ["/bin/bash", "quiet-oom.sh", str(group), limit, sys.executable, __file__]
+    with ExitStack() as stack:
+        workers = []
+        for _ in range(parts):
+            worker = stack.enter_context(subprocess.Popen(
+                [*command, "part"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            ))
+            if worker.stdout.readline() != b"ready\n":
+                raise RuntimeError("a bounded allocator did not start")
+            workers.append(worker)
+        status = subprocess.run([*command, "capped"], check=False).returncode
     if status != -signal.SIGKILL:
         raise RuntimeError(f"the bounded allocator exited {status}, expected SIGKILL")
+    for worker in workers:
+        if worker.returncode not in (0, -signal.SIGKILL):
+            raise RuntimeError(f"an allocation part exited {worker.returncode}")
     Path("quiet-kill").touch()
     # Even a successful wrapper must be unjudged after the kernel killed its producer.
     sys.exit(0)
@@ -93,18 +117,9 @@ pub(super) fn grants(sample: &Sample) -> Vec<(u64, String)> {
         .collect()
 }
 
-fn measured_work_peaks(sample: &Sample) -> Vec<u64> {
-    measured_peaks(&work_history(sample))
-}
-
-fn measured_peaks(path: &std::path::Path) -> Vec<u64> {
-    let doc: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-    doc["runs"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|run| run["peak"].as_u64().unwrap())
-        .collect()
+fn measurements(path: &std::path::Path) -> Vec<Measured> {
+    let mut doc: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    serde_json::from_value(doc["runs"].take()).unwrap()
 }
 
 fn work_history(sample: &Sample) -> PathBuf {
@@ -177,7 +192,7 @@ command = ["sh", "-ec", "exec sh junit-fixture"]
     assert_eq!(code, 0, "{warm}");
     assert_eq!(warm["cases"]["passed"], 2, "{warm}");
     assert_eq!(granted_memory(&sample), 512 * MIB);
-    assert_eq!(measured_work_peaks(&sample).len(), 2);
+    assert_eq!(measurements(&work_history(&sample)).len(), 2);
 }
 
 #[test]
@@ -271,8 +286,11 @@ fn a_warm_job_can_exceed_its_admission_forecast_in_one_execution() {
     }
     let sample = warm_sample();
     let history = workload_history(&sample, "run_targets_");
-    assert_eq!(measured_peaks(&history).len(), 1);
-    fs::write(sample.dir.path().join("asked"), "320").unwrap();
+    let cold = measurements(&history);
+    assert_eq!(cold.len(), 1);
+    let forecast = estimate(&cold).unwrap().bounded_memory(COLD);
+    // Cross the forecast while leaving room for the peer, interpreter and tmpfs marker.
+    fs::write(sample.dir.path().join("asked"), "272").unwrap();
     let (doc, out) = sample.json(&["run", "work", "peer"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 2, "{doc}");
@@ -281,10 +299,14 @@ fn a_warm_job_can_exceed_its_admission_forecast_in_one_execution() {
         grants(&sample),
         [(COLD, "max".into()), (COLD, "max".into())]
     );
-    assert_eq!(measured_peaks(&history).len(), 2);
+    assert_eq!(measurements(&history).len(), 2);
     let allocated = fs::read_to_string(sample.dir.path().join("allocated")).unwrap();
     let current: u64 = allocated.lines().last().unwrap().parse().unwrap();
     assert!(current > 256 * MIB, "{allocated}");
+    assert!(
+        current > forecast,
+        "forecast {forecast}, allocated {allocated}"
+    );
 }
 
 #[test]
