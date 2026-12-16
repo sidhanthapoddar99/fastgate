@@ -290,26 +290,64 @@ fn match_glob(
     })
 }
 
-pub(in crate::config) fn names_path(
+/// An include or a folder glob, compiled once to say which paths it names.
+#[derive(Debug, Clone)]
+pub(in crate::config) enum Declared {
+    /// The one path a declaration with no wildcard names.
+    Path(PathBuf),
+    /// The fixed folder before the first wildcard, and the glob of the rest below it.
+    Glob { base: PathBuf, matcher: GlobMatcher },
+}
+
+/// Each declaration of a list compiled, or the error it gave, in the order written.
+pub(in crate::config) type Declarations = Vec<fastgate_diag::Result<Declared>>;
+
+/// Compiles `glob`, whose relative paths start at `root` and whose `~` is `home`.
+pub(in crate::config) fn declared(
     root: &Path,
     home: Option<&Path>,
-    declared: &Sourced<String>,
+    glob: &Sourced<String>,
+) -> fastgate_diag::Result<Declared> {
+    let bad = |why: String| Box::new(glob.diagnostic(&codes::config::BAD_INCLUDE, why));
+    let parts: Vec<_> = glob.value.split('/').collect();
+    let literal = parts.iter().take_while(|part| !path::is_glob(part)).count();
+    if literal == parts.len() {
+        let named = path::expand(root, home, &glob.value).map_err(|why| bad(why.into()))?;
+        return Ok(Declared::Path(named));
+    }
+    let base = glob_base(root, home, &glob.value, &parts[..literal], &bad)?;
+    let matcher = matcher(&parts[literal..], &bad)?;
+    Ok(Declared::Glob { base, matcher })
+}
+
+impl Declared {
+    /// Whether `path`, already joined to the project root, is one this declaration names, even
+    /// if it was deleted.
+    pub(in crate::config) fn names(&self, path: &Path) -> bool {
+        match self {
+            Self::Path(named) => named.as_path() == path,
+            Self::Glob { base, matcher } => path
+                .strip_prefix(base)
+                .is_ok_and(|rel| matcher.is_match(rel)),
+        }
+    }
+}
+
+/// Whether one of `declared` names `path`, already joined to the project root. The list is
+/// walked in order, and one that did not compile answers with its error when the walk reaches
+/// it, so a match before it still wins.
+pub(in crate::config) fn any_names(
+    declared: &[fastgate_diag::Result<Declared>],
     path: &Path,
 ) -> fastgate_diag::Result<bool> {
-    let bad = |why: String| Box::new(declared.diagnostic(&codes::config::BAD_INCLUDE, why));
-    let parts: Vec<_> = declared.value.split('/').collect();
-    let literal = parts.iter().take_while(|part| !path::is_glob(part)).count();
-    let path = root.join(path);
-    if literal == parts.len() {
-        return Ok(
-            path::expand(root, home, &declared.value).map_err(|why| bad(why.into()))? == path,
-        );
+    for entry in declared {
+        match entry {
+            Ok(one) if one.names(path) => return Ok(true),
+            Ok(_) => {}
+            Err(error) => return Err(error.clone()),
+        }
     }
-    let base = glob_base(root, home, &declared.value, &parts[..literal], &bad)?;
-    let pattern = matcher(&parts[literal..], &bad)?;
-    Ok(path
-        .strip_prefix(base)
-        .is_ok_and(|rel| pattern.is_match(rel)))
+    Ok(false)
 }
 
 fn matcher(

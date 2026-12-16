@@ -34,6 +34,7 @@ use crate::config::tree::merge::{Policy, merge};
 use fastgate_diag::Diagnostic;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 /// The project file's name.
 pub const PROJECT_FILE: &str = "fastgate.toml";
@@ -134,6 +135,8 @@ pub struct Loaded {
     pub includes: Vec<PathBuf>,
     /// The globs of the project's own folder; none when that folder is fastgate's home.
     folder_globs: Vec<Sourced<String>>,
+    /// `project.general.include` and `folder_globs` compiled against `root`, on first use.
+    declared: OnceLock<(include::Declarations, include::Declarations)>,
     /// Every config path consulted, including empty and missing optional files.
     pub consulted_files: BTreeMap<PathBuf, ConfigFile>,
     /// The directory listings and matches consulted by include globs, if any.
@@ -228,23 +231,33 @@ impl Loaded {
     /// Could a changed project-relative path belong to an include or to the project's folder, even
     /// if it was deleted?
     pub fn declares_include(&self, path: &Path) -> fastgate_diag::Result<bool> {
-        Ok(self.any_names(&self.project.general.include, path)? || self.folder_declares(path)?)
+        let (named, folder) = self.declarations();
+        let path = self.root.join(path);
+        Ok(include::any_names(named, &path)? || include::any_names(folder, &path)?)
     }
 
     /// Could a project-relative path be a config file of the project's own folder, even if it was
     /// deleted?
     pub fn folder_declares(&self, path: &Path) -> fastgate_diag::Result<bool> {
-        self.any_names(&self.folder_globs, path)
+        include::any_names(&self.declarations().1, &self.root.join(path))
     }
 
-    fn any_names(&self, globs: &[Sourced<String>], path: &Path) -> fastgate_diag::Result<bool> {
-        let user_home = std::env::home_dir();
-        for declared in globs {
-            if include::names_path(&self.root, user_home.as_deref(), declared, path)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
+    /// The include globs and the folder's, each compiled once, with the user's home read once.
+    fn declarations(&self) -> &(include::Declarations, include::Declarations) {
+        self.declared.get_or_init(|| {
+            let user_home = std::env::home_dir();
+            let home = user_home.as_deref();
+            let compile = |globs: &[Sourced<String>]| -> include::Declarations {
+                globs
+                    .iter()
+                    .map(|glob| include::declared(&self.root, home, glob))
+                    .collect()
+            };
+            (
+                compile(&self.project.general.include),
+                compile(&self.folder_globs),
+            )
+        })
     }
 
     /// The aggregate project's share and the checkout's independent cap, from their direct files.
@@ -306,6 +319,7 @@ pub fn load(options: &LoadOptions) -> Result<Loaded, Vec<Diagnostic>> {
         layers,
         includes,
         folder_globs,
+        declared: OnceLock::new(),
         consulted_files: found.files,
         include_globs: found.include_globs,
         contents: found.contents,

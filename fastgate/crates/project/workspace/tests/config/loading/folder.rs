@@ -2,6 +2,7 @@
 //! starts as.
 
 use crate::config::common::*;
+use fastgate_workspace::config::de::Sourced;
 use fastgate_workspace::config::{Find, LayerKind, LoadOptions, Loaded, load};
 use fastgate_workspace::select::SelectionKind;
 use std::path::Path;
@@ -45,6 +46,39 @@ fn a_folders_target_joins_without_an_include_and_runs_only_by_name() {
         ".fastgate/targets/deep/a.toml",
     ] {
         assert!(!l.declares_include(Path::new(path)).unwrap(), "{path}");
+    }
+}
+
+/// The includes are walked in order, then the folder's globs: a glob that cannot compile answers
+/// with its error only once the walk reaches it, so a match before it still wins.
+#[test]
+fn a_glob_that_cannot_compile_answers_where_the_walk_meets_it() {
+    let s = Setup::new(&[("fastgate.toml", TARGET)], &[]);
+    // A fresh load for each list, so nothing one list compiled serves the next.
+    let declares = |include: &[&str], path: &str| {
+        let mut l = s.load(&[], &[]).expect("loads");
+        l.project.general.include = include
+            .iter()
+            .enumerate()
+            .map(|(index, glob)| Sourced {
+                key: format!("general.include[{index}]"),
+                ..Sourced::default_value((*glob).to_owned())
+            })
+            .collect();
+        l.declares_include(Path::new(path))
+    };
+    let (good, bad) = ("conf/*.toml", "conf/[");
+    let first = declares(&[good, bad], "conf/a.toml");
+    assert!(first.expect("the match comes first"));
+    for (include, path, at) in [
+        (&[good, bad][..], "conf/a.txt", 1),
+        (&[bad, good][..], "conf/a.toml", 0),
+        (&[bad][..], ".fastgate/skip.toml", 0),
+    ] {
+        let err = declares(include, path).expect_err(path);
+        assert_eq!(err.code.id, "FG2017", "{path}");
+        let key = format!("`general.include[{at}]`:");
+        assert!(err.cause.starts_with(&key), "{path}: {}", err.cause);
     }
 }
 
