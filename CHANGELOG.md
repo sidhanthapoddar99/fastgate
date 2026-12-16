@@ -11,9 +11,26 @@ What boundaries give you:
 
 - An edit runs the tests of the boundaries that hold the changed path, and of the boundaries that use them. An edit outside every boundary, or to a README or other docs inside one, runs nothing and keeps the stored passes.
 - `fastgate run <boundary or target>…` runs those, and `fastgate run --all` runs every test target.
-- While tests run, fastgate notes the files they open. An ignored file a test read counts toward reuse by its content. A project file read outside the test's boundary stores no pass, and FG2048 names the file, so you can add it to the boundary's `paths` or the target's `reads`.
-- A generated file that a test rewrites with the same bytes no longer stops a pass from being stored.
+- A file Git tracks counts wherever it lies, also under a name such as `vendor/` or `build/` that fastgate leaves out when Git does not track the file. Only documentation is left out. `docs = "include"` under `[boundaries]`, or in one boundary, counts it too.
+- A boundary with long lists can keep them in a file of its own, `.fastgate/boundaries/<name>/settings`, and `fastgate.toml` says which keys live there.
+- A link to a folder counts by the files behind it, so an edit behind a link in a boundary runs its tests again.
+
+How a pass is checked:
+
+- A pass rests on two looks at the files a target counts, one before its run and one after. A counted file that changed in between stores no pass, and the message names the file.
+- On Linux, while a test runs fresh, fastgate also watches the files Git ignores that the target does not already count. One that a test opened and that did not change counts by its content from then on, and FG2048 names it with the line that declares it. One that a test read and that changed during the run stores no pass, and FG6038 names it. A file a test only writes costs nothing.
+- A pass remembers the ignored files it counts, so `fastgate run --changed <ref>` runs a target after an edit to one of them, although Git shows no such edit.
+- A file a test writes again with the same bytes keeps its pass once the target's `rewrites` names it. The message prints the line to commit.
+- `fastgate explain <code>` ends with the page of the fastgate skill that walks through the fix.
 - On Windows, a checkout that turns line endings into CRLF reuses passes as an LF checkout does.
+
+Known limits of 0.3.0:
+
+- A link to a folder that lies inside a folder the key leaves out by name, such as `data/dist/link`, and that leads outside the checkout or to an ignored folder, counts only by its own text. An edit behind it keeps the pass, and no warning names it yet.
+- A test's programs are not compared before and after the tests. Another build that makes a test's program again in a shared build folder while the tests run is not noticed. The same holds in 0.2.
+- A new ignored file that matches a `reads` or `include` glob is seen by a full run and by the target's next lookup, not by `--changed`.
+- An ignored file that no config names, edited with its size and write time kept, can still be answered by Go's own saved results. The same holds in 0.2.
+- On macOS and Windows nothing watches the files a test opens, so the committed config stands alone there. FG2052 says so once per project.
 
 Also:
 
