@@ -7,6 +7,7 @@ mod check;
 mod checks;
 mod compiled;
 mod containers;
+mod created;
 mod decide;
 mod key;
 mod narrowed;
@@ -601,7 +602,8 @@ impl<'a> Run<'a> {
             let learned = std::mem::take(&mut pending.learned);
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extra_stamps);
-            artifacts.extend(pending.observed);
+            artifacts.extend(std::mem::take(&mut pending.observed));
+            self.remember_created(target, &pending, &after, (&pass, &artifacts));
             let saved = self.store.remember_verdict(
                 &self.loaded.root,
                 &pending.attempt,

@@ -290,6 +290,31 @@ impl Whole {
         Ok(())
     }
 
+    /// Whether the later look `after` found counted ignored files that the run created, every one
+    /// of which the config says the run writes. Such a file stands as the run left it, as one that
+    /// the run wrote again with what it held does, so a pass that `verify_unchanged` let through
+    /// holds under the key of `after` too. Any other file that appeared is an input that the run
+    /// did not start from. A folder that counts by being there, whose entry ends with a slash,
+    /// appeared with such a file in it. Asks nothing of the disk.
+    pub fn created_only_declared(&self, after: &Self) -> bool {
+        let now = &after.ignored;
+        let moved = self.ignored.moved(now);
+        let created: Vec<&PathBuf> = moved
+            .iter()
+            .filter(|path| self.ignored.appeared(now, path))
+            .collect();
+        let declared = |path: &PathBuf| self.made.holds(path);
+        let folder = |path: &PathBuf| path.to_str().is_some_and(|path| path.ends_with('/'));
+        let holds_one = |folder: &PathBuf| {
+            let mut files = created.iter().copied().filter(|file| declared(file));
+            files.any(|file| file != folder && file.starts_with(folder))
+        };
+        !created.is_empty()
+            && created
+                .iter()
+                .all(|path| declared(path) || folder(path) && holds_one(path))
+    }
+
     /// A path that Git ignores and that changed at or after the time `since`, with the name that
     /// `[cache] exclude` takes to leave it out. The folder stands for a file that is gone.
     pub fn ignored_since(&self, since: (i64, i64)) -> Option<(PathBuf, String)> {
