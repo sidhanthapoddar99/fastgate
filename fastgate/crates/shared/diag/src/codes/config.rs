@@ -363,7 +363,7 @@ pub const PROJECT_REQUIRED: Code = Code {
     id: "FG2043",
     exit: ExitClass::Usage,
     title: "this command requires a project fastgate.toml",
-    explain: "Run `fastgate init` in the project root to create fastgate.toml. If it already exists, use `--dir` to start in its project. Only init, help and version work outside a project.",
+    explain: "Run `fastgate init` in the project root to create fastgate.toml. If it already exists, use `--dir` to start in its project. Machine commands work without a project.",
     next: Some("fastgate init --help"),
 };
 

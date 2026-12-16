@@ -36,7 +36,7 @@ When this skill and the installed program disagree, follow the program, because 
 
 ## Prove a change
 
-Only `init`, help and version work outside a project. Each test target belongs to a named boundary in `fastgate.toml`. Review and commit the declarations before relying on pass reuse. `fastgate run --all` includes opt-in targets. Check side effects before running them.
+Project commands require `fastgate.toml`. Machine commands, help and `init` work anywhere. Each test target belongs to a named boundary in `fastgate.toml`. Review and commit the declarations before relying on pass reuse. `fastgate run --all` includes opt-in targets. Check side effects before running them.
 
 Run fastgate on the checkout you edited. From another folder, add `--dir <folder>` or `--worktree <branch>` to any command, because a green for another checkout proves nothing about your change. The verdict line of `run` and `gate` ends with the checkout it tested, so read it before you report.
 

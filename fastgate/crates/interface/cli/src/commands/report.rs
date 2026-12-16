@@ -15,6 +15,7 @@ use fastgate_diag::{Diagnostic, codes::cli as cli_code};
 pub(crate) const SPEC: Spec = Spec {
     name: "report",
     group: Group::Reference,
+    project: crate::frame::spec::Project::Anywhere,
     command,
     run,
     docs: &[

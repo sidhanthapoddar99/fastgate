@@ -118,8 +118,7 @@ fn print_shows_the_same_text_and_writes_no_file() {
     assert_eq!(config(&sample), None);
     assert!(!sample.dir.path().join(".fastgate").exists());
     let (doc, _) = sample.json(&["init", "--print"]);
-    // A preview leaves no project file. Ask an initialized checkout for the schema.
-    conforms(&Sample::new(), &["init"], &doc);
+    conforms(&sample, &["init"], &doc);
     assert_eq!(
         (&doc["path"], &doc["config"]),
         (&Value::Null, &json!(WRITTEN))
@@ -232,7 +231,7 @@ fn nothing_certain_writes_nothing_and_lists_why() {
     );
     assert_eq!(config(&sample), None);
     let (doc, _) = sample.json(&["init"]);
-    conforms(&Sample::new(), &["init"], &doc);
+    conforms(&sample, &["init"], &doc);
     assert_eq!(doc["left_out"][0]["at"], "package.json");
 }
 

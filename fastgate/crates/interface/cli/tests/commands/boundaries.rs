@@ -76,15 +76,17 @@ fn missing_project_precedes_machine_or_project_work_and_names_init() {
         &["run"][..],
         &["gate"],
         &["check"],
-        &["queue"],
-        &["status", "--machine"],
-        &["config", "schema"],
-        &["schema", "run"],
-        &["explain", "FG1001"],
-        &["home", "status"],
-        &["--skill"],
-        &["tui"],
-        &[],
+        &["plan"],
+        &["lint"],
+        &["typecheck"],
+        &["why", "browser"],
+        &["times"],
+        &["last"],
+        &["drift"],
+        &["status"],
+        &["config", "show"],
+        &["config", "explain", "browser", "test.budget"],
+        &["config", "migrate", "--dry-run"],
     ] {
         let (doc, out) = sample.json(args);
         assert_eq!(code(&out), 2, "{args:?}: {doc}");
@@ -92,10 +94,39 @@ fn missing_project_precedes_machine_or_project_work_and_names_init() {
         assert!(doc.to_string().contains("fastgate init"), "{doc}");
         assert!(!sample.home.path().join("fastgate").exists(), "{args:?}");
     }
-    for args in [&["help"][..], &["--version"], &["run", "--help"]] {
+}
+
+#[test]
+fn machine_and_reference_commands_work_outside_a_project() {
+    let sample = Sample::new();
+    fs::remove_file(sample.dir.path().join("fastgate.toml")).unwrap();
+    for args in [
+        &["help"][..],
+        &["--version"],
+        &["run", "--help"],
+        &["--skill"],
+        &["schema", "run"],
+        &["explain", "FG1001"],
+        &["queue"],
+        &["status", "--machine"],
+        &["setup"],
+        &["home", "status"],
+        &["config", "migrate", "--global", "--dry-run"],
+        &["db", "status"],
+        &["doctor"],
+        &["cache", "status"],
+        &["uninstall", "--dry-run"],
+        #[cfg(feature = "schema")]
+        &["config", "schema"],
+        #[cfg(feature = "schema")]
+        &["config", "explain", "test.budget"],
+    ] {
         let (doc, out) = sample.json(args);
         assert_eq!(code(&out), 0, "{args:?}: {doc}");
     }
+    let (doc, out) = sample.json(&[]);
+    assert_eq!(code(&out), 2);
+    assert_eq!(doc["diagnostics"][0]["code"], "FG1006", "{doc}");
     let (_, out) = sample.json(&["init", "--print"]);
     assert!(!crate::common::stdout(&out).contains("FG2043"));
 }
@@ -106,7 +137,7 @@ fn project_presence_uses_the_chosen_directory_and_stops_at_a_nested_checkout() {
     sample.write("outside/nested/.git/HEAD", "ref: refs/heads/main\n");
     sample.write("outside/nested/custom.toml", CONFIG);
     for args in [
-        &["--dir", "outside/nested", "status", "--machine"][..],
+        &["--dir", "outside/nested", "status"][..],
         &["--dir", "outside/nested", "plan", "--config", "custom.toml"],
     ] {
         let (doc, out) = sample.json(args);

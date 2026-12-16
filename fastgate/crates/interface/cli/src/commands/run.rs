@@ -55,6 +55,7 @@ const FAILING: [Example; 3] = [
 pub(crate) const SPEC: Spec = Spec {
     name: "run",
     group: Group::Start,
+    project: crate::frame::spec::Project::Required,
     command,
     run,
     docs: &[Doc {

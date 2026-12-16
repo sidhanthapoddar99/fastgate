@@ -12,6 +12,7 @@ use std::fmt::Write;
 pub(crate) const SPEC: Spec = Spec {
     name: "why",
     group: Group::Results,
+    project: crate::frame::spec::Project::Required,
     command,
     run,
     docs: &[Doc {

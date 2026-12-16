@@ -37,7 +37,7 @@ Define named boundaries in `fastgate.toml`. A boundary lists project paths, the 
 
 ## Where the config lives
 
-`fastgate.toml` sits at the project root. fastgate finds it by walking up from the current folder to the checkout root. Boundary globs and target `reads` start at the project root. Only `init`, help and version work without a project. A named `--config` still needs a sibling `fastgate.toml` (FG2043, exit 2).
+`fastgate.toml` sits at the project root. fastgate finds it by walking up from the current folder to the checkout root. Boundary globs and target `reads` start at the project root. Commands that select, run or explain a project need this file. Machine administration, help, schema output and `init` work anywhere. A named `--config` still needs a sibling `fastgate.toml` (FG2043, exit 2).
 
 Values come in layers. A later one wins:
 

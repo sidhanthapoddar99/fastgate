@@ -291,7 +291,7 @@ The commands you and your agents use most:
 
 `fastgate report send` is the only command that sends a report anywhere, and it sends only through your own logged-in `gh`, so fastgate stores no token. Without `gh` it prints a new-issue link and the file to paste. A draft sends nothing about you or your project: with `gh` logged in, only the run's FG codes go out, to find open issues that may be the same. [The report guide](plugins/fastgate/skills/fastgate/references/11_report.md) says when an agent should report.
 
-Every project needs a `fastgate.toml`. Run `fastgate init` to generate a starting point, then review and commit the paths and inputs. Only init, help and version work outside a project.
+Every project needs a `fastgate.toml`. Run `fastgate init` to generate a starting point, then review and commit the paths and inputs. Commands that check a project require this file. Machine commands such as `fastgate setup`, `fastgate queue`, `fastgate status --machine` and `fastgate uninstall` work anywhere.
 
 ### Project boundaries
 

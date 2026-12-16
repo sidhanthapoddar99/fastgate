@@ -21,6 +21,7 @@ use std::path::{Path, PathBuf};
 pub(crate) const SPEC: Spec = Spec {
     name: "uninstall",
     group: Group::Rare,
+    project: crate::frame::spec::Project::Anywhere,
     command,
     run,
     docs: &[Doc {

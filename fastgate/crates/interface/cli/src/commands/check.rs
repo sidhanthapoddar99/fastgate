@@ -15,6 +15,7 @@ use std::path::Path;
 pub(crate) const SPEC: Spec = Spec {
     name: "check",
     group: Group::Lint,
+    project: crate::frame::spec::Project::Required,
     command,
     run,
     docs: &[Doc {

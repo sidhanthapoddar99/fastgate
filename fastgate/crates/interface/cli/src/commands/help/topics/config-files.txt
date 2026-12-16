@@ -3,7 +3,7 @@ The config: one fastgate.toml per project
 fastgate.toml sits at the project root, which is the root of every path in it. fastgate finds it
 by walking up from the current folder.
 
-Only init, help and version can run without a project file. Each target names one
+Project commands require this file. Machine commands run anywhere. Each target names one
 boundary. Paths can overlap. A target inherits settings from its boundary and overrides
 them with its own settings. General settings supply the remaining defaults.
 

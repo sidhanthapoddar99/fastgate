@@ -71,9 +71,11 @@ For a test target, start with its boundary's paths and each boundary it uses, tr
 
 Review the paths against the code, test fixtures and build scripts. For reuse, Git must have the exact project file and relevant configuration fragments at `HEAD`. This includes files that define boundaries, root filters, the target's assignment or its reads. An unstaged, staged-only or local change to these declarations can still drive selection and a fresh run. It cannot establish a new reusable pass. Commit the reviewed files through the project's usual workflow.
 
-On Linux fastgate watches omitted paths while an eligible test runs. An observed open outside the inputs can veto reuse, even if another process opened the file. When the watch detects an unaccounted read, fastgate keeps no pass for the affected target and reports FG2048. A quiet watch cannot certify a declaration. Metadata checks and attempts to open missing files can go unseen.
+On Linux fastgate watches omitted paths while an eligible test runs. An observed open outside the inputs can veto reuse, even if another process opened the file. When the watch detects an unaccounted read, fastgate keeps no pass for the affected target and reports FG2048. During parallel runs each target keeps its own key. A read inside any concurrent lane can come from a sibling worker, so only reads outside the combined lanes veto a pass. Run one target alone to check cross-lane reads. A quiet watch cannot certify a declaration. Metadata checks and attempts to open missing files can go unseen.
 
 Linux watches inside small ignored folders up to 5,000 files and 256 MiB. A larger tree gets a direct-child watch and a warning (FG2051). Fastgate can still reuse a pass there. Include deeper inputs explicitly. Tool caches and editor state are outside this watch. A command that selects tests from a cache, such as `pytest --lf` or `pytest --ff`, cannot provide a reusable pass.
+
+A pass is independent of the machine grant. If a test depends on granted resources, pin them in the project or disable reuse for that target.
 
 On macOS and Windows, fastgate relies on the committed declarations without watching file opens. FG2052 appears on the first reuse per checkout, in `check` and in `why` for a cached target. A missing declaration can cause a stale pass. Set `warnings.runtime-watch = false` to suppress this notice.
 

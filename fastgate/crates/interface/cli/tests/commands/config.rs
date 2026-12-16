@@ -249,7 +249,7 @@ fn config_show_names_the_source_of_every_value_in_every_layer() {
 
 #[test]
 fn config_explain_prints_the_key_and_fails_on_an_unknown_one() {
-    let p = Project::new(&[("fastgate.toml", TARGET)]);
+    let p = Project::new(&[]);
     let (doc, out) = p.json(&["config", "explain", "defaults.budget", "--json"], &[]);
     assert_eq!(out.status.code(), Some(0));
     assert_eq!(doc["default"], "30s");

@@ -13,7 +13,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 
 | Code | Exit | When you see it | Do this |
 |---|---|---|---|
-| FG2043 | 2 | no project file | Use `--dir` to start in the right project or run `fastgate init` at its root. Only init, help and version work outside a project |
+| FG2043 | 2 | no project file | Use `--dir` to start in the right project or run `fastgate init` at its root. Machine commands work outside a project |
 | FG2047 | 2 | invalid boundaries | Check each target’s `boundary`, the boundary names and `uses` links. See `02_config.md` § Boundaries, filters and warnings |
 | FG4015 | 2 | a `data-readers` entry names a file, a package or a test that is not there | The files or the test moved, or were removed. Correct the entry: `02_config.md` § Which packages a changed data file runs |
 | FG4016 | 2 | the reads table `.fastgate/reads.toml` does not fit the project | A glob matches no file, or an entry names a package or a program that is not there. Correct the entry, or remove it: `04_reuse.md` § The reads table. As a warning: a package with a build script or a proc macro, or a Go package with cgo, SWIG or assembly, needs an entry of its own, even an empty one, before the table narrows a target that builds it; doctests whose reads fastgate cannot list keep the table from narrowing a target that runs them, and a target whose doctests may read a file its scan cannot find keeps no pass |

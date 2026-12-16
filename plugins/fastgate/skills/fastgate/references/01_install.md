@@ -13,7 +13,7 @@ curl -fsSL https://raw.githubusercontent.com/sidhanthapoddar99/fastgate/main/ins
 
 The script checks the file against the release's `SHA256SUMS`, starts it once and only then puts it in `~/.local/bin`, or in the folder after `--to`. A failed install leaves the old program as it was. A release can leave out a system whose build failed, as its notes say; then the script names that release in one line and installs the newest one with a file for the system, while `--version` with such a release fails. On Windows, run it in Git Bash. On Linux it needs glibc 2.28 or newer, so there is no file for a Linux with musl, such as Alpine.
 
-On a terminal without `--yes`, the script offers `fastgate setup`: one screen of choices, the live view's theme and a few machine-wide settings, each saying what it does and what it costs, with the recommended option, fastgate's default, already picked. With `--yes`, or with no terminal, it asks nothing and changes nothing. An agent that installs fastgate for the user passes `--yes` and leaves the choices to the user, who can run `fastgate setup` from inside the project once `fastgate.toml` exists. `fastgate setup --json` lists the choices and what is set.
+On a terminal without `--yes`, the script offers `fastgate setup`: one screen of choices, the live view's theme and a few machine-wide settings, each saying what it does and what it costs, with the recommended option, fastgate's default, already picked. With `--yes`, or with no terminal, it asks nothing and changes nothing. An agent that installs fastgate for the user passes `--yes` and leaves the choices to the user, who can run `fastgate setup` at any time. `fastgate setup --json` lists the choices and what is set.
 
 ## Build it from a checkout
 
@@ -52,11 +52,11 @@ have=$(fastgate --version --json | jq -r .version)
 
 ## The home
 
-fastgate keeps its state in one folder per machine, `~/.fastgate`, readable by its owner only. Its machine settings file cannot stand in for the project’s `fastgate.toml`. Run `fastgate home init` from a project to create the machine settings if needed. Without the installer, the first run creates the folder. `FASTGATE_HOME` moves it and must be an absolute path. Use one home on a local disk for all runs, because it holds the stored passes, the timings and the memory peaks that the queue plans with. The queue itself is one per account, so runs with two homes still share it. `fastgate help home-folder` lists what it holds, and `fastgate home status` shows its state.
+fastgate keeps its state in one folder per machine, `~/.fastgate`, readable by its owner only. Its machine settings file cannot stand in for the project’s `fastgate.toml`. Run `fastgate home init` to create the machine settings if needed. Without the installer, the first run creates the folder. `FASTGATE_HOME` moves it and must be an absolute path. Use one home on a local disk for all runs, because it holds the stored passes, the timings and the memory peaks that the queue plans with. The queue itself is one per account, so runs with two homes still share it. `fastgate help home-folder` lists what it holds, and `fastgate home status` shows its state.
 
 ## Uninstall
 
-Start from a project folder with a fastgate.toml. Ask the user first, because it removes the program and all that fastgate kept for the account.
+Ask the user first, because it removes the program and all that fastgate kept for the account.
 
 ```sh
 fastgate uninstall --dry-run     # what goes, with sizes; removes nothing

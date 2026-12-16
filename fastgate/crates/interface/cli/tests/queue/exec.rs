@@ -699,21 +699,17 @@ fn a_killed_runs_slice_is_stopped_when_its_lease_is_reclaimed() {
 }
 
 #[test]
-fn a_repository_with_no_config_cannot_start_a_payload() {
+fn a_repository_with_no_config_is_a_project_too() {
     let s = sample();
     std::fs::remove_file(s.dir.path().join("fastgate.toml")).expect("remove the config");
-    let out = s.run(&[
-        "queue",
-        "exec",
-        "--memory",
-        EXEC_FIXTURE_MEMORY,
-        "--",
-        "touch",
-        "payload-ran",
-    ]);
-    assert_eq!(code(&out), 2, "{}", stderr(&out));
-    assert!(stderr(&out).contains("FG2043"));
-    assert!(!s.dir.path().join("payload-ran").exists());
+    let (doc, _) = exec(&s, EXEC_FIXTURE_MEMORY, &["true"], 0);
+    assert!(
+        !doc["exec"]["project"]
+            .as_str()
+            .unwrap_or_default()
+            .is_empty(),
+        "{doc}"
+    );
 }
 
 #[test]

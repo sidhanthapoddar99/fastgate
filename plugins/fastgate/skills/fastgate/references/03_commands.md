@@ -1,6 +1,6 @@
 # The commands that check a change
 
-Every command here reads `fastgate.toml` from the current folder upward. `--config <path>` reads another file beside a required `fastgate.toml`, and `--json` prints one document on stdout. `fastgate <command> --help` lists every flag and exit code.
+Project commands read `fastgate.toml` from the current folder upward. `--config <path>` reads another file beside a required `fastgate.toml`, and `--json` prints one document on stdout. `fastgate <command> --help` lists every flag and exit code.
 
 ## Run in another folder or worktree
 

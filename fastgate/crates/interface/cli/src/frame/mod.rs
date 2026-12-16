@@ -13,7 +13,7 @@ pub(crate) mod folder;
 mod outcome;
 mod panic;
 mod path;
-pub(crate) mod project;
+mod project;
 pub(crate) mod render;
 mod shorthand;
 pub(crate) mod skill;
@@ -252,24 +252,6 @@ fn invoke(
                 let command = path.unwrap_or_default().join(" ");
                 return emit::result(json, &command, Err(failure));
             }
-            let name = m.subcommand_name().unwrap_or_default();
-            // Gate resolves its own --git worktree before this check. Workers replay
-            // an admitted command and must return their private report format.
-            if run_worker.is_none()
-                && !matches!(name, "help" | "init" | "gate" | crash::NAME | flood::NAME)
-                && let Err(failure) = project::require(name, leaf(&m))
-            {
-                if let Some(run) = run.filter(|args| args.get_flag("events")) {
-                    stream.get_or_init(|| start(run, json));
-                }
-                let path = m.subcommand().map(|(name, sub)| leaf_path(name, sub));
-                let command = if m.get_flag(skill::NAME) {
-                    skill::NAME.to_owned()
-                } else {
-                    path.unwrap_or_default().join(" ")
-                };
-                return emit::result(json, &command, Err(failure));
-            }
             if m.get_flag(skill::NAME) {
                 panic::set_json(json);
                 return emit::result(
@@ -374,6 +356,15 @@ fn dispatch(
         );
         return emit::failed(json, name, &[d], 3);
     };
+    // Workers replay an admitted command and publish a private report format.
+    if run_worker.is_none()
+        && let Err(failure) = project::require(spec, sub)
+    {
+        if name == "run" && sub.get_flag("events") {
+            stream.get_or_init(|| start(sub, json));
+        }
+        return emit::result(json, &leaf_path(name, sub).join(" "), Err(failure));
+    }
     // Configuration can re-exec to remove session variables. That must happen before the
     // foreground registers a signal callback or its writer publishes the first event.
     let run_config = (name == "run").then(|| crate::commands::run::prepare(sub));

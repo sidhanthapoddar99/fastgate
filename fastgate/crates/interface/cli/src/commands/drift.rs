@@ -5,6 +5,7 @@ use fastgate_diag::{Diagnostic, codes::cli::CURRENT_DIR};
 pub(crate) const SPEC: Spec = Spec {
     name: "drift",
     group: Group::Lint,
+    project: crate::frame::spec::Project::Required,
     command,
     run,
     docs: &[Doc {

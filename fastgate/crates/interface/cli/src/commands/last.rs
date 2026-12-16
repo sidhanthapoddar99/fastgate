@@ -8,6 +8,7 @@ use clap::{Arg, ArgAction, ArgMatches, Command};
 pub(crate) const SPEC: Spec = Spec {
     name: "last",
     group: Group::Results,
+    project: crate::frame::spec::Project::Required,
     command,
     run,
     docs: &[Doc {

@@ -21,6 +21,7 @@ use std::path::Path;
 pub(crate) const SPEC: Spec = Spec {
     name: "init",
     group: Group::Setup,
+    project: crate::frame::spec::Project::Anywhere,
     command,
     run,
     docs: &[Doc {
