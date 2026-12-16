@@ -1,6 +1,6 @@
 # Report a problem with fastgate
 
-`fastgate report` files a problem with fastgate itself as an issue on fastgate's GitHub. It takes two steps, because the repository is public and an issue cannot be taken back: `draft` writes a redacted file, the user reads it, and `send` posts exactly that file after their yes.
+`fastgate report` files a problem with fastgate itself as an issue on fastgate's GitHub. It takes two steps, because the repository is public and an issue cannot be taken back: `draft` writes a redacted file, and `send` posts exactly that file after the user's yes. A user who asks you to report a problem has given that yes.
 
 ## When to report
 
@@ -24,15 +24,23 @@ fastgate report draft --title "<one line that names the problem>" --what "<what 
 - Before it writes, it takes out secrets (the longest first), the checkout's paths, everything under the home but `~`, every other absolute path outside the system's own folders (Windows, UNC and `file://` paths and paths with spaces included), and the project's, the host's and the account's names, also inside names such as `<project>-api`. When the config cannot load, the checkout and its name come from the working folder's repository. The file's name is made from the redacted title. It prints each rule it applied with its count.
 - It writes the file to `reports/` in fastgate's home and prints its path. It sends nothing. When `gh` is logged in, only the run's FG codes go to GitHub, to list up to five open issues that may be the same. When one of them fits, tell the user, because adding to that issue helps more than a new one.
 
-## Step 2: show the user, then send
+## Step 2: send
 
-1. Show the user the whole file, or its path and its redaction line, and ask whether to send it. A redaction rule can miss a name it does not know, such as a client's or a colleague's name in `--what`.
-2. If they want a change, edit the file and show it again. `send` sends the file as it is.
-3. After their yes, send it:
+When the user asked you to report it, such as "report it" or "file a bug for this", that request is the yes. Send the file `draft` printed at once, with no second question:
 
 ```sh
 fastgate report send <file> --yes
 ```
+
+Then show the user, in one message, the issue's URL, its title, the `--what` text you wrote and every redaction rule `draft` printed with its count. A redaction rule can miss a name it does not know, such as a client's or a colleague's name in `--what`, so this lets the user catch a slip at once and close the issue.
+
+When you found the problem yourself and the user did not ask for a report, ask first:
+
+1. Show the user the whole file, or its path and its redaction line, and ask whether to send it.
+2. If they want a change, edit the file and show it again. `send` sends the file as it is.
+3. After their yes, send it with the same command.
+
+What `send` does, either way:
 
 - With `gh` on PATH and logged in to github.com, `gh` creates the issue on github.com, whatever `GH_HOST` says, from the exact bytes `send` checked, and the command prints its URL. Give the URL to the user. When `gh` passes but prints no URL, the command fails with FG1023, because the issue may exist: look at fastgate's open issues before sending again.
 - Without that, nothing is sent: the command prints a new-issue link with the title and the report's "What happened" section, both cut short. Give the user the link and the file's path, and tell them to paste the whole file into the issue's body.
@@ -41,6 +49,7 @@ fastgate report send <file> --yes
 ## Hard limits
 
 - Never write a secret, a token, a client's name or a file's contents into `--what`. Describe what happened instead.
+- Never send a report you decided on alone: without the user's request or yes, draft it and ask.
 - Never send a report through any other way, such as `gh` called by hand or a pasted API call, because only `send` checks the file first.
 
 ## Its codes
