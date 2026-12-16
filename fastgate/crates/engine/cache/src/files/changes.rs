@@ -44,6 +44,7 @@ impl Files {
     pub fn again(&self, until: Instant) -> Result<(), Changed> {
         match self.later(until) {
             Ok(None) => Ok(()),
+            Ok(Some((_, moved))) if moved.is_empty() => Ok(()),
             Ok(Some((_, moved))) => Err(Changed::Files(moved)),
             Err(why) => Err(Changed::Unknown(why.0)),
         }
@@ -63,7 +64,12 @@ impl Files {
         if head {
             moved.push(HEAD_LOG.into());
         }
-        if moved.is_empty() {
+        let same_folders = self
+            .trees
+            .iter()
+            .map(|tree| &tree.folders)
+            .eq(list.trees.iter().map(|tree| &tree.folders));
+        if moved.is_empty() && same_folders {
             return Ok(None);
         }
         let mut unwritten = self.unwritten + stale;

@@ -231,7 +231,7 @@ impl<'a> Run<'a> {
             shadow: run.shadow.then(shadow::Ledger::default),
             checks: Checks::One(decide::first_rate()),
             wrong: Vec::new(),
-            contracts: boundary::Contracts::new(run.loaded),
+            contracts: boundary::Contracts::default(),
             peers: BTreeMap::new(),
             drawn: BTreeSet::new(),
             starting_snapshots: BTreeMap::new(),

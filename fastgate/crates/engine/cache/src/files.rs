@@ -334,6 +334,29 @@ impl Files {
             .map(|(name, seen)| (name, seen.map(|seen| seen.kind)))
     }
 
+    /// The project paths from this checkout's own index. Warnings use these
+    /// names instead of spawning Git again. A submodule contributes its entry.
+    pub fn tracked(&self) -> Vec<String> {
+        let loose = &self.trees[0].untracked;
+        let inside = |name: &&String| {
+            !loose.contains(*name)
+                && (self.nested.is_empty()
+                    || !Path::new(name)
+                        .ancestors()
+                        .skip(1)
+                        .filter_map(Path::to_str)
+                        .any(|p| self.nested.contains(p)))
+        };
+        let names = self.table.paths.iter().chain(&self.nested).filter(inside);
+        let own = names.filter_map(|path| path.strip_prefix(&self.repo.prefix));
+        let mut paths = own.map(str::to_owned).collect::<Vec<_>>();
+        if !self.nested.is_empty() {
+            paths.sort_unstable();
+            paths.dedup();
+        }
+        paths
+    }
+
     /// Every listed path, sorted, with the deleted ones.
     pub fn paths(&self) -> impl Iterator<Item = &Path> {
         self.table.rows().map(|(path, _)| Path::new(path))

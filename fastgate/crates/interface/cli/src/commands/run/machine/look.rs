@@ -27,7 +27,12 @@ const CARRIED: usize = 20 << 10;
 impl Work<'_> {
     /// What the run's stored passes answer now. Nothing for a run that keeps only some cases, reuses
     /// nothing or runs in another run's grant.
-    pub(in crate::commands::run) fn look(&self, home: &Home, queue: &Queue) -> Answered {
+    pub(in crate::commands::run) fn look(
+        &self,
+        home: &Home,
+        queue: &Queue,
+        inspected: impl FnOnce(&fastgate_cache::files::Files),
+    ) -> Answered {
         let whole = self.filter.is_none() && self.write_cap.is_none();
         let nested = queue.child_memory_budget().is_some();
         let may = whole && !nested && Results::holds_a_pass(home, self.project);
@@ -52,7 +57,7 @@ impl Work<'_> {
             if asked.is_empty() {
                 return Answered::default();
             }
-            let mut answered = verdicts.answer(&asked);
+            let mut answered = verdicts.answer(&asked, inspected);
             if !answered.left(&self.picked.targets).is_empty() {
                 answered.keep_within(CARRIED);
             }

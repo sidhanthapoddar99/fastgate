@@ -371,13 +371,13 @@ fn run_warnings(
     ctx: &Ctx,
     opened: &Checkout,
     loaded: &Loaded,
-    picked: &mut runview::Picked,
+    picked: &runview::Picked,
+    tracked: Option<&[String]>,
 ) -> Result<Vec<Diagnostic>, Failure> {
-    let tracked = picked.tracked.take();
     if ctx.run_worker.is_some() {
         return Ok(Vec::new());
     }
-    crate::selection::boundaries::warnings_with(loaded, &picked.targets, tracked.as_deref(), || {
+    crate::selection::boundaries::warnings_with(loaded, &picked.targets, tracked, || {
         opened.repo()?.tracked()
     })
 }
@@ -392,7 +392,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let opened = &Checkout::new(&loaded.root);
     runview::keep_cargo_answers(loaded, || Ok(opened.repo()?.common_dir()?));
     let mut picked = runview::pick(loaded, opened, m)?;
-    let notices = run_warnings(ctx, opened, loaded, &mut picked)?;
+    let tracked = picked.tracked.take();
     let filter = filter_of(m);
     if filter.is_some() {
         // An explicit case can live outside the default affected crate or test executable.
@@ -586,9 +586,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                     checkout::hold(opened)?
                 };
                 AfterAnswer::leave(ctx, loaded, &picked.targets, (home, &project));
-                let mut warnings = warnings;
-                warnings.extend(notices);
-                return machine::launch(ctx, home, &queue, warnings, &work(&run_id));
+                return machine::launch(ctx, home, &queue, warnings, &work(&run_id), tracked);
             }
         }
     } else {
@@ -597,7 +595,13 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     let (run_dir, coordinator_dir) = report_directory(home, &project, &run_id, target_job)?;
     let mut diags = loaded.warnings.clone();
     diags.extend(picked.warnings.iter().cloned());
-    diags.extend(notices);
+    diags.extend(run_warnings(
+        ctx,
+        opened,
+        loaded,
+        picked,
+        tracked.as_deref(),
+    )?);
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
     use fastgate_exec::scratch::Scratch;

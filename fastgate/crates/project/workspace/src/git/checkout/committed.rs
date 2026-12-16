@@ -1,63 +1,65 @@
-//! Read one exact project file from a commit. Neither the index nor checkout filters decide
-//! what a project has committed.
+//! One tree query for the exact regular files in HEAD. Neither the index nor
+//! checkout filters decide what a project committed.
 
 use crate::git::{Repo, run::git};
 use fastgate_base::{forbidden, path::checkout_label, secret::is_secret_name};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 impl Repo {
-    /// Raw bytes of a regular file at HEAD, relative to the project. Read by object ID after
-    /// checking mode and size, so a concurrent checkout cannot substitute a different blob.
-    pub fn committed_file(&self, relative: &str, limit: usize) -> Result<Vec<u8>, String> {
-        let path = format!("{}{relative}", self.prefix);
-        if !checkout_label(&path)
-            || forbidden(Path::new(&path))
-            || path.split('/').any(is_secret_name)
-        {
-            return Err("expected a non-secret file relative to the project".into());
+    /// Object IDs of regular files in HEAD, keyed by the exact paths requested
+    /// relative to this project. Missing paths, links and directories have no ID.
+    pub fn committed_blobs(&self, paths: &[String]) -> Result<BTreeMap<String, String>, String> {
+        let mut names = Vec::with_capacity(paths.len());
+        for relative in paths {
+            let path = format!("{}{relative}", self.prefix);
+            if !checkout_label(&path)
+                || forbidden(Path::new(&path))
+                || path.split('/').any(is_secret_name)
+            {
+                return Err("expected a non-secret file relative to the project".into());
+            }
+            names.push(path);
         }
-        let read = |args: &[&str]| {
-            git(&self.top, args, &[])
-                .map(|ran| ran.stdout)
-                .map_err(|why| why.cause)
-        };
-        let tree = read(&[
+        if names.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut args = vec![
             "--no-replace-objects",
             "--literal-pathspecs",
             "ls-tree",
-            "-lz",
+            "-z",
             "HEAD",
             "--",
-            &path,
-        ])?;
-        let (id, size) = regular_blob(&tree, &path)
-            .ok_or_else(|| format!("`{relative}` is no regular file in HEAD"))?;
-        if size > limit {
-            return Err(format!("`{relative}` in HEAD exceeds {limit} bytes"));
+        ];
+        args.extend(names.iter().map(String::as_str));
+        let tree = git(&self.top, &args, &[]).map_err(|why| why.cause)?;
+        let text = std::str::from_utf8(&tree.stdout).map_err(|why| why.to_string())?;
+        let mut blobs = BTreeMap::new();
+        for line in text.split_terminator('\0') {
+            if let Some((path, id)) = regular_blob(line)
+                && let Some(own) = path.strip_prefix(&self.prefix)
+                && paths.iter().any(|name| name == own)
+            {
+                blobs.insert(own.to_owned(), id.to_owned());
+            }
         }
-        let bytes = read(&["--no-replace-objects", "cat-file", "blob", id])?;
-        if bytes.len() != size {
-            return Err(format!("`{relative}` in HEAD has an unexpected size"));
-        }
-        Ok(bytes)
+        Ok(blobs)
     }
 }
 
-/// Exactly one NUL-terminated record with this path, a regular file mode and a full object ID.
-fn regular_blob<'a>(tree: &'a [u8], path: &str) -> Option<(&'a str, usize)> {
-    let line = std::str::from_utf8(tree).ok()?.strip_suffix('\0')?;
-    let (fields, found) = line.split_once('\t')?;
+fn regular_blob(line: &str) -> Option<(&str, &str)> {
+    let (fields, path) = line.split_once('\t')?;
     let mut words = fields.split_ascii_whitespace();
-    if found != path || !matches!(words.next()?, "100644" | "100755") || words.next()? != "blob" {
+    if !matches!(words.next()?, "100644" | "100755") || words.next()? != "blob" {
         return None;
     }
     let id = words.next()?;
-    let size = words.next()?.parse().ok()?;
     if words.next().is_some()
         || !matches!(id.len(), 40 | 64)
         || !id.bytes().all(|b| b.is_ascii_hexdigit())
     {
         return None;
     }
-    Some((id, size))
+    Some((path, id))
 }

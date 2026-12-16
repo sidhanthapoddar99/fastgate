@@ -171,3 +171,30 @@ fn boundary_veto_requires_the_exact_declaration_in_head() {
     sample.write("web/README.md", "new input");
     run(&sample, "fresh");
 }
+
+#[test]
+fn boundary_veto_reports_hidden_index_flags_even_on_a_pre_admission_hit() {
+    let sample = project("web/input");
+    crate::common::git(
+        sample.dir.path(),
+        &["update-index", "--assume-unchanged", "--", "api/input"],
+    );
+    for state in ["fresh", "reused"] {
+        let out = sample
+            .kept_command()
+            .args(["run", "--json", "--cache", "ui", "--changed", "HEAD"])
+            .output()
+            .unwrap();
+        let (doc, exit) = document(&out);
+        assert_eq!(exit, 0, "{doc}");
+        assert_eq!(doc["targets"][0]["cache"]["state"], state, "{doc}");
+        assert!(
+            doc["diagnostics"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|d| d["code"] == "FG3007"),
+            "{doc}"
+        );
+    }
+}

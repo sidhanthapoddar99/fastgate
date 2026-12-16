@@ -78,10 +78,17 @@ impl Answered {
 
 impl Run<'_> {
     /// Decides each of `asked` before the run has a grant, and keeps the note of each one settled.
-    pub fn answer(mut self, asked: &[(String, BTreeMap<String, String>)]) -> Answered {
+    pub fn answer(
+        mut self,
+        asked: &[(String, BTreeMap<String, String>)],
+        inspected: impl FnOnce(&fastgate_cache::files::Files),
+    ) -> Answered {
         let at = unix_now();
         self.draw_test_samples();
         let decided = self.decide_all(asked);
+        if let Some(files) = self.files.as_deref() {
+            inspected(files);
+        }
         let warnings = std::mem::take(&mut self.wrong);
         let mut notes = self.keep_reused();
         let passes = decided.reused.into_iter().filter_map(|(name, found)| {

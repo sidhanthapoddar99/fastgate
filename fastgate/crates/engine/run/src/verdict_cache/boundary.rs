@@ -9,23 +9,32 @@ use fastgate_diag::{
     codes::config::{BOUNDARY_READ, UNWATCHED_FOLDER},
 };
 use fastgate_workspace::{config::Loaded, git::Repo};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// A loaded layer can supply several targets. Verify the exact bytes
 /// parsed by the loader once, sharing the answer across snapshot workers.
-pub(super) struct Contracts(BTreeMap<PathBuf, OnceLock<Result<(), Unkeyable>>>);
+#[derive(Default)]
+pub(super) struct Contracts(OnceLock<Result<BTreeSet<String>, Unkeyable>>);
 
 impl Contracts {
-    pub(super) fn new(loaded: &Loaded) -> Self {
-        Self(
-            loaded
-                .layers
-                .iter()
-                .filter_map(|layer| Some((layer.file.clone()?, OnceLock::new())))
-                .collect(),
-        )
+    fn verified(loaded: &Loaded, repo: &Repo) -> Result<BTreeSet<String>, Unkeyable> {
+        let names = loaded
+            .layers
+            .iter()
+            .filter_map(|layer| {
+                let path = layer.file.as_ref()?.strip_prefix(&loaded.root).ok()?;
+                fastgate_base::path::slashes(path)
+            })
+            .collect::<Vec<_>>();
+        let ids = repo.committed_blobs(&names).map_err(Unkeyable)?;
+        let matches = |(name, id): (String, String)| {
+            let file = loaded.root.join(&name);
+            let bytes = loaded.loaded_bytes(&file)?;
+            fastgate_cache::input::matches_blob(bytes, &id).then_some(name)
+        };
+        Ok(ids.into_iter().filter_map(matches).collect())
     }
 
     pub(super) fn check(
@@ -47,21 +56,14 @@ impl Contracts {
             let why =
                 || Unkeyable("boundary paths and reads must be committed in the project".into());
             let path = layer.file.as_ref().ok_or_else(why)?;
-            self.0[path]
-                .get_or_init(|| {
-                    let own = path.strip_prefix(&loaded.root).map_err(|_| why())?;
-                    let relative = fastgate_base::path::slashes(own).ok_or_else(why)?;
-                    let bytes = repo
-                        .committed_file(&relative, 16 << 20)
-                        .map_err(Unkeyable)?;
-                    if loaded.loaded_bytes(path) != Some(bytes.as_slice()) {
-                        return Err(Unkeyable(format!(
-                            "commit `{relative}` before relying on its boundaries"
-                        )));
-                    }
-                    Ok(())
-                })
-                .clone()?;
+            let own = path.strip_prefix(&loaded.root).map_err(|_| why())?;
+            let relative = fastgate_base::path::slashes(own).ok_or_else(why)?;
+            let verified = self.0.get_or_init(|| Self::verified(loaded, repo));
+            if !verified.as_ref().map_err(Clone::clone)?.contains(&relative) {
+                return Err(Unkeyable(format!(
+                    "commit `{relative}` before relying on its boundaries"
+                )));
+            }
         }
         Ok(())
     }

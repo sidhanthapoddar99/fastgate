@@ -76,7 +76,9 @@ pub(in crate::commands) struct Tests<'a> {
 impl Tests<'_> {
     /// What the stored passes of the gate's tests answer, for a gate that would ask `queue`.
     pub(in crate::commands) fn look(&self, queue: &Queue) -> Answered {
-        self.with(self.picked, None, |work| work.look(self.home, queue))
+        self.with(self.picked, None, |work| {
+            work.look(self.home, queue, |_| {})
+        })
     }
 
     /// Reports the rung from `answered` alone, which holds every one of its targets.

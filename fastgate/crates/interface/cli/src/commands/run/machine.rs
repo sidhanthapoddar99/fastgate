@@ -433,13 +433,26 @@ pub(super) fn launch(
     queue: &Queue,
     mut warnings: Vec<Diagnostic>,
     work: &Work<'_>,
+    mut tracked: Option<Vec<String>>,
 ) -> Result<Outcome, Failure> {
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
-    let answered = work.look(home, queue);
+    let answered = work.look(home, queue, |files| {
+        tracked.get_or_insert_with(|| files.tracked());
+    });
+    warnings.extend(super::run_warnings(
+        ctx,
+        work.checkout,
+        work.loaded,
+        work.picked,
+        tracked.as_deref(),
+    )?);
+    drop(tracked);
     let picked = look::left(work.picked, &answered);
     if picked.targets.is_empty() {
+        // No worker will render the change set's own warnings.
+        warnings.extend(work.picked.warnings.iter().cloned());
         return look::finished(ctx, home, work, &answered, warnings);
     }
     warnings.extend(answered.warnings.iter().cloned());

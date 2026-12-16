@@ -111,8 +111,8 @@ impl Files {
     pub fn ignored_entries(&self, until: Instant) -> Result<Entries, Unkeyable> {
         let (mut entries, mut empty) = (Vec::new(), Vec::new());
         for tree in &self.trees {
-            let (ignored, folders) = tree.ignored(until)?;
-            let folders = folders.into_iter().map(|path| tree.prefix.clone() + &path);
+            let ignored = tree.ignored(until)?;
+            let folders = tree.folders.iter().map(|path| tree.prefix.clone() + path);
             empty.extend(folders.filter(|path| {
                 let path = path.trim_end_matches('/');
                 !self.nested.contains(path) && !self.holds_folder(Path::new(path))
