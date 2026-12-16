@@ -11,5 +11,7 @@ pub mod maintenance;
 pub mod ordinary;
 pub mod outputs;
 mod probe;
+#[cfg(test)]
+mod test_temp;
 
 pub use evidence::Unkeyable;

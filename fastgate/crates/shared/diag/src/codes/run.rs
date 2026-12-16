@@ -273,9 +273,27 @@ started, changed while it ran: the look after the run found it changed, or a tes
 changed during the run. Such a file can decide a result, so the pass counts for this run and is not \
 stored, and the next run starts the target again. Earlier passes stay. Most often the tests \
 themselves write it, such as a log or a database. If the target is the only program that writes \
-the file during its run, commit a `rewrites` line for it. When no test reads what an earlier run \
-left there, name its folder in `[cache] exclude`. fastgate then reuses the pass while nothing else \
-changes.",
+the file during its run, commit the `rewrites` line the message prints: it names every such file of \
+the run at once, each by its path while they are few, and by a glob of a folder only where Git \
+lists no other file in it, and the key takes any glob of files. \
+When no test reads what an earlier run left there, name its folder in `[cache] exclude`. fastgate \
+then reuses the pass while nothing else changes.",
+    next: Some("fastgate help config-files"),
+};
+
+pub const RUN_LEAVES_INPUT: Code = Code {
+    id: "FG6042",
+    exit: ExitClass::Usage,
+    title: "a run left ignored files that its next run counts",
+    explain: "The target passed and its pass was stored, and files or empty folders that Git does \
+not track and that the pass counts appeared while it ran, such as files a test generates in an \
+ignored folder. A file that the target's `rewrites` or a step says it writes stands as the run \
+left it: when every new file is one of those, the pass is also stored for the files as the run \
+left them, the next run reuses it, and this warning does not appear. A run of a part of the \
+target or of a group's build stores no such pass, so it warns, and the run after the next reuses. \
+Any other new file is new to the key, so the next run counts it, finds no matching pass and starts the target again; the \
+warning names what that run will newly count. If no test reads what a run leaves there, name its \
+folder in `[cache] exclude`; if the target writes it, declare it in `rewrites`.",
     next: Some("fastgate help config-files"),
 };
 
@@ -319,4 +337,5 @@ pub const ALL: &[&Code] = &[
     &STORED_PASS_WRONG,
     &RUN_WRITES_INPUT,
     &SKIP_MATCHES_NOTHING,
+    &RUN_LEAVES_INPUT,
 ];

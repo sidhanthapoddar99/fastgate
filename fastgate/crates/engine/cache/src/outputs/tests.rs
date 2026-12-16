@@ -169,7 +169,7 @@ fn every_runners_cache_folders_are_outputs_by_a_fact_of_their_tool_or_the_list()
     for share in &shares {
         assert!(outputs.prune(&share.join("00/file")), "{share:?}");
     }
-    let table: [(&str, Option<Proof>, Option<Proof>); 22] = [
+    let table: [(&str, Option<Proof>, Option<Proof>); 23] = [
         ("target/debug", Some(Proof::Tool), Some(Proof::Tool)),
         ("node_modules/.cache", Some(Proof::Cache), None),
         (".vite", Some(Proof::Cache), None),
@@ -187,6 +187,7 @@ fn every_runners_cache_folders_are_outputs_by_a_fact_of_their_tool_or_the_list()
         (".tox", Some(Proof::Cache), None),
         (".nox", Some(Proof::Cache), None),
         (".hypothesis", Some(Proof::Cache), None),
+        (".benchmarks", Some(Proof::Cache), None),
         ("htmlcov", Some(Proof::Cache), None),
         ("src/App/bin", Some(Proof::Made), None),
         ("src/App/obj", Some(Proof::Made), None),

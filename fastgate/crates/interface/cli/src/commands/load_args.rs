@@ -46,7 +46,11 @@ pub(crate) const CONFIG_VARS: &[EnvVar] =
 /// The load arguments given on the command line, as they were given, so a command printed for the
 /// user to run next reads the same config.
 pub(crate) fn given(m: &ArgMatches) -> Vec<OsString> {
-    let typed = |id: &str| m.value_source(id) == Some(clap::parser::ValueSource::CommandLine);
+    // A command without one of these arguments, such as `check` without `--set`, typed none of it.
+    let typed = |id: &str| {
+        m.ids().any(|known| known.as_str() == id)
+            && m.value_source(id) == Some(clap::parser::ValueSource::CommandLine)
+    };
     let mut out = Vec::new();
     if typed("config")
         && let Some(p) = m.get_one::<PathBuf>("config")

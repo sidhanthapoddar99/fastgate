@@ -1,0 +1,100 @@
+use super::{Sorting, Unclaimed, audit};
+use fastgate_reuse::observe::{Gap, Observed};
+use std::path::Path;
+
+const TOP: &str = "/top";
+
+/// What a watch of `/top` saw: `stable` and `changed` paths below it, and `gaps`.
+fn observed(stable: &[&str], changed: &[&str], gaps: Vec<Gap>) -> Observed {
+    let under = |paths: &[&str]| paths.iter().map(|p| Path::new(TOP).join(p)).collect();
+    Observed {
+        stable: under(stable),
+        changed: under(changed),
+        gaps,
+        ..Observed::default()
+    }
+}
+
+/// A project in `proj/` where Git lists what is under `proj/src`, `proj/docs` and `other`, the
+/// key counts `proj/src/lib.rs`, and an ordinary run watches what is under `proj/dist`.
+fn sorted(seen: Observed) -> super::Audit {
+    let listed = |path: &Path| {
+        ["proj/src", "proj/docs", "other"]
+            .iter()
+            .any(|f| path.starts_with(f))
+    };
+    let sorting = Sorting {
+        root: Path::new(TOP),
+        prefix: Path::new("proj"),
+        listed: &listed,
+        watched: &|path| path.starts_with("proj/dist"),
+        claims: &|path| path == Path::new("/top/proj/src/lib.rs"),
+    };
+    audit("t", seen, &sorting)
+}
+
+fn file(path: &str, own: Option<&str>, listed: bool, watched: bool) -> Unclaimed {
+    Unclaimed {
+        path: path.into(),
+        own: own.map(Into::into),
+        listed,
+        watched,
+    }
+}
+
+/// Every opened file the key does not count is named once, sorted, with whether Git lists it and
+/// whether an ordinary run watches it; one it counts and Git's own files are not.
+#[test]
+fn an_audit_names_each_opened_file_the_key_leaves_out() {
+    let seen = observed(
+        &[
+            "proj/src/lib.rs",
+            "proj/docs/a.md",
+            "proj/dist/x",
+            "proj/.git/HEAD",
+        ],
+        &["other/b", "proj/tmp/y"],
+        Vec::new(),
+    );
+    let found = sorted(seen);
+    assert_eq!(found.unwatched, None);
+    assert!(found.gaps.is_empty());
+    assert_eq!(
+        found.files,
+        [
+            file("other/b", None, true, false),
+            file("proj/dist/x", Some("dist/x"), false, true),
+            file("proj/docs/a.md", Some("docs/a.md"), true, false),
+            file("proj/tmp/y", Some("tmp/y"), false, false),
+        ]
+    );
+}
+
+/// A watch that missed some folders says so beside what it saw, so a short list never reads as a
+/// whole one.
+#[test]
+fn a_partial_watch_keeps_its_gaps() {
+    let gaps = vec![
+        Gap::TooMany { bound: 2, more: 3 },
+        Gap::Lost("the kernel's event queue overflowed".into()),
+    ];
+    let found = sorted(observed(&["proj/docs/a.md"], &[], gaps));
+    assert_eq!(found.unwatched, None);
+    assert_eq!(found.files.len(), 1);
+    assert_eq!(found.gaps.len(), 2);
+    assert!(
+        found.gaps[0].contains("3 more were not watched"),
+        "{:?}",
+        found.gaps
+    );
+}
+
+/// A watch that never started is no audit: it lists nothing, and says why.
+#[test]
+fn a_watch_that_could_not_start_is_no_audit() {
+    let gaps = vec![Gap::Unavailable("inotify_init1: EMFILE".into())];
+    let found = sorted(observed(&["proj/docs/a.md"], &[], gaps));
+    assert!(found.files.is_empty());
+    let why = found.unwatched.expect("a reason");
+    assert!(why.contains("EMFILE"), "{why}");
+}

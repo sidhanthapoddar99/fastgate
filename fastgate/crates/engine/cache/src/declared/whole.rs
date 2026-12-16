@@ -2,6 +2,8 @@
 //! add, and the ignored state that its runner can see. Only an `ignore` rule takes a file that Git
 //! tracks out, and `[cache] exclude` any other one, because both say that no target reads it.
 
+mod created;
+mod found;
 mod kept;
 mod linked;
 mod made;
@@ -12,7 +14,9 @@ use super::{Derived, Opens, Request, Sees, refusal};
 use crate::Unkeyable;
 use crate::files::ignored::{Entries, Ignored, Wanted, Where};
 use crate::files::{HEAD_LOG, Kind};
+pub use created::Created;
 use fastgate_workspace::select::Pattern;
+pub use found::FoundFiles;
 use kept::{Kept, kept, reads, rewrites};
 use made::Made;
 use sha2::{Digest, Sha256};
@@ -42,9 +46,18 @@ pub struct Outputs {
     /// An ignored entry that was there at the start and changed during the command, with the
     /// name that `[cache] exclude` takes to leave it out.
     pub warning: Option<(PathBuf, String)>,
-    /// The file, relative to the checkout's top, that was written during the command, holds what
-    /// it held, and that the config does not say the run writes.
-    pub put_back: Option<PathBuf>,
+    /// The files that were written during the command, hold what they held, and that the config
+    /// does not say the run writes, when they are why no pass is stored.
+    pub put_back: FoundFiles,
+    /// The ignored files that the key counts and that appeared during the run, which the config
+    /// does not say the run writes. The pass holds them as they were before, so the next look
+    /// counts them and the next run starts the target again.
+    pub appeared: FoundFiles,
+    /// Such files that the config says the run writes.
+    pub appeared_written: FoundFiles,
+    /// What every counted ignored path that appeared during the run comes to, over all of them,
+    /// not only those the two lists above name.
+    pub created: Created,
 }
 
 /// The whole checkout as one target's key holds it.
@@ -166,7 +179,8 @@ impl Whole {
 
     /// `outputs` is there after a fresh run, which may add an ignored output and may have written
     /// the files its config says it writes again, if they hold what they held. A step's output may
-    /// hold what it held after a hit's two looks too. Every other input stays as it was.
+    /// hold what it held after a hit's two looks too. Every other input stays as it was. A file
+    /// that changed wins over one put back, and a refusal for files put back names them all.
     pub(super) fn verify_unchanged(
         &self,
         after: &Self,
@@ -179,22 +193,26 @@ impl Whole {
         let ignored = self.compare_ignored(after, out, publishing);
         let counts =
             |path: &&PathBuf| !again.contains(*path) || !self.made.may_write(path, publishing);
-        let head = Path::new(HEAD_LOG);
-        if let Some(path) = self.moved(after).find(counts) {
-            let shown = path.display();
-            let back = again.contains(path);
-            // The refusal names this file, so the fix offered beside it names it too.
-            out.put_back = back.then(|| path.clone());
-            return Err(refusal(&match self.kept.files.file(path) {
-                Some(_) if back => put_back(path),
-                Some(_) => format!("`{shown}` changed during the command"),
-                None => format!(
-                    "`{shown}` appeared during the command. If a run writes it, add it to \
-                     `.gitignore`"
-                ),
-            }));
+        let mut changed = None;
+        for path in self.moved(after).filter(counts) {
+            if again.contains(path) {
+                out.put_back.add(path.clone());
+            } else {
+                changed.get_or_insert(path);
+            }
         }
-        ignored?;
+        let changed = changed
+            .map(|path| self.refuse_change(path))
+            .map_or(ignored, Err);
+        if changed.is_err() {
+            // The refusal names no file put back, so no fix for one is offered beside it.
+            out.put_back = FoundFiles::default();
+        }
+        changed?;
+        if let Some(why) = out.put_back.why_put_back() {
+            return Err(refusal(&why));
+        }
+        let head = Path::new(HEAD_LOG);
         if after.moved.iter().any(|path| path == head) {
             return Err(refusal(
                 "Git's HEAD moved during the command, so files may have come and gone",
@@ -204,6 +222,17 @@ impl Whole {
             return Err(refusal("the checkout changed during the command"));
         }
         Ok(())
+    }
+
+    /// The refusal for the file of the key at `path`, which changed or appeared during the command.
+    fn refuse_change(&self, path: &Path) -> Unkeyable {
+        let shown = path.display();
+        refusal(&match self.kept.files.file(path) {
+            Some(_) => format!("`{shown}` changed during the command"),
+            None => format!(
+                "`{shown}` appeared during the command. If a run writes it, add it to `.gitignore`"
+            ),
+        })
     }
 
     /// The files whose content counts and that moved until the later look `after`.
@@ -236,8 +265,9 @@ impl Whole {
         });
     }
 
-    /// One difference supplies the changed path, the first rewrite and the first change of an
-    /// entry that was there at the start, to explain to the user. Only a producer can add outputs.
+    /// One difference supplies the changed path and the first change of an entry that was there
+    /// at the start, to explain to the user, and every file put back joins `out`. Only a producer
+    /// can add outputs.
     fn compare_ignored(
         &self,
         after: &Self,
@@ -246,14 +276,15 @@ impl Whole {
     ) -> Result<(), Unkeyable> {
         let now = &after.ignored;
         let mut change = None;
-        let mut rewrite = None;
+        let mut created = Vec::new();
         for path in self.ignored.moved(now) {
             if publishing && self.ignored.appeared(now, &path) {
+                created.push(path);
                 continue;
             }
             if self.ignored.same(now, &path) {
                 if !self.made.may_write(&path, publishing) {
-                    rewrite.get_or_insert(path);
+                    out.put_back.add_ignored(path, |path| now.line(path));
                 }
                 continue;
             }
@@ -262,21 +293,13 @@ impl Whole {
             }
             change.get_or_insert(path);
         }
+        self.sort_created(created, out, now);
         if let Some(path) = change {
             let name = now.line(&path);
             return Err(refusal(&format!(
                 "the ignored `{}` changed during the command. If no test reads it, add `{name}` to `[cache] exclude`",
                 path.display()
             )));
-        }
-        if let Some(path) = rewrite {
-            let name = now.line(&path);
-            let why = format!(
-                "{}. If no test reads it, add `{name}` to `[cache] exclude`",
-                put_back(&path)
-            );
-            out.put_back = Some(path);
-            return Err(refusal(&why));
         }
         Ok(())
     }
@@ -298,15 +321,6 @@ impl Whole {
         let changed = changed.filter(|path| self.opens(path));
         changed.take(limit).collect()
     }
-}
-
-/// Equal ends cannot show that no other program changed the file and put it back while a test
-/// read it, and that looks the same on every run.
-fn put_back(path: &Path) -> String {
-    format!(
-        "`{}` was written during the command and holds what it held before, so no pass is stored",
-        path.display()
-    )
 }
 
 fn wanted(

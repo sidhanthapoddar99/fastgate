@@ -145,6 +145,8 @@ Every error code, its exit code and its title:
   FG2052  2  this platform cannot watch reads outside a boundary
   FG2053  2  a boundary's settings file and fastgate.toml disagree
   FG2054  2  a boundary's settings file cannot be read
+  FG2055  3  the files a target reads could not be watched
+  FG2056  3  the read audit did not watch every folder
   FG3001  2  the project is not inside a git work tree
   FG3002  2  the ref names no commit
   FG3003  2  the ref has no merge base with HEAD
@@ -220,6 +222,7 @@ Every error code, its exit code and its title:
   FG6037  3  a stored pass did not hold
   FG6038  3  a run writes a file that its pass depends on
   FG6039  2  an entry of the skip list matches no case
+  FG6042  2  a run left ignored files that its next run counts
   FG7001  3  Docker is not available
   FG7002  3  a Docker command failed
   FG7003  3  the test server did not accept connections in time

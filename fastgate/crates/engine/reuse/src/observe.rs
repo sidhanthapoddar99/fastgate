@@ -27,6 +27,10 @@ pub const AVAILABLE: bool = cfg!(target_os = "linux");
 /// Folders an observer watches at most. More than this is a gap, not a failure.
 pub const FOLDERS: usize = 4096;
 
+/// Folders a watch over a whole checkout takes at most, for a one-time audit of what a target
+/// reads. It is far below the kernel's usual limit on watches per account, and more is a gap.
+pub const WIDE: usize = 65_536;
+
 #[derive(Debug, Default)]
 pub struct Observed {
     /// Absolute paths. Opened, existed at arming, unchanged since before arming.
@@ -58,11 +62,11 @@ pub enum Gap {
 impl fmt::Display for Gap {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unavailable(why) => write!(f, "cannot watch ignored files for reads: {why}"),
+            Self::Unavailable(why) => write!(f, "cannot watch files for reads: {why}"),
             Self::Folder { folder, why } => write!(f, "cannot watch {}: {why}", folder.display()),
             Self::TooMany { bound, more } => write!(
                 f,
-                "watched {bound} ignored folders, the most allowed; {more} more were not watched"
+                "watched {bound} folders, the most allowed; {more} more were not watched"
             ),
             Self::Lost(why) => write!(f, "some file opens and reads were not seen: {why}"),
         }
@@ -103,15 +107,16 @@ impl Observer {
         Self::arm_bounded(watched, FOLDERS)
     }
 
+    /// [`Observer::arm`] that watches at most `bound` folders.
     #[cfg(target_os = "linux")]
-    fn arm_bounded(watched: Watched<'_>, bound: usize) -> Self {
+    pub fn arm_bounded(watched: Watched<'_>, bound: usize) -> Self {
         Self {
             armed: linux::Armed::arm(watched, bound),
         }
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn arm_bounded(_: Watched<'_>, _: usize) -> Self {
+    pub fn arm_bounded(_: Watched<'_>, _: usize) -> Self {
         Self {}
     }
 

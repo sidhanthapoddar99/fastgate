@@ -1,11 +1,15 @@
 # fastgate.toml for metro v0.88.2: the Jest suite. The project's test script builds first, which Jest does
 # not need here.
 
+# One Jest test builds every packages/*/types/**.d.ts again from the Flow sources on each run and reads
+# only what it has just built. Git ignores those folders and tracks no path named `types`, so they are
+# the run's output and never its input.
+[cache]
+exclude = ["types"]
+
 [boundary.workspace]
 paths = ["**"]
 
 [target.js]
 boundary = "workspace"
 runner = "jest"
-# Jest reads this generated declaration, which Git ignores, and writes it again with the same bytes.
-rewrites = ["packages/metro-runtime/types/modules/vendor/eventemitter3.d.ts"]

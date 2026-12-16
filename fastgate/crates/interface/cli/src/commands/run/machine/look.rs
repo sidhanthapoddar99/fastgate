@@ -39,7 +39,7 @@ impl Work<'_> {
         let Some(args) = self.reuse.filter(|_| may) else {
             return Answered::default();
         };
-        let (false, Some(dir)) = (reuse::shadow(args), self.looking_from(home)) else {
+        let (false, Some(dir)) = (reuse::looks_only(args), self.looking_from(home)) else {
             return Answered::default();
         };
         let _span = fastgate_base::trace::span("coordinator_reuse");

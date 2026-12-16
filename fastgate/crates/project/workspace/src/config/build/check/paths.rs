@@ -14,13 +14,13 @@ pub(super) fn check(tree: &Node, faults: &mut Vec<Diagnostic>) {
     rewrites(tree, faults);
 }
 
-/// A target or its boundary names each file it writes again by its exact path.
+/// A target or its boundary names the files it writes again, each by its path or by a glob.
 fn rewrites(tree: &Node, faults: &mut Vec<Diagnostic>) {
     for group in ["target", "boundary"] {
         for (name, entry) in entries(tree, group) {
             if let Some(node) = entry.node.at(&["rewrites"]) {
                 let key = join_key(&join_key(group, name), "rewrites");
-                list(node, &key, Kind::Exact, faults);
+                list(node, &key, Kind::Written, faults);
             }
         }
     }
@@ -198,8 +198,9 @@ enum Kind {
     Step,
     Include,
     FolderName,
-    /// One file, relative to the project root.
-    Exact,
+    /// A file or a glob of files that a run writes, relative to the project root. A list of what
+    /// a run writes takes nothing back, so it has no `!` entry.
+    Written,
 }
 
 fn list(node: &Node, key: &str, kind: Kind, faults: &mut Vec<Diagnostic>) {
@@ -228,21 +229,10 @@ fn check_value(node: &Node, key: &str, kind: Kind, faults: &mut Vec<Diagnostic>)
 
 fn syntax(text: &str, kind: Kind) -> Result<(), String> {
     if matches!(kind, Kind::Glob) {
-        let text = text.strip_prefix('!').unwrap_or(text);
-        if text.contains(char::is_control)
-            || text.contains("//")
-            || text.ends_with('/')
-            || text.as_bytes().get(1) == Some(&b':')
-            || text.contains('\\')
-        {
-            return Err(format!(
-                "use a plain project-relative glob with / separators for `{text}`"
-            ));
-        }
-        return crate::select::matcher::project_glob(text).map(drop);
+        return plain_glob(text.strip_prefix('!').unwrap_or(text));
     }
-    if matches!(kind, Kind::Exact) {
-        return exact(text);
+    if matches!(kind, Kind::Written) {
+        return written(text);
     }
     if matches!(kind, Kind::FolderName) {
         return if CacheSection::takes_exclusion(text) {
@@ -289,20 +279,32 @@ fn syntax(text: &str, kind: Kind) -> Result<(), String> {
         .map_err(|error| format!("`{text}` is not a valid path glob: {}", error.kind()))
 }
 
-/// One file below the project root, spelled the one way a project-relative path from Git is.
-fn exact(text: &str) -> Result<(), String> {
-    let plain = path::validate(text).is_ok()
-        && !text.contains(char::is_control)
-        && !text.contains('\\')
-        && !text.starts_with(['/', '~'])
-        && text.as_bytes().get(1) != Some(&b':')
-        && !path::is_glob(text);
-    let parts = text.split('/').all(|part| !matches!(part, "" | "." | ".."));
-    if plain && parts {
-        return Ok(());
+/// A glob relative to the project root, spelled the way a project-relative path from Git is.
+fn plain_glob(text: &str) -> Result<(), String> {
+    if text.contains(char::is_control)
+        || text.contains("//")
+        || text.ends_with('/')
+        || text.as_bytes().get(1) == Some(&b':')
+        || text.contains('\\')
+    {
+        return Err(format!(
+            "use a plain project-relative glob with / separators for `{text}`"
+        ));
     }
+    crate::select::matcher::project_glob(text).map(drop)
+}
+
+/// A `rewrites` entry: a plain glob with no `!`, whose refusal says what the key takes.
+fn written(text: &str) -> Result<(), String> {
+    let why = match text.strip_prefix('!') {
+        Some(_) => "a list of the files a run writes has no `!` entry".to_owned(),
+        None => match plain_glob(text) {
+            Ok(()) => return Ok(()),
+            Err(why) => why,
+        },
+    };
     Err(format!(
-        "a `rewrites` entry is one file relative to the project root, with / between its \
-         folders and no glob, `.` or `..`: `{text}`"
+        "a `rewrites` entry is a file or a glob relative to the project root, with / between \
+         its folders and no `.`, `..`, `~`, drive or `!`: {why}"
     ))
 }

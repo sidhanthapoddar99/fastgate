@@ -6,17 +6,45 @@
 
 - A project now needs a `fastgate.toml`. Without one, every command except `init`, `help` and `version` stops with exit 2 and names `fastgate init`.
 - Each test target names one boundary: a named group of project paths, declared as `[boundary.<name>]` with `paths`, and named in the target as `boundary = "<name>"`. A 0.2 config has no boundaries, so 0.3.0 refuses it with FG2047 and says what to add. `fastgate init` writes boundaries from the project's layout, and `fastgate help config-files` shows the shape.
+- A reads table (`.fastgate/reads.toml`) adds inputs to a target and no longer narrows its pass inside its boundary. In 0.2 an edit to a file that no test imports kept the pass of a Python or web target with a table; now an edit to any code file in the boundary runs its tests again. Split the boundary to keep such edits apart.
 
 What boundaries give you:
 
 - An edit runs the tests of the boundaries that hold the changed path, and of the boundaries that use them. An edit outside every boundary, or to a README or other docs inside one, runs nothing and keeps the stored passes.
 - `fastgate run <boundary or target>…` runs those, and `fastgate run --all` runs every test target.
-- While tests run, fastgate notes the files they open. An ignored file a test read counts toward reuse by its content. A project file read outside the test's boundary stores no pass, and FG2048 names the file, so you can add it to the boundary's `paths` or the target's `reads`.
-- A generated file that a test rewrites with the same bytes no longer stops a pass from being stored.
+- A file Git tracks counts wherever it lies, also under a name such as `vendor/` or `build/` that fastgate leaves out when Git does not track the file. Only documentation is left out. `docs = "include"` under `[boundaries]`, or in one boundary, counts it too.
+- A boundary with long lists can keep them in a file of its own, `.fastgate/boundaries/<name>/settings`, and `fastgate.toml` says which keys live there.
+- A link to a folder counts by the files behind it, so an edit behind a link in a boundary runs its tests again.
+
+How a pass is checked:
+
+- A pass rests on two looks at the files a target counts, one before its run and one after. A counted file that changed in between stores no pass, and the message names the file.
+- On Linux, while a test runs fresh, fastgate also watches the files Git ignores that the target does not already count. One that a test opened and that did not change counts by its content from then on, and FG2048 names it with the line that declares it. One that a test read and that changed during the run stores no pass, and FG6038 names it. A file a test only writes costs nothing.
+- A tracked doc that a test reads and that no config line names is not counted. `fastgate check --reads <target>` runs the target once under a watch of the whole checkout, stores nothing, and prints every file the tests opened that the pass does not count, with the `include` or `reads` line that counts it and the file that line belongs in.
+- A pass remembers the ignored files it counts, so `fastgate run --changed <ref>` runs a target after an edit to one of them, although Git shows no such edit.
+- A file a test writes again with the same bytes keeps its pass once the target's `rewrites` names it, by its path or by a glob. One message names every such file and prints the line to commit. The line names up to 8 files each by its path, and folds a folder into `<folder>/*` only where Git lists no other file in it.
+- A file that a run creates and that the target's `rewrites` names stands as the run left it, so the next run reuses the pass. It stays counted by its content: an edit to it runs the tests again.
+- When a fresh run leaves behind other ignored files or empty folders that its pass counts, FG6042 names them: the pass holds the files as they were before the run, so the next run counts them and runs once more. `[cache] exclude` settles it where no test reads them, and `rewrites` where the target writes them.
+- An empty folder under a tool's cache name, such as the `.benchmarks` that pytest-benchmark makes, counts for nothing.
+- `fastgate explain <code>` ends with the page of the fastgate skill that walks through the fix.
 - On Windows, a checkout that turns line endings into CRLF reuses passes as an LF checkout does.
+
+Known limits of 0.3.0:
+
+- A link to a folder that lies inside a folder the key leaves out by name, such as `data/dist/link`, and that leads outside the checkout or to an ignored folder, counts only by its own text. An edit behind it keeps the pass, and no warning names it yet.
+- A test's programs are not compared before and after the tests. Another build that makes a test's program again in a shared build folder while the tests run is not noticed. The same holds in 0.2.
+- A new ignored file that matches a `reads` or `include` glob is seen by a full run and by the target's next lookup, not by `--changed`.
+- An ignored file that no config names, edited with its size and write time kept, can still be answered by Go's own saved results. The same holds in 0.2.
+- The run after one that left counted ignored files behind says `changed: ["ignored files"]` and names no file. FG6042 on the run before names them.
+- Two builds of the same version share their stored passes. A binary built or patched locally can so answer from a pass that another build of that version stored. Give such a build its own `FASTGATE_HOME`.
+- The four tests that run the real .NET SDK have not run: they need packages from NuGet, and the test harness gives a test no network. The .NET runner is tested against a stand-in for `dotnet` only.
+- On macOS and Windows nothing watches the files a test opens, so the committed config stands alone there. FG2052 says so once per project.
 
 Also:
 
+- `--config` or `FASTGATE_CONFIG` through a linked folder works for Rust targets. Before, every such run stopped with "could not verify Rust config". The project root is now the resolved folder, whatever path named the config.
+- `fastgate init` never writes `.fastgate/**` into a boundary's `paths`, also when the project's `.fastgate/` folder is there before it runs.
+- A changed ignored file is read once, not again on every run, and two targets with different boundaries no longer make each other read their ignored files again.
 - A test that runs out of memory no longer takes fastgate's cleanup with it: the kernel now picks the test's processes before fastgate's own launcher.
 - The installer shows its download as it goes. Run by a coding agent, it asks nothing and prints what it did.
 - `fastgate setup` is a set of pages with a picture for each choice: the cores tests may use, the memory Rust builds may take against the whole machine, the space for stored passes (which can be turned off), the clean-up of old Rust builds, and the theme. Each page has a row to type your own value. Arrows, WASD, hjkl and the mouse all work, and Back returns to an earlier page. Its last page opens the live view.

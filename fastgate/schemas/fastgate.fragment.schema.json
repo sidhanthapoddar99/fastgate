@@ -1864,14 +1864,14 @@
               "items": {
                 "type": "string"
               },
-              "description": "Exact project-relative files that the target writes again during its run, from its keyed\ninputs, such as a fixture that a test edits and puts back. Each one is an input, counted by\nits content at the start also where Git ignores it, and an edit to it selects the target.\nA fresh run whose file ends as it started keeps its pass. Only add a file when this target\nis the only writer of the file during its run. Like the boundaries, it must be committed.",
+              "description": "Project-relative files or globs of files that the target writes again during its run,\nfrom its keyed inputs, such as a fixture that a test edits and puts back, or files a test\ngenerates again. Each file is an input, counted by its content at the start also where Git\nignores it, and an edit to it selects the target. A fresh run whose file ends as it started\nkeeps its pass. Only add a file when this target is the only writer of the file during its\nrun. No `!` entry, absolute path, `.` or `..`. Like the boundaries, it must be committed.",
               "default": []
             },
             {
               "const": "fastgate.settings"
             }
           ],
-          "description": "Exact project-relative files that the target writes again during its run, from its keyed\ninputs, such as a fixture that a test edits and puts back. Each one is an input, counted by\nits content at the start also where Git ignores it, and an edit to it selects the target.\nA fresh run whose file ends as it started keeps its pass. Only add a file when this target\nis the only writer of the file during its run. Like the boundaries, it must be committed.",
+          "description": "Project-relative files or globs of files that the target writes again during its run,\nfrom its keyed inputs, such as a fixture that a test edits and puts back, or files a test\ngenerates again. Each file is an input, counted by its content at the start also where Git\nignores it, and an edit to it selects the target. A fresh run whose file ends as it started\nkeeps its pass. Only add a file when this target is the only writer of the file during its\nrun. No `!` entry, absolute path, `.` or `..`. Like the boundaries, it must be committed.",
           "default": []
         },
         "covered-by": {
@@ -2566,7 +2566,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Exact project-relative files that the target writes again during its run, from its keyed\ninputs, such as a fixture that a test edits and puts back. Each one is an input, counted by\nits content at the start also where Git ignores it, and an edit to it selects the target.\nA fresh run whose file ends as it started keeps its pass. Only add a file when this target\nis the only writer of the file during its run. Like the boundaries, it must be committed.",
+          "description": "Project-relative files or globs of files that the target writes again during its run,\nfrom its keyed inputs, such as a fixture that a test edits and puts back, or files a test\ngenerates again. Each file is an input, counted by its content at the start also where Git\nignores it, and an edit to it selects the target. A fresh run whose file ends as it started\nkeeps its pass. Only add a file when this target is the only writer of the file during its\nrun. No `!` entry, absolute path, `.` or `..`. Like the boundaries, it must be committed.",
           "default": []
         },
         "covered-by": {

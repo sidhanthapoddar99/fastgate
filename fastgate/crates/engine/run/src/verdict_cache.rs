@@ -7,14 +7,17 @@ mod check;
 mod checks;
 mod compiled;
 mod containers;
+mod created;
 mod decide;
 mod key;
+mod left;
 mod narrowed;
 mod outside;
 mod permit;
 mod proof;
 mod python;
 mod reach;
+mod rewrites;
 mod self_selecting;
 mod shadow;
 mod snapshot;
@@ -22,7 +25,7 @@ mod suites;
 mod tools;
 
 pub use answered::{Answer, Answered, Asked, Moved};
-pub use boundary::platform_warning;
+pub use boundary::{Audit, Unclaimed, platform_warning};
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
@@ -127,6 +130,8 @@ pub struct Run<'a> {
     /// Each looked-up target's digest of the key parts that no file holds, which its test
     /// programs' own keys hold.
     settled: BTreeMap<String, String>,
+    /// Whether the run is a read audit, which answers from no pass and stores or keeps nothing.
+    audit: bool,
     /// The project's reads table: `None` when it has none, an error when it could not be read, in
     /// which case each target counts the whole checkout as it would without one.
     reads: Result<Option<fastgate_reuse::table::Table>, Vec<Diagnostic>>,
@@ -174,6 +179,8 @@ pub struct Finished {
     pub notes: Notes,
     pub shadow: BTreeMap<String, Shadow>,
     pub stale_shared_build: Vec<(String, StaleSharedBuild)>,
+    /// What a read audit found for each target it watched.
+    pub audits: Vec<Audit>,
 }
 
 struct Pending {
@@ -243,6 +250,7 @@ impl<'a> Run<'a> {
             run_started: None,
             stale_shared_build: Vec::new(),
             settled: BTreeMap::new(),
+            audit: false,
             reads: fastgate_reuse::table::Table::load(&run.loaded.root),
             records: None,
             #[cfg(test)]
@@ -361,6 +369,9 @@ impl<'a> Run<'a> {
     /// memory cap, read once every target here has ended: an `Err` gives why no pass is stored,
     /// because an allocation the cap refused can end in a passing exit.
     pub fn finish(mut self, report: &Report, cap: Result<(), String>) -> Finished {
+        if self.audit {
+            return self.finish_audit(report);
+        }
         let retired = fastgate_diag::exit_code(&report.diagnostics) == 0;
         let leaves = std::mem::take(&mut self.leaves);
         let ended_targets: Vec<&TargetReport> = report.targets.iter().chain(&leaves).collect();
@@ -482,6 +493,7 @@ impl<'a> Run<'a> {
             notes,
             shadow,
             stale_shared_build,
+            audits: Vec::new(),
         }
     }
 
@@ -520,18 +532,7 @@ impl<'a> Run<'a> {
         let pass = self.proved_pass(target);
         let mut outputs = fastgate_cache::declared::Outputs::default();
         let unchanged = pending.before.verify_unchanged(&after, Some(&mut outputs));
-        let unchanged = unchanged.map_err(|why| {
-            let declaration = outputs.put_back.as_deref();
-            let declaration = declaration.and_then(|path| self.rewrites_line(path));
-            match declaration {
-                Some(lines) => Unkeyable(format!(
-                    "{}. If `{}` writes it, commit these lines in its config:\n[target.{}]\n{lines}\n\
-                     Only add this if this target is the only writer of the file during its run",
-                    why.0, target.name, target.name
-                )),
-                None => why,
-            }
-        });
+        let unchanged = unchanged.map_err(|why| self.offer_rewrites(why, &target.name, &outputs));
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
         }
@@ -549,7 +550,7 @@ impl<'a> Run<'a> {
             return Ok(why);
         }
         if unchanged.is_err() && pass.is_some() {
-            self.tell_what_it_writes(&target.name, outputs.warning);
+            self.tell_what_it_writes(&target.name, outputs.warning.take());
         }
         unchanged?;
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
@@ -602,7 +603,9 @@ impl<'a> Run<'a> {
             let learned = std::mem::take(&mut pending.learned);
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extra_stamps);
-            artifacts.extend(pending.observed);
+            artifacts.extend(std::mem::take(&mut pending.observed));
+            let created = (outputs.created, &after);
+            let reused = self.remember_created((target, &pending), created, (&pass, &artifacts));
             let saved = self.store.remember_verdict(
                 &self.loaded.root,
                 &pending.attempt,
@@ -612,6 +615,9 @@ impl<'a> Run<'a> {
             );
             if saved.is_ok() {
                 self.keep_learned(&target.name, learned, &after);
+                if !reused {
+                    self.tell_what_it_left(&target.name, &outputs);
+                }
                 return Ok(match self.scoped.contains_key(&target.name) {
                     true => "a verified pass of that part alone was stored",
                     false => "a verified pass was stored",
@@ -622,15 +628,47 @@ impl<'a> Run<'a> {
         Ok("the report did not prove a complete zero-retry pass")
     }
 
-    /// The `rewrites` line that declares the file at `path`, relative to the checkout's top, when
-    /// it lies in the project's folder, where the line's paths begin.
-    fn rewrites_line(&self, path: &Path) -> Option<String> {
-        let own = path.strip_prefix(&self.place.repo.prefix).ok()?;
-        let own = fastgate_base::path::slashes(own)?;
-        Some(format!(
-            "rewrites = [{}]",
-            serde_json::to_string(&own).ok()?
-        ))
+    /// The `rewrites` line that declares `files`, relative to the checkout's top, with `more`
+    /// past them, for those in the project's folder, where the line's paths begin. What Git lists
+    /// in the project is asked only when a folder is to be judged, and from the listing the
+    /// process kept when there is one. A listing that cannot be had folds nothing.
+    fn rewrites_line<'f>(
+        &self,
+        files: impl IntoIterator<Item = &'f Path>,
+        more: usize,
+    ) -> Option<rewrites::Rewrites> {
+        let repo = &self.place.repo;
+        let listed = || repo.first_candidates().ok();
+        rewrites::rewrites(Path::new(&repo.prefix), files, more, listed)
+    }
+
+    /// `why` no pass of `target` is stored, with the `rewrites` line that settles it when the
+    /// files it names were put back.
+    fn offer_rewrites(
+        &self,
+        why: Unkeyable,
+        target: &str,
+        outputs: &fastgate_cache::declared::Outputs,
+    ) -> Unkeyable {
+        let back = &outputs.put_back;
+        let files = back.files.iter().map(PathBuf::as_path);
+        let Some(offer) = self.rewrites_line(files, back.more) else {
+            return why;
+        };
+        let it = if back.files.len() + back.more == 1 {
+            "it"
+        } else {
+            "them"
+        };
+        let mut text = format!(
+            "{}. If `{target}` writes {it}, commit these lines in its config:\n[target.{target}]\n\
+             {}\nOnly add this if this target is the only writer of the file during its run",
+            why.0, offer.line
+        );
+        if let Some(note) = offer.note {
+            text.push_str(&format!(". {note}"));
+        }
+        Unkeyable(text)
     }
 
     /// Says which ignored file keeps `target` from ever reusing a pass, when the run before wrote
@@ -648,6 +686,21 @@ impl<'a> Run<'a> {
                  kept and the next run starts `{target}` again. If no test reads what an earlier \
                  run left there, add `{name}` to `[cache] exclude`"
             ),
+        ));
+    }
+
+    /// Says which counted ignored files a run that stored its pass left behind, when its pass does
+    /// not stand under the key of the files as the run left them, because the next run counts
+    /// them and starts `target` again.
+    fn tell_what_it_left(&mut self, target: &str, outputs: &fastgate_cache::declared::Outputs) {
+        let (appeared, written) = (&outputs.appeared, &outputs.appeared_written);
+        let Some(text) = left::left_behind(target, appeared, appeared.exclude(), written) else {
+            return;
+        };
+        let shown = run_redactor(&self.loaded.config, None).apply(&text);
+        self.wrong.push(Diagnostic::warning(
+            &fastgate_diag::codes::run::RUN_LEAVES_INPUT,
+            shown,
         ));
     }
 

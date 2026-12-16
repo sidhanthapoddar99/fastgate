@@ -1,6 +1,7 @@
 //! A test that writes an ignored file: a write during the run, an excluded file it removes, and a
 //! file it writes and reads back, which keeps a pass only where the config says the run writes it.
 
+use super::super::left_behind::left;
 use super::{project, run};
 use crate::common::{Sample, commit};
 use serde_json::Value;
@@ -126,13 +127,15 @@ fn an_ignored_file_a_test_writes_over_and_reads_back_needs_an_exclude_or_rewrite
 }
 
 /// The same bytes written on every run: a committed `rewrites` line for the file stores the pass
-/// on a later fresh run too, and the next run reuses it. The line puts the file in the key, so the
-/// run after the one that made it starts again once.
+/// on a later fresh run too, and the next run reuses it. The line puts the file in the key, and
+/// the file the first run created stands as that run left it, so the second run reuses too.
 #[test]
 fn an_ignored_file_a_test_writes_over_with_the_same_bytes_keeps_a_declared_pass() {
     let sample = writes_then_reads(&format!("rewrites = [\"{OUTPUT}\"]\n"));
-    assert!(stored(&run(&sample, "fresh")));
-    assert!(stored(&run(&sample, "fresh")));
+    let doc = run(&sample, "fresh");
+    assert!(stored(&doc), "{doc}");
+    // The next run reuses, so the first one warns of nothing it left.
+    assert!(left(&doc).is_empty(), "{doc}");
     run(&sample, "reused");
     sample.write("admin/input", "second");
     let doc = run(&sample, "fresh");

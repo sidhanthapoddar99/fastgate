@@ -4,6 +4,7 @@
 //! known: an installed package folder counts by what its package manager wrote down, Cargo's
 //! build folder by the programs in it, and a cache not at all.
 
+mod cover;
 mod glob;
 mod moved;
 mod node;
@@ -212,7 +213,7 @@ impl Files {
     }
 
     /// Where the stamps of ignored files that were read are kept, for each scope on its own.
-    fn ignored_index(&self, wanted: &Wanted) -> PathBuf {
+    pub(in crate::files) fn ignored_index(&self, wanted: &Wanted) -> PathBuf {
         let scope = format!("\0ignored {:?}", wanted.seen);
         let parts = self.exclude.iter().cloned().chain([scope]).collect();
         super::store::path(&self.folder, &self.root, &parts)
@@ -315,6 +316,7 @@ fn collect(
         mut uncovered,
         counted,
         folder_links,
+        cover,
         ..
     } = walk;
     unwatched.sort_unstable();
@@ -326,6 +328,7 @@ fn collect(
         folders,
         loose,
         links: folder_links,
+        cover,
     };
     let mut read = output.read(look, index, wanted.opens.as_ref())?;
     // The slash keeps a folder apart from a file of the same name.

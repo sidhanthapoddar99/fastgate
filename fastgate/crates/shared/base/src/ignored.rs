@@ -5,7 +5,8 @@
 #[rustfmt::skip]
 pub const CACHES: &[&str] = &[
     "coverage", "htmlcov", ".nyc_output", "test-results", "playwright-report", ".hypothesis",
-    ".pytest_cache", "__pycache__", ".mypy_cache", ".ruff_cache", ".tox", ".nox", ".eggs",
+    ".benchmarks", ".pytest_cache", "__pycache__", ".mypy_cache", ".ruff_cache", ".tox", ".nox",
+    ".eggs",
     ".cache", ".parcel-cache", ".turbo", ".vite", ".nx", ".angular", ".sass-cache", ".gradle",
     ".git", ".idea", ".vscode", ".vs", ".zed", ".fleet", ".history", ".direnv",
     ".claude", ".codex", ".cursor", ".gemini", ".grok", ".playwright-mcp",

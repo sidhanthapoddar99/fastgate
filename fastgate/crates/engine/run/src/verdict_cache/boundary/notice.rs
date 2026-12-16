@@ -33,11 +33,15 @@ impl Run<'_> {
             "`{shown}` changed while `{target}` ran, after a test read it, and Git ignores it, so \
              the pass is not stored and the next run starts `{target}` again."
         );
-        if let Some(line) = self.rewrites_line(path) {
+        if let Some(offer) = self.rewrites_line([path], 0) {
             text.push_str(&format!(
                 " If `{target}` is the only program that writes it during its run, commit these \
-                 lines in its config:\n[target.{target}]\n{line}\n"
+                 lines in its config:\n[target.{target}]\n{}\n",
+                offer.line
             ));
+            if let Some(note) = offer.note {
+                text.push_str(&format!("{note}."));
+            }
         }
         text.push_str(&format!(
             " If it is a cache and no test reads what an earlier run left there, add `{name}` to \

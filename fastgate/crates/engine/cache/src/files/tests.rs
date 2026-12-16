@@ -7,6 +7,7 @@ use std::thread::sleep;
 use std::time::Duration;
 
 mod ignored;
+mod ignored_index;
 mod index;
 mod key;
 mod list;

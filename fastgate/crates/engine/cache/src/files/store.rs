@@ -28,14 +28,9 @@ pub(super) fn path(folder: &Path, root: &Path, exclude: &BTreeSet<String>) -> Pa
     folder.join(format!("files-{}.idx", hex::encode(sealed(&parts))))
 }
 
-/// Writes what a pass found, also one that ran out of time: a path it did not reach has no row.
-pub(super) fn write(path: &Path, root: &Path, scan: &Scan) -> io::Result<()> {
-    write_keeping(path, root, scan, None)
-}
-
-/// The same, where a path the pass did not look at keeps the row that `kept` has for it. A row is
-/// only a hint that a later look checks against a fresh stat, so a kept row never stands for bytes
-/// that changed since it was read.
+/// Writes what a pass found, also one that ran out of time: a path it did not reach has no row,
+/// unless `kept` has one for it. A row is only a hint that a later look checks against a fresh
+/// stat, so a kept row never stands for bytes that changed since it was read.
 pub(super) fn write_keeping(
     path: &Path,
     root: &Path,

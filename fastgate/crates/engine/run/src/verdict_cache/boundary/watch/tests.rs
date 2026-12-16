@@ -176,3 +176,76 @@ mod moves {
         assert!(matches!(idle, Watch::Idle) && idle.observed().is_none());
     }
 }
+
+/// The wide watch of a read audit, which only Linux has.
+#[cfg(all(test, target_os = "linux"))]
+mod wide {
+    use super::super::Moment;
+    use super::{Watch, outputs};
+    use fastgate_cache::files::Files;
+    use fastgate_workspace::git::Repo;
+    use std::collections::BTreeSet;
+    use std::path::PathBuf;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    /// A checkout that lists `src/lib.rs` and `web/README.md`, ignores `data/`, `.cache/` and
+    /// `target/`, and holds a file in each.
+    fn checkout() -> (tempfile::TempDir, Arc<Files>) {
+        let dir = tempfile::tempdir().unwrap();
+        let files = [
+            (".gitignore", "/data/\n/.cache/\n/target/\n"),
+            ("src/lib.rs", "x"),
+            ("web/README.md", "x"),
+            ("data/input", "x"),
+            (".cache/entry", "x"),
+            ("target/built", "x"),
+        ];
+        for (path, text) in files {
+            let path = dir.path().join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let git = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(dir.path())
+            .status();
+        assert!(git.unwrap().success());
+        let repo = Repo::open(dir.path()).unwrap();
+        let until = Instant::now() + Duration::from_secs(60);
+        let index = dir.path().join(".git/index-of-files");
+        let files = Files::look(&repo, &index, &BTreeSet::new(), until).unwrap();
+        (dir, Arc::new(files))
+    }
+
+    /// A wide watch sees a listed file and an ignored one opened while its target runs, and
+    /// enters no output: a cache's name or the tool's root.
+    #[test]
+    fn a_wide_watch_sees_listed_and_ignored_opens_but_no_output() {
+        let (_dir, files) = checkout();
+        let root = files.root().to_owned();
+        let outputs = outputs(&root, &[root.join("target")], &[]);
+        let mut watch = Watch::plan_wide(&files, &outputs);
+        assert!(matches!(&watch, Watch::Planned(plan) if plan.entries == [root.clone()]));
+        watch.advance(Moment::Start);
+        assert!(matches!(watch, Watch::Armed(_)));
+        for path in [
+            "src/lib.rs",
+            "web/README.md",
+            "data/input",
+            ".cache/entry",
+            "target/built",
+        ] {
+            std::fs::read(root.join(path)).unwrap();
+        }
+        watch.advance(Moment::End);
+        let seen = watch.observed().unwrap();
+        assert!(seen.gaps.is_empty(), "{:?}", seen.gaps);
+        let opened: BTreeSet<PathBuf> = seen.stable.into_iter().chain(seen.changed).collect();
+        let expected: BTreeSet<PathBuf> = ["data/input", "src/lib.rs", "web/README.md"]
+            .iter()
+            .map(|path| root.join(path))
+            .collect();
+        assert_eq!(opened, expected);
+    }
+}

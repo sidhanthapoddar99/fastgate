@@ -13,6 +13,13 @@ use std::path::{Path, PathBuf};
 /// The folder's name at the project root. fastgate's home has the same name in the user's home.
 pub const PROJECT_FOLDER: &str = ".fastgate";
 
+/// Whether `path`, from the project root with `/` between folders, is the project's own folder or
+/// lies in it. What it holds is fastgate's config, never a project's source or a folder of one.
+pub fn in_project_folder(path: &str) -> bool {
+    path.strip_prefix(PROJECT_FOLDER)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
 /// The folder's part that each person keeps out of Git.
 pub const LOCAL_FOLDER: &str = ".fastgate/local";
 

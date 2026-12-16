@@ -7,3 +7,10 @@ paths = ["**"]
 boundary = "library"
 runner = "cmake"
 configure = ["-DCMAKE_BUILD_TYPE=Release"]
+# The ctr_drbg, hmac_drbg and bignum suites each write one of these Git-ignored files and read it back,
+# with the same bytes on every run. Each stays counted by its content.
+rewrites = [
+    "framework/data_files/ctr_drbg_seed",
+    "framework/data_files/hmac_drbg_seed",
+    "framework/data_files/mpi_write",
+]
