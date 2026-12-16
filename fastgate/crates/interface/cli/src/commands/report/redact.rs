@@ -62,7 +62,11 @@ impl Redactor {
     /// start at one place, the longest is masked, so a short one never leaves a long one's rest.
     fn masked(&self, text: &str, done: &mut Vec<Redaction>) -> String {
         let out = secret::mask_values(text, &self.secrets);
-        let count = out.matches(secret::MASK).count() - text.matches(secret::MASK).count();
+        let mask = fastgate_base::secret::MASK;
+        let count = out
+            .matches(mask)
+            .count()
+            .saturating_sub(text.matches(mask).count());
         if count > 0 {
             done.push(Redaction {
                 rule: "secret",
