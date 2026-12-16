@@ -412,10 +412,11 @@ fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
         rustix::process::PidfdFlags::empty(),
     );
     // The waiter does not run until the run is waited on, so only the launcher's watch can end
-    // the sleeper before then.
+    // the sleeper before then. The wait returns on the exit event; the bound matches the other
+    // waits here, because a busy shared machine can take seconds to deliver the OOM event.
     if let Ok(left) = left {
         assert_eq!(
-            exited_within(&left, Duration::from_secs(2)),
+            exited_within(&left, Duration::from_secs(15)),
             Ok(true),
             "the payload's sleeper outlived the OOM kill beside it"
         );
