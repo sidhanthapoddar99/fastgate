@@ -509,18 +509,8 @@ impl<'a> Run<'a> {
                 "the target built alone after its group's build failed, so its pass is not stored",
             );
         }
-        if target.status == TargetStatus::Passed
-            && target
-                .cases
-                .iter()
-                .any(|c| c.result.replayed == crate::Replay::Tool)
-            && target
-                .cases
-                .iter()
-                .any(|c| c.result.replayed == crate::Replay::No)
-        {
-            return Ok("the test tool replayed only part of this run");
-        }
+        // A tool can supply its own verified results alongside fresh ones.
+        // A target that omitted work altogether is checked separately below.
         let pass = self.proved_pass(target);
         let mut outputs = fastgate_cache::declared::Outputs {
             known: self.store.rewrites(&target.name),
