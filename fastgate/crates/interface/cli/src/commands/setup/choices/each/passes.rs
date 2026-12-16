@@ -47,7 +47,7 @@ pub(in crate::commands::setup) fn passes() -> Def {
                 much disk for them, and `fastgate cache prune --apply` removes the oldest passes \
                 above it. The same room holds for every project on this machine."
             .to_owned(),
-        shows: "What stored passes save, in an example project whose first run takes a minute"
+        shows: "How long a run takes, in an example project whose first run takes a minute"
             .to_owned(),
         options: [
             off,
@@ -100,11 +100,11 @@ fn part(kind: Kind, tenths: u32) -> Part {
 }
 
 /// An example project whose first run builds for 40 s and tests for 20 s, with `room` MiB for
-/// passes, or none: what a stored pass saves when nothing changed, after a small edit, and back
+/// passes, or none: how long a run takes when nothing changed, after a small edit, and back
 /// on branches left a day, a week and a month, which keep their passes only with room enough.
 fn chart(room: Option<u64>) -> Sketch {
     let full = || vec![part(Kind::Build, 400), part(Kind::Test, 200)];
-    let answered = || vec![part(Kind::Test, 3), part(Kind::Saved, 597)];
+    let answered = || vec![part(Kind::Test, 3)];
     let back = |label: &str, keeps: u64| match room {
         Some(mib) if mib >= keeps => lane(label, answered(), "0.3 s: its passes are still stored"),
         Some(_) => lane(label, full(), "60 s: its passes were removed for room"),
@@ -115,11 +115,7 @@ fn chart(room: Option<u64>) -> Sketch {
             lane("Nothing changed", answered(), "0.3 s"),
             lane(
                 "Small edit",
-                vec![
-                    part(Kind::Build, 40),
-                    part(Kind::Test, 10),
-                    part(Kind::Saved, 550),
-                ],
+                vec![part(Kind::Build, 40), part(Kind::Test, 10)],
                 "5 s: only what the edit reaches",
             ),
         ),

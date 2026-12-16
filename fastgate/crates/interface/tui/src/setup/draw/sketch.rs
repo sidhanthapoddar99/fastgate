@@ -92,11 +92,7 @@ fn key(label_width: usize, theme: &Theme) -> Line<'static> {
         Span::raw(MARGIN.repeat(2)),
         Span::raw(" ".repeat(label_width + 2)),
     ];
-    for (kind, word) in [
-        (Kind::Build, "build"),
-        (Kind::Test, "tests"),
-        (Kind::Saved, "time saved"),
-    ] {
+    for (kind, word) in [(Kind::Build, "build"), (Kind::Test, "tests")] {
         let (sign, style) = look(kind, theme);
         key.push(Span::styled(sign, style));
         key.push(Span::styled(format!(" {word}   "), theme.style(Role::Dim)));
@@ -108,7 +104,6 @@ fn look(kind: Kind, theme: &Theme) -> (&'static str, ratatui::style::Style) {
     match kind {
         Kind::Build => (bar(theme, "▓"), theme.style(Role::Info)),
         Kind::Test => (bar(theme, "█"), theme.style(Role::Measure)),
-        Kind::Saved => (bar(theme, "░"), theme.style(Role::Ok)),
     }
 }
 

@@ -61,8 +61,6 @@ pub struct Part {
 pub enum Kind {
     Build,
     Test,
-    /// Time a stored pass saved: what would have run.
-    Saved,
 }
 
 /// `filled` of `whole`, with a word for each part.
