@@ -93,6 +93,8 @@ pub struct Ignored {
     /// Each link to a folder of the checkout that the walk met where the key looks, with the folder
     /// it leads to, both relative to the checkout's top.
     pub(crate) links: Vec<(PathBuf, PathBuf)>,
+    /// The counted files that the config names, relative to the checkout's top, sorted.
+    named: Vec<String>,
 }
 
 type Digests = BTreeMap<String, [u8; 32]>;
@@ -233,6 +235,12 @@ impl Ignored {
         digest(&self.files)
     }
 
+    /// The counted files that `include-ignored`, `reads`, a boundary's `include` or `rewrites`
+    /// names, relative to the checkout's top, sorted.
+    pub fn named(&self) -> &[String] {
+        &self.named
+    }
+
     /// The digest of every revision. It never holds in another checkout.
     pub fn revisions(&self) -> [u8; 32] {
         digest(&self.revisions)
@@ -325,7 +333,17 @@ fn collect(
     read.files.extend(counted);
     let mut revisions = packages.revisions;
     revisions.extend(read.revisions);
+    // Only a config that names something can name a counted file. A folder's entry ends with a
+    // slash and names no file.
+    let names = !wanted.also.is_empty() || !wanted.reads.is_empty() || !wanted.whole.is_empty();
+    let named = (names || globs.scoped()).then(|| {
+        let named = read.files.keys();
+        let named = named.filter(|path| !path.ends_with('/') && globs.named(path));
+        named.cloned().collect()
+    });
+    let named = named.unwrap_or_default();
     Ok(Ignored {
+        named,
         installed: packages.content,
         files: read.files,
         revisions,

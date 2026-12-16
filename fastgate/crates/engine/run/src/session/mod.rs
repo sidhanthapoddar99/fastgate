@@ -690,7 +690,8 @@ fn launch(
         .and_then(|cache| cache.compiler_answer(t.name))
         .map_or(t.compiler, BuilderCompiler::Known);
     let programs = cache.as_deref().and_then(|cache| cache.programs(t.name));
-    let watch = (stage.watch, programs.as_ref());
+    let replay = cache.as_deref().is_none_or(|cache| cache.replays(t.name));
+    let watch = (stage.watch, programs.as_ref(), replay);
     let started = target::In { compiler, ..*t };
     let leaf = target::run(req, &started, watch, stage.progress, stage.phase, strict);
     if let Some(cache) = cache {

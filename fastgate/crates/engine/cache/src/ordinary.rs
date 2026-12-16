@@ -32,6 +32,7 @@ pub use lookup::{BoundLookup, Lookup};
 pub use verdict::{
     KeyedInputs, KeyedRun, SharedParts, VerdictKey, VerdictPass, VerdictScope, of_the_system,
 };
+pub use verdict_notes::learned;
 pub use verdict_notes::{ChangedEnvironment, VerdictDiff, VerdictNote, VerdictState};
 
 const MAX_ENTRY: usize = 16 << 20;

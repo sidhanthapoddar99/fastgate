@@ -30,8 +30,12 @@ impl Fixture {
     }
 
     fn start(&self) -> Trust {
+        self.start_forgetting(false)
+    }
+
+    fn start_forgetting(&self, forget: bool) -> Trust {
         let packages = ["./...".to_owned()];
-        Trust::start(self.cache.path(), self.root.path(), &packages).expect("start")
+        Trust::start(self.cache.path(), self.root.path(), &packages, forget).expect("start")
     }
 
     /// One run that saves results, with `during` in its middle.
@@ -61,6 +65,19 @@ fn results_count_until_a_file_changes_during_a_run() {
     let (_, changed) = fixture.run(|| fixture.write("new.txt", "a new file"));
     assert_eq!(changed.as_deref(), Some("new.txt"));
     assert_ne!(fixture.run(|| ()).0, after);
+}
+
+/// A run told that a file Go keys by size and time changed unseen leaves every earlier result
+/// alone, once; the results it saves count for the runs after it.
+#[test]
+fn a_run_that_forgets_leaves_every_earlier_result_alone() {
+    let fixture = Fixture::new();
+    assert_eq!(fixture.run(|| ()), (None, None));
+    let forgot = fixture.start_forgetting(true);
+    let skip = forgot.skip();
+    assert!(skip.is_some(), "the results saved before are left alone");
+    assert_eq!(forgot.finish(true), Ok(None));
+    assert_eq!(fixture.run(|| ()).0, skip, "the new results count again");
 }
 
 #[test]
@@ -98,7 +115,8 @@ fn without_a_git_checkout_no_saved_result_counts() {
     let cache = tempfile::tempdir().expect("cache");
     let root = tempfile::tempdir().expect("module");
     std::fs::write(root.path().join("go.mod"), "module m\n").expect("module");
-    assert!(Trust::start(cache.path(), root.path(), &["./...".to_owned()]).is_err());
+    let packages = ["./...".to_owned()];
+    assert!(Trust::start(cache.path(), root.path(), &packages, false).is_err());
 }
 
 #[test]

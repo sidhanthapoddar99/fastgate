@@ -127,3 +127,44 @@ fn a_module_outside_the_checkout_runs_fresh_with_its_reason() {
         assert!(why.contains("outside the"), "{why}");
     }
 }
+
+/// A test reads an ignored file that the config names, so the pass's record holds its revision.
+/// Another program then puts other bytes there with its size and modification time kept, which
+/// Go's saved result cannot tell apart, so the next run must not take Go's answer.
+#[test]
+#[cfg(target_os = "linux")]
+fn a_recorded_file_changed_with_its_size_and_time_kept_is_not_answered_by_go() {
+    let sample = project(
+        "package fixture\nimport (\"os\"; \"testing\")\nfunc TestRecorded(t *testing.T) {\n\
+         text, err := os.ReadFile(\"fixtures/data.txt\")\n\
+         if err != nil || string(text) != \"good\" { t.Fatal(err, string(text)) }\n}\n",
+    );
+    let dir = sample.dir.path();
+    let named = CONFIG.replace(
+        "threads = 2",
+        "threads = 2\ninclude-ignored = ['fixtures/data.txt']",
+    );
+    write(dir, "fastgate.toml", &crate::common::bounded(named));
+    fs::remove_dir_all(dir.join(".fastgate-settings")).expect("removed");
+    write(dir, ".gitignore", "/fixtures/\n");
+    write(dir, "fixtures/data.txt", "good");
+    commit(dir, "a test that reads an ignored file");
+    let data = dir.join("fixtures/data.txt");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+    let keep = |path: &Path| {
+        let file = fs::File::options()
+            .write(true)
+            .open(path)
+            .expect("the file");
+        file.set_modified(old).expect("an old time");
+    };
+    keep(&data);
+    let (found, doc) = reused(&sample, dir, 0);
+    assert!(!found, "{doc}");
+    let why = target(&doc, "go")["cache"]["why"].to_string();
+    assert!(why.contains("was stored"), "{doc}");
+    fs::write(&data, "evil").expect("other bytes");
+    keep(&data);
+    let (found, doc) = reused(&sample, dir, 1);
+    assert!(!found, "{doc}");
+}
