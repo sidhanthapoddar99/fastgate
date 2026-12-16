@@ -20,7 +20,7 @@ How a pass is checked:
 - A pass rests on two looks at the files a target counts, one before its run and one after. A counted file that changed in between stores no pass, and the message names the file.
 - On Linux, while a test runs fresh, fastgate also watches the files Git ignores that the target does not already count. One that a test opened and that did not change counts by its content from then on, and FG2048 names it with the line that declares it. One that a test read and that changed during the run stores no pass, and FG6038 names it. A file a test only writes costs nothing.
 - A pass remembers the ignored files it counts, so `fastgate run --changed <ref>` runs a target after an edit to one of them, although Git shows no such edit.
-- A file a test writes again with the same bytes keeps its pass once the target's `rewrites` names it. The message prints the line to commit.
+- A file a test writes again with the same bytes keeps its pass once the target's `rewrites` names it, by its path or by a glob. One message names every such file and prints the line to commit.
 - `fastgate explain <code>` ends with the page of the fastgate skill that walks through the fix.
 - On Windows, a checkout that turns line endings into CRLF reuses passes as an LF checkout does.
 
@@ -30,6 +30,7 @@ Known limits of 0.3.0:
 - A test's programs are not compared before and after the tests. Another build that makes a test's program again in a shared build folder while the tests run is not noticed. The same holds in 0.2.
 - A new ignored file that matches a `reads` or `include` glob is seen by a full run and by the target's next lookup, not by `--changed`.
 - An ignored file that no config names, edited with its size and write time kept, can still be answered by Go's own saved results. The same holds in 0.2.
+- A target whose first run in a fresh checkout makes files that its `rewrites` names runs once more before it reuses, because that first pass was keyed without them. Where no test reads what those files held before the run, `[cache] exclude` reuses from the second run.
 - On macOS and Windows nothing watches the files a test opens, so the committed config stands alone there. FG2052 says so once per project.
 
 Also:
