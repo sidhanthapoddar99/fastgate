@@ -269,6 +269,53 @@ fn a_link_in_the_place_of_the_folder_for_removals_is_not_followed() {
     assert_eq!(fixture.there("debug", "app").len(), 12);
 }
 
+/// The checkout layout and the incremental cache are part of this test's input.
+fn incremental_build(fixture: &Fixture) -> Command {
+    let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()));
+    cargo
+        .current_dir(fixture.root.path())
+        .args(["build", "--offline"])
+        .env_remove("CARGO_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET_DIR")
+        .env_remove("CARGO_BUILD_TARGET")
+        .env_remove("CARGO_BUILD_BUILD_DIR")
+        .env_remove("CARGO_BUILD_INCREMENTAL")
+        .env_remove("CARGO_PROFILE_DEV_INCREMENTAL")
+        .env_remove("RUSTC_WRAPPER")
+        .env("CARGO_INCREMENTAL", "1");
+    cargo
+}
+
+fn assert_first_version(fixture: &Fixture) {
+    let first = incremental_build(fixture)
+        .arg("-v")
+        .output()
+        .expect("cargo");
+    let listing = || {
+        ["target", "target/debug", "target/debug/incremental"].map(|name| {
+            let files = fs::read_dir(fixture.path(name)).map(|entries| {
+                entries
+                    .map(|entry| entry.map(|e| e.file_name()))
+                    .collect::<Vec<_>>()
+            });
+            (name, files)
+        })
+    };
+    let folders = around(fixture.root.path());
+    assert!(
+        first.status.success() && folders.len() == 1,
+        "{folders:?}, {first:?}, {:?}",
+        listing()
+    );
+    let made = folders[0].size();
+    assert_eq!(
+        (made.versions, made.old_versions),
+        (1, 0),
+        "{made:?}, {first:?}, {:?}",
+        listing()
+    );
+}
+
 /// Cargo itself makes a folder that the cleanup knows, and a running Cargo keeps it out.
 #[test]
 fn a_running_cargo_keeps_its_versions_and_builds_nothing_again_after_a_cleanup() {
@@ -279,22 +326,7 @@ fn a_running_cargo_keeps_its_versions_and_builds_nothing_again_after_a_cleanup()
         "package = { name = 'app', version = '0.1.0', edition = '2024' }\nworkspace = {}\n",
     );
     fixture.write("src/lib.rs", "pub fn one() -> u8 { 1 }\n");
-    let cargo = || {
-        let mut cargo = Command::new(std::env::var_os("CARGO").unwrap_or("cargo".into()));
-        cargo
-            .current_dir(fixture.root.path())
-            .args(["build", "--offline"]);
-        cargo
-            .env_remove("CARGO_TARGET_DIR")
-            .env_remove("CARGO_BUILD_BUILD_DIR");
-        cargo
-            .env_remove("RUSTC_WRAPPER")
-            .env_remove("CARGO_INCREMENTAL");
-        cargo
-    };
-    assert!(cargo().status().expect("cargo").success());
-    let made = fixture.folder().size();
-    assert_eq!((made.versions, made.old_versions), (1, 0), "{made:?}");
+    assert_first_version(&fixture);
     fixture.versions("debug", "app", 12, 24);
 
     // A build script that waits for a file keeps Cargo at its build.
@@ -303,7 +335,7 @@ fn a_running_cargo_keeps_its_versions_and_builds_nothing_again_after_a_cleanup()
         while !std::path::Path::new(\"go\").exists() { \
         std::thread::sleep(std::time::Duration::from_millis(10)) } }\n";
     fixture.write("build.rs", script);
-    let mut build = cargo().spawn().expect("cargo");
+    let mut build = incremental_build(&fixture).spawn().expect("cargo");
     let until = Instant::now() + Duration::from_secs(60);
     while !fixture.path("started").exists() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(10));
@@ -313,7 +345,10 @@ fn a_running_cargo_keeps_its_versions_and_builds_nothing_again_after_a_cleanup()
     assert!(build.wait().expect("the build").success());
     assert!(cleaned.busy && cleaned.versions == 0, "{cleaned:?}");
     assert!(fixture.clean().versions > 0);
-    let again = cargo().arg("-v").output().expect("cargo");
+    let again = incremental_build(&fixture)
+        .arg("-v")
+        .output()
+        .expect("cargo");
     let said = String::from_utf8_lossy(&again.stderr);
     assert!(
         again.status.success() && !said.contains("Running"),
