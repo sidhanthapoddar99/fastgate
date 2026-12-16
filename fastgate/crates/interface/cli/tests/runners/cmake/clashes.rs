@@ -285,11 +285,20 @@ fn some_failures_get_no_second_attempt() {
             return;
         };
         let (doc, exit) = project.run(&["c"]);
-        assert_eq!(
-            (exit, &doc["cases"]["failed"]),
-            (1, &failed.into()),
-            "{doc:#}"
-        );
+        if tests == "slow" {
+            let unjudged = crate::common::assert_timeout(&doc, exit, "share slow");
+            assert_eq!(
+                doc["cases"]["failed"],
+                failed - i32::from(unjudged),
+                "{doc:#}"
+            );
+        } else {
+            assert_eq!(
+                (exit, &doc["cases"]["failed"]),
+                (1, &failed.into()),
+                "{doc:#}"
+            );
+        }
         let log = log(&doc);
         assert!(!log.contains("once more, alone"), "{log}");
         assert_eq!(log.contains("too many"), failed > 20, "{log}");

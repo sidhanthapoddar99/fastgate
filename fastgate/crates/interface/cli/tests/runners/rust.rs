@@ -343,15 +343,8 @@ fn native_runner_reports_case_timeout_without_switching_runners() {
     let case = &result["failures"][0];
     assert_eq!(case["case"], "fork-fixture blocked", "{result}");
     assert_eq!(case["why"], "timed_out", "{result}");
-    let (exit, diagnostic) = match case["status"].as_str() {
-        Some("failed") => (1, "FG6010"),
-        Some("unjudged") => {
-            assert_eq!(result["machine"]["over_full"], true, "{result}");
-            (3, "FG6023")
-        }
-        _ => panic!("the stopped case has no timeout verdict: {result}"),
-    };
-    assert_eq!(common::code(&out), exit, "{result}");
+    let unjudged = common::assert_timeout(&result, common::code(&out), "fork-fixture blocked");
+    let diagnostic = if unjudged { "FG6023" } else { "FG6010" };
     let errors: Vec<_> = result["diagnostics"]
         .as_array()
         .expect("diagnostics")

@@ -1,7 +1,7 @@
 //! Real CMake projects, built with this machine's compilers and run by its CTest through the
 //! guarded CLI. Without CMake or a compiler each test says so and checks nothing.
 
-use crate::common::{git_command, stdout, write_script};
+use crate::common::{assert_timeout, git_command, stdout, write_script};
 use project::{CONFIG, CXX_LISTS, Project, passes};
 use std::fs;
 
@@ -57,10 +57,10 @@ fn each_ctest_result_gets_its_own_verdict() {
         return;
     };
     let (doc, exit) = project.run(&["c"]);
-    assert_eq!(exit, 1, "{doc:#}");
+    let unjudged = assert_timeout(&doc, exit, "modes slow");
     let counts = ["selected", "passed", "failed", "not_run", "skipped"];
     let counts = counts.map(|name| doc["cases"][name].as_u64().unwrap_or(99));
-    assert_eq!(counts, [7, 2, 5, 0, 2], "{doc:#}");
+    assert_eq!(counts, [7, 2, 5 - u64::from(unjudged), 0, 2], "{doc:#}");
     let details = doc["failure_output"]["cases"].as_array().expect("failures");
     let text = serde_json::to_string(details).expect("text");
     assert!(text.contains("mode is <fail> & done"), "{text}");
@@ -102,7 +102,7 @@ fn a_time_out_is_the_budgets_cap_for_a_test_without_its_own() {
     };
     project.write("fastgate.toml", &CONFIG.replace("20s", "200ms"));
     let (doc, exit) = project.run(&["c", "--case", "modes slow"]);
-    assert_eq!(exit, 1, "{doc:#}");
+    assert_timeout(&doc, exit, "modes slow");
     assert!(doc.to_string().contains("Timeout"), "{doc:#}");
 }
 

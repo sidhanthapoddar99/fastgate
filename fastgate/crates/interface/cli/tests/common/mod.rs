@@ -447,6 +447,39 @@ pub(crate) fn document(out: &Output) -> (Value, i32) {
     (doc, code(out))
 }
 
+/// A timed-out case counts as a failure unless the run could not judge
+/// it under machine pressure. Return whether this one case was unjudged.
+#[track_caller]
+pub(crate) fn assert_timeout(doc: &Value, exit: i32, name: &str) -> bool {
+    let case = doc["failures"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["case"] == name)
+        .unwrap_or_else(|| panic!("missing timeout for {name}: {doc}"));
+    assert_eq!(case["why"], "timed_out", "{doc}");
+    let (expected, diagnostic) = match case["status"].as_str() {
+        Some("failed") => (1, "FG6010"),
+        Some("unjudged") => {
+            assert_eq!(doc["machine"]["over_full"], true, "{doc}");
+            (3, "FG6023")
+        }
+        _ => panic!("the stopped case has no timeout verdict: {doc}"),
+    };
+    let unjudged = expected == 3;
+    assert_eq!(exit, expected, "{doc}");
+    assert_eq!(doc["cases"]["unjudged"], u64::from(unjudged), "{doc}");
+    assert!(
+        doc["diagnostics"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["code"] == diagnostic && row["severity"] == "error"),
+        "{doc}"
+    );
+    unjudged
+}
+
 /// The row of the target `name` in a run's report.
 #[track_caller]
 pub(crate) fn target<'a>(doc: &'a Value, name: &str) -> &'a Value {

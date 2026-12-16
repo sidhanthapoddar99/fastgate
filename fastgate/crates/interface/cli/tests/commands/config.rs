@@ -723,14 +723,18 @@ fn a_set_override_reaches_a_runs_workers_and_its_report() {
         ],
         &env,
     );
-    assert_eq!(run_out.status.code(), Some(1), "{run_doc}");
+    let unjudged = crate::common::assert_timeout(&run_doc, crate::common::code(&run_out), "b");
     assert_eq!(run_doc["set"], serde_json::json!(["target.b.budget=100ms"]));
     let targets = run_doc["targets"].as_array().expect("targets");
     let b = targets
         .iter()
         .find(|t| t["name"] == "b")
         .expect("target b row");
-    assert_eq!(b["status"], "failed", "{b}");
+    assert_eq!(
+        b["status"],
+        if unjudged { "not_run" } else { "failed" },
+        "{b}"
+    );
     assert_eq!(b["settings"]["schema"], 2, "{b}");
     assert_eq!(b["settings"]["run"]["budget_ms"], 100, "{b}");
     assert_eq!(
