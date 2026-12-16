@@ -26,10 +26,7 @@ pub(super) fn from(cx: &Cx<'_>, root: Option<&str>, held: &Held) -> String {
 /// A file by its name inside the project, another one from the home folder. The line is of no
 /// use in a word.
 pub(super) fn file(cx: &Cx<'_>, root: Option<&str>, file: &str) -> String {
-    let file = match file.rsplit_once(':') {
-        Some((path, line)) if line.chars().all(|c| c.is_ascii_digit()) => path,
-        _ => file,
-    };
+    let file = crate::catalogue::without_line(file);
     let inside = crate::catalogue::inside(root, file);
     inside.map_or_else(|| cx.facts.names.path(file), str::to_owned)
 }

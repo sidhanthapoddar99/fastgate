@@ -160,6 +160,14 @@ fn list(key: &str, items: &toml_edit::Array) -> String {
         .join(if command { " " } else { ", " })
 }
 
+/// A `path:line` without its line; any other text as it is.
+pub(crate) fn without_line(file: &str) -> &str {
+    match file.rsplit_once(':') {
+        Some((path, line)) if !line.is_empty() && line.chars().all(|c| c.is_ascii_digit()) => path,
+        _ => file,
+    }
+}
+
 /// `file` as a path inside the project at `root`, or `None` when it lies outside.
 pub(crate) fn inside<'a>(root: Option<&str>, file: &'a str) -> Option<&'a str> {
     let rest = file.strip_prefix(root?)?;

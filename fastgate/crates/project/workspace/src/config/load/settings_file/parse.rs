@@ -84,7 +84,7 @@ pub(super) fn parse(text: &str) -> (Parsed, Vec<Fault>) {
 }
 
 /// The name of a line that is a whole section header: `[` a lowercase word `]`.
-fn header(text: &str) -> Option<&str> {
+pub(super) fn header(text: &str) -> Option<&str> {
     let name = text.strip_prefix('[')?.strip_suffix(']')?;
     (!name.is_empty() && name.chars().all(|c| c.is_ascii_lowercase() || c == '-')).then_some(name)
 }

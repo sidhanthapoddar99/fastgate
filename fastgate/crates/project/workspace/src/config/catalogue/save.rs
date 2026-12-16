@@ -2,6 +2,8 @@
 //! before anything is written, so a change that fastgate would refuse to start with is refused
 //! here with the loader's own words, and the file is left as it was.
 
+mod pointed;
+
 use super::walk::{self, Leaf};
 use super::{Change, Held, Layer, Places, Saved, held, kind, said};
 use crate::config::edit;
@@ -25,10 +27,10 @@ pub fn save(
     let root = load::find(&options.find).ok().map(|(root, _)| root);
     let places = Places::new(options.home.as_deref(), root.as_deref());
     let file = places.file(layer).ok_or_else(|| outside(layer))?;
+    let loaded = load::load(options).ok();
     if layer != Layer::Global {
-        elsewhere(options, &places, layer, &path)?;
+        elsewhere(loaded.as_ref(), &places, layer, &path)?;
     }
-    let old = current(&file, layer)?;
     let to = match change {
         Change::Set(value) => {
             let fitted = kind::fit(&value, &leaf.alts).map_err(|why| format!("`{key}`: {why}"))?;
@@ -36,6 +38,10 @@ pub fn save(
         }
         Change::Remove => None,
     };
+    if let Some(settings) = pointed(loaded.as_ref(), &places, &path) {
+        return pointed::save(options, &places, layer, (&leaf, key), &settings, to);
+    }
+    let old = current(&file, layer)?;
     let new = edit::edited_at(&old, &path, to)?;
     if edit::same_values(&old, &new) {
         let in_force = in_force(options, &places, layer, &leaf)?;
@@ -49,7 +55,21 @@ pub fn save(
     Ok(saved(file, true, in_force))
 }
 
-fn saved(file: PathBuf, changed: bool, in_force: Option<Held>) -> Saved {
+/// The settings file a boundary's key is read from, when `fastgate.toml` points it there: the
+/// loader then reads the key from that file's layer.
+fn pointed(loaded: Option<&load::Loaded>, places: &Places, path: &[&str]) -> Option<PathBuf> {
+    let ["boundary", name, _] = path else {
+        return None;
+    };
+    let file = places.settings_file(name)?;
+    let layers = &loaded?.layers;
+    let from = layers
+        .iter()
+        .find(|l| l.file.as_deref() == Some(file.as_path()))?;
+    from.tree.at(path).is_some().then_some(file)
+}
+
+pub(super) fn saved(file: PathBuf, changed: bool, in_force: Option<Held>) -> Saved {
     Saved {
         file,
         changed,
@@ -70,6 +90,11 @@ fn known(layer: Layer, path: &[&str], key: &str) -> Result<Leaf, String> {
         }
         _ => format!("`{key}` is kept for the whole machine, in the global fastgate.toml"),
     })?;
+    if layer != Layer::Project && walk::project_only(path) {
+        return Err(format!(
+            "`{key}` is shared by everyone who works on the project; change it on the Project page"
+        ));
+    }
     if let Some(why) = load::roles::refusal(&layer.kind(), path) {
         return Err(why.replace("is set in this file", "cannot be kept in this file"));
     }
@@ -81,7 +106,7 @@ fn known(layer: Layer, path: &[&str], key: &str) -> Result<Leaf, String> {
     Ok(leaf)
 }
 
-fn outside(layer: Layer) -> String {
+pub(super) fn outside(layer: Layer) -> String {
     match layer {
         Layer::Global => "fastgate's home could not be found".to_owned(),
         Layer::Project | Layer::Local => {
@@ -93,12 +118,12 @@ fn outside(layer: Layer) -> String {
 /// Refuses a key that another file of the same part already sets, because the two would clash
 /// and fastgate would refuse to start; the person changes it in that file.
 fn elsewhere(
-    options: &LoadOptions,
+    loaded: Option<&load::Loaded>,
     places: &Places,
     layer: Layer,
     path: &[&str],
 ) -> Result<(), String> {
-    let Ok(loaded) = load::load(options) else {
+    let Some(loaded) = loaded else {
         return Ok(());
     };
     let same_part = |kind: &LayerKind| match layer {
@@ -122,7 +147,7 @@ fn elsewhere(
 
 /// The file's text, or nothing when it is not there yet. The project's own file must exist,
 /// because it is what makes a folder a project.
-fn current(file: &Path, layer: Layer) -> Result<String, String> {
+pub(super) fn current(file: &Path, layer: Layer) -> Result<String, String> {
     match std::fs::read(file) {
         Ok(bytes) => {
             String::from_utf8(bytes).map_err(|_| format!("{} is not UTF-8 text", file.display()))
@@ -138,13 +163,7 @@ fn current(file: &Path, layer: Layer) -> Result<String, String> {
 /// A change to the global file is also loaded under the project, when the project loads now, so
 /// a global value cannot break it unseen.
 fn check(options: &LoadOptions, layer: Layer, file: &Path, text: &str) -> Result<(), String> {
-    let refused = |faults: Vec<fastgate_diag::Diagnostic>| {
-        let words = said(&faults);
-        format!(
-            "fastgate would not start with this change: {}",
-            words.join("; ")
-        )
-    };
+    let refused = would_not_start;
     if layer == Layer::Global {
         let home = options.home.as_deref().ok_or_else(|| outside(layer))?;
         load::load_global_instead(home, text).map_err(refused)?;
@@ -157,8 +176,17 @@ fn check(options: &LoadOptions, layer: Layer, file: &Path, text: &str) -> Result
         .map_err(refused)
 }
 
+/// A refusal in the loader's own words.
+pub(super) fn would_not_start(faults: Vec<fastgate_diag::Diagnostic>) -> String {
+    let words = said(&faults);
+    format!(
+        "fastgate would not start with this change: {}",
+        words.join("; ")
+    )
+}
+
 /// What is in force for the leaf's key now, read again from the files.
-fn in_force(
+pub(super) fn in_force(
     options: &LoadOptions,
     places: &Places,
     layer: Layer,

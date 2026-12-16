@@ -312,8 +312,17 @@ pub fn load_instead(
     file: &Path,
     text: &str,
 ) -> Result<Loaded, Vec<Diagnostic>> {
+    load_given(options, vec![(file.to_owned(), text.to_owned())])
+}
+
+/// Loads the project config with each file's text given in place of the disk's, for a change
+/// that writes more than one file, such as a boundary's settings file and the pointer to it.
+pub fn load_given(
+    options: &LoadOptions,
+    given: Vec<(PathBuf, String)>,
+) -> Result<Loaded, Vec<Diagnostic>> {
     let found = Found {
-        instead: Some((file.to_owned(), text.to_owned())),
+        instead: given,
         ..Found::default()
     };
     load_found(options, found)
@@ -395,7 +404,7 @@ pub fn load_global(home: &Path) -> Result<LoadedGlobal, Vec<Diagnostic>> {
 /// holds.
 pub fn load_global_instead(home: &Path, text: &str) -> Result<LoadedGlobal, Vec<Diagnostic>> {
     let found = Found {
-        instead: Some((home.join(GLOBAL_FILE), text.to_owned())),
+        instead: vec![(home.join(GLOBAL_FILE), text.to_owned())],
         ..Found::default()
     };
     load_global_found(home, found)

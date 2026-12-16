@@ -13,7 +13,7 @@ mod walk;
 pub use save::save;
 
 use crate::config::keys::global::GLOBAL_FILE;
-use crate::config::load::{self, LOCAL_FILE, LoadOptions, PROJECT_FILE};
+use crate::config::load::{self, LOCAL_FILE, LoadOptions, PROJECT_FILE, settings_file};
 use std::path::{Path, PathBuf};
 
 /// A place a person keeps settings in, each with its own file.
@@ -229,10 +229,26 @@ impl Places {
         each.flatten().collect()
     }
 
-    /// The layer whose own file this is; `None` for any other file.
+    /// The layer whose own file this is; `None` for any other file. A boundary's settings file
+    /// is the project's own: `fastgate.toml` points at it, and its values are the project's.
     fn layer_of(&self, file: &Path) -> Option<Layer> {
+        if self.boundary_of(file).is_some() {
+            return Some(Layer::Project);
+        }
         Layer::ALL
             .into_iter()
             .find(|l| self.file(*l).as_deref() == Some(file))
+    }
+
+    /// The settings file of boundary `name`, whether or not it exists.
+    fn settings_file(&self, name: &str) -> Option<PathBuf> {
+        let folder = self.root.as_ref()?.join(settings_file::FOLDER);
+        Some(folder.join(name).join(settings_file::FILE_NAME))
+    }
+
+    /// The boundary whose settings file this is.
+    fn boundary_of(&self, file: &Path) -> Option<String> {
+        let name = file.parent()?.file_name()?.to_str()?;
+        (self.settings_file(name).as_deref() == Some(file)).then(|| name.to_owned())
     }
 }

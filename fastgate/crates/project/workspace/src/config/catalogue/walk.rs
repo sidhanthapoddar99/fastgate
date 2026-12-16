@@ -75,15 +75,25 @@ fn entry(
 pub(super) fn layers_of(path: &[&str], in_global_schema: bool) -> Vec<Layer> {
     let allowed = |layer: &Layer| {
         let named = *layer != Layer::Global || in_global_schema;
-        named && roles::refusal(&layer.kind(), path).is_none()
+        let shared = *layer == Layer::Project || !project_only(path);
+        named && shared && roles::refusal(&layer.kind(), path).is_none()
     };
     Layer::ALL.into_iter().filter(allowed).collect()
+}
+
+/// The settings every boundary takes, in `[boundaries]`: they decide what every boundary's passes
+/// cover, so everyone who works on the project shares them, and no one keeps their own.
+pub(super) fn project_only(path: &[&str]) -> bool {
+    path.first() == Some(&"boundaries")
 }
 
 /// Keys that decide what a pass covers: fastgate keeps a pass only while the file that sets one
 /// is committed in the project, so a person learns it before changing them here.
 fn note(path: &[&str]) -> Option<String> {
-    let scopes = matches!(path.first(), Some(&("boundary" | "include" | "ignore")));
+    let scopes = matches!(
+        path.first(),
+        Some(&("boundary" | "boundaries" | "include" | "ignore"))
+    );
     let assigns = matches!(path, ["target", _, "boundary" | "reads" | "rewrites"]);
     let excludes = path == ["cache", "exclude"];
     (scopes || assigns || excludes).then(|| {

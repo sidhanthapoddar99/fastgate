@@ -14,6 +14,7 @@ mod parse;
 mod pattern;
 #[cfg(test)]
 mod tests;
+pub mod write;
 
 use super::LayerKind;
 use super::layers::Found;

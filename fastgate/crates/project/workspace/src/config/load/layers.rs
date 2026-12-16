@@ -26,12 +26,18 @@ pub(super) struct Found {
     /// Each `.git` the upward walk found absent.
     pub boundaries: Vec<PathBuf>,
     pub include_globs: Option<include::IncludeGlobs>,
-    /// One file's text given in place of what the disk holds, present or not, so a writer can
-    /// load what it would write before it writes it.
-    pub instead: Option<(PathBuf, String)>,
+    /// Files' text given in place of what the disk holds, present or not, so a writer can load
+    /// what it would write before it writes it.
+    pub instead: Vec<(PathBuf, String)>,
 }
 
 impl Found {
+    /// The text given in place of `file`, when it is one of the given files.
+    fn given(&self, file: &Path) -> Option<&str> {
+        let given = self.instead.iter().find(|(path, _)| path == file);
+        given.map(|(_, text)| text.as_str())
+    }
+
     /// Sorts diagnostics by severity.
     fn add(&mut self, diags: Vec<Diagnostic>) {
         for d in diags {
@@ -45,7 +51,7 @@ impl Found {
 
     fn optional_present(&mut self, file: &Path) -> Option<bool> {
         self.files.insert(file.to_owned(), ConfigFile::Optional);
-        if self.instead.as_ref().is_some_and(|(path, _)| path == file) {
+        if self.given(file).is_some() {
             return Some(true);
         }
         let present = self.keep(present(file).map_err(|d| vec![*d]))?;
@@ -61,10 +67,9 @@ impl Found {
     }
 
     /// Reads a consulted file, or takes the text given in its place.
-    fn read_file(&mut self, file: &Path) -> Option<String> {
-        let given = self.instead.as_ref().filter(|(path, _)| path == file);
-        let text = match given {
-            Some((_, text)) => Ok(text.clone()),
+    pub(in crate::config::load) fn read_file(&mut self, file: &Path) -> Option<String> {
+        let text = match self.given(file) {
+            Some(text) => Ok(text.to_owned()),
             None => read_regular(file),
         };
         self.read(file, text)
@@ -338,10 +343,8 @@ pub(super) fn check_roles(layers: &[Layer], found: &mut Found) {
     let mut seen = BTreeMap::new();
     // A file whose text is given in place of the disk's may not be written yet; then it has no
     // identity, and it plays only the role it is given.
-    let unwritten = found.instead.as_ref().map(|(path, _)| path.clone());
-    let unwritten = unwritten.filter(|path| !path.exists());
     for file in layers.iter().filter_map(|layer| layer.file.as_deref()) {
-        if unwritten.as_deref() == Some(file) {
+        if found.given(file).is_some() && !file.exists() {
             continue;
         }
         let Some(identity) = found.keep(

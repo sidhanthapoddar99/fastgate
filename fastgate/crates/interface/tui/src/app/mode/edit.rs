@@ -62,6 +62,15 @@ pub(crate) struct Editor {
 
 impl Editor {
     /// On a copy of `entry`, for `layer`'s file, or shown only with `why`.
+    /// The file a save writes: the one this layer's value is in, such as a boundary's settings
+    /// file that `fastgate.toml` points at, else the layer's own file.
+    pub(crate) fn saves_in(&self) -> Option<String> {
+        let (layer, own) = self.layer.as_ref()?;
+        let held = self.entry.at(*layer).filter(|h| !h.file.is_empty());
+        let file = held.map(|h| crate::catalogue::without_line(&h.file).to_owned());
+        Some(file.unwrap_or_else(|| own.clone()))
+    }
+
     pub(crate) fn new(entry: Entry, layer: Option<(Layer, String)>, why: Option<String>) -> Self {
         let draft = match (&layer, &entry.kind) {
             (None, _) | (_, Kind::Other) => Draft::Nothing,

@@ -1,5 +1,7 @@
 //! Tests of the catalogue and its writer, on projects written to a temporary folder.
 
+mod pointed;
+
 use super::*;
 use crate::config::load::Find;
 use std::collections::BTreeMap;
