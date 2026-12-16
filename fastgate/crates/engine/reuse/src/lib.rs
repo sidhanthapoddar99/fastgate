@@ -6,6 +6,7 @@
 //! holds the one rule of what reaches a program and what keeps its pass. For a Python or web
 //! suite the table names the whole target. Its import scan can add inputs or veto narrowing.
 
+pub mod observe;
 pub mod program;
 pub mod rust;
 pub mod table;

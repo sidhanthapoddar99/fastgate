@@ -1,0 +1,132 @@
+//! What a run did to files that Git ignores and nothing declares.
+//!
+//! A pass is decided by two looks at the files a target counts. This module only covers the files
+//! nobody named: a test may read one without saying so. inotify names no reader and no writer, so
+//! what it sees can do two things only:
+//! - a file opened during the run, present when watching began and unchanged since before then,
+//!   is `stable`: the caller adds a content stamp, which can only make a pass harder to reuse;
+//! - a file with a sign of a read (a read call, or the close of a read-only descriptor) that
+//!   changed or vanished during the run is `changed`: the caller stores no pass. A rename or a
+//!   link that puts another file at the name counts, because it moves that file's change time.
+//!
+//! An open alone is enough for `stable`, because a read through a mapping makes no read event. A
+//! read sign is needed for `changed`, because a writer opens its file too, and a report written
+//! again on every run must not cost the pass. A name new during the run is output or scratch and
+//! costs nothing. Change time decides "unchanged", never write time, because copies and unpacked
+//! archives keep an old write time on new bytes. Nothing here ever refuses: whatever cannot be
+//! watched is a `Gap`, which the caller shows once and which never withholds a pass.
+
+use std::{
+    collections::BTreeSet,
+    fmt,
+    path::{Path, PathBuf},
+};
+
+pub const AVAILABLE: bool = cfg!(target_os = "linux");
+
+/// Folders an observer watches at most. More than this is a gap, not a failure.
+pub const FOLDERS: usize = 4096;
+
+#[derive(Debug, Default)]
+pub struct Observed {
+    /// Absolute paths. Opened, existed at arming, unchanged since before arming.
+    pub stable: BTreeSet<PathBuf>,
+    /// Absolute paths. Read, existed at arming, and changed or gone during the run. Another file
+    /// renamed or linked to the name counts as changed, because that moves its change time.
+    pub changed: BTreeSet<PathBuf>,
+    /// A file counts as unchanged only when its change time is before this moment (Unix seconds,
+    /// nanoseconds). The caller hashes the stable files and must check the same bound around its
+    /// read.
+    pub before: (i64, i64),
+    pub gaps: Vec<Gap>,
+}
+
+/// Why something was not observed. Each one is shown to a person once; none withholds a pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Gap {
+    /// Watching could not start at all, so nothing was observed.
+    Unavailable(String),
+    /// One folder could not be listed or watched; the others still were.
+    Folder { folder: PathBuf, why: String },
+    /// The bound was reached; `more` folders already found were left unwatched, and their own
+    /// subfolders were not looked for.
+    TooMany { bound: usize, more: usize },
+    /// Some events never arrived, so an open or a read may have been missed.
+    Lost(String),
+}
+
+impl fmt::Display for Gap {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable(why) => write!(f, "cannot watch ignored files for reads: {why}"),
+            Self::Folder { folder, why } => write!(f, "cannot watch {}: {why}", folder.display()),
+            Self::TooMany { bound, more } => write!(
+                f,
+                "watched {bound} ignored folders, the most allowed; {more} more were not watched"
+            ),
+            Self::Lost(why) => write!(f, "some file opens and reads were not seen: {why}"),
+        }
+    }
+}
+
+/// Watches the files that existed in some folders, from `arm` until `finish`.
+pub struct Observer {
+    #[cfg(target_os = "linux")]
+    armed: linux::Armed,
+}
+
+impl Observer {
+    /// Never fails. `roots` are absolute, real folder paths. `prune` says which subfolders not to
+    /// enter or watch.
+    pub fn arm(roots: &[PathBuf], prune: &dyn Fn(&Path) -> bool) -> Self {
+        Self::arm_bounded(roots, prune, FOLDERS)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn arm_bounded(roots: &[PathBuf], prune: &dyn Fn(&Path) -> bool, bound: usize) -> Self {
+        Self {
+            armed: linux::Armed::arm(roots, prune, bound),
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn arm_bounded(_: &[PathBuf], _: &dyn Fn(&Path) -> bool, _: usize) -> Self {
+        Self {}
+    }
+
+    pub fn finish(self) -> Observed {
+        #[cfg(target_os = "linux")]
+        return self.armed.finish();
+        #[cfg(not(target_os = "linux"))]
+        return Observed::default();
+    }
+}
+
+#[cfg(target_os = "linux")]
+mod drain;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+mod table;
+#[cfg(all(test, target_os = "linux"))]
+mod tests;
+#[cfg(target_os = "linux")]
+mod walk;
+
+#[cfg(all(test, not(target_os = "linux")))]
+mod tests {
+    use super::{AVAILABLE, Observer};
+
+    #[test]
+    fn elsewhere_observes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a");
+        std::fs::write(&file, "a").unwrap();
+        let observer = Observer::arm(&[dir.path().to_path_buf()], &|_| false);
+        std::fs::read(&file).unwrap();
+        let observed = observer.finish();
+        const { assert!(!AVAILABLE) };
+        assert!(observed.stable.is_empty() && observed.changed.is_empty());
+        assert!(observed.gaps.is_empty());
+    }
+}
