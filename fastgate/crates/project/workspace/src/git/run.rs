@@ -32,7 +32,7 @@ fn local_vars() -> fastgate_diag::Result<&'static [String]> {
     static VARS: OnceLock<Result<Vec<String>, String>> = OnceLock::new();
     let vars = VARS.get_or_init(|| {
         let out = launch::output(
-            Command::new("git")
+            Command::new(fastgate_base::executable::program("git"))
                 .args(["rev-parse", "--local-env-vars"])
                 .env_remove("GIT_DIR")
                 .env_remove("GIT_WORK_TREE"),
@@ -68,7 +68,7 @@ pub(super) fn repository_vars() -> fastgate_diag::Result<impl Iterator<Item = &'
 /// would otherwise make git read that repository and its index, and the changed paths would be
 /// another tree's.
 pub fn command(dir: &Path) -> fastgate_diag::Result<Command> {
-    let mut c = Command::new("git");
+    let mut c = Command::new(fastgate_base::executable::program("git"));
     for var in repository_vars()? {
         c.env_remove(var);
     }
