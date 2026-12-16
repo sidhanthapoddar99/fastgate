@@ -30,6 +30,7 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
    | the ignored `x` that a test opened changed while fastgate recorded it | Keep other programs away from `x` while the tests run |
    | `x` appeared during the command, or changed during the command | Write `x` to a temporary folder. Or, if no test reads `x`, add it to `.gitignore` and to `[cache] exclude` |
    | the ignored `x` changed during the command | Add the name the message gives to `[cache] exclude`, if no test reads it |
+   | the `ignored files` changed, right after a run that warned FG6042 | That run left the files it names. Add the name it gives to `[cache] exclude`, if no test reads them; otherwise the next run reuses |
    | `x` (and N more files) were written during the command and hold what they held before | If this target alone writes them during its run, commit the `rewrites` line the message prints in its table: it names every such file of the run, and a folder that holds several by `<folder>/*` (§ Files a run writes). Otherwise keep other programs away from them while the tests run |
    | the target always runs, because `docker` has a state that no file shows | Name the images in `container-images`, if § Containers allows it |
    | the images in `container-images` are not all known | The message ends with the command that failed. Start Docker, or pull the image. A first run that pulls it stores no pass, the next one does |
@@ -103,6 +104,7 @@ rewrites = ["data/input.txt"]
 - The file is an input, counted by its content at the start, whether Git tracks it, ignores it, or the default filters skip it. An edit to it selects the target and changes the key.
 - After a fresh run, the file may have been written if its kind, mode and bytes at the end equal those at the start. Other bytes at the end store no pass, and the next run starts from them. A reuse still needs the file unchanged between its two looks.
 - It must be committed, like the boundaries and `reads`, and it is part of the key.
+- A run that makes new ignored files that the pass counts, such as files a test generates, stores its pass with them as they were before, so the next run counts them and runs again. FG6042 names them on the run that made them. Add the name it gives to `[cache] exclude` if no test reads them. Files `rewrites` names settle after that one extra run.
 
 Choose the fix that describes the dependency. A shared fixture belongs in a boundary's `paths`. For a default-ignored input inside those paths, use `include`. For a single consumer, use `reads` even outside the boundary. Disabling `warnings.ignored-read` hides the diagnostic. The same inputs and checks still apply.
 

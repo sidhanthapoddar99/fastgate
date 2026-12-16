@@ -292,14 +292,15 @@ fn stale_guard_lines(doc: &Value) -> Vec<String> {
 fn warning_lines(doc: &Value) -> Vec<String> {
     use fastgate_diag::codes::config::SKIP_OVER;
     use fastgate_diag::codes::run::{
-        BUILDS_NOT_SHARED, RUN_WRITES_INPUT, SHARED_BUILD_CHANGED, SKIP_MATCHES_NOTHING,
-        STORED_PASS_WRONG,
+        BUILDS_NOT_SHARED, RUN_LEAVES_INPUT, RUN_WRITES_INPUT, SHARED_BUILD_CHANGED,
+        SKIP_MATCHES_NOTHING, STORED_PASS_WRONG,
     };
-    const SHOWN: [&str; 6] = [
+    const SHOWN: [&str; 7] = [
         SHARED_BUILD_CHANGED.id,
         BUILDS_NOT_SHARED.id,
         STORED_PASS_WRONG.id,
         RUN_WRITES_INPUT.id,
+        RUN_LEAVES_INPUT.id,
         SKIP_MATCHES_NOTHING.id,
         SKIP_OVER.id,
     ];

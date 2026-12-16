@@ -280,6 +280,19 @@ then reuses the pass while nothing else changes.",
     next: Some("fastgate help config-files"),
 };
 
+pub const RUN_LEAVES_INPUT: Code = Code {
+    id: "FG6042",
+    exit: ExitClass::Usage,
+    title: "a run left ignored files that its next run counts",
+    explain: "The target passed and its pass was stored, and files or empty folders that Git does \
+not track and that the pass counts appeared while it ran, such as files a test generates in an \
+ignored folder. The pass holds the files as they were before the run, so the next run counts the \
+new ones, finds no matching pass and starts the target again. Files the target's `rewrites` names \
+stand as that next run leaves them, so the run after it reuses the pass. If no test reads what a \
+run leaves there, name its folder in `[cache] exclude`, and the next run reuses the pass.",
+    next: Some("fastgate help config-files"),
+};
+
 pub const SKIP_MATCHES_NOTHING: Code = Code {
     id: "FG6039",
     exit: ExitClass::Usage,
@@ -320,4 +333,5 @@ pub const ALL: &[&Code] = &[
     &STORED_PASS_WRONG,
     &RUN_WRITES_INPUT,
     &SKIP_MATCHES_NOTHING,
+    &RUN_LEAVES_INPUT,
 ];

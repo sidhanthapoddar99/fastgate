@@ -1,12 +1,13 @@
 //! The `rewrites` line offered beside a refusal for files a run wrote again, so one run names
 //! every such file at once. A folder that holds one of them gets the file itself, and a folder
-//! that holds more gets every file in it. The line names a few folders and counts the rest.
+//! that holds more gets every file in it, and a file at the project's top is always named itself.
+//! The line names a few entries and counts the rest.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-/// How many folders the line names before it counts the rest.
-const FOLDERS: usize = 8;
+/// How many entries the line names before it counts the rest.
+const ENTRIES: usize = 8;
 
 /// The line to commit, and a sentence that says a wider glob is accepted too.
 #[derive(Debug, PartialEq, Eq)]
@@ -32,20 +33,21 @@ pub(super) fn rewrites<'a>(
         let folder = own.rsplit_once('/').map_or("", |(folder, _)| folder);
         folders.entry(folder.to_owned()).or_default().insert(own);
     }
-    let named = folders
-        .iter()
-        .take(FOLDERS)
-        .map(|(folder, files)| entry(folder, files));
+    let entries: Vec<(String, bool)> = folders.iter().flat_map(entries).collect();
+    let (named, hidden) = entries.split_at(entries.len().min(ENTRIES));
     // A JSON string is a TOML basic string with the same escapes.
-    let named = named.filter_map(|entry| serde_json::to_string(&entry).ok());
+    let named = named
+        .iter()
+        .filter_map(|(entry, _)| serde_json::to_string(entry).ok());
     let named: Vec<String> = named.collect();
     if named.is_empty() {
         return None;
     }
     let mut line = format!("rewrites = [{}]", named.join(", "));
+    let folders_left = hidden.iter().filter(|(_, folder)| *folder).count();
     let left = [
-        (folders.len().saturating_sub(FOLDERS), "folder"),
-        (more, "file"),
+        (folders_left, "folder"),
+        (hidden.len() - folders_left + more, "file"),
     ];
     let left = left.into_iter().filter(|(count, _)| *count > 0);
     let left: Vec<String> = left.map(|(count, what)| counted(count, what)).collect();
@@ -57,12 +59,14 @@ pub(super) fn rewrites<'a>(
     Some(Rewrites { line, note })
 }
 
-/// The one file of a folder, or a glob of every file in it.
-fn entry(folder: &str, files: &BTreeSet<String>) -> String {
-    match (files.len(), folder) {
-        (1, _) => files.first().cloned().unwrap_or_default(),
-        (_, "") => "*".to_owned(),
-        _ => format!("{folder}/*"),
+/// The entries for the files of one folder, each with whether it stands for a folder: the one
+/// file of a folder, or a glob of every file in it. A file at the project's top is always named
+/// itself, because a glob there would declare every top-level file.
+fn entries((folder, files): (&String, &BTreeSet<String>)) -> Vec<(String, bool)> {
+    match (folder.as_str(), files.len()) {
+        ("", _) => files.iter().map(|file| (file.clone(), false)).collect(),
+        (_, 1) => files.iter().map(|file| (file.clone(), true)).collect(),
+        _ => vec![(format!("{folder}/*"), true)],
     }
 }
 

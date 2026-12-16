@@ -40,10 +40,12 @@ fn a_folder_with_several_files_is_named_by_a_glob_and_one_with_a_single_file_by_
 }
 
 #[test]
-fn files_at_the_project_s_top_offer_no_wider_glob() {
-    let hint = offered("", &["a.txt", "b.txt"], 0).expect("a line");
-    assert_eq!(hint.line, "rewrites = [\"*\"]");
+fn files_at_the_project_s_top_are_each_named_and_offer_no_wider_glob() {
+    let hint = offered("", &["b.txt", "a.txt"], 0).expect("a line");
+    assert_eq!(hint.line, "rewrites = [\"a.txt\", \"b.txt\"]");
     assert_eq!(hint.note, None);
+    let hint = offered("", &["a.txt", "b.txt", "gen/x", "gen/y"], 0).expect("a line");
+    assert_eq!(hint.line, "rewrites = [\"a.txt\", \"b.txt\", \"gen/*\"]");
 }
 
 #[test]

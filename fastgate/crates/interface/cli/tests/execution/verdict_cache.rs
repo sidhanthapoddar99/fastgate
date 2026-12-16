@@ -15,6 +15,7 @@ mod coordinator;
 mod environment;
 mod git_calls;
 mod holes;
+mod left_behind;
 mod memory_cap;
 mod moved;
 mod narrowed;

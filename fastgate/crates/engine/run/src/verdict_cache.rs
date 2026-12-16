@@ -9,6 +9,7 @@ mod compiled;
 mod containers;
 mod decide;
 mod key;
+mod left;
 mod narrowed;
 mod outside;
 mod permit;
@@ -36,7 +37,7 @@ use crate::verdict::TargetStatus;
 use check::Checks;
 use fastgate_cache::{
     Unkeyable,
-    declared::{Listing, Place},
+    declared::{FoundFiles, Listing, Place},
     files::Files,
     input::InputStamp,
     ordinary::{
@@ -611,6 +612,7 @@ impl<'a> Run<'a> {
             );
             if saved.is_ok() {
                 self.keep_learned(&target.name, learned, &after);
+                self.tell_what_it_left(&target.name, &outputs.appeared, &outputs.appeared_written);
                 return Ok(match self.scoped.contains_key(&target.name) {
                     true => "a verified pass of that part alone was stored",
                     false => "a verified pass was stored",
@@ -675,6 +677,19 @@ impl<'a> Run<'a> {
                  kept and the next run starts `{target}` again. If no test reads what an earlier \
                  run left there, add `{name}` to `[cache] exclude`"
             ),
+        ));
+    }
+
+    /// Says which counted ignored files a run that stored its pass left behind, because the next
+    /// run counts them and starts `target` again.
+    fn tell_what_it_left(&mut self, target: &str, appeared: &FoundFiles, written: &FoundFiles) {
+        let Some(text) = left::left_behind(target, appeared, appeared.exclude(), written) else {
+            return;
+        };
+        let shown = run_redactor(&self.loaded.config, None).apply(&text);
+        self.wrong.push(Diagnostic::warning(
+            &fastgate_diag::codes::run::RUN_LEAVES_INPUT,
+            shown,
         ));
     }
 
