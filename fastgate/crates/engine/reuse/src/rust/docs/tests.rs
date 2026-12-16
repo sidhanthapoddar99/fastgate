@@ -134,3 +134,40 @@ fn a_file_macro_is_named_as_a_word() {
 fn text_that_does_not_lex_gives_nothing() {
     assert_eq!(named("include_str!(\"open"), None);
 }
+
+#[test]
+fn ordinary_include_text_is_not_a_doctest_dependency() {
+    for source in [
+        "/// The results include\n/// the rows.\npub fn rows() {}",
+        "/// We include as part of the library a guide.\npub fn rows() {}",
+        "fn text() { match self { A => \"empty-include\", B => \"src.include\", } }",
+        "fn fmt() { match self { A => write!(f, \"include\"), } }",
+        r###"/// ```rust
+/// let source = r#"fn example() {
+///     let value = include_str!("plain-text");
+///     let other = include_bytes!("more");
+/// }"#;
+/// ```
+pub fn demo() {}"###,
+    ] {
+        assert_eq!(read(source).unsure, None, "{source}");
+    }
+}
+
+#[test]
+fn a_real_include_beside_prose_or_inside_a_hidden_line_still_refuses() {
+    for source in [
+        "/// More words include\n/// # !(\"data\");\npub fn f() {}",
+        "/// ```rust\n/// let s = \"text\"; include!(\"data\");\n/// ```\npub fn f() {}",
+        "/// ```rust\n/// let s = r#\"text\"#;\n/// # include_str!(\"data\");\n/// ```",
+        "/// ```\n/// # use std::include as name;\n/// name!(\"guide\");\n/// ```",
+        "#[doc = concat!(\"include\", \"!(path)\")] fn f() {}",
+        "guide!(\"include\");",
+        r##"#[doc = concat!("incl", "ude_str!(data)")] fn f() {}"##,
+        r##"#[cfg_attr(doctest, doc = concat!("incl", env!("MACRO")))] fn f() {}"##,
+        "/// ```\n/// include // next\n/// !(env!(\"FILE\"));\n/// ```",
+    ] {
+        assert!(mentions(source), "{source}");
+        assert!(read(source).unsure.is_some(), "{source}");
+    }
+}

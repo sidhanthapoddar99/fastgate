@@ -7,6 +7,8 @@
 //! source unsure. Two made paths are known: one below the package's folder, which names
 //! its file, and a fixed one below `OUT_DIR`, which the build script writes.
 
+mod text;
+
 use super::lexer::{Kind, Token, tokens};
 use std::ops::Range;
 
@@ -64,12 +66,17 @@ pub fn mentions(source: &str) -> bool {
     ["include", "path", "$", "\\x", "\\u{"]
         .iter()
         .any(|it| source.contains(it))
+        || (source.contains("doc") && source.contains("concat"))
 }
 
 /// Whether `text` names a file macro: `include_str` or `include_bytes` as a word, or `include`
 /// before `!`, `as` or a comment, or at the end of a line, where the next line of a doc comment can
 /// go on with `!`. The word `include` inside a sentence does not.
 pub fn names_a_file_macro(text: &str) -> bool {
+    names(text, false)
+}
+
+fn names(text: &str, lines: bool) -> bool {
     let word = |c: char| c.is_alphanumeric() || c == '_';
     text.match_indices("include").any(|(at, name)| {
         if text[..at].chars().next_back().is_some_and(word) {
@@ -94,24 +101,15 @@ pub fn names_a_file_macro(text: &str) -> bool {
             .strip_prefix("as")
             .is_some_and(|after| !after.starts_with(word));
         let commented = rest.starts_with("/*") || rest.starts_with("//");
-        rest.starts_with('!') || renamed || commented || ends_a_line
+        let prose = lines && text::prose(rest);
+        rest.starts_with('!') || commented || ((renamed || ends_a_line) && !prose)
     })
 }
 
 /// What `source` names, `None` when the text does not lex.
 pub fn named(source: &str) -> Option<Named> {
     let tokens = tokens(source)?;
-    // A string is read for its value, so that an escape before a name cannot hide it.
-    let text = |token: &Token| match token.kind {
-        Kind::Doc => Some(token.text(source).to_owned()),
-        Kind::Literal => {
-            Some(cooked(token.text(source)).unwrap_or_else(|| token.text(source).into()))
-        }
-        _ => None,
-    };
-    let unsure = tokens
-        .iter()
-        .any(|token| text(token).is_some_and(|text| names_a_file_macro(&text)));
+    let unsure = text::unsure(source, &tokens);
     // A plain comment between the parts of a call changes nothing it reads.
     let tokens = tokens.into_iter().filter(Token::is_code).collect();
     let mut named = Code { source, tokens }.named();
@@ -148,6 +146,21 @@ impl Code<'_> {
                         None => named.unsure = Some(MADE),
                     }
                 }
+                Some("concat")
+                    if self.called(at)
+                        && attributes.iter().any(|range| {
+                            range.contains(&at)
+                                && (range.start..at)
+                                    .any(|i| self.ident(i) == Some("doc") && self.punct(i + 1, '='))
+                        }) =>
+                {
+                    if self
+                        .doc_concat(at + 3)
+                        .is_none_or(|text| names_a_file_macro(&text))
+                    {
+                        named.unsure = Some(IN_TEXT);
+                    }
+                }
                 Some("path") if attributes.iter().any(|range| range.contains(&at)) => {
                     let module = self.path(at + 2).filter(|_| self.punct(at + 1, '='));
                     named.modules.extend(module);
@@ -156,6 +169,22 @@ impl Code<'_> {
             }
         }
         named
+    }
+
+    /// Adjacent pieces of a doc string can spell a macro name together.
+    /// A nested expression may supply any name, so only accept plain strings.
+    fn doc_concat(&self, mut at: usize) -> Option<String> {
+        let mut text = String::new();
+        while !self.closes(at) {
+            text.push_str(&self.path(at)?);
+            at += 1;
+            if self.punct(at, ',') {
+                at += 1;
+            } else if !self.closes(at) {
+                return None;
+            }
+        }
+        Some(text)
     }
 
     /// The places of each attribute's brackets, `#[..]` or `#![..]`.
