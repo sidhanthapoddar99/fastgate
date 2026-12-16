@@ -214,6 +214,7 @@
             "full-run",
             "unverified-input",
             "tracked-link-changed",
+            "hidden-index-entry",
             "cargo-graph",
             "cargo-graph-unavailable",
             "follows",

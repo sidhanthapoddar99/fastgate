@@ -6,7 +6,7 @@ use fastgate_lang_rust::cargo::Widen;
 use fastgate_workspace::config::Loaded;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::{
-    Changes, Plan, Planned, SelectionKind, UnverifiedInput, Why, for_changed_link,
+    Changes, Plan, Planned, Reason, SelectionKind, UnverifiedInput, Why, every_automatic,
     for_rung_with_inputs_and_configs, select_checks,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +19,7 @@ pub(super) fn selected<'a>(
     loaded: &'a Loaded,
     changes: &'a Changes,
     repo: &Repo,
-    link: Option<&str>,
+    unsure: Option<&Reason>,
     unverified: &[UnverifiedInput],
     configs: &ConfigInputs,
     widen: &mut Option<Widen<'a>>,
@@ -36,9 +36,10 @@ pub(super) fn selected<'a>(
         )));
     }
     let compiled = &loaded.compiled;
-    let select =
-        |plan: Option<&Plan>| select_rungs(kind, loaded, changes, link, unverified, configs, plan);
-    if link.is_some() {
+    let select = |plan: Option<&Plan>| {
+        select_rungs(kind, loaded, changes, unsure, unverified, configs, plan)
+    };
+    if unsure.is_some() {
         return select(None);
     }
     let plan = select_checks(compiled, changes)?;
@@ -74,7 +75,7 @@ fn select_rungs(
     kind: Kind,
     loaded: &Loaded,
     changes: &Changes,
-    link: Option<&str>,
+    unsure: Option<&Reason>,
     unverified: &[UnverifiedInput],
     configs: &ConfigInputs,
     plan: Option<&Plan>,
@@ -90,8 +91,8 @@ fn select_rungs(
         {
             continue;
         }
-        let lane = match (link, plan) {
-            (Some(link), _) => for_changed_link(compiled, changes, rung, link)?,
+        let lane = match (unsure, plan) {
+            (Some(reason), _) => every_automatic(compiled, changes, rung, reason.clone())?,
             (_, Some(plan)) => for_rung_with_inputs_and_configs(
                 compiled,
                 plan.clone(),
@@ -171,6 +172,7 @@ fn planned(
             | Why::FullRun
             | Why::UnverifiedInput
             | Why::TrackedLinkChanged
+            | Why::HiddenIndexEntry
             | Why::CargoGraphUnavailable => true,
             Why::ToolConfig => {
                 tool != fastgate_workspace::check::Tool::Rustfmt

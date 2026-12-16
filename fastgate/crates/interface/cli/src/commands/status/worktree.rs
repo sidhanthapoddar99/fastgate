@@ -70,11 +70,17 @@ fn changes(
                 repo.changed_since(commit, |p| loaded.compiled.ignores_untracked(p))
             });
             match changed {
-                Ok(diff) => Part::Read(Changes {
-                    base: diff.base,
-                    paths: diff.paths,
-                    outside_project: diff.outside,
-                }),
+                Ok(diff) => match &diff.hidden {
+                    // The list can miss an edit that an index flag hides, so it is no answer.
+                    Some(hidden) => Part::Unknown {
+                        why: hidden.describe(),
+                    },
+                    None => Part::Read(Changes {
+                        base: diff.base,
+                        paths: diff.paths,
+                        outside_project: diff.outside,
+                    }),
+                },
                 Err(d) => Part::Unknown { why: d.cause },
             }
         });

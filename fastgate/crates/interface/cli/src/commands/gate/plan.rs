@@ -76,6 +76,7 @@ struct ChangedPaths<'a> {
     inside: &'a [String],
     outside: &'a [String],
     tracked_link: Option<&'a str>,
+    hidden: Option<&'a str>,
     skipped_untracked: usize,
 }
 
@@ -236,6 +237,7 @@ impl Inputs {
                 inside: &changed.paths,
                 outside: &changed.outside,
                 tracked_link: changed.tracked_link.as_deref(),
+                hidden: changed.hidden.as_ref().map(|hidden| hidden.path.as_str()),
                 skipped_untracked: changed.skipped_untracked,
             }),
             snapshot,

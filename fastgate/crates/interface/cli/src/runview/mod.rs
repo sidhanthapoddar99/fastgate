@@ -51,6 +51,8 @@ pub(crate) struct Picked {
     pub(crate) changed: Vec<String>,
     /// Whether the run is over a change that holds Go source alone.
     pub(crate) only_go_source: bool,
+    /// What the change set warns of, such as an index flag that can hide an edit from it.
+    pub(crate) warnings: Vec<Diagnostic>,
 }
 
 /// Every automatic test target in a whole test rung.
@@ -106,6 +108,7 @@ pub(crate) fn named(loaded: &Loaded, names: &[String]) -> Result<Picked, Failure
         rust_scopes: BTreeMap::new(),
         changed: Vec::new(),
         only_go_source: false,
+        warnings: Vec::new(),
     })
 }
 
@@ -144,6 +147,7 @@ pub(crate) fn from_plan(
         rust_scopes: BTreeMap::new(),
         changed: plan.paths.iter().map(|trace| trace.path.clone()).collect(),
         only_go_source: false,
+        warnings: Vec::new(),
         reasons: plan
             .run
             .iter()
@@ -355,6 +359,7 @@ pub(crate) fn from_changed(loaded: &Loaded, made: crate::commands::plan::Made) -
     let mut picked = from_plan(loaded, &made.plan, made.header, made.base);
     picked.rust_scopes = made.rust_scopes;
     picked.only_go_source = made.only_go_source;
+    picked.warnings = made.warnings;
     picked.rust_scopes.retain(|leaf, _| {
         let contains = |target: &String| {
             let run = &loaded.config.runs[target];
@@ -480,6 +485,7 @@ mod tests {
             rust_scopes: BTreeMap::new(),
             changed: Vec::new(),
             only_go_source: false,
+            warnings: Vec::new(),
         };
         assert_eq!(
             nothing_to_run(&picked(Vec::new(), Some(Outcome::AllIgnored))),

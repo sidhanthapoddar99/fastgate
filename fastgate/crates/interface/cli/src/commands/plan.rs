@@ -9,6 +9,7 @@ use crate::selection::{self, Times, json, opt_in, text};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code, codes::lint as lint_code};
 use fastgate_workspace::config::Loaded;
+use fastgate_workspace::git::Hidden;
 use fastgate_workspace::select::{
     Changes, Compiled, Fate, PathTrace, Place, Plan, Rung, explain, for_rung, full, select,
 };
@@ -165,7 +166,8 @@ fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
         .field("root", &loaded.root)
         .field("rung", m.get_one::<String>("rung"))
         .field("base", made.base)
-        .diagnostics(warnings);
+        .diagnostics(warnings)
+        .diagnostics(made.warnings);
     if let Some(first) = made.plan.paths.first() {
         o = o.next(follow_up(first, made.depth, word));
     }
@@ -183,6 +185,8 @@ pub(crate) struct Made {
     pub(crate) only_go_source: bool,
     /// Untracked paths `selection.ignore-untracked` left out, with --changed.
     skipped_untracked: Option<usize>,
+    /// What the change set warns of, such as an index flag that can hide an edit from it.
+    pub(crate) warnings: Vec<Diagnostic>,
     /// How many folders the project root sits below the git top level.
     depth: usize,
 }
@@ -198,6 +202,7 @@ fn made(loaded: &Loaded, compiled: &Compiled, m: &ArgMatches) -> Result<Made, Fa
         rust_scopes: Default::default(),
         only_go_source: false,
         skipped_untracked: None,
+        warnings: Vec::new(),
         depth: 0,
     })
 }
@@ -256,7 +261,7 @@ pub(crate) fn changed(
         let repo = fastgate_workspace::git::Repo::open(&loaded.root)?;
         let changed = repo.changed(reference, |p| compiled.ignores_untracked(p))?;
         let tracked = changed
-            .tracked_link
+            .unsure()
             .is_none()
             .then(|| repo.tracked().ok())
             .flatten();
@@ -284,14 +289,15 @@ pub(super) fn changed_from(
 ) -> Result<Made, Failure> {
     let _span = fastgate_base::trace::span("selection");
     crate::runview::keep_cargo_answers(loaded, || Ok(repo.common_dir()?));
+    let unsure = changed.unsure();
     let changes = Changes {
         paths: changed.paths,
         outside: changed.outside,
     };
     let mut only_go_source = false;
-    let (plan, rust_scopes) = if let Some(link) = &changed.tracked_link {
+    let (plan, rust_scopes) = if let Some(reason) = unsure {
         (
-            fastgate_workspace::select::for_changed_link(compiled, &changes, rung, link)?,
+            fastgate_workspace::select::every_automatic(compiled, &changes, rung, reason)?,
             Default::default(),
         )
     } else {
@@ -326,6 +332,7 @@ pub(super) fn changed_from(
         rust_scopes,
         only_go_source,
         skipped_untracked: Some(changed.skipped_untracked),
+        warnings: changed.hidden.iter().map(Hidden::warning).collect(),
         depth: repo.prefix.matches('/').count(),
     })
 }

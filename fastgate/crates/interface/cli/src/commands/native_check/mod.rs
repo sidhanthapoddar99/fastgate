@@ -266,6 +266,7 @@ fn outcome(
         .field("summary", summary)
         .field("units", results)
         .field("skipped_units", skipped)
+        .diagnostics(pick.warnings.iter().cloned())
         .diagnostics(report::problems(results));
     let report = if summary.failed != 0 {
         report.diagnostic(Diagnostic::error(

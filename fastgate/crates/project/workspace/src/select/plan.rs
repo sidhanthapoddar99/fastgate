@@ -99,6 +99,9 @@ pub enum Why {
     UnverifiedInput,
     /// A tracked symbolic link changed, so every automatic target on the rung is selected.
     TrackedLinkChanged,
+    /// The Git index marks the path skip-worktree or assume-unchanged, so Git's diff can hide an
+    /// edit, and every automatic target on the rung is selected.
+    HiddenIndexEntry,
     /// Cargo's workspace graph reaches a package checked by this target.
     CargoGraph {
         from: Option<String>,

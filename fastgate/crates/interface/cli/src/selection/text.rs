@@ -57,6 +57,11 @@ pub(crate) fn reason(r: &Reason) -> String {
                 "{path}: a tracked symlink changed, so every automatic target on this rung is selected"
             )
         }
+        Why::HiddenIndexEntry => {
+            format!(
+                "{path}: the Git index can hide an edit to it, so every automatic target on this rung is selected"
+            )
+        }
         Why::CargoGraph { from, package } => match from {
             Some(from) if from == package => format!("{path}: Cargo package `{package}` changed"),
             Some(from) => format!("{path}: Cargo package `{package}` depends on `{from}`"),

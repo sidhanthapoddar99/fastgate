@@ -66,8 +66,10 @@ pub const HIDDEN_PATH: Code = Code {
     id: "FG3007",
     exit: ExitClass::CouldNotRun,
     title: "the git index can hide changes to a tracked path",
-    explain: "A changed-only run needs every tracked change. Git's assume-unchanged and skip-worktree \
-flags can hide a working-tree edit from the diff. Clear the reported flag before retrying.",
+    explain: "Git's assume-unchanged and skip-worktree flags, which a sparse checkout sets outside its \
+cone, can hide a working-tree edit from the diff. A changed-only run then cannot narrow by Git's list, \
+so it warns and selects every automatic target, and each one still answers from its stored pass when \
+its files are unchanged. Clear the reported flag to narrow changed-only runs again.",
     next: Some("git ls-files -v"),
 };
 

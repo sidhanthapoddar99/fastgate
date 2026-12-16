@@ -6,7 +6,7 @@ use fastgate_diag::{Diagnostic, codes::lint as code};
 use fastgate_lint::{Job, Scope};
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::{EXTRA_FILE, Loaded};
-use fastgate_workspace::git::{Changed, Inventory, Repo};
+use fastgate_workspace::git::{Changed, Hidden, Inventory, Repo};
 use fastgate_workspace::select::{Changes, Outcome, SelectionKind, UnverifiedInput, select_checks};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -31,6 +31,8 @@ pub(in crate::commands) struct Pick {
     outside: Vec<String>,
     pub(super) units: Vec<UnitPick>,
     pub(super) gate_sources: Vec<String>,
+    /// What the change set warns of, such as an index flag that can hide an edit from it.
+    pub(super) warnings: Vec<Diagnostic>,
 }
 
 #[derive(PartialEq, Eq, Serialize)]
@@ -110,6 +112,7 @@ fn picks<const N: usize>(
         &changes,
     );
     let mut widen = None;
+    let unsure = changed.unsure();
     let picked = kinds
         .into_iter()
         .zip(configs)
@@ -120,7 +123,7 @@ fn picks<const N: usize>(
                     loaded,
                     target,
                     &changes,
-                    changed.tracked_link.is_some(),
+                    unsure.is_some(),
                     &unverified,
                     &configs,
                 )
@@ -130,7 +133,7 @@ fn picks<const N: usize>(
                     loaded,
                     &changes,
                     repo,
-                    changed.tracked_link.as_deref(),
+                    unsure.as_ref(),
                     &unverified,
                     &configs,
                     &mut widen,
@@ -172,6 +175,7 @@ fn picks<const N: usize>(
             outside: changed.outside.clone(),
             units,
             gate_sources: Vec::new(),
+            warnings: changed.hidden.iter().map(Hidden::warning).collect(),
         }
     }))
 }
@@ -218,6 +222,7 @@ pub(in crate::commands) fn full(
         outside: Vec::new(),
         units,
         gate_sources: Vec::new(),
+        warnings: Vec::new(),
     })
 }
 
@@ -336,7 +341,7 @@ fn named(
     loaded: &Loaded,
     target: &str,
     changes: &Changes,
-    tracked_link: bool,
+    unsure: bool,
     unverified: &[UnverifiedInput],
     configs: &ConfigInputs,
 ) -> Result<Vec<UnitPick>, Failure> {
@@ -349,7 +354,7 @@ fn named(
     }
     let tool = loaded.config.checks[target].unit.tool;
     let full = !changes.outside.is_empty()
-        || tracked_link
+        || unsure
         || !configs.global.is_empty()
         || (tool != fastgate_workspace::check::Tool::Rustfmt
             && configs.changed.contains_key(target))

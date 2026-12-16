@@ -83,12 +83,14 @@ fn pick_changes(
     })
 }
 
-/// A tracked symlink can redirect any input. Select every automatic target on the requested rung.
-pub fn for_changed_link(
+/// The plan when Git's list of changes cannot narrow the run, for `reason`, such as a tracked
+/// symlink that can redirect any input: every automatic target on the requested rung, also one
+/// that only changes select.
+pub fn every_automatic(
     compiled: &Compiled,
     changes: &Changes,
     rung: Rung,
-    link: &str,
+    reason: Reason,
 ) -> Result<Plan, Vec<Diagnostic>> {
     let model = compiled.model();
     let mut paths = traces(compiled, changes)?;
@@ -96,10 +98,6 @@ pub fn for_changed_link(
         path.readers
             .retain(|(name, _)| model.targets[name].rung == rung);
     }
-    let reason = Reason {
-        path: Some(link.to_owned()),
-        why: Why::TrackedLinkChanged,
-    };
     let picked = model
         .targets
         .iter()

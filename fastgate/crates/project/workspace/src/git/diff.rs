@@ -79,9 +79,58 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Vec<Change>> {
     Ok(out)
 }
 
+/// The first index entry whose flag can hide a working-tree edit from Git's diff: skip-worktree,
+/// as a sparse checkout sets outside its cone, or assume-unchanged. A changed-only run cannot
+/// narrow by Git's list then, so it warns and selects every automatic target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Hidden {
+    /// The entry's path, relative to the Git top level.
+    pub path: String,
+    flags: &'static [&'static str],
+}
+
+impl Hidden {
+    fn of(tag: u8, path: String) -> Self {
+        let flags = match tag {
+            b's' => &["skip-worktree", "assume-unchanged"][..],
+            b'S' => &["skip-worktree"],
+            _ => &["assume-unchanged"],
+        };
+        Self { path, flags }
+    }
+
+    /// The entry, its flags and what they can hide.
+    pub fn describe(&self) -> String {
+        format!(
+            "`{}` is marked {}, so Git's diff can hide an edit to it",
+            self.path,
+            self.flags.join(" and ")
+        )
+    }
+
+    /// The warning of a changed-only run, with the command that clears the flags.
+    pub fn warning(&self) -> Diagnostic {
+        let quoted = format!("'{}'", self.path.replace('\'', r"'\''"));
+        let command = self
+            .flags
+            .iter()
+            .map(|flag| format!("git update-index --no-{flag} -- {quoted}"))
+            .collect::<Vec<_>>()
+            .join(" && ");
+        let cause = format!(
+            "{}, and every automatic target is selected",
+            self.describe()
+        );
+        Diagnostic::warning(&git::HIDDEN_PATH, cause)
+            .note("Run the following command from the Git work tree root.")
+            .next(command)
+    }
+}
+
 /// `ls-files -v` marks each nonzero stage M, each skip-worktree entry S and assume-unchanged
-/// entries with lowercase tags.
-pub(super) fn require_complete_index(bytes: &[u8]) -> Result<()> {
+/// entries with lowercase tags. Unmerged entries are an error; the first entry whose flag can hide
+/// an edit is returned.
+pub(super) fn require_complete_index(bytes: &[u8]) -> Result<Option<Hidden>> {
     let command = "git ls-files -v -z";
     let mut conflicts = BTreeSet::new();
     let mut masked = None;
@@ -105,10 +154,9 @@ pub(super) fn require_complete_index(bytes: &[u8]) -> Result<()> {
     if !conflicts.is_empty() {
         return Err(unmerged(conflicts));
     }
-    if let Some((tag, path)) = masked {
-        return Err(hidden(tag, path_string(path)?));
-    }
-    Ok(())
+    masked
+        .map(|(tag, path)| Ok(Hidden::of(tag, path_string(path)?)))
+        .transpose()
 }
 
 /// File names in an index which has already passed the complete-index check.
@@ -138,25 +186,4 @@ fn unmerged(paths: BTreeSet<&[u8]>) -> Box<Diagnostic> {
             names.join(", ")
         ),
     )
-}
-
-fn hidden(tag: u8, path: String) -> Box<Diagnostic> {
-    let flags = match tag {
-        b's' => &["skip-worktree", "assume-unchanged"][..],
-        b'S' => &["skip-worktree"],
-        _ => &["assume-unchanged"],
-    };
-    let quoted = format!("'{}'", path.replace('\'', r"'\''"));
-    let command = flags
-        .iter()
-        .map(|flag| format!("git update-index --no-{flag} -- {quoted}"))
-        .collect::<Vec<_>>()
-        .join(" && ");
-    Diagnostic::error(
-        &git::HIDDEN_PATH,
-        format!("`{path}` is marked {}", flags.join(" and ")),
-    )
-    .note("Run the following command from the Git work tree root.")
-    .next(command)
-    .boxed()
 }

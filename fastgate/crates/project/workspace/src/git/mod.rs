@@ -17,6 +17,8 @@ mod shallow;
 mod uncommitted;
 mod worktree;
 
+use crate::select::{Reason, Why};
+pub use diff::Hidden;
 use fastgate_base::fs::own_output;
 use fastgate_diag::codes;
 pub use inherited::Inherited;
@@ -65,8 +67,23 @@ pub struct Changed {
     pub outside: Vec<String>,
     /// A changed tracked symlink, relative to the Git top level, when there is one.
     pub tracked_link: Option<String>,
+    /// An index entry whose flag can hide an edit from this list, when there is one.
+    pub hidden: Option<Hidden>,
     /// Untracked paths left out because the project ignores them when untracked.
     pub skipped_untracked: usize,
+}
+
+impl Changed {
+    /// Why this list cannot narrow a changed-only run, so it selects every automatic target: a
+    /// changed tracked symlink can redirect any input, and an index flag can hide an edit.
+    pub fn unsure(&self) -> Option<Reason> {
+        let link = (self.tracked_link.as_ref()).map(|path| (path, Why::TrackedLinkChanged));
+        let hidden = (self.hidden.as_ref()).map(|hidden| (&hidden.path, Why::HiddenIndexEntry));
+        link.or(hidden).map(|(path, why)| Reason {
+            path: Some(path.clone()),
+            why,
+        })
+    }
 }
 
 /// File names from the same verified index and untracked scan as the changed paths.
@@ -89,6 +106,14 @@ struct Compared {
     changed: Changed,
     tracked_records: Vec<u8>,
     untracked: Vec<String>,
+}
+
+/// What one look at a copy of the index lists, relative to the top level.
+struct Listed {
+    tracked: Vec<diff::Change>,
+    untracked: Vec<String>,
+    tracked_records: Vec<u8>,
+    hidden: Option<Hidden>,
 }
 
 impl Repo {
@@ -227,7 +252,12 @@ impl Repo {
         base: String,
         skip_untracked: impl Fn(&str) -> bool,
     ) -> fastgate_diag::Result<Compared> {
-        let (tracked, untracked, tracked_records) = self.changed_paths(&base)?;
+        let Listed {
+            tracked,
+            untracked,
+            tracked_records,
+            hidden,
+        } = self.changed_paths(&base)?;
         let tracked_link = tracked
             .iter()
             .filter(|change| change.symlink)
@@ -260,6 +290,7 @@ impl Repo {
                 paths: inside.into_iter().collect(),
                 outside: outside.into_iter().collect(),
                 tracked_link,
+                hidden,
                 skipped_untracked,
             },
             tracked_records,
@@ -268,12 +299,10 @@ impl Repo {
     }
 
     /// The tracked paths that differ from `base` in the index or the working tree, and the
-    /// untracked paths, relative to the top level, read from a copy of the index. The file that
-    /// this command writes its own output to is no change of the project.
-    fn changed_paths(
-        &self,
-        base: &str,
-    ) -> fastgate_diag::Result<(Vec<diff::Change>, Vec<String>, Vec<u8>)> {
+    /// untracked paths, relative to the top level, read from a copy of the index, with the first
+    /// entry whose flag can hide an edit from them. The file that this command writes its own
+    /// output to is no change of the project.
+    fn changed_paths(&self, base: &str) -> fastgate_diag::Result<Listed> {
         let scratch = self.scratch_index()?;
         let index = scratch.path().join("index");
         let read =
@@ -281,7 +310,7 @@ impl Repo {
         // A sparse checkout can clear the bit when an entry happens to be present on disk.
         // Inspect the copied index with that adjustment disabled, before running either diff.
         let tracked_records = read(&["-c", "core.sparseCheckout=false", "ls-files", "-v", "-z"])?;
-        diff::require_complete_index(&tracked_records)?;
+        let hidden = diff::require_complete_index(&tracked_records)?;
         let diff = |cached: &[&str]| {
             // `--ignore-submodules=none`: a moved submodule is a change, whatever the config says.
             // Compare the actual file type, even if Git is configured to stand in for symlinks.
@@ -307,7 +336,12 @@ impl Repo {
             "-z",
         ])?)?;
         untracked.retain(|path| !own_output::is_at(&self.top.join(path)));
-        Ok((tracked, untracked, tracked_records))
+        Ok(Listed {
+            tracked,
+            untracked,
+            tracked_records,
+            hidden,
+        })
     }
 
     /// Every file git tracks under the project root, relative to it, sorted.

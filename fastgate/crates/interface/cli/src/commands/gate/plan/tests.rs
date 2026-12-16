@@ -223,3 +223,28 @@ fn test_only_selection_keeps_all_exact_names_in_one_gate() {
             .is_err()
     );
 }
+
+/// An index flag can hide an edit from Git's diff. The gate still selects and binds in both
+/// modes: its changed-only tests are every automatic target, with the warning that says why.
+#[test]
+fn a_hidden_index_flag_selects_every_automatic_test_and_is_bound() {
+    with_home(|| {
+        for mode in [Mode::Changed, Mode::All] {
+            let dir = fixture();
+            let root = dir.path();
+            let clean = binding(root, &mode);
+            git(
+                root,
+                &["update-index", "--assume-unchanged", "project/inside"],
+            );
+            fs::write(root.join("project/inside"), "hidden edit").unwrap();
+            assert_ne!(binding(root, &mode), clean, "the flag is bound");
+            let inputs = Inputs::load(&args(root), &mode).unwrap();
+            let tests = inputs.tests(&mode).unwrap();
+            assert_eq!(tests.targets, ["t"]);
+            let warned: Vec<_> = tests.warnings.iter().map(|w| w.code.id).collect();
+            let changed = matches!(mode, Mode::Changed);
+            assert_eq!(warned, if changed { vec!["FG3007"] } else { vec![] });
+        }
+    });
+}

@@ -69,6 +69,7 @@ pub(crate) fn reason(r: &Reason) -> Value {
             Why::ToolConfig => ("tool-config", None, None, &[], None),
             Why::UnverifiedInput => ("unverified-input", None, None, &[], None),
             Why::TrackedLinkChanged => ("tracked-link-changed", None, None, &[], None),
+            Why::HiddenIndexEntry => ("hidden-index-entry", None, None, &[], None),
             Why::CargoGraph { from, package } => (
                 "cargo-graph",
                 None,

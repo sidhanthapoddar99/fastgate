@@ -571,6 +571,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
     };
     let (run_dir, coordinator_dir) = report_directory(home, &project, &run_id, target_job)?;
     let mut diags = loaded.warnings.clone();
+    diags.extend(picked.warnings.iter().cloned());
     diags.extend(home.warnings().iter().cloned());
     let mut scratch_warnings = Vec::new();
     use fastgate_exec::scratch::Scratch;

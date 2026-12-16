@@ -1,4 +1,4 @@
-//! Changed-only selection widens on tracked symlinks and refuses hidden index changes.
+//! Changed-only selection widens on tracked symlinks and on index flags that can hide a change.
 
 use crate::common;
 use crate::common::{Sample, code, commit, git, git_command, stdout, write};
@@ -168,48 +168,91 @@ fn adding_retyping_and_removing_a_link_outside_the_project_widen_selection() {
     plan("HEAD~1");
 }
 
+const HIDDEN: &str = r#"[target.consumer]
+runner = "command"
+command = ["grep", "-qx", "good", "a 'hidden' file"]
+selection = "affected"
+[target.other]
+runner = "command"
+command = ["true"]
+[target.manual]
+runner = "command"
+command = ["false"]
+selection = "opt-in"
+[[rule]]
+paths = ["a 'hidden' file"]
+owner = "consumer"
+"#;
+
+/// Git's diff cannot see an edit behind an assume-unchanged or skip-worktree flag, as in a sparse
+/// checkout. A changed-only run warns, names the flag and how to clear it, and selects every
+/// automatic target: also an affected-only one that owns the hidden file, never an opt-in one.
 #[test]
-fn changed_plan_and_run_refuse_hidden_index_flags_with_a_clear_command() {
+fn hidden_index_flags_warn_and_select_every_automatic_target() {
     let sample = Sample::new();
     let root = sample.dir.path();
     let path = "a 'hidden' file";
     let hidden = root.join(path);
-    fs::write(&hidden, "before").unwrap();
-    git(root, &["add", "--", path]);
+    fs::write(root.join("fastgate.toml"), HIDDEN).unwrap();
+    fs::write(&hidden, "good\n").unwrap();
+    git(root, &["add", "--", "fastgate.toml", path]);
     git(root, &["commit", "-qm", "tracked file"]);
-    for (flags, commands) in [
-        (&["assume-unchanged"][..], &["plan"][..]),
-        (&["skip-worktree"], &["plan"]),
-        (&["skip-worktree", "assume-unchanged"], &["plan", "run"]),
-    ] {
-        for flag in flags {
-            git(root, &["update-index", &format!("--{flag}"), "--", path]);
-        }
-        fs::write(&hidden, format!("{flags:?} hides this edit")).unwrap();
+    let warned = |doc: &Value, flags: &[&str]| {
         let clear = flags
             .iter()
             .map(|flag| format!("git update-index --no-{flag} -- 'a '\\''hidden'\\'' file'"))
             .collect::<Vec<_>>()
             .join(" && ");
-        for command in commands {
-            let (doc, out) = sample.json(&[command, "--changed", "HEAD"]);
-            assert_eq!(code(&out), 3, "{doc}");
-            let diag = &doc["diagnostics"][0];
-            assert_eq!(diag["code"], "FG3007", "{doc}");
-            let cause = diag["cause"].as_str().expect("diagnostic cause");
-            assert!(
-                cause.contains(path) && flags.iter().all(|flag| cause.contains(flag)),
-                "{doc}"
-            );
-            assert_eq!(diag["next"], clear, "{doc}");
+        let diags = doc["diagnostics"].as_array().expect("diagnostics");
+        let diag = diags.iter().find(|d| d["code"] == "FG3007");
+        let diag = diag.unwrap_or_else(|| panic!("no FG3007 warning: {doc}"));
+        assert_eq!(diag["severity"], "warning", "{doc}");
+        let cause = diag["cause"].as_str().expect("diagnostic cause");
+        assert!(
+            cause.contains(path) && flags.iter().all(|flag| cause.contains(flag)),
+            "{doc}"
+        );
+        assert_eq!(diag["next"], clear, "{doc}");
+    };
+    for flags in [
+        &["assume-unchanged"][..],
+        &["skip-worktree"],
+        &["skip-worktree", "assume-unchanged"],
+    ] {
+        for flag in flags {
+            git(root, &["update-index", &format!("--{flag}"), "--", path]);
         }
+        fs::write(&hidden, format!("{flags:?} hides this edit")).unwrap();
+        let (plan, out) = sample.json(&["plan", "--changed", "HEAD"]);
+        assert_eq!(code(&out), 0, "{plan}");
+        warned(&plan, flags);
+        let targets = plan["targets"].as_array().expect("planned targets");
+        let names: Vec<_> = targets
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["consumer", "other"], "{plan}");
+        for target in targets {
+            assert_eq!(target["reasons"][0]["kind"], "hidden-index-entry", "{plan}");
+            assert_eq!(target["reasons"][0]["path"], path, "{plan}");
+        }
+        let (run, out) = sample.json(&["run", "--changed", "HEAD"]);
+        assert_eq!(code(&out), 1, "the hidden edit breaks `consumer`: {run}");
+        warned(&run, flags);
         for flag in flags {
             git(root, &["update-index", &format!("--no-{flag}"), "--", path]);
         }
         let (doc, out) = sample.json(&["plan", "--changed", "HEAD"]);
         assert_eq!(code(&out), 0, "{doc}");
         assert_eq!(doc["paths"][0]["path"], path, "{doc}");
+        fs::write(&hidden, "good\n").unwrap();
     }
+    // A sparse checkout leaves a skip-worktree entry off the disk.
+    git(root, &["update-index", "--skip-worktree", "--", path]);
+    fs::remove_file(&hidden).unwrap();
+    let (plan, out) = sample.json(&["plan", "--changed", "HEAD"]);
+    assert_eq!(code(&out), 0, "{plan}");
+    warned(&plan, &["skip-worktree"]);
 }
 
 #[test]

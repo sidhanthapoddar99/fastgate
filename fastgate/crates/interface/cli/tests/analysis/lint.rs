@@ -370,6 +370,41 @@ fn an_ignored_tracked_symlink_change_checks_an_affected_unit_in_full() {
     assert_eq!(doc["units"][0]["findings"][0]["file"], "app/b.py", "{doc}");
 }
 
+/// Git's diff cannot see an edit behind an assume-unchanged flag, so the changed-only check warns
+/// and checks every automatic unit in full, which finds the hidden edit.
+#[test]
+fn a_hidden_index_flag_checks_an_affected_unit_in_full_and_warns() {
+    let sample = fixture();
+    let root = sample.dir.path();
+    let project = root.join("fastgate.toml");
+    let config = fs::read_to_string(&project).unwrap().replace(
+        "rung = \"lint\"",
+        "rung = \"lint\"\nselection = \"affected\"",
+    );
+    fs::write(&project, config).unwrap();
+    fs::write(root.join("app/b.py"), "fine\n").unwrap();
+    git(
+        root,
+        &["commit", "-qam", "an affected unit over clean files"],
+    );
+    git(
+        root,
+        &["update-index", "--assume-unchanged", "--", "app/a.py"],
+    );
+    fs::write(root.join("app/a.py"), "bad\n").unwrap();
+    let (doc, output) = sample.json(&["lint"]);
+    assert_eq!(code(&output), 1, "{doc}");
+    assert_eq!(doc["units"][0]["checked"], 2, "{doc}");
+    assert_eq!(doc["units"][0]["findings"][0]["file"], "app/a.py", "{doc}");
+    let diags = doc["diagnostics"].as_array().expect("diagnostics");
+    assert!(
+        diags
+            .iter()
+            .any(|d| d["code"] == "FG3007" && d["severity"] == "warning"),
+        "{doc}"
+    );
+}
+
 #[test]
 fn clearing_or_deleting_either_kind_of_fragment_checks_the_new_scope() {
     for (fragment, content, empty) in [

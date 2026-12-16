@@ -26,5 +26,5 @@ pub use plan::{
     UnverifiedInput, Why,
 };
 pub use rung::{for_rung, for_rung_with_inputs, for_rung_with_inputs_and_configs};
-pub use select::{explain, for_changed_link, full, select, select_checks, trace};
+pub use select::{every_automatic, explain, full, select, select_checks, trace};
 pub use tree::{check_tree, without_rules};
