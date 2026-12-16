@@ -3,7 +3,7 @@
 use super::log::Log;
 use crate::theme::Scheme;
 use fastgate_status::Status;
-use ratatui::crossterm::event::{KeyEvent, MouseEvent};
+use ratatui::crossterm::event::{KeyEvent, MouseEvent, MouseEventKind};
 use std::path::PathBuf;
 
 /// The wall clock, and one that only goes on.
@@ -60,5 +60,19 @@ pub(crate) enum Effect {
 pub(crate) enum Notice {
     Said(String),
     Failed(String),
-    Sent { text: String, note: Option<String> },
+    /// What the part under the mouse says in words, until the mouse leaves it.
+    Hover(String),
+    Sent {
+        text: String,
+        note: Option<String>,
+    },
+}
+
+/// The mouse moved, with no button and no wheel.
+pub(crate) fn is_move_event(event: MouseEvent) -> bool {
+    event.kind == MouseEventKind::Moved
+}
+
+pub(crate) fn is_move(msg: &Msg) -> bool {
+    matches!(msg, Msg::Mouse(event) if is_move_event(*event))
 }

@@ -34,7 +34,7 @@ fn listed(stage: &mut Stage) -> Vec<String> {
 
 fn said(app: &App) -> &str {
     match &app.notice {
-        Some(Notice::Said(text) | Notice::Failed(text)) => text,
+        Some(Notice::Said(text) | Notice::Failed(text) | Notice::Hover(text)) => text,
         Some(Notice::Sent { text, .. }) => text,
         None => "",
     }

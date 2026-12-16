@@ -9,10 +9,10 @@
  │ 5     │ ╭ Abilities ───────────────────────────────────────────────────────╮
  │ 6     │ │▌! off      Bytes a run is writing right now                      │
  │ 7     │ │ ✓ on       4 more are on                                         │
- │▌8 !1  │ ╰──────────────────────────────────────────────────────────────────╯
- │ ?     │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │ ·     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Theme ───────────────────────────────────────────────────────────╮
+ │▌8 !1  │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
+ │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Config ──────────────────────────────────────────────── 1 of 63 ─╮
  │       │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN       │
  │       │ │ database.main.build-env.API_TOKEN  hidden           …ate.toml:31 │
@@ -34,33 +34,33 @@
  │ Speed            4 │ ╭ Abilities ───────────────────────────────────────╮ ╭ Bytes a run is writing right now: off ─╮
  │ Disk             5 │ │▌! off     Bytes a run is writing right now       │ │ Why           systemd does not share   │
  │ Analytics        6 │ │ ✓ on      Stop and measure each run as a whole   │ │               the disk counter with    │
- │                    │ │ ✓ on      Hold new runs when memory is short     │ │               your user                │
- │ Improve          7 │ │ ✓ on      Hold a run to its write limit          │ │ Without it    Now cannot show how fast │
- │▌Setup         !1 8 │ │ ✓ on      How worn the disk is                   │ │               fastgate writes. The     │
- │ Help             ? │ ╰──────────────────────────────────────────────────╯ │               total of each run still  │
+ │ Improve          7 │ │ ✓ on      Hold new runs when memory is short     │ │               your user                │
+ │                    │ │ ✓ on      Hold a run to its write limit          │ │ Without it    Now cannot show how fast │
+ │ Remote CI        · │ │ ✓ on      How worn the disk is                   │ │               fastgate writes. The     │
+ │ Slop guard       · │ ╰──────────────────────────────────────────────────╯ │               total of each run still  │
  │                    │ ╭ Theme ───────────────────────────────────────────╮ │               works.                   │
- │ Remote CI        · │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆         │ │ Turn it on    fastgate doctor --fix    │
- │ Slop guard       · │ ╰──────────────────────────────────────────────────╯ │               io-accounting            │
+ │▌Setup         !1 8 │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆         │ │ Turn it on    fastgate doctor --fix    │
+ │ Help             ? │ ╰──────────────────────────────────────────────────╯ │               io-accounting            │
  │                    │ ╭ Config ─────────────────────────────── 18 of 63 ─╮ │               c copies it              │
  │                    │ │ SETTING, CHANGED ONES FIRST       VALUE          │ │               It asks before it        │
  │                    │ │ database.main.build-env.API_TOKEN hidden         │ │               changes anything, and    │
  │                    │ │ general.id                        fastgate       │ │               works after a restart.   │
  │                    │ │ reserve.cpu                       8 threads      │ │                                        │
  │                    │ │ reserve.memory                    16 GiB         │ │                                        │
- │ MACHINE            │ │ retention.max-trace-bytes         256.0 MiB      │ │                                        │
- │ Processor      72% │ │ target.fastgate.runner            rust           │ │                                        │
- │ ━━━━━━━━━━╸━━╸──── │ │ test.budget                       1s             │ │                                        │
- │ 23.1 of 32 threads │ │ beta.intelligence.enabled         no             │ │                                        │
- │ fastgate 18.8      │ │ cache.default-excludes            yes            │ │                                        │
- │                    │ │ cache.env-mode                    inherit        │ │                                        │
- │ Memory         65% │ │ cache.exclude                     none           │ │                                        │
- │ ━━━━━━━━━━━╸────── │ │ cache.git-ignore                  yes            │ │                                        │
- │ 41.3 of 64.0 GiB   │ │ cache.include-ignored             none           │ │                                        │
- │ fastgate 18.6 GiB  │ │ cache.pass-env                    none           │ │                                        │
- │                    │ │ cache.strip-session-env           none           │ │                                        │
- │ Writes    212 MB/s │ │ database.main.description         empty          │ │                                        │
- │ fastgate's part:   │ │ database.main.image               postgres:18    │ │                                        │
- │ off in Setup       │ │ database.main.initdb-args         none           │ │                                        │
+ │                    │ │ retention.max-trace-bytes         256.0 MiB      │ │                                        │
+ │                    │ │ target.fastgate.runner            rust           │ │                                        │
+ │                    │ │ test.budget                       1s             │ │                                        │
+ │                    │ │ beta.intelligence.enabled         no             │ │                                        │
+ │ MACHINE            │ │ cache.default-excludes            yes            │ │                                        │
+ │ Processor      72% │ │ cache.env-mode                    inherit        │ │                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │ cache.exclude                     none           │ │                                        │
+ │ 18.8/23.1/32       │ │ cache.git-ignore                  yes            │ │                                        │
+ │                    │ │ cache.include-ignored             none           │ │                                        │
+ │ Memory         65% │ │ cache.pass-env                    none           │ │                                        │
+ │ ━━━━━━━━━━━╸────── │ │ cache.strip-session-env           none           │ │                                        │
+ │ 18.6/41.3/64.0 GiB │ │ database.main.description         empty          │ │                                        │
+ │                    │ │ database.main.image               postgres:18    │ │                                        │
+ │ Writes    212 MB/s │ │ database.main.initdb-args         none           │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
  ↑↓ select  / find  c copy                                                                            ? explain  q quit
@@ -75,13 +75,13 @@
  │ Speed            4 │ ╭ Abilities ─────────────────────────────────────────────────────────────╮ ╭ Bytes a run is writing right now: off ───────────────────╮
  │ Disk             5 │ │▌! off      Bytes a run is writing right now                            │ │ Why           systemd does not share the disk counter    │
  │ Analytics        6 │ │ ✓ on       Stop and measure each run as a whole                        │ │               with your user                             │
- │                    │ │ ✓ on       Hold new runs when memory is short                          │ │ Without it    Now cannot show how fast fastgate writes.  │
- │ Improve          7 │ │ ✓ on       Hold a run to its write limit                               │ │               The total of each run still works.         │
- │▌Setup         !1 8 │ │ ✓ on       How worn the disk is                                        │ │ Turn it on    fastgate doctor --fix io-accounting        │
- │ Help             ? │ ╰────────────────────────────────────────────────────────────────────────╯ │               c copies it                                │
+ │ Improve          7 │ │ ✓ on       Hold new runs when memory is short                          │ │ Without it    Now cannot show how fast fastgate writes.  │
+ │                    │ │ ✓ on       Hold a run to its write limit                               │ │               The total of each run still works.         │
+ │ Remote CI        · │ │ ✓ on       How worn the disk is                                        │ │ Turn it on    fastgate doctor --fix io-accounting        │
+ │ Slop guard       · │ ╰────────────────────────────────────────────────────────────────────────╯ │               c copies it                                │
  │                    │ ╭ Theme ─────────────────────────────────────────────────────────────────╮ │               It asks before it changes anything, and    │
- │ Remote CI        · │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆   Enter takes the next one    │ │               works after a restart.                     │
- │ Slop guard       · │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
+ │▌Setup         !1 8 │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆   Enter takes the next one    │ │               works after a restart.                     │
+ │ Help             ? │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
  │                    │ ╭ Config ───────────────────────────────────────────────────── 26 of 63 ─╮ │                                                          │
  │                    │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN             │ │                                                          │
  │                    │ │ database.main.build-env.API_TOKEN  hidden           fastgate.toml:31   │ │                                                          │
@@ -96,20 +96,20 @@
  │                    │ │ cache.env-mode                     inherit          default            │ │                                                          │
  │                    │ │ cache.exclude                      none             default            │ │                                                          │
  │                    │ │ cache.git-ignore                   yes              default            │ │                                                          │
- │ MACHINE            │ │ cache.include-ignored              none             default            │ │                                                          │
- │ Processor      72% │ │ cache.pass-env                     none             default            │ │                                                          │
- │ ━━━━━━━━━━╸━━╸──── │ │ cache.strip-session-env            none             default            │ │                                                          │
- │ 23.1 of 32 threads │ │ database.main.description          empty            default            │ │                                                          │
- │ fastgate 18.8      │ │ database.main.image                postgres:18      default            │ │                                                          │
- │                    │ │ database.main.initdb-args          none             default            │ │                                                          │
- │ Memory         65% │ │ database.main.schemas              none             default            │ │                                                          │
- │ ━━━━━━━━━━━╸────── │ │ database.main.settings             none             default            │ │                                                          │
- │ 41.3 of 64.0 GiB   │ │ database.main.shards               1                default            │ │                                                          │
- │ fastgate 18.6 GiB  │ │ db.idle-stop-minutes               30               default            │ │                                                          │
- │                    │ │ db.max-connections                 400              default            │ │                                                          │
- │ Writes    212 MB/s │ │ db.memory                          3g               default            │ │                                                          │
- │ fastgate's part:   │ │ db.tmpfs                           2g               default            │ │                                                          │
- │ off in Setup       │ │ general.include                    none             default            │ │                                                          │
+ │                    │ │ cache.include-ignored              none             default            │ │                                                          │
+ │                    │ │ cache.pass-env                     none             default            │ │                                                          │
+ │                    │ │ cache.strip-session-env            none             default            │ │                                                          │
+ │                    │ │ database.main.description          empty            default            │ │                                                          │
+ │ MACHINE            │ │ database.main.image                postgres:18      default            │ │                                                          │
+ │ Processor      72% │ │ database.main.initdb-args          none             default            │ │                                                          │
+ │ ━━━━━━━━━━╸━━╸──── │ │ database.main.schemas              none             default            │ │                                                          │
+ │ 18.8/23.1/32       │ │ database.main.settings             none             default            │ │                                                          │
+ │                    │ │ database.main.shards               1                default            │ │                                                          │
+ │ Memory         65% │ │ db.idle-stop-minutes               30               default            │ │                                                          │
+ │ ━━━━━━━━━━━╸────── │ │ db.max-connections                 400              default            │ │                                                          │
+ │ 18.6/41.3/64.0 GiB │ │ db.memory                          3g               default            │ │                                                          │
+ │                    │ │ db.tmpfs                           2g               default            │ │                                                          │
+ │ Writes    212 MB/s │ │ general.include                    none             default            │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
  ↑↓ select  / find  c copy                                                                                                                    ? explain  q quit
@@ -124,10 +124,10 @@
  │ 5     │ ╭ Config ──────────────────────────────────────────────────────────╮
  │ 6     │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN       │
  │ 7     │ │▌test.budget                        1s               …gate.toml:6 │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │▌8 !1  │ │                                                                  │
  │ ?     │ │                                                                  │
- │ ·     │ │                                                                  │
- │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -149,10 +149,10 @@
  │ 5     │ ╭ Abilities ───────────────────────────────────────────────────────╮
  │ 6     │ │ ! off      Bytes a run is writing right now                      │
  │ 7     │ │ ✓ on       4 more are on                                         │
- │▌8 !1  │ ╰──────────────────────────────────────────────────────────────────╯
- │ ?     │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │ ·     │ │▌violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ·     │ ╭ Theme ───────────────────────────────────────────────────────────╮
+ │▌8 !1  │ │▌violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
+ │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Config ──────────────────────────────────────────────── 1 of 63 ─╮
  │       │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN       │
  │       │ │ database.main.build-env.API_TOKEN  hidden           …ate.toml:31 │
@@ -174,10 +174,10 @@
  │ 5     │ ╭ Abilities ────────────────────────────────────────────── 3 of 5 ─╮
  │ 6     │ │▌? unknown  Stop and measure each run as a whole                  │
  │ 7     │ │ ? unknown  Bytes a run is writing right now                      │
- │▌8     │ │ ? unknown  Hold new runs when memory is short                    │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │ ·     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
+ │ ·     │ │ ? unknown  Hold new runs when memory is short                    │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │▌8     │ ╭ Theme ───────────────────────────────────────────────────────────╮
+ │ ?     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ The settings could not be read ──────────────────────────────────╮
  │       │ │ ! the store is locked                                            │

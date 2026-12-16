@@ -35,6 +35,7 @@ pub enum Page {
 }
 
 impl Page {
+    /// In the order of the side menu, which the menu's arrows follow.
     pub const ALL: [Page; 10] = [
         Page::Now,
         Page::Runs,
@@ -43,9 +44,9 @@ impl Page {
         Page::Disk,
         Page::Analytics,
         Page::Improve,
-        Page::Setup,
         Page::RemoteCi,
         Page::SlopGuard,
+        Page::Setup,
     ];
 
     pub fn title(self) -> &'static str {

@@ -258,6 +258,7 @@ fn said(app: &App, notice: &Notice, width: u16) -> Vec<Line<'static>> {
     let t = &app.theme;
     let (text, note) = match notice {
         Notice::Said(text) => return vec![Line::from(t.span(Role::Accent, text.clone()))],
+        Notice::Hover(text) => return vec![Line::from(t.span(Role::Text, text.clone()))],
         Notice::Failed(text) => {
             return vec![Line::from(t.span(Role::Bad, format!("! {text}")))];
         }

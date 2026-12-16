@@ -9,10 +9,10 @@
  │ 5     │ │    all projects                 338 runs                         │
  │ 6     │ │    harbor                       138 runs    5 minutes ago        │
  │ 7     │ │    notebook                      44 runs    37 minutes ago       │
- │ 8 !1  │ │    lumen                         23 runs    44 minutes ago       │
- │ ?     │ │    docs-site                     12 runs    52 minutes ago       │
- │ ·     │ │                                                                  │
- │ ·     │ │                                                                  │
+ │ ·     │ │    lumen                         23 runs    44 minutes ago       │
+ │ ·     │ │    docs-site                     12 runs    52 minutes ago       │
+ │ 8 !1  │ │                                                                  │
+ │ ?     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -34,10 +34,10 @@
  │ 5     │ │ The list          16 of 343 runs of the range. A list holds the  │
  │ 6     │ │                   newest 16 runs of all projects, and the key    │
  │ 7     │ │                   numbers count every one.                       │
- │ 8 !1  │ │ Stopped runs      5 runs were stopped by someone. The key number │
- │▌?     │ │                   counts only runs that came to a result.        │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Keys in the menu, then on every page ────────────────────────────╮
+ │ ·     │ │ Stopped runs      5 runs were stopped by someone. The key number │
+ │ ·     │ │                   counts only runs that came to a result.        │
+ │ 8 !1  │ ╰──────────────────────────────────────────────────────────────────╯
+ │▌?     │ ╭ Keys in the menu, then on every page ────────────────────────────╮
  │       │ │ ↑↓         go through the pages, also j and k, Tab and Shift+Tab │
  │       │ │ Enter      go into the page, also →                              │
  │       │ │ 1 to 8     go to a page                                          │
@@ -59,33 +59,33 @@
  │ Speed            4 │ │                   projects, and the key numbers count every one.                            │
  │ Disk             5 │ │ Stopped runs      5 runs were stopped by someone. The key number counts only runs that came │
  │ Analytics        6 │ │                   to a result.                                                              │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Improve          7 │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
- │ Setup         !1 8 │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
- │▌Help             ? │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
+ │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
+ │ Remote CI        · │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
+ │ Slop guard       · │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
  │                    │ │ length, so it shows what a run spent its time    │ │ Enter      go into the page, also →    │
- │ Remote CI        · │ │ on, and the number beside it says how long that  │ │ 1 to 8     go to a page                │
- │ Slop guard       · │ │ was. A run that broke says there what broke.     │ │ ↑↓         select a row, also j and k  │
+ │ Setup         !1 8 │ │ on, and the number beside it says how long that  │ │ 1 to 8     go to a page                │
+ │▌Help             ? │ │ was. A run that broke says there what broke.     │ │ ↑↓         select a row, also j and k  │
  │                    │ │                                                  │ │ PgUp PgDn  one screen up or down       │
  │                    │ │ Result            ✓ passed, ✗ failed, ! could    │ │ Home End   the first or the last, also │
  │                    │ │                   not run, – someone stopped it. │ │            g and G                     │
  │                    │ │                   A second ! means that files    │ │ Enter      open the selected row, if   │
  │                    │ │                   changed while it ran, so its   │ │            it has more to show         │
  │                    │ │                   result is for older code.      │ │ Esc        undo the last thing, else   │
- │ MACHINE            │ │ Whole time        From the command to its        │ │            back to the menu. It never  │
- │ Processor      72% │ │                   verdict. ▲ means at least a    │ │            quits                       │
- │ ━━━━━━━━━━╸━━╸──── │ │                   quarter and a second longer    │ │ /          find in the table           │
- │ 23.1 of 32 threads │ │                   than usual for the same        │ │ s          sort by the next column, S  │
- │ fastgate 18.8      │ │                   command. The wait in line is   │ │            the other way               │
- │                    │ │                   in the number and not in the   │ │ p          one project, or all         │
- │ Memory         65% │ │                   mark, because it says how busy │ │ t          today, 7 days, 30 days, and │
- │ ━━━━━━━━━━━╸────── │ │                   the computer was.              │ │            on Analytics 92 days        │
- │ 41.3 of 64.0 GiB   │ │ Built, tested     Targets run side by side. Each │ │ v          Analytics: the next tab,    │
- │ fastgate 18.6 GiB  │ │                   moment counts once: as         │ │            and V the one before        │
- │                    │ │                   building while anything        │ │ m          Analytics: count runs,      │
- │ Writes    212 MB/s │ │                   builds, as testing when only   │ │            tests run, time or          │
- │ fastgate's part:   │ │                   tests or checks run.           │ │            processor hours             │
- │ off in Setup       │ │ Usual time        The middle one: half of the    │ │ b          Analytics: colour the bars  │
+ │                    │ │ Whole time        From the command to its        │ │            back to the menu. It never  │
+ │                    │ │                   verdict. ▲ means at least a    │ │            quits                       │
+ │                    │ │                   quarter and a second longer    │ │ /          find in the table           │
+ │                    │ │                   than usual for the same        │ │ s          sort by the next column, S  │
+ │ MACHINE            │ │                   command. The wait in line is   │ │            the other way               │
+ │ Processor      72% │ │                   in the number and not in the   │ │ p          one project, or all         │
+ │ ━━━━━━━━━━╸━━╸──── │ │                   mark, because it says how busy │ │ t          today, 7 days, 30 days, and │
+ │ 18.8/23.1/32       │ │                   the computer was.              │ │            on Analytics 92 days        │
+ │                    │ │ Built, tested     Targets run side by side. Each │ │ v          Analytics: the next tab,    │
+ │ Memory         65% │ │                   moment counts once: as         │ │            and V the one before        │
+ │ ━━━━━━━━━━━╸────── │ │                   building while anything        │ │ m          Analytics: count runs,      │
+ │ 18.6/41.3/64.0 GiB │ │                   builds, as testing when only   │ │            tests run, time or          │
+ │                    │ │                   tests or checks run.           │ │            processor hours             │
+ │ Writes    212 MB/s │ │ Usual time        The middle one: half of the    │ │ b          Analytics: colour the bars  │
  ╰────────────────────╯ │                   runs are faster. A row takes   │ │            by who started them, by     │
 
  Esc close  ↑↓ scroll                                                                                            q quit
@@ -100,10 +100,10 @@
  │ 5     │ ╭ Runs ────────────────────────────────────────────────────────────╮
  │ 6     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
  │ 7     │ │▌14:24      ✗   ● harbor    web                              58s  │
- │ 8 !1  │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
- │ ?     │ │ 13:12      ✗   ● harbor    api                           2m 31s  │
- │ ·     │ │ Fri 16:48  ✗!  ● harbor    gate                          3m 26s  │
- │ ·     │ │ Fri 15:21  ✗   ● fastgate  lint                             21s  │
+ │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
+ │ ·     │ │ 13:12      ✗   ● harbor    api                           2m 31s  │
+ │ 8 !1  │ │ Fri 16:48  ✗!  ● harbor    gate                          3m 26s  │
+ │ ?     │ │ Fri 15:21  ✗   ● fastgate  lint                             21s  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
@@ -125,10 +125,10 @@
  │ 5     │ ╭ Runs ──────────────────────── 7 of 16, the newest 16 are listed ─╮
  │ 6     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
  │ 7     │ │▌14:27      ✓   ● harbor    gate                          2m 41s  │
- │ 8 !1  │ │ 14:24      ✗   ● harbor    web                              58s  │
- │ ?     │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
- │ ·     │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
- │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
+ │ ·     │ │ 14:24      ✗   ● harbor    web                              58s  │
+ │ ·     │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
+ │ 8 !1  │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
+ │ ?     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
  │       │ │ 13:55      ✓   ● notebook  gate                             24s  │
  │       │ │ 13:48      !   ● lumen     gate                              6s  │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
@@ -150,10 +150,10 @@
  │ 5     │ ╭ Running ─────────────────────────────────────────────────────────╮
  │ 6     │ │    PROJECT      TARGET    WHERE   PROGRESS                  LEFT │
  │ 7     │ │ ⠦  ● notebook   rust      main     41s of ~30s        ! 11s over │
- │ 8 !1  │ │ ⠦  ● harbor     api       slot-3   1m 52s of ~2m 20s        ~28s │
- │ ?     │ │ ⠦  ● fastgate   gate      slot-4   34s of ~3m 10s        ~2m 36s │
- │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ Waiting ──────────────────────────────────────────────── 1 of 2 ─╮
+ │ ·     │ │ ⠦  ● harbor     api       slot-3   1m 52s of ~2m 20s        ~28s │
+ │ ·     │ │ ⠦  ● fastgate   gate      slot-4   34s of ~3m 10s        ~2m 36s │
+ │ 8 !1  │ ╰──────────────────────────────────────────────────────────────────╯
+ │ ?     │ ╭ Waiting ──────────────────────────────────────────────── 1 of 2 ─╮
  │       │ │                                   WHY IT WAITS          EARLIEST │
  │       │ │▌○  ● harbor     web       slot-2  48s for memory         in ~28s │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
@@ -175,10 +175,10 @@
  │ 5     │
  │ 6     │
  │ 7     │
+ │ ·     │
+ │ ·     │
  │ 8     │
  │ ?     │
- │ ·     │
- │ ·     │
  │       │
  │       │
  │       │

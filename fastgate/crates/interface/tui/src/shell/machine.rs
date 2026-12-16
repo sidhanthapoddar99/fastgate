@@ -11,35 +11,55 @@ use fastgate_status::{Share, Switch};
 use ratatui::style::Modifier;
 use ratatui::text::{Line, Span};
 
+/// One line of the panel, with what its part says in words when the mouse rests on it.
+pub(super) struct Shown {
+    pub(super) line: Line<'static>,
+    pub(super) says: Option<String>,
+}
+
 /// The lines in `width` cells, the most important first: a short form in fewer than `TALL` rows.
-pub(super) fn lines(cx: &Cx<'_>, width: u16, rows: u16) -> Vec<Line<'static>> {
+pub(super) fn lines(cx: &Cx<'_>, width: u16, rows: u16) -> Vec<Shown> {
     let t = cx.theme;
     let head = Span::styled("MACHINE", t.style(Role::Dim).add_modifier(Modifier::BOLD));
-    let mut lines = vec![Line::from(head)];
+    let mut lines = vec![Shown {
+        line: Line::from(head),
+        says: None,
+    }];
     let short = rows < TALL;
     for part in [processor(cx, width), memory(cx, width), writing(cx, width)] {
         if !short && lines.len() > 1 {
-            lines.push(Line::default());
+            lines.push(Shown {
+                line: Line::default(),
+                says: None,
+            });
         }
-        lines.push(part.head);
+        let says = Some(part.says);
+        let mut of_part = vec![part.head];
         if let Some(bar) = part.bar.filter(|_| !short) {
-            lines.push(Line::from(bar));
+            of_part.push(Line::from(bar));
         }
         if !short {
-            lines.extend(part.more);
+            of_part.extend(part.more);
         }
+        let shown = of_part.into_iter().map(|line| Shown {
+            line,
+            says: says.clone(),
+        });
+        lines.extend(shown);
     }
     lines
 }
 
 /// The rows of the long form.
-pub(super) const TALL: u16 = 14;
+pub(super) const TALL: u16 = 10;
 
-/// One number: its name with the value at the right, its bar, and its lines under the bar.
+/// One number: its name with the value at the right, its bar, the line under the bar, and all of
+/// it in words.
 struct Part {
     head: Line<'static>,
     bar: Option<Vec<Span<'static>>>,
     more: Vec<Line<'static>>,
+    says: String,
 }
 
 fn head(cx: &Cx<'_>, name: &str, value: Span<'static>, width: u16) -> Line<'static> {
@@ -49,42 +69,59 @@ fn head(cx: &Cx<'_>, name: &str, value: Span<'static>, width: u16) -> Line<'stat
     crate::widgets::ends(left, value, width)
 }
 
+/// fastgate's part, what is used and the whole, `22.5/26.3/32`, with fastgate's part alone in its
+/// colour and the unit, if any, once at the end.
+fn three(cx: &Cx<'_>, own: &Own, used: String, whole: String) -> Line<'static> {
+    let t = cx.theme;
+    let own = match &own.number {
+        Some(n) => Span::styled(n.clone(), t.own()),
+        None => t.span(Role::Dim, "?"),
+    };
+    Line::from(vec![own, Span::raw(format!("/{used}/{whole}"))])
+}
+
+/// A part that could not be read: why, under its name when they do not share a line.
+fn missing(cx: &Cx<'_>, name: &str, width: u16) -> Part {
+    let t = cx.theme;
+    let gap_of = cx.machine().err().unwrap_or(Gap::Reading);
+    let said = gap(t, &gap_of);
+    let says = format!("{name}: {}", said.content);
+    let (head, more) = match fmt::cells(name) + 2 + said.width() <= usize::from(width) {
+        true => (head(cx, name, said, width), Vec::new()),
+        false => (
+            Line::from(t.span(Role::Dim, name.to_owned())),
+            vec![Line::from(said)],
+        ),
+    };
+    Part {
+        head,
+        bar: None,
+        more,
+        says,
+    }
+}
+
 fn processor(cx: &Cx<'_>, width: u16) -> Part {
     let t = cx.theme;
-    let room = usize::from(width);
-    let own = own(cx, room, processor_share);
+    let own = own(cx, processor_share);
     let Ok(m) = cx.machine() else {
-        let missing = cx.machine().err().unwrap_or(Gap::Reading);
-        let said = gap(t, &missing);
-        // Where the name and why it is missing do not share a line, why goes under the name.
-        let (head, more) = match fmt::cells("Processor") + 2 + said.width() <= room {
-            true => (head(cx, "Processor", said, width), vec![own.0]),
-            false => (
-                Line::from(t.span(Role::Dim, "Processor")),
-                vec![Line::from(said), own.0],
-            ),
-        };
-        return Part {
-            head,
-            bar: None,
-            more,
-        };
+        return missing(cx, "Processor", width);
     };
     let Some(busy) = m.busy_threads else {
         return Part {
             head: head(cx, "Processor", t.span(Role::Dim, fmt::UNKNOWN), width),
             bar: None,
-            more: vec![Line::from(t.span(Role::Dim, "needs two readings")), own.0],
+            more: Vec::new(),
+            says: "Processor: how busy it is needs two readings.".into(),
         };
     };
     let threads = f64::from(m.threads.max(1));
     let share = busy / threads;
-    let of = fitting(
-        &[
-            format!("{} of {} threads", fmt::threads(busy), m.threads),
-            format!("{} of {}", fmt::threads(busy), m.threads),
-        ],
-        room,
+    let says = format!(
+        "Processor: fastgate uses {}, {} of {} threads are busy.",
+        own.words("threads"),
+        fmt::threads(busy),
+        m.threads
     );
     Part {
         head: head(
@@ -93,26 +130,32 @@ fn processor(cx: &Cx<'_>, width: u16) -> Part {
             Span::raw(format!("{:.0}%", share * 100.0)),
             width,
         ),
-        bar: Some(split(cx, share, own.1.map(|n| n / threads), width)),
-        more: vec![Line::raw(of), own.0],
+        bar: Some(split(cx, share, own.amount.map(|n| n / threads), width)),
+        more: vec![three(cx, &own, fmt::threads(busy), m.threads.to_string())],
+        says,
     }
 }
 
 fn memory(cx: &Cx<'_>, width: u16) -> Part {
-    let t = cx.theme;
-    let room = usize::from(width);
-    let own = own(cx, room, memory_share);
+    let own = own(cx, memory_share);
     let Ok(m) = cx.machine() else {
-        let missing = cx.machine().err().unwrap_or(Gap::Reading);
-        return Part {
-            head: head(cx, "Memory", gap(t, &missing), width),
-            bar: None,
-            more: vec![own.0],
-        };
+        return missing(cx, "Memory", width);
     };
     let used = m.memory_total.saturating_sub(m.memory_available);
     let whole = m.memory_total.max(1) as f64;
     let share = used as f64 / whole;
+    let says = format!(
+        "Memory: fastgate uses {}, {} are in use.",
+        own.words(""),
+        fmt::gib_of(used, m.memory_total)
+    );
+    // The unit once, at the end, where the three fit with it.
+    let total = gib_number(m.memory_total as f64);
+    let with_unit = three(cx, &own, gib_number(used as f64), format!("{total} GiB"));
+    let line = match with_unit.width() <= usize::from(width) {
+        true => with_unit,
+        false => three(cx, &own, gib_number(used as f64), total),
+    };
     Part {
         head: head(
             cx,
@@ -120,9 +163,15 @@ fn memory(cx: &Cx<'_>, width: u16) -> Part {
             Span::raw(format!("{:.0}%", share * 100.0)),
             width,
         ),
-        bar: Some(split(cx, share, own.1.map(|n| n / whole), width)),
-        more: vec![Line::raw(fmt::gib_of(used, m.memory_total)), own.0],
+        bar: Some(split(cx, share, own.amount.map(|n| n / whole), width)),
+        more: vec![line],
+        says,
     }
+}
+
+/// Bytes in GiB with one decimal and no unit: `20.2`.
+fn gib_number(bytes: f64) -> String {
+    format!("{:.1}", bytes / f64::from(1u32 << 30))
 }
 
 /// fastgate's part in its colour, then the rest of what is used, then the rail.
@@ -136,7 +185,8 @@ fn split(cx: &Cx<'_>, all: f64, own: Option<f64>, width: u16) -> Vec<Span<'stati
     )
 }
 
-/// What fastgate uses, and whether that is all of it or a floor.
+/// What fastgate uses: the number as the panel writes it, whether that is all of it or a floor,
+/// and the amount for its bar.
 type Used = (String, bool, f64);
 
 fn processor_share(s: &Share) -> Option<Used> {
@@ -150,35 +200,58 @@ fn processor_share(s: &Share) -> Option<Used> {
 fn memory_share(s: &Share) -> Option<Used> {
     let floor = || (s.memory_measured > 0).then_some((s.memory_measured, false));
     let (n, all) = s.memory.map(|n| (n, true)).or_else(floor)?;
-    let said = if n > 0 { fmt::gib(n) } else { "0".into() };
+    let said = if n > 0 {
+        gib_number(n as f64)
+    } else {
+        "0".into()
+    };
     Some((said, all, n as f64))
 }
 
-/// fastgate's part of the number above, in words and as an amount for its bar.
-fn own(cx: &Cx<'_>, room: usize, used: fn(&Share) -> Option<Used>) -> (Line<'static>, Option<f64>) {
-    let t = cx.theme;
-    let (text, amount) = match cx.share() {
-        Err(Gap::Reading) => ("reading…".to_owned(), None),
-        Err(_) => (fmt::UNKNOWN.to_owned(), None),
-        Ok(share) => match used(share) {
-            None => (fmt::UNKNOWN.to_owned(), None),
-            Some((n, true, amount)) => (n, Some(amount)),
-            Some((n, false, amount)) => {
-                let plus = n.replacen(' ', "+ ", 1);
-                let plus = if plus == n { format!("{n}+") } else { plus };
-                let long = format!("at least {n}");
-                (fitting(&[long, plus], room.saturating_sub(9)), Some(amount))
-            }
-        },
-    };
-    let line = Line::from(vec![
-        t.span(Role::Accent, "fastgate "),
-        t.span(Role::Text, text),
-    ]);
-    (line, amount)
+/// fastgate's part: its number, `22.5+` where it is a floor, and the amount for its bar. Without
+/// a number, why.
+struct Own {
+    number: Option<String>,
+    amount: Option<f64>,
+    floor: bool,
+    why: &'static str,
 }
 
-/// Writing has no whole to be a part of, so it has no bar.
+impl Own {
+    /// In words, with `unit` after the number: `22.5 threads`, `at least 20.2 GiB`.
+    fn words(&self, unit: &str) -> String {
+        let unit = if unit.is_empty() { "GiB" } else { unit };
+        match &self.number {
+            None => self.why.to_owned(),
+            Some(n) if self.floor => format!("at least {} {unit}", n.trim_end_matches('+')),
+            Some(n) => format!("{n} {unit}"),
+        }
+    }
+}
+
+fn own(cx: &Cx<'_>, used: fn(&Share) -> Option<Used>) -> Own {
+    let none = |why| Own {
+        number: None,
+        amount: None,
+        floor: false,
+        why,
+    };
+    match cx.share() {
+        Err(Gap::Reading) => none("an amount still being read"),
+        Err(_) => none("an amount that is unknown"),
+        Ok(share) => match used(share) {
+            None => none("an amount that is unknown"),
+            Some((n, all, amount)) => Own {
+                number: Some(if all { n } else { format!("{n}+") }),
+                amount: Some(amount),
+                floor: !all,
+                why: "",
+            },
+        },
+    }
+}
+
+/// Writing has no whole to be a part of, so it has no bar, and what it counts is said on hover.
 fn writing(cx: &Cx<'_>, width: u16) -> Part {
     let t = cx.theme;
     let room = usize::from(width);
@@ -186,7 +259,7 @@ fn writing(cx: &Cx<'_>, width: u16) -> Part {
         Err(missing) => (gap(t, &missing), String::new()),
         Ok(None) => (
             t.span(Role::Dim, fmt::UNKNOWN),
-            "needs two readings".to_owned(),
+            "it needs two readings".to_owned(),
         ),
         Ok(Some(rate)) => {
             let mut abilities = cx.doc.capabilities.iter();
@@ -194,20 +267,23 @@ fn writing(cx: &Cx<'_>, width: u16) -> Part {
                 .find(|c| c.name == "io-accounting")
                 .map(|c| c.state);
             let said = match state {
-                Some(Switch::Off) => "fastgate's part: off in Setup".into(),
-                Some(Switch::Unknown) => "fastgate's part unknown".into(),
-                _ => "all programs together".into(),
+                Some(Switch::Off) => "all programs together; fastgate's part is off in Setup",
+                Some(Switch::Unknown) => "all programs together; fastgate's part is unknown",
+                _ => "all programs together",
             };
-            (Span::raw(format!("{}/s", fmt::disk(rate))), said)
+            (Span::raw(format!("{}/s", fmt::disk(rate))), said.to_owned())
         }
     };
-    // A narrow menu has the whole sentence on two lines rather than a cut one.
-    let more = crate::widgets::wrapped(t, Role::Dim, &context, width);
+    let says = match context.is_empty() {
+        true => format!("Disk writes: {}.", value.content),
+        false => format!("Disk writes: {}, {context}.", value.content),
+    };
     let label = ["Writing to disk", "Disk writes", "Writes"];
     let label = fitting(&label, room.saturating_sub(value.width() + 1));
     Part {
         head: head(cx, &label, value, width),
         bar: None,
-        more,
+        more: Vec::new(),
+        says,
     }
 }

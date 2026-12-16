@@ -9,10 +9,10 @@
  │▌5     │ ╭ Who wrote ────────────────────────────── 2 of 5, 89 GB together ─╮
  │ 6     │ │ WHO WROTE                             7 DAYS     A RUN   FOLDERS │
  │ 7     │ │▌● harbor                             902 GB+   6.3 GB+    148 GB │
- │ 8 !1  │ │ ● fastgate                            411 GB    3.3 GB     51 GB │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ This disk ───────────────────────────────────────────────────────╮
- │ ·     │ │   everything else                  ~3,468 GB         —         — │
+ │ ·     │ │ ● fastgate                            411 GB    3.3 GB     51 GB │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 8 !1  │ ╭ This disk ───────────────────────────────────────────────────────╮
+ │ ?     │ │   everything else                  ~3,468 GB         —         — │
  │       │ │   the whole disk                    4,870 GB         —         — │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ harbor wrote at least 902 GB in 7 days, at least 128 GB a day ───╮
@@ -34,33 +34,33 @@
  │ Speed            4 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
  │▌Disk             5 │ │ WHO WROTE               7 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 902 GB in 7      │
  │ Analytics        6 │ │▌● harbor               902 GB+  6.3 GB+   148 GB │ │ days, at least 128 GB a day            │
- │                    │ │ ● fastgate              411 GB   3.3 GB    51 GB │ │ Other days   Today 121 GB, 14 days     │
- │ Improve          7 │ │ ● notebook               61 GB   1.3 GB   9.0 GB │ │              1,669 GB+                 │
- │ Setup         !1 8 │ │ ● lumen                  22 GB   956 MB   4.0 GB │ │ Folders      ! slot-4 31 GB unused for │
- │ Help             ? │ │ ● docs-site             6.0 GB   500 MB   1.0 GB │ │              9 days, 3 more, 117 GB    │
+ │ Improve          7 │ │ ● fastgate              411 GB   3.3 GB    51 GB │ │ Other days   Today 121 GB, 14 days     │
+ │                    │ │ ● notebook               61 GB   1.3 GB   9.0 GB │ │              1,669 GB+                 │
+ │ Remote CI        · │ │ ● lumen                  22 GB   956 MB   4.0 GB │ │ Folders      ! slot-4 31 GB unused for │
+ │ Slop guard       · │ │ ● docs-site             6.0 GB   500 MB   1.0 GB │ │              9 days, 3 more, 117 GB    │
  │                    │ ╰──────────────────────────────────────────────────╯ │              together                  │
- │ Remote CI        · │ ╭ This disk ───────────────────────────────────────╮ │ By target    5 more, 902 GB+ together  │
- │ Slop guard       · │ │   everything else    ~3,468 GB        —        — │ │ By worktree  3 more, 902 GB+ together  │
+ │ Setup         !1 8 │ ╭ This disk ───────────────────────────────────────╮ │ By target    5 more, 902 GB+ together  │
+ │ Help             ? │ │   everything else    ~3,468 GB        —        — │ │ By worktree  3 more, 902 GB+ together  │
  │                    │ │   the whole disk      4,870 GB        —        — │ │                                        │
  │                    │ │                                                  │ │ Day     harbor  fastgate  Whole disk   │
  │                    │ │                                                  │ │ Sun     136 GB    214 GB      702 GB   │
  │                    │ │                                                  │ │ Mon    154 GB+   241 GB+      811 GB   │
  │                    │ │                                                  │ │ Tue     143 GB    223 GB      764 GB   │
  │                    │ │                                                  │ │ Wed    125 GB+   196 GB+      690 GB   │
- │ MACHINE            │ │                                                  │ │ Thu    112 GB+   176 GB+      655 GB   │
- │ Processor      72% │ │                                                  │ │ Fri     108 GB    170 GB      637 GB   │
- │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │ Today   121 GB    182 GB      611 GB   │
- │ 23.1 of 32 threads │ │                                                  │ │                                        │
- │ fastgate 18.8      │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │ Thu    112 GB+   176 GB+      655 GB   │
+ │                    │ │                                                  │ │ Fri     108 GB    170 GB      637 GB   │
+ │                    │ │                                                  │ │ Today   121 GB    182 GB      611 GB   │
+ │                    │ │                                                  │ │                                        │
+ │ MACHINE            │ │                                                  │ │                                        │
+ │ Processor      72% │ │                                                  │ │                                        │
+ │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
+ │ 18.8/23.1/32       │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Memory         65% │ │                                                  │ │                                        │
  │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
- │ 41.3 of 64.0 GiB   │ │                                                  │ │                                        │
- │ fastgate 18.6 GiB  │ │                                                  │ │                                        │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Writes    212 MB/s │ │                                                  │ │                                        │
- │ fastgate's part:   │ │                                                  │ │                                        │
- │ off in Setup       │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range                                ? explain  q quit
@@ -75,13 +75,13 @@
  │ Speed            4 │ ╭ Who wrote ─────────────────────────────────────────────────────────────╮ ╭ Selected ────────────────────────────────────────────────╮
  │▌Disk             5 │ │ WHO WROTE              TODAY     7 DAYS    14 DAYS     A RUN   FOLDERS │ │ harbor wrote at least 902 GB in 7 days, at least 128 GB  │
  │ Analytics        6 │ │▌● harbor              121 GB    902 GB+  1,669 GB+   6.3 GB+    148 GB │ │ a day                                                    │
- │                    │ │ ● fastgate             48 GB     411 GB     775 GB    3.3 GB     51 GB │ │ Folders      ! slot-4 31 GB unused for 9 days, 3 more,   │
- │ Improve          7 │ │ ● notebook            9.0 GB      61 GB     115 GB    1.3 GB    9.0 GB │ │              117 GB together                             │
- │ Setup         !1 8 │ │ ● lumen               3.0 GB      22 GB      42 GB    956 MB    4.0 GB │ │ By target    api 498 GB+, 4 more, 404 GB together        │
- │ Help             ? │ │ ● docs-site           1.0 GB     6.0 GB    11.2 GB    500 MB    1.0 GB │ │ By worktree  slot-2 421 GB, 2 more, 481 GB+ together     │
+ │ Improve          7 │ │ ● fastgate             48 GB     411 GB     775 GB    3.3 GB     51 GB │ │ Folders      ! slot-4 31 GB unused for 9 days, 3 more,   │
+ │                    │ │ ● notebook            9.0 GB      61 GB     115 GB    1.3 GB    9.0 GB │ │              117 GB together                             │
+ │ Remote CI        · │ │ ● lumen               3.0 GB      22 GB      42 GB    956 MB    4.0 GB │ │ By target    api 498 GB+, 4 more, 404 GB together        │
+ │ Slop guard       · │ │ ● docs-site           1.0 GB     6.0 GB    11.2 GB    500 MB    1.0 GB │ │ By worktree  slot-2 421 GB, 2 more, 481 GB+ together     │
  │                    │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
- │ Remote CI        · │ ╭ This disk ─────────────────────────────────────────────────────────────╮ │ Day     harbor  fastgate  █ fastgate  ━ eve…  Whole disk │
- │ Slop guard       · │ │   everything else    ~429 GB  ~3,468 GB    unknown         —         — │ │ Sun     136 GB    214 GB  █████━━━━━━━━━━━        702 GB │
+ │ Setup         !1 8 │ ╭ This disk ─────────────────────────────────────────────────────────────╮ │ Day     harbor  fastgate  █ fastgate  ━ eve…  Whole disk │
+ │ Help             ? │ │   everything else    ~429 GB  ~3,468 GB    unknown         —         — │ │ Sun     136 GB    214 GB  █████━━━━━━━━━━━        702 GB │
  │                    │ │   the whole disk      611 GB   4,870 GB  4,870 GB+         —         — │ │ Mon    154 GB+   241 GB+  █████━━━━━━━━━━━━━      811 GB │
  │                    │ │                                                                        │ │ Tue     143 GB    223 GB  █████━━━━━━━━━━━━       764 GB │
  │                    │ │                                                                        │ │ Wed    125 GB+   196 GB+  ████━━━━━━━━━━━         690 GB │
@@ -96,20 +96,20 @@
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
  │ MACHINE            │ │                                                                        │ │                                                          │
  │ Processor      72% │ │                                                                        │ │                                                          │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
- │ 23.1 of 32 threads │ │                                                                        │ │                                                          │
- │ fastgate 18.8      │ │                                                                        │ │                                                          │
+ │ 18.8/23.1/32       │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │ Memory         65% │ │                                                                        │ │                                                          │
  │ ━━━━━━━━━━━╸────── │ │                                                                        │ │                                                          │
- │ 41.3 of 64.0 GiB   │ │                                                                        │ │                                                          │
- │ fastgate 18.6 GiB  │ │                                                                        │ │                                                          │
+ │ 18.6/41.3/64.0 GiB │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │ Writes    212 MB/s │ │                                                                        │ │                                                          │
- │ fastgate's part:   │ │                                                                        │ │                                                          │
- │ off in Setup       │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range                                                                        ? explain  q quit
@@ -124,33 +124,33 @@
  │ Speed            4 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
  │▌Disk             5 │ │ WHO WROTE               2 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 18.2 GB in 2     │
  │ Analytics        6 │ │▌● harbor              18.2 GB+  6.0 GB+   123 GB │ │ days, at least 9.1 GB a day            │
- │                    │ │ ● fastgate                0 GB        —  17.1 GB │ │ Other days   Today 9.6 GB+             │
- │ Improve          7 │ ╰──────────────────────────────────────────────────╯ │ By target    api 18.2 GB+, web unknown │
- │ Setup         !1 8 │ ╭ This disk ───────────────────────────────────────╮ │ By worktree  slot-2 18.2 GB+           │
- │ Help             ? │ │   everything else      unknown        —        — │ │ Folders      2 more, 123 GB together   │
+ │ Improve          7 │ │ ● fastgate                0 GB        —  17.1 GB │ │ Other days   Today 9.6 GB+             │
+ │                    │ ╰──────────────────────────────────────────────────╯ │ By target    api 18.2 GB+, web unknown │
+ │ Remote CI        · │ ╭ This disk ───────────────────────────────────────╮ │ By worktree  slot-2 18.2 GB+           │
+ │ Slop guard       · │ │   everything else      unknown        —        — │ │ Folders      2 more, 123 GB together   │
  │                    │ │   the whole of nvme… 1,313 GB+        —        — │ │                                        │
- │ Remote CI        · │ │                                                  │ │ Day     harbor  fastgate  █ fastgate   │
- │ Slop guard       · │ │                                                  │ │ Tue          —         —               │
+ │ Setup         !1 8 │ │                                                  │ │ Day     harbor  fastgate  █ fastgate   │
+ │ Help             ? │ │                                                  │ │ Tue          —         —               │
  │                    │ │                                                  │ │ Wed          —         —               │
  │                    │ │                                                  │ │ Thu          —         —               │
  │                    │ │                                                  │ │ Fri          —         —               │
  │                    │ │                                                  │ │ Sat          —         —               │
  │                    │ │                                                  │ │ Sun    8.6 GB+   8.6 GB+  ███████████  │
  │                    │ │                                                  │ │ Today  9.6 GB+   9.6 GB+  ████████████ │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
  │ MACHINE            │ │                                                  │ │                                        │
  │ Processor      36% │ │                                                  │ │                                        │
  │ ━━━━╸━━─────────── │ │                                                  │ │                                        │
- │ 11.4 of 32 threads │ │                                                  │ │                                        │
- │ fastgate 7.6+      │ │                                                  │ │                                        │
+ │ 7.6+/11.4/32       │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Memory         41% │ │                                                  │ │                                        │
  │ ━━╸━━━━━────────── │ │                                                  │ │                                        │
- │ 26.0 of 64.0 GiB   │ │                                                  │ │                                        │
- │ fastgate 9.0+ GiB  │ │                                                  │ │                                        │
+ │ 9.0+/26.0/64.0 GiB │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Writes    212 MB/s │ │                                                  │ │                                        │
- │ fastgate's part:   │ │                                                  │ │                                        │
- │ off in Setup       │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range                                ? explain  q quit
@@ -165,10 +165,10 @@
  │▌5     │ ╭ This disk ───────────────────────────────────────────────────────╮
  │ 6     │ │ The kept runs are unknown: the store is locked.                  │
  │ 7     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
  │ ?     │ │                                                                  │
- │ ·     │ │                                                                  │
- │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -190,10 +190,10 @@
  │▌5     │ ╭ This disk ───────────────────────────────────────────────────────╮
  │ 6     │ │ No run has written anything yet.                                 │
  │ 7     │ │ Start one in a project with  fastgate run                        │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ 8 !1  │ │                                                                  │
  │ ?     │ │                                                                  │
- │ ·     │ │                                                                  │
- │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -215,10 +215,10 @@
  │▌5     │ ╭ Who wrote ────────────────────────────── 2 of 5, 89 GB together ─╮
  │ 6     │ │ WHO WROTE                             7 DAYS     A RUN   FOLDERS │
  │ 7     │ │ ● harbor                             902 GB+   6.3 GB+    148 GB │
- │ 8 !1  │ │ ● fastgate                            411 GB    3.3 GB     51 GB │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ This disk ───────────────────────────────────────────────────────╮
- │ ·     │ │   everything else                  ~3,468 GB         —         — │
+ │ ·     │ │ ● fastgate                            411 GB    3.3 GB     51 GB │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 8 !1  │ ╭ This disk ───────────────────────────────────────────────────────╮
+ │ ?     │ │   everything else                  ~3,468 GB         —         — │
  │       │ │▌  the whole disk                    4,870 GB         —         — │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ The whole disk took 4,870 GB in 7 days, 695 GB a day ────────────╮
@@ -240,10 +240,10 @@
  │▌5     │ ╭ Who wrote ─────────────────────────────── 2 of 5, 8 MB together ─╮
  │ 6     │ │ WHO WROTE                             7 DAYS     A RUN   FOLDERS │
  │ 7     │ │▌● harbor                              90 MB+   639 kB+    148 GB │
- │ 8 !1  │ │ ● fastgate                             41 MB    336 kB     51 GB │
- │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
- │ ·     │ ╭ This disk ───────────────────────────────────────────────────────╮
- │ ·     │ │   everything else                  ~4,869 GB         —         — │
+ │ ·     │ │ ● fastgate                             41 MB    336 kB     51 GB │
+ │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
+ │ 8 !1  │ ╭ This disk ───────────────────────────────────────────────────────╮
+ │ ?     │ │   everything else                  ~4,869 GB         —         — │
  │       │ │   the whole disk                    4,870 GB         —         — │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ harbor wrote at least 90 MB in 7 days, at least 12 MB a day ─────╮
@@ -265,33 +265,33 @@
  │ Speed            4 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ harbor wrote 121 GB today ─────────────╮
  │▌Disk             5 │ │ WHO WROTE            SINCE WED    A RUN  FOLDERS │ │ Other days   7 days 681 GB+, 14 days   │
  │ Analytics        6 │ │▌● harbor                121 GB   6.3 GB   148 GB │ │              1,448 GB+                 │
- │                    │ │ ● fastgate               48 GB   2.6 GB    51 GB │ │ Folders      ! slot-4 31 GB unused for │
- │ Improve          7 │ │ ● notebook              9.0 GB   1.5 GB   9.0 GB │ │              9 days, 3 more, 117 GB    │
- │ Setup         !1 8 │ │ ● lumen                 3.0 GB   750 MB   4.0 GB │ │              together                  │
- │ Help             ? │ │ ● docs-site             1.0 GB   500 MB   1.0 GB │ │ By target    4 more, 121 GB together   │
+ │ Improve          7 │ │ ● fastgate               48 GB   2.6 GB    51 GB │ │ Folders      ! slot-4 31 GB unused for │
+ │                    │ │ ● notebook              9.0 GB   1.5 GB   9.0 GB │ │              9 days, 3 more, 117 GB    │
+ │ Remote CI        · │ │ ● lumen                 3.0 GB   750 MB   4.0 GB │ │              together                  │
+ │ Slop guard       · │ │ ● docs-site             1.0 GB   500 MB   1.0 GB │ │ By target    4 more, 121 GB together   │
  │                    │ ╰──────────────────────────────────────────────────╯ │ By worktree  3 more, 121 GB together   │
- │ Remote CI        · │ ╭ This disk ───────────────────────────────────────╮ │                                        │
- │ Slop guard       · │ │   everything else      unknown        —        — │ │ Day         harbor  fastgate    Disk   │
+ │ Setup         !1 8 │ ╭ This disk ───────────────────────────────────────╮ │                                        │
+ │ Help             ? │ │   everything else      unknown        —        — │ │ Day         harbor  fastgate    Disk   │
  │                    │ │   the whole disk        611 GB        —        — │ │ Sun         136 GB    214 GB  702 GB   │
  │                    │ │                                                  │ │ Mon        154 GB+   241 GB+  811 GB   │
  │                    │ │                                                  │ │ Tue         143 GB    223 GB  764 GB   │
  │                    │ │                                                  │ │ Wed        125 GB+   196 GB+  690 GB   │
  │                    │ │                                                  │ │ Thu           0 GB      0 GB       —   │
  │                    │ │                                                  │ │ Fri           0 GB      0 GB       —   │
- │ MACHINE            │ │                                                  │ │ since Wed   121 GB    182 GB  611 GB   │
+ │                    │ │                                                  │ │ since Wed   121 GB    182 GB  611 GB   │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ MACHINE            │ │                                                  │ │                                        │
  │ Processor      72% │ │                                                  │ │                                        │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
- │ 23.1 of 32 threads │ │                                                  │ │                                        │
- │ fastgate 18.8      │ │                                                  │ │                                        │
+ │ 18.8/23.1/32       │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Memory         65% │ │                                                  │ │                                        │
  │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
- │ 41.3 of 64.0 GiB   │ │                                                  │ │                                        │
- │ fastgate 18.6 GiB  │ │                                                  │ │                                        │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Writes    212 MB/s │ │                                                  │ │                                        │
- │ fastgate's part:   │ │                                                  │ │                                        │
- │ off in Setup       │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
  ↑↓ select  Enter its runs  / find  s sort  c copy  p project  t range                                ? explain  q quit

@@ -9,10 +9,10 @@
  │ 5     │ ╭ Runs ──────────────────────── 7 of 16, the newest 16 are listed ─╮
  │ 6     │ │ STARTED        PROJECT     WHAT RAN                        TIME  │
  │ 7     │ │▌14:27      ✓   ● harbor    gate                          2m 41s  │
- │ 8 !1  │ │ 14:24      ✗   ● harbor    web                              58s  │
- │ ?     │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
- │ ·     │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
- │ ·     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
+ │ ·     │ │ 14:24      ✗   ● harbor    web                              58s  │
+ │ ·     │ │ 14:19      ✓   ● fastgate  gate                          3m 12s  │
+ │ 8 !1  │ │ 14:11      ✓   ● fastgate  fastgate                      2m 52s  │
+ │ ?     │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
  │       │ │ 13:55      ✓   ● notebook  gate                             24s  │
  │       │ │ 13:48      !   ● lumen     gate                              6s  │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
@@ -34,33 +34,33 @@
  │ Speed            4 │ ╭ Runs ────────────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
  │ Disk             5 │ │ STARTED      PROJECT    WHAT RAN           TIME  │ │ harbor gate in slot-3, Fri 16:48, by   │
  │ Analytics        6 │ │ 14:27     ✓  ● harbor   gate             2m 41s  │ │ Antigravity                            │
- │                    │ │ 14:24     ✗  ● harbor   web                 58s  │ │ ✗ 3 of 1,395 tests failed              │
- │ Improve          7 │ │ 14:19     ✓  ● fastgate gate             3m 12s  │ │ Why          rename returns 200 (left  │
- │ Setup         !1 8 │ │ 14:11     ✓  ● fastgate fastgate         2m 52s  │ │              404, right 200)           │
- │ Help             ? │ │ 14:02     ✗  ● harbor   api              2m 20s  │ │              …pi/tests/projects.rs:161 │
+ │ Improve          7 │ │ 14:24     ✗  ● harbor   web                 58s  │ │ ✗ 3 of 1,395 tests failed              │
+ │                    │ │ 14:19     ✓  ● fastgate gate             3m 12s  │ │ Why          rename returns 200 (left  │
+ │ Remote CI        · │ │ 14:11     ✓  ● fastgate fastgate         2m 52s  │ │              404, right 200)           │
+ │ Slop guard       · │ │ 14:02     ✗  ● harbor   api              2m 20s  │ │              …pi/tests/projects.rs:161 │
  │                    │ │ 13:55     ✓  ● notebook gate                24s  │ │ Time         24s more than the usual   │
- │ Remote CI        · │ │ 13:48     !  ● lumen    gate                 6s  │ │              2m 44s + 18s wait         │
- │ Slop guard       · │ │ 13:40     ✓  ● docs-si… gate                11s  │ │ Result       ✗ failed !                │
+ │ Setup         !1 8 │ │ 13:48     !  ● lumen    gate                 6s  │ │              2m 44s + 18s wait         │
+ │ Help             ? │ │ 13:40     ✓  ● docs-si… gate                11s  │ │ Result       ✗ failed !                │
  │                    │ │ 13:31     ✓  ● harbor   gate                14s  │ │ Time went    3 of 1,395: rename retur… │
  │                    │ │ 13:12     ✗  ● harbor   api              2m 31s  │ │              · waited in line          │
  │                    │ │ Fri 18:20 ✓  ● harbor   vector           1m 44s  │ │              ░ got ready  ▓ built      │
  │                    │ │▌Fri 16:48 ✗! ● harbor   gate             3m 26s  │ │              █ tested  ▒ finished up   │
  │                    │ │ Fri 15:21 ✗  ● fastgate lint                21s  │ │ Wrote        11.4 GB                   │
  │                    │ │ Thu 17:05 ✓  ● harbor   gate             2m 50s  │ │ Reused       3 of 5                    │
- │ MACHINE            │ │ Thu 16:40 ✓  ● harbor   gate             2m 44s  │ │ Run it again fastgate gate    c copies │
- │ Processor      72% │ │ Thu 15:20 ✓  ● harbor   gate             2m 40s  │ │                                        │
+ │                    │ │ Thu 16:40 ✓  ● harbor   gate             2m 44s  │ │ Run it again fastgate gate    c copies │
+ │                    │ │ Thu 15:20 ✓  ● harbor   gate             2m 40s  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │                    │ │                                                  │ │                                        │
+ │ MACHINE            │ │                                                  │ │                                        │
+ │ Processor      72% │ │                                                  │ │                                        │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                  │ │                                        │
- │ 23.1 of 32 threads │ │                                                  │ │                                        │
- │ fastgate 18.8      │ │                                                  │ │                                        │
+ │ 18.8/23.1/32       │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Memory         65% │ │                                                  │ │                                        │
  │ ━━━━━━━━━━━╸────── │ │                                                  │ │                                        │
- │ 41.3 of 64.0 GiB   │ │                                                  │ │                                        │
- │ fastgate 18.6 GiB  │ │                                                  │ │                                        │
+ │ 18.6/41.3/64.0 GiB │ │                                                  │ │                                        │
  │                    │ │                                                  │ │                                        │
  │ Writes    212 MB/s │ │                                                  │ │                                        │
- │ fastgate's part:   │ │                                                  │ │                                        │
- │ off in Setup       │ │                                                  │ │                                        │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────╯ ╰────────────────────────────────────────╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  p project  t range                                    ? explain  q quit
@@ -75,13 +75,13 @@
  │ Speed            4 │ ╭ Runs ──────────────────────────────────────────────────────────────────╮ ╭ harbor gate in slot-3, Fri 16:48, by Antigravity ────────╮
  │ Disk             5 │ │ STARTED        PROJECT     WHAT RAN                              TIME  │ │ ✗ 3 of 1,395 tests failed                                │
  │ Analytics        6 │ │ 14:27      ✓   ● harbor    gate                                2m 41s  │ │ Why          rename returns 200 (left 404, right 200)    │
- │                    │ │ 14:24      ✗   ● harbor    web                                    58s  │ │              crates/api/tests/projects.rs:161            │
- │ Improve          7 │ │ 14:19      ✓   ● fastgate  gate                                3m 12s  │ │ Time         24s more than the usual 2m 44s + 18s wait   │
- │ Setup         !1 8 │ │ 14:11      ✓   ● fastgate  fastgate                            2m 52s  │ │ Result       ✗ failed !                                  │
- │ Help             ? │ │ 14:02      ✗   ● harbor    api                                 2m 20s  │ │ Time went    3 of 1,395: rename returns 200 (left 404, … │
+ │ Improve          7 │ │ 14:24      ✗   ● harbor    web                                    58s  │ │              crates/api/tests/projects.rs:161            │
+ │                    │ │ 14:19      ✓   ● fastgate  gate                                3m 12s  │ │ Time         24s more than the usual 2m 44s + 18s wait   │
+ │ Remote CI        · │ │ 14:11      ✓   ● fastgate  fastgate                            2m 52s  │ │ Result       ✗ failed !                                  │
+ │ Slop guard       · │ │ 14:02      ✗   ● harbor    api                                 2m 20s  │ │ Time went    3 of 1,395: rename returns 200 (left 404, … │
  │                    │ │ 13:55      ✓   ● notebook  gate                                   24s  │ │              · waited in line  ░ got ready  ▓ built      │
- │ Remote CI        · │ │ 13:48      !   ● lumen     gate                                    6s  │ │              █ tested  ▒ finished up                     │
- │ Slop guard       · │ │ 13:40      ✓   ● docs-si…  gate                                   11s  │ │ Wrote        11.4 GB                                     │
+ │ Setup         !1 8 │ │ 13:48      !   ● lumen     gate                                    6s  │ │              █ tested  ▒ finished up                     │
+ │ Help             ? │ │ 13:40      ✓   ● docs-si…  gate                                   11s  │ │ Wrote        11.4 GB                                     │
  │                    │ │ 13:31      ✓   ● harbor    gate                                   14s  │ │ Reused       3 of 5                                      │
  │                    │ │ 13:12      ✗   ● harbor    api                                 2m 31s  │ │ Run it again fastgate gate                      c copies │
  │                    │ │ Fri 18:20  ✓   ● harbor    vector                              1m 44s  │ │                                                          │
@@ -96,20 +96,20 @@
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │                                                          │
  │ MACHINE            │ │                                                                        │ │                                                          │
  │ Processor      72% │ │                                                                        │ │                                                          │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                        │ │                                                          │
- │ 23.1 of 32 threads │ │                                                                        │ │                                                          │
- │ fastgate 18.8      │ │                                                                        │ │                                                          │
+ │ 18.8/23.1/32       │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │ Memory         65% │ │                                                                        │ │                                                          │
  │ ━━━━━━━━━━━╸────── │ │                                                                        │ │                                                          │
- │ 41.3 of 64.0 GiB   │ │                                                                        │ │                                                          │
- │ fastgate 18.6 GiB  │ │                                                                        │ │                                                          │
+ │ 18.6/41.3/64.0 GiB │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │ Writes    212 MB/s │ │                                                                        │ │                                                          │
- │ fastgate's part:   │ │                                                                        │ │                                                          │
- │ off in Setup       │ │                                                                        │ │                                                          │
  ╰────────────────────╯ ╰────────────────────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  p project  t range                                                                            ? explain  q quit
@@ -124,13 +124,13 @@
  │ Speed            4 │ ╭ Runs ────────────────────────────────────────────────────────────────────────────────────────╮ ╭ harbor gate in slot-3, Fri 16:48, by Antigravity ──────────────────────────╮
  │ Disk             5 │ │ STARTED    RESULT      PROJECT    WHAT RAN      TIME   · ░ ▓ █ ▒                       WROTE │ │ ✗ 3 of 1,395 tests failed                                                  │
  │ Analytics        6 │ │ 14:27      ✓ passed    harbor     gate        2m 41s   ··░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████████▒    8.4 GB │ │ Why          rename returns 200 (left 404, right 200)                      │
- │                    │ │ 14:24      ✗ failed    harbor     web            58s   1 of 183: timed out after …    1.9 GB │ │              crates/api/tests/projects.rs:161                              │
- │ Improve          7 │ │ 14:19      ✓ passed    fastgate   gate        3m 12s   ·····░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒    5.2 GB │ │ Time         24s more than the usual 2m 44s + 18s wait                     │
- │ Setup         !1 8 │ │ 14:11      ✓ passed    fastgate   fastgate    2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒    5.9 GB │ │ Reused       3 of 5                                                        │
- │ Help             ? │ │ 14:02      ✗ failed    harbor     api         2m 20s   3 of 1,212: create returns…    6.9 GB │ │ Run it again fastgate gate                                     c copies it │
+ │ Improve          7 │ │ 14:24      ✗ failed    harbor     web            58s   1 of 183: timed out after …    1.9 GB │ │              crates/api/tests/projects.rs:161                              │
+ │                    │ │ 14:19      ✓ passed    fastgate   gate        3m 12s   ·····░▓▓▓▓▓▓▓▓▓▓▓▓▓▓██████▒    5.2 GB │ │ Time         24s more than the usual 2m 44s + 18s wait                     │
+ │ Remote CI        · │ │ 14:11      ✓ passed    fastgate   fastgate    2m 52s   ░▓▓▓▓▓▓▓▓▓▓▓▓█████████████▒    5.9 GB │ │ Reused       3 of 5                                                        │
+ │ Slop guard       · │ │ 14:02      ✗ failed    harbor     api         2m 20s   3 of 1,212: create returns…    6.9 GB │ │ Run it again fastgate gate                                     c copies it │
  │                    │ │ 13:55      ✓ passed    notebook   gate           24s   ░░░███████████████████████▒    300 MB │ │ Bars         · waited in line  ░ got ready  ▓ built  █ tested              │
- │ Remote CI        · │ │ 13:48      ! not run   lumen      gate            6s   uv was not found on PATH            — │ │              ▒ finished up                                                 │
- │ Slop guard       · │ │ 13:40      ✓ passed    docs-site  gate           11s   ░░░░░████████████████████▒▒    1.0 GB │ │                                                                            │
+ │ Setup         !1 8 │ │ 13:48      ! not run   lumen      gate            6s   uv was not found on PATH            — │ │              ▒ finished up                                                 │
+ │ Help             ? │ │ 13:40      ✓ passed    docs-site  gate           11s   ░░░░░████████████████████▒▒    1.0 GB │ │                                                                            │
  │                    │ │ 13:31      ✓ passed    harbor     gate           14s   ░░░░░░░░░░░░░░░░░░░░░▒▒▒▒▒▒         — │ │                                                                            │
  │                    │ │ 13:12      ✗ failed    harbor     api         2m 31s   3 of 1,212: create returns…    7.3 GB │ │                                                                            │
  │                    │ │ Fri 18:20  ✓ passed    harbor     vector      1m 44s   ░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓████▒    6.2 GB │ │                                                                            │
@@ -143,20 +143,20 @@
  │                    │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
+ │                    │ │                                                                                              │ │                                                                            │
+ │                    │ │                                                                                              │ │                                                                            │
+ │                    │ │                                                                                              │ │                                                                            │
+ │                    │ │                                                                                              │ │                                                                            │
  │ MACHINE            │ │                                                                                              │ │                                                                            │
  │ Processor      72% │ │                                                                                              │ │                                                                            │
  │ ━━━━━━━━━━╸━━╸──── │ │                                                                                              │ │                                                                            │
- │ 23.1 of 32 threads │ │                                                                                              │ │                                                                            │
- │ fastgate 18.8      │ │                                                                                              │ │                                                                            │
+ │ 18.8/23.1/32       │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
  │ Memory         65% │ │                                                                                              │ │                                                                            │
  │ ━━━━━━━━━━━╸────── │ │                                                                                              │ │                                                                            │
- │ 41.3 of 64.0 GiB   │ │                                                                                              │ │                                                                            │
- │ fastgate 18.6 GiB  │ │                                                                                              │ │                                                                            │
+ │ 18.6/41.3/64.0 GiB │ │                                                                                              │ │                                                                            │
  │                    │ │                                                                                              │ │                                                                            │
  │ Writes    212 MB/s │ │                                                                                              │ │                                                                            │
- │ fastgate's part:   │ │                                                                                              │ │                                                                            │
- │ off in Setup       │ │                                                                                              │ │                                                                            │
  ╰────────────────────╯ ╰──────────────────────────────────────────────────────────────────────────────────────────────╯ ╰────────────────────────────────────────────────────────────────────────────╯
 
  ↑↓ select  Enter open  / find  s sort  c copy  p project  t range                                                                                                                    ? explain  q quit
@@ -171,10 +171,10 @@
  │ 5     │ ╭ Runs ────────────────────────────────────────────────────────────╮
  │ 6     │ │ The kept runs are unknown: the store is locked.                  │
  │ 7     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ 8     │ │                                                                  │
  │ ?     │ │                                                                  │
- │ ·     │ │                                                                  │
- │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
@@ -196,10 +196,10 @@
  │ 5     │ ╭ Runs ────────────────────────────────────────────────────────────╮
  │ 6     │ │ No run is kept yet. `fastgate run` in a project starts one.      │
  │ 7     │ │                                                                  │
+ │ ·     │ │                                                                  │
+ │ ·     │ │                                                                  │
  │ 8 !1  │ │                                                                  │
  │ ?     │ │                                                                  │
- │ ·     │ │                                                                  │
- │ ·     │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │
  │       │ │                                                                  │

@@ -42,11 +42,12 @@ pub(crate) fn read_keys(links: &Links) -> std::io::Result<()> {
     })
 }
 
-/// A click or the wheel. The mouse's every move comes too, and none of them asks for anything.
+/// A click, the wheel, or a move, which can start or end a hover. Drags ask for nothing here.
 fn wanted(kind: MouseEventKind) -> bool {
     matches!(
         kind,
         MouseEventKind::Down(MouseButton::Left)
+            | MouseEventKind::Moved
             | MouseEventKind::ScrollDown
             | MouseEventKind::ScrollUp
     )

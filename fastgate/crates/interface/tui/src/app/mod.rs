@@ -111,10 +111,12 @@ impl App {
     /// Takes one message. It gives back what the program must do.
     pub(crate) fn take(&mut self, msg: Msg) -> Vec<Effect> {
         let page = self.page;
-        self.dirty |= !matches!(msg, Msg::Tick(_));
+        // A move of the mouse changes the screen only where it starts or ends a hover.
+        self.dirty |= !matches!(msg, Msg::Tick(_)) && !message::is_move(&msg);
         let mut effects = Vec::new();
         match msg {
             Msg::Key(key) => effects = self.key(key),
+            Msg::Mouse(event) if message::is_move_event(event) => self.hover(event),
             Msg::Mouse(event) => {
                 self.notice = None;
                 effects = self.mouse(event);

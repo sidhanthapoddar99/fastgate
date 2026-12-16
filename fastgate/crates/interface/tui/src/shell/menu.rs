@@ -11,7 +11,7 @@ use crate::theme::Role;
 use crate::widgets::panel::{self, Head};
 use fastgate_status::{Capability, Running, Switch};
 use ratatui::buffer::Buffer;
-use ratatui::layout::Rect;
+use ratatui::layout::{Position, Rect};
 use ratatui::text::{Line, Span};
 
 /// An entry of the menu.
@@ -21,7 +21,8 @@ pub(crate) enum Entry {
     Help,
 }
 
-/// What goes on now, the numbers over time, what to do about them, and what comes next.
+/// What goes on now; the numbers over time and what to do about them; what comes next; and the
+/// settings with the help.
 const GROUPS: [&[Entry]; 4] = [
     &[
         Entry::Page(Page::Now),
@@ -32,13 +33,10 @@ const GROUPS: [&[Entry]; 4] = [
         Entry::Page(Page::Speed),
         Entry::Page(Page::Disk),
         Entry::Page(Page::Analytics),
-    ],
-    &[
         Entry::Page(Page::Improve),
-        Entry::Page(Page::Setup),
-        Entry::Help,
     ],
     &[Entry::Page(Page::RemoteCi), Entry::Page(Page::SlopGuard)],
+    &[Entry::Page(Page::Setup), Entry::Help],
 ];
 
 impl Entry {
@@ -96,25 +94,40 @@ pub(super) fn draw(app: &App, buf: &mut Buffer, area: Rect, named: bool) {
     let t = &app.theme;
     let inner = panel::draw(t, buf, area, &Head::default());
     let cx = app.cx();
-    let places = places(inner);
-    let y = places.last().map_or(inner.y, |(_, y)| y + 1);
-    for (entry, at) in places {
+    for (entry, at) in places(inner) {
         let row = Rect::new(inner.x - 1, at, inner.width + 1, 1);
         line(app, cx.as_ref(), entry, buf, row, named);
     }
-    if y >= inner.bottom() {
-        return;
-    }
-    let (Some(cx), true) = (cx, named) else {
-        return;
-    };
-    let left = inner.bottom().saturating_sub(y + 1);
-    let lines = machine::lines(&cx, inner.width, left);
-    let height = u16::try_from(lines.len()).unwrap_or(0);
-    if height <= left {
-        let foot = Rect::new(inner.x, inner.bottom() - height, inner.width, height);
+    if let Some((foot, lines)) = foot(app, area, named) {
+        let lines: Vec<Line<'static>> = lines.into_iter().map(|l| l.line).collect();
         panel::fill(buf, foot, lines);
     }
+}
+
+/// The machine at the foot of the menu in `area`, where there is room under the entries.
+fn foot(app: &App, area: Rect, named: bool) -> Option<(Rect, Vec<machine::Shown>)> {
+    let inner = panel::inner(area);
+    let y = places(inner).last().map_or(inner.y, |(_, y)| y + 1);
+    let cx = app.cx().filter(|_| named && y < inner.bottom())?;
+    let left = inner.bottom().saturating_sub(y + 1);
+    let lines = machine::lines(&cx, inner.width, left);
+    let height = u16::try_from(lines.len()).unwrap_or(u16::MAX);
+    let foot = Rect::new(
+        inner.x,
+        inner.bottom().checked_sub(height)?,
+        inner.width,
+        height,
+    );
+    (height <= left).then_some((foot, lines))
+}
+
+/// What the machine's line under `at` says in words, where the mouse rests on one.
+pub(crate) fn hover_at(app: &App, area: Rect, named: bool, at: Position) -> Option<String> {
+    let (foot, lines) = foot(app, area, named)?;
+    if !foot.contains(at) {
+        return None;
+    }
+    lines.into_iter().nth(usize::from(at.y - foot.y))?.says
 }
 
 /// One entry: the mark and a raised ground when it is open, its name, its count and its key.

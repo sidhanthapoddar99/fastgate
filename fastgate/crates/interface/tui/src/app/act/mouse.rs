@@ -6,7 +6,7 @@ use super::{Act, By};
 use crate::app::keys::Where;
 use crate::app::mode::{Mode, Step};
 use crate::app::trail::Choice;
-use crate::app::{App, Effect};
+use crate::app::{App, Effect, Notice};
 use crate::shell::layout::{Body, Frame, Piece};
 use crate::shell::menu::{self, Entry};
 use crate::widgets::panel;
@@ -43,6 +43,24 @@ impl App {
             }
             Some(Asks::Wheel { by, .. }) => self.wheel(by),
             _ => Vec::new(),
+        }
+    }
+
+    /// Says in words what the part under the mouse shows, and stops when the mouse leaves it.
+    pub(crate) fn hover(&mut self, event: MouseEvent) {
+        let at = Position::new(event.column, event.row);
+        let frame = Frame::of(self.size);
+        let says = crate::shell::layout::fits(self.size)
+            .then(|| menu::hover_at(self, frame.menu, frame.named(), at))
+            .flatten();
+        let next = match (says, &self.notice) {
+            (Some(says), _) => Some(Notice::Hover(says)),
+            (None, Some(Notice::Hover(_))) => None,
+            (None, _) => return,
+        };
+        if next != self.notice {
+            self.notice = next;
+            self.dirty = true;
         }
     }
 
