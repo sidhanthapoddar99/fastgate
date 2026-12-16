@@ -320,6 +320,7 @@ fn wanted(
         reads: reads(request),
         whole,
         made: request.around.made.to_vec(),
+        outputs: request.around.outputs.to_vec(),
         // Only a check tool's own list narrows what ignored files count.
         opens: tool.cloned(),
     })

@@ -470,3 +470,41 @@ fn a_released_assembly_package_needs_a_sum_and_only_covered_includes() {
     std::fs::write(root.join("go.sum"), "").unwrap();
     assert!(why(&package, safe).is_some());
 }
+
+/// Go says where it builds before it builds: in the person's own cache inside the checkout, or in
+/// the folders that fastgate gives it in its home. Neither folder exists yet.
+#[test]
+fn the_folders_go_builds_in_are_named_before_the_first_build() {
+    use fastgate_workspace::config::{Find, LoadOptions, load};
+    let dir = tempfile::tempdir().expect("project");
+    let path = dir.path().join("fastgate.toml");
+    std::fs::write(&path, crate::tests::GO_PROJECT).expect("config");
+    let loaded = load(&LoadOptions::files_only(Find::File(path))).expect("loads");
+    let root = loaded.root.clone();
+    let module = format!(
+        r#"{{"ImportPath":"x/a","Name":"a","Dir":"{0}/a","Module":{{"Main":true,"Dir":"{0}"}},"GoFiles":["a.go"]}}"#,
+        root.display()
+    );
+    let home = tempfile::tempdir().expect("a home");
+    let home = home.path().join("go");
+    for (cache, temp) in [
+        (root.join(".gocache"), String::new()),
+        (home.join("cache"), home.join("tmp").display().to_string()),
+    ] {
+        let printed = serde_json::json!({
+            "GOOS": "linux", "CGO_ENABLED": "0", "GOCACHE": cache, "GOTMPDIR": temp,
+        });
+        let ask = |query: &ToolQuery| {
+            Ok(match query.args[0].as_str() {
+                "version" => "go version go1.27.4 linux/amd64".to_owned(),
+                "env" => printed.to_string(),
+                _ => module.clone(),
+            })
+        };
+        let found = inputs(&root, &loaded.config.runs["go"], &ask).expect("inputs");
+        let mut named = vec![cache.clone()];
+        named.extend((!temp.is_empty()).then(|| PathBuf::from(&temp)));
+        assert_eq!(found.build_outputs, named);
+        assert!(named.iter().all(|folder| !folder.exists()));
+    }
+}

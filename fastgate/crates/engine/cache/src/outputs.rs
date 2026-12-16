@@ -1,0 +1,228 @@
+//! The one answer to whether a path is an output of a target, and by which proof. An output is
+//! what a run may write: it counts for nothing, so it is not in the key, not compared, never listed
+//! as appeared or omitted and never watched.
+//!
+//! The proofs, each known before the first build:
+//! - a root that the target's own tool names, such as Cargo's target folder or `GOCACHE`, whether
+//!   it exists yet or not;
+//! - a folder that holds a `CACHEDIR.TAG` with the signature that the tag's own definition gives;
+//! - a name that the project's committed `[cache] exclude` takes out;
+//! - a name of the one list of caches, [`fastgate_base::ignored::CACHES`], in a path Git ignores;
+//! - a glob that a step before the target says it writes, in a path Git ignores.
+//!
+//! What Git tracks, or the config names as a read, is an input wherever it lies, so nobody asks
+//! about it. A file that Git would add is asked with [`Outputs::untracked`], where only a tool's
+//! root, a tag and `[cache] exclude` prove anything: a name such as `coverage` is also a source
+//! folder, and only Git's ignore is the project's word that a folder so named is not source. A
+//! path that Git ignores is asked with [`Outputs::ignored`], where every proof counts.
+
+use crate::Unkeyable;
+use crate::globs::GlobScope;
+use fastgate_base::ignored::CACHES;
+use fastgate_workspace::select::Pattern;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
+
+/// The name of the file that marks a folder as a cache, and the line it begins with.
+pub const TAG: &str = "CACHEDIR.TAG";
+const SIGNATURE: &[u8] = b"Signature: 8a477f597d28d172789f06886806bc55";
+
+/// Why a path is an output.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Proof {
+    /// A root that the target's tool names.
+    Tool,
+    /// A folder at or above it holds a cache tag.
+    Tagged,
+    /// A name of the shared list of caches.
+    Cache,
+    /// A name that `[cache] exclude` takes out.
+    Excluded,
+    /// A step before the target writes it.
+    Made,
+}
+
+/// The outputs of one target in one checkout.
+pub struct Outputs {
+    /// The checkout's top, resolved.
+    top: PathBuf,
+    /// The project's folder, relative to the top, where the globs of `made` begin.
+    project: PathBuf,
+    /// The tool's roots inside the checkout, relative to its top.
+    roots: Vec<PathBuf>,
+    /// The tool's roots elsewhere, resolved, such as a folder in fastgate's home.
+    elsewhere: Vec<PathBuf>,
+    exclude: BTreeSet<String>,
+    made: Option<GlobScope>,
+    /// Whether each folder looked at holds a tag, so a folder is read once.
+    tags: Mutex<BTreeMap<PathBuf, bool>>,
+}
+
+impl Outputs {
+    /// The outputs in the checkout whose resolved top is `top`, of a project in its folder
+    /// `project`, relative to the top. `roots` are absolute folders that the target's tools named;
+    /// one may not exist yet. A root that is the checkout or holds the project's folder is no
+    /// output, because it would take the project's own files out.
+    pub fn new(
+        top: &Path,
+        project: &Path,
+        roots: &[PathBuf],
+        exclude: &BTreeSet<String>,
+        made: &[Pattern],
+    ) -> Result<Self, Unkeyable> {
+        let mut inside = Vec::new();
+        let mut elsewhere = Vec::new();
+        for root in roots.iter().filter_map(|root| resolved(root)) {
+            match root.strip_prefix(top) {
+                Ok(own) if !project.starts_with(own) => inside.push(own.to_owned()),
+                Ok(_) => {}
+                Err(_) => elsewhere.push(root),
+            }
+        }
+        Ok(Self {
+            top: top.to_owned(),
+            project: project.to_owned(),
+            roots: inside,
+            elsewhere,
+            exclude: exclude.clone(),
+            made: (!made.is_empty())
+                .then(|| GlobScope::new(made))
+                .transpose()?,
+            tags: Mutex::default(),
+        })
+    }
+
+    /// The proof that `path`, relative to the checkout's top and ignored by Git, is an output,
+    /// found from its names alone. It reads nothing, so a walk asks it before it opens a folder.
+    pub fn ignored(&self, path: &Path) -> Option<Proof> {
+        self.ignored_by(path, path)
+    }
+
+    /// [`Outputs::ignored`] for a walk that entered every folder above `path`: only its own name
+    /// can make it a cache, because a folder above it that was a cache was never entered.
+    pub fn ignored_last(&self, path: &Path) -> Option<Proof> {
+        self.ignored_by(path, Path::new(path.file_name().unwrap_or_default()))
+    }
+
+    /// The proof that the file `path`, relative to the checkout's top, which Git would add, is an
+    /// output: a tool's root, `[cache] exclude`, or a tag in a folder above it, read once each.
+    pub fn untracked(&self, path: &Path) -> Option<Proof> {
+        let tagged = || {
+            let above = path.ancestors().skip(1);
+            let mut folders: Vec<_> = above.filter(|at| !at.as_os_str().is_empty()).collect();
+            // The folder nearest the top first, as a walk meets them.
+            folders.reverse();
+            folders
+                .into_iter()
+                .any(|folder| self.tagged(&self.top.join(folder)))
+        };
+        self.named(path)
+            .or_else(|| tagged().then_some(Proof::Tagged))
+    }
+
+    /// Whether a walk that goes down from the checkout's top leaves the absolute folder `folder`
+    /// out whole: a tool's root or a name that `[cache] exclude` takes out. It reads nothing, and
+    /// it holds for a folder that may hold a file Git lists. A caller that lists the folder and
+    /// sees [`TAG`] in it asks [`tagged`].
+    pub fn prune(&self, folder: &Path) -> bool {
+        self.prune_by(folder, |own| self.named(own))
+    }
+
+    /// [`Outputs::prune`] for a folder that the caller knows Git ignores, where a name on the list
+    /// of caches and a step's outputs prove it too.
+    pub fn prune_ignored(&self, folder: &Path) -> bool {
+        self.prune_by(folder, |own| self.ignored(own))
+    }
+
+    fn prune_by(&self, folder: &Path, inside: impl Fn(&Path) -> Option<Proof>) -> bool {
+        match folder.strip_prefix(&self.top) {
+            Ok(own) => inside(own).is_some(),
+            Err(_) => self.elsewhere.iter().any(|root| folder.starts_with(root)),
+        }
+    }
+
+    /// The proofs that hold for any path: a tool's root and `[cache] exclude`.
+    fn named(&self, path: &Path) -> Option<Proof> {
+        if self.roots.iter().any(|root| path.starts_with(root)) {
+            return Some(Proof::Tool);
+        }
+        excluded(&self.exclude, path).then_some(Proof::Excluded)
+    }
+
+    /// The proof for the ignored `path`, where `names` are the names of it that may be a cache's.
+    fn ignored_by(&self, path: &Path, names: &Path) -> Option<Proof> {
+        if let Some(proof) = self.named(path) {
+            return Some(proof);
+        }
+        let names = names.components().filter_map(|part| match part {
+            Component::Normal(name) => name.to_str(),
+            _ => None,
+        });
+        if names.into_iter().any(cache_name) {
+            return Some(Proof::Cache);
+        }
+        let made = |globs: &GlobScope| {
+            path.strip_prefix(&self.project)
+                .is_ok_and(|own| globs.includes(own))
+        };
+        self.made.as_ref().is_some_and(made).then_some(Proof::Made)
+    }
+
+    /// Whether the folder at the absolute path `folder` holds a tag, read once.
+    fn tagged(&self, folder: &Path) -> bool {
+        let mut tags = self.tags.lock().unwrap_or_else(PoisonError::into_inner);
+        *tags
+            .entry(folder.to_owned())
+            .or_insert_with(|| tagged(folder))
+    }
+}
+
+/// Whether the folder `folder` holds a cache tag that begins with the tag's signature, as the
+/// tag's own definition asks. One that cannot be read is no tag.
+pub fn tagged(folder: &Path) -> bool {
+    let Ok(Some(file)) = fastgate_base::fs::regular::open(&folder.join(TAG)) else {
+        return false;
+    };
+    let mut start = Vec::with_capacity(SIGNATURE.len());
+    let read = file.take(SIGNATURE.len() as u64).read_to_end(&mut start);
+    read.is_ok() && start == SIGNATURE
+}
+
+/// Whether `name` is one of the shared list of caches.
+pub fn cache_name(name: &str) -> bool {
+    CACHES.contains(&name)
+}
+
+/// Whether the config takes out one of the path's names.
+pub(crate) fn excluded(exclude: &BTreeSet<String>, path: &Path) -> bool {
+    let named = |name: &str| exclude.contains(name);
+    !exclude.is_empty() && path.iter().any(|name| name.to_str().is_some_and(named))
+}
+
+/// `root` with its links resolved as far as it exists, and the rest as named. A root with `..`
+/// in the part that does not exist yet cannot be placed, so it is no root.
+fn resolved(root: &Path) -> Option<PathBuf> {
+    if !root.is_absolute() {
+        return None;
+    }
+    let mut rest = Vec::new();
+    for folder in root.ancestors() {
+        if let Ok(real) = fastgate_base::path::canonical(folder) {
+            return Some(
+                rest.into_iter()
+                    .rev()
+                    .fold(real, |path, name| path.join(name)),
+            );
+        }
+        match folder.components().next_back() {
+            Some(Component::Normal(name)) => rest.push(name),
+            _ => return None,
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests;

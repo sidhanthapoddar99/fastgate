@@ -8,6 +8,7 @@ use fastgate_cache::{
     Unkeyable,
     declared::{self, Around, Derived, Listing, Over, RunInputs, Sees},
     files::Files,
+    outputs::Outputs,
 };
 use fastgate_diag::Location;
 use fastgate_reuse::table::{Language, Table};
@@ -58,6 +59,14 @@ pub(super) struct Snapshot {
     pub(super) files: Arc<Files>,
     pub(super) inputs: RunInputs,
     pub(super) facts: Vec<(String, String)>,
+    /// What the target's run may write, which counts for nothing. A walk below the checkout asks
+    /// [`Outputs::prune`] of each folder before it enters it, with no file read, and
+    /// [`fastgate_cache::outputs::tagged`] of a folder whose listing shows a cache tag.
+    #[expect(
+        dead_code,
+        reason = "the observer of the omitted folders is its first reader"
+    )]
+    pub(super) outputs: Outputs,
 }
 
 impl Snapshot {
@@ -242,6 +251,7 @@ impl Reader<'_> {
                 programs: beside.programs,
                 reads: &beside.reads,
                 made: &beside.made,
+                outputs: &build_outputs,
                 which: Some(&*which),
                 opens: check.map(|check| &check.opens),
             },
@@ -287,10 +297,11 @@ impl Reader<'_> {
             let limit = containers::LIMIT;
             self.answers.ask_within(query, environment, launched, limit)
         })?);
+        let outputs = listing.outputs(&request)?;
         let omitted = if check.is_some() {
             Vec::new()
         } else {
-            inputs.scope_to_boundary(&request, target, &build_outputs)?
+            inputs.scope_to_boundary(&request, target, &outputs)?
         };
         Ok(Snapshot {
             warning,
@@ -298,6 +309,7 @@ impl Reader<'_> {
             files: Arc::clone(listing.files()),
             inputs,
             facts,
+            outputs,
         })
     }
 

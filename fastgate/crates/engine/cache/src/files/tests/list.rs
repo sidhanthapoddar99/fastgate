@@ -322,3 +322,17 @@ fn the_checkout_lists_index_names_and_expands_only_untracked_folders() {
     assert!(files.file(Path::new("src/? tab\tname")).is_some());
     assert!(files.file(Path::new("new/folder/sub/file")).is_some());
 }
+
+/// A name on the list of caches says nothing of a file that Git would add, because `coverage`
+/// is a source folder too. Only Git's ignore makes such a name an output.
+#[test]
+fn a_file_git_would_add_counts_in_a_folder_named_like_a_cache() {
+    let fixture = Fixture::new(&["coverage/a.txt", ".gitignore"]);
+    fixture.write(".gitignore", "/ignored/coverage/\n");
+    fixture.write("coverage/b.txt", "new");
+    fixture.write("ignored/coverage/c.txt", "made");
+    later();
+    let files = fixture.look();
+    assert!(files.file(Path::new("coverage/b.txt")).is_some());
+    assert!(files.file(Path::new("ignored/coverage/c.txt")).is_none());
+}

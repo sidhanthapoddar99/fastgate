@@ -1,5 +1,7 @@
 use super::*;
 
+mod outputs;
+
 const CONFIG: &str = r#"
 [boundary.ui]
 paths = ["front/**", "admin/**"]
@@ -52,7 +54,7 @@ fn scoped(root: &Path) -> Result<(RunInputs, Vec<String>), Unkeyable> {
     request.over = Over::Whole(Sees::Everything);
     let at = boundary_look(&request)?;
     let mut inputs = collect_shared_verdict(&request, &Derived::default(), &at, deadline())?;
-    let omitted = inputs.scope_to_boundary(&request, "t", &[])?;
+    let omitted = inputs.scope_to_boundary(&request, "t", &at.outputs(&request)?)?;
     Ok((inputs, omitted))
 }
 
@@ -129,13 +131,14 @@ fn native_inputs_and_ignored_reads_survive_scoping() {
     };
     let mut inputs = take();
     let before = inputs.stamps().to_vec();
-    let omitted = inputs.scope_to_boundary(&request, "t", &[]).unwrap();
+    let outputs = boundary_look(&request).unwrap().outputs(&request).unwrap();
+    let omitted = inputs.scope_to_boundary(&request, "t", &outputs).unwrap();
     assert_eq!(inputs.stamps(), before);
     assert!(!omitted.contains(&"server/api.go".into()));
     // The coordinator may have hashed this file for another target. A worker
     // that only knows the tool needs it must produce the same key.
     let mut shared = verdict(&request, &derived).unwrap();
-    shared.scope_to_boundary(&request, "t", &[]).unwrap();
+    shared.scope_to_boundary(&request, "t", &outputs).unwrap();
     assert_eq!(inputs.stamps(), shared.stamps());
     assert_eq!(
         inputs.whole().unwrap().parts(),
@@ -145,7 +148,7 @@ fn native_inputs_and_ignored_reads_survive_scoping() {
     assert!(inputs.whole().unwrap().answers_for(&hidden));
     fs::write(hidden, "two").unwrap();
     let mut after = take();
-    after.scope_to_boundary(&request, "t", &[]).unwrap();
+    after.scope_to_boundary(&request, "t", &outputs).unwrap();
     assert_ne!(
         inputs.whole().unwrap().parts(),
         after.whole().unwrap().parts()
@@ -160,10 +163,12 @@ fn output_roots_skip_generated_files_but_keep_tracked_and_explicit_inputs() {
     let project = project(root);
     let mut request = request_for_project(&project, &project.root, &[]);
     request.over = Over::Whole(Sees::Everything);
+    let roots = [project.root.join("server"), project.root.join("data")];
+    request.around.outputs = &roots;
     let at = boundary_look(&request).unwrap();
     let mut inputs =
         collect_shared_verdict(&request, &Derived::default(), &at, deadline()).unwrap();
-    let outputs = [project.root.join("server"), project.root.join("data")];
+    let outputs = at.outputs(&request).unwrap();
     let omitted = inputs.scope_to_boundary(&request, "t", &outputs).unwrap();
     assert!(omitted.contains(&"server/api.go".into()));
     assert!(!omitted.contains(&"server/made".into()));
@@ -180,7 +185,8 @@ fn edits_undone_during_a_run_still_veto_a_lane_pass() {
     let take = |at: &Listing<'_>| {
         let mut inputs =
             collect_shared_verdict(&request, &Derived::default(), at, deadline()).unwrap();
-        inputs.scope_to_boundary(&request, "t", &[]).unwrap();
+        let outputs = at.outputs(&request).unwrap();
+        inputs.scope_to_boundary(&request, "t", &outputs).unwrap();
         inputs
     };
     let at = boundary_look(&request).unwrap();

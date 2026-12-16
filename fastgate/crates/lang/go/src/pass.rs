@@ -41,6 +41,7 @@ pub(crate) fn inputs(root: &Path, run: &Run, ask: &Ask<'_>) -> Result<PassInputs
     });
     let settings = Settings::read(&settings?)?;
     let mut found = PassInputs {
+        build_outputs: settings.outputs(cwd),
         facts: vec![("go".to_owned(), version?), settings.fact()],
         ignored: Ignored::OwnPackages,
         unlisted: settings.unlisted(),

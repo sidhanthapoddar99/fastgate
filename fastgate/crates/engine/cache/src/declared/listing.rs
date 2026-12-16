@@ -9,13 +9,14 @@ mod scoped;
 pub(crate) use scoped::Scopes;
 
 use super::excludes::{Entries, GitIgnored};
-use super::refusal;
 use super::stamps::Stamps;
 use super::whole::Shared;
+use super::{Request, refusal};
 use crate::Unkeyable;
 use crate::files::Files;
 use crate::input::{InputKind, InputStamp};
 use crate::inventory::{Reached, map_paths, reached_by, text, unit_paths};
+use crate::outputs::Outputs;
 use fastgate_base::fs::file::is_absent;
 use fastgate_workspace::git::Repo;
 use fastgate_workspace::select::Compiled;
@@ -154,6 +155,21 @@ impl<'a> Listing<'a> {
     /// The look at the checkout's files that this moment began with.
     pub fn files(&self) -> &Arc<Files> {
         &self.files
+    }
+
+    /// The one answer to which paths of this look's checkout are outputs of the target that
+    /// `request` describes: what its tools and its steps write, and what every target leaves out.
+    pub fn outputs(&self, request: &Request<'_>) -> Result<Outputs, Unkeyable> {
+        let project = Path::new(&self.place.repo.prefix);
+        let around = &request.around;
+        let exclude = &self.place.exclude;
+        Outputs::new(
+            self.files.root(),
+            project,
+            around.outputs,
+            exclude,
+            around.made,
+        )
     }
 
     /// The stamps of inputs beside the checkout's files, which each snapshot of the moment shares.

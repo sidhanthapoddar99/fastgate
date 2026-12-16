@@ -77,6 +77,8 @@ pub struct Around<'a> {
     /// Globs the steps write before the target starts. A file of theirs that Git ignores is no
     /// input, because what the steps read decides it.
     pub made: &'a [Pattern],
+    /// The absolute folders that the target's tools write, named before the first build.
+    pub outputs: &'a [PathBuf],
     /// Asks a version manager which file it starts.
     pub which: Option<&'a Which<'a>>,
     /// What a check tool opens. `None` for a target that may open any file. No `ignore` rule takes
