@@ -10,6 +10,9 @@ fn the_menu_arrows_turn_pages_and_the_page_arrows_move_rows() {
     let mut s = Stage::new(story());
     s.press("esc");
     assert!(matches!(s.app().mode, Mode::Menu), "out of the page");
+    let screen = s.screen(120, 40);
+    let footer = screen.lines().last().expect("a footer");
+    assert!(footer.contains("Enter go in"), "{footer}");
     s.press("down down");
     assert_eq!(s.app().page, Page::Errors, "down goes through the pages");
     s.press("up");
