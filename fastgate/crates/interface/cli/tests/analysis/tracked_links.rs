@@ -168,20 +168,24 @@ fn adding_retyping_and_removing_a_link_outside_the_project_widen_selection() {
     plan("HEAD~1");
 }
 
-const HIDDEN: &str = r#"[target.consumer]
+const HIDDEN: &str = r#"[boundary.input]
+paths = ["a 'hidden' file"]
+[boundary.unrelated]
+paths = ["other/**"]
+[target.consumer]
+boundary = "input"
 runner = "command"
 command = ["grep", "-qx", "good", "a 'hidden' file"]
 selection = "affected"
 [target.other]
+boundary = "unrelated"
 runner = "command"
 command = ["true"]
 [target.manual]
+boundary = "unrelated"
 runner = "command"
 command = ["false"]
 selection = "opt-in"
-[[rule]]
-paths = ["a 'hidden' file"]
-owner = "consumer"
 "#;
 
 /// Git's diff cannot see an edit behind an assume-unchanged or skip-worktree flag, as in a sparse

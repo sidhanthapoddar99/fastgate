@@ -39,7 +39,13 @@ pub(super) fn explicit(
     let Some(base) = changed else {
         return Ok(scope);
     };
-    let made = crate::commands::plan::changed(loaded, base, Rung::Test, opened.repo()?, Some(&scope.targets))?;
+    let made = crate::commands::plan::changed(
+        loaded,
+        base,
+        Rung::Test,
+        opened.repo()?,
+        Some(&scope.targets),
+    )?;
     Ok(from_changed(loaded, made))
 }
 
