@@ -34,6 +34,9 @@ pub(crate) enum Role {
     Info,
 }
 
+/// How much of its light a cell behind an open box keeps, in percent.
+const LEFT: u8 = 30;
+
 /// How much colour the terminal takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Depth {
@@ -235,6 +238,35 @@ impl Theme {
             Style::new().add_modifier(Modifier::BOLD)
         } else {
             Style::new().bg(self.shade(self.palette().raised, Color::Reset))
+        }
+    }
+
+    /// The style of a cell behind an open box: its own colours with most of their light gone, as
+    /// under a dark sheet, so the box alone is bright. The terminal's own colours cannot be mixed,
+    /// so there every cell takes the dark grey, and without colour the dim modifier says it.
+    pub(crate) fn behind(&self, style: Style) -> Style {
+        let flat = style.remove_modifier(Modifier::BOLD);
+        if self.is_plain() {
+            return flat.add_modifier(Modifier::DIM);
+        }
+        if self.is_own() {
+            let flat = flat.remove_modifier(Modifier::REVERSED);
+            return flat.fg(Color::DarkGray).add_modifier(Modifier::DIM);
+        }
+        let dark = |colour: Color| match colour {
+            Color::Rgb(r, g, b) => {
+                let (r, g, b) = cube::darker((r, g, b), LEFT);
+                Color::Rgb(r, g, b)
+            }
+            Color::Indexed(at) => {
+                Color::Indexed(cube::nearest(cube::darker(cube::colour(at), LEFT)))
+            }
+            own => own,
+        };
+        Style {
+            fg: style.fg.map(dark),
+            bg: style.bg.map(dark),
+            ..flat
         }
     }
 

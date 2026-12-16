@@ -1,22 +1,13 @@
 //! Each page's sections in their order, the choices' columns lined up, and the project's other
 //! files as rows.
 
-use super::{GLOBAL, LOCAL, PROJECT, line, on_with};
+use super::{GLOBAL, LOCAL, PROJECT, line, on_with, rows_of};
 use crate::app::Msg;
 use crate::catalogue::{Catalogue, Entry, From, Held, Kind, Layer};
 use crate::cx::Offered;
 use crate::testing::catalogue::story as settings_story;
 use crate::testing::{Stage, story};
 use crate::theme::{Role, Scheme, Theme};
-
-/// Where each text first stands, as a row of the screen.
-fn rows_of(screen: &str, texts: &[&str]) -> Vec<usize> {
-    let at = |text: &&str| {
-        let found = screen.lines().position(|l| l.contains(text));
-        found.unwrap_or_else(|| panic!("no {text:?} in\n{screen}"))
-    };
-    texts.iter().map(at).collect()
-}
 
 /// The column where `text` starts on the screen's line that holds `row`.
 fn column(screen: &str, row: &str, text: &str) -> usize {

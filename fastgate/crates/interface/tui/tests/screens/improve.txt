@@ -35,16 +35,16 @@
  │ Disk             5 │ ╭ Suggestions ─────────────────────────────────────╮ ╭ 1  Find what made it 41s slower ───────╮
  │ Analytics        6 │ │  # CHANGE                                  SAVES │ │ ● fastgate · fastgate                  │
  │▌Improve          7 │ │▌ 1 Find what made it 41s slower          ~5m 16s │ │ ~ marks an estimate. Savings overlap,  │
- │ Remote CI        · │ │  2 Find what made it 25s slower          ~2m 16s │ │ so they do not add up. 3 projects were │
- │ Slop guard       · │ │  3 Delete builds unused for 9 days    31 GB once │ │ not analysed yet.                      │
- │                    │ │  4 Split the longest test of program…          — │ │ Saves     ~5m 16s a day                │
- │ Settings           │ │                                                  │ │ Evidence  strong                       │
- │ In force         8 │ │                                                  │ │                                        │
- │ Global        !1 9 │ │                                                  │ │ Time      25m 24s a day in this        │
- │ Project          · │ │                                                  │ │           target, up to ~5m 16s less   │
- │ Project local    · │ │                                                  │ │                                        │
- │                    │ │                                                  │ │ Why       Usually 2m 52s in full, and  │
- │ Help               │ │                                                  │ │           2m 11s the week before: 31%  │
+ │                    │ │  2 Find what made it 25s slower          ~2m 16s │ │ so they do not add up. 3 projects were │
+ │ Remote CI        · │ │  3 Delete builds unused for 9 days    31 GB once │ │ not analysed yet.                      │
+ │ Slop guard       · │ │  4 Split the longest test of program…          — │ │ Saves     ~5m 16s a day                │
+ │                    │ │                                                  │ │ Evidence  strong                       │
+ │ Settings           │ │                                                  │ │                                        │
+ │ In force         8 │ │                                                  │ │ Time      25m 24s a day in this        │
+ │ Global        !1 9 │ │                                                  │ │           target, up to ~5m 16s less   │
+ │ Project          · │ │                                                  │ │                                        │
+ │ Project local    · │ │                                                  │ │ Why       Usually 2m 52s in full, and  │
+ │                    │ │                                                  │ │           2m 11s the week before: 31%  │
  │ Help             ? │ │                                                  │ │           more. On average a run       │
  │ Integrations     · │ │                                                  │ │           builds for 1m 18s, and built │
  │                    │ │                                                  │ │           for 1m 05s before.           │
@@ -86,9 +86,9 @@
  │ Project          · │ │                                                                        │ │           1m 18s, and built for 1m 05s before.           │
  │ Project local    · │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │ Try       fastgate times --slowest 20 -- fastgate        │
- │ Help               │ │                                                                        │ │           c copies it                                    │
- │ Help             ? │ │                                                                        │ │                                                          │
- │ Integrations     · │ │                                                                        │ │           Lists its slowest tests, with how each one's   │
+ │ Help             ? │ │                                                                        │ │           c copies it                                    │
+ │ Integrations     · │ │                                                                        │ │                                                          │
+ │                    │ │                                                                        │ │           Lists its slowest tests, with how each one's   │
  │                    │ │                                                                        │ │           time changed.                                  │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -150,16 +150,16 @@
  │ Disk             5 │ ╭ Suggestions ─────────────────────────────────────╮ ╭ 1  Reuse a pass by declared inputs ────╮
  │ Analytics        6 │ │  # CHANGE                                  SAVES │ │ ● fastgate · fastgate                  │
  │▌Improve          7 │ │▌ 1 Reuse a pass by declared inputs       ~8m 36s │ │ ~ marks an estimate. Savings overlap,  │
- │ Remote CI        · │ │  2 Find what made it 41s slower          ~5m 16s │ │ so they do not add up. 3 projects were │
- │ Slop guard       · │ │  3 Find what made it 25s slower          ~2m 16s │ │ not analysed yet.                      │
- │                    │ │  4 Delete builds unused for 9 days    31 GB once │ │ Saves     ~8m 36s a day, ~18 GB a day  │
- │ Settings           │ │  5 Split the longest test of program…          — │ │ Evidence  fair                         │
- │ In force         8 │ │                                                  │ │ Time      25m 24s a day in this        │
- │ Global        !1 9 │ │                                                  │ │           target, up to ~8m 36s less   │
- │ Project          · │ │                                                  │ │ Why       It reused no pass this week, │
- │ Project local    · │ │                                                  │ │           because any edit runs it     │
- │                    │ │                                                  │ │           again. Reuse skips 38% of    │
- │ Help               │ │                                                  │ │           the full runs of this        │
+ │                    │ │  2 Find what made it 41s slower          ~5m 16s │ │ so they do not add up. 3 projects were │
+ │ Remote CI        · │ │  3 Find what made it 25s slower          ~2m 16s │ │ not analysed yet.                      │
+ │ Slop guard       · │ │  4 Delete builds unused for 9 days    31 GB once │ │ Saves     ~8m 36s a day, ~18 GB a day  │
+ │                    │ │  5 Split the longest test of program…          — │ │ Evidence  fair                         │
+ │ Settings           │ │                                                  │ │ Time      25m 24s a day in this        │
+ │ In force         8 │ │                                                  │ │           target, up to ~8m 36s less   │
+ │ Global        !1 9 │ │                                                  │ │ Why       It reused no pass this week, │
+ │ Project          · │ │                                                  │ │           because any edit runs it     │
+ │ Project local    · │ │                                                  │ │           again. Reuse skips 38% of    │
+ │                    │ │                                                  │ │           the full runs of this        │
  │ Help             ? │ │                                                  │ │           project's other targets.     │
  │ Integrations     · │ │                                                  │ │ Add       cache-inputs = "declared"    │
  │                    │ │                                                  │ │           under [target.fastgate] in   │

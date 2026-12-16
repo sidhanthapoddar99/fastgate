@@ -35,16 +35,16 @@
  │ Disk             5 │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
  │ Analytics        6 │ │    PROJECT      TARGET    WORKTREE  BY          PROGRESS OF ITS USUAL TIME             LEFT │
  │ Improve          7 │ │ ⠦  ● notebook   rust      main        you       ━━━━━━━━━━!  41s of ~30s         ! 11s over │
- │ Remote CI        · │ │ ⠦  ● harbor     api       slot-3    ● Agy       ━━━━━━━━━──  1m 52s of ~2m 20s         ~28s │
- │ Slop guard       · │ │ ⠦  ● fastgate   gate      slot-4    ● Claude    ━━─────────  34s of ~3m 10s         ~2m 36s │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Settings           │ ╭ Waiting ────────────────────────────────────────────────────────────────────────────────────╮
- │ In force         8 │ │                                                 WHY IT WAITS             EARLIEST    WAITED │
- │ Global        !1 9 │ │▌○  ● harbor     web       slot-2    ● Claude    it needs 12.0 GiB            ~28s       48s │
- │ Project          · │ │ ○  ● fastgate   fastgate  slot-1    ● Codex     it needs 8 threads        ~2m 36s       12s │
- │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ harbor · web in slot-2 is first in line ──╮
- │ Help               │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ started by Claude Code                    │
+ │                    │ │ ⠦  ● harbor     api       slot-3    ● Agy       ━━━━━━━━━──  1m 52s of ~2m 20s         ~28s │
+ │ Remote CI        · │ │ ⠦  ● fastgate   gate      slot-4    ● Claude    ━━─────────  34s of ~3m 10s         ~2m 36s │
+ │ Slop guard       · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Waiting ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Settings           │ │                                                 WHY IT WAITS             EARLIEST    WAITED │
+ │ In force         8 │ │▌○  ● harbor     web       slot-2    ● Claude    it needs 12.0 GiB            ~28s       48s │
+ │ Global        !1 9 │ │ ○  ● fastgate   fastgate  slot-1    ● Codex     it needs 8 threads        ~2m 36s       12s │
+ │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Project local    · │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ harbor · web in slot-2 is first in line ──╮
+ │                    │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ started by Claude Code                    │
  │ Help             ? │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Why          it needs 12.0 GiB and 8.1    │
  │ Integrations     · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │              GiB of fastgate's budget is  │
  │                    │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │              free                         │
@@ -86,9 +86,9 @@
  │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Project local    · │ ╭ Last finished ─────────────────────────────────────────────────────╮ ╭ harbor · web in slot-2 is first in line ─────────────────────╮
  │                    │ │    PROJECT      TARGET          WORKTREE  BY          TOOK    WHEN │ │ started by Claude Code                                       │
- │ Help               │ │ ✓  ● harbor     gate            slot-2    ● Claude  2m 41s   14:29 │ │ Why          it needs 12.0 GiB and 8.1 GiB of fastgate's     │
- │ Help             ? │ │ ✗  ● harbor     web             slot-3    ● Agy        58s   14:24 │ │              budget is free                                  │
- │ Integrations     · │ │ ✓  ● fastgate   gate            slot-4    ● Claude  3m 12s   14:22 │ │ Held by      harbor · api in slot-3                          │
+ │ Help             ? │ │ ✓  ● harbor     gate            slot-2    ● Claude  2m 41s   14:29 │ │ Why          it needs 12.0 GiB and 8.1 GiB of fastgate's     │
+ │ Integrations     · │ │ ✗  ● harbor     web             slot-3    ● Agy        58s   14:24 │ │              budget is free                                  │
+ │                    │ │ ✓  ● fastgate   gate            slot-4    ● Claude  3m 12s   14:22 │ │ Held by      harbor · api in slot-3                          │
  │                    │ │ ✓  ● fastgate   fastgate        slot-4    ● Claude  2m 52s   14:13 │ │              24.0 GiB  ~28s left                             │
  │                    │ │ ✗  ● harbor     api             slot-2    ● Claude  2m 20s   14:04 │ │              fastgate · gate in slot-4                       │
  │                    │ │ ✓  ● notebook   gate            main        you        24s   13:55 │ │              12.0 GiB  ~2m 36s left                          │
@@ -125,16 +125,16 @@
  │ Disk             5 │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
  │ Analytics        6 │ │    PROJECT      TARGET    WORKTREE  BY          PROGRESS OF ITS USUAL TIME             LEFT │
  │ Improve          7 │ │▌⠦  ● notebook   rust      main        you       ━━━━━━━━━━!  41s of ~30s         ! 11s over │
- │ Remote CI        · │ │ ⠦  ● harbor     api       slot-3    ● Agy       ━━━━━━━━━──  1m 52s of ~2m 20s         ~28s │
- │ Slop guard       · │ │ ⠦  ● fastgate   gate      slot-4    ● Claude    ━━─────────  34s of ~3m 10s         ~2m 36s │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Settings           │ ╭ Waiting ────────────────────────────────────────────────────────────────────────────────────╮
- │ In force         8 │ │                                                 WHY IT WAITS             EARLIEST    WAITED │
- │ Global        !1 9 │ │ ○  ● harbor     web       slot-2    ● Claude    it needs 12.0 GiB            ~28s       48s │
- │ Project          · │ │ ○  ● fastgate   fastgate  slot-1    ● Codex     it needs 8 threads        ~2m 36s       12s │
- │ Project local    · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ Details ── ! 41s, 11s over the usual 30s ─╮
- │ Help               │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Project      notebook                     │
+ │                    │ │ ⠦  ● harbor     api       slot-3    ● Agy       ━━━━━━━━━──  1m 52s of ~2m 20s         ~28s │
+ │ Remote CI        · │ │ ⠦  ● fastgate   gate      slot-4    ● Claude    ━━─────────  34s of ~3m 10s         ~2m 36s │
+ │ Slop guard       · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Waiting ────────────────────────────────────────────────────────────────────────────────────╮
+ │ Settings           │ │                                                 WHY IT WAITS             EARLIEST    WAITED │
+ │ In force         8 │ │ ○  ● harbor     web       slot-2    ● Claude    it needs 12.0 GiB            ~28s       48s │
+ │ Global        !1 9 │ │ ○  ● fastgate   fastgate  slot-1    ● Codex     it needs 8 threads        ~2m 36s       12s │
+ │ Project          · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Project local    · │ ╭ Last finished ────────────────────── 9 of 10 ─╮ ╭ Details ── ! 41s, 11s over the usual 30s ─╮
+ │                    │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Project      notebook                     │
  │ Help             ? │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Folder       ~/projects/notebook          │
  │ Integrations     · │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │ Started      14:31, by you                │
  │                    │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Ran on       this machine, dev-desktop    │
@@ -191,16 +191,16 @@
  │ Disk             5 │ ╭ Nothing is running. These finished last ──────╮ ╭ Details ─────────────────────── ✗ failed ─╮
  │ Analytics        6 │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ Project      harbor                       │
  │ Improve          7 │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Folder       ~/projects/harbor/           │
- │ Remote CI        · │ │▌✗ ● harbor    web      ● Agy       58s  14:24 │ │              .worktrees/slot-3            │
- │ Slop guard       · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Started      14:24, by Antigravity        │
- │                    │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Ran on       this machine, dev-desktop    │
- │ Settings           │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ System       Ubuntu 24.04.1 LTS · x86_64  │
- │ In force         8 │ │ ✓ ● notebook  gate       you       24s  13:55 │ │ What broke   1 of 183 tests failed        │
- │ Global        !1 9 │ │ ! ● lumen     gate       you        6s  13:48 │ │ Cause        timed out after 30s waiting  │
- │ Project          · │ │ ✓ ● docs-site gate       you       11s  13:40 │ │              for .sidebar, at             │
- │ Project local    · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │              tests/sidebar.spec.ts:31     │
- │                    │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ It took      58s                          │
- │ Help               │ ╰───────────────────────────────────────────────╯ │ Run it again fastgate run web    c copies │
+ │                    │ │▌✗ ● harbor    web      ● Agy       58s  14:24 │ │              .worktrees/slot-3            │
+ │ Remote CI        · │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Started      14:24, by Antigravity        │
+ │ Slop guard       · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │ Ran on       this machine, dev-desktop    │
+ │                    │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │ System       Ubuntu 24.04.1 LTS · x86_64  │
+ │ Settings           │ │ ✓ ● notebook  gate       you       24s  13:55 │ │ What broke   1 of 183 tests failed        │
+ │ In force         8 │ │ ! ● lumen     gate       you        6s  13:48 │ │ Cause        timed out after 30s waiting  │
+ │ Global        !1 9 │ │ ✓ ● docs-site gate       you       11s  13:40 │ │              for .sidebar, at             │
+ │ Project          · │ │ ✓ ● harbor    gate     ● Agy       14s  13:31 │ │              tests/sidebar.spec.ts:31     │
+ │ Project local    · │ │ ✗ ● harbor    api      ● Claude 2m 31s  13:14 │ │ It took      58s                          │
+ │                    │ ╰───────────────────────────────────────────────╯ │ Run it again fastgate run web    c copies │
  │ Help             ? │ ╭ Machine, 10 minutes ─── █ fastgate  █ others ─╮ │                                           │
  │ Integrations     · │ │ Processor ┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈┈ 32 threads │ │                                           │
  │                    │ │ 72% now                                       │ │                                           │
@@ -232,16 +232,16 @@
  │ Disk             5 │ ╭ Running ────────────────────────────────────────────────────────────────────────────────────╮
  │ Analytics        6 │ │    PROJECT      TARGET    WORKTREE  BY          PROGRESS OF ITS USUAL TIME             LEFT │
  │ Improve          7 │ │ ⠦  ● harbor     long      slot-1    ● Agy       1m 52s, no usual time yet                 — │
- │ Remote CI        · │ │ ⠦  ● harbor     long      slot-2    ● Claude    34s, no usual time yet                    — │
- │ Slop guard       · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │                    │ ╭ Waiting ────────────────────────────────────────────────────────────────────────────────────╮
- │ Settings           │ │                                                 WHY IT WAITS             EARLIEST    WAITED │
- │ In force         8 │ │▌○  ● harbor     web       slot-2    ● Claude    it needs 4 threads        unknown       48s │
- │ Global        !1 9 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Project          · │ ╭ Last finished ────────────────────────────────╮ ╭ harbor · web in slot-2 is first in line ──╮
- │ Project local    · │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ started by Claude Code                    │
- │                    │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Why          it needs 4 threads and 0 are │
- │ Help               │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │              free                         │
+ │                    │ │ ⠦  ● harbor     long      slot-2    ● Claude    34s, no usual time yet                    — │
+ │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Slop guard       · │ ╭ Waiting ────────────────────────────────────────────────────────────────────────────────────╮
+ │                    │ │                                                 WHY IT WAITS             EARLIEST    WAITED │
+ │ Settings           │ │▌○  ● harbor     web       slot-2    ● Claude    it needs 4 threads        unknown       48s │
+ │ In force         8 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Global        !1 9 │ ╭ Last finished ────────────────────────────────╮ ╭ harbor · web in slot-2 is first in line ──╮
+ │ Project          · │ │   PROJECT     TARGET   BY         TOOK   WHEN │ │ started by Claude Code                    │
+ │ Project local    · │ │ ✓ ● harbor    gate     ● Claude 2m 41s  14:29 │ │ Why          it needs 4 threads and 0 are │
+ │                    │ │ ✗ ● harbor    web      ● Agy       58s  14:24 │ │              free                         │
  │ Help             ? │ │ ✓ ● fastgate  gate     ● Claude 3m 12s  14:22 │ │ Held by      harbor · long in slot-1      │
  │ Integrations     · │ │ ✓ ● fastgate  fastgate ● Claude 2m 52s  14:13 │ │              12 threads  no usual time    │
  │                    │ │ ✗ ● harbor    api      ● Claude 2m 20s  14:04 │ │              harbor · long in slot-2      │

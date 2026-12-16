@@ -9,6 +9,7 @@ use fastgate_status::{Capability, Part, Status, Switch};
 
 mod lists;
 mod look;
+mod scroll;
 mod sections;
 
 /// The pages' digits and moves: In force is `8`, Global `9`, and the menu goes on from Global.
@@ -67,6 +68,15 @@ fn at_row(doc: Status, starts: &str, keys: &str, (width, height): (u16, u16)) ->
     let down = to(&mut stage, starts);
     stage.press(&format!("{down} {keys}"));
     stage
+}
+
+/// Where each text first stands, as a row of the screen.
+fn rows_of(screen: &str, texts: &[&str]) -> Vec<usize> {
+    let at = |text: &&str| {
+        let found = screen.lines().position(|l| l.contains(text));
+        found.unwrap_or_else(|| panic!("no {text:?} in\n{screen}"))
+    };
+    texts.iter().map(at).collect()
 }
 
 /// The first line of the screen that holds the text.

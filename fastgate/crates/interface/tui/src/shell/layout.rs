@@ -1,6 +1,8 @@
 //! The one place that says where everything goes. Drawing and the keys that move by a screen
 //! both ask it, so they never disagree.
 
+mod sheet;
+
 use crate::app::{App, Shown};
 use crate::cx::Width;
 use crate::pages::{Column, Page, Room, Size};
@@ -131,6 +133,7 @@ pub(crate) enum Piece {
 }
 
 /// Where the parts of a page go. A part without room is empty.
+#[derive(Default)]
 pub(crate) struct Body {
     pub(crate) tiles: Rect,
     /// The sections that have rows, in their order. The last one of the list takes the rows
@@ -143,6 +146,9 @@ pub(crate) struct Body {
     pub(crate) below: Rect,
     /// The box across the page over the list: Analytics' graphs.
     pub(crate) graph: Rect,
+    /// On a page that scrolls as a whole, which part of it is in view. The areas above are then
+    /// places on the sheet, not on the screen.
+    pub(crate) sheet: Option<sheet::Sheet>,
 }
 
 impl Body {
@@ -151,9 +157,13 @@ impl Body {
         let (cx, shown) = (app.cx()?, app.shown.as_ref()?);
         let frame = Frame::of(app.size);
         let page = frame.page;
-        let tiles = match shown.model.tiles(&cx).is_empty() {
-            true => Rect { height: 0, ..page },
-            false => Rect {
+        let tiled = !shown.model.tiles(&cx).is_empty();
+        if app.page.is_setup() && !shown.rows.is_empty() {
+            return Some(sheet::body(app, shown, tiled, page));
+        }
+        let tiles = match tiled {
+            false => Rect { height: 0, ..page },
+            true => Rect {
                 height: TILE.min(page.height),
                 ..page
             },
@@ -177,25 +187,17 @@ impl Body {
         };
         let rest = down(rest, graph.height);
         let groups = groups(shown);
-        // The setup pages are lists alone: Enter opens a row's own page.
-        let beside = page.width >= BESIDE && !groups.is_empty() && !app.page.is_setup();
+        let beside = page.width >= BESIDE && !groups.is_empty();
         let mut body = Self {
             tiles,
-            boxes: Vec::new(),
-            empty: Rect::default(),
-            detail: Rect::default(),
-            below: Rect::default(),
             graph,
+            ..Self::default()
         };
         let top = app.state().top;
         let at = app.position();
         if !beside {
             let deep = detail_rows(app.page, app.size.1) + EDGES;
-            let kept = if groups.is_empty() || app.page.is_setup() {
-                0
-            } else {
-                deep
-            };
+            let kept = if groups.is_empty() { 0 } else { deep };
             let list = Rect {
                 height: rest.height.saturating_sub(kept),
                 ..rest
@@ -265,16 +267,23 @@ impl Body {
         Some(body)
     }
 
-    /// How many rows the box of the selected row shows: the step of one screen.
+    /// How many rows the box of the selected row shows, or a sheet's window: the step of one
+    /// screen.
     pub(crate) fn screen(&self, at: Option<usize>) -> usize {
+        if let Some(sheet) = &self.sheet {
+            return self.rows_in(sheet.view()).count().max(1);
+        }
         let held = |b: &&Boxed| at.is_some_and(|at| b.rows.contains(&at));
         let found = self.boxes.iter().find(held).or(self.boxes.last());
         found.map_or(1, Boxed::shown)
     }
 
-    /// Where the last box of the list starts its rows, which is what scrolls.
+    /// Where what scrolls starts: a sheet's lines, else the rows of the list's last box.
     pub(crate) fn top(&self) -> usize {
-        self.boxes.last().map_or(0, |b| b.top)
+        match &self.sheet {
+            Some(sheet) => usize::from(sheet.top),
+            None => self.boxes.last().map_or(0, |b| b.top),
+        }
     }
 
     /// The room of the detail's lines inside its box.

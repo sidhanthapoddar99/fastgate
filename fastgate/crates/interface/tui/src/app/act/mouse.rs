@@ -7,7 +7,6 @@
 use super::{Act, By};
 use crate::app::keys::Where;
 use crate::app::mode::{Mode, Step};
-use crate::app::trail::Choice;
 use crate::app::{App, Effect, Notice};
 use crate::model::look::Tab;
 use crate::shell::bars::filter::{self, Chip};
@@ -113,6 +112,7 @@ impl App {
             return None;
         }
         let body = Body::of(self)?;
+        let at = body.under(at)?;
         let boxed = body.boxes.iter().find(|b| b.area.contains(at))?;
         let inner = panel::inner(boxed.area);
         let line = Rect {
@@ -141,13 +141,7 @@ impl App {
             return self.act(Act::Enter);
         }
         self.step(Step::Into);
-        let key = self
-            .shown
-            .as_ref()
-            .and_then(|s| s.keys().get(row).map(|k| (*k).clone()));
-        if let Some(key) = key {
-            self.state_mut().choice = Choice::Row { key, at: row };
-        }
+        self.select(row);
         Vec::new()
     }
 
@@ -177,12 +171,16 @@ impl App {
         Vec::new()
     }
 
-    /// Rows move one at a time; a log or the help moves three lines, as a wheel does elsewhere.
+    /// Rows move one at a time; a log, the help or a page that scrolls as a whole moves three
+    /// lines, as a wheel does elsewhere.
     fn wheel(&mut self, by: i8) -> Vec<Effect> {
         let lines = if matches!(self.mode, Mode::Opened(_) | Mode::Explaining { .. }) {
             3 * by
         } else {
             self.step(Step::Into);
+            if self.turn_sheet(3 * by) {
+                return Vec::new();
+            }
             by
         };
         self.act(Act::Move(By::Rows(lines)))

@@ -1,4 +1,4 @@
-//! The menu's lines: its groups, the headings over the settings and the help, and what a short
+//! The menu's lines: its groups, the heading over the settings, and what a short
 //! terminal gives up first.
 
 use super::{Entry, Spot, entry_at, places, spots};
@@ -24,21 +24,20 @@ fn heads(width: u16, height: u16) -> Vec<(&'static str, u16)> {
 }
 
 #[test]
-fn a_tall_menu_puts_the_settings_and_the_help_under_their_headings() {
+fn a_tall_menu_puts_the_settings_under_a_heading_and_the_help_after_a_gap() {
     let lines = spots(inner(120, 40));
     let at = |spot: Spot| lines.iter().find(|(s, _)| *s == spot).map(|(_, y)| *y);
     let settings = at(Spot::Heading("Settings")).expect("the settings' heading");
-    let help = at(Spot::Heading("Help")).expect("the help's heading");
+    let help = at(Spot::Entry(Entry::Help)).expect("the help");
     assert_eq!(
         at(Spot::Entry(Entry::Page(Page::InForce))),
         Some(settings + 1)
     );
-    assert_eq!(at(Spot::Entry(Entry::Help)), Some(help + 1));
     assert_eq!(
         at(Spot::Entry(Entry::Page(Page::Integrations))),
-        Some(help + 2)
+        Some(help + 1)
     );
-    // A gap stands between the settings and the help.
+    // Only a gap stands between the settings and the help.
     let local = at(Spot::Entry(Entry::Page(Page::Local))).expect("project local");
     assert_eq!(help, local + 2);
     let screen = Stage::new(story()).screen(120, 40);
@@ -65,7 +64,7 @@ fn a_heading_is_no_entry_and_a_click_on_it_opens_nothing() {
 #[test]
 fn a_short_menu_drops_the_gaps_then_the_headings_and_keeps_every_entry() {
     let all = places(inner(120, 40)).len();
-    assert_eq!(heads(120, 40).len(), 2);
+    assert_eq!(heads(120, 40).len(), 1);
     for (width, height) in [(120, 30), (80, 24)] {
         let kept = places(inner(width, height));
         let lines = spots(inner(width, height));

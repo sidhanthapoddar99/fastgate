@@ -34,8 +34,8 @@ pub(super) fn draw(app: &App, cx: &Cx<'_>, body: &Body, buf: &mut Buffer) {
     }
     // While the menu has the keys, the page shows no selection.
     let at = app.position().filter(|_| !matches!(app.mode, Mode::Menu));
-    for boxed in &body.boxes {
-        one(app, cx, shown, boxed, at, buf);
+    for boxed in body.boxes.iter().filter(|b| body.in_view(b.area)) {
+        one(app, cx, (shown, body), boxed, at, buf);
     }
     let listed = body.boxes.iter().any(|b| b.area.intersects(body.empty));
     if let Some(instead) = shown
@@ -47,7 +47,14 @@ pub(super) fn draw(app: &App, cx: &Cx<'_>, body: &Body, buf: &mut Buffer) {
     }
 }
 
-fn one(app: &App, cx: &Cx<'_>, shown: &Shown, boxed: &Boxed, at: Option<usize>, buf: &mut Buffer) {
+fn one(
+    app: &App,
+    cx: &Cx<'_>,
+    (shown, body): (&Shown, &Body),
+    boxed: &Boxed,
+    at: Option<usize>,
+    buf: &mut Buffer,
+) {
     let t = cx.theme;
     let section = &shown.sections[boxed.group];
     let holds = at.is_some_and(|at| boxed.rows.contains(&at));
@@ -60,7 +67,8 @@ fn one(app: &App, cx: &Cx<'_>, shown: &Shown, boxed: &Boxed, at: Option<usize>, 
     let columns = &section.columns;
     let widths = widths(columns, inner.width);
     let gap = gap(inner.width);
-    for (y, piece) in (inner.y..inner.bottom()).zip(&boxed.lines) {
+    let lines = (inner.y..inner.bottom()).zip(&boxed.lines);
+    for (y, piece) in lines.filter(|(y, _)| body.in_view(Rect::new(inner.x, *y, inner.width, 1))) {
         let line = match *piece {
             Piece::Head => heads(t, columns, (&widths, gap), app.sorted()),
             Piece::Row(row) => {

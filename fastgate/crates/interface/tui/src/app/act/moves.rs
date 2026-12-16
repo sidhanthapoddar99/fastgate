@@ -54,9 +54,35 @@ impl App {
             return;
         };
         let at = moved(at, shown.rows.len(), screen, by);
-        if let Some(key) = shown.keys().get(at).map(|key| (*key).clone()) {
+        self.select(at);
+        if let Some(top) = layout::Body::of(self).and_then(|body| body.landed(at)) {
+            self.state_mut().top = top;
+        }
+    }
+
+    /// Selects the listed row at this place, and pins it.
+    pub(super) fn select(&mut self, at: usize) {
+        let shown = self.shown.as_ref();
+        let key = shown.and_then(|s| s.keys().get(at).map(|key| (*key).clone()));
+        if let Some(key) = key {
             self.state_mut().choice = Choice::Row { key, at };
         }
+    }
+
+    /// Turns a page that scrolls as a whole by so many lines, the selection with it once its row
+    /// leaves the screen. `false` on a page whose lists scroll on their own.
+    pub(super) fn turn_sheet(&mut self, by: i8) -> bool {
+        let Some(at) = self.position().filter(|_| matches!(self.mode, Mode::Page)) else {
+            return false;
+        };
+        let Some((top, row)) = layout::Body::of(self).and_then(|body| body.wheeled(by, at)) else {
+            return false;
+        };
+        self.state_mut().top = top;
+        if row != at {
+            self.select(row);
+        }
+        true
     }
 
     fn shift_log(&mut self, by: By) {

@@ -1,13 +1,12 @@
 //! A big box over the page, in the middle of the page as a whole: its edge in the accent colour,
 //! its title on the edge, its lines, and its keys on the last line inside. Everything around it
-//! stays drawn but dimmed, so the box is what the eye finds. Drawing, the mouse and scrolling all
+//! stays drawn but nearly dark, so the box is what the eye finds. Drawing, the mouse and scrolling all
 //! ask [`area`], so a click lands on what is drawn.
 
 use super::panel::{self, EDGES, Head, SIDES};
 use crate::theme::{Role, Theme};
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
-use ratatui::style::Modifier;
 use ratatui::text::Line;
 
 /// The widest a box gets, so a line stays easy to read on a wide window.
@@ -58,15 +57,11 @@ pub(crate) fn area(over: Rect, lines: usize) -> Rect {
     )
 }
 
-/// Every cell of `buf` outside `keep` turns dim: its symbol stays, its colour turns the theme's
-/// dim one, and without colour it takes the dim modifier.
+/// Every cell of `buf` outside `keep` goes into the dark, and its symbol stays.
 pub(crate) fn dim(t: &Theme, buf: &mut Buffer, keep: Rect) {
-    let style = match t.is_plain() {
-        true => ratatui::style::Style::new().add_modifier(Modifier::DIM),
-        false => t.style(Role::Dim).remove_modifier(Modifier::BOLD),
-    };
     for at in buf.area.positions() {
         if !keep.contains(at) {
+            let style = t.behind(buf[at].style());
             buf[at].set_style(style);
         }
     }
@@ -108,7 +103,7 @@ mod tests {
     use super::*;
     use crate::shell::layout::Frame;
     use crate::theme::Scheme;
-    use ratatui::style::{Color, Style};
+    use ratatui::style::{Color, Modifier, Style};
 
     /// The box of `lines` rows over the page of a `size` window, checked to stand in the middle.
     fn centred(size: (u16, u16), lines: usize) -> (Rect, Rect) {
@@ -136,9 +131,9 @@ mod tests {
     }
 
     #[test]
-    fn cells_outside_the_box_turn_dim_and_the_box_stays_as_drawn() {
+    fn cells_outside_the_box_go_dark_and_the_box_stays_as_drawn() {
         let keep = Rect::new(10, 5, 20, 8);
-        let red = Style::new().fg(Color::Red);
+        let red = Style::new().fg(Color::Rgb(255, 0, 0));
         for t in [Theme::exact(Scheme::Violet), Theme::plain(Scheme::Violet)] {
             let mut buf = Buffer::empty(Rect::new(0, 0, 60, 20));
             for at in buf.area.positions() {
@@ -149,12 +144,13 @@ mod tests {
                 let cell = &buf[at];
                 assert_eq!(cell.symbol(), "x", "the cells stay");
                 if keep.contains(at) {
-                    assert_eq!(cell.fg, Color::Red, "{at:?} inside");
+                    assert_eq!(Some(cell.fg), red.fg, "{at:?} inside");
                     continue;
                 }
                 match t.is_plain() {
                     true => assert!(cell.modifier.contains(Modifier::DIM), "{at:?}"),
-                    false => assert_eq!(Some(cell.fg), t.style(Role::Dim).fg, "{at:?}"),
+                    // Under a third of its own colour is left.
+                    false => assert_eq!(cell.fg, Color::Rgb(76, 0, 0), "{at:?}"),
                 }
             }
         }

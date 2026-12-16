@@ -60,16 +60,16 @@
  │ Disk             5 │ │ Stopped runs      5 runs were stopped by someone. The key number counts only runs that came │
  │ Analytics        6 │ │                   to a result.                                                              │
  │ Improve          7 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Remote CI        · │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
- │ Slop guard       · │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
- │                    │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
- │ Settings           │ │ length, so it shows what a run spent its time    │ │ Enter      go into the page, also →    │
- │ In force         8 │ │ on, and the number beside it says how long that  │ │ 1 to 9     go to a page                │
- │ Global        !1 9 │ │ was. A run that broke says there what broke.     │ │ ↑↓         select a row, also j and k  │
- │ Project          · │ │                                                  │ │ PgUp PgDn  one screen up or down       │
- │ Project local    · │ │ Result            ✓ passed, ✗ failed, ! could    │ │ Home End   the first or the last, also │
- │                    │ │                   not run, – someone stopped it. │ │            g and G                     │
- │ Help               │ │                   A second ! means that files    │ │ Enter      open the selected row, if   │
+ │                    │ ╭ About Runs ──────────────────────────────────────╮ ╭ Keys in the menu, then on every page ──╮
+ │ Remote CI        · │ │ One row is one command, such as one `fastgate    │ │ ↑↓         go through the pages, also  │
+ │ Slop guard       · │ │ gate`, newest first. Every bar has the same      │ │            j and k, Tab and Shift+Tab  │
+ │                    │ │ length, so it shows what a run spent its time    │ │ Enter      go into the page, also →    │
+ │ Settings           │ │ on, and the number beside it says how long that  │ │ 1 to 9     go to a page                │
+ │ In force         8 │ │ was. A run that broke says there what broke.     │ │ ↑↓         select a row, also j and k  │
+ │ Global        !1 9 │ │                                                  │ │ PgUp PgDn  one screen up or down       │
+ │ Project          · │ │ Result            ✓ passed, ✗ failed, ! could    │ │ Home End   the first or the last, also │
+ │ Project local    · │ │                   not run, – someone stopped it. │ │            g and G                     │
+ │                    │ │                   A second ! means that files    │ │ Enter      open the selected row, if   │
  │▌Help             ? │ │                   changed while it ran, so its   │ │            it has more to show         │
  │ Integrations     · │ │                   result is for older code.      │ │ Esc        undo the last thing, else   │
  │                    │ │ Whole time        From the command to its        │ │            back to the menu. It never  │

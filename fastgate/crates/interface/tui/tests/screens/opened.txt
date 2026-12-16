@@ -35,16 +35,16 @@
  │ Disk             5 │ │ ✗ 3 of 1,395 tests failed, first at crates/api/tests/projects.rs:161                        │
  │ Analytics        6 │ │   rename returns 200 (left 404, right 200)   in projects::rename_returns_200                │
  │ Improve          7 │ │ ! 2 files changed while it ran, so this result is for older code.                           │
- │ Remote CI        · │ │ Run it again  fastgate run --no-fail-fast api --case 'projects::rename_returns_200'         │
- │ Slop guard       · │ │               c copies it                                                                   │
- │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Settings           │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────╮
- │ In force         8 │ │                 0s                         2m 00s        3m 26s      Took  Result           │
- │ Global        !1 9 │ │   waited        ····                                                  18s  for memory       │
- │ Project          · │ │   got ready         ░░                                                 8s                   │
- │ Project local    · │ │ ▌ api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████     2m 56s  ✗ 3 of 1,212     │
- │                    │ │   web                 ▓▓▓▓▓███████                                    52s  ✓ 183 passed     │
- │ Help               │ │   lint                ██                                               9s  ✓ passed         │
+ │                    │ │ Run it again  fastgate run --no-fail-fast api --case 'projects::rename_returns_200'         │
+ │ Remote CI        · │ │               c copies it                                                                   │
+ │ Slop guard       · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │                    │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────╮
+ │ Settings           │ │                 0s                         2m 00s        3m 26s      Took  Result           │
+ │ In force         8 │ │   waited        ····                                                  18s  for memory       │
+ │ Global        !1 9 │ │   got ready         ░░                                                 8s                   │
+ │ Project          · │ │ ▌ api                 ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████     2m 56s  ✗ 3 of 1,212     │
+ │ Project local    · │ │   web                 ▓▓▓▓▓███████                                    52s  ✓ 183 passed     │
+ │                    │ │   lint                ██                                               9s  ✓ passed         │
  │ Help             ? │ │   finished up                                                 ▒        4s                   │
  │ Integrations     · │ │   reused        vector, db-migrations, types                            —  ✓ saved 2m 33s+  │
  │                    │ │ ▌ api   ▓ built 1m 52s   █ tested 1m 04s   9.4 threads busy   wrote 9.6 GB   built on disk  │
@@ -86,9 +86,9 @@
  │ Project          · │ │   web                      ▓▓▓▓▓▓▓███████████                                                    52s     1.7 GB  ✓ 183 passed       │
  │ Project local    · │ │   lint                     ███                                                                    9s     100 MB  ✓ passed           │
  │                    │ │   finished up                                                                            ▒        4s                                │
- │ Help               │ │   reused          vector, db-migrations, types                                                     —             ✓ saved 2m 33s+    │
- │ Help             ? │ │ ▌ api   ▓ built 1m 52s   █ tested 1m 04s   9.4 threads busy   13.1 GiB of memory   built on disk                                    │
- │ Integrations     · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Help             ? │ │   reused          vector, db-migrations, types                                                     —             ✓ saved 2m 33s+    │
+ │ Integrations     · │ │ ▌ api   ▓ built 1m 52s   █ tested 1m 04s   9.4 threads busy   13.1 GiB of memory   built on disk                                    │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  │                    │ ╭ Log of api ───────────────────────────────────────────────────────────────────────────────────────── lines 4,096 to 4,115 of 4,188 ─╮
  │                    │ │ 4,096                                                                                                                               │
  │                    │ │ 4,097    ---- projects::rename_returns_200 ----                                                                                     │
@@ -200,16 +200,16 @@
  │ Disk             5 │ │      left: 404                                                                              │
  │ Analytics        6 │ │     right: 200                                                                              │
  │ Improve          7 │ │  ✗ test projects::rename_keeps_id ... FAILED                                                │
- │ Remote CI        · │ │    test billing::case_4102 ... ok                                                           │
- │ Slop guard       · │ │    test billing::case_4103 ... ok                                                           │
- │                    │ │    test billing::case_4104 ... ok                                                           │
- │ Settings           │ │    test billing::case_4105 ... ok                                                           │
- │ In force         8 │ │    test billing::case_4106 ... ok                                                           │
- │ Global        !1 9 │ │    test billing::case_4107 ... ok                                                           │
- │ Project          · │ │    test billing::case_4108 ... ok                                                           │
- │ Project local    · │ │    test billing::case_4109 ... ok                                                           │
- │                    │ │    test billing::case_4110 ... ok                                                           │
- │ Help               │ │    test billing::case_4111 ... ok                                                           │
+ │                    │ │    test billing::case_4102 ... ok                                                           │
+ │ Remote CI        · │ │    test billing::case_4103 ... ok                                                           │
+ │ Slop guard       · │ │    test billing::case_4104 ... ok                                                           │
+ │                    │ │    test billing::case_4105 ... ok                                                           │
+ │ Settings           │ │    test billing::case_4106 ... ok                                                           │
+ │ In force         8 │ │    test billing::case_4107 ... ok                                                           │
+ │ Global        !1 9 │ │    test billing::case_4108 ... ok                                                           │
+ │ Project          · │ │    test billing::case_4109 ... ok                                                           │
+ │ Project local    · │ │    test billing::case_4110 ... ok                                                           │
+ │                    │ │    test billing::case_4111 ... ok                                                           │
  │ Help             ? │ │    test billing::case_4112 ... ok                                                           │
  │ Integrations     · │ │    test billing::case_4113 ... ok                                                           │
  │                    │ │    test billing::case_4114 ... ok                                                           │
@@ -241,16 +241,16 @@
  │ Disk             5 │ │ Run it again  fastgate run --no-fail-fast rust --case 'case'                    c copies it │
  │ Analytics        6 │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Improve          7 │ ╭ Time line ──────────────────────────────────────────────────────────────────────────────────╮
- │ Remote CI        · │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
- │ Slop guard       · │ ╭ Log of rust ────────────────────────────────────────────────────────────────────────────────╮
- │                    │ │   This log is no longer on disk.                                                            │
+ │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
+ │ Remote CI        · │ ╭ Log of rust ────────────────────────────────────────────────────────────────────────────────╮
+ │ Slop guard       · │ │   This log is no longer on disk.                                                            │
+ │                    │ │                                                                                             │
  │ Settings           │ │                                                                                             │
  │ In force         8 │ │                                                                                             │
  │ Global        !1 9 │ │                                                                                             │
  │ Project          · │ │                                                                                             │
  │ Project local    · │ │                                                                                             │
  │                    │ │                                                                                             │
- │ Help               │ │                                                                                             │
  │ Help             ? │ │                                                                                             │
  │ Integrations     · │ │                                                                                             │
  │                    │ │                                                                                             │

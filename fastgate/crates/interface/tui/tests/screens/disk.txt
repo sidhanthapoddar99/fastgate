@@ -35,16 +35,16 @@
  │▌Disk             5 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
  │ Analytics        6 │ │ WHO WROTE               7 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 902 GB in 7      │
  │ Improve          7 │ │▌● harbor               902 GB+  6.3 GB+   148 GB │ │ days, at least 128 GB a day            │
- │ Remote CI        · │ │ ● fastgate              411 GB   3.3 GB    51 GB │ │ Other days   Today 121 GB, 14 days     │
- │ Slop guard       · │ │ ● notebook               61 GB   1.3 GB   9.0 GB │ │              1,669 GB+                 │
- │                    │ │ ● lumen                  22 GB   956 MB   4.0 GB │ │ Folders      ! slot-4 31 GB unused for │
- │ Settings           │ │ ● docs-site             6.0 GB   500 MB   1.0 GB │ │              9 days, 3 more, 117 GB    │
- │ In force         8 │ ╰──────────────────────────────────────────────────╯ │              together                  │
- │ Global        !1 9 │ ╭ This disk ───────────────────────────────────────╮ │ By target    5 more, 902 GB+ together  │
- │ Project          · │ │   everything else    ~3,468 GB        —        — │ │ By worktree  3 more, 902 GB+ together  │
- │ Project local    · │ │   the whole disk      4,870 GB        —        — │ │                                        │
- │                    │ │                                                  │ │ Day     harbor  fastgate  Whole disk   │
- │ Help               │ │                                                  │ │ Sun     136 GB    214 GB      702 GB   │
+ │                    │ │ ● fastgate              411 GB   3.3 GB    51 GB │ │ Other days   Today 121 GB, 14 days     │
+ │ Remote CI        · │ │ ● notebook               61 GB   1.3 GB   9.0 GB │ │              1,669 GB+                 │
+ │ Slop guard       · │ │ ● lumen                  22 GB   956 MB   4.0 GB │ │ Folders      ! slot-4 31 GB unused for │
+ │                    │ │ ● docs-site             6.0 GB   500 MB   1.0 GB │ │              9 days, 3 more, 117 GB    │
+ │ Settings           │ ╰──────────────────────────────────────────────────╯ │              together                  │
+ │ In force         8 │ ╭ This disk ───────────────────────────────────────╮ │ By target    5 more, 902 GB+ together  │
+ │ Global        !1 9 │ │   everything else    ~3,468 GB        —        — │ │ By worktree  3 more, 902 GB+ together  │
+ │ Project          · │ │   the whole disk      4,870 GB        —        — │ │                                        │
+ │ Project local    · │ │                                                  │ │ Day     harbor  fastgate  Whole disk   │
+ │                    │ │                                                  │ │ Sun     136 GB    214 GB      702 GB   │
  │ Help             ? │ │                                                  │ │ Mon    154 GB+   241 GB+      811 GB   │
  │ Integrations     · │ │                                                  │ │ Tue     143 GB    223 GB      764 GB   │
  │                    │ │                                                  │ │ Wed    125 GB+   196 GB+      690 GB   │
@@ -86,9 +86,9 @@
  │ Project          · │ │   the whole disk      611 GB   4,870 GB  4,870 GB+         —         — │ │ Mon    154 GB+   241 GB+  █████━━━━━━━━━━━━━      811 GB │
  │ Project local    · │ │                                                                        │ │ Tue     143 GB    223 GB  █████━━━━━━━━━━━━       764 GB │
  │                    │ │                                                                        │ │ Wed    125 GB+   196 GB+  ████━━━━━━━━━━━         690 GB │
- │ Help               │ │                                                                        │ │ Thu    112 GB+   176 GB+  ████━━━━━━━━━━━         655 GB │
- │ Help             ? │ │                                                                        │ │ Fri     108 GB    170 GB  ████━━━━━━━━━━          637 GB │
- │ Integrations     · │ │                                                                        │ │ Today   121 GB    182 GB  ████━━━━━━━━━━          611 GB │
+ │ Help             ? │ │                                                                        │ │ Thu    112 GB+   176 GB+  ████━━━━━━━━━━━         655 GB │
+ │ Integrations     · │ │                                                                        │ │ Fri     108 GB    170 GB  ████━━━━━━━━━━          637 GB │
+ │                    │ │                                                                        │ │ Today   121 GB    182 GB  ████━━━━━━━━━━          611 GB │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
  │                    │ │                                                                        │ │                                                          │
@@ -125,16 +125,16 @@
  │▌Disk             5 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ Selected ──────────────────────────────╮
  │ Analytics        6 │ │ WHO WROTE               2 DAYS    A RUN  FOLDERS │ │ harbor wrote at least 18.2 GB in 2     │
  │ Improve          7 │ │▌● harbor              18.2 GB+  6.0 GB+   123 GB │ │ days, at least 9.1 GB a day            │
- │ Remote CI        · │ │ ● fastgate                0 GB        —  17.1 GB │ │ Other days   Today 9.6 GB+             │
- │ Slop guard       · │ ╰──────────────────────────────────────────────────╯ │ By target    api 18.2 GB+, web unknown │
- │                    │ ╭ This disk ───────────────────────────────────────╮ │ By worktree  slot-2 18.2 GB+           │
- │ Settings           │ │   everything else      unknown        —        — │ │ Folders      2 more, 123 GB together   │
- │ In force         8 │ │   the whole of nvme… 1,313 GB+        —        — │ │                                        │
- │ Global        !1 9 │ │                                                  │ │ Day     harbor  fastgate  █ fastgate   │
- │ Project          · │ │                                                  │ │ Tue          —         —               │
- │ Project local    · │ │                                                  │ │ Wed          —         —               │
- │                    │ │                                                  │ │ Thu          —         —               │
- │ Help               │ │                                                  │ │ Fri          —         —               │
+ │                    │ │ ● fastgate                0 GB        —  17.1 GB │ │ Other days   Today 9.6 GB+             │
+ │ Remote CI        · │ ╰──────────────────────────────────────────────────╯ │ By target    api 18.2 GB+, web unknown │
+ │ Slop guard       · │ ╭ This disk ───────────────────────────────────────╮ │ By worktree  slot-2 18.2 GB+           │
+ │                    │ │   everything else      unknown        —        — │ │ Folders      2 more, 123 GB together   │
+ │ Settings           │ │   the whole of nvme… 1,313 GB+        —        — │ │                                        │
+ │ In force         8 │ │                                                  │ │ Day     harbor  fastgate  █ fastgate   │
+ │ Global        !1 9 │ │                                                  │ │ Tue          —         —               │
+ │ Project          · │ │                                                  │ │ Wed          —         —               │
+ │ Project local    · │ │                                                  │ │ Thu          —         —               │
+ │                    │ │                                                  │ │ Fri          —         —               │
  │ Help             ? │ │                                                  │ │ Sat          —         —               │
  │ Integrations     · │ │                                                  │ │ Sun    8.6 GB+   8.6 GB+  ███████████  │
  │                    │ │                                                  │ │ Today  9.6 GB+   9.6 GB+  ████████████ │
@@ -266,16 +266,16 @@
  │▌Disk             5 │ ╭ Who wrote ───────────────────────────────────────╮ ╭ harbor wrote 121 GB today ─────────────╮
  │ Analytics        6 │ │ WHO WROTE            SINCE WED    A RUN  FOLDERS │ │ Other days   7 days 681 GB+, 14 days   │
  │ Improve          7 │ │▌● harbor                121 GB   6.3 GB   148 GB │ │              1,448 GB+                 │
- │ Remote CI        · │ │ ● fastgate               48 GB   2.6 GB    51 GB │ │ Folders      ! slot-4 31 GB unused for │
- │ Slop guard       · │ │ ● notebook              9.0 GB   1.5 GB   9.0 GB │ │              9 days, 3 more, 117 GB    │
- │                    │ │ ● lumen                 3.0 GB   750 MB   4.0 GB │ │              together                  │
- │ Settings           │ │ ● docs-site             1.0 GB   500 MB   1.0 GB │ │ By target    4 more, 121 GB together   │
- │ In force         8 │ ╰──────────────────────────────────────────────────╯ │ By worktree  3 more, 121 GB together   │
- │ Global        !1 9 │ ╭ This disk ───────────────────────────────────────╮ │                                        │
- │ Project          · │ │   everything else      unknown        —        — │ │ Day         harbor  fastgate    Disk   │
- │ Project local    · │ │   the whole disk        611 GB        —        — │ │ Sun         136 GB    214 GB  702 GB   │
- │                    │ │                                                  │ │ Mon        154 GB+   241 GB+  811 GB   │
- │ Help               │ │                                                  │ │ Tue         143 GB    223 GB  764 GB   │
+ │                    │ │ ● fastgate               48 GB   2.6 GB    51 GB │ │ Folders      ! slot-4 31 GB unused for │
+ │ Remote CI        · │ │ ● notebook              9.0 GB   1.5 GB   9.0 GB │ │              9 days, 3 more, 117 GB    │
+ │ Slop guard       · │ │ ● lumen                 3.0 GB   750 MB   4.0 GB │ │              together                  │
+ │                    │ │ ● docs-site             1.0 GB   500 MB   1.0 GB │ │ By target    4 more, 121 GB together   │
+ │ Settings           │ ╰──────────────────────────────────────────────────╯ │ By worktree  3 more, 121 GB together   │
+ │ In force         8 │ ╭ This disk ───────────────────────────────────────╮ │                                        │
+ │ Global        !1 9 │ │   everything else      unknown        —        — │ │ Day         harbor  fastgate    Disk   │
+ │ Project          · │ │   the whole disk        611 GB        —        — │ │ Sun         136 GB    214 GB  702 GB   │
+ │ Project local    · │ │                                                  │ │ Mon        154 GB+   241 GB+  811 GB   │
+ │                    │ │                                                  │ │ Tue         143 GB    223 GB  764 GB   │
  │ Help             ? │ │                                                  │ │ Wed        125 GB+   196 GB+  690 GB   │
  │ Integrations     · │ │                                                  │ │ Thu           0 GB      0 GB       —   │
  │                    │ │                                                  │ │ Fri           0 GB      0 GB       —   │

@@ -10,8 +10,8 @@ pub(crate) mod opened;
 pub(crate) mod over;
 pub(crate) mod table;
 
-use crate::app::App;
 use crate::app::mode::Mode;
+use crate::app::{App, Shown};
 use crate::cx::Cx;
 use crate::pages::{Detail, Room};
 use crate::theme::{Role, Theme};
@@ -89,7 +89,26 @@ fn body(app: &App, cx: &Cx<'_>, buf: &mut Buffer) {
     let (Some(body), Some(shown)) = (Body::of(app), &app.shown) else {
         return;
     };
-    if body.tiles.height > 0 {
+    let Some(sheet) = &body.sheet else {
+        return parts(app, cx, shown, &body, buf);
+    };
+    // The parts in view are drawn whole on a sheet of their own, and the window shows its lines.
+    let mut whole = Buffer::empty(body.drawn());
+    whole.set_style(whole.area, cx.theme.base());
+    parts(app, cx, shown, &body, &mut whole);
+    for at in sheet.window.positions() {
+        let from = (at.x, at.y + sheet.top);
+        if whole.area.contains(from.into()) {
+            buf[at] = whole[from].clone();
+        }
+    }
+    for at in sheet.thumb().into_iter().flat_map(Rect::positions) {
+        buf.set_span(at.x, at.y, &cx.theme.span(Role::Dim, "▐"), 1);
+    }
+}
+
+fn parts(app: &App, cx: &Cx<'_>, shown: &Shown, body: &Body, buf: &mut Buffer) {
+    if body.tiles.height > 0 && body.in_view(body.tiles) {
         bars::tiles(cx, shown.model.tiles(cx), buf, body.tiles);
     }
     if body.graph.height > 0
@@ -99,7 +118,7 @@ fn body(app: &App, cx: &Cx<'_>, buf: &mut Buffer) {
     {
         boxed(cx.theme, buf, body.graph, graph);
     }
-    table::draw(app, cx, &body, buf);
+    table::draw(app, cx, body, buf);
     if let Some(at) = app.selected().filter(|_| body.detail.height > 0) {
         let make = |room| shown.model.detail(cx, at, room);
         spilled(cx.theme, buf, body.detail, make);

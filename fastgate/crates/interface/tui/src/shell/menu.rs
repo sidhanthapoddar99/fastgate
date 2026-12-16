@@ -1,5 +1,4 @@
-//! The side menu: the pages in groups with their keys, the settings and the help each under a
-//! heading, a count beside a page where something needs a look, and the machine at its foot.
+//! The side menu: the pages in groups with their keys, the settings under a heading, a count beside a page where something needs a look, and the machine at its foot.
 
 mod here;
 mod machine;
@@ -26,7 +25,7 @@ pub(crate) enum Entry {
 }
 
 /// What goes on now; the numbers over time and what to do about them; what comes next; the
-/// settings; and the help. The last two stand under a heading.
+/// settings, under a heading; and the help.
 const GROUPS: [(Option<&str>, &[Entry]); 5] = [
     (
         None,
@@ -58,10 +57,7 @@ const GROUPS: [(Option<&str>, &[Entry]); 5] = [
             Entry::Page(Page::Local),
         ],
     ),
-    (
-        Some("Help"),
-        &[Entry::Help, Entry::Page(Page::Integrations)],
-    ),
+    (None, &[Entry::Help, Entry::Page(Page::Integrations)]),
 ];
 
 /// What the menu says when the mouse rests on a settings page that needs a project.
@@ -99,8 +95,8 @@ enum Spot {
 }
 
 /// Which groups have a blank line above them, and whether the headings fit. A short menu drops
-/// gaps first, those between groups without a heading before those above a heading, then the
-/// headings, so every entry and the machine still fit.
+/// gaps first, those around a group with a heading last, because the gap under it is what ends
+/// it, then the headings, so every entry and the machine still fit.
 fn room(inner: Rect) -> ([bool; GROUPS.len()], bool) {
     let count = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
     let entries = count(GROUPS.iter().map(|(_, g)| g.len()).sum());
@@ -111,8 +107,8 @@ fn room(inner: Rect) -> ([bool; GROUPS.len()], bool) {
     let headed = spare >= heads;
     let mut left = usize::from(spare.saturating_sub(if headed { heads } else { 0 }));
     let mut gaps = [false; GROUPS.len()];
-    let above_head = |n: &usize| GROUPS[*n].0.is_some();
-    let (first, then): (Vec<usize>, Vec<usize>) = (1..GROUPS.len()).partition(above_head);
+    let by_head = |n: &usize| GROUPS[*n].0.is_some() || GROUPS[*n - 1].0.is_some();
+    let (first, then): (Vec<usize>, Vec<usize>) = (1..GROUPS.len()).partition(by_head);
     for n in first.into_iter().chain(then) {
         if left == 0 {
             break;
