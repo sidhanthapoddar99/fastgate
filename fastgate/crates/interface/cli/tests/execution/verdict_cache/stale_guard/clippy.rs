@@ -25,6 +25,7 @@ runner = "command"
 command = ["true"]
 
 [target.clippy]
+boundary = "sources"
 runner = "clippy"
 rung = "lint"
 follows = ["test"]
@@ -32,6 +33,7 @@ timeout = "30s"
 version = "0.1.100"
 
 [target.rust-types]
+boundary = "sources"
 runner = "clippy"
 rung = "typecheck"
 follows = ["test"]

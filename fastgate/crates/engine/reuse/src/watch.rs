@@ -23,7 +23,11 @@ impl Watch {
         &[]
     }
 
-    pub fn start(_root: &std::path::Path, _paths: &[String]) -> Result<Self, String> {
+    pub fn observe(
+        _root: &std::path::Path,
+        _paths: &[String],
+        _ignored: &[std::path::PathBuf],
+    ) -> Result<Self, String> {
         Ok(Self)
     }
 
@@ -36,6 +40,11 @@ impl Watch {
 }
 
 impl Watch {
+    #[cfg(test)]
+    pub fn start(root: &std::path::Path, paths: &[String]) -> Result<Self, String> {
+        Self::observe(root, paths, &[])
+    }
+
     pub fn finish(self) -> Result<(), String> {
         self.finish_with(&Default::default())
     }

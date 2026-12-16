@@ -33,10 +33,11 @@ impl Fixture {
     pub(super) fn new() -> Self {
         let sample = Sample::new();
         let root = sample.dir.path();
+        // Cargo reads every member manifest when resolving this shared workspace.
         let mut config = String::new();
         for name in NAMES {
             config.push_str(&format!(
-                "[boundary.lane-{name}]\npaths = ['{name}/**', 'Cargo.toml', 'Cargo.lock']\n\
+                "[boundary.lane-{name}]\npaths = ['{name}/**', '*/Cargo.toml', 'Cargo.toml', 'Cargo.lock']\n\
                  [target.{name}]\nboundary = 'lane-{name}'\nrunner = 'rust'\npackages = ['{name}']\nlib = true\n\
                  budget = '30s'\ncache-inputs = 'declared'\n"
             ));

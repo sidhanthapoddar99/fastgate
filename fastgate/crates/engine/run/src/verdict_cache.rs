@@ -112,6 +112,8 @@ pub struct Run<'a> {
     checks: Checks,
     /// What to tell a person about the passes that did not hold or cannot be stored.
     wrong: Vec<Diagnostic>,
+    contracts: boundary::Contracts,
+    peers: BTreeMap<String, fastgate_workspace::boundary::Scope>,
     /// The targets whose matching pass is always run fresh to verify it.
     drawn: BTreeSet<String>,
     /// Starting snapshot digests captured before the run started any target, keyed by target name.
@@ -229,6 +231,8 @@ impl<'a> Run<'a> {
             shadow: run.shadow.then(shadow::Ledger::default),
             checks: Checks::One(decide::first_rate()),
             wrong: Vec::new(),
+            contracts: boundary::Contracts::new(run.loaded),
+            peers: BTreeMap::new(),
             drawn: BTreeSet::new(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,
@@ -507,9 +511,13 @@ impl<'a> Run<'a> {
             && target
                 .cases
                 .iter()
-                .any(|c| c.result.replayed != crate::Replay::No)
+                .any(|c| c.result.replayed == crate::Replay::Tool)
+            && target
+                .cases
+                .iter()
+                .any(|c| c.result.replayed == crate::Replay::No)
         {
-            return Ok("a replayed case supplied no evidence about boundary reads");
+            return Ok("the test tool replayed only part of this run");
         }
         let pass = self.proved_pass(target);
         let known = self.store.rewrites(&target.name);

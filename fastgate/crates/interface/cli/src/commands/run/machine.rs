@@ -442,6 +442,7 @@ pub(super) fn launch(
     if picked.targets.is_empty() {
         return look::finished(ctx, home, work, &answered, warnings);
     }
+    warnings.extend(answered.warnings.iter().cloned());
     // The run asks the queue once, for what its stored passes left.
     let work = &Work {
         picked: &picked,

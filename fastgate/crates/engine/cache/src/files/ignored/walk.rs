@@ -101,6 +101,16 @@ impl<'a> Walk<'a> {
     /// Takes what counts in a folder that Git named.
     pub(super) fn ignored_folder(&mut self, path: &str) -> Result<(), Stop> {
         let at = Path::new(path);
+        // A native build's own generated files are accounted for by the
+        // build facts. Do not traverse or observe its private state.
+        if self.globs.scoped()
+            && !self.wanted.programs
+            && !self.globs.below(path)
+            && !self.globs.named(path)
+            && self.look.root.join(path).join(".rustc_info.json").is_file()
+        {
+            return Ok(());
+        }
         let out = excluded(&self.look.exclude, at) && !self.globs.lifts(path, &self.look.exclude);
         if out || self.globs.made(path) {
             return self.omit(path);

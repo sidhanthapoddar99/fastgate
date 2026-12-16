@@ -24,6 +24,8 @@ pub struct Watch {
 enum Stamp {
     Folder(file::FileId),
     File(Identity),
+    // An excluded output can legitimately be rewritten during every run.
+    Output,
 }
 
 impl Stamp {
@@ -44,6 +46,7 @@ impl Stamp {
                 WatchFlags::ONLYDIR | WatchFlags::MOVE_SELF | WatchFlags::DELETE_SELF
             }
             Self::File(_) => WatchFlags::ALL_EVENTS,
+            Self::Output => WatchFlags::ACCESS | WatchFlags::CLOSE_NOWRITE,
         };
         // MASK_CREATE refuses two different names for one watch descriptor.
         events | WatchFlags::DONT_FOLLOW | WatchFlags::MASK_CREATE
@@ -55,7 +58,7 @@ impl Watch {
         &self.shallow
     }
 
-    pub fn start(root: &Path, paths: &[String]) -> Result<Self, String> {
+    pub fn observe(root: &Path, paths: &[String], ignored: &[PathBuf]) -> Result<Self, String> {
         if paths.len() > MAX_PATHS || fastgate_base::forbidden(root) {
             return Err("cannot watch this boundary list".into());
         }
@@ -86,6 +89,11 @@ impl Watch {
             }
             if path.is_dir() {
                 watch.add_tree(&path, name)?;
+            } else if ignored
+                .binary_search_by(|p| p.as_path().cmp(Path::new(name)))
+                .is_ok()
+            {
+                watch.output(&path, name, false)?;
             } else {
                 watch.add(&path, false, name)?;
             }
@@ -114,6 +122,9 @@ impl Watch {
     /// Check the paths before draining the queue so a change during verification counts too.
     pub fn finish_with(self, covered: &BTreeSet<PathBuf>) -> Result<(), String> {
         for (path, stamp) in self.names.values() {
+            if matches!(stamp, Stamp::Output) {
+                continue;
+            }
             let current = Stamp::read(path, matches!(stamp, Stamp::Folder(_)));
             if current.as_ref().ok() != Some(stamp) {
                 return Err(format!("boundary path `{}` changed", path.display()));
@@ -130,22 +141,30 @@ impl Watch {
                 Err(why) => return Err(format!("could not check boundary: {why}")),
                 Ok(event) => event,
             };
-            let known = self.names.get(&event.wd());
-            if !reads.contains(event.events())
-                || !known.is_some_and(|(path, _)| covered.contains(path))
+            // A parent can be opened by our own inventory of another lane.
+            // Only file opens contradict a declaration about file contents.
+            if event.events().contains(ReadFlags::ISDIR)
+                && (reads | ReadFlags::ISDIR).contains(event.events())
             {
-                if let Some((path, _)) = known
-                    && let Some(name) = event.file_name()
-                {
-                    use std::os::unix::ffi::OsStrExt;
-                    let leaf = path.join(std::ffi::OsStr::from_bytes(name.to_bytes()));
-                    return Err(format!(
-                        "ignored entry `{}` was opened or changed",
-                        leaf.display()
-                    ));
-                }
-                return Err(self.reason(event.wd(), event.events()));
+                continue;
             }
+            let Some((path, stamp)) = self.names.get(&event.wd()) else {
+                return Err(self.reason(event.wd(), event.events()));
+            };
+            if matches!(stamp, Stamp::Output) && event.events() == ReadFlags::IGNORED {
+                continue;
+            }
+            let leaf = event.file_name().map(|name| {
+                use std::os::unix::ffi::OsStrExt;
+                path.join(std::ffi::OsStr::from_bytes(name.to_bytes()))
+            });
+            if reads.contains(event.events()) && covered.contains(leaf.as_ref().unwrap_or(path)) {
+                continue;
+            }
+            if let Some(leaf) = leaf {
+                return Err(format!("ignored entry `{}` was read", leaf.display()));
+            }
+            return Err(self.reason(event.wd(), event.events()));
         }
         Err("too many events to verify the boundary".into())
     }

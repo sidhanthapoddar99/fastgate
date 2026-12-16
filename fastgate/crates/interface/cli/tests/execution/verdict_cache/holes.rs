@@ -197,7 +197,7 @@ fn a_run_says_which_ignored_file_keeps_it_from_reusing_a_pass() {
     let build = "rm -rf dist; mkdir -p dist/js; echo built > dist/js/app.js\n";
     project.write("note", &format!("{NOTE}{build}"));
     assert_eq!(told(&project.fresh("the first build")), None);
-    assert_eq!(told(&project.fresh_once("the same build")), None);
+    assert_eq!(told(&project.reused("the same build")), None);
 }
 
 /// Such as a test of a file watcher, which edits a fixture and puts it back.

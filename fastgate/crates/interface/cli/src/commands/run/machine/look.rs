@@ -123,7 +123,9 @@ pub(in crate::commands::run) fn finished(
     merge(answered, work.selection, &dir, (&mut report, &mut notes))?;
     let (outcome, row) = work.reused_outcome(home, (&dir, work.run_id), &report, &notes);
     tell(ctx, work, answered);
-    let mut outcome = outcome.diagnostics(warnings);
+    let mut outcome = outcome
+        .diagnostics(warnings)
+        .diagnostics(answered.warnings.clone());
     if super::graph(work).is_some() {
         outcome = outcome.no_next();
     }

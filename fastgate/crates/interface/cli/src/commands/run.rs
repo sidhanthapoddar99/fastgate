@@ -1039,6 +1039,7 @@ fn targets(
     if let Some(verdicts) = verdicts.as_mut()
         && let Some(job) = run.job
     {
+        verdicts.parallel_lanes(&job.selection, &job.target);
         if job.sample {
             verdicts.sample_every_match();
         }

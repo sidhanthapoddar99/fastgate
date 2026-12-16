@@ -8,19 +8,23 @@ impl Watch {
     pub(super) fn add_tree(&mut self, root: &Path, name: &str) -> Result<(), String> {
         let Some(branches) = branches(root, name)? else {
             self.shallow.push(name.to_owned());
-            return self.branch(root, name);
+            return self.output(root, name, true);
         };
         for path in branches {
-            self.branch(&path, name)?;
+            self.output(&path, name, true)?;
         }
         Ok(())
     }
 
     // A watch on a folder sees its immediate children, including future files.
     // Enumerate before installing watches so our own walk cannot veto a pass.
-    fn branch(&mut self, path: &Path, name: &str) -> Result<(), String> {
-        let stamp = Stamp::read(path, true)?;
-        let flags = stamp.flags() | WatchFlags::OPEN | WatchFlags::ACCESS;
+    pub(super) fn output(&mut self, path: &Path, name: &str, folder: bool) -> Result<(), String> {
+        Stamp::read(path, folder)?;
+        let stamp = Stamp::Output;
+        let mut flags = stamp.flags();
+        if folder {
+            flags |= WatchFlags::ONLYDIR;
+        }
         let id = inotify::add_watch(&self.fd, path, flags)
             .map_err(|why| format!("cannot watch ignored folder `{name}`: {why}"))?;
         if self.names.insert(id, (path.to_owned(), stamp)).is_some() {

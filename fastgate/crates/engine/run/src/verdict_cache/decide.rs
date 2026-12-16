@@ -575,12 +575,7 @@ impl<'a> Run<'a> {
             note,
         } = looked;
         pending.sampled = sampled;
-        if !pending.before.omitted.is_empty() {
-            pending.watch = Some(fastgate_reuse::watch::Watch::start(
-                pending.before.files.root(),
-                &pending.before.omitted,
-            ));
-        }
+        self.watch_omissions(&mut pending);
         self.decisions
             .insert(target.clone(), (Some(pending.key.clone()), note));
         self.pending.insert(target, pending);

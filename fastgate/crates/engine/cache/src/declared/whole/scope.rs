@@ -30,7 +30,20 @@ impl RunInputs {
         }
         let files = &whole.kept.files;
         let lane = Lane::new(request, target, files.root(), &self.stamps)?;
-        let (kept, omitted) = lane.partition(files)?;
+        let (kept, mut omitted) = lane.partition(files)?;
+        // A tool can stamp a Git-ignored path directly, even though the
+        // ignored walk does not visit that file. Count its bytes once.
+        for path in whole
+            .uncovered()
+            .iter()
+            .filter(|path| !lane.stamped.contains(*path))
+        {
+            let name = fastgate_base::path::slashes(path)
+                .ok_or_else(|| refusal("a boundary path is not UTF-8"))?;
+            omitted.push(name);
+        }
+        omitted.sort_unstable();
+        omitted.dedup();
         whole.apply(kept)?;
         Ok(omitted)
     }

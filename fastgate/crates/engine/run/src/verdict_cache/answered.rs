@@ -21,6 +21,9 @@ pub type Asked = (String, BTreeMap<String, String>, Vec<String>);
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Answered {
+    /// Already rendered by the starter, never sent to a worker.
+    #[serde(skip)]
+    pub warnings: Vec<fastgate_diag::Diagnostic>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub passes: BTreeMap<String, Answer>,
     /// The targets drawn for a verification sample: each runs fresh, however often it is decided.
@@ -79,6 +82,7 @@ impl Run<'_> {
         let at = unix_now();
         self.draw_test_samples();
         let decided = self.decide_all(asked);
+        let warnings = std::mem::take(&mut self.wrong);
         let mut notes = self.keep_reused();
         let passes = decided.reused.into_iter().filter_map(|(name, found)| {
             let (pass, skipped) = found;
@@ -93,6 +97,7 @@ impl Run<'_> {
             ))
         });
         Answered {
+            warnings,
             passes: passes.collect(),
             sampled: decided.sampled,
             at,
@@ -232,6 +237,7 @@ mod tests {
             },
         };
         Answered {
+            warnings: Vec::new(),
             passes: names.iter().map(|n| (n.clone(), answer.clone())).collect(),
             sampled: BTreeSet::new(),
             at: None,

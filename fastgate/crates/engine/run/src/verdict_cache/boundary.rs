@@ -3,8 +3,7 @@
 
 use super::{Pending, Run, snapshot::Snapshot};
 use crate::session::TargetReport;
-use fastgate_base::env::{MEMORY_ENV, THREADS_ENV, TOOL_WIDTH_ENV_NAMES};
-use fastgate_cache::{Unkeyable, declared::RunInputs};
+use fastgate_cache::Unkeyable;
 use fastgate_diag::{
     Diagnostic,
     codes::config::{BOUNDARY_READ, UNWATCHED_FOLDER},
@@ -12,58 +11,60 @@ use fastgate_diag::{
 use fastgate_workspace::{config::Loaded, git::Repo};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
-/// Only the bytes that were actually loaded can be compared to the Git blob.
-/// Local layers and flags may tune settings, never change lane ownership.
-pub(super) fn committed(loaded: &Loaded, repo: &Repo, target: &str) -> Result<(), Unkeyable> {
-    const LIMIT: usize = 16 << 20;
-    for layer in &loaded.layers {
-        let scopes = ["boundary", "include", "ignore"]
-            .iter()
-            .any(|key| layer.tree.at(&[key]).is_some());
-        let assigns = ["boundary", "reads"]
-            .iter()
-            .any(|key| layer.tree.at(&["target", target, key]).is_some());
-        if !scopes && !assigns && layer.file.as_ref() != Some(&loaded.file) {
-            continue;
-        }
-        let why = || Unkeyable("boundary paths and reads must be committed in the project".into());
-        let path = layer.file.as_ref().ok_or_else(why)?;
-        let own = path.strip_prefix(&loaded.root).map_err(|_| why())?;
-        let relative = fastgate_base::path::slashes(own).ok_or_else(why)?;
-        let bytes = repo.committed_file(&relative, LIMIT).map_err(Unkeyable)?;
-        if fastgate_base::fs::regular::read(path, LIMIT).ok().flatten() != Some(bytes) {
-            return Err(Unkeyable(format!(
-                "commit `{relative}` before relying on its boundaries"
-            )));
-        }
+/// A loaded layer can supply several targets. Verify the exact bytes
+/// parsed by the loader once, sharing the answer across snapshot workers.
+pub(super) struct Contracts(BTreeMap<PathBuf, OnceLock<Result<(), Unkeyable>>>);
+
+impl Contracts {
+    pub(super) fn new(loaded: &Loaded) -> Self {
+        Self(
+            loaded
+                .layers
+                .iter()
+                .filter_map(|layer| Some((layer.file.clone()?, OnceLock::new())))
+                .collect(),
+        )
     }
-    Ok(())
-}
 
-pub(super) fn grants(
-    env: &BTreeMap<String, String>,
-) -> impl Iterator<Item = (String, String)> + '_ {
-    TOOL_WIDTH_ENV_NAMES
-        .into_iter()
-        .chain([THREADS_ENV, MEMORY_ENV])
-        .filter_map(|k| Some((format!("grant {k}"), env.get(k)?.clone())))
-}
-
-pub(super) fn omitted(
-    inputs: &RunInputs,
-    mut paths: Vec<String>,
-) -> Result<Vec<String>, Unkeyable> {
-    if let Some(whole) = inputs.whole() {
-        for path in whole.uncovered() {
-            let name = fastgate_base::path::slashes(path)
-                .ok_or_else(|| Unkeyable("a boundary path is not UTF-8".into()))?;
-            paths.push(name);
+    pub(super) fn check(
+        &self,
+        loaded: &Loaded,
+        repo: &Repo,
+        target: &str,
+    ) -> Result<(), Unkeyable> {
+        for layer in &loaded.layers {
+            let scopes = ["boundary", "include", "ignore"]
+                .iter()
+                .any(|key| layer.tree.at(&[key]).is_some());
+            let assigns = ["boundary", "reads"]
+                .iter()
+                .any(|key| layer.tree.at(&["target", target, key]).is_some());
+            if !scopes && !assigns && layer.file.as_ref() != Some(&loaded.file) {
+                continue;
+            }
+            let why =
+                || Unkeyable("boundary paths and reads must be committed in the project".into());
+            let path = layer.file.as_ref().ok_or_else(why)?;
+            self.0[path]
+                .get_or_init(|| {
+                    let own = path.strip_prefix(&loaded.root).map_err(|_| why())?;
+                    let relative = fastgate_base::path::slashes(own).ok_or_else(why)?;
+                    let bytes = repo
+                        .committed_file(&relative, 16 << 20)
+                        .map_err(Unkeyable)?;
+                    if loaded.loaded_bytes(path) != Some(bytes.as_slice()) {
+                        return Err(Unkeyable(format!(
+                            "commit `{relative}` before relying on its boundaries"
+                        )));
+                    }
+                    Ok(())
+                })
+                .clone()?;
         }
+        Ok(())
     }
-    paths.sort_unstable();
-    paths.dedup();
-    Ok(paths)
 }
 
 /// A compiler-proved file already contributes its bytes through the independent
@@ -88,6 +89,47 @@ pub fn platform_warning(loaded: &Loaded) -> Option<Diagnostic> {
 }
 
 impl Run<'_> {
+    /// Kernel watches have no process attribution. A worker can observe the
+    /// compiler and tests of its peers, so only opens outside all their lanes
+    /// are attributable. Each target keeps its own input key.
+    pub fn parallel_lanes(&mut self, selection: &[String], own: &str) {
+        for name in selection.iter().filter(|name| name.as_str() != own) {
+            if let Ok(scope) = fastgate_workspace::boundary::Scope::new(&self.loaded.project, name)
+            {
+                self.peers.insert(name.clone(), scope);
+            }
+        }
+    }
+
+    pub(super) fn watch_omissions(&self, pending: &mut Pending) {
+        let mut names = pending.before.omitted.clone();
+        if !self.peers.is_empty() {
+            let prefix = &self.place.repo.prefix;
+            names.retain(|path| {
+                let Some(relative) = path.strip_prefix(prefix) else {
+                    return true;
+                };
+                !self.peers.values().any(|scope| scope.matches(relative))
+                    && !self
+                        .loaded
+                        .compiled
+                        .read_hits(relative)
+                        .any(|(name, _)| self.peers.contains_key(name))
+            });
+        }
+        if !names.is_empty() {
+            pending.watch = Some(fastgate_reuse::watch::Watch::observe(
+                pending.before.files.root(),
+                &names,
+                pending
+                    .before
+                    .inputs
+                    .whole()
+                    .map_or(&[], |whole| whole.uncovered()),
+            ));
+        }
+    }
+
     pub(super) fn warn_platform_once(&mut self) {
         if let Some(warning) = platform_warning(self.loaded)
             && self.store.first_watch_notice(&self.loaded.root)
@@ -143,8 +185,18 @@ impl Run<'_> {
         if let Ok(active) = &watch {
             self.warn_shallow(active.unwatched());
         }
-        let result =
-            watch.and_then(|watch| watch.finish_with(&compiled(&self.loaded.root, target)?));
+        let result = watch.and_then(|watch| {
+            let mut covered = compiled(&self.loaded.root, target)?;
+            covered.extend(
+                pending
+                    .before
+                    .inputs
+                    .stamps()
+                    .iter()
+                    .map(|stamp| self.loaded.root.join(stamp.key().0)),
+            );
+            watch.finish_with(&covered)
+        });
         let why = result.err()?;
         let dropped = self.store.forget_verdicts(&target.name);
         let why = match dropped {

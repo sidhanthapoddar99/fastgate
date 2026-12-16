@@ -150,7 +150,10 @@ fn the_same_edit_a_second_time_starts_nothing() {
     let first = project.run(&CHANGED, &["alpha"]);
     assert_eq!(target(&first, "t")["rust_build"], "alone", "{first}");
     assert!(why(&first).contains("no matching verified pass of the packages"));
-    assert!(why(&first).ends_with("a verified pass of that part alone was stored"));
+    assert!(
+        why(&first).ends_with("a verified pass of that part alone was stored"),
+        "{first}"
+    );
     let second = project.reused(&CHANGED, ALPHA);
     assert_eq!(target(&second, "t")["reused"]["passed"], 1, "{second}");
 

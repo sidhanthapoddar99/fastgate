@@ -140,6 +140,7 @@ pub(super) struct Reader<'a> {
     checked: &'a BTreeMap<String, Check>,
     /// The project's reads table, when it has one that could be read.
     reads: Option<&'a Table>,
+    contracts: &'a super::boundary::Contracts,
     repo: &'a fastgate_workspace::git::Repo,
 }
 
@@ -152,6 +153,7 @@ impl<'a> Run<'a> {
             configs: &self.configs,
             above: &self.above,
             checked: &self.checked,
+            contracts: &self.contracts,
             repo: &self.place.repo,
             reads: self.reads.as_ref().ok().and_then(Option::as_ref),
         }
@@ -193,7 +195,7 @@ impl Reader<'_> {
             python,
             ignored,
             promised,
-            unlisted,
+            unlisted: _,
             warning,
         } = match check {
             Some(check) => check.inputs.clone(),
@@ -207,16 +209,15 @@ impl Reader<'_> {
         let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
         let table = self.reads.filter(|_| check.is_none() && auto);
         let kind = (&run.kind, &ignored, promised.as_slice());
+        // A table can add reads, never remove lane inputs. An unavailable
+        // optional package graph therefore cannot weaken the boundary.
+        // Required build and doctest scans already returned errors above.
         let spoken = table.and_then(|table| table_reads(table, target, kind));
         if let Some(read) = spoken {
             counted(read, loaded, (&mut beside, &mut facts))?;
         }
         if check.is_none() {
-            super::boundary::committed(loaded, self.repo, target)?;
-            if let Some(why) = unlisted {
-                return Err(Unkeyable(why));
-            }
-            facts.extend(super::boundary::grants(launched));
+            self.contracts.check(loaded, self.repo, target)?;
             if run.kind.suite().is_some()
                 && let Some(extra) =
                     super::suites::inputs(run, listing, environment, python.as_deref())
@@ -286,8 +287,7 @@ impl Reader<'_> {
         let omitted = if check.is_some() {
             Vec::new()
         } else {
-            let paths = inputs.scope_to_boundary(&request, target)?;
-            super::boundary::omitted(&inputs, paths)?
+            inputs.scope_to_boundary(&request, target)?
         };
         Ok(Snapshot {
             warning,

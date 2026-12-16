@@ -7,11 +7,16 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// A passing and a failing command target, so `run` shows both verdicts.
-const TARGETS: &str = r#"[target.pass]
+const TARGETS: &str = r#"
+[boundary.fixture]
+paths = ['**']
+[target.pass]
+boundary = 'fixture'
 runner = "command"
 command = ["true"]
 
 [target.fail]
+boundary = 'fixture'
 runner = "command"
 command = ["/bin/sh", "-c", "echo out; echo err >&2; exit 1"]
 "#;
@@ -33,7 +38,7 @@ fn with_targets(sample: Sample) -> Sample {
 
 fn with_config(sample: Sample, config: &str) -> Sample {
     let root = sample.dir.path();
-    crate::common::write_project(root.join("fastgate.toml"), config).expect("fixture config");
+    fs::write(root.join("fastgate.toml"), config).expect("fixture config");
     git(root, &["commit", "-qam", "two targets"]);
     sample
 }

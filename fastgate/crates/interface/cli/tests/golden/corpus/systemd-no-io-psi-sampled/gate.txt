@@ -235,12 +235,9 @@ exit: Some(0)
         "summary": {
           "file": "<project>/fastgate.toml",
           "targets": 3,
-          "groups": 0,
+          "groups": 1,
           "rules": 1
         },
-        "hints": [
-          "a change to 2 of the 8 tracked files runs every default target, because no rule matches them; a `[[rule]]` with `paths` and `ignore = true` leaves out files no test reads"
-        ],
         "diagnostics": [],
         "next": [
           "fastgate config show"
@@ -507,12 +504,9 @@ exit: Some(0)
         "summary": {
           "file": "<project>/fastgate.toml",
           "targets": 3,
-          "groups": 0,
+          "groups": 1,
           "rules": 1
         },
-        "hints": [
-          "a change to 2 of the 8 tracked files runs every default target, because no rule matches them; a `[[rule]]` with `paths` and `ignore = true` leaves out files no test reads"
-        ],
         "diagnostics": [],
         "next": [
           "fastgate config show"

@@ -162,6 +162,11 @@ pub struct Loaded {
 }
 
 impl Loaded {
+    /// The original contents of a configuration file, before merging and overrides.
+    pub fn loaded_bytes(&self, path: &Path) -> Option<&[u8]> {
+        self.contents.get(path)?.as_deref().map(str::as_bytes)
+    }
+
     pub fn show_insights(&self) -> bool {
         self.config.show_insights
     }
