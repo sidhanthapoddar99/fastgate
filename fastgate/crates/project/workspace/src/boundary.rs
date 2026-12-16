@@ -27,6 +27,7 @@ pub fn paths(project: &ProjectFile, target: &str) -> Vec<String> {
         .unwrap_or_default()
         .into_iter()
         .flat_map(|boundary| &boundary.paths)
+        .filter(|path| !path.value.starts_with('!'))
         .map(|path| path.value.clone())
         .collect()
 }
@@ -62,25 +63,43 @@ fn dependencies<'a>(
 pub struct Owners {
     set: GlobSet,
     names: Vec<String>,
+    /// The `!` entries of each boundary's `paths`, which take a path back from that boundary.
+    taken_back: GlobSet,
+    back_names: Vec<String>,
 }
 
 impl Owners {
     pub fn new(project: &ProjectFile) -> Result<Self, String> {
-        let mut builder = GlobSetBuilder::new();
-        let mut names = Vec::new();
+        let (mut builder, mut back) = (GlobSetBuilder::new(), GlobSetBuilder::new());
+        let (mut names, mut back_names) = (Vec::new(), Vec::new());
         for (name, boundary) in &project.boundary {
             for path in &boundary.value.paths {
-                builder.add(project_glob(&path.value)?);
-                names.push(name.clone());
+                if let Some(taken) = path.value.strip_prefix('!') {
+                    back.add(project_glob(taken)?);
+                    back_names.push(name.clone());
+                } else {
+                    builder.add(project_glob(&path.value)?);
+                    names.push(name.clone());
+                }
             }
         }
         let set = builder.build().map_err(|why| why.to_string())?;
-        Ok(Self { set, names })
+        let taken_back = back.build().map_err(|why| why.to_string())?;
+        Ok(Self {
+            set,
+            names,
+            taken_back,
+            back_names,
+        })
     }
 
-    /// Whether at least one boundary covers a path, without allocating a list of names.
+    /// Whether at least one boundary covers a path, without allocating a list of names when no
+    /// boundary takes a path back.
     pub fn owns(&self, path: &str) -> bool {
-        self.set.is_match(path)
+        match self.taken_back.is_empty() {
+            true => self.set.is_match(path),
+            false => !self.owners(path).is_empty(),
+        }
     }
 
     /// All boundaries owning a path before ignore and include settings are applied.
@@ -91,6 +110,10 @@ impl Owners {
             .into_iter()
             .map(|i| self.names[i].clone())
             .collect();
+        if !self.taken_back.is_empty() {
+            let back = self.taken_back.matches(path);
+            names.retain(|name| !back.iter().any(|&i| self.back_names[i] == *name));
+        }
         names.sort_unstable();
         names.dedup();
         names
@@ -107,5 +130,7 @@ impl Owners {
     }
 }
 
+#[cfg(test)]
+mod docs_tests;
 #[cfg(test)]
 mod tests;

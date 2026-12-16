@@ -3,6 +3,8 @@
 mod absent;
 #[cfg(target_os = "linux")]
 mod boundaries;
+#[cfg(unix)]
+mod boundary_settings;
 mod cache_names;
 mod containers;
 mod coordinator;

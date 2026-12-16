@@ -29,6 +29,7 @@ fn rewrites(tree: &Node, faults: &mut Vec<Diagnostic>) {
 fn boundary_paths(tree: &Node, faults: &mut Vec<Diagnostic>) {
     for key in ["include", "ignore"] {
         if let Some(node) = tree.at(&[key]) {
+            no_taking_back(node, key, faults);
             list(node, key, Kind::Glob, faults);
         }
     }
@@ -47,7 +48,61 @@ fn boundary_paths(tree: &Node, faults: &mut Vec<Diagnostic>) {
                         .place(Diagnostic::error(&codes::config::BOUNDARY_BAD, why), &key),
                 );
             }
+            taken_back_last(node, &key, faults);
             list(node, &key, Kind::Glob, faults);
+        }
+    }
+}
+
+/// The project's own `include` and `ignore` join every boundary's lists ahead of them, so a `!`
+/// entry there could stand before a plain one; such an entry goes in a boundary's list.
+fn no_taking_back(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
+    each_glob(
+        node,
+        key,
+        |item, at, glob| {
+            glob.starts_with('!').then(|| {
+                let why = "a `!` entry takes paths back only in a boundary's own list";
+                item.source
+                    .place(Diagnostic::error(&codes::config::BAD_VALUE, why), at)
+            })
+        },
+        faults,
+    );
+}
+
+/// A `!` entry takes back what the entries before it matched, and the lists keep no order, so
+/// every `!` entry must come after the plain ones.
+fn taken_back_last(node: &Node, key: &str, faults: &mut Vec<Diagnostic>) {
+    let mut seen = false;
+    each_glob(
+        node,
+        key,
+        |item, at, glob| {
+            let negated = glob.starts_with('!');
+            seen |= negated;
+            (seen && !negated).then(|| {
+            let why = format!("`{glob}` comes after a `!` entry; write every `!` entry after the entries it takes back");
+            item.source.place(Diagnostic::error(&codes::config::BAD_VALUE, why), at)
+        })
+        },
+        faults,
+    );
+}
+
+fn each_glob(
+    node: &Node,
+    key: &str,
+    mut fault: impl FnMut(&Node, &str, &str) -> Option<Diagnostic>,
+    faults: &mut Vec<Diagnostic>,
+) {
+    let Value::Array(items) = &node.value else {
+        return;
+    };
+    for (index, item) in items.iter().enumerate() {
+        if let Value::String(glob) = &item.value {
+            let at = join_index(key, item.local_index.unwrap_or(index));
+            faults.extend(fault(item, &at, glob));
         }
     }
 }
@@ -173,6 +228,7 @@ fn check_value(node: &Node, key: &str, kind: Kind, faults: &mut Vec<Diagnostic>)
 
 fn syntax(text: &str, kind: Kind) -> Result<(), String> {
     if matches!(kind, Kind::Glob) {
+        let text = text.strip_prefix('!').unwrap_or(text);
         if text.contains(char::is_control)
             || text.contains("//")
             || text.ends_with('/')

@@ -38,82 +38,87 @@ fn nothing_left_to_watch_plans_nothing() {
     assert!(matches!(watch, Watch::Idle));
 }
 
-/// A name of the shared list of caches, a tool's root and a name `[cache] exclude` takes out are
-/// outputs, so no watch plans them. Every other ignored entry is planned.
-#[cfg(target_os = "linux")]
-#[test]
-fn caches_tool_roots_and_excluded_names_are_never_watched() {
-    let (_dir, root) = top();
-    let outputs = outputs(&root, &[root.join("web/build")], &["scratch"]);
-    let left_out = [".cache", "web/.pytest_cache", "web/build/x", "web/scratch"];
-    let kept = [
-        "web/dist",
-        "web/builder",
-        ".cachefile",
-        ".fastgate-settings",
-    ];
-    let entries = match planned(&root, &[left_out, kept].concat(), &outputs) {
-        Watch::Planned(plan) => plan.entries,
-        _ => Vec::new(),
-    };
-    let kept: Vec<PathBuf> = kept.iter().map(|entry| root.join(entry)).collect();
-    assert_eq!(entries, kept);
-}
-
-/// A target watches only the ignored entries under its own lane and the lanes it uses, never
-/// another boundary's, and nothing outside the project in a subfolder of the checkout.
-#[cfg(target_os = "linux")]
-#[test]
-fn a_target_watches_only_ignored_entries_in_its_reach() {
+/// What a plan holds, which only a host that can watch plans at all.
+#[cfg(all(test, target_os = "linux"))]
+mod plans {
+    use super::{Reach, Watch, outputs, planned, top};
     use fastgate_workspace::config::load::{Find, LoadOptions, load};
-    let dir = tempfile::tempdir().unwrap();
-    let file = dir.path().join("fastgate.toml");
-    let text = "[boundary.shared]\npaths=['lib/**']\n[boundary.a]\npaths=['a/**','top.log']\nuses=['shared']\n\
-                [boundary.b]\npaths=['b/**']\n[target.ta]\nboundary='a'\nrunner='go'\n\
-                [target.tb]\nboundary='b'\nrunner='go'\n";
-    std::fs::write(&file, text).unwrap();
-    let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
-    let uncovered: Vec<PathBuf> = [
-        "proj/a/dist",
-        "proj/a/run.log",
-        "proj/b/dist",
-        "proj/b/run.log",
-        "proj/lib/gen",
-        "proj/top.log",
-        "proj/other.log",
-        "elsewhere/a/dist",
-    ]
-    .iter()
-    .map(PathBuf::from)
-    .collect();
-    let plan = |target: &str| {
-        let reach = Reach::of(&loaded.project, "proj/", target);
-        let none = outputs(Path::new("/top"), &[], &[]);
-        match Watch::plan(Path::new("/top"), &uncovered, &none, &reach) {
+    use std::path::{Path, PathBuf};
+
+    /// A name of the shared list of caches, a tool's root and a name `[cache] exclude` takes out are
+    /// outputs, so no watch plans them. Every other ignored entry is planned.
+    #[test]
+    fn caches_tool_roots_and_excluded_names_are_never_watched() {
+        let (_dir, root) = top();
+        let outputs = outputs(&root, &[root.join("web/build")], &["scratch"]);
+        let left_out = [".cache", "web/.pytest_cache", "web/build/x", "web/scratch"];
+        let kept = [
+            "web/dist",
+            "web/builder",
+            ".cachefile",
+            ".fastgate-settings",
+        ];
+        let entries = match planned(&root, &[left_out, kept].concat(), &outputs) {
             Watch::Planned(plan) => plan.entries,
             _ => Vec::new(),
-        }
-    };
-    let under = |paths: &[&str]| {
-        paths
-            .iter()
-            .map(|p| Path::new("/top").join(p))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        plan("ta"),
-        under(&[
+        };
+        let kept: Vec<PathBuf> = kept.iter().map(|entry| root.join(entry)).collect();
+        assert_eq!(entries, kept);
+    }
+
+    /// A target watches only the ignored entries under its own lane and the lanes it uses, never
+    /// another boundary's, and nothing outside the project in a subfolder of the checkout.
+    #[test]
+    fn a_target_watches_only_ignored_entries_in_its_reach() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("fastgate.toml");
+        let text = "[boundary.shared]\npaths=['lib/**']\n[boundary.a]\npaths=['a/**','top.log']\nuses=['shared']\n\
+                    [boundary.b]\npaths=['b/**']\n[target.ta]\nboundary='a'\nrunner='go'\n\
+                    [target.tb]\nboundary='b'\nrunner='go'\n";
+        std::fs::write(&file, text).unwrap();
+        let loaded = load(&LoadOptions::files_only(Find::File(file))).unwrap();
+        let uncovered: Vec<PathBuf> = [
             "proj/a/dist",
             "proj/a/run.log",
+            "proj/b/dist",
+            "proj/b/run.log",
             "proj/lib/gen",
-            "proj/top.log"
-        ])
-    );
-    assert_eq!(plan("tb"), under(&["proj/b/dist", "proj/b/run.log"]));
+            "proj/top.log",
+            "proj/other.log",
+            "elsewhere/a/dist",
+        ]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+        let plan = |target: &str| {
+            let reach = Reach::of(&loaded.project, "proj/", target);
+            let none = outputs(Path::new("/top"), &[], &[]);
+            match Watch::plan(Path::new("/top"), &uncovered, &none, &reach) {
+                Watch::Planned(plan) => plan.entries,
+                _ => Vec::new(),
+            }
+        };
+        let under = |paths: &[&str]| {
+            paths
+                .iter()
+                .map(|p| Path::new("/top").join(p))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            plan("ta"),
+            under(&[
+                "proj/a/dist",
+                "proj/a/run.log",
+                "proj/lib/gen",
+                "proj/top.log"
+            ])
+        );
+        assert_eq!(plan("tb"), under(&["proj/b/dist", "proj/b/run.log"]));
+    }
 }
 
 /// Moves that start a real watch, which only Linux has.
-#[cfg(target_os = "linux")]
+#[cfg(all(test, target_os = "linux"))]
 mod moves {
     use super::super::Moment;
     use super::{Watch, outputs, planned};

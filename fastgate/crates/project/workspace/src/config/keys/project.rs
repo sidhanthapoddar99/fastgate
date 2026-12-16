@@ -4,6 +4,7 @@
 
 use crate::config::de::Sourced;
 use crate::config::keys::beta::BetaSection;
+use crate::config::keys::boundaries::BoundariesSection;
 use crate::config::keys::reuse::Reuse;
 use crate::config::keys::share_builds::ShareBuilds;
 use crate::config::keys::skip::SkipDef;
@@ -100,6 +101,9 @@ pub struct ProjectFile {
     /// Project-relative globs that override the built-in and configured ignore lists.
     #[serde(default)]
     pub include: Vec<Sourced<String>>,
+    /// Settings every boundary inherits, such as `docs`. It names no paths.
+    #[serde(default)]
+    pub boundaries: BoundariesSection,
     /// Named sets of project paths, defaults and dependencies.
     #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}, "minProperties" = 1)))]
     pub boundary: BTreeMap<String, Sourced<BoundaryDef>>,
@@ -199,6 +203,7 @@ pub const PROJECT_KEYS: &[&str] = &[
     "go",
     "ignore",
     "include",
+    "boundaries",
     "boundary",
     "warnings",
     "rule",

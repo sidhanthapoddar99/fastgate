@@ -175,7 +175,7 @@ fn literal_includes(loaded: &Loaded, tracked: &[String], owners: &Owners, forced
     for (name, lane) in &project.boundary {
         for pattern in project.include.iter().chain(&lane.value.include) {
             let path = &pattern.value;
-            if !path.contains(['*', '?', '[', '{', '\\'])
+            if !path.contains(['*', '?', '[', '{', '\\', '!'])
                 && default_ignored(path)
                 && tracked.binary_search(path).is_err()
                 && owners.owners(path).contains(name)

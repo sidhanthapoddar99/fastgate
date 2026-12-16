@@ -8,12 +8,17 @@
 # Set each `version` to the exact version installed in that project. Each unit checks the changes
 # of the target it `follows`.
 
+[boundaries]                 # Settings every boundary inherits.
+docs = "exclude"            # Markdown, docs/ and README are no test input.
+
 # Both applications read the schema. Each boundary can include the same paths.
 [boundary.frontend]
 paths = ["apps/web/**", "schema/**", ".mise.toml", "fastgate.toml", ".fastgate/**"]
 
+# The backend keeps its lists in `.fastgate/boundaries/backend/settings`.
 [boundary.backend]
-paths = ["services/api/**", "schema/**", ".mise.toml", "fastgate.toml", ".fastgate/**"]
+paths = "fastgate.file"
+ignore = "fastgate.file"
 
 [target.web]
 boundary = "frontend"
