@@ -419,3 +419,5 @@ fastgate removes variables that belong to one terminal or login session, because
 | set a variable for one target | `env` on the target. It always wins |
 
 A variable in `pass-env` counts for reuse, so another value makes the target run again.
+
+fastgate starts Cargo with `MISE_AUTO_INSTALL=0`, `MISE_NOT_FOUND_AUTO_INSTALL=0` and `RUSTUP_AUTO_INSTALL=0`, so a pinned toolchain is never installed. Cargo passes them on, so a Rust target's build scripts, rustdoc and doctests see them in either mode, whatever the shell sets. The test programs that fastgate starts itself, and every other runner's tests, do not get them.

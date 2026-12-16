@@ -38,7 +38,12 @@ fn is_allowed_rust_case(name: &str) -> bool {
 fn is_allowed_rust_doctest(name: &str) -> bool {
     // `cargo test --doc` runs through rustup and cargo, which synthesize package metadata,
     // rustup's recursion counter, and cargo's probed TLS certificate paths for the doctest child.
+    // fastgate starts Cargo with the version managers' installs turned off, and Cargo passes them
+    // on; their values are checked apart.
     is_allowed_rust_case(name)
+        || fastgate_base::env::ASK_ONLY
+            .iter()
+            .any(|(set, _)| *set == name)
         || name.starts_with("CARGO_")
         || matches!(
             name,
@@ -289,6 +294,9 @@ env = {{ DECLARED_VAR = "from-config" }}
         ("SSL_CERT_FILE", "/ambient-ssl"),
         ("my-mode", "bad-non-ident"),
         ("BASH_FUNC_helper%%", "() { echo bad; }"),
+        // The shell's own choice reaches no launch: fastgate sets these where Cargo starts.
+        ("MISE_AUTO_INSTALL", "1"),
+        ("MISE_NOT_FOUND_AUTO_INSTALL", "1"),
     ];
 
     let out = project.invoke(&["run", "--json", "rust", "cmd", "files"], &ambient);
@@ -312,11 +320,16 @@ env = {{ DECLARED_VAR = "from-config" }}
         &env_dump(&git_dir.join("env")),
         is_allowed_rust_case,
     );
-    assert_clean_env(
-        "doctest",
-        &env_dump(&git_dir.join("env-doctest")),
-        is_allowed_rust_doctest,
-    );
+    let doctest = env_dump(&git_dir.join("env-doctest"));
+    assert_clean_env("doctest", &doctest, is_allowed_rust_doctest);
+    for (name, value) in fastgate_base::env::ASK_ONLY {
+        let seen = doctest.get(name).map(String::as_str);
+        assert_eq!(
+            seen,
+            Some(value),
+            "doctest: {name} is fastgate's, whatever the shell says"
+        );
+    }
     assert_clean_env(
         "command target",
         &env_dump(&git_dir.join("env-cmd")),

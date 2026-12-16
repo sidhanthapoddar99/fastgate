@@ -43,6 +43,8 @@ pub const TEMP_CONTROL_ENV: &str = "FG_TEMP_CONTROL";
 /// Variables that keep rustup and mise from installing a toolchain a command starts on, or a tool
 /// it only asks about. Each one fastgate starts through either proxy carries them, so a pinned
 /// toolchain that is not installed fails with the proxy's own cause and nothing is downloaded.
+/// Cargo passes them on to everything it starts for a Rust target, such as build scripts, rustdoc
+/// and doctests, with these values in strict mode too, whatever the caller's shell set.
 pub const ASK_ONLY: [(&str, &str); 3] = [
     ("MISE_AUTO_INSTALL", "0"),
     ("MISE_NOT_FOUND_AUTO_INSTALL", "0"),
