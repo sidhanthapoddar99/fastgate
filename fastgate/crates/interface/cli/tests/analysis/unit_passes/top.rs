@@ -30,7 +30,9 @@ fn at_the_top(unit: &str) -> Project {
     let text = text.replace("web/", "").replace("app/", "");
     project.write(
         "fastgate.toml",
-        &format!("[target.{unit}]\nrung = 'typecheck'\nlauncher = ['sh']\n{text}"),
+        &crate::common::bounded(format!(
+            "[target.{unit}]\nrung = 'typecheck'\nlauncher = ['sh']\n{text}"
+        )),
     );
     project.write("README.md", "one\n");
     project

@@ -16,7 +16,28 @@ use std::collections::BTreeMap;
 #[derive(Debug, Clone, PartialEq, Default, Deserialize, Serialize)]
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(deny_unknown_fields, rename_all = "kebab-case")]
-#[cfg_attr(feature = "schema", schemars(title = "fastgate.toml"))]
+#[cfg_attr(feature = "schema", schemars(title = "fastgate.toml", extend(
+    "required" = ["boundary"],
+    "allOf" = [
+        {"if": {"properties": {"boundary": {"additionalProperties": {"not": {"required": ["runner"]}}}}},
+         "then": {"properties": {"target": {"additionalProperties": {"required": ["runner"]}}}}},
+        {"if": {"properties": {"boundary": {"additionalProperties": {"not": {"anyOf": [{"required": ["command"]}, {"required": ["per-file"]}]}}}}},
+         "then": {"properties": {"target": {"additionalProperties": {
+             "if": {"required": ["runner"], "properties": {"runner": {"const": "command"}}},
+             "then": {"anyOf": [{"required": ["command"]}, {"required": ["per-file"]}]}
+         }}}}},
+        {"if": {"properties": {"boundary": {"additionalProperties": {"not": {"required": ["parts"]}}}}},
+         "then": {"properties": {"target": {"additionalProperties": {
+             "if": {"required": ["runner"], "properties": {"runner": {"const": "parts"}}},
+             "then": {"required": ["parts"]}
+         }}}}},
+        {"if": {"properties": {"boundary": {"additionalProperties": {"not": {"required": ["version"]}}}}},
+         "then": {"properties": {"target": {"additionalProperties": {
+             "if": {"required": ["runner"], "properties": {"runner": {"enum": ["ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt"]}}},
+             "then": {"required": ["version"]}
+         }}}}}
+    ]
+)))]
 pub struct ProjectFile {
     /// Directory of the machine settings, relative to the project, absolute, or under the
     /// user's home with `~/`. Setting it in a file gives a warning on every load.
@@ -70,9 +91,19 @@ pub struct ProjectFile {
     /// Go language and Go test settings.
     #[serde(default)]
     pub go: GoSection,
-    /// Ownership rules, tried in order: a changed path takes the owner of the first rule whose
-    /// `paths` match it and whose `except` does not. A path no rule matches runs every default
-    /// target. Each target's `owns` adds a rule after all of these.
+    /// Project-relative globs ignored inside every boundary unless force-included.
+    #[serde(default)]
+    pub ignore: Vec<Sourced<String>>,
+    /// Project-relative globs that override the built-in and configured ignore lists.
+    #[serde(default)]
+    pub include: Vec<Sourced<String>>,
+    /// Named sets of project paths, defaults and dependencies.
+    #[cfg_attr(feature = "schema", schemars(extend("propertyNames" = {"pattern": NAME_PATTERN}, "minProperties" = 1)))]
+    pub boundary: BTreeMap<String, Sourced<BoundaryDef>>,
+    /// Warnings about the starting folder and files outside the declared boundaries.
+    #[serde(default)]
+    pub warnings: Warnings,
+    /// Explicit ownership rules, tried in order before boundary paths.
     #[serde(default)]
     pub rule: Vec<Sourced<RuleDef>>,
     /// Owners that are not targets, by name. A group reaches other names or selects targets.
@@ -99,6 +130,47 @@ pub struct ProjectFile {
     pub skip: Vec<Sourced<SkipDef>>,
 }
 
+/// Which boundary warnings a run prints. Each switch defaults to true.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
+pub struct Warnings {
+    /// Check the starting folder, both outside all boundaries and inside another one.
+    pub project_dir_check: bool,
+    /// Warn on a non-root starting folder outside every boundary.
+    pub outside_boundaries: bool,
+    /// Warn when a run selects only boundaries other than the starting folder's.
+    pub other_boundary: bool,
+    /// Warn when a tracked code file belongs to no boundary.
+    pub unowned_code: bool,
+    /// Warn about files tracked despite the built-in ignores.
+    pub tracked_ignored: bool,
+    /// Warn when an include restores a file ignored by default.
+    pub force_include: bool,
+    /// Warn when a test opens a file its boundary ignores.
+    pub ignored_read: bool,
+    /// Warn when only immediate child opens can be watched.
+    pub unwatched_folder: bool,
+    /// Explain when the platform cannot observe opens outside a boundary.
+    pub runtime_watch: bool,
+}
+
+impl Default for Warnings {
+    fn default() -> Self {
+        Self {
+            project_dir_check: true,
+            outside_boundaries: true,
+            other_boundary: true,
+            unowned_code: true,
+            tracked_ignored: true,
+            force_include: true,
+            ignored_read: true,
+            unwatched_folder: true,
+            runtime_watch: true,
+        }
+    }
+}
+
 /// The form of a target or group name: ASCII letters, digits, `-` and `_`, starting with a letter
 /// or a digit. Names that start with `@` are reserved for fastgate's own sets.
 pub const NAME_PATTERN: &str = "^[A-Za-z0-9][A-Za-z0-9_-]*$";
@@ -121,6 +193,10 @@ pub const PROJECT_KEYS: &[&str] = &[
     "typescript",
     "python",
     "go",
+    "ignore",
+    "include",
+    "boundary",
+    "warnings",
     "rule",
     "group",
     "target",
@@ -607,4 +683,6 @@ pub struct GroupDef {
     pub description: Option<String>,
 }
 
-pub use super::target::{RunIgnored, Rung, Runner, Selection, StepDef, TargetDef, Tier, UnityMode};
+pub use super::target::{
+    BoundaryDef, RunIgnored, Rung, Runner, Selection, StepDef, TargetDef, Tier, UnityMode,
+};

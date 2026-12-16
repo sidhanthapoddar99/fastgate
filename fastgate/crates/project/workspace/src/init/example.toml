@@ -1,7 +1,11 @@
 # Every .toml file in this folder adds to the project's fastgate.toml, and Git keeps it.
 # A target written here runs only when someone names it, unless it sets `selection`. An example:
 #
+# [boundary.browser-app]
+# paths = ["apps/web/**"]
+#
 # [target.browser]
+# boundary = "browser-app"
 # description = "The slow browser suite"
 # runner = "command"
 # command = ["npm", "run", "test:browser"]

@@ -2,6 +2,7 @@
 
 mod answered;
 mod around;
+mod boundary;
 mod check;
 mod checks;
 mod compiled;
@@ -21,6 +22,7 @@ mod suites;
 mod tools;
 
 pub use answered::{Answer, Answered, Asked, Moved};
+pub use boundary::platform_warning;
 pub use checks::{Check, Checked, Clean, covered};
 pub use decide::{Decided, Reused};
 pub use shadow::{Agreement, Binary, LastPass, Shadow};
@@ -110,6 +112,8 @@ pub struct Run<'a> {
     checks: Checks,
     /// What to tell a person about the passes that did not hold or cannot be stored.
     wrong: Vec<Diagnostic>,
+    contracts: boundary::Contracts,
+    peers: BTreeMap<String, fastgate_workspace::boundary::Scope>,
     /// The targets whose matching pass is always run fresh to verify it.
     drawn: BTreeSet<String>,
     /// Starting snapshot digests captured before the run started any target, keyed by target name.
@@ -172,6 +176,10 @@ pub struct Finished {
 }
 
 struct Pending {
+    watch: Option<Result<fastgate_reuse::watch::Watch, String>>,
+    /// Stable ignored reads checked beside the compiler's own extra inputs.
+    observed: Vec<InputStamp>,
+    outputs: boundary::StartingOutputs,
     attempt: Attempt,
     key: VerdictKey,
     /// The key of the same target built with its group, when the build folder decides which of the
@@ -226,6 +234,8 @@ impl<'a> Run<'a> {
             shadow: run.shadow.then(shadow::Ledger::default),
             checks: Checks::One(decide::first_rate()),
             wrong: Vec::new(),
+            contracts: boundary::Contracts::default(),
+            peers: BTreeMap::new(),
             drawn: BTreeSet::new(),
             starting_snapshots: BTreeMap::new(),
             run_started: None,
@@ -358,7 +368,7 @@ impl<'a> Run<'a> {
         let mut jobs: Vec<(usize, Pending)> = Vec::new();
         let mut skipped: BTreeMap<usize, Cow<'static, str>> = BTreeMap::new();
         for (index, target) in ended_targets.iter().enumerate() {
-            let Some(pending) = self.pending.remove(&target.name) else {
+            let Some(mut pending) = self.pending.remove(&target.name) else {
                 continue;
             };
             if target.reused.is_none()
@@ -374,7 +384,9 @@ impl<'a> Run<'a> {
             if target.ran_red() && self.can_have_a_pass(&target.name, &pending) {
                 self.store.remember_failure(&pending.failed, self.run_id);
             }
-            if !retired {
+            if let Some(reason) = self.contradiction(target, &mut pending) {
+                skipped.insert(index, Cow::Owned(reason));
+            } else if !retired {
                 skipped.insert(index, Cow::Borrowed("the run did not retire cleanly"));
             } else if let Err(why) = &cap {
                 skipped.insert(index, Cow::Owned(why.clone()));
@@ -487,7 +499,7 @@ impl<'a> Run<'a> {
     fn publish(
         &mut self,
         target: &TargetReport,
-        pending: Pending,
+        mut pending: Pending,
         after: Snapshot,
     ) -> Result<&'static str, Unkeyable> {
         if proof::built_other_than_keyed(
@@ -498,12 +510,21 @@ impl<'a> Run<'a> {
                 "the target built alone after its group's build failed, so its pass is not stored",
             );
         }
+        // A tool can supply its own verified results alongside fresh ones.
+        // A target that omitted work altogether is checked separately below.
         let pass = self.proved_pass(target);
-        let known = self.store.rewrites(&target.name);
-        let unchanged = pending.before.verify_unchanged(&after, &known);
-        let written = pending.before.inputs.written(&after.inputs);
-        if written != known {
-            self.store.keep_rewrites(&target.name, &written);
+        let mut outputs = fastgate_cache::declared::Outputs {
+            known: pending
+                .outputs
+                .known
+                .take()
+                .unwrap_or_else(|| self.store.rewrites(&target.name)),
+            ..Default::default()
+        };
+        let unchanged = pending.before.verify_unchanged(&after, Some(&mut outputs));
+        outputs.written.append(&mut pending.outputs.rewritten);
+        if outputs.written != outputs.known {
+            self.store.keep_rewrites(&target.name, &outputs.written);
         }
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
@@ -522,7 +543,7 @@ impl<'a> Run<'a> {
             return Ok(why);
         }
         if unchanged.is_err() && pass.is_some() {
-            self.tell_what_it_writes(&target.name, (&pending.before, &after), &known);
+            self.tell_what_it_writes(&target.name, outputs.warning);
         }
         unchanged?;
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
@@ -574,6 +595,7 @@ impl<'a> Run<'a> {
             let _write = fastgate_base::trace::target_span("cache_store_write", &target.name);
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extra_stamps);
+            artifacts.extend(pending.observed);
             let saved = self.store.remember_verdict(
                 &self.loaded.root,
                 &pending.attempt,
@@ -595,15 +617,7 @@ impl<'a> Run<'a> {
     /// Says which ignored file keeps `target` from ever reusing a pass, when the run before wrote
     /// in the same place: the first run that makes a folder may be the last to change it. A person
     /// has to decide whether a test reads it, so it is told where they read the verdict.
-    fn tell_what_it_writes(
-        &mut self,
-        target: &str,
-        (before, after): (&Snapshot, &Snapshot),
-        known: &BTreeSet<PathBuf>,
-    ) {
-        let both = before.inputs.whole().zip(after.inputs.whole());
-        let moved =
-            both.and_then(|(before, after)| before.ignored_moved(after, |at| known.contains(at)));
+    fn tell_what_it_writes(&mut self, target: &str, moved: Option<(PathBuf, String)>) {
         let Some((path, name)) = moved else {
             return;
         };
@@ -682,6 +696,13 @@ impl Run<'_> {
     /// for one it did not, because then no key holds its settings.
     pub(crate) fn programs(&self, target: &str) -> Option<crate::contract::Programs> {
         use fastgate_reuse::program::Mode;
+        if self
+            .pending
+            .get(target)
+            .is_some_and(|p| !p.before.omitted.is_empty())
+        {
+            return None;
+        }
         let settled = self.settled.get(target)?.clone();
         // A run that checks the target's own kept pass runs every test, so no kept test answers.
         let checking = self
@@ -740,9 +761,11 @@ impl Run<'_> {
 }
 
 fn unix_now() -> Option<(i64, i64)> {
-    let since = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()?;
+    unix_time(SystemTime::now())
+}
+
+fn unix_time(when: SystemTime) -> Option<(i64, i64)> {
+    let since = when.duration_since(std::time::UNIX_EPOCH).ok()?;
     Some((
         since.as_secs().try_into().ok()?,
         i64::from(since.subsec_nanos()),

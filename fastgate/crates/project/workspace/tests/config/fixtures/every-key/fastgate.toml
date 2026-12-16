@@ -2,6 +2,32 @@
 # ../suite-keys.toml. Tests read it; keep it complete.
 config-dir = "machine"
 
+ignore = []
+include = []
+
+[warnings]
+project-dir-check = true
+outside-boundaries = true
+other-boundary = true
+unowned-code = true
+tracked-ignored = true
+force-include = true
+ignored-read = true
+unwatched-folder = true
+runtime-watch = true
+
+[boundary.api]
+paths = ["apps/platform-api/**", "apps/agent-gateway/**", "Cargo.*", "src/**"]
+uses = ["protocol"]
+ignore = []
+include = []
+
+[boundary.protocol]
+paths = ["apps/packages/agent-protocol/**"]
+
+[boundary.web]
+paths = ["apps/web/**"]
+
 [general]
 min-version = "0.1.0"
 id = "sample"
@@ -136,6 +162,7 @@ description = "the Cargo workspace files every Rust crate reads"
 selects = ["web-frontend"]
 
 [target.platform-api]
+boundary = "api"
 cwd = "."
 rung = "test"
 runner = "command"
@@ -145,7 +172,6 @@ container-images = ["postgres:17", "registry.example/db@sha256:0f"]
 command = ["./ctl", "test", "platform-api"]
 selection = "default"
 tier = "heavy"
-owns = ["apps/platform-api/**"]
 reaches = ["agent-protocol"]
 reads = ["apps/packages/web-shared/api/fixtures/project-events.json"]
 covered-by = []
@@ -158,27 +184,31 @@ env = { API_TEST_JOBS = "4" }
 needs = ["stage-registry"]
 
 [target.agent-protocol]
+boundary = "protocol"
 runner = "command"
 command = ["./ctl", "test", "agent-protocol"]
-owns = ["apps/packages/agent-protocol/**"]
 
 [target.web-frontend]
+boundary = "web"
 runner = "command"
 command = ["./ctl", "test", "web-frontend"]
 selection = "affected"
 covered-by = ["web-browser"]
 
 [target.web-browser]
+boundary = "web"
 runner = "command"
 command = ["./ctl", "test", "web-browser"]
 selection = "opt-in"
 
 [target.web-files]
+boundary = "web"
 runner = "command"
 per-file = { files = ["apps/web/**/*.test.ts"], command = ["bun", "test", "{file}"] }
 selection = "opt-in"
 
 [target.gateway-crates]
+boundary = "api"
 runner = "rust"
 manifest = "apps/agent-gateway/Cargo.toml"
 packages = ["agent-gateway"]
@@ -200,6 +230,7 @@ env = { BUILD_JOBS = "8" }
 description = "stages the engine registry the service tests read"
 
 [target.cargo]
+boundary = "api"
 runner = "rust"
 lib = true
 bins = true
@@ -212,11 +243,13 @@ selection = "opt-in"
 database = "document"
 
 [target.go-tests]
+boundary = "api"
 runner = "go"
 trimpath = false
 selection = "opt-in"
 
 [target.mixed]
+boundary = "api"
 runner = "parts"
 parts = ["cargo", "gateway-crates"]
 needs = ["stage-registry"]
@@ -227,6 +260,7 @@ cpu = "50%"
 memory = "32GiB"
 
 [target.web-types]
+boundary = "web"
 git-ignore = true
 include-ignored = ["fixtures/**"]
 rung = "typecheck"

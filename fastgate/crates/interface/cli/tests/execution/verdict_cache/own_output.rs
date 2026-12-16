@@ -161,10 +161,9 @@ fn an_output_that_git_tracks_counts() {
 #[test]
 fn a_run_over_a_change_picks_the_same_targets_wherever_its_output_goes() {
     let config = format!(
-        "{COMMAND}owns = ['data/**']\n{}",
+        "[boundary.data]\npaths = ['data/**']\n[boundary.other]\npaths = ['other/**', 'out.txt']\n{COMMAND}boundary = 'data'\n{}boundary = 'other'\n",
         COMMAND.replace("target.t", "target.u")
     );
-    let config = config + "owns = ['other/**']\n";
     let project = Project::command(&config);
     assert_eq!(project.picked(None), Vec::<String>::new());
     assert_eq!(project.picked(Some("out.txt")), Vec::<String>::new());

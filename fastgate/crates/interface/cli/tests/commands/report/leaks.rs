@@ -14,7 +14,7 @@ fn the_doctor_part_names_no_other_checkout_and_no_disk() {
     let path = fake_gh(&s, true);
     let other = s.home.path().join("clients/fgfixture-acme-client");
     fs::create_dir_all(other.join("target")).expect("another checkout");
-    fs::write(
+    crate::common::write_project(
         other.join("fastgate.toml"),
         "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"touch started; sleep 60\"]\n",
     )
@@ -75,7 +75,9 @@ fn the_run_part_holds_no_test_output() {
     let s = Sample::new();
     s.write(
         "fastgate.toml",
-        "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"fail.sh\"]\njunit = true\n",
+        &crate::common::bounded(
+            "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"fail.sh\"]\njunit = true\n",
+        ),
     );
     s.write(
         "fail.sh",
@@ -101,7 +103,7 @@ fn the_config_part_holds_no_value_that_could_be_a_credential() {
     let s = Sample::new();
     s.write(
         "fastgate.toml",
-        "[target.t]\nrunner = \"command\"\ncommand = [\"curl\", \"-H\", \"Authorization: Bearer fgfixture-inline-token\"]\n",
+        &crate::common::bounded("[target.t]\nrunner = \"command\"\ncommand = [\"curl\", \"-H\", \"Authorization: Bearer fgfixture-inline-token\"]\n"),
     );
     let path = fake_gh(&s, true);
     let (_, file) = draft(&s, &path, WHAT, &[]);
@@ -173,7 +175,7 @@ fn every_gh_call_names_github_com() {
     let s = Sample::new();
     s.write(
         "fastgate.toml",
-        "[target.t]\nrunner = \"command\"\ncommand = [\"false\"]\n",
+        &crate::common::bounded("[target.t]\nrunner = \"command\"\ncommand = [\"false\"]\n"),
     );
     let path = fake_gh(&s, true);
     let host = [("PATH", path.as_str()), ("GH_HOST", "ghe.example.test")];
@@ -195,7 +197,9 @@ fn the_link_holds_only_the_title_and_what_happened_both_capped() {
     let s = Sample::new();
     s.write(
         "fastgate.toml",
-        "[target.fgfixtureconfigtarget]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+        &crate::common::bounded(
+            "[target.fgfixtureconfigtarget]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+        ),
     );
     let path = super::without_gh(&s);
     let title = "a".repeat(3_000);

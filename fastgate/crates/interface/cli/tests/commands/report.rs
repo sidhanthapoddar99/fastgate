@@ -216,7 +216,7 @@ fn a_failed_run_s_codes_and_only_its_codes_look_for_open_issues() {
     let s = Sample::new();
     s.write(
         "fastgate.toml",
-        "[target.t]\nrunner = \"command\"\ncommand = [\"false\"]\n",
+        &crate::common::bounded("[target.t]\nrunner = \"command\"\ncommand = [\"false\"]\n"),
     );
     let path = fake_gh(&s, true);
     let out = s.run_env(&["run"], &[("PATH", &path)]);

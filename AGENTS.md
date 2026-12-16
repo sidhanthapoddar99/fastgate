@@ -1,6 +1,6 @@
 # fastgate — agent brief
 
-fastgate is one Rust command-line program that selects, builds, tests, lints and caches for every major language, for coding agents working across many worktrees and projects. The repo holds one app, the program at `fastgate/`. It is open source under the MIT licence and ships as prebuilt binaries on GitHub Releases.
+fastgate is one Rust command-line program, at `fastgate/`, that picks, runs and judges the checks a change needs. `README.md` says what it does, how to use it and how fast it is. This brief holds the rules for working on it.
 
 This brief is a contract: audits compare the repo against the tables below, not against a general standard. Keep it matching reality. Update it in the same change that re-decides a choice, because a brief that lags the code is read as drift at the next audit.
 
@@ -38,13 +38,16 @@ These bind every agent on every change.
 These rules decide every trade-off in a change to fastgate. They come before how the change is built.
 
 - Speed comes first: wall time, cache hits, disk writes and disk space. Push back on a design or a check that costs them, and say why, even when it was asked for.
-- fastgate is never slower than the project's own command on any case, and aims at ten times faster when nothing a test reads changed. A slower case is a bug, not a trade-off.
+- Spend effort where seconds are at stake first: a case where fastgate is seconds slower than the project's own command, a rerun that should have been a reuse, or a wait that grows with the number of worktrees. These come before any change that saves milliseconds, because they are most of a developer's waiting.
+- Remove every inefficiency you find, however small. Do each piece of work once per run: ask git or a tool once and pass the answer on, read each file once, and wait for an event, never a fixed sleep or a poll loop. Never walk a whole tree or store when a count or a record would do. Work that grows with the project costs seconds on a large one.
+- Do not build intricate machinery to trim a few milliseconds off a cost that is already small, because the complexity costs more than the time it saves. A fixed start-up cost under 100 ms per run is acceptable where the project's own command is already fast. This allows no inefficiency; it limits how much engineering a small, fixed cost deserves.
+- fastgate is never slower than the project's own command by more than that start-up cost, and aims at ten times faster when nothing a test reads changed. A case that is seconds slower is a bug, not a trade-off.
 - A run costs what changed, not the size of the project. An unchanged target answers from its stored pass without starting a build tool or reading every file in the checkout.
-- Do each piece of work once per run. Ask git or a tool once and pass the answer on, read each file once, and wait for an event, never a fixed sleep or a poll loop, because repeated helper programs and polling cost most of a small run.
 - Never a wrong pass on an ordinary edit. Keep a refusal, a reason to store no pass, only where a wrong pass would be common: an ordinary edit to code, config or data the tests read. Give a rare or unusual setup a warning that names it, not a refusal, because a refusal makes every project rerun to guard one setup.
 - Before you add or widen a refusal, or add work to every run, time a "nothing changed" run and a small edit against the last release, on the project the change targets and two others, on a benchmark server. Record the numbers in the subtask, because two correct but broad refusals once made two projects rerun everything unseen.
 - Make every fix general. Put it in the shared code so it covers every language. Put it in one language's crate only when the cause is that language's own tool, such as Cargo, `go list` or CMake, and then cover that language as a whole, because a fix shaped to one project misses the next one.
 - Never add a chain of if/else special cases. Find the general rule behind a symptom and fix that. Where a tool defines the rule, follow the tool's own definition, such as the code blocks rustdoc compiles, not a text pattern that happens to match.
+- A refactor removes duplicate code and joins paths that do the same job, so the code is easy to change and hard to get wrong. Its speed gains come from removing inefficiency, not from clever engineering.
 
 ## Recorded choices
 

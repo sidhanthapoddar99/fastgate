@@ -1,6 +1,6 @@
 # The commands that check a change
 
-Every command here reads `fastgate.toml` from the current folder upward. `--config <path>` reads another file, and `--json` prints one document on stdout. `fastgate <command> --help` lists every flag and exit code.
+Project commands read `fastgate.toml` from the current folder upward. `--config <path>` reads another file beside a required `fastgate.toml`, and `--json` prints one document on stdout. `fastgate <command> --help` lists every flag and exit code.
 
 ## Run in another folder or worktree
 
@@ -30,16 +30,31 @@ The commands do not share one default:
 
 ## `fastgate plan`
 
-Shows the targets a run would check, and why, and runs nothing. Each target has its reasons (the changed path, the rule and its line, each `reaches` step), its tier and its last time.
+Shows the targets a run would check, and why, and runs nothing. Each target has its reasons (the changed path, its boundaries or rule and the dependency steps), its tier and its last time.
 
 - `--rung lint`, `--rung format` or `--rung typecheck` plans the units instead of the test targets.
 - `--explain <path>` shows what one path selects.
-- Exit 0 means only that the plan was made. The `run_exit` field of `--json` is 3 when nothing changed, 0 when every changed path is ignored, and null when targets would run.
+- Exit 0 means only that the plan was made. The `run_exit` field of `--json` is 3 when nothing changed, 0 when paths changed but none selects a test, and null when targets would run.
 
 ## `fastgate run`
 
 Runs targets and judges each case against its time limit. A case with no result is never a pass. `fastgate run core cli` runs the named targets, opt-in ones too. `fastgate run --help` lists the other flags, and `04_reuse.md` says what `--no-cache` turns off.
 
+| To | Use |
+|---|---|
+| run two named targets, including opt-in targets | `fastgate run core cli` |
+| run every test in a boundary plus a separate target | `fastgate run frontend api` |
+| limit the changed run to one boundary | `fastgate run frontend --changed main` |
+| run every test target in every boundary, including affected and opt-in suites | `fastgate run --all` or `fastgate --all` |
+| run what a change reaches | `--changed main` |
+| run the cases whose name holds a text | `--filter <text>` |
+| run one case by its whole ID | `--case <id>` |
+| run everything, also after a failure | `--no-fail-fast` |
+| run unchanged targets too | `--no-cache` (`04_reuse.md` says what is reused) |
+| see Go's build-cache settings | `--why` |
+
+- A boundary name expands to its direct test targets. A shared boundary with no test target cannot run by name. Use `--changed` to follow a change through its users.
+- A filter that matches nothing exits 2.
 - After a failure fastgate starts no new work, apart from the other cases in the failing case's module.
 - Choose the output with one flag. `--agent` prints a short summary and is the default through a pipe. `--json` prints one document. `--events` streams JSON Lines. `--headless` prints nothing and leaves the verdict to the exit code.
 - Every run writes a log, and `--agent` and `--json` name it. `--log <path>` picks the file, which must lie below `logs/` in fastgate's home.

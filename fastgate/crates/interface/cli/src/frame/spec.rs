@@ -121,12 +121,23 @@ impl Doc {
 /// What `run` returns: the outcome to print, or the diagnostics that stopped the command.
 pub(crate) type Run = fn(&Ctx<'_>, &ArgMatches) -> Result<Outcome, Failure>;
 
+/// Whether the public command needs a project before it can start. A command that
+/// chooses its own checkout resolves that location before the common lookup.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Project {
+    Anywhere,
+    Required,
+    When(fn(&ArgMatches) -> bool),
+    After(fn(&ArgMatches) -> Result<(), Failure>),
+}
+
 /// One command module's definition.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct Spec {
     /// The top-level name, the same as `command().get_name()`.
     pub name: &'static str,
     pub group: Group,
+    pub project: Project,
     /// The parser definition: the command, its arguments and its subcommands, each with help text.
     pub command: fn() -> Command,
     /// Runs the command with the matches of this top-level command. A command with subcommands

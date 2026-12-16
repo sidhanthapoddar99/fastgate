@@ -92,7 +92,7 @@ fn an_overridden_value_lists_what_it_overrode() {
     let dir = tempfile::tempdir().expect("temp");
     std::fs::write(
         dir.path().join("fastgate.toml"),
-        "[defaults]\nbudget = \"2s\"\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+        "[defaults]\nbudget = \"2s\"\n[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )
     .expect("write");
     let options = LoadOptions {

@@ -412,8 +412,9 @@ fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
         rustix::process::PidfdFlags::empty(),
     );
     // The waiter does not run until the run is waited on, so only the launcher's watch can end
-    // the sleeper before then. The wait returns on the exit event; the bound matches the other
-    // waits here, because a busy shared machine can take seconds to deliver the OOM event.
+    // the sleeper before then. The kernel kills payload processes before the launcher, so a
+    // second kill while the first victim's memory is still charged takes the sleeper, never the
+    // watch. The wait returns on the exit event; the bound matches the other waits here.
     if let Ok(left) = left {
         assert_eq!(
             exited_within(&left, Duration::from_secs(15)),
@@ -457,7 +458,7 @@ fn a_launcher_scope_oom_ends_the_whole_scope_without_a_failed_unit() {
 }
 
 /// Hold the launcher alive while the quiet sibling scope records a kernel kill.
-fn start_oom_fixture(q: &Queue) -> (Lease, Box<Started>, held::Gate) {
+pub(super) fn start_oom_fixture(q: &Queue) -> (Lease, Box<Started>, held::Gate) {
     let mut request = helper::request(OOM_RUN, "p", Class::Suite, 1);
     request.ask.memory = OOM_CAP;
     let mut lease = q.admit(request, Wait::No, &mut |_| {}).expect("lease");

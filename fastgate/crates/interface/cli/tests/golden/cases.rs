@@ -7,11 +7,16 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 /// A passing and a failing command target, so `run` shows both verdicts.
-const TARGETS: &str = r#"[target.pass]
+const TARGETS: &str = r#"
+[boundary.fixture]
+paths = ['**']
+[target.pass]
+boundary = 'fixture'
 runner = "command"
 command = ["true"]
 
 [target.fail]
+boundary = 'fixture'
 runner = "command"
 command = ["/bin/sh", "-c", "echo out; echo err >&2; exit 1"]
 "#;

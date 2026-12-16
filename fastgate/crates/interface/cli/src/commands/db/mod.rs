@@ -28,6 +28,7 @@ pub(crate) const RUN_FILE_VARS: &[EnvVar] = &[RUN_FILE_VAR];
 pub(crate) const SPEC: Spec = Spec {
     name: "db",
     group: Group::Setup,
+    project: crate::frame::spec::Project::Anywhere,
     command,
     run,
     docs: DOCS,

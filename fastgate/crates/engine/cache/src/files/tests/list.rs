@@ -310,3 +310,15 @@ fn step_in(root: &Path, step: &str, path: &str, folder: &str) {
         _ => {}
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn the_checkout_lists_index_names_and_expands_only_untracked_folders() {
+    let fixture = Fixture::new(&["src/a", "web/b"]);
+    fixture.write("src/? tab\tname", "loose");
+    fixture.write("new/folder/sub/file", "nested");
+    let files = fixture.look();
+    assert_eq!(files.tracked(), ["src/a", "web/b"]);
+    assert!(files.file(Path::new("src/? tab\tname")).is_some());
+    assert!(files.file(Path::new("new/folder/sub/file")).is_some());
+}

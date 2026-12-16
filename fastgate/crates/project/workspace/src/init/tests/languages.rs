@@ -98,8 +98,7 @@ packages = ["*"]
 [target.rust-demo]
 runner = "rust"
 cwd = "demo"
-manifest = "demo/Cargo.toml"
-owns = ["demo/**"]"#
+manifest = "demo/Cargo.toml""#
     );
     // A target without a test is red for ever.
     assert!(
@@ -228,7 +227,7 @@ fn check_names_a_project_that_no_target_covers() {
             &load(&LoadOptions::files_only(Find::File(file))).expect("loads"),
         )
     };
-    let go = "[target.go]\nrunner = 'go'\n";
+    let go = "[boundary.backend]\npaths=['*.go','go.mod']\n[target.go]\nboundary='backend'\nrunner = 'go'\n";
     let missed = hints(go);
     assert_eq!(missed.len(), 1);
     assert!(
@@ -237,8 +236,10 @@ fn check_names_a_project_that_no_target_covers() {
     );
     let ignored = format!("[[rule]]\npaths = ['tools/**']\nignore = true\n{go}");
     assert_eq!(hints(&ignored), [""; 0]);
-    let wide = format!("{go}[target.all]\nrunner = 'command'\ncommand = ['make', 'test']\n");
+    let wide = format!(
+        "{go}[target.all]\nboundary='backend'\nrunner = 'command'\ncommand = ['make', 'test']\n"
+    );
     assert_eq!(hints(&wide), [""; 0]);
-    let opened = "[target.tools]\nrunner = 'command'\ncwd = './tools/'\ncommand = ['make']\n";
+    let opened = "[boundary.js]\npaths=['tools/**']\n[target.tools]\nboundary='js'\nrunner = 'command'\ncwd = './tools/'\ncommand = ['make']\n";
     assert_eq!(hints(opened).len(), 1, "the Go module");
 }

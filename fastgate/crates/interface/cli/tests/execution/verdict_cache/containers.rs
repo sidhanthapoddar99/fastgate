@@ -36,7 +36,7 @@ impl Engine {
         let config = CONFIG
             .replace("\"./reporter\"", "\"./suite.sh\"")
             .replace("cache-inputs = \"declared\"\n", key);
-        f.write("fastgate.toml", &config);
+        f.configure(&config);
         let engine = Self { f, bin };
         engine.holds("db:1 sha256:one\napi sha256:api\n");
         engine

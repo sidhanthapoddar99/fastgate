@@ -14,11 +14,13 @@ strip-session-env = ["PROJECT_SESSION"]
 command = ["/bin/sh", "-c", 'test -z "${HC_TERMINAL_ID+x}${PROJECT_SESSION+x}" && test "$INVOCATION_ID" = step']
 env = { INVOCATION_ID = "step" }
 inputs = ["input.txt"]
+[boundary.lane-t]
+paths = ["input.txt"]
 [target.t]
 runner = "command"
 needs = ["verify"]
 cache-inputs = "declared"
-owns = ["input.txt"]
+boundary = 'lane-t'
 command = ["/bin/sh", "-c", 'test "$HC_TERMINAL_ID" = explicit && test "$INVOCATION_ID" = target && test -z "${OSC7577_TOKEN+x}${__MISE_SESSION+x}${PROJECT_SESSION+x}"']
 env = { HC_TERMINAL_ID = "explicit", INVOCATION_ID = "target" }
 "#,
@@ -123,7 +125,7 @@ command = ["/bin/sh", "-c", 'test -z "${INVOCATION_ID+x}"']
 
 fn fixture(config: &str) -> Sample {
     let sample = Sample::new();
-    std::fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     std::fs::write(sample.dir.path().join("input.txt"), "test input").unwrap();
     sample
 }

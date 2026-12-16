@@ -32,7 +32,9 @@ lib = true
     write(
         root,
         "fastgate.toml",
-        &format!("[rust.test.profile.package.one]\nopt-level = 1\n{targets}"),
+        &crate::common::bounded(format!(
+            "[rust.test.profile.package.one]\nopt-level = 1\n{targets}"
+        )),
     );
     let home = sample.home.path().join("home");
     let cargo = Recorder::new();
@@ -55,7 +57,9 @@ lib = true
     write(
         root,
         "fastgate.toml",
-        &format!("[rust.test.profile.package.neither]\nopt-level = 1\n{targets}"),
+        &crate::common::bounded(format!(
+            "[rust.test.profile.package.neither]\nopt-level = 1\n{targets}"
+        )),
     );
     let out3 = fixture::run(root, &home, &["run", "--json", "two"], &cargo.env());
     assert_ne!(code(&out3), 0);
@@ -87,7 +91,7 @@ fn platform_filtered_metadata_and_zero_cost_global_unknown_crate() {
     let home = sample.home.path().join("home");
 
     // 1) Global crate absent from Cargo.lock costs ZERO resolved metadata calls.
-    write(root, "fastgate.toml", base);
+    write(root, "fastgate.toml", &crate::common::bounded(base));
     write(
         &home,
         "fastgate.toml",
@@ -111,10 +115,10 @@ fn platform_filtered_metadata_and_zero_cost_global_unknown_crate() {
     write(
         root,
         "fastgate.toml",
-        &format!(
+        &crate::common::bounded(format!(
             "[rust.test.profile.dependencies]\nopt-level = 1\n\
              [rust.test.profile.package.wdep]\nopt-level = 2\n{base}"
-        ),
+        )),
     );
     let cargo2 = Recorder::new();
     let (doc2, exit2) = fixture::run_json(root, &home, &["run", "--json", "app"], &cargo2.env());
@@ -163,9 +167,11 @@ fn proc_macro_workspace_member_and_its_normal_deps_keep_build_override() {
     write(
         root,
         "fastgate.toml",
-        "[rust.test.profile]\nopt-level = 0\n\
+        &crate::common::bounded(
+            "[rust.test.profile]\nopt-level = 0\n\
          [rust.test.profile.dependencies]\nopt-level = 0\n\
          [target.app]\nrunner = 'rust'\npackages = ['app']\nlib = true\n",
+        ),
     );
     let home = sample.home.path().join("home");
     let cargo = Recorder::new();
@@ -202,9 +208,11 @@ fn url_project_selector_without_crate_name_preserves_project_override() {
     write(
         root,
         "fastgate.toml",
-        "[rust.test.profile]\nopt-level = 1\n\
+        &crate::common::bounded(
+            "[rust.test.profile]\nopt-level = 1\n\
          [target.a]\nrunner = 'rust'\npackages = ['own-a']\nlib = true\n\
          [target.b]\nrunner = 'rust'\npackages = ['own-b']\nlib = true\n",
+        ),
     );
     let home = sample.home.path().join("home");
     let cargo = Recorder::new();

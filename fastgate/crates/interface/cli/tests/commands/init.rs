@@ -36,14 +36,21 @@ fn config(sample: &Sample) -> Option<String> {
 const WRITTEN: &str =
     "# Written by `fastgate init`. Paths are relative to this file. `fastgate check` measures it.
 
+[boundary.scope-go]
+paths = [\"*\", \"Game/**\"]
+
+[boundary.scope-js-web-ui]
+paths = [\"web/ui/**\"]
+
 [target.go]
+boundary = \"scope-go\"
 runner = \"go\"
 
 [target.js-web-ui]
+boundary = \"scope-js-web-ui\"
 runner = \"command\"
 cwd = \"web/ui\"
 command = [\"pnpm\", \"run\", \"test\"]
-owns = [\"web/ui/**\"]
 
 # Not covered: Game: a Unity project; a `command` target can hold its batch-mode line.
 ";
@@ -273,7 +280,7 @@ fn without_a_config_a_run_names_the_projects_and_writes_nothing() {
         let out = sample.run(&command);
         let said = stderr(&out);
         assert_eq!(code(&out), 2, "{said}");
-        assert!(said.contains("FG2001"), "{said}");
+        assert!(said.contains("FG2043"), "{said}");
         assert!(
             said.contains("found here: go (go.mod), js-web-ui (web/ui/package.json)"),
             "{said}"
@@ -295,7 +302,7 @@ fn without_a_config_a_run_names_the_projects_and_writes_nothing() {
     let empty = fresh();
     let said = stderr(&empty.run(&["run"]));
     assert!(
-        said.contains("FG2001") && !said.contains("fastgate init`"),
+        said.contains("FG2043") && said.contains("fastgate init`"),
         "{said}"
     );
 }

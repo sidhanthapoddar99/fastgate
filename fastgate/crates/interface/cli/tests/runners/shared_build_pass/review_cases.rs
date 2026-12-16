@@ -63,7 +63,7 @@ fn witness() {
     fs::rename(&stash, rust.join("vendor/dep-1.0.1")).expect("restore 1.0.1");
 
     let config = two_targets(&format!("manifest = 'rust/Cargo.toml'\n{DECLARED}"));
-    write(root, "fastgate.toml", &config);
+    write(root, "fastgate.toml", &crate::common::bounded(config));
     write(root, ".gitignore", "Cargo.lock\ntarget\n");
     commit(root, "ignored lockfile fixture");
 
@@ -112,7 +112,7 @@ fn witness() {
         write_crate(&app, "leaf", "", leaf_rs);
         write_crate(&app, "leaf2", "", leaf2_rs);
         let config = two_targets(&format!("manifest = '{manifest}'\n{DECLARED}"));
-        write(&app, "fastgate.toml", &config);
+        write(&app, "fastgate.toml", &crate::common::bounded(config));
         write(&repo, ".gitignore", "/target\n");
         generate_lockfile(&repo);
         commit(&repo, "outer workspace fixture");

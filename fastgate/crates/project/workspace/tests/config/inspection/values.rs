@@ -24,7 +24,7 @@ fn a_number_never_passes_a_string_field() {
 }
 
 #[test]
-fn a_rule_takes_exactly_one_action_and_owns_needs_a_glob() {
+fn a_rule_takes_exactly_one_action_and_the_old_owns_key_is_unknown() {
     for (text, code, key) in [
         (
             "[[rule]]\npaths = [\"a\"]\nowner = \"t\"\nignore = false\n",
@@ -42,8 +42,8 @@ fn a_rule_takes_exactly_one_action_and_owns_needs_a_glob() {
             "rule[0]",
         ),
         (
-            "[target.u]\nrunner = \"command\"\ncommand = [\"u\"]\nowns = []\n",
-            "FG2013",
+            "[target.u]\nboundary='lane'\nrunner = \"command\"\ncommand = [\"u\"]\nowns = []\n",
+            "FG2010",
             "target.u.owns",
         ),
     ] {
@@ -75,8 +75,8 @@ fn a_failed_load_names_the_project_root_once() {
 }
 
 #[test]
-fn an_empty_command_or_owns_is_refused_in_its_own_layer_even_when_overridden() {
-    let base = "[target.t]\nrunner = \"command\"\n";
+fn an_empty_command_or_boundary_is_refused_even_when_overridden() {
+    let base = "[boundary.lane]\npaths=['**']\n[target.t]\nboundary='lane'\nrunner = \"command\"\n";
     for (bad, good, key) in [
         (
             "command = [\"\"]\n",
@@ -84,9 +84,9 @@ fn an_empty_command_or_owns_is_refused_in_its_own_layer_even_when_overridden() {
             "target.t.command",
         ),
         (
-            "command = [\"x\"]\nowns = []\n",
-            "{\"target\": {\"t\": {\"owns\": [\"a/**\"]}}}",
-            "target.t.owns",
+            "command = [\"x\"]\n[boundary.other]\npaths = []\n",
+            "{\"boundary\": {\"other\": {\"paths\": [\"a/**\"]}}}",
+            "boundary.other.paths",
         ),
     ] {
         let alone = Setup::new(&[("fastgate.toml", &format!("{base}{bad}"))], &[]);
@@ -105,7 +105,15 @@ fn an_empty_command_or_owns_is_refused_in_its_own_layer_even_when_overridden() {
         let loc = err[0].location.as_ref().expect("located");
         assert_eq!(
             (err[0].code.id, loc.file.to_str(), loc.key.as_deref()),
-            ("FG2013", Some("fastgate.toml"), Some(key)),
+            (
+                if key == "boundary.other.paths" {
+                    "FG2047"
+                } else {
+                    "FG2013"
+                },
+                Some("fastgate.toml"),
+                Some(key)
+            ),
             "{err:?}"
         );
         assert_eq!(err.len(), 1, "{err:?}");

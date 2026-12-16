@@ -1,483 +1,503 @@
-# fastgate.toml for ruff b117d96a98: one Rust target per workspace package that has tests (lib, bins
-# and tests, as cargo nextest runs them; doctests off because nextest does not run them), and a group
-# for each package without native tests. reaches = every workspace package that depends on it, from
-# cargo metadata, so a change selects exactly the packages whose tests build the changed one.
-# No threads on Rust targets, the workspace's unified features
-# on ruff_db, ruff_text_size, ruff_python_ast and ruff_annotate_snippets, and ruff, ty, ty_server
-# and ruff_annotate_snippets split into <pkg>-unit and <pkg>-it behind a group named <pkg>.
+# Ruff b117d96a98. Each crate uses its Cargo dependencies. The unit and integration
+# targets share a boundary. ty_test and ty_python_semantic use each other during tests.
+# The custom harnesses run as complete Cargo commands. Markdown fixtures are test inputs.
+include = ["crates/**/resources/**/*.md", "crates/**/tests/**/*.md"]
 
-# fastgate 0.1.198 (5c2b3a57) asks for its whole memory budget on a first run, then waits for that
-# plus the reserve to be free, which an idle 32 GiB machine never has. 85% of the budget leaves room.
 [share]
 memory = "85%"
 
-[defaults]
+[test]
 budget = "2m"
 
-[group.repo]
-reaches = ["@default"]
-description = "Workspace manifest, lockfile and toolchain"
+[boundary.pkg-mdtest]
+paths = ["crates/mdtest/**"]
+uses = ["pkg-ruff_db", "pkg-ruff_index"]
 
-[[rule]]
-paths = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/**"]
-owner = "repo"
-
-[[rule]]
+[boundary.pkg-ruff]
 paths = ["crates/ruff/**"]
-owner = "ruff"
+uses = ["pkg-ruff_command_line", "pkg-ruff_server"]
 
-[[rule]]
+[boundary.pkg-ruff_annotate_snippets]
 paths = ["crates/ruff_annotate_snippets/**"]
-owner = "ruff_annotate_snippets"
+uses = ["workspace"]
 
-[[rule]]
+[boundary.pkg-ruff_cache]
+paths = ["crates/ruff_cache/**"]
+uses = ["pkg-ruff_macros", "pkg-ruff_python_trivia"]
+
+[boundary.pkg-ruff_command_line]
+paths = ["crates/ruff_command_line/**"]
+
+[boundary.pkg-ruff_db]
+paths = ["crates/ruff_db/**"]
+uses = ["pkg-ruff_memory_usage", "pkg-ruff_notebook", "pkg-ruff_python_parser", "pkg-ty_static"]
+
+[boundary.pkg-ruff_dev]
+paths = ["crates/ruff_dev/**", "docs/**", "ty/docs/**", "ruff.schema.json", "ty.schema.json"]
+uses = ["pkg-ruff", "pkg-ty"]
+include = ["docs/**", "ty/docs/**"]
+
+[boundary.pkg-ruff_diagnostics]
+paths = ["crates/ruff_diagnostics/**"]
+
+[boundary.pkg-ruff_formatter]
+paths = ["crates/ruff_formatter/**"]
+uses = ["pkg-ruff_cache"]
+
+[boundary.pkg-ruff_graph]
+paths = ["crates/ruff_graph/**"]
+
+[boundary.pkg-ruff_index]
+paths = ["crates/ruff_index/**"]
+uses = ["pkg-ruff_macros", "pkg-ruff_python_trivia"]
+
+[boundary.pkg-ruff_linter]
+paths = ["crates/ruff_linter/**"]
+uses = [
+  "pkg-ruff_db",
+  "pkg-ruff_python_edits",
+  "pkg-ruff_python_importer",
+  "pkg-ruff_python_index",
+  "pkg-ruff_python_semantic",
+  "pkg-ruff_ranged_value",
+]
+
+[boundary.pkg-ruff_macros]
+paths = ["crates/ruff_macros/**"]
+
+[boundary.pkg-ruff_markdown]
+paths = ["crates/ruff_markdown/**"]
+uses = ["pkg-ruff_workspace"]
+
+[boundary.pkg-ruff_mdtest]
+paths = ["crates/ruff_mdtest/**", "crates/ruff_linter/resources/mdtest/**"]
+uses = ["pkg-mdtest", "pkg-ruff_workspace"]
+include = ["crates/ruff_linter/resources/mdtest/**/*.md"]
+
+[boundary.pkg-ruff_memory_usage]
+paths = ["crates/ruff_memory_usage/**"]
+
+[boundary.pkg-ruff_notebook]
+paths = ["crates/ruff_notebook/**"]
+uses = ["pkg-ruff_diagnostics", "pkg-ruff_source_file"]
+
+[boundary.pkg-ruff_options_metadata]
+paths = ["crates/ruff_options_metadata/**"]
+
+[boundary.pkg-ruff_python_ast]
+paths = ["crates/ruff_python_ast/**"]
+uses = ["pkg-ruff_cache"]
+
+[boundary.pkg-ruff_python_ast_integration_tests]
+paths = ["crates/ruff_python_ast_integration_tests/**"]
+uses = ["pkg-ruff_python_parser"]
+
+[boundary.pkg-ruff_python_codegen]
+paths = ["crates/ruff_python_codegen/**"]
+uses = ["pkg-ruff_python_literal", "pkg-ruff_python_parser"]
+
+[boundary.pkg-ruff_python_edits]
+paths = ["crates/ruff_python_edits/**"]
+uses = ["pkg-ruff_python_parser"]
+
+[boundary.pkg-ruff_python_formatter]
+paths = ["crates/ruff_python_formatter/**"]
+uses = ["pkg-ruff_db", "pkg-ruff_formatter"]
+
+[boundary.pkg-ruff_python_importer]
+paths = ["crates/ruff_python_importer/**"]
+uses = ["pkg-ruff_diagnostics", "pkg-ruff_python_codegen"]
+
+[boundary.pkg-ruff_python_index]
+paths = ["crates/ruff_python_index/**"]
+uses = ["pkg-ruff_python_parser"]
+
+[boundary.pkg-ruff_python_literal]
+paths = ["crates/ruff_python_literal/**"]
+uses = ["pkg-ruff_python_ast"]
+
+[boundary.pkg-ruff_python_parser]
+paths = ["crates/ruff_python_parser/**"]
+uses = [
+  "pkg-ruff_annotate_snippets",
+  "pkg-ruff_python_ast",
+  "pkg-ruff_unicode_names2",
+  "pkg-ruff_unicode_names2_generator",
+]
+
+[boundary.pkg-ruff_python_semantic]
+paths = ["crates/ruff_python_semantic/**"]
+uses = ["pkg-ruff_index", "pkg-ruff_python_parser", "pkg-ruff_python_stdlib"]
+
+[boundary.pkg-ruff_python_stdlib]
+paths = ["crates/ruff_python_stdlib/**"]
+uses = ["workspace"]
+
+[boundary.pkg-ruff_python_trivia]
+paths = ["crates/ruff_python_trivia/**"]
+uses = ["pkg-ruff_source_file"]
+
+[boundary.pkg-ruff_python_trivia_integration_tests]
+paths = ["crates/ruff_python_trivia_integration_tests/**"]
+uses = ["pkg-ruff_python_parser"]
+
+[boundary.pkg-ruff_ranged_value]
+paths = ["crates/ruff_ranged_value/**"]
+
+[boundary.pkg-ruff_server]
+paths = ["crates/ruff_server/**"]
+uses = ["pkg-ruff_markdown"]
+
+[boundary.pkg-ruff_source_file]
+paths = ["crates/ruff_source_file/**"]
+uses = ["pkg-ruff_text_size"]
+
+[boundary.pkg-ruff_text_size]
+paths = ["crates/ruff_text_size/**"]
+uses = ["workspace"]
+
+[boundary.pkg-ruff_unicode_names2]
+paths = ["crates/ruff_unicode_names2/**"]
+
+[boundary.pkg-ruff_unicode_names2_generator]
+paths = ["crates/ruff_unicode_names2_generator/**"]
+uses = ["workspace"]
+
+[boundary.pkg-ruff_workspace]
+paths = ["crates/ruff_workspace/**"]
+uses = [
+  "pkg-ruff_graph",
+  "pkg-ruff_linter",
+  "pkg-ruff_options_metadata",
+  "pkg-ruff_python_formatter",
+  "pkg-ty_module_resolver",
+  "pkg-ty_site_packages",
+]
+
+[boundary.pkg-ty]
 paths = ["crates/ty/**"]
-owner = "ty"
+uses = ["pkg-ruff_command_line", "pkg-ty_server"]
 
-[[rule]]
+[boundary.pkg-ty_combine]
+paths = ["crates/ty_combine/**"]
+uses = ["pkg-ruff_db", "pkg-ruff_ranged_value"]
+
+[boundary.pkg-ty_ide]
+paths = ["crates/ty_ide/**"]
+uses = ["pkg-ty_project"]
+
+[boundary.pkg-ty_module_resolver]
+paths = ["crates/ty_module_resolver/**"]
+uses = ["pkg-ruff_python_stdlib", "pkg-ty_vendored"]
+
+[boundary.pkg-ty_project]
+paths = ["crates/ty_project/**"]
+uses = ["pkg-ruff_options_metadata", "pkg-ruff_python_formatter", "ty-semantics"]
+
+[boundary.pkg-ty_python_core]
+paths = ["crates/ty_python_core/**"]
+uses = ["pkg-ruff_index", "pkg-ty_combine", "pkg-ty_module_resolver", "pkg-ty_site_packages"]
+
+[boundary.pkg-ty_server]
 paths = ["crates/ty_server/**"]
-owner = "ty_server"
+uses = ["pkg-ty_ide"]
 
-[[rule]]
-paths = ["docs/**", "*.md", ".github/**", "changelogs/**"]
-ignore = true
+[boundary.pkg-ty_site_packages]
+paths = ["crates/ty_site_packages/**"]
+uses = ["pkg-ruff_db"]
+
+[boundary.pkg-ty_static]
+paths = ["crates/ty_static/**"]
+
+[boundary.pkg-ty_vendored]
+paths = ["crates/ty_vendored/**"]
+uses = ["pkg-ruff_db"]
+
+[boundary.ty-semantics]
+paths = ["crates/ty_python_semantic/**", "crates/ty_test/**"]
+uses = ["pkg-mdtest", "pkg-ruff_python_edits", "pkg-ruff_python_importer", "pkg-ty_python_core"]
+
+[boundary.workspace]
+paths = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", ".cargo/**"]
 
 [target.mdtest]
+boundary = "pkg-mdtest"
 runner = "rust"
 packages = ["mdtest"]
 lib = true
-owns = ["crates/mdtest/**"]
-reaches = ["ruff_dev", "ruff_mdtest-harness", "ty", "ty_ide", "ty_project", "ty_python_semantic", "ty_server", "ty_test"]
-
-[group.ruff]
-reaches = ["ruff-unit", "ruff-it", "ruff_dev"]
-description = "ruff: its unit tests and its integration-test programs, split (FG6912)"
 
 [target.ruff-unit]
+boundary = "pkg-ruff"
 runner = "rust"
 packages = ["ruff"]
 lib = true
 bins = true
 
 [target.ruff-it]
+boundary = "pkg-ruff"
 runner = "rust"
 packages = ["ruff"]
 tests = true
 
-[group.ruff_annotate_snippets]
-reaches = ["ruff_annotate_snippets-unit", "ruff_annotate_snippets-it", "mdtest", "ruff", "ruff_db", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_ast_integration_tests", "ruff_python_codegen", "ruff_python_edits", "ruff_python_formatter", "ruff_python_importer", "ruff_python_index", "ruff_python_parser", "ruff_python_semantic", "ruff_python_trivia_integration_tests", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
-description = "ruff_annotate_snippets: its unit tests and its integration-test programs, split (FG6912)"
-
 [target.ruff_annotate_snippets-unit]
+boundary = "pkg-ruff_annotate_snippets"
 runner = "rust"
 packages = ["ruff_annotate_snippets"]
 features = ["testing-colors"]
 lib = true
 
 [target.ruff_annotate_snippets-it]
+boundary = "pkg-ruff_annotate_snippets"
 runner = "rust"
 packages = ["ruff_annotate_snippets"]
 features = ["testing-colors"]
 tests = true
 
-# ruff_benchmark: no native tests, and no tested package depends on it.
-[[rule]]
-paths = ["crates/ruff_benchmark/**"]
-ignore = true
-
 [target.ruff_cache]
+boundary = "pkg-ruff_cache"
 runner = "rust"
 packages = ["ruff_cache"]
 lib = true
 tests = true
-owns = ["crates/ruff_cache/**"]
-reaches = ["mdtest", "ruff", "ruff_db", "ruff_dev", "ruff_formatter", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_ast", "ruff_python_ast_integration_tests", "ruff_python_codegen", "ruff_python_edits", "ruff_python_formatter", "ruff_python_importer", "ruff_python_index", "ruff_python_literal", "ruff_python_parser", "ruff_python_semantic", "ruff_python_trivia_integration_tests", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
-
-[group.ruff_command_line]
-reaches = ["ruff", "ruff_dev", "ty"]
-description = "ruff_command_line: no native tests"
-
-[[rule]]
-paths = ["crates/ruff_command_line/**"]
-owner = "ruff_command_line"
 
 [target.ruff_db]
+boundary = "pkg-ruff_db"
 runner = "rust"
 packages = ["ruff_db"]
 features = ["cache", "ignore", "junit", "os", "ruff_cache", "schemars", "serde", "testing", "tracing-subscriber"]
 lib = true
-owns = ["crates/ruff_db/**"]
-reaches = ["mdtest", "ruff", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_formatter", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
 
 [target.ruff_dev]
+boundary = "pkg-ruff_dev"
 runner = "rust"
 packages = ["ruff_dev"]
 bins = true
-owns = ["crates/ruff_dev/**"]
-
-[group.ruff_diagnostics]
-reaches = ["mdtest", "ruff", "ruff_db", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_notebook", "ruff_python_formatter", "ruff_python_importer", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
-description = "ruff_diagnostics: no native tests"
-
-[[rule]]
-paths = ["crates/ruff_diagnostics/**"]
-owner = "ruff_diagnostics"
 
 [target.ruff_formatter]
+boundary = "pkg-ruff_formatter"
 runner = "rust"
 packages = ["ruff_formatter"]
 lib = true
-owns = ["crates/ruff_formatter/**"]
-reaches = ["ruff", "ruff_dev", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_formatter", "ruff_server", "ruff_workspace", "ty", "ty_ide", "ty_project", "ty_server"]
-
-[group.ruff_graph]
-reaches = ["ruff", "ruff_dev", "ruff_markdown", "ruff_mdtest-harness", "ruff_server", "ruff_workspace"]
-description = "ruff_graph: no native tests"
-
-[[rule]]
-paths = ["crates/ruff_graph/**"]
-owner = "ruff_graph"
 
 [target.ruff_index]
+boundary = "pkg-ruff_index"
 runner = "rust"
 packages = ["ruff_index"]
 lib = true
-owns = ["crates/ruff_index/**"]
-reaches = ["mdtest", "ruff", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_semantic", "ruff_server", "ruff_workspace", "ty", "ty_ide", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_test"]
 
 [target.ruff_linter]
+boundary = "pkg-ruff_linter"
 runner = "rust"
 packages = ["ruff_linter"]
 lib = true
-owns = ["crates/ruff_linter/**"]
-reaches = ["ruff", "ruff_dev", "ruff_markdown", "ruff_mdtest-harness", "ruff_server", "ruff_workspace"]
-
-[group.ruff_macros]
-reaches = ["mdtest", "ruff", "ruff_cache", "ruff_db", "ruff_dev", "ruff_formatter", "ruff_index", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_ast", "ruff_python_ast_integration_tests", "ruff_python_codegen", "ruff_python_edits", "ruff_python_formatter", "ruff_python_importer", "ruff_python_index", "ruff_python_literal", "ruff_python_parser", "ruff_python_semantic", "ruff_python_trivia_integration_tests", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
-description = "ruff_macros: no native tests"
-
-[[rule]]
-paths = ["crates/ruff_macros/**"]
-owner = "ruff_macros"
 
 [target.ruff_markdown]
+boundary = "pkg-ruff_markdown"
 runner = "rust"
 packages = ["ruff_markdown"]
 lib = true
-owns = ["crates/ruff_markdown/**"]
-reaches = ["ruff", "ruff_dev", "ruff_server"]
 
-# ruff_mdtest: its library has no tests (FG6013 stops the whole run), so it is a group that
-# reaches its harness target below.
-[group.ruff_mdtest]
-reaches = ["ruff_mdtest-harness"]
-description = "ruff_mdtest: tests only in its own harness"
-
-[[rule]]
-paths = ["crates/ruff_mdtest/**"]
-owner = "ruff_mdtest"
-
-
-# ruff_mdtest's `mdtest` test uses its own harness (harness = false). fastgate 0.1.198's Rust runner
-# starts one process per case, and this harness does not report a case asked for by name (FG6020),
-# so the harness runs as one whole cargo test command. Everything that reaches ruff_mdtest reaches it.
 [target.ruff_mdtest-harness]
+boundary = "pkg-ruff_mdtest"
 runner = "command"
 command = ["cargo", "test", "--locked", "-p", "ruff_mdtest", "--test", "mdtest"]
 threads = 4
 
-[group.ruff_memory_usage]
-reaches = ["mdtest", "ruff", "ruff_db", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_formatter", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
-description = "ruff_memory_usage: no native tests"
-
-[[rule]]
-paths = ["crates/ruff_memory_usage/**"]
-owner = "ruff_memory_usage"
-
 [target.ruff_notebook]
+boundary = "pkg-ruff_notebook"
 runner = "rust"
 packages = ["ruff_notebook"]
 lib = true
-owns = ["crates/ruff_notebook/**"]
-reaches = ["mdtest", "ruff", "ruff_db", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_formatter", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
-
-[group.ruff_options_metadata]
-reaches = ["ruff", "ruff_dev", "ruff_markdown", "ruff_mdtest-harness", "ruff_server", "ruff_workspace", "ty", "ty_ide", "ty_project", "ty_server"]
-description = "ruff_options_metadata: no native tests"
-
-[[rule]]
-paths = ["crates/ruff_options_metadata/**"]
-owner = "ruff_options_metadata"
 
 [target.ruff_python_ast]
+boundary = "pkg-ruff_python_ast"
 runner = "rust"
 packages = ["ruff_python_ast"]
 features = ["cache", "get-size", "salsa", "schemars", "serde"]
 lib = true
-owns = ["crates/ruff_python_ast/**"]
-reaches = ["mdtest", "ruff", "ruff_db", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_ast_integration_tests", "ruff_python_codegen", "ruff_python_edits", "ruff_python_formatter", "ruff_python_importer", "ruff_python_index", "ruff_python_literal", "ruff_python_parser", "ruff_python_semantic", "ruff_python_trivia_integration_tests", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
 
 [target.ruff_python_ast_integration_tests]
+boundary = "pkg-ruff_python_ast_integration_tests"
 runner = "rust"
 packages = ["ruff_python_ast_integration_tests"]
 lib = true
 tests = true
-owns = ["crates/ruff_python_ast_integration_tests/**"]
 
 [target.ruff_python_codegen]
+boundary = "pkg-ruff_python_codegen"
 runner = "rust"
 packages = ["ruff_python_codegen"]
 lib = true
-owns = ["crates/ruff_python_codegen/**"]
-reaches = ["ruff", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_importer", "ruff_server", "ruff_workspace", "ty", "ty_ide", "ty_project", "ty_python_semantic", "ty_server", "ty_test"]
 
 [target.ruff_python_edits]
+boundary = "pkg-ruff_python_edits"
 runner = "rust"
 packages = ["ruff_python_edits"]
 lib = true
-owns = ["crates/ruff_python_edits/**"]
-reaches = ["ruff", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_server", "ruff_workspace", "ty", "ty_ide", "ty_project", "ty_python_semantic", "ty_server", "ty_test"]
 
-# Its `fixtures`/`mdtest` test uses its own harness (harness = false), which does not report a case
-# asked for by name (FG6020), so the whole package runs as one cargo test command.
 [target.ruff_python_formatter]
+boundary = "pkg-ruff_python_formatter"
 runner = "command"
 command = ["cargo", "test", "--locked", "-p", "ruff_python_formatter", "--lib", "--bins", "--tests"]
 threads = 4
-owns = ["crates/ruff_python_formatter/**"]
-reaches = ["ruff", "ruff_dev", "ruff_markdown", "ruff_mdtest-harness", "ruff_server", "ruff_workspace", "ty", "ty_ide", "ty_project", "ty_server"]
 
 [target.ruff_python_importer]
+boundary = "pkg-ruff_python_importer"
 runner = "rust"
 packages = ["ruff_python_importer"]
 lib = true
-owns = ["crates/ruff_python_importer/**"]
-reaches = ["ruff", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_server", "ruff_workspace", "ty", "ty_ide", "ty_project", "ty_python_semantic", "ty_server", "ty_test"]
 
 [target.ruff_python_index]
+boundary = "pkg-ruff_python_index"
 runner = "rust"
 packages = ["ruff_python_index"]
 lib = true
-owns = ["crates/ruff_python_index/**"]
-reaches = ["ruff", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_server", "ruff_workspace"]
 
 [target.ruff_python_literal]
+boundary = "pkg-ruff_python_literal"
 runner = "rust"
 packages = ["ruff_python_literal"]
 lib = true
-owns = ["crates/ruff_python_literal/**"]
-reaches = ["ruff", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_codegen", "ruff_python_importer", "ruff_server", "ruff_workspace", "ty", "ty_ide", "ty_project", "ty_python_semantic", "ty_server", "ty_test"]
 
-# Its `fixtures`/`mdtest` test uses its own harness (harness = false), which does not report a case
-# asked for by name (FG6020), so the whole package runs as one cargo test command.
 [target.ruff_python_parser]
+boundary = "pkg-ruff_python_parser"
 runner = "command"
 command = ["cargo", "test", "--locked", "-p", "ruff_python_parser", "--lib", "--tests"]
 threads = 4
-owns = ["crates/ruff_python_parser/**"]
-reaches = ["mdtest", "ruff", "ruff_db", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_ast_integration_tests", "ruff_python_codegen", "ruff_python_edits", "ruff_python_formatter", "ruff_python_importer", "ruff_python_index", "ruff_python_semantic", "ruff_python_trivia_integration_tests", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
 
 [target.ruff_python_semantic]
+boundary = "pkg-ruff_python_semantic"
 runner = "rust"
 packages = ["ruff_python_semantic"]
 lib = true
-owns = ["crates/ruff_python_semantic/**"]
-reaches = ["ruff", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_server", "ruff_workspace"]
 
 [target.ruff_python_stdlib]
+boundary = "pkg-ruff_python_stdlib"
 runner = "rust"
 packages = ["ruff_python_stdlib"]
 lib = true
-owns = ["crates/ruff_python_stdlib/**"]
-reaches = ["ruff", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_semantic", "ruff_server", "ruff_workspace", "ty", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_test"]
 
 [target.ruff_python_trivia]
+boundary = "pkg-ruff_python_trivia"
 runner = "rust"
 packages = ["ruff_python_trivia"]
 lib = true
-owns = ["crates/ruff_python_trivia/**"]
-reaches = ["mdtest", "ruff", "ruff_cache", "ruff_db", "ruff_dev", "ruff_formatter", "ruff_index", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_ast", "ruff_python_ast_integration_tests", "ruff_python_codegen", "ruff_python_edits", "ruff_python_formatter", "ruff_python_importer", "ruff_python_index", "ruff_python_literal", "ruff_python_parser", "ruff_python_semantic", "ruff_python_trivia_integration_tests", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
 
 [target.ruff_python_trivia_integration_tests]
+boundary = "pkg-ruff_python_trivia_integration_tests"
 runner = "rust"
 packages = ["ruff_python_trivia_integration_tests"]
 lib = true
 tests = true
-owns = ["crates/ruff_python_trivia_integration_tests/**"]
-
-[group.ruff_ranged_value]
-reaches = ["ruff", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_test"]
-description = "ruff_ranged_value: no native tests"
-
-[[rule]]
-paths = ["crates/ruff_ranged_value/**"]
-owner = "ruff_ranged_value"
 
 [target.ruff_server]
+boundary = "pkg-ruff_server"
 runner = "rust"
 packages = ["ruff_server"]
 lib = true
 tests = true
-owns = ["crates/ruff_server/**"]
-reaches = ["ruff", "ruff_dev"]
 
 [target.ruff_source_file]
+boundary = "pkg-ruff_source_file"
 runner = "rust"
 packages = ["ruff_source_file"]
 lib = true
-owns = ["crates/ruff_source_file/**"]
-reaches = ["mdtest", "ruff", "ruff_cache", "ruff_db", "ruff_dev", "ruff_formatter", "ruff_index", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_notebook", "ruff_python_ast", "ruff_python_ast_integration_tests", "ruff_python_codegen", "ruff_python_edits", "ruff_python_formatter", "ruff_python_importer", "ruff_python_index", "ruff_python_literal", "ruff_python_parser", "ruff_python_semantic", "ruff_python_trivia", "ruff_python_trivia_integration_tests", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
 
 [target.ruff_text_size]
+boundary = "pkg-ruff_text_size"
 runner = "rust"
 packages = ["ruff_text_size"]
 features = ["get-size", "schemars", "serde"]
 lib = true
 tests = true
-owns = ["crates/ruff_text_size/**"]
-reaches = ["mdtest", "ruff", "ruff_cache", "ruff_db", "ruff_dev", "ruff_formatter", "ruff_index", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_notebook", "ruff_python_ast", "ruff_python_ast_integration_tests", "ruff_python_codegen", "ruff_python_edits", "ruff_python_formatter", "ruff_python_importer", "ruff_python_index", "ruff_python_literal", "ruff_python_parser", "ruff_python_semantic", "ruff_python_trivia", "ruff_python_trivia_integration_tests", "ruff_server", "ruff_source_file", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
-
-[group.ruff_unicode_names2]
-reaches = ["mdtest", "ruff", "ruff_db", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_ast_integration_tests", "ruff_python_codegen", "ruff_python_edits", "ruff_python_formatter", "ruff_python_importer", "ruff_python_index", "ruff_python_parser", "ruff_python_semantic", "ruff_python_trivia_integration_tests", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
-description = "ruff_unicode_names2: no native tests"
-
-[[rule]]
-paths = ["crates/ruff_unicode_names2/**"]
-owner = "ruff_unicode_names2"
 
 [target.ruff_unicode_names2_generator]
+boundary = "pkg-ruff_unicode_names2_generator"
 runner = "rust"
 packages = ["ruff_unicode_names2_generator"]
 lib = true
-owns = ["crates/ruff_unicode_names2_generator/**"]
-reaches = ["mdtest", "ruff", "ruff_db", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_ast_integration_tests", "ruff_python_codegen", "ruff_python_edits", "ruff_python_formatter", "ruff_python_importer", "ruff_python_index", "ruff_python_parser", "ruff_python_semantic", "ruff_python_trivia_integration_tests", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
-
-# ruff_wasm: no native tests, and no tested package depends on it.
-[[rule]]
-paths = ["crates/ruff_wasm/**"]
-ignore = true
 
 [target.ruff_workspace]
+boundary = "pkg-ruff_workspace"
 runner = "rust"
 packages = ["ruff_workspace"]
 lib = true
-owns = ["crates/ruff_workspace/**"]
-reaches = ["ruff", "ruff_dev", "ruff_markdown", "ruff_mdtest-harness", "ruff_server"]
-
-[group.ty]
-reaches = ["ty-unit", "ty-it", "ruff_dev"]
-description = "ty: its unit tests and its integration-test programs, split (FG6912)"
 
 [target.ty-unit]
+boundary = "pkg-ty"
 runner = "rust"
 packages = ["ty"]
 lib = true
 bins = true
 
 [target.ty-it]
+boundary = "pkg-ty"
 runner = "rust"
 packages = ["ty"]
 tests = true
 
 [target.ty_combine]
+boundary = "pkg-ty_combine"
 runner = "rust"
 packages = ["ty_combine"]
 lib = true
-owns = ["crates/ty_combine/**"]
-reaches = ["ruff_dev", "ty", "ty_ide", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_test"]
-
-# ty_completion_bench: no native tests, and no tested package depends on it.
-[[rule]]
-paths = ["crates/ty_completion_bench/**"]
-ignore = true
-
-# ty_completion_eval: no native tests, and no tested package depends on it.
-[[rule]]
-paths = ["crates/ty_completion_eval/**"]
-ignore = true
 
 [target.ty_ide]
+boundary = "pkg-ty_ide"
 runner = "rust"
 packages = ["ty_ide"]
 lib = true
-owns = ["crates/ty_ide/**"]
-reaches = ["ruff_dev", "ty", "ty_server"]
 
 [target.ty_module_resolver]
+boundary = "pkg-ty_module_resolver"
 runner = "rust"
 packages = ["ty_module_resolver"]
 lib = true
-owns = ["crates/ty_module_resolver/**"]
-reaches = ["ruff", "ruff_dev", "ruff_markdown", "ruff_mdtest-harness", "ruff_server", "ruff_workspace", "ty", "ty_ide", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_test"]
 
 [target.ty_project]
+boundary = "pkg-ty_project"
 runner = "rust"
 packages = ["ty_project"]
 lib = true
-owns = ["crates/ty_project/**"]
-reaches = ["ruff_dev", "ty", "ty_ide", "ty_server"]
 
 [target.ty_python_core]
+boundary = "pkg-ty_python_core"
 runner = "rust"
 packages = ["ty_python_core"]
 lib = true
-owns = ["crates/ty_python_core/**"]
-reaches = ["ruff_dev", "ty", "ty_ide", "ty_project", "ty_python_semantic", "ty_server", "ty_test"]
 
-# Its `fixtures`/`mdtest` test uses its own harness (harness = false), which does not report a case
-# asked for by name (FG6020), so the whole package runs as one cargo test command.
 [target.ty_python_semantic]
+boundary = "ty-semantics"
 runner = "command"
 command = ["cargo", "test", "--locked", "-p", "ty_python_semantic", "--lib", "--tests"]
 threads = 4
-owns = ["crates/ty_python_semantic/**"]
-reaches = ["ruff_dev", "ty", "ty_ide", "ty_project", "ty_python_semantic", "ty_server", "ty_test"]
-
-[group.ty_server]
-reaches = ["ty_server-unit", "ty_server-it", "ruff_dev", "ty"]
-description = "ty_server: its unit tests and its integration-test programs, split (FG6912)"
 
 [target.ty_server-unit]
+boundary = "pkg-ty_server"
 runner = "rust"
 packages = ["ty_server"]
 lib = true
 
 [target.ty_server-it]
+boundary = "pkg-ty_server"
 runner = "rust"
 packages = ["ty_server"]
 tests = true
 
 [target.ty_site_packages]
+boundary = "pkg-ty_site_packages"
 runner = "rust"
 packages = ["ty_site_packages"]
 lib = true
-owns = ["crates/ty_site_packages/**"]
-reaches = ["ruff", "ruff_dev", "ruff_markdown", "ruff_mdtest-harness", "ruff_server", "ruff_workspace", "ty", "ty_ide", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_test"]
-
-[group.ty_static]
-reaches = ["mdtest", "ruff", "ruff_db", "ruff_dev", "ruff_linter", "ruff_markdown", "ruff_mdtest-harness", "ruff_python_formatter", "ruff_server", "ruff_workspace", "ty", "ty_combine", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_site_packages", "ty_test", "ty_vendored"]
-description = "ty_static: no native tests"
-
-[[rule]]
-paths = ["crates/ty_static/**"]
-owner = "ty_static"
 
 [target.ty_test]
+boundary = "ty-semantics"
 runner = "rust"
 packages = ["ty_test"]
 lib = true
-owns = ["crates/ty_test/**"]
-reaches = ["ruff_dev", "ty", "ty_ide", "ty_project", "ty_python_semantic", "ty_server", "ty_test"]
 
 [target.ty_vendored]
+boundary = "pkg-ty_vendored"
 runner = "rust"
 packages = ["ty_vendored"]
 lib = true
-owns = ["crates/ty_vendored/**"]
-reaches = ["ruff", "ruff_dev", "ruff_markdown", "ruff_mdtest-harness", "ruff_server", "ruff_workspace", "ty", "ty_ide", "ty_module_resolver", "ty_project", "ty_python_core", "ty_python_semantic", "ty_server", "ty_test"]
-
-# ty_wasm: no native tests, and no tested package depends on it.
-[[rule]]
-paths = ["crates/ty_wasm/**"]
-ignore = true
-

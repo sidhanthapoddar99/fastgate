@@ -43,8 +43,10 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
     let mut next = vec![Tree {
         prefix: String::new(),
         repo: repo.clone(),
+        folders: Vec::new(),
+        untracked: BTreeSet::new(),
     }];
-    while let Some(tree) = next.pop() {
+    while let Some(mut tree) = next.pop() {
         list.heads.push(tree.head());
         let (tracked, others) = tree.files(&mut index, look.until)?;
         let mut private = Vec::new();
@@ -63,6 +65,8 @@ pub(super) fn list(repo: &Repo, look: &Look) -> Result<List, Stop> {
                         Ok(Some(repo)) => next.push(Tree {
                             prefix: prefix + "/",
                             repo,
+                            folders: Vec::new(),
+                            untracked: BTreeSet::new(),
                         }),
                         Err(Stop::Refused(why)) => list.refuse(prefix, why),
                         Err(Stop::Late) => return Err(Stop::Late),

@@ -23,6 +23,7 @@ impl Project {
             "provider/data/x.txt",
             "independent/data/x.txt",
             "docs/x.txt",
+            "inputs/x.txt",
         ] {
             write(root, file, "one\n");
         }
@@ -43,8 +44,12 @@ impl Project {
     /// Commits `readers` as what the target says after its other keys.
     fn says(&self, readers: &str) {
         let root = self.sample.dir.path();
-        let config = "[target.workspace]\nrunner = 'rust'\nowns = ['**/*.rs', 'Cargo.toml']\n";
-        write(root, "fastgate.toml", &format!("{config}{readers}"));
+        let config = "[boundary.lane-workspace]\npaths = ['**']\n[target.workspace]\nrunner = 'rust'\nboundary = 'lane-workspace'\n";
+        write(
+            root,
+            "fastgate.toml",
+            &crate::common::bounded(format!("{config}{readers}")),
+        );
         commit(root, "who reads the data");
     }
 
@@ -102,7 +107,7 @@ fn a_named_package_runs_with_those_built_from_it_and_a_named_test_without() {
     assert_eq!(reader["path"], "independent/data/x.txt");
     assert_eq!(reader["owner"], "independent");
     assert_eq!(reader["pattern"]["glob"], "independent/data/**");
-    assert_eq!(reader["pattern"]["line"], 6);
+    assert_eq!(reader["pattern"]["line"], 8);
 
     // Another file of the same package has no entry.
     project.commit();
@@ -137,17 +142,17 @@ fn both_names_of_a_moved_file_count_and_so_does_a_removed_one() {
 #[test]
 fn a_file_outside_every_package_or_one_of_cargos_own_runs_them_all() {
     // Naming a reader does not make the rest of the workspace safe to leave out.
-    let project = Project::new(&format!("{READERS}'docs/**' = ['provider']\n"));
-    project.edit("docs/x.txt");
+    let project = Project::new(&format!("{READERS}'inputs/**' = ['provider']\n"));
+    project.edit("inputs/x.txt");
     project.edit("provider/data/x.txt");
     project.builds(&[]);
     let whole = &project.reasons()[0];
-    assert_eq!(whole["path"], "docs/x.txt", "{whole}");
+    assert_eq!(whole["path"], "inputs/x.txt", "{whole}");
     assert_eq!(whole["kind"], "cargo-graph");
     let (why, _) = project.json(&["why", "workspace", "--changed", "HEAD"]);
     let because = why["explanation"]["selection"]["because"].as_str().unwrap();
     assert!(
-        because.starts_with("docs/x.txt: every package runs"),
+        because.starts_with("inputs/x.txt: every package runs"),
         "{because}"
     );
     project.commit();
@@ -179,7 +184,7 @@ fn an_entry_that_names_what_is_not_there_stops_the_run_and_the_check() {
             let fault = diagnostics.iter().find(|it| it["code"] == "FG4015");
             let fault = fault.unwrap_or_else(|| panic!("{found}"));
             assert!(fault["cause"].as_str().unwrap().contains(says), "{fault}");
-            assert_eq!(fault["location"]["line"], 6, "{fault}");
+            assert_eq!(fault["location"]["line"], 8, "{fault}");
         }
     }
 }

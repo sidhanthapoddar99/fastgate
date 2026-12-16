@@ -10,6 +10,15 @@ use fastgate_diag::{Diagnostic, codes};
 /// Canonical non-target keys accepted by `--set` (new names only).
 const ALLOWED_KEYS: &[&str] = &[
     "general.tier",
+    "warnings.project-dir-check",
+    "warnings.outside-boundaries",
+    "warnings.other-boundary",
+    "warnings.unowned-code",
+    "warnings.tracked-ignored",
+    "warnings.force-include",
+    "warnings.ignored-read",
+    "warnings.unwatched-folder",
+    "warnings.runtime-watch",
     "test.budget",
     "test.fail-fast",
     "test.threads",

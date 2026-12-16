@@ -1,0 +1,318 @@
+use super::*;
+
+const CONFIG: &str = r#"
+[boundary.ui]
+paths = ["front/**", "admin/**"]
+uses = ["common"]
+[boundary.common]
+paths = ["shared/**"]
+uses = ["base"]
+[boundary.base]
+paths = ["base/**"]
+[boundary.api]
+paths = ["server/**"]
+[target.t]
+boundary = "ui"
+runner = "command"
+command = ["tool"]
+reads = ["data/*.md"]
+"#;
+
+fn fixture() -> tempfile::TempDir {
+    let repo = tempfile::tempdir().unwrap();
+    git(repo.path(), &["init", "-q"]);
+    fs::write(repo.path().join("fastgate.toml"), CONFIG).unwrap();
+    for path in [
+        "front/main.rs",
+        "front/README.md",
+        "front/docs/guide.txt",
+        "admin/new.ts",
+        "base/util.rs",
+        "shared/types.ts",
+        "server/api.go",
+        "data/input.md",
+        "Cargo.lock",
+        "README.md",
+    ] {
+        let file = repo.path().join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, path).unwrap();
+    }
+    git(repo.path(), &["add", "--", "."]);
+    repo
+}
+
+fn project(root: &Path) -> fastgate_workspace::config::Loaded {
+    load(&LoadOptions::files_only(Find::Upward(root.into()))).unwrap()
+}
+
+fn scoped(root: &Path) -> Result<(RunInputs, Vec<String>), Unkeyable> {
+    let project = project(root);
+    let mut request = request_for_project(&project, &project.root, &[]);
+    request.over = Over::Whole(Sees::Everything);
+    let at = boundary_look(&request)?;
+    let mut inputs = collect_shared_verdict(&request, &Derived::default(), &at, deadline())?;
+    let omitted = inputs.scope_to_boundary(&request, "t")?;
+    Ok((inputs, omitted))
+}
+
+fn boundary_look<'a>(request: &Request<'a>) -> Result<Listing<'a>, Unkeyable> {
+    let place = Place {
+        compiled: request.compiled,
+        repo: fastgate_workspace::git::Repo::open(request.root).unwrap(),
+        folder: INDEXES.with(|folder| folder.path().to_owned()),
+        exclude: BTreeSet::new(),
+        hints: Hints::new(),
+    };
+    Listing::look_scoped(Arc::new(place), deadline(), request.project, ["t"])
+}
+
+#[test]
+fn the_key_uses_only_lane_dependencies_settings_and_reads() {
+    let repo = fixture();
+    let root = repo.path();
+    let (inputs, omitted) = scoped(root).unwrap();
+    assert_eq!(
+        omitted,
+        [
+            "README.md",
+            "front/README.md",
+            "front/docs/guide.txt",
+            "server/api.go"
+        ]
+    );
+    let digest = || scoped(root).unwrap().0.whole().unwrap().parts();
+    let first = digest();
+    for path in &omitted {
+        assert!(
+            !inputs.lists(&root.join(path)),
+            "{path} needs a compiled stamp"
+        );
+        fs::write(root.join(path), "other").unwrap();
+        assert_eq!(digest(), first, "{path}");
+    }
+    fs::write(root.join("server/another.go"), "new").unwrap();
+    fs::remove_file(root.join("server/api.go")).unwrap();
+    assert_eq!(digest(), first);
+    for path in [
+        "front/main.rs",
+        "admin/new.ts",
+        "shared/types.ts",
+        "base/util.rs",
+        "data/input.md",
+        "Cargo.lock",
+    ] {
+        fs::write(root.join(path), "other").unwrap();
+        assert_ne!(digest(), first, "{path}");
+        fs::write(root.join(path), path).unwrap();
+    }
+}
+
+#[test]
+fn native_inputs_and_ignored_reads_survive_scoping() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join(".gitignore"), "/data/hidden.md\n").unwrap();
+    let hidden = root.join("data/hidden.md");
+    fs::write(&hidden, "one").unwrap();
+    let project = project(root);
+    let mut request = request_for_project(&project, &project.root, &[]);
+    request.over = Over::Whole(Sees::Everything);
+    let compiled = root.join("server/api.go");
+    let derived = Derived {
+        files: std::slice::from_ref(&compiled),
+        ..Derived::default()
+    };
+    let take = || {
+        let at = boundary_look(&request).unwrap();
+        collect_shared_verdict(&request, &derived, &at, deadline()).unwrap()
+    };
+    let mut inputs = take();
+    let before = inputs.stamps().to_vec();
+    let omitted = inputs.scope_to_boundary(&request, "t").unwrap();
+    assert_eq!(inputs.stamps(), before);
+    assert!(!omitted.contains(&"server/api.go".into()));
+    assert!(inputs.whole().unwrap().answers_for(&hidden));
+    fs::write(hidden, "two").unwrap();
+    let mut after = take();
+    after.scope_to_boundary(&request, "t").unwrap();
+    assert_ne!(
+        inputs.whole().unwrap().parts(),
+        after.whole().unwrap().parts()
+    );
+}
+
+#[test]
+fn edits_undone_during_a_run_still_veto_a_lane_pass() {
+    let repo = fixture();
+    let root = repo.path();
+    let project = project(root);
+    let mut request = request_for_project(&project, &project.root, &[]);
+    request.over = Over::Whole(Sees::Everything);
+    let take = |at: &Listing<'_>| {
+        let mut inputs =
+            collect_shared_verdict(&request, &Derived::default(), at, deadline()).unwrap();
+        inputs.scope_to_boundary(&request, "t").unwrap();
+        inputs
+    };
+    let at = boundary_look(&request).unwrap();
+    let before = take(&at);
+    fs::write(root.join("server/other.go"), "outside").unwrap();
+    let at = at.next(deadline()).unwrap();
+    let same = take(&at);
+    before.verify_verdict_unchanged(&same, None).unwrap();
+    let file = root.join("front/main.rs");
+    fs::write(&file, "changed").unwrap();
+    fs::write(&file, "front/main.rs").unwrap();
+    let after = take(&at.next(deadline()).unwrap());
+    assert!(same.verify_verdict_unchanged(&after, None).is_err());
+}
+
+#[test]
+fn the_index_does_not_hash_skipped_paths_and_rechecks_the_same_set() {
+    let repo = fixture();
+    let root = repo.path();
+    let project = project(root);
+    let request = request_for_project(&project, &project.root, &[]);
+    let first = boundary_look(&request).unwrap();
+    assert_eq!(first.files().hashed(), 7);
+    assert!(first.files().file(Path::new("server/api.go")).is_none());
+    assert!(first.files().file(Path::new("data/input.md")).is_some());
+    fs::write(root.join("server/api.go"), "other").unwrap();
+    let next = first.next(deadline()).unwrap();
+    assert!(next.moved().is_empty());
+    assert!(next.files().file(Path::new("server/api.go")).is_none());
+}
+
+#[test]
+fn later_serial_targets_load_bytes_the_first_boundary_did_not_request() {
+    let repo = fixture();
+    let root = repo.path();
+    let extra = "[target.svc]\nboundary='api'\nrunner='command'\ncommand=['tool']\n";
+    fs::write(root.join("fastgate.toml"), format!("{CONFIG}{extra}")).unwrap();
+    let project = project(root);
+    let request = request_for_project(&project, &project.root, &[]);
+    let first = boundary_look(&request).unwrap();
+    let server = Path::new("server/api.go");
+    assert!(first.files().file(server).is_none());
+    let second = Listing::after_scoped(
+        Arc::clone(&first.place),
+        first.files(),
+        deadline(),
+        &project.project,
+        ["svc"],
+    )
+    .unwrap();
+    assert!(second.files().file(server).is_some());
+    assert!(second.files().file(Path::new("front/main.rs")).is_none());
+    assert!(
+        first
+            .next(deadline())
+            .unwrap()
+            .files()
+            .file(server)
+            .is_none()
+    );
+}
+
+#[test]
+fn ignored_folders_stop_at_their_roots_unless_a_file_is_force_included() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join(".gitignore"), "front/dist/\nfront/generated/\n").unwrap();
+    let config = CONFIG.replace(
+        "[boundary.ui]",
+        "[boundary.ui]\nignore=['front/generated/**']\ninclude=['front/dist/keep.js']",
+    );
+    fs::write(root.join("fastgate.toml"), config).unwrap();
+    for name in ["dist/keep.js", "dist/omit.js", "generated/data.bin"] {
+        let path = root.join("front").join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, "first").unwrap();
+    }
+    let (inputs, _) = scoped(root).unwrap();
+    let whole = inputs.whole().unwrap();
+    assert_eq!(
+        whole.uncovered(),
+        [
+            PathBuf::from("front/dist/omit.js"),
+            PathBuf::from("front/generated")
+        ]
+    );
+    let parts = || scoped(root).unwrap().0.whole().unwrap().parts();
+    fs::write(root.join("front/dist/omit.js"), "second").unwrap();
+    fs::write(root.join("front/generated/more"), "second").unwrap();
+    assert_eq!(parts(), whole.parts());
+    fs::write(root.join("front/dist/keep.js"), "second").unwrap();
+    assert_ne!(parts(), whole.parts());
+}
+
+#[test]
+fn a_package_manager_record_still_counts_without_watching_installed_files() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join(".gitignore"), "/node_modules/\n").unwrap();
+    let store = root.join("node_modules");
+    fs::create_dir_all(store.join("lib")).unwrap();
+    fs::write(store.join("lib/index.js"), "first").unwrap();
+    fs::write(store.join(".package-lock.json"), "{}").unwrap();
+    let (inputs, _) = scoped(root).unwrap();
+    let whole = inputs.whole().unwrap();
+    assert!(whole.uncovered().is_empty());
+    let parts = || scoped(root).unwrap().0.whole().unwrap().parts();
+    fs::write(store.join("lib/index.js"), "second").unwrap();
+    assert_eq!(parts(), whole.parts());
+    fs::write(store.join(".package-lock.json"), "{ \"version\": 2 }").unwrap();
+    assert_ne!(parts(), whole.parts());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_link_cannot_hide_reads_across_boundaries() {
+    let repo = fixture();
+    let root = repo.path();
+    std::os::unix::fs::symlink("../server", root.join("front/alias")).unwrap();
+    let fault = scoped(root).err().expect("ambiguous alias");
+    assert!(fault.0.contains("front/alias"), "{}", fault.0);
+}
+
+#[cfg(unix)]
+#[test]
+fn links_inside_the_lane_count_the_link_and_its_destination() {
+    let repo = fixture();
+    let root = repo.path();
+    let link = |dest: &str, name: &str| std::os::unix::fs::symlink(dest, root.join(name)).unwrap();
+    link("../shared", "front/alias");
+    link("../base/util.rs", "front/one");
+    link("front/main.rs", "README.link.md");
+    let digest = || scoped(root).unwrap().0.whole().unwrap().parts();
+    let first = digest();
+    fs::write(root.join("shared/types.ts"), "updated").unwrap();
+    let second = digest();
+    assert_ne!(first, second);
+    fs::remove_file(root.join("front/one")).unwrap();
+    link("../admin/new.ts", "front/one");
+    assert_ne!(second, digest());
+}
+
+#[test]
+fn the_inventory_identifies_the_exact_environment_already_keyed() {
+    let repo = fixture();
+    let root = repo.path();
+    fs::write(root.join(".gitignore"), "/.venv/\n").unwrap();
+    let env = root.join(".venv");
+    let package = env.join("lib/python3.12/site-packages/tool.dist-info");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(env.join("pyvenv.cfg"), "version = 3.12\n").unwrap();
+    let record = package.join("RECORD");
+    fs::write(&record, "tool.py,sha256=abc,42").unwrap();
+    let (inputs, _) = scoped(root).unwrap();
+    let first = inputs.whole().unwrap();
+    assert!(first.records_installation(&env.join("pyvenv.cfg")));
+    assert!(!first.records_installation(&root.join("other/pyvenv.cfg")));
+    fs::write(record, "tool.py,sha256=def,42").unwrap();
+    assert_ne!(
+        first.parts(),
+        scoped(root).unwrap().0.whole().unwrap().parts()
+    );
+}

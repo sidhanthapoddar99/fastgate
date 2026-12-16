@@ -1,18 +1,18 @@
-//! The root spelling `fastgate --git NAME …` runs `fastgate gate --git NAME …`.
+//! Root shortcuts for the worktree gate and a run across every boundary.
 //! Rewrite before parsing so a worker or session restart replays the same command.
 
 use super::path;
 use clap::Command;
 use std::ffi::OsString;
 
-pub(super) const HELP: &str = "Shorthands:\n  --git <NAME>  Same as fastgate gate --git <NAME>\n";
+pub(super) const HELP: &str = "Shorthands:\n  --git <NAME>  Same as fastgate gate --git <NAME>\n  --all         Same as fastgate run --all\n";
 
 fn names_git(word: &str) -> bool {
     word.strip_prefix("--git")
         .is_some_and(|rest| rest.is_empty() || rest.starts_with('='))
 }
 
-/// Put `gate` before a worktree flag among the root flags, before a command, `--`, help or version.
+/// Expand only root flags. Stop at a command, `--`, help or version.
 pub(super) fn expand(root: &Command, args: &[OsString]) -> Vec<OsString> {
     let words: Vec<String> = args
         .iter()
@@ -21,6 +21,8 @@ pub(super) fn expand(root: &Command, args: &[OsString]) -> Vec<OsString> {
     let mut args = args.to_vec();
     if let Some(index) = path::root_flag_at(root, &words, names_git) {
         args.insert(index, "gate".into());
+    } else if let Some(index) = path::root_flag_at(root, &words, |word| word == "--all") {
+        args.insert(index, "run".into());
     }
     args
 }
@@ -39,7 +41,7 @@ mod tests {
     }
 
     #[test]
-    fn the_root_worktree_shorthand_becomes_a_gate() {
+    fn root_shorthands_choose_the_command() {
         for (line, want) in [
             ("fastgate --git slot-3", "fastgate gate --git slot-3"),
             (
@@ -51,6 +53,8 @@ mod tests {
                 "fastgate --config-dir d gate --git w --delta R",
             ),
             ("fastgate --git", "fastgate gate --git"),
+            ("fastgate --all", "fastgate run --all"),
+            ("fastgate --json --all", "fastgate --json run --all"),
         ] {
             assert_eq!(expanded(line), want, "{line}");
         }
@@ -61,6 +65,10 @@ mod tests {
         for line in [
             "fastgate",
             "fastgate --json",
+            "fastgate --help --all",
+            "fastgate run --all",
+            "fastgate gate --all",
+            "fastgate queue exec -- echo --all",
             "fastgate -- --git w",
             "fastgate --help --git w",
             "fastgate --config-dir --git w",

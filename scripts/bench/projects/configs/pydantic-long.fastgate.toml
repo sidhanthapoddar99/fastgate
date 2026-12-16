@@ -1,27 +1,23 @@
-# fastgate.toml for pydantic 25159a9291: one pytest target over the repo's own test paths (tests/),
-# each case judged on its own. fastgate has no Python import graph, so any
-# change to pydantic/, tests/ or docs/ runs the whole suite: tests/test_docs.py runs the examples in docs/.
-
-# fastgate 0.1.198 (5c2b3a57) asks for its whole memory budget on a first run, then waits for that
-# plus the reserve to be free, which an idle 32 GiB machine never has. 85% of the budget leaves room.
+# Pydantic 25159a9291. The root pytest suite runs examples from docs/ and uses the Rust core.
 [share]
 memory = "85%"
 
-[defaults]
+[test]
 budget = "1m"
 
-[group.repo]
-reaches = ["@default"]
-description = "The project manifest, the lockfile and the Python version"
-
-[[rule]]
-paths = ["pyproject.toml", "uv.lock", ".python-version", "Makefile"]
-owner = "repo"
-
-[[rule]]
-paths = ["*.md", ".github/**", "release/**", "mkdocs.yml", "build-docs.sh"]
-ignore = true
+[boundary.suite]
+paths = [
+  "pydantic/**",
+  "tests/**",
+  "docs/**",
+  "pydantic-core/**",
+  "pyproject.toml",
+  "uv.lock",
+  ".python-version",
+  "Makefile",
+]
+include = ["docs/**", "tests/**/*.md"]
 
 [target.pytest]
+boundary = "suite"
 runner = "pytest"
-owns = ["pydantic/**", "tests/**", "docs/**", "pydantic-core/**"]

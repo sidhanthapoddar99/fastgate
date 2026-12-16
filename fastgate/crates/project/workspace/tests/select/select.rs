@@ -163,22 +163,20 @@ fn opt_in_targets_are_never_selected_by_changes() {
 }
 
 #[test]
-fn an_unowned_path_runs_every_default_target() {
+fn an_unowned_edit_has_no_effect_on_a_second_change() {
     let c = harbor_like().compile();
     let p = plan(&c, &["apps/service/a.rs", "mystery.txt"]);
-    assert_eq!(p.outcome, Outcome::Unowned);
-    assert_eq!(run(&p), ["api", "ctl", "service", "service-db", "web"]);
-    for t in &p.run {
-        assert_eq!(t.reasons[0].path.as_deref(), Some("mystery.txt"));
-        assert_eq!(t.reasons[0].why, Why::Unowned);
+    assert_eq!(p.outcome, Outcome::Selected);
+    assert_eq!(run(&p), ["service", "service-db"]);
+    for target in p.run {
+        assert!(
+            target
+                .reasons
+                .iter()
+                .all(|r| r.path.as_deref() == Some("apps/service/a.rs"))
+        );
     }
-    // service keeps the reason its own change gave it, after the fallback's.
-    let service = p.run.iter().find(|t| t.name == "service").unwrap();
-    assert_eq!(service.reasons.len(), 2);
-    assert_eq!(
-        service.reasons[1].path.as_deref(),
-        Some("apps/service/a.rs")
-    );
+    assert!(plan(&c, &["mystery.txt"]).run.is_empty());
 }
 
 /// An affected target no default target covers, beside two default targets.
@@ -194,23 +192,16 @@ fn with_an_uncovered_affected_target() -> M {
 }
 
 #[test]
-fn a_fallback_keeps_what_the_other_paths_selected_and_covers_it_as_usual() {
+fn an_unknown_path_never_adds_a_covering_target() {
     let c = with_an_uncovered_affected_target().compile();
     let p = plan(&c, &["web/a.ts", "covered/b.ts", "mystery.txt"]);
-    assert_eq!(p.outcome, Outcome::Unowned);
-    assert_eq!(run(&p), ["api", "web", "web-extra"]);
-    let covered: Vec<(&str, &str)> = p
-        .covered
-        .iter()
-        .map(|c| (c.target.name.as_str(), c.by.as_str()))
-        .collect();
-    assert_eq!(covered, [("web-frontend", "web")]);
-    let extra = p.run.iter().find(|t| t.name == "web-extra").unwrap();
-    assert_eq!(extra.reasons[0].path.as_deref(), Some("web/a.ts"));
+    assert_eq!(p.outcome, Outcome::Selected);
+    assert_eq!(run(&p), ["web-extra", "web-frontend"]);
+    assert!(p.covered.is_empty());
 }
 
 #[test]
-fn a_path_that_reaches_nothing_falls_back_even_beside_a_path_that_selects() {
+fn a_path_that_reaches_nothing_adds_no_extra_targets() {
     let c = M::new()
         .owner(&["x/**"], "nothing")
         .reaches("nothing", &[])
@@ -228,30 +219,18 @@ fn a_path_that_reaches_nothing_falls_back_even_beside_a_path_that_selects() {
         .compile();
     let alone = plan(&c, &["x/1"]);
     let mixed = plan(&c, &["x/1", "b/2"]);
-    assert_eq!(alone.outcome, Outcome::NoTargetReached);
-    assert_eq!(run(&alone), ["a", "b"]);
-    let reason = &alone.run[0].reasons[0];
-    assert_eq!(reason.path.as_deref(), Some("x/1"));
-    assert!(
-        matches!(&reason.why, Why::NoTargetReached { owner: Some(o), rule } if o == "nothing" && rule.index == 0),
-        "{reason:?}"
-    );
-    assert_eq!(
-        mixed.outcome,
-        Outcome::NoTargetReached,
-        "adding a path never narrows the plan"
-    );
-    assert_eq!(run(&mixed), ["a", "b"]);
-    let read_by_opt_in = plan(&c, &["docs/canvas.md", "b/2"]);
-    assert_eq!(read_by_opt_in.outcome, Outcome::NoTargetReached);
-    assert_eq!(run(&read_by_opt_in), ["a", "b"]);
+    assert_eq!(alone.outcome, Outcome::AllIgnored);
+    assert!(alone.run.is_empty());
+    assert_eq!(run(&mixed), ["b"]);
+    let opt_in = plan(&c, &["docs/canvas.md", "b/2"]);
+    assert_eq!(run(&opt_in), ["b"]);
     // An ignored path that no target reads still selects nothing and changes nothing.
     let docs = plan(&c, &["docs/guide.md", "b/2"]);
     assert_eq!((docs.outcome, run(&docs)), (Outcome::Selected, vec!["b"]));
 }
 
 #[test]
-fn a_path_outside_the_project_root_runs_every_default_target() {
+fn a_path_outside_the_project_root_adds_no_targets() {
     let c = harbor_like().compile();
     let p = select(
         &c,
@@ -261,9 +240,8 @@ fn a_path_outside_the_project_root_runs_every_default_target() {
         },
     )
     .unwrap();
-    assert_eq!(p.outcome, Outcome::Unowned);
-    assert_eq!(p.run.len(), 5);
-    assert_eq!(p.run[0].reasons[0].why, Why::OutsideRoot);
+    assert_eq!(p.outcome, Outcome::Selected);
+    assert_eq!(run(&p), ["service", "service-db"]);
     assert_eq!(p.paths.last().unwrap().fate, Fate::OutsideRoot);
 }
 
@@ -326,41 +304,33 @@ fn a_docs_only_change_and_an_empty_change_differ() {
 }
 
 #[test]
-fn two_owns_matching_one_path_is_an_error() {
+fn overlapping_boundaries_select_both_owners() {
     let c = M::new()
-        .owns("a", &["src/**"])
-        .owns("b", &["src/b/**"])
+        .boundary("a", &["src/**"])
+        .boundary("b", &["src/b/**"])
         .target("a")
         .target("b")
         .compile();
     assert_eq!(run(&plan(&c, &["src/a.rs"])), ["a"]);
-    let faults = select(&c, &changes(&["src/b/x.rs"])).unwrap_err();
-    assert_eq!(faults[0].code.id, "FG4005");
-    assert!(faults[0].cause.contains("`a`") && faults[0].cause.contains("`b`"));
+    assert_eq!(run(&plan(&c, &["src/b/x.rs"])), ["a", "b"]);
 }
 
 #[test]
-fn an_explicit_rule_does_not_excuse_an_owns_overlap() {
+fn overlapping_boundaries_still_count_beside_an_explicit_rule() {
     let c = M::new()
         .owner(&["src/b/**"], "b")
-        .owns("a", &["src/**"])
-        .owns("b", &["src/b/**"])
-        .owns("c", &["src/b/x.rs"])
+        .boundary("a", &["src/**"])
+        .boundary("b", &["src/b/**"])
+        .boundary("c", &["src/b/x.rs"])
         .target("a")
         .target("b")
         .target("c")
         .compile();
-    let faults = select(&c, &changes(&["src/b/x.rs"])).unwrap_err();
-    assert_eq!(faults[0].code.id, "FG4005");
-    assert!(
-        faults[0].cause.contains("`a`, `b`, `c`"),
-        "{}",
-        faults[0].cause
-    );
+    assert_eq!(run(&plan(&c, &["src/b/x.rs"])), ["a", "b", "c"]);
 }
 
 #[test]
-fn a_fallback_or_full_run_with_no_default_target_cannot_be_checked() {
+fn only_a_full_run_needs_a_default_target() {
     let c = M::new()
         .owner(&["web/**"], "web")
         .owner(&["x/**"], "nothing")
@@ -368,10 +338,7 @@ fn a_fallback_or_full_run_with_no_default_target_cannot_be_checked() {
         .target_with("web", SelectionKind::Affected, &[], &[], &[])
         .compile();
     for paths in [&["mystery.txt"][..], &["x/a"][..]] {
-        let faults = select(&c, &changes(paths)).unwrap_err();
-        assert_eq!(faults[0].code.id, "FG4020", "{paths:?}");
-        assert_eq!(faults[0].exit_code(), 3);
-        assert!(faults[0].cause.contains(paths[0]), "{}", faults[0].cause);
+        assert!(select(&c, &changes(paths)).unwrap().run.is_empty());
     }
     assert_eq!(full(&c).unwrap_err().code.id, "FG4020");
     // A change that reaches the affected target still plans it.
@@ -421,10 +388,10 @@ fn a_path_is_placed_against_the_project_root_by_its_text() {
 }
 
 #[test]
-fn explaining_a_path_outside_the_root_runs_every_default_target() {
+fn explaining_a_path_outside_the_root_leaves_the_plan_empty() {
     let c = harbor_like().compile();
     let p = explain(&c, &Place::of("../sibling/README.md").unwrap()).unwrap();
-    assert_eq!(p.outcome, Outcome::Unowned);
+    assert_eq!(p.outcome, Outcome::AllIgnored);
     assert_eq!(p.paths[0].fate, Fate::OutsideRoot);
-    assert_eq!(p.run.len(), 5);
+    assert!(p.run.is_empty());
 }

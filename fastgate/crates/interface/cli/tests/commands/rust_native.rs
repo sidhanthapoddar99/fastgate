@@ -9,10 +9,12 @@ const CONFIG: &str = r#"
 cpu = "2"
 memory = "512MiB"
 
+[boundary.lane-test]
+paths = ["src/**", "Cargo*", "rust-toolchain.toml", "fastgate.toml", ".gitignore"]
 [target.test]
 runner = "command"
 command = ["true"]
-owns = ["src/**", "Cargo*", "rust-toolchain.toml", "fastgate.toml", ".gitignore"]
+boundary = 'lane-test'
 
 [target.clippy]
 runner = "clippy"
@@ -54,7 +56,7 @@ fn project() -> Sample {
 fn configure_project(sample: Sample) -> Sample {
     let root = sample.dir.path();
     fs::create_dir(root.join("src")).unwrap();
-    fs::write(root.join("fastgate.toml"), CONFIG).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), CONFIG).unwrap();
     fs::write(
         root.join("Cargo.toml"),
         "[package]\nname = \"fixture\"\nedition = \"2024\"\n",
@@ -132,7 +134,7 @@ fn rust_native_fresh_gate_runs_clippy_separately_at_different_timeouts() {
         "{lint}[target.rust-types]{}",
         types.replacen("15s", "16s", 1)
     );
-    fs::write(sample.dir.path().join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(sample.dir.path().join("fastgate.toml"), config).unwrap();
     let (doc, invocations) = fresh_gate_invocations(&sample);
     assert_eq!(invocations, 2, "{doc:#}");
 }
@@ -236,7 +238,7 @@ fn a_rust_compile_error_stops_the_changed_ladder() {
     let sample = project();
     let root = sample.dir.path();
     let (without_format, _) = CONFIG.split_once("[target.format]").unwrap();
-    fs::write(root.join("fastgate.toml"), without_format).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), without_format).unwrap();
     git(
         root,
         &["commit", "-qam", "use Clippy as the only lint unit"],

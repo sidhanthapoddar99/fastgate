@@ -21,6 +21,7 @@ use std::path::Path;
 pub(crate) const SPEC: Spec = Spec {
     name: "init",
     group: Group::Setup,
+    project: crate::frame::spec::Project::Anywhere,
     command,
     run,
     docs: &[Doc {
@@ -199,9 +200,9 @@ fn described(found: &Found) -> Outcome {
 
 /// What a person must know about the file, and cannot see in it.
 const ADVICE: &str = "\
-With `--changed`, an edit that a target `owns` runs that target and what it `reaches`, and no other.
-Give a target that reads those files a `reads`. No lint or typecheck unit is written, so
-`fastgate gate` proves the tests alone.";
+Review and commit the boundary paths. With `--changed`, edits select the boundaries that
+own those files and any boundaries that use them. Add extra inputs to the target's `reads`.
+This config defines tests only. Add lint and typecheck units to run them in `fastgate gate`.";
 
 fn summary(
     found: &Found,

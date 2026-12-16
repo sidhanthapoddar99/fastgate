@@ -45,9 +45,9 @@ pub(crate) fn reason(r: &Reason) -> String {
                 steps(owner, via)
             )
         }
-        Why::Unowned => format!("{path}: no rule matches it, so every default target runs"),
+        Why::Unowned => format!("{path}: outside all boundary paths"),
         Why::OutsideRoot => {
-            format!("{path}: outside the project root, so every default target runs")
+            format!("{path}: outside the project root")
         }
         Why::NoTargetReached { rule: rr, owner } => no_target(path, rr, owner.as_deref()),
         Why::ToolConfig => format!("{path}: tool config changed"),
@@ -85,12 +85,9 @@ pub(crate) fn reason(r: &Reason) -> String {
 /// Why a path that was meant to select a target selected none.
 fn no_target(path: &str, rr: &RuleRef, owner: Option<&str>) -> String {
     match owner {
-        Some(owner) => format!(
-            "{path}: {} → `{owner}` reaches no target, so the rules are wrong and every default target runs",
-            rule(rr)
-        ),
+        Some(owner) => format!("{path}: {} → `{owner}` reaches no target", rule(rr)),
         None => format!(
-            "{path}: {} ignores it and only opt-in targets read it, so every default target runs",
+            "{path}: {} ignores it and only opt-in targets read it",
             rule(rr)
         ),
     }
@@ -129,9 +126,7 @@ fn verdict(plan: &Plan) -> String {
         Outcome::FullRun => format!("{n} target(s): the full run"),
         Outcome::Selected => format!("{n} target(s) from {} changed path(s)", plan.paths.len()),
         Outcome::Unowned | Outcome::NoTargetReached => {
-            format!(
-                "{n} target(s): every default target and what the changes selected, because selection cannot narrow these changes"
-            )
+            format!("{n} target(s) reached by the changes")
         }
         Outcome::AllIgnored => {
             "no target: every changed path is ignored, so a run passes with exit 0".into()
@@ -176,8 +171,11 @@ pub(crate) fn trace(t: &PathTrace) -> String {
         Fate::Ignored { rule: r } => {
             let _ = writeln!(out, "  ignored, by {}", rule(r));
         }
-        Fate::Unowned => out.push_str("  no rule matches it\n"),
+        Fate::Unowned => out.push_str("  outside all boundary paths\n"),
         Fate::OutsideRoot => out.push_str("  outside the project root\n"),
+    }
+    for (r, owner) in &t.also_owned {
+        let _ = writeln!(out, "  also owned by {owner}, from {}", rule(r));
     }
     for r in &t.shadowed {
         let _ = writeln!(

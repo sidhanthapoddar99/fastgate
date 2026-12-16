@@ -47,16 +47,18 @@ fn a_fresh_run_reports_current_output_insights() {
     }
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
 [project]
 show-insights = false
+[boundary.lane-t]
+paths = ["noise.txt"]
 [target.t]
 runner = "command"
 cache-inputs = "declared"
 command = ["/bin/cat", "noise.txt"]
-owns = ["noise.txt"]
+boundary = 'lane-t'
 "#,
     )
     .unwrap();

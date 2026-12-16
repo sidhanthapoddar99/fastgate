@@ -24,7 +24,11 @@ packages = ['gamma']
 fn workspace(rust: &str) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
-    write(root, "fastgate.toml", &format!("{rust}{TARGETS}"));
+    write(
+        root,
+        "fastgate.toml",
+        &crate::common::bounded(format!("{rust}{TARGETS}")),
+    );
     let crates = [
         (
             "dep",
@@ -227,7 +231,7 @@ fn peak_jobs(log: &str) -> u32 {
 fn workspace_with_zeta(config: &str) -> Sample {
     let sample = workspace("");
     let root = sample.dir.path();
-    write(root, "fastgate.toml", config);
+    write(root, "fastgate.toml", &crate::common::bounded(config));
     write(root, "alpha/src/lib.rs", "#[test]\nfn alpha() {}\n");
     write_crate(
         root,

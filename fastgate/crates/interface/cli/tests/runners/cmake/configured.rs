@@ -151,7 +151,7 @@ fn a_pass_rests_on_a_file_outside_the_checkout_that_the_project_reads() {
     };
     project.write(
         "fastgate.toml",
-        &format!("{CONFIG}cache-inputs = 'declared'\n"),
+        &crate::common::bounded(format!("{CONFIG}cache-inputs = 'declared'\n")),
     );
     fs::write(&file, "10").expect("a value");
     passes(&project.run(&["--cache", "c"]));

@@ -13,7 +13,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let sample = Sample::new();
-        fs::write(
+        crate::common::write_project(
             sample.dir.path().join("fastgate.toml"),
             "[project]\nid = \"retention\"\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
         )

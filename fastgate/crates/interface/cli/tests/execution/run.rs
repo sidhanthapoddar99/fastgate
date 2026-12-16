@@ -41,7 +41,7 @@ fn a_waiting_leaf_reports_its_admission_on_stderr_and_in_the_pass_receipt() {
 #[test]
 fn a_waiting_graph_reports_its_shared_ticket() {
     let sample = crate::queue::sample();
-    std::fs::write(
+    crate::common::write_project(
         sample.dir.path().join("fastgate.toml"),
         r#"
 [target.first]
@@ -115,7 +115,7 @@ fn with_targets(s: &Sample) -> String {
     let path = s.dir.path().join("two.toml");
     let text = "[target.ok]\nrunner = \"command\"\ncommand = [\"true\"]\n\n\
                 [target.bad]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"echo broken; exit 4\"]\n";
-    std::fs::write(&path, text).expect("write");
+    crate::common::write_project(&path, text).expect("write");
     path.to_str().expect("UTF-8").to_owned()
 }
 
@@ -152,7 +152,7 @@ fn a_passing_run_is_recorded_and_times_and_plan_read_it() {
 #[test]
 fn a_command_receives_its_exact_cpu_grant_alone_and_beside_a_default_leaf() {
     let s = crate::queue::sample();
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
 [share]
@@ -189,7 +189,7 @@ command = ["sh", "width-proof", "default"]
 #[test]
 fn a_command_wider_than_its_project_cap_does_not_start() {
     let s = Sample::new();
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
 [share]
@@ -218,7 +218,7 @@ cpu = "2"
 runner = "command"
 command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS > width"]
 "#;
-    std::fs::write(s.dir.path().join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
     let (doc, out) = s.json(&["run", "t"]);
     assert_eq!(code(&out), 0, "{doc}");
     assert_eq!(
@@ -247,7 +247,7 @@ runner = "command"
 command = ["sh", "lease-proof", "peer-lease"]
 needs = ["build"]
 "#;
-    std::fs::write(s.dir.path().join("fastgate.toml"), config).expect("config");
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).expect("config");
     std::fs::write(
         s.dir.path().join("lease-proof"),
         r#"set -eu
@@ -310,7 +310,7 @@ threads = 3
 command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > wide-width"]
 needs = ["build"]
 "#;
-    std::fs::write(s.dir.path().join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
     let (doc, out) = s.json(&["run"]);
     assert_eq!(code(&out), 0, "{doc}");
     let build_log = doc["steps"][0]["log"].as_str().expect("build log");
@@ -341,7 +341,7 @@ runner = "command"
 threads = 2
 command = ["sh", "-c", "echo $FASTGATE_LEASE_THREADS $CARGO_BUILD_JOBS $RUST_TEST_THREADS $CMAKE_BUILD_PARALLEL_LEVEL $CTEST_PARALLEL_LEVEL > width"]
 "#;
-    std::fs::write(s.dir.path().join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), config).unwrap();
     let inner = |held: &str| {
         let out = s.run(&[
             "queue", "exec", "--threads", held, "--memory", "256MiB", "--",
@@ -380,7 +380,7 @@ fn a_refused_runner_has_no_build_or_test_and_exits_3() {
         format!("{}cpu = '999999'\n", common::fixture::DISK_RESERVE),
     )
     .expect("reserve");
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
 [step.build]
@@ -485,7 +485,7 @@ fn a_piped_run_shows_no_secret_and_no_colour() {
         "[target.leak]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", {}]\njunit = true\nbudget = \"30s\"\n",
         toml_string(&script)
     );
-    std::fs::write(&path, text).expect("write");
+    crate::common::write_project(&path, text).expect("write");
     let secret = "s3cr3t-value-123";
     let out = s.run_env(
         &["run", "--config", path.to_str().expect("UTF-8")],
@@ -621,7 +621,7 @@ fn a_variable_that_is_not_utf8_does_not_stop_the_run() {
 fn a_full_run_that_selects_no_target_is_never_a_pass() {
     let s = Sample::new();
     let path = s.dir.path().join("none.toml");
-    std::fs::write(
+    crate::common::write_project(
         &path,
         "[target.o]\nrunner = \"command\"\ncommand = [\"true\"]\nselection = \"opt-in\"\n",
     )
@@ -656,7 +656,7 @@ fn a_targets_settings_never_reach_the_guards_own_programs() {
     }
     let path = format!("{}:/usr/bin:/bin", bin.display());
     let config = s.dir.path().join("planted.toml");
-    std::fs::write(
+    crate::common::write_project(
         &config,
         format!(
             "[target.p]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \"[ \\\"$PATH\\\" = '{path}' ] && [ \\\"$MARK\\\" = 'a b' ]\"]\nenv = {{ PATH = \"{path}\", MARK = \"a b\" }}\n"
@@ -681,7 +681,7 @@ fn target_variables_with_guard_local_names_do_not_change_the_command() {
     let s = Sample::new();
     let marker = s.dir.path().join("workload-ran");
     let file = s.dir.path().join("fastgate.toml");
-    std::fs::write(
+    crate::common::write_project(
         file,
         format!(
             "[target.t]\nrunner = \"command\"\ncommand = [\"sh\", \"-c\", \
@@ -703,14 +703,14 @@ fn guard_options_cannot_be_taken_from_the_configured_executable() {
     }
     let s = Sample::new();
     let config = s.dir.path().join("fastgate.toml");
-    std::fs::write(
+    crate::common::write_project(
         &config,
         "[target.t]\nrunner = \"command\"\ncommand = [\"-c\", \"true\"]\n",
     )
     .expect("config");
     let (doc, out) = s.json(&["run"]);
     assert_ne!(code(&out), 0, "{doc}");
-    std::fs::write(
+    crate::common::write_project(
         &config,
         "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n[target.t.env]\nUID = \"1234\"\n",
     )
@@ -729,7 +729,7 @@ command = ["sh", "-c", "printf '%s\\n' \"$SHORT_SECRET\" \"$1\"; cat bare-output
 wrap = ["sh", "-c", "printf '%s\\n' \"$1\"; shift; exec \"$@\"", "wrap", "https://user:wrapPass8@host"]
 env = { SHORT_SECRET = "qZ" }
 "#;
-    std::fs::write(s.dir.path().join("fastgate.toml"), settings).expect("config");
+    crate::common::write_project(s.dir.path().join("fastgate.toml"), settings).expect("config");
     // Without its URL, a password is known only from the command line.
     s.write("bare-output.txt", "argPass9\nwrapPass8\n");
     let (doc, out) = s.json(&["run"]);
@@ -746,7 +746,7 @@ env = { SHORT_SECRET = "qZ" }
 #[test]
 fn a_runner_that_exceeds_its_scratch_cap_is_retired_and_cleaned() {
     let s = Sample::new();
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
 [share]
@@ -811,7 +811,7 @@ fn a_direct_target_holds_one_lease_through_its_result() {
     let s = Sample::new();
     let root = s.runtime().join("fastgate/queue");
     let live = root.join("v5/leases");
-    std::fs::write(
+    crate::common::write_project(
         s.dir.path().join("fastgate.toml"),
         r#"
 [target.t]
@@ -844,7 +844,7 @@ fn independent_targets_share_one_charged_lease_and_combine_their_results() {
 
     let s = Sample::new();
     let root = s.dir.path();
-    std::fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
 [share]
@@ -947,7 +947,7 @@ runner = "command"
 timeout = "30s"
 command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.01; done']
 "#;
-    std::fs::write(
+    crate::common::write_project(
         &config,
         format!("{first}\n[target.second]\nrunner = \"command\"\ncommand = [\"false\"]\n"),
     )
@@ -982,7 +982,7 @@ command = ["sh", "-c", 'touch first-started; until test -e continue; do sleep 0.
     } else {
         first.to_owned()
     };
-    std::fs::write(&config, format!("{first}\n{replacement}")).unwrap();
+    crate::common::write_project(&config, format!("{first}\n{replacement}")).unwrap();
     std::fs::write(root.join("continue"), "").unwrap();
     let out = child.wait_with_output().unwrap();
     assert_eq!(code(&out), 3, "{}", stdout(&out));
@@ -1011,7 +1011,7 @@ fn interrupting_a_queued_leaf_stops_it_while_the_holder_stays() {
     let s = crate::queue::sample();
     let full = crate::queue::fill(&s);
     let root = s.dir.path();
-    std::fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         r#"
 [target.t]

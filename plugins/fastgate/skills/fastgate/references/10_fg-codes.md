@@ -3,7 +3,7 @@
 Every error and warning has a code, such as `FG6021`, with its cause, its place and a next command:
 
 1. Read the cause first: `error[FG6021]: <cause>`. When a tool ended without a result, the cause ends with the tool's own error.
-2. Run `fastgate explain <code>` for what the code means and its fix. `fastgate explain` alone lists every code.
+2. Inside the project, run `fastgate explain <code>` for what the code means and its fix. `fastgate explain` alone lists every code.
 3. Read the log for the rest. `fastgate last --failed` names the log of the latest failed run.
 4. Fix, then run the same command again.
 
@@ -13,8 +13,10 @@ A code that is not here has its whole fix in `fastgate explain`.
 
 | Code | Exit | When you see it | Do this |
 |---|---|---|---|
+| FG2043 | 2 | no project file | Use `--dir` to start in the right project or run `fastgate init` at its root. Machine commands work outside a project |
+| FG2047 | 2 | invalid boundaries | Check each target’s `boundary`, the boundary names and `uses` links. See `02_config.md` § Boundaries, filters and warnings |
 | FG4015 | 2 | a `data-readers` entry names a file, a package or a test that is not there | The files or the test moved, or were removed. Correct the entry: `02_config.md` § Which packages a changed data file runs |
-| FG4016 | 2 | the reads table `.fastgate/reads.toml` does not fit the project | A glob matches no file, or an entry names a package or a program that is not there. Correct the entry, or remove it: `04_reuse.md` § The reads table. Until then every file counts, as without a table. As a warning: a package with a build script or a proc macro, or a Go package with cgo, SWIG or assembly, needs an entry of its own, even an empty one, before the table narrows a target that builds it; doctests whose reads fastgate cannot list keep the table from narrowing a target that runs them, and a target whose doctests may read a file its scan cannot find keeps no pass |
+| FG4016 | 2 | the reads table `.fastgate/reads.toml` does not fit the project | A glob matches no file, or an entry names a package or a program that is not there. Correct the entry, or remove it: `04_reuse.md` § The reads table. As a warning: a package with a build script or a proc macro, or a Go package with cgo, SWIG or assembly, needs an entry of its own, even an empty one, before the table narrows a target that builds it; doctests whose reads fastgate cannot list keep the table from narrowing a target that runs them, and a target whose doctests may read a file its scan cannot find keeps no pass |
 | FG6020 | 3 | the cause quotes Cargo: `cannot create the lock file … because --locked was passed` | `Cargo.lock` is missing. Run `cargo generate-lockfile`, then `git add Cargo.lock` |
 | FG6020 | 3 | the cause quotes rustup: `toolchain '…' is not installed` | `rust-toolchain.toml` pins a release this machine lacks, and fastgate never installs one. Run `rustup toolchain install` in the project, then run again |
 | FG6021 | 3 | the runner wrote no report | Fix what the tool says at the end of the cause, such as a syntax error in its config. A `command` with `junit = true` must write its report to `{junit}`. One that runs far over its `budget` is stopped before it writes a report |
@@ -41,7 +43,13 @@ A code that is not here has its whole fix in `fastgate explain`.
 |---|---|---|
 | FG2026 | Git tracks `fastgate.local.toml` or a file in `.fastgate/local/`, or does not ignore that folder | `git rm --cached` the file, and let Git ignore it: `.fastgate/.gitignore` with the line `local/` |
 | FG2042 | a `[[skip]]` entry is over, so its case runs again | Remove the entry, or ask the user for a later day |
-| FG4010 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
+| FG2044, FG2045 | the starting folder is outside all boundaries or the selection is elsewhere | Verify the checkout and selected names before accepting the result |
+| FG2046 | tracked source lies outside every boundary | Add missing paths to the right boundary |
+| FG2048 | a read falls outside the inputs or the watch fails | Check the path. Stable ignored inputs are recorded for reuse. An undeclared cross-boundary read or failed check prevents storage. See `04_reuse.md` § What counts as a change |
+| FG2049, FG2050 | tracked files match default ignores or an include restores one | Verify generated files and real inputs under `02_config.md` § Warning switches |
+| FG2051 | only direct reads in a large ignored folder are visible | Use `include` for deeper test inputs |
+| FG2052 | open observation is unavailable on this platform | Check the committed paths, includes and reads. See `04_reuse.md` § What counts as a change |
+| FG4010, FG4011, FG4013 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
 | FG6016 | on a `pytest` or `cmake` target, a test passed only alone or in the project's order. On any other target this is an error, exit 1 | `07_flaky-and-slow.md` |
 | FG6035 | `share-builds = true`, but the run built in its own folder | Nothing. The result is right |
 | FG6039 | a `[[skip]]` entry names no case of its target | The test was renamed or removed. Correct the entry or remove it |

@@ -688,7 +688,10 @@ fn launch(
         .map_or(t.compiler, BuilderCompiler::Known);
     let programs = cache.as_deref().and_then(|cache| cache.programs(t.name));
     let t = target::In { compiler, ..*t };
-    let watch = (stage.watch, programs.as_ref());
+    let build_watch = cache
+        .as_deref()
+        .and_then(|cache| cache.single_watch(t.name));
+    let watch = (stage.watch, programs.as_ref(), build_watch);
     target::run(req, &t, watch, stage.progress, stage.phase, strict)
 }
 

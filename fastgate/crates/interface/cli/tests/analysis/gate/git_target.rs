@@ -35,7 +35,8 @@ impl Slotted {
         let sample = fixture_for_linked_worktree();
         let root = sample.dir.path();
         if let Some(command) = test_command {
-            fs::write(root.join("fastgate.toml"), with_test_command(command)).unwrap();
+            crate::common::write_project(root.join("fastgate.toml"), with_test_command(command))
+                .unwrap();
         }
         git(root, &["commit", "-qam", "log nowhere"]);
         let slots = tempfile::tempdir().unwrap();

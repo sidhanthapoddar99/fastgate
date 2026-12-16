@@ -18,6 +18,7 @@ use fastgate_store::{Area, Home};
 pub(crate) const SPEC: Spec = Spec {
     name: "queue",
     group: Group::Results,
+    project: crate::frame::spec::Project::Anywhere,
     command,
     run,
     docs: &[docs::QUEUE, docs::WHY, docs::CANCEL, docs::EXEC],

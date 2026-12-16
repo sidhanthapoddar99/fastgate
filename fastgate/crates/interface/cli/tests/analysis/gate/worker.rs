@@ -67,7 +67,7 @@ fn pause_native_and_test(sample: &Sample) {
         "touch \"$top/.git/native.ready\"; cat \"$top/.git/native.release\"; echo check >>",
     );
     fs::write(root.join("app/tsc"), tsc).unwrap();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         with_test_command("touch .git/test.ready; cat .git/test.release"),
     )

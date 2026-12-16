@@ -15,6 +15,7 @@ use std::{
 
 mod fingerprint;
 pub use fingerprint::compiled::{ResolvedCompiled, WatchedEntry, resolve_compiled_links};
+pub use fingerprint::matches_blob;
 use fingerprint::{Memo, Revision, capture_at};
 mod recheck;
 #[cfg(test)]

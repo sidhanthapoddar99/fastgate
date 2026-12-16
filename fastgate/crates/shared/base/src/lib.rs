@@ -18,6 +18,7 @@ pub mod format;
 pub mod fs;
 pub mod glob;
 pub mod hex;
+pub mod ignored;
 pub mod io_pool;
 pub mod kernel_files;
 pub mod launch;

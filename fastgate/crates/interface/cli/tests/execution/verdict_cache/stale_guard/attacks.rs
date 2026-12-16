@@ -62,7 +62,7 @@ fn folder_moved_into_place_after_plain_cargo_is_caught() {
     let root = project.dir.path();
     // Use the project's Cargo profile so plain `cargo test` shares the exact same unit hash as
     // `fastgate run` (otherwise fastgate's default `debug = 0` uses a distinct unit hash).
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!("[rust.test.profile]\ndebug = \"project\"\n{TARGETS}"),
     )
@@ -158,7 +158,7 @@ fn restored_checkout_with_rsync_a_is_caught() {
 fn copied_checkout_with_cargo_manifest_dir_fixture_rebuilds_and_fails() {
     let project = Sample::new();
     let root = project.dir.path();
-    fs::write(root.join("fastgate.toml"), TARGETS).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), TARGETS).unwrap();
     fs::write(
         root.join("Cargo.toml"),
         "[workspace]\nresolver = '3'\nmembers = ['mathlib', 'leaf']\n",
@@ -260,7 +260,7 @@ fn two_worktrees_on_one_cargo_target_dir_and_moved_checkout_are_caught() {
 fn build_folder_set_in_fastgate_toml_and_cargo_config_build_dir_is_guarded() {
     let project = Sample::new();
     let root = project.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!("{TARGETS}target-dir = 'target/fg'\n"),
     )
@@ -375,7 +375,7 @@ fn an_old_time_edit_between_two_serial_targets_reaches_the_later_one() {
         rust("a-leaf", "leaf"),
         rust("c-leaf2", "leaf2"),
     );
-    write(root, "fastgate.toml", &config);
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     write(root, ".gitignore", "/target\n/outside\n");
     fs::create_dir(root.join("outside")).unwrap();
     commit_workspace(root);
@@ -417,7 +417,7 @@ fn an_edited_wrapper_behind_a_relative_path_entry_rebuilds() {
         "[target.leaf]\nrunner = 'rust'\npackages = ['leaf']\nlib = true\ncwd = 'leaf'\n\
          env = {{ RUSTC_WRAPPER = 'wrap', PATH = {search:?} }}\n"
     );
-    write(root, "fastgate.toml", &config);
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     write(root, ".gitignore", "/target\n");
     commit_workspace(root);
     let (code, report) = run_targets(&project, &[], &["leaf"], &[]);

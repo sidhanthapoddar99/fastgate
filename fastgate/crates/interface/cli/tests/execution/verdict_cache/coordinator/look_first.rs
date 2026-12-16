@@ -247,7 +247,7 @@ fn command_targets_are_answered_before_the_queue_too() {
     write(
         root,
         "fastgate.toml",
-        &(target("one", 1) + &target("two", 2)),
+        &crate::common::bounded(target("one", 1) + &target("two", 2)),
     );
     commit(root, "command fixture");
     let words = ["run", "--cache", "--json", "one", "two"];

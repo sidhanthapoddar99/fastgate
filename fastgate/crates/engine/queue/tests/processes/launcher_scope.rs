@@ -1,9 +1,10 @@
 //! systemd-oomd ends a launcher's scope: it kills by signal and marks the scope, the kernel counts
 //! no OOM kill for that, and under `OOMPolicy=continue` systemd records no failed result. The
 //! watches read the mark and end the whole scope, and the waiter settles the lost launcher as a
-//! memory retirement from the mark it reads through the scope's pin.
+//! memory retirement from the mark it reads through the scope's pin. The kernel's own kills in the
+//! scope take the payload before the launcher, so the launcher's watch outlives them.
 
-use super::floor::{OOM_CAP, wait_for_start_receipt};
+use super::floor::{OOM_CAP, start_oom_fixture, wait_for_start_receipt};
 use super::{held, helper, serial};
 use fastgate_queue::Ended;
 use fastgate_schedule::{Class, Wait};
@@ -185,4 +186,37 @@ fn sibling_scope(slice: &Path) -> std::process::Child {
         let _ = child.wait();
         panic!("the sibling never reached the run's slice");
     }
+}
+
+/// The kernel picks its OOM victim in the launcher's scope by size and score, and the launcher can
+/// be the largest process there: right after a kill, the victim's memory is still charged while it
+/// exits, so a read by the launcher has the kernel choose again among what is left. The payload,
+/// and so every process it starts, ranks above the launcher, so the kernel kills them first and the
+/// launcher's watch lives to end the scope. The launcher keeps the score it was started with.
+#[test]
+fn a_payload_ranks_above_its_launcher_for_the_kernels_oom_kills() {
+    let _one = serial();
+    let root = tempfile::tempdir().expect("fixture");
+    let q = helper::queue(root.path());
+    let (_lease, started, gate) = start_oom_fixture(&q);
+    let mut run = helper::HeldLaunch::new(started, gate);
+    let proof = run.gate.ready().duplicate();
+    let score = |pid: u32| -> i32 {
+        let path = format!("/proc/{pid}/oom_score_adj");
+        let text = std::fs::read_to_string(&path).expect("the kernel's OOM score");
+        text.trim().parse().expect("a whole number")
+    };
+    assert_eq!(score(proof.payload_pid), 1000, "the payload's OOM score");
+    let started_with = score(std::process::id());
+    assert_eq!(
+        score(proof.launcher_pid),
+        started_with,
+        "the launcher's OOM score"
+    );
+    run.gate.release();
+    let finished = run.wait().expect("the held payload ends");
+    assert!(
+        matches!(finished.ended, Ended::Exited(status) if status.success()),
+        "{finished:?}"
+    );
 }

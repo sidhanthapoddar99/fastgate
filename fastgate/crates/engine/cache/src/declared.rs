@@ -14,12 +14,12 @@ mod whole;
 
 pub use crate::files::Opens;
 pub use excludes::{default_excludes, ignored_hints};
-pub(crate) use listing::HintKey;
+pub(crate) use listing::{HintKey, Scopes};
 pub use listing::{Hints, Listing, Place};
 pub use managers::Which;
 pub use programs::search;
 pub use stamps::Stamps;
-pub use whole::Whole;
+pub use whole::{Outputs, Whole};
 
 use crate::Unkeyable;
 use crate::input::{InputKind, InputStamp};
@@ -55,11 +55,6 @@ pub enum Over {
     Declared,
     /// Every file that Git tracks or would add, and the ignored state that the target can see.
     Whole(Sees),
-    /// As `Whole`, but only the files that `Declared` lists count by content, with every file
-    /// below the folders its language derives; any other file counts by its name. For a target
-    /// whose language names what its programs are built from and a table names what they read.
-    /// Where `Declared` cannot list its files, the target is keyed as `Whole`.
-    Narrowed(Sees),
 }
 
 /// Which ignored files a target can read.
@@ -122,13 +117,13 @@ impl RunInputs {
         &self.stamps
     }
 
-    /// The whole checkout, for a target that declares no inputs.
+    /// The indexed files a target counts, with its watched ignored inputs.
     pub fn whole(&self) -> Option<&Whole> {
         self.whole.as_ref()
     }
 
-    /// Whether the checkout that the key holds whole lists the regular file at `path`, an absolute
-    /// path without links.
+    /// Whether the key holds the content of this absolute regular file. A compiler input
+    /// outside the boundary needs a separate stamp, even if Git lists it.
     pub fn lists(&self, path: &Path) -> bool {
         self.whole().is_some_and(|whole| whole.holds(path))
     }
@@ -145,23 +140,15 @@ impl RunInputs {
         self.stamps.dedup();
     }
 
-    /// What a command wrote until the later look `after`: the files of the checkout that it wrote
-    /// again with the content that they had, and each ignored folder or file that moved.
-    pub fn written(&self, after: &Self) -> BTreeSet<PathBuf> {
-        let both = self.whole.as_ref().zip(after.whole.as_ref());
-        both.map(|(whole, after)| whole.written(after))
-            .unwrap_or_default()
-    }
-
-    /// Nothing moved until the later look `after`. The target may write what it wrote in the run
-    /// before, which [`Inputs::written`] gave as `own`, again with the content that it had.
+    /// A hit needs two equal inventories. Publication also records rewrites and
+    /// tolerates newly produced ignored files under the original input key.
     pub fn verify_verdict_unchanged(
         &self,
         after: &Self,
-        own: &BTreeSet<PathBuf>,
+        outputs: Option<&mut Outputs>,
     ) -> Result<(), Unkeyable> {
         match (&self.whole, &after.whole) {
-            (Some(whole), Some(after)) => whole.verify_unchanged(after, own)?,
+            (Some(whole), Some(after)) => whole.verify_unchanged(after, outputs)?,
             (None, None) => {}
             _ => {
                 return Err(refusal(
@@ -229,10 +216,6 @@ pub struct Derived<'a> {
     /// Absolute files read whole wherever they live, such as Cargo's manifest, lockfile and
     /// configs. Each must exist; a language names an absent one in its facts instead.
     pub files: &'a [PathBuf],
-    /// The folders that a key no reads table narrows watches, where `folders` holds narrower ones,
-    /// such as Go's modules in place of its packages. A narrowed key that falls back to the whole
-    /// checkout watches their ignored files, as the key without a table does.
-    pub wide: Option<&'a [PathBuf]>,
 }
 
 /// The inputs of a portable verdict, with what the language derived, as `listing` shows them.
@@ -251,12 +234,7 @@ pub fn collect_shared_verdict(
     let (paths, whole) = match request.over {
         Over::Declared => (declared(request, derived, listing, until)?, None),
         Over::Whole(sees) => {
-            let whole = Whole::of(request, (derived, sees), listing, until, None)?;
-            (BTreeSet::new(), Some(whole))
-        }
-        Over::Narrowed(sees) => {
-            let opened = narrowed(request, derived, listing, until);
-            let whole = Whole::of(request, (derived, sees), listing, until, opened)?;
+            let whole = Whole::of(request, (derived, sees), listing, until)?;
             (BTreeSet::new(), Some(whole))
         }
     };
@@ -270,41 +248,30 @@ pub fn collect_shared_verdict(
         .into_iter()
         .chain(configs())
         .chain(derived.files.iter().cloned())
+        .chain(additional_reads(request, listing)?)
         .map(|path| (path, InputKind::NativeContent));
     let inputs = content.chain(exact).chain(programs::tools(request)?);
     let stamps = stamps::snapshot(inputs, request.root, listing, until)?;
     Ok(RunInputs { stamps, whole })
 }
 
-/// What counts by content for a target keyed `Narrowed`: the files `Declared` lists, and every
-/// file below the folders its language derives. `None` where they cannot be listed, or where a
-/// listed link to a folder sits in one of those folders, leads into one or holds one, so the
-/// whole checkout counts.
-fn narrowed(
+/// Step and reads-table globs arrive after the shared index chose its paths.
+/// Stamp any matches whose bytes were not in that first look.
+fn additional_reads(
     request: &Request<'_>,
-    derived: &Derived<'_>,
     listing: &Listing<'_>,
-    until: Instant,
-) -> Option<Opens> {
-    let files = declared(request, derived, listing, until).ok()?;
-    let folders = inside(listing.root(), derived.folders).ok()?;
-    let prefix = Path::new(&listing.place.repo.prefix);
-    let related = |one: &Path, other: &Path| one.starts_with(other) || other.starts_with(one);
-    let linked = |(link, real): &(PathBuf, PathBuf)| {
-        let near = |folder: &PathBuf| {
-            let folder = prefix.join(folder);
-            related(link, &folder) || related(real, &folder)
-        };
-        folders.iter().any(near)
-    };
-    if listing.files().folder_links().iter().any(linked) {
-        return None;
+) -> Result<Vec<PathBuf>, Unkeyable> {
+    let files = listing.files();
+    if !files.is_scoped() || request.around.reads.is_empty() {
+        return Ok(Vec::new());
     }
-    let within = crate::files::Within::new(&listing.place.repo.prefix, folders, files);
-    Some(Opens {
-        within: Some(within),
-        ..Opens::default()
-    })
+    let reads = crate::globs::GlobScope::new(request.around.reads)?;
+    let prefix = &listing.place.repo.prefix;
+    let needed = files.listed_kinds().filter_map(|(name, kind)| {
+        let own = Path::new(name).strip_prefix(prefix).ok()?;
+        (kind.is_none() && reads.includes(own)).then(|| listing.root().join(own))
+    });
+    Ok(needed.collect())
 }
 
 /// The files that the target declares, and those its language derives, relative to the project.

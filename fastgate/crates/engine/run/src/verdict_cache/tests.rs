@@ -12,7 +12,33 @@ thread_local! {
     pub(super) static RELOADS: Cell<usize> = const { Cell::new(0) };
 }
 
-const TARGET: &str = "[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n";
+const TARGET: &str = "[target.t]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\n";
+
+/// Only verdict fixtures need a real commit. Pure config comparisons use a directory marker.
+pub(super) fn committed_checkout(root: &Path) {
+    for args in [
+        &["init", "-q"][..],
+        &["add", "--", "."],
+        &[
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@e.invalid",
+            "commit",
+            "-qm",
+            "fixture",
+        ],
+    ] {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root)
+            .env_clear()
+            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+    }
+}
 
 struct Project {
     dir: tempfile::TempDir,
@@ -28,7 +54,7 @@ impl Project {
         write(
             dir.path(),
             "fastgate.toml",
-            "[project]\ninclude = [\"parts/*.toml\"]\n",
+            "[project]\ninclude = [\"parts/*.toml\"]\n[boundary.suite]\npaths = ['**']\n",
         );
         write(dir.path(), "parts/a.toml", TARGET);
         let options = LoadOptions::files_only(Find::Upward(dir.path().to_owned()));
@@ -92,7 +118,7 @@ fn a_new_include_match_does_not_match() {
     let project = Project::new();
     project.write(
         "parts/b.toml",
-        "[target.u]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+        "[target.u]\nboundary = 'suite'\nrunner = \"command\"\ncommand = [\"true\"]\n",
     );
     assert_eq!(project.check(&project.options), (false, true));
 }
@@ -128,11 +154,11 @@ fn an_external_tree_of_a_parts_target_stops_reuse_for_its_parts() {
     }
     let rust = |name| {
         format!(
-            "[target.{name}]\nrunner = \"rust\"\npackages = [\"{name}\"]\nselection = \"opt-in\"\n"
+            "[target.{name}]\nboundary = 'suite'\nrunner = \"rust\"\npackages = [\"{name}\"]\nselection = \"opt-in\"\n"
         )
     };
     let text = format!(
-        "{}{}[target.all]\nrunner = \"parts\"\nparts = [\"a\"]\n\
+        "[boundary.suite]\npaths = ['**']\n{}{}[target.all]\nboundary = 'suite'\nrunner = \"parts\"\nparts = [\"a\"]\n\
          [external.m]\nroot = \"models\"\ntargets = [\"all\"]\n",
         rust("a"),
         rust("b")

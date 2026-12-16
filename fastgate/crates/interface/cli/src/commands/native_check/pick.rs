@@ -7,7 +7,7 @@ use fastgate_lint::{Job, Scope};
 use fastgate_workspace::check::Tool;
 use fastgate_workspace::config::{EXTRA_FILE, Loaded};
 use fastgate_workspace::git::{Changed, Hidden, Inventory, Repo};
-use fastgate_workspace::select::{Changes, Outcome, SelectionKind, UnverifiedInput, select_checks};
+use fastgate_workspace::select::{Changes, SelectionKind, UnverifiedInput};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -353,18 +353,13 @@ fn named(
         .into());
     }
     let tool = loaded.config.checks[target].unit.tool;
-    let full = !changes.outside.is_empty()
-        || unsure
+    let full = unsure
         || !configs.global.is_empty()
         || (tool != fastgate_workspace::check::Tool::Rustfmt
             && configs.changed.contains_key(target))
         || unverified
             .iter()
-            .any(|input| input.targets.contains(target))
-        || matches!(
-            select_checks(&loaded.compiled, changes)?.outcome,
-            Outcome::Unowned | Outcome::NoTargetReached
-        );
+            .any(|input| input.targets.contains(target));
     if !full && changes.paths.is_empty() {
         return Ok(Vec::new());
     }

@@ -19,9 +19,9 @@ int main() {
     project.write("limit_test.cpp", test);
     project.write("zones/utc", "0");
     let env = |value: &str| format!("{CONFIG}env = {{ ZONES = '{value}/zones/utc' }}\n");
-    project.write("fastgate.toml", &env("{root}"));
+    project.write("fastgate.toml", &crate::common::bounded(env("{root}")));
     passes(&project.run(&["c"]));
-    project.write("fastgate.toml", &env("{other}"));
+    project.write("fastgate.toml", &crate::common::bounded(env("{other}")));
     assert_eq!(project.run(&["c"]).1, 1);
 }
 
@@ -39,7 +39,7 @@ fn a_pass_rests_on_each_header_that_a_compiler_read() {
     project.write("limit_test.cpp", test);
     project.write(
         "fastgate.toml",
-        &format!("{CONFIG}cache-inputs = 'declared'\n"),
+        &crate::common::bounded(format!("{CONFIG}cache-inputs = 'declared'\n")),
     );
     let flags = format!("-isystem {}", system.path().display());
     let run = || project.run_env(&["--cache", "c"], &[("CXXFLAGS", &flags)]);
@@ -162,7 +162,7 @@ fn a_relative_search_path_keys_the_compiler_cmake_finds() {
     let ignored = fs::read_to_string(root.join(".gitignore")).unwrap_or_default();
     project.write(".gitignore", &format!("{ignored}relbin\n"));
     let config = format!("{CONFIG}cache-inputs = 'declared'\n");
-    project.write("fastgate.toml", &config);
+    project.write("fastgate.toml", &crate::common::bounded(config));
     commit(root, "a compiler on a relative path");
     let search = format!("relbin:{}", std::env::var("PATH").expect("a PATH"));
     let env = [("CXX", "c++"), ("PATH", search.as_str())];

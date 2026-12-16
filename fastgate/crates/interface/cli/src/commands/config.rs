@@ -105,6 +105,12 @@ const SCHEMA: Doc = Doc {
 pub(crate) const SPEC: Spec = Spec {
     name: "config",
     group: Group::Setup,
+    project: crate::frame::spec::Project::When(|args| match args.subcommand() {
+        Some(("schema", _)) => false,
+        Some(("explain", sub)) => sub.contains_id("key"),
+        Some(("migrate", sub)) => !sub.get_flag("global"),
+        _ => true,
+    }),
     command,
     run,
     docs: &[

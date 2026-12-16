@@ -40,7 +40,7 @@ fn a_write_cap_off_linux_is_refused_with_its_pinned_words() {
     std::fs::create_dir(&project).expect("project folder");
     std::fs::write(
         project.join("fastgate.toml"),
-        "[project]\nid = \"fixture\"\n[target.t]\nrunner = \"command\"\ncommand = [\"true\"]\n",
+        "[project]\nid = \"fixture\"\n[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"command\"\ncommand = [\"true\"]\n",
     )
     .expect("fixture config");
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_fastgate"))

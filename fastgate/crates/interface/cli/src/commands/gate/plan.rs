@@ -193,16 +193,23 @@ impl Inputs {
         if let Scope::Changed(changed, inventory) = &self.scope {
             let made = plan::changed_from(
                 loaded,
-                &loaded.compiled,
                 mode.reference().expect("a change base"),
                 Rung::Test,
                 &self.repo,
                 changed.clone(),
                 Some(&inventory.tracked),
+                None,
             )?;
             Ok(runview::from_changed(loaded, made))
         } else {
             runview::named(loaded, &names)
+        }
+    }
+
+    pub(super) fn tracked(&self) -> &[String] {
+        match &self.scope {
+            Scope::Changed(_, inventory) => &inventory.tracked,
+            Scope::All { tracked } => tracked,
         }
     }
 

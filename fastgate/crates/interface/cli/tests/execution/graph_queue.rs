@@ -27,7 +27,7 @@ wait "$second"
     )
     .unwrap();
     let bin = serde_json::to_string(env!("CARGO_BIN_EXE_fastgate")).unwrap();
-    std::fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
             r#"
@@ -107,7 +107,7 @@ env -u FASTGATE_LEASE "$1" queue exec --run second --memory 128MiB -- sh -ec '
 "#,
     ).unwrap();
     let bin = serde_json::to_string(env!("CARGO_BIN_EXE_fastgate")).unwrap();
-    std::fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
             r#"

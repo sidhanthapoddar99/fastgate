@@ -58,7 +58,7 @@ command = ["/bin/sh", "-ec", 'cat cases.xml > "$FASTGATE_JUNIT"']
             )
         })
         .collect::<String>();
-    fs::write(root.join("fastgate.toml"), config).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), config).unwrap();
     sample
 }
 

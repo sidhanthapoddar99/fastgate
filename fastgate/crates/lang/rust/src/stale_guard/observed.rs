@@ -28,7 +28,9 @@ impl ObservedInputs {
             ..CompiledInputs::default()
         };
         for (package, inputs) in self.by_package {
-            if !others.contains(&package) {
+            if others.contains(&package) {
+                all.peer_files.extend(inputs.files.into_keys());
+            } else {
                 all.merge(inputs);
             }
         }

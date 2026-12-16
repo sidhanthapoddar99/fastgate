@@ -10,7 +10,7 @@ fn crate_with(lib: &str, deps: &[&str], files: &[(&str, &str)]) -> Sample {
     let sample = project();
     let root = sample.dir.path();
     let (without_format, _) = CONFIG.split_once("[target.format]").unwrap();
-    fs::write(root.join("fastgate.toml"), without_format).unwrap();
+    crate::common::write_project(root.join("fastgate.toml"), without_format).unwrap();
     let marker = format!("// fixture-deps: {}\n", deps.join(" "));
     fs::write(root.join("src/lib.rs"), format!("{LIB}{lib}{marker}")).unwrap();
     edit(&sample, files);

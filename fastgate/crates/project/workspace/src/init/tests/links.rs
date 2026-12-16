@@ -20,10 +20,7 @@ fn a_dependency_through_a_package_without_tests_is_followed() {
         ),
     ]);
     let c = targets(&found);
-    assert!(
-        c.ends_with("owns = [\"c/**\"]\nreaches = [\"js-a\"]"),
-        "{c}"
-    );
+    assert!(found.config().contains("uses = [\"scope-js-c\"]"), "{c}");
 }
 
 #[test]
@@ -53,27 +50,25 @@ fn each_language_links_by_its_own_manifest() {
         ),
         ("api/test_a.py", ""),
     ]);
-    let reaches = |name: &str| -> Vec<String> {
-        let target = found
-            .targets
+    let uses = |name: &str| {
+        found
+            .lanes
             .iter()
-            .find(|target| target.name == name)
-            .expect(name);
-        target
-            .config
-            .reaches
+            .find(|lane| lane.name == format!("scope-{name}"))
+            .unwrap()
+            .uses
             .iter()
-            .map(|name| name.value.clone())
-            .collect()
+            .cloned()
+            .collect::<Vec<_>>()
     };
-    assert_eq!(reaches("go-lib"), ["go"]);
-    assert_eq!(reaches("rust-core"), ["rust-app"]);
-    assert_eq!(reaches("python-sdk"), ["python-api"]);
-    assert_eq!(reaches("rust-app"), [""; 0]);
+    assert_eq!(uses("go"), ["scope-go-lib"]);
+    assert_eq!(uses("rust-app"), ["scope-rust-core"]);
+    assert_eq!(uses("python-api"), ["scope-python-sdk"]);
+    assert!(uses("rust-core").is_empty());
 }
 
 #[test]
-fn two_targets_in_one_folder_share_it_and_neither_owns_it() {
+fn overlapping_boundaries_share_a_folder() {
     let files = [
         ("go.mod", "module x\n"),
         ("a_test.go", GO_TEST),
@@ -87,14 +82,14 @@ fn two_targets_in_one_folder_share_it_and_neither_owns_it() {
     let owners: Vec<_> = found
         .targets
         .iter()
-        .filter(|target| target.config.owns.is_some())
+        .filter(|target| target.at() == "web" && target.config.boundary.is_some())
         .map(|t| t.name.as_str())
         .collect();
-    assert_eq!(owners, ["go-tool"]);
+    assert_eq!(owners.len(), 2);
 }
 
 #[test]
-fn an_edit_selects_its_owner_and_a_root_file_selects_every_target() {
+fn an_edit_selects_its_boundary_even_at_the_root() {
     let files = [
         ("go.mod", "module x\n"),
         ("a_test.go", GO_TEST),
@@ -113,15 +108,17 @@ fn an_edit_selects_its_owner_and_a_root_file_selects_every_target() {
         plan.run.into_iter().map(|target| target.name).collect()
     };
     assert_eq!(run("tool/a_test.go"), ["go-tool"]);
-    assert_eq!(run("a_test.go"), ["go", "go-tool"]);
+    assert_eq!(run("a_test.go"), ["go"]);
+    assert!(run("README.md").is_empty());
 }
 
 #[test]
-fn a_single_target_owns_nothing() {
+fn a_single_target_has_its_own_boundary() {
     let found = all_built(&[
         ("tool/go.mod", "module tool\n"),
         ("tool/a_test.go", GO_TEST),
     ]);
+    assert!(found.config().contains("paths = [\"tool/**\"]"));
     assert_eq!(
         targets(&found),
         "[target.go-tool]\nrunner = \"go\"\ncwd = \"tool\""
@@ -139,10 +136,12 @@ fn a_folder_with_sources_of_a_target_above_it_belongs_to_both() {
             ("web/gen/go.mod", "module gen\n"),
         ]);
         assert_eq!(found.targets.len(), 2);
-        found
-            .targets
+        let shared = found
+            .lanes
             .iter()
-            .any(|target| target.config.owns.is_some())
+            .filter(|lane| lane.paths.contains("web/**"))
+            .count();
+        shared == 1
     };
     let go = ("go.mod", "module x\n");
     let python = ("pytest.ini", "");

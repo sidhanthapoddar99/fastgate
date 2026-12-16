@@ -10,6 +10,7 @@ use std::fmt::Write;
 pub(crate) const SPEC: Spec = Spec {
     name: "explain",
     group: Group::Reference,
+    project: crate::frame::spec::Project::Anywhere,
     command,
     run,
     docs: &[Doc {

@@ -69,7 +69,10 @@ fn a_case_past_three_budgets_ends_its_process_and_no_other_file() {
     let slow = "import time\n\ndef test_hangs(): time.sleep(60)\n";
     let suite = Suite::with("", &[("test_a.py", slow), ("test_b.py", PASS)]);
     let config = std::fs::read_to_string(suite.0.dir.path().join("fastgate.toml")).expect("config");
-    suite.write("fastgate.toml", &config.replace("'5s'", "'500ms'"));
+    suite.write(
+        "fastgate.toml",
+        &crate::common::bounded(config.replace("'5s'", "'500ms'")),
+    );
     let ran = suite.run(&[]);
     ran.cases(1, &["test_a.py test_hangs"])
         .says("three times its budget")

@@ -1,34 +1,150 @@
-//! Ownership rules: each `[[rule]]` and each target's `owns`, with their globs and the one action
-//! a rule takes.
+//! Explicit rules and the reverse dependency edges of project boundaries.
 
+use super::names::check_name;
 use super::resolve::location;
-use super::values::owns_fault;
+use crate::boundary::Filter;
 use crate::config::de::Sourced;
-use crate::config::keys::project::{RuleDef, TargetDef};
-use crate::select::{Pattern, Rule, RuleAction, RuleOrigin};
+use crate::config::keys::project::{ProjectFile, RuleDef};
+use crate::select::model::{Group, Name};
+use crate::select::{GroupEdges, Model, Pattern, Rule, RuleAction, RuleOrigin, Rung};
+use fastgate_diag::codes::config::BOUNDARY_BAD;
 use fastgate_diag::{Diagnostic, codes};
+use std::collections::{BTreeMap, BTreeSet};
 
-/// A target's `owns` as a rule. Rules from `owns` come after every explicit rule, in target-name
-/// order, which is the order targets are read in.
-pub(super) fn owns_rule(
-    name: &str,
-    target: &Sourced<TargetDef>,
-    faults: &mut Vec<Diagnostic>,
-) -> Option<Rule> {
-    let owns = target.value.owns.as_ref()?;
-    if let Some(d) = owns_fault(owns) {
-        faults.push(d);
-        return None;
+/// Each boundary reaches its own test targets and the boundaries that use it. Non-test units
+/// follow the resulting groups without entering the test plan themselves.
+pub(super) fn boundaries(file: &ProjectFile, model: &mut Model, faults: &mut Vec<Diagnostic>) {
+    if file.boundary.is_empty() {
+        return;
     }
-    Some(Rule {
-        paths: patterns(&owns.value, faults),
-        except: Vec::new(),
-        action: RuleAction::Owner(name.to_owned()),
-        origin: RuleOrigin::Owns {
-            target: name.to_owned(),
-        },
-        source: location(owns, faults),
-    })
+    let mut users = dependents(file, faults);
+    add_targets(file, &mut users, faults);
+    for (name, boundary) in &file.boundary {
+        check_name(name, boundary, "boundary", faults);
+        if file.target.contains_key(name) || file.group.contains_key(name) {
+            faults.push(boundary.diagnostic(
+                &BOUNDARY_BAD,
+                format!("a target or group is already named `{name}`"),
+            ));
+        }
+        if boundary.value.paths.is_empty() {
+            faults.push(boundary.child_diagnostic(
+                "paths",
+                &BOUNDARY_BAD,
+                "a boundary requires at least one path",
+            ));
+        }
+        let source = location(boundary, faults);
+        let (ignore, include) = Filter::globs(file, &boundary.value);
+        model.rules.push(Rule {
+            paths: patterns(&boundary.value.paths, faults),
+            except: Vec::new(),
+            action: RuleAction::Owner(name.clone()),
+            origin: RuleOrigin::Boundary {
+                name: name.clone(),
+                ignore,
+                include,
+            },
+            source: source.clone(),
+        });
+        let edges = GroupEdges::Reaches(users.remove(name).unwrap_or_default());
+        model.groups.insert(
+            name.clone(),
+            Group {
+                edges,
+                source,
+                description: None,
+            },
+        );
+    }
+}
+
+fn dependents(file: &ProjectFile, faults: &mut Vec<Diagnostic>) -> BTreeMap<String, Vec<Name>> {
+    let mut users: BTreeMap<String, Vec<Name>> = BTreeMap::new();
+    for (name, boundary) in &file.boundary {
+        let mut seen = BTreeSet::new();
+        for used in &boundary.value.uses {
+            if !file.boundary.contains_key(&used.value) {
+                faults.push(used.diagnostic(
+                    &BOUNDARY_BAD,
+                    format!("no boundary is called `{}`", used.value),
+                ));
+            } else if !seen.insert(&used.value) {
+                faults.push(used.diagnostic(
+                    &BOUNDARY_BAD,
+                    format!("duplicate dependency `{}`", used.value),
+                ));
+            } else {
+                users.entry(used.value.clone()).or_default().push(Name {
+                    name: name.clone(),
+                    source: location(used, faults),
+                });
+            }
+        }
+    }
+    check_cycles(file, &users, faults);
+    users
+}
+
+fn add_targets(
+    file: &ProjectFile,
+    users: &mut BTreeMap<String, Vec<Name>>,
+    faults: &mut Vec<Diagnostic>,
+) {
+    for (name, target) in &file.target {
+        let Some(owner) = target.value.boundary.as_ref() else {
+            faults.push(target.child_diagnostic(
+                "boundary",
+                &BOUNDARY_BAD,
+                "every target must name one boundary",
+            ));
+            continue;
+        };
+        if !file.boundary.contains_key(&owner.value) {
+            faults.push(owner.diagnostic(
+                &BOUNDARY_BAD,
+                format!("no boundary is called `{}`", owner.value),
+            ));
+        } else if target.value.rung == Rung::Test {
+            users.entry(owner.value.clone()).or_default().push(Name {
+                name: name.clone(),
+                source: location(owner, faults),
+            });
+        }
+    }
+}
+
+/// Remove dependency-free boundaries until none are left. A remaining edge leads to a cycle.
+fn check_cycles(
+    file: &ProjectFile,
+    users: &BTreeMap<String, Vec<Name>>,
+    faults: &mut Vec<Diagnostic>,
+) {
+    if !faults.is_empty() {
+        return;
+    }
+    let mut counts: BTreeMap<_, _> = file
+        .boundary
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.value.uses.len()))
+        .collect();
+    let mut free: Vec<_> = counts
+        .iter()
+        .filter_map(|(&name, &n)| (n == 0).then_some(name))
+        .collect();
+    while let Some(name) = free.pop() {
+        for user in users.get(name).into_iter().flatten() {
+            let n = counts.get_mut(user.name.as_str()).expect("known boundary");
+            *n -= 1;
+            if *n == 0 {
+                free.push(user.name.as_str());
+            }
+        }
+    }
+    if let Some((&name, _)) = counts.iter().find(|(_, n)| **n > 0) {
+        let why = format!("the dependencies of `{name}` contain a cycle");
+        faults.push(file.boundary[name].child_diagnostic("uses", &BOUNDARY_BAD, why));
+    }
 }
 
 pub(super) fn patterns(globs: &[Sourced<String>], faults: &mut Vec<Diagnostic>) -> Vec<Pattern> {

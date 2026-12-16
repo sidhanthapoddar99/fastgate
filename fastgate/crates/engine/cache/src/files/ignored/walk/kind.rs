@@ -8,16 +8,7 @@ use fastgate_base::fs::regular;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Folders that a tool or an editor keeps for itself. A test can be slower without one and never
-/// wrong. The first ones hold reports and state that a test run writes.
-#[rustfmt::skip]
-const CACHES: &[&str] = &[
-    "coverage", "htmlcov", ".nyc_output", "test-results", "playwright-report", ".hypothesis",
-    ".pytest_cache", "__pycache__", ".mypy_cache", ".ruff_cache", ".tox", ".nox", ".eggs",
-    ".cache", ".parcel-cache", ".turbo", ".vite", ".nx", ".angular", ".sass-cache", ".gradle",
-    ".git", ".idea", ".vscode", ".vs", ".zed", ".fleet", ".history", ".direnv",
-    ".claude", ".codex", ".cursor", ".gemini", ".grok", ".playwright-mcp",
-];
+use fastgate_base::ignored::CACHES;
 
 /// What an ignored folder is, by what lies in it.
 #[derive(Clone, Copy, PartialEq)]

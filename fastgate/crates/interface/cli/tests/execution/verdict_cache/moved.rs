@@ -6,7 +6,7 @@ use crate::common::{document, target};
 use serde_json::Value;
 use std::fs;
 
-/// Writes when `.gitignore` hides `out`, so only the key of a target without a list holds it.
+/// The project includes `out` even though Git and the default filters ignore it.
 fn writer(extra: &str) -> String {
     format!(
         "[target.writer]\nrunner = 'command'\ncommand = ['sh', 'write']\n\
@@ -15,7 +15,7 @@ fn writer(extra: &str) -> String {
 }
 
 fn project(config: &str, write: &str) -> Project {
-    let project = Project::command(config);
+    let project = Project::command(&format!("include = ['out/**']\n{config}"));
     project.write(".gitignore", "out/\n");
     project.write("out/kept", "one");
     project.write("write", write);

@@ -1,6 +1,6 @@
 # Call fastgate from a project's own gate script or CI
 
-fastgate needs no wrapper. A project that already has a gate command, such as `make check` or `scripts/gate.sh`, calls fastgate from it and keeps three rules:
+Start the script inside the project that contains `fastgate.toml`, because queue and reporting commands also need a project. A project that already has a gate command, such as `make check` or `scripts/gate.sh`, calls fastgate from it and keeps three rules:
 
 1. Run `fastgate check` first, because a config error makes every later answer wrong.
 2. Keep exit 3 apart from 0 and 1 all the way out, because 3 means a check did not run.
@@ -40,7 +40,7 @@ step fastgate gate --delta "$base"
 exit "$worst"
 ```
 
-A gate script that must pass on an unchanged branch runs `fastgate run` with no `--changed` there, which checks every default target, because `--changed` with nothing changed exits 3 (FG6026).
+`fastgate run --changed` exits 3 with FG6026 when nothing changed since the base, because a run that checked nothing cannot pass. A change outside every boundary with no explicit reader or rule can instead select nothing and exit 0. Report zero selected targets as no work. A gate script that must pass on an unchanged branch runs `fastgate run` with no `--changed` there, which checks every default target.
 
 ## Reading the result in a script
 

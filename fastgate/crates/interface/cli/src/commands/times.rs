@@ -10,6 +10,7 @@ use fastgate_analytics::timings::CaseStats;
 pub(crate) const SPEC: Spec = Spec {
     name: "times",
     group: Group::Results,
+    project: crate::frame::spec::Project::Required,
     command,
     run,
     docs: &[Doc {

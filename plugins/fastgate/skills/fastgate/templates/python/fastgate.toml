@@ -10,16 +10,21 @@
 #   tests/data/          files the tests read
 #   docs/, README.md     read by no test
 # Run `uv sync` first: fastgate installs nothing, and it finds `.venv` from the target's folder up.
-# The integration tests are in `.fastgate/targets/integration.toml`, so they run only by name.
+# The integration tests are in `.fastgate/targets/integration.toml`, so they are opt-in.
 # Set each `version` to what the tool's `--version` prints.
 
+[boundary.shop]
+paths = ["src/**", "tests/**", "pyproject.toml", "uv.lock", ".python-version", "fastgate.toml", ".fastgate/**"]
+
 [target.unit]
+boundary = "shop"
 description = "The unit tests, in groups of files side by side"
 runner = "pytest"
 paths = ["tests/unit"]    # testpaths names all of tests/, and the integration tests run by name
 
 # `executable` is relative to the unit's root, the project root here.
 [target.ruff]
+boundary = "shop"
 runner = "ruff"
 rung = "lint"
 executable = ".venv/bin/ruff"
@@ -27,6 +32,7 @@ version = "0.17.7"
 follows = ["unit"]
 
 [target.mypy]
+boundary = "shop"
 runner = "mypy"
 rung = "typecheck"
 executable = ".venv/bin/mypy"
@@ -35,21 +41,3 @@ paths = ["src", "tests"]
 follows = ["unit"]
 
 # `ruff format` has no unit. Run it from the project's own gate script.
-
-# Files no test reads. A change to only these runs nothing and passes.
-[[rule]]
-paths = ["**/*.md", "docs/**"]
-ignore = true
-
-[[rule]]
-paths = [
-    "src/**",
-    "tests/**",
-    "pyproject.toml",
-    "uv.lock",
-    ".python-version",
-    "fastgate.toml",
-    ".fastgate/**",
-    ".gitignore",
-]
-owner = "unit"

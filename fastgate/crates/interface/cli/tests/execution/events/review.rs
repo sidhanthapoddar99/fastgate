@@ -11,7 +11,7 @@ use std::{
 fn a_red_build_points_to_the_failed_targets_build_log() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.rust]\nrunner = 'rust'\nmanifest = 'Cargo.toml'\n",
     )
@@ -120,7 +120,7 @@ fn the_unguarded_foreground_inside_an_enclosing_lease_finishes_its_stream() {
 }
 
 pub(super) fn hold_target(sample: &Sample) {
-    fs::write(
+    crate::common::write_project(
         sample.dir.path().join("fastgate.toml"),
         r#"
 [target.t]

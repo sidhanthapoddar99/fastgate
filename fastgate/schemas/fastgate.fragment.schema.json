@@ -144,12 +144,54 @@
         "test": {}
       }
     },
+    "ignore": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Project-relative globs ignored inside every boundary unless force-included.",
+      "default": []
+    },
+    "include": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Project-relative globs that override the built-in and configured ignore lists.",
+      "default": []
+    },
+    "boundary": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/BoundaryDef"
+      },
+      "description": "Named sets of project paths, defaults and dependencies.",
+      "propertyNames": {
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+      },
+      "minProperties": 1
+    },
+    "warnings": {
+      "$ref": "#/$defs/Warnings",
+      "description": "Warnings about the starting folder and files outside the declared boundaries.",
+      "default": {
+        "project-dir-check": true,
+        "outside-boundaries": true,
+        "other-boundary": true,
+        "unowned-code": true,
+        "tracked-ignored": true,
+        "force-include": true,
+        "ignored-read": true,
+        "unwatched-folder": true,
+        "runtime-watch": true
+      }
+    },
     "rule": {
       "type": "array",
       "items": {
         "$ref": "#/$defs/RuleDef"
       },
-      "description": "Ownership rules, tried in order: a changed path takes the owner of the first rule whose\n`paths` match it and whose `except` does not. A path no rule matches runs every default\ntarget. Each target's `owns` adds a rule after all of these.",
+      "description": "Explicit ownership rules, tried in order before boundary paths.",
       "default": []
     },
     "group": {
@@ -190,9 +232,6 @@
       "description": "The schema's URL or path, for editors."
     }
   },
-  "title": "fastgate.toml part",
-  "description": "`fastgate.toml`, at the project root. The root is the base of every path in it.",
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
     "GeneralSection": {
       "type": "object",
@@ -920,7 +959,7 @@
       },
       "description": "`[go]`: Go language settings and `[go.test]` test settings."
     },
-    "RuleDef": {
+    "BoundaryDef": {
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -929,82 +968,48 @@
           "items": {
             "type": "string"
           },
-          "description": "Globs, relative to the project root, that this rule matches. `*` stays inside one folder\nand `**` is a whole path component. At least one.",
+          "description": "Project-relative globs for the paths of this boundary.",
           "minItems": 1
         },
-        "except": {
+        "uses": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Globs a path must not match for this rule to take it.",
+          "description": "Other boundaries that supply inputs to this one, transitively.",
           "default": []
         },
-        "owner": {
-          "type": "string",
-          "description": "The target or group a matching path belongs to."
-        },
         "ignore": {
-          "type": "boolean",
-          "description": "`true`: a matching path is read by no check, such as documentation. A target's `reads`\nstill select it.",
-          "const": true
-        }
-      },
-      "required": [
-        "paths"
-      ],
-      "description": "One ownership rule. It needs exactly one of `owner` and `ignore`.",
-      "oneOf": [
-        {
-          "required": [
-            "owner"
-          ]
-        },
-        {
-          "required": [
-            "ignore"
-          ]
-        }
-      ]
-    },
-    "GroupDef": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
-        "reaches": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Targets or groups this group's changes reach, followed until nothing new is added.\n`@default` stands for every default target."
+          "description": "Project-relative globs ignored in this boundary.",
+          "default": []
         },
-        "selects": {
+        "include": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "Targets this group selects directly; their own `reaches` are not followed."
+          "description": "Globs that override the ignored paths in this boundary.",
+          "default": []
         },
-        "description": {
-          "type": "string",
-          "description": "What the group stands for."
-        }
-      },
-      "description": "An owner that is not a target. It needs exactly one of `reaches` and `selects`.",
-      "not": {
-        "required": [
-          "reaches",
-          "selects"
-        ]
-      }
-    },
-    "TargetDef": {
-      "type": "object",
-      "additionalProperties": false,
-      "properties": {
+        "runner": {
+          "description": "Runner to use when the target sets none.",
+          "$ref": "#/$defs/Runner"
+        },
+        "test-paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Default runner paths for targets that accept a `paths` setting.",
+          "default": []
+        },
         "cache-inputs": {
           "$ref": "#/$defs/CacheInputs",
-          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` takes every file of the checkout but those an `ignore` rule or `[cache] exclude`\nnames; `declared` promises that its rules, `reads` and packages name everything it reads in\nthe checkout; `never` always runs the target.",
+          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` always runs the target.",
           "default": "auto"
         },
         "path-independent": {
@@ -1036,21 +1041,9 @@
           "description": "The gate rung this target belongs to.",
           "default": "test"
         },
-        "runner": {
-          "$ref": "#/$defs/Runner",
-          "description": "How the target runs."
-        },
         "root": {
           "type": "string",
           "description": "For a tool runner: the working folder relative to the project root."
-        },
-        "paths": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "For a tool runner: files, directories or globs relative to its working folder. For pytest,\nVitest, Jest and Bun: the test folders or files to run, as the tool takes them.",
-          "default": []
         },
         "launcher": {
           "type": "array",
@@ -1308,14 +1301,6 @@
           "description": "The tier this target runs in. Defaults to `general.tier`.",
           "$ref": "#/$defs/Tier"
         },
-        "owns": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Globs of paths this target owns. Each target's `owns` becomes a rule after every\n`[[rule]]`; a path that two targets' `owns` match is an error.",
-          "minItems": 1
-        },
         "reaches": {
           "type": "array",
           "items": {
@@ -1345,43 +1330,7 @@
           "description": "What the target checks."
         }
       },
-      "not": {
-        "required": [
-          "command",
-          "per-file"
-        ]
-      },
-      "description": "One check fastgate can run."
-    },
-    "CacheInputs": {
-      "oneOf": [
-        {
-          "type": "string",
-          "const": "auto",
-          "description": "Every file that Git tracks or would add, and the ignored state that the runner's tests can\nsee. An unchanged checkout answers from the last pass, and any edit runs the target again. For\na tsc, mypy or ty unit, the content of the files its tool opens and the names of the others."
-        },
-        {
-          "type": "string",
-          "const": "declared",
-          "description": "The target reads nothing in the checkout but what its rules, `reads` and packages name. A unit\ntakes it as `auto`."
-        },
-        {
-          "type": "string",
-          "const": "never",
-          "description": "No files can tell, such as for a test that calls a live service: the target always runs."
-        }
-      ],
-      "description": "Which files decide whether a target's earlier pass still holds."
-    },
-    "Rung": {
-      "type": "string",
-      "enum": [
-        "lint",
-        "format",
-        "typecheck",
-        "test"
-      ],
-      "description": "The gate rung a target belongs to."
+      "description": "Project paths owned together, with the settings their targets inherit."
     },
     "Runner": {
       "oneOf": [
@@ -1455,6 +1404,36 @@
         }
       ],
       "description": "How a target runs. Each runner arrives with the stage that builds it."
+    },
+    "CacheInputs": {
+      "oneOf": [
+        {
+          "type": "string",
+          "const": "auto",
+          "description": "The target's boundary, dependencies, declared reads, and inputs named by the build tool."
+        },
+        {
+          "type": "string",
+          "const": "declared",
+          "description": "The target reads nothing in the checkout but what its rules, `reads` and packages name. A unit\ntakes it as `auto`."
+        },
+        {
+          "type": "string",
+          "const": "never",
+          "description": "No files can tell, such as for a test that calls a live service: the target always runs."
+        }
+      ],
+      "description": "Which files decide whether a target's earlier pass still holds."
+    },
+    "Rung": {
+      "type": "string",
+      "enum": [
+        "lint",
+        "format",
+        "typecheck",
+        "test"
+      ],
+      "description": "The gate rung a target belongs to."
     },
     "PerFileDef": {
       "type": "object",
@@ -1546,6 +1525,488 @@
         }
       ],
       "description": "Which runs include a target."
+    },
+    "Warnings": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "project-dir-check": {
+          "type": "boolean",
+          "description": "Check the starting folder, both outside all boundaries and inside another one.",
+          "default": true
+        },
+        "outside-boundaries": {
+          "type": "boolean",
+          "description": "Warn on a non-root starting folder outside every boundary.",
+          "default": true
+        },
+        "other-boundary": {
+          "type": "boolean",
+          "description": "Warn when a run selects only boundaries other than the starting folder's.",
+          "default": true
+        },
+        "unowned-code": {
+          "type": "boolean",
+          "description": "Warn when a tracked code file belongs to no boundary.",
+          "default": true
+        },
+        "tracked-ignored": {
+          "type": "boolean",
+          "description": "Warn about files tracked despite the built-in ignores.",
+          "default": true
+        },
+        "force-include": {
+          "type": "boolean",
+          "description": "Warn when an include restores a file ignored by default.",
+          "default": true
+        },
+        "ignored-read": {
+          "type": "boolean",
+          "description": "Warn when a test opens a file its boundary ignores.",
+          "default": true
+        },
+        "unwatched-folder": {
+          "type": "boolean",
+          "description": "Warn when only immediate child opens can be watched.",
+          "default": true
+        },
+        "runtime-watch": {
+          "type": "boolean",
+          "description": "Explain when the platform cannot observe opens outside a boundary.",
+          "default": true
+        }
+      },
+      "description": "Which boundary warnings a run prints. Each switch defaults to true."
+    },
+    "RuleDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs, relative to the project root, that this rule matches. `*` stays inside one folder\nand `**` is a whole path component. At least one.",
+          "minItems": 1
+        },
+        "except": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs a path must not match for this rule to take it.",
+          "default": []
+        },
+        "owner": {
+          "type": "string",
+          "description": "The target or group a matching path belongs to."
+        },
+        "ignore": {
+          "type": "boolean",
+          "description": "`true`: a matching path is read by no check, such as documentation. A target's `reads`\nstill select it.",
+          "const": true
+        }
+      },
+      "required": [
+        "paths"
+      ],
+      "description": "One ownership rule. It needs exactly one of `owner` and `ignore`.",
+      "oneOf": [
+        {
+          "required": [
+            "owner"
+          ]
+        },
+        {
+          "required": [
+            "ignore"
+          ]
+        }
+      ]
+    },
+    "GroupDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reaches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets or groups this group's changes reach, followed until nothing new is added.\n`@default` stands for every default target."
+        },
+        "selects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets this group selects directly; their own `reaches` are not followed."
+        },
+        "description": {
+          "type": "string",
+          "description": "What the group stands for."
+        }
+      },
+      "description": "An owner that is not a target. It needs exactly one of `reaches` and `selects`.",
+      "not": {
+        "required": [
+          "reaches",
+          "selects"
+        ]
+      }
+    },
+    "TargetDef": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "boundary": {
+          "type": "string",
+          "description": "The one project boundary this target belongs to.",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]*$"
+        },
+        "runner": {
+          "$ref": "#/$defs/Runner",
+          "description": "How the target runs. Required here when the boundary supplies no runner."
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a tool runner: files, directories or globs relative to its working folder. For pytest,\nVitest, Jest and Bun: the test folders or files to run, as the tool takes them.",
+          "default": []
+        },
+        "cache-inputs": {
+          "$ref": "#/$defs/CacheInputs",
+          "description": "Which files decide whether this target's earlier pass still holds, so a run can reuse it.\n`auto` uses the boundary and the runner's build inputs. `never` always runs the target.",
+          "default": "auto"
+        },
+        "path-independent": {
+          "type": "boolean",
+          "description": "Whether a pass made in one checkout serves the others of the repository. Set `false` when\nthe checkout's own path can change the result. Default `true`."
+        },
+        "container-images": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "The images that this target's containers start from, such as `postgres:17`, by the names that\nDocker or Podman knows them by. Naming them promises that the containers keep nothing that\nchanges a result, so the target can reuse a pass until an image has another ID. Without\nit, a target whose command or script starts containers always runs.",
+          "default": []
+        },
+        "git-ignore": {
+          "type": "boolean",
+          "description": "Override the project's Git-ignore policy for this target's declared inputs. It has no effect\non a target that declares none."
+        },
+        "include-ignored": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Additional checkout-relative folders or globs to read even if Git ignores them.",
+          "default": []
+        },
+        "rung": {
+          "$ref": "#/$defs/Rung",
+          "description": "The gate rung this target belongs to.",
+          "default": "test"
+        },
+        "root": {
+          "type": "string",
+          "description": "For a tool runner: the working folder relative to the project root."
+        },
+        "launcher": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a tool runner, Vitest, Jest and Bun: wrapper words before fastgate appends the tool.",
+          "default": []
+        },
+        "executable": {
+          "type": "string",
+          "description": "For a tool runner: path to the tool binary. For pytest: the Python to run it with. For\nVitest, Jest, Bun and Unity: the tool or the Editor, when the one fastgate finds is wrong."
+        },
+        "version": {
+          "type": "string",
+          "description": "For a tool runner: the exact version the project accepts."
+        },
+        "project-file": {
+          "type": "string",
+          "description": "For tsc: the TypeScript project file, relative to the tool's working folder. For .NET: the\nsolution or project to test, relative to the project root."
+        },
+        "args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Extra options for tools that report per-file coverage, and for pytest, Vitest, Jest, Bun,\n`dotnet test` and CTest.",
+          "default": []
+        },
+        "follows": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a check rung: test targets, groups or check units whose selection selects this unit.",
+          "default": []
+        },
+        "cwd": {
+          "type": "string",
+          "description": "Working directory for this target. Defaults to the project root."
+        },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For `runner = \"parts\"`: names of opt-in leaf targets, in execution order.",
+          "minItems": 1
+        },
+        "command": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For `runner = \"command\"`: the program and its arguments, run from the project root.\nSupply this or `per-file`.",
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        },
+        "per-file": {
+          "description": "For `runner = \"command\"`: launch one command per tracked file matched by the globs.",
+          "$ref": "#/$defs/PerFileDef"
+        },
+        "junit": {
+          "type": "boolean",
+          "description": "For `runner = \"command\"`: the command writes a JUnit XML report, for one result per test\ncase. fastgate names a fresh file for each run and passes its path in `FASTGATE_JUNIT` and\nin place of `{junit}` in the command's arguments. A per-file command gets a fresh\nreport for each file. Without it, the exit status decides whether the launch passed."
+        },
+        "manifest": {
+          "type": "string",
+          "description": "For a Rust runner: the `Cargo.toml` of the workspace or package to test, relative to\nthe project root. Defaults to `Cargo.toml`."
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For Rust: packages as `cargo -p` takes them, or Cargo's default. For Go: package\npatterns as `go test` takes them, or `./...` when empty.",
+          "default": []
+        },
+        "trimpath": {
+          "type": "boolean",
+          "description": "For Go: trim source paths to share builds across worktrees. Defaults to true.\nA trimpath flag in GOFLAGS takes precedence."
+        },
+        "features": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a Rust runner: Cargo features to turn on.",
+          "default": []
+        },
+        "filter": {
+          "type": "string",
+          "description": "Substring of the test names to run with the built-in Rust runner.\nA command-line `--filter` or `--case` overrides this default.",
+          "minLength": 1
+        },
+        "run-ignored": {
+          "description": "For a Rust runner: whether cases marked `#[ignore]` run.",
+          "$ref": "#/$defs/RunIgnored"
+        },
+        "data-readers": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "description": "For a Rust target: which other packages read a data file of a package, each glob with its\nreaders. A reader is a package, as `\"api\"`, or one integration test of it, as\n`\"api --test fixtures\"`. Set, even empty, it promises that every other file in a package is\nread by that package and the packages built from it alone, so a run over a change that\nholds such files leaves the others out. Without it, such a change runs every package."
+        },
+        "target-dir": {
+          "type": "string",
+          "description": "For a Rust runner: Cargo's build folder, relative to the project root. Defaults to\nwhat Cargo picks."
+        },
+        "lib": {
+          "type": "boolean",
+          "description": "For a Rust target: select library tests."
+        },
+        "bins": {
+          "type": "boolean",
+          "description": "For a Rust target: select all binary targets."
+        },
+        "tests": {
+          "type": "boolean",
+          "description": "For a Rust target: select all test targets."
+        },
+        "test": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For a Rust target: select named integration test targets.",
+          "default": []
+        },
+        "doc": {
+          "type": "boolean",
+          "description": "For a Rust target: select only documentation tests."
+        },
+        "profile": {
+          "type": "string",
+          "description": "For a Rust target: the Cargo build profile. For CMake: the build type, such as `Release`.\nFor .NET: the build configuration.",
+          "minLength": 1
+        },
+        "threads": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 1,
+          "description": "For a command target: the exact CPU width to reserve when set.\nFor a Rust target: the maximum number of test threads.\nFor any other test runner: the ceiling for its parallelism."
+        },
+        "split": {
+          "type": "boolean",
+          "description": "For pytest: split the test files into groups that run side by side. Defaults to true."
+        },
+        "isolate": {
+          "type": "boolean",
+          "description": "For Bun: give each test file its own globals. Defaults to true."
+        },
+        "source": {
+          "type": "string",
+          "description": "For CMake: the folder of the top `CMakeLists.txt`, relative to the project root. Defaults\nto the project root."
+        },
+        "preset": {
+          "type": "string",
+          "description": "For CMake: the configure preset to start from.",
+          "minLength": 1
+        },
+        "configure": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "For CMake: extra words for the configure call, such as `-DBUILD_TESTING=ON`.",
+          "default": []
+        },
+        "share-compiles": {
+          "type": "boolean",
+          "description": "For CMake: share compiled C and C++ files between the project's worktrees through\nfastgate's own store. Defaults to true. A compiler launcher of the project's own always\nwins."
+        },
+        "mode": {
+          "description": "For Unity: the test platform. Defaults to `edit`.",
+          "$ref": "#/$defs/UnityMode"
+        },
+        "wrap": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A command prefix every child of this target runs under, such as a memory guard:\n`[\"scripts/common/memory-scope.sh\", \"--\"]`.",
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        },
+        "case-wrap": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "A command prefix for each built-in Rust test case, such as `[\"fastgate\", \"wrap-db\"]`.",
+          "minItems": 1,
+          "prefixItems": [
+            {
+              "type": "string",
+              "minLength": 1
+            }
+          ]
+        },
+        "database": {
+          "type": "string",
+          "description": "For Rust: the `[database.<name>]` whose fresh copy each native test case gets. The run opens\none session for the target, and each case finds its copy in the variables of that table's\n`env` and in `DATABASE_URL`."
+        },
+        "env": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "description": "Variables set for every child of this target. In a value, `{root}` becomes the absolute path\nof the checkout that runs. Any other word in braces stays as written.",
+          "default": {}
+        },
+        "budget": {
+          "type": "string",
+          "description": "The time budget of one test case. Defaults to `test.budget` in the fast tier; a\nheavy-tier target sets its own. A case over its budget fails.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
+        "timeout": {
+          "type": "string",
+          "description": "The outer time limit of each process the target starts, as a backstop for a runner that\nhangs outside any one case. Past it, the target's processes are stopped and the target has\nnot run. Defaults to `60m`.",
+          "minLength": 1,
+          "pattern": "^([1-9][0-9]*h)?([1-9][0-9]*m)?([1-9][0-9]*s)?([1-9][0-9]*ms)?$"
+        },
+        "needs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Steps, by name, that run before this target, once per run.",
+          "default": []
+        },
+        "selection": {
+          "$ref": "#/$defs/Selection",
+          "description": "Which runs include this target.",
+          "default": "default"
+        },
+        "tier": {
+          "description": "The tier this target runs in. Defaults to `general.tier`.",
+          "$ref": "#/$defs/Tier"
+        },
+        "reaches": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets or groups this target's own changes reach, followed until nothing new is added.",
+          "default": []
+        },
+        "reads": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Globs of paths that select this target whatever their owner, even when a rule ignores them.",
+          "default": []
+        },
+        "covered-by": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Targets that run this one's work too. When one of them is selected, this one is not run.",
+          "default": []
+        },
+        "description": {
+          "type": "string",
+          "description": "What the target checks."
+        }
+      },
+      "not": {
+        "required": [
+          "command",
+          "per-file"
+        ]
+      },
+      "description": "One check fastgate can run. Its boundary supplies any settings left out here."
     },
     "DatabaseDef": {
       "type": "object",
@@ -1765,5 +2226,8 @@
       "format": "date",
       "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
     }
-  }
+  },
+  "title": "fastgate.toml part",
+  "description": "`fastgate.toml`, at the project root. The root is the base of every path in it.",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
 }

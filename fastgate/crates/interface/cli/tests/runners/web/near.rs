@@ -45,7 +45,7 @@ fn ordered(runner: &str, modules: &str, import: &str, config: &[(&str, &str)], o
     let sample = project(runner, modules, &files);
     // One worker, so the files run in the order the tool sorted them.
     let one = format!("[target.web]\nrunner = '{runner}'\nthreads = 1\n");
-    sample.write("fastgate.toml", &one);
+    sample.write("fastgate.toml", &crate::common::bounded(one));
     commit(&sample, "one worker");
     let order = || std::fs::read_to_string(&log).unwrap_or_default();
     let (exit, passed, .., doc) = super::real::run(&sample, &[]);

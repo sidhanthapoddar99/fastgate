@@ -48,7 +48,7 @@ fn workspace(extra: &str) -> Sample {
     let sample = Sample::new();
     let root = sample.dir.path();
     let targets = TARGETS.replace("runner = 'rust'\n", &format!("runner = 'rust'\n{extra}"));
-    write(root, "fastgate.toml", &targets);
+    write(root, "fastgate.toml", &crate::common::bounded(targets));
     let crates = [
         (
             "dep",
@@ -214,7 +214,7 @@ fn a_target_without_features_never_runs_on_another_targets_features_of_its_packa
     let sample = workspace("");
     let root = sample.dir.path();
     let config = fs::read_to_string(root.join("fastgate.toml")).expect("config");
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!(
             "{config}[target.alpha-plain]\nrunner = 'rust'\npackages = ['alpha']\nlib = true\n"
@@ -253,7 +253,7 @@ fn a_target_without_features_never_runs_on_another_targets_features_of_its_packa
 fn a_package_that_breaks_only_with_another_targets_feature_builds_alone() {
     let sample = Sample::new();
     let root = sample.dir.path();
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         "[target.a]\nrunner = 'rust'\npackages = ['a']\nlib = true\n\
          [target.b]\nrunner = 'rust'\npackages = ['b']\nfeatures = ['bx']\nlib = true\n\
@@ -336,7 +336,7 @@ fn cached() -> Sample {
     let sample = workspace("cache-inputs = 'declared'\n");
     let root = sample.dir.path();
     let config = fs::read_to_string(root.join("fastgate.toml")).expect("config");
-    fs::write(
+    crate::common::write_project(
         root.join("fastgate.toml"),
         format!("[rust]\none-target = 'alone'\n{config}{SOLO}cache-inputs = 'declared'\n"),
     )

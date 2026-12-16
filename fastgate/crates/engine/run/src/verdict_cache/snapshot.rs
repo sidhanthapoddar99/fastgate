@@ -53,6 +53,7 @@ fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<Stri
 /// The inputs of a target at one moment, and the facts its language named that no file holds.
 pub(super) struct Snapshot {
     pub(super) warning: Option<String>,
+    pub(super) omitted: Vec<String>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     pub(super) inputs: RunInputs,
@@ -60,13 +61,14 @@ pub(super) struct Snapshot {
 }
 
 impl Snapshot {
-    /// `own` are the files that the target may write again with the content that they had.
+    /// Only a fresh execution may produce new ignored outputs. A hit must confirm all inputs.
     pub(super) fn verify_unchanged(
         &self,
         after: &Self,
-        own: &BTreeSet<PathBuf>,
+        outputs: Option<&mut fastgate_cache::declared::Outputs>,
     ) -> Result<(), Unkeyable> {
-        self.inputs.verify_verdict_unchanged(&after.inputs, own)?;
+        self.inputs
+            .verify_verdict_unchanged(&after.inputs, outputs)?;
         if self.toolchain_digest() != after.toolchain_digest() {
             return Err(Unkeyable("the toolchain changed during the command".into()));
         }
@@ -139,6 +141,8 @@ pub(super) struct Reader<'a> {
     checked: &'a BTreeMap<String, Check>,
     /// The project's reads table, when it has one that could be read.
     reads: Option<&'a Table>,
+    contracts: &'a super::boundary::Contracts,
+    repo: &'a fastgate_workspace::git::Repo,
 }
 
 impl<'a> Run<'a> {
@@ -150,6 +154,8 @@ impl<'a> Run<'a> {
             configs: &self.configs,
             above: &self.above,
             checked: &self.checked,
+            contracts: &self.contracts,
+            repo: &self.place.repo,
             reads: self.reads.as_ref().ok().and_then(Option::as_ref),
         }
     }
@@ -183,14 +189,14 @@ impl Reader<'_> {
         }
         // A command has no language, so any ignored file may be its input.
         let PassInputs {
-            mut folders,
-            packages,
+            folders,
+            packages: _,
             mut files,
             mut facts,
             python,
             ignored,
             promised,
-            unlisted,
+            unlisted: _,
             warning,
         } = match check {
             Some(check) => check.inputs.clone(),
@@ -204,29 +210,21 @@ impl Reader<'_> {
         let auto = definition.is_some_and(|target| target.value.cache_inputs == CacheInputs::Auto);
         let table = self.reads.filter(|_| check.is_none() && auto);
         let kind = (&run.kind, &ignored, promised.as_slice());
+        // A table can add reads, never remove lane inputs. An unavailable
+        // optional package graph therefore cannot weaken the boundary.
+        // Required build and doctest scans already returned errors above.
         let spoken = table.and_then(|table| table_reads(table, target, kind));
-        let spoken = match spoken {
-            Some(read) => Some(counted(read, loaded, (&mut beside, &mut facts))?),
-            None => None,
-        };
-        // Only the target's own program runs, so what its programs read is all it reads. Reads that
-        // nobody can list leave the table nothing to narrow by.
-        let alone = beside_it.is_empty() && run.wrap.is_empty() && unlisted.is_none();
-        let mut narrowed = alone && spoken.unwrap_or(false);
-        if narrowed && run.kind.suite().is_some() {
-            if let Some(extra) = super::suites::inputs(run, listing, environment, python.as_deref())
+        if let Some(read) = spoken {
+            counted(read, loaded, (&mut beside, &mut facts))?;
+        }
+        if check.is_none() {
+            self.contracts.check(loaded, self.repo, target)?;
+            if run.kind.suite().is_some()
+                && let Some(extra) =
+                    super::suites::inputs(run, listing, environment, python.as_deref())
             {
                 files.extend(extra);
-                // pytest otherwise declares the whole project as its source folder.
-                folders.clear();
-            } else {
-                narrowed = false;
             }
-        }
-        let wide = (narrowed && !packages.is_empty()).then(|| folders.clone());
-        if wide.is_some() {
-            // The table names what the tests read beyond their packages, so those are the folders.
-            folders = packages;
         }
         let cwd = run.cwd.as_deref().unwrap_or(&loaded.root);
         let which = around::which(self.answers, cwd, (environment, launched));
@@ -247,9 +245,6 @@ impl Reader<'_> {
                 opens: check.map(|check| &check.opens),
             },
             over: match ignored {
-                _ if declares => Over::Declared,
-                Ignored::OwnPackages if narrowed => Over::Narrowed(Sees::Folders),
-                Ignored::Everything if narrowed => Over::Narrowed(Sees::Everything),
                 Ignored::Everything => Over::Whole(Sees::Everything),
                 Ignored::OwnPackages => Over::Whole(Sees::Folders),
             },
@@ -257,8 +252,8 @@ impl Reader<'_> {
         let derived = Derived {
             folders: &folders,
             files: &files,
-            wide: wide.as_deref(),
         };
+        let mut inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         let images = definition.map_or(&[][..], |target| &target.value.container_images);
         let images: Vec<&str> = images.iter().map(|image| image.value.as_str()).collect();
         let mut engines = Engines::new();
@@ -266,6 +261,7 @@ impl Reader<'_> {
         let compiles = matches!(run.kind, RunKind::Rust(_) | RunKind::Go(_));
         if !compiles || !beside_it.is_empty() || !run.wrap.is_empty() {
             let place = python::Place {
+                inventory: inputs.whole(),
                 files: listing.files(),
                 cwd,
                 search: request.search,
@@ -290,9 +286,14 @@ impl Reader<'_> {
             let limit = containers::LIMIT;
             self.answers.ask_within(query, environment, launched, limit)
         })?);
-        let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
+        let omitted = if check.is_some() {
+            Vec::new()
+        } else {
+            inputs.scope_to_boundary(&request, target)?
+        };
         Ok(Snapshot {
             warning,
+            omitted,
             files: Arc::clone(listing.files()),
             inputs,
             facts,

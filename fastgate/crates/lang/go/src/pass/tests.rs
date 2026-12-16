@@ -125,7 +125,7 @@ fn the_list_is_settled_by_the_release_and_the_settings_that_a_key_asks() {
     use std::sync::Mutex;
     let dir = tempfile::tempdir().expect("project");
     let path = dir.path().join("fastgate.toml");
-    std::fs::write(&path, "[target.go]\nrunner = 'go'\n").expect("config");
+    std::fs::write(&path, crate::tests::GO_PROJECT).expect("config");
     let loaded = load(&LoadOptions::files_only(Find::File(path))).expect("loads");
     let asked = Mutex::new(Vec::new());
     let ask = |query: &ToolQuery| {

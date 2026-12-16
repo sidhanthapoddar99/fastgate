@@ -48,10 +48,7 @@ fn a_check_unit_that_reads_a_path_never_changes_the_test_plan() {
     }
     let with = web_and_tools(true).compile();
     let t = for_rung(&with, plan(&with, &["tools/x"]), Rung::Test).expect("rung plan");
-    assert_eq!(
-        (t.outcome, names(&t)),
-        (Outcome::NoTargetReached, vec!["web"])
-    );
+    assert_eq!((t.outcome, names(&t)), (Outcome::AllIgnored, vec![]));
     let l = for_rung(&with, plan(&with, &["tools/x"]), Rung::Lint).expect("rung plan");
     assert!(names(&l).contains(&"tools-lint"), "{:?}", names(&l));
 }
@@ -135,7 +132,7 @@ fn a_unit_follows_a_group_whose_branch_ends_in_an_opt_in_test() {
 }
 
 #[test]
-fn a_fallback_keeps_the_affected_units_a_known_change_reached() {
+fn an_unowned_path_leaves_the_other_paths_affected_units_alone() {
     let c = M::new()
         .owner(&["apps/web/**"], "web")
         .target("web")
@@ -143,7 +140,7 @@ fn a_fallback_keeps_the_affected_units_a_known_change_reached() {
         .unit("web-focus", Rung::Lint, SelectionKind::Affected, &["web"])
         .compile();
     let p = for_rung(&c, plan(&c, &["apps/web/a.ts", "nowhere/x"]), Rung::Lint).expect("rung plan");
-    assert_eq!(p.outcome, Outcome::Unowned);
+    assert_eq!(p.outcome, Outcome::Selected);
     assert_eq!(names(&p), ["web-focus", "web-oxlint"]);
 }
 
@@ -277,15 +274,15 @@ fn check_followers_keep_their_reader_trigger_on_the_original_plan() {
 }
 
 #[test]
-fn full_and_fallback_check_plans_require_a_default_unit_in_the_rung() {
+fn only_a_full_check_needs_a_default_unit_in_the_rung() {
     let c = M::new()
         .target("web")
         .unit("style", Rung::Lint, SelectionKind::Affected, &["web"])
         .compile();
-    for test in [full(&c).expect("full test plan"), plan(&c, &["unknown/x"])] {
-        let fault = for_rung(&c, test, Rung::Lint).expect_err("no default lint unit");
-        assert_eq!(fault.code.id, "FG4020");
-    }
+    let fault = for_rung(&c, full(&c).unwrap(), Rung::Lint).expect_err("no default lint unit");
+    assert_eq!(fault.code.id, "FG4020");
+    let outside = for_rung(&c, plan(&c, &["unknown/x"]), Rung::Lint).unwrap();
+    assert!(outside.run.is_empty());
 }
 
 #[test]

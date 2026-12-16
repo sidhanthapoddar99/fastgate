@@ -70,11 +70,13 @@ fn a_command_that_crashes_failed_and_one_that_is_killed_has_no_result() {
     let root = sample.dir.path();
     sample.write(
         "fastgate.toml",
-        "[target.whole]\nrunner = 'command'\ncommand = ['./dies.sh']\n\
+        &crate::common::bounded(
+            "[target.whole]\nrunner = 'command'\ncommand = ['./dies.sh']\n\
          [target.files]\nrunner = 'command'\n\
          per-file = { files = ['*.spec'], command = ['./dies.sh', '{file}'] }\n\
          [target.reports]\nrunner = 'command'\njunit = true\n\
          per-file = { files = ['*.spec'], command = ['./dies.sh', '{file}'] }\n",
+        ),
     );
     sample.write("a.spec", "");
     for (signal, want, why) in [("ABRT", 1, "failed"), ("KILL", 3, "no_result")] {

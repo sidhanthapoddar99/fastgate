@@ -15,9 +15,7 @@ use std::num::NonZeroU32;
 #[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[serde(rename_all = "kebab-case")]
 pub enum CacheInputs {
-    /// Every file that Git tracks or would add, and the ignored state that the runner's tests can
-    /// see. An unchanged checkout answers from the last pass, and any edit runs the target again. For
-    /// a tsc, mypy or ty unit, the content of the files its tool opens and the names of the others.
+    /// The target's boundary, dependencies, declared reads, and inputs named by the build tool.
     #[default]
     Auto,
     /// The target reads nothing in the checkout but what its rules, `reads` and packages name. A unit
@@ -27,27 +25,66 @@ pub enum CacheInputs {
     Never,
 }
 
-/// One check fastgate can run.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[cfg_attr(feature = "schema", derive(JsonSchema))]
-#[serde(deny_unknown_fields, rename_all = "kebab-case")]
-#[cfg_attr(feature = "schema", schemars(extend(
-    "required" = ["runner"],
-    "not" = {"required": ["command", "per-file"]},
-    "allOf" = [
-        {"if": {"properties": {"runner": {"const": "command"}}}, "then": {
-            "anyOf": [{"required": ["command"]}, {"required": ["per-file"]}]
-        }},
-        {"if": {"required": ["per-file"]}, "then": {"properties": {"runner": {"const": "command"}}}},
-        {"if": {"properties": {"runner": {"const": "parts"}}}, "then": {"required": ["parts"]}},
-        {"if": {"properties": {"runner": {"enum": ["ruff", "oxlint", "oxfmt", "mypy", "ty", "tsc", "clippy", "rustfmt"]}}}, "then": {"required": ["version"]}},
-    ]
-)))]
-pub struct TargetDef {
+// Keep the field definitions, serde names and schema constraints in one place. Both tables
+// accept the same settings, but only a target has a required runner after inheritance.
+macro_rules! definitions {
+    ($($settings:tt)*) => {
+        /// One check fastgate can run. Its boundary supplies any settings left out here.
+        #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+        #[cfg_attr(feature = "schema", derive(JsonSchema))]
+        #[serde(deny_unknown_fields, rename_all = "kebab-case")]
+        #[cfg_attr(feature = "schema", schemars(extend(
+            "required" = ["boundary"],
+            "not" = {"required": ["command", "per-file"]},
+            "allOf" = [
+                {"if": {"required": ["per-file"]}, "then": {"properties": {"runner": {"const": "command"}}}}
+            ]
+        )))]
+        pub struct TargetDef {
+            /// The one project boundary this target belongs to.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            #[cfg_attr(feature = "schema", schemars(regex(pattern = super::project::NAME_PATTERN)))]
+            pub boundary: Option<Sourced<String>>,
+            /// How the target runs. Required here when the boundary supplies no runner.
+            pub runner: Runner,
+            /// For a tool runner: files, directories or globs relative to its working folder. For pytest,
+            /// Vitest, Jest and Bun: the test folders or files to run, as the tool takes them.
+            #[serde(default)]
+            pub paths: Vec<Sourced<String>>,
+            $($settings)*
+        }
+
+        /// Project paths owned together, with the settings their targets inherit.
+        #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+        #[cfg_attr(feature = "schema", derive(JsonSchema))]
+        #[serde(deny_unknown_fields, rename_all = "kebab-case")]
+        pub struct BoundaryDef {
+            /// Project-relative globs for the paths of this boundary.
+            #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
+            pub paths: Vec<Sourced<String>>,
+            /// Other boundaries that supply inputs to this one, transitively.
+            #[serde(default)]
+            pub uses: Vec<Sourced<String>>,
+            /// Project-relative globs ignored in this boundary.
+            #[serde(default)]
+            pub ignore: Vec<Sourced<String>>,
+            /// Globs that override the ignored paths in this boundary.
+            #[serde(default)]
+            pub include: Vec<Sourced<String>>,
+            /// Runner to use when the target sets none.
+            #[serde(skip_serializing_if = "Option::is_none")]
+            pub runner: Option<Runner>,
+            /// Default runner paths for targets that accept a `paths` setting.
+            #[serde(default)]
+            pub test_paths: Vec<Sourced<String>>,
+            $($settings)*
+        }
+    };
+}
+
+definitions! {
     /// Which files decide whether this target's earlier pass still holds, so a run can reuse it.
-    /// `auto` takes every file of the checkout but those an `ignore` rule or `[cache] exclude`
-    /// names; `declared` promises that its rules, `reads` and packages name everything it reads in
-    /// the checkout; `never` always runs the target.
+    /// `auto` uses the boundary and the runner's build inputs. `never` always runs the target.
     #[serde(default)]
     pub cache_inputs: CacheInputs,
     /// Whether a pass made in one checkout serves the others of the repository. Set `false` when
@@ -70,15 +107,9 @@ pub struct TargetDef {
     /// The gate rung this target belongs to.
     #[serde(default)]
     pub rung: Rung,
-    /// How the target runs.
-    pub runner: Runner,
     /// For a tool runner: the working folder relative to the project root.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub root: Option<Sourced<String>>,
-    /// For a tool runner: files, directories or globs relative to its working folder. For pytest,
-    /// Vitest, Jest and Bun: the test folders or files to run, as the tool takes them.
-    #[serde(default)]
-    pub paths: Vec<Sourced<String>>,
     /// For a tool runner, Vitest, Jest and Bun: wrapper words before fastgate appends the tool.
     #[serde(default)]
     pub launcher: Vec<Sourced<String>>,
@@ -246,11 +277,6 @@ pub struct TargetDef {
     /// The tier this target runs in. Defaults to `general.tier`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tier: Option<Tier>,
-    /// Globs of paths this target owns. Each target's `owns` becomes a rule after every
-    /// `[[rule]]`; a path that two targets' `owns` match is an error.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[cfg_attr(feature = "schema", schemars(length(min = 1)))]
-    pub owns: Option<Sourced<Vec<Sourced<String>>>>,
     /// Targets or groups this target's own changes reach, followed until nothing new is added.
     #[serde(default)]
     pub reaches: Vec<Sourced<String>>,

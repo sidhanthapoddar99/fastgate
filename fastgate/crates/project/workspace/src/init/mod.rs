@@ -30,6 +30,7 @@ use tree::{Tree, folder};
 #[derive(Debug, Default)]
 pub struct Found {
     pub targets: Vec<Target>,
+    lanes: Vec<links::Lane>,
     pub left_out: Vec<LeftOut>,
 }
 
@@ -76,7 +77,7 @@ fn scan_with(root: &Path, files: &[String], built: &dyn Fn(Runner) -> bool) -> F
     cmake::find(&mut scan);
     dotnet::find(&mut scan);
     unity::find(&mut scan);
-    links::own(&mut scan.found.targets, &scan.projects, &scan.tree);
+    scan.found.lanes = links::lanes(&mut scan.found.targets, &scan.projects, &scan.tree);
     scan.found
 }
 

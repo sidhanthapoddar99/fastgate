@@ -5,7 +5,7 @@ use crate::config::common::*;
 use fastgate_workspace::config::load;
 use std::time::Duration;
 
-const RUST_TARGET: &str = "[target.unit]\nrunner = \"rust\"\npackages = [\"unit\"]\n";
+const RUST_TARGET: &str = "[boundary.lane]\npaths=['**']\n[target.unit]\nboundary='lane'\nrunner = \"rust\"\npackages = [\"unit\"]\n";
 
 #[test]
 fn old_style_and_new_style_give_identical_effective_config_and_one_warning_per_old_key() {

@@ -34,7 +34,9 @@ fn stopped_at_cap(load: &str) -> (serde_json::Value, std::process::Output) {
     let sample = Sample::new();
     sample.write(
         "fastgate.toml",
-        "[target.slow]\nrunner = \"command\"\ncommand = [\"sleep\", \"60\"]\nbudget = \"1s\"\n",
+        &crate::common::bounded(
+            "[target.slow]\nrunner = \"command\"\ncommand = [\"sleep\", \"60\"]\nbudget = \"1s\"\n",
+        ),
     );
     sample.json_env(&["run", "slow"], &[("FG_TEST_LOAD_PER_CPU", load)])
 }

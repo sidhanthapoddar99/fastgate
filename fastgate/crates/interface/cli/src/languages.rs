@@ -58,7 +58,7 @@ mod tests {
         for tool in SuiteTool::NAMES {
             let dir = tempfile::tempdir().expect("project folder");
             let file = dir.path().join("fastgate.toml");
-            std::fs::write(&file, format!("[target.t]\nrunner = \"{tool}\"\n")).expect("config");
+            std::fs::write(&file, format!("[boundary.fixture]\npaths = ['**']\n[target.t]\nboundary = 'fixture'\nrunner = \"{tool}\"\n")).expect("config");
             match load(&LoadOptions::files_only(Find::File(file))) {
                 Ok(loaded) => {
                     let run = &loaded.config.runs["t"];

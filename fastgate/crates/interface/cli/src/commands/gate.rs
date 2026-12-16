@@ -28,6 +28,7 @@ pub(super) struct Admission {
 pub(crate) const SPEC: Spec = Spec {
     name: "gate",
     group: Group::Lint,
+    project: crate::frame::spec::Project::After(|args| git_target::enter(args, false)),
     command,
     run,
     docs: &[Doc {
@@ -130,11 +131,14 @@ fn run(ctx: &Ctx<'_>, args: &ArgMatches) -> Result<Outcome, Failure> {
     let mode = plan::Mode::from(args);
     let mut report = Report::new(&mode);
     let worker = ctx.run_worker.is_some();
-    let result = match git_target::enter(args, worker) {
-        Ok(()) => supervisor::run(ctx, args, &mode, &mut report),
-        Err(usage) if !worker && fastgate_diag::exit_code(&usage.0) == 2 => return Err(usage),
-        Err(fault) => Err(fault),
-    };
+    // The starter entered the checkout before looking up its project. A worker
+    // verifies the inherited location before running the admitted gate.
+    let result = if worker {
+        git_target::enter(args, true)
+    } else {
+        Ok(())
+    }
+    .and_then(|()| supervisor::run(ctx, args, &mode, &mut report));
     if worker {
         return match result {
             Ok(warnings) => report.worker(warnings),
