@@ -21,7 +21,7 @@ fn leaves(before: &str, folder: &str, count: usize) -> Project {
 }
 
 /// The causes of the warnings that a run left ignored files behind.
-fn left(report: &Value) -> Vec<&str> {
+pub(super) fn left(report: &Value) -> Vec<&str> {
     let diagnostics = report["diagnostics"].as_array().into_iter().flatten();
     let left = diagnostics.filter(|item| item["code"] == "FG6042");
     left.filter_map(|item| item["cause"].as_str()).collect()

@@ -56,7 +56,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG4010, FG4011, FG4013 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
 | FG6016 | on a `pytest` or `cmake` target, a test passed only alone or in the project's order. On any other target this is an error, exit 1 | `07_flaky-and-slow.md` |
 | FG6035 | `share-builds = true`, but the run built in its own folder | Nothing. The result is right |
-| FG6042, warning | a fresh run stored its pass and left ignored files or empty folders that the pass counts, so the next run starts the target again | If no test reads what a run leaves there, add the name it gives to `[cache] exclude`. Files the target's `rewrites` names settle after one more run. See `04_reuse.md` § Files a run writes |
+| FG6042, warning | a fresh run stored its pass and left ignored files or empty folders that the pass counts, so the next run starts the target again | If no test reads what a run leaves there, add the name it gives to `[cache] exclude`; if the target writes them, declare them in `rewrites`. A run whose new files `rewrites` all declares stores its pass for the files as it left them and warns of nothing. See `04_reuse.md` § Files a run writes |
 | FG6039 | a `[[skip]]` entry names no case of its target | The test was renamed or removed. Correct the entry or remove it |
 | FG6037, FG6038 | a stored pass did not hold, or cannot be kept | If the target alone writes the files named, commit the `rewrites` line the message prints; it takes globs. Otherwise `04_reuse.md` § How fastgate checks itself |
 | FG8035 | the run filled its memory limit with files | Nothing. The result is right, and its pass is stored. If a test skips itself after an error, read the log |

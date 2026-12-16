@@ -150,26 +150,27 @@ fn a_folder_without_a_file_that_counts_is_there_or_not() {
     assert_eq!(files(&rust), empty, "a folder with only noise is a folder");
 }
 
-/// Such as the `.benchmarks` folder a benchmark plugin leaves: the name to exclude is its own.
+/// Such as a folder that a plugin makes and leaves empty, under a name that is on no list of caches:
+/// the name to exclude is its own.
 #[test]
 fn an_empty_folder_a_run_made_is_left_out_by_the_name_it_is_told_by() {
     let mut fixture = ignoring("dist/\n");
     let files = fixture.look();
     let was = of(&files, &all()).expect("read");
-    fs::create_dir_all(fixture.root.join("web/.benchmarks")).expect("a folder");
+    fs::create_dir_all(fixture.root.join("web/.made")).expect("a folder");
     let (after, _) = files
         .later(until())
         .unwrap()
         .expect("the empty folder appeared");
     let now = of(&after, &all()).expect("read");
     let moved = was.moved(&now);
-    assert_eq!(moved, names(&["web/.benchmarks/"]));
+    assert_eq!(moved, names(&["web/.made/"]));
     let line = now.line(&moved[0]);
-    assert_eq!(line, ".benchmarks");
+    assert_eq!(line, ".made");
     fixture.exclude = [line].into();
     let left_out = || ignored(&fixture, &all()).files();
     let with = left_out();
-    fs::remove_dir(fixture.root.join("web/.benchmarks")).expect("removed");
+    fs::remove_dir(fixture.root.join("web/.made")).expect("removed");
     assert_eq!(
         left_out(),
         with,

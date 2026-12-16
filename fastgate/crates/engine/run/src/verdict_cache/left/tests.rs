@@ -45,7 +45,7 @@ fn past_five_names_the_rest_are_counted() {
 }
 
 #[test]
-fn files_the_target_writes_reuse_from_the_run_after_next() {
+fn only_files_the_target_writes_promise_a_reuse_from_the_run_after_next() {
     let none = FoundFiles::default();
     let written = found(&["gen/a.d.ts", "gen/b.d.ts"], 0);
     let text = left_behind("t", &none, None, &written).expect("a warning");
@@ -53,7 +53,7 @@ fn files_the_target_writes_reuse_from_the_run_after_next() {
         text,
         "While `t` ran, `gen/a.d.ts` and `gen/b.d.ts` appeared, which its config says it writes. \
          The pass is stored as the files were before the run, so the next run counts them and \
-         starts `t` again. For the files it writes, the run after that reuses the pass"
+         starts `t` again. As `t` writes them, the run after that reuses the pass"
     );
     let text = left_behind("t", &found(&["x/new"], 0), Some("x"), &written).expect("a warning");
     assert!(
@@ -64,4 +64,6 @@ fn files_the_target_writes_reuse_from_the_run_after_next() {
         "{text}"
     );
     assert!(text.ends_with("add `x` to `[cache] exclude`"), "{text}");
+    // A file that no line declares may differ again, so no reuse is promised.
+    assert!(!text.contains("reuses"), "{text}");
 }

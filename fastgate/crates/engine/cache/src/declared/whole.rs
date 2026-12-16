@@ -2,6 +2,7 @@
 //! add, and the ignored state that its runner can see. Only an `ignore` rule takes a file that Git
 //! tracks out, and `[cache] exclude` any other one, because both say that no target reads it.
 
+mod created;
 mod found;
 mod kept;
 mod linked;
@@ -13,6 +14,7 @@ use super::{Derived, Opens, Request, Sees, refusal};
 use crate::Unkeyable;
 use crate::files::ignored::{Entries, Ignored, Wanted, Where};
 use crate::files::{HEAD_LOG, Kind};
+pub use created::Created;
 use fastgate_workspace::select::Pattern;
 pub use found::FoundFiles;
 use kept::{Kept, kept, reads, rewrites};
@@ -53,6 +55,9 @@ pub struct Outputs {
     pub appeared: FoundFiles,
     /// Such files that the config says the run writes.
     pub appeared_written: FoundFiles,
+    /// What every counted ignored path that appeared during the run comes to, over all of them,
+    /// not only those the two lists above name.
+    pub created: Created,
 }
 
 /// The whole checkout as one target's key holds it.
@@ -271,13 +276,10 @@ impl Whole {
     ) -> Result<(), Unkeyable> {
         let now = &after.ignored;
         let mut change = None;
-        let mut folders = Vec::new();
+        let mut created = Vec::new();
         for path in self.ignored.moved(now) {
             if publishing && self.ignored.appeared(now, &path) {
-                match path.to_str().is_some_and(|path| path.ends_with('/')) {
-                    true => folders.push(path),
-                    false => self.left(path, out, now),
-                }
+                created.push(path);
                 continue;
             }
             if self.ignored.same(now, &path) {
@@ -291,7 +293,7 @@ impl Whole {
             }
             change.get_or_insert(path);
         }
-        self.left_folders(folders, out, now);
+        self.sort_created(created, out, now);
         if let Some(path) = change {
             let name = now.line(&path);
             return Err(refusal(&format!(
@@ -300,28 +302,6 @@ impl Whole {
             )));
         }
         Ok(())
-    }
-
-    /// Adds the new `folders` to what the run left. A new folder counts on its own only where no
-    /// file named in it does.
-    fn left_folders(&self, folders: Vec<PathBuf>, out: &mut Outputs, now: &Ignored) {
-        let named = |folder: &PathBuf| {
-            let mut files = out.appeared.files.iter().chain(&out.appeared_written.files);
-            files.any(|file| file.starts_with(folder))
-        };
-        let alone: Vec<PathBuf> = folders.into_iter().filter(|f| !named(f)).collect();
-        for folder in alone {
-            self.left(folder, out, now);
-        }
-    }
-
-    /// Adds `path`, a counted ignored file or folder that appeared during the run, to what the run
-    /// left. It is an output of this run, and the next look counts it.
-    fn left(&self, path: PathBuf, out: &mut Outputs, now: &Ignored) {
-        match self.made.holds(&path) {
-            true => out.appeared_written.add(path),
-            false => out.appeared.add_ignored(path, |path| now.line(path)),
-        }
     }
 
     /// A path that Git ignores and that changed at or after the time `since`, with the name that

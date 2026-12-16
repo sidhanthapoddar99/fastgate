@@ -9,7 +9,8 @@ const NAMED: usize = 5;
 
 /// The warning for the counted ignored files that appeared while `target` ran: `appeared`, which
 /// no config says it writes and which `exclude` leaves out, and `written`, which its config says it
-/// writes. None when none appeared.
+/// writes. None when none appeared. Only when every file is one it writes does the text promise
+/// that the run after the next reuses the pass, because a file no line declares may differ again.
 pub(super) fn left_behind(
     target: &str,
     appeared: &FoundFiles,
@@ -37,8 +38,10 @@ pub(super) fn left_behind(
          next run counts them and starts `{target}` again",
         found.join(", and ")
     );
-    if !written.is_empty() {
-        text.push_str(". For the files it writes, the run after that reuses the pass");
+    if appeared.is_empty() {
+        text.push_str(&format!(
+            ". As `{target}` writes them, the run after that reuses the pass"
+        ));
     }
     if let Some(name) = exclude.filter(|_| !appeared.is_empty()) {
         text.push_str(&format!(

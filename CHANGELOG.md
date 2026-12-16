@@ -19,6 +19,7 @@ How a pass is checked:
 
 - A pass rests on two looks at the files a target counts, one before its run and one after. A counted file that changed in between stores no pass, and the message names the file.
 - On Linux, while a test runs fresh, fastgate also watches the files Git ignores that the target does not already count. One that a test opened and that did not change counts by its content from then on, and FG2048 names it with the line that declares it. One that a test read and that changed during the run stores no pass, and FG6038 names it. A file a test only writes costs nothing.
+- A tracked doc that a test reads and that no config line names is not counted. `fastgate check --reads <target>` runs the target once under a watch of the whole checkout, stores nothing, and prints every file the tests opened that the pass does not count, with the `include` or `reads` line that counts it and the file that line belongs in.
 - A pass remembers the ignored files it counts, so `fastgate run --changed <ref>` runs a target after an edit to one of them, although Git shows no such edit.
 - A file a test writes again with the same bytes keeps its pass once the target's `rewrites` names it, by its path or by a glob. One message names every such file and prints the line to commit.
 - `fastgate explain <code>` ends with the page of the fastgate skill that walks through the fix.
@@ -36,6 +37,8 @@ Known limits of 0.3.0:
 Also:
 
 - `--config` or `FASTGATE_CONFIG` through a linked folder works for Rust targets. Before, every such run stopped with "could not verify Rust config". The project root is now the resolved folder, whatever path named the config.
+- `fastgate init` never writes `.fastgate/**` into a boundary's `paths`, also when the project's `.fastgate/` folder is there before it runs.
+- A changed ignored file is read once, not again on every run, and two targets with different boundaries no longer make each other read their ignored files again.
 - A test that runs out of memory no longer takes fastgate's cleanup with it: the kernel now picks the test's processes before fastgate's own launcher.
 
 ## 0.2.1

@@ -7,6 +7,7 @@ mod check;
 mod checks;
 mod compiled;
 mod containers;
+mod created;
 mod decide;
 mod key;
 mod left;
@@ -37,7 +38,7 @@ use crate::verdict::TargetStatus;
 use check::Checks;
 use fastgate_cache::{
     Unkeyable,
-    declared::{FoundFiles, Listing, Place},
+    declared::{Listing, Place},
     files::Files,
     input::InputStamp,
     ordinary::{
@@ -549,7 +550,7 @@ impl<'a> Run<'a> {
             return Ok(why);
         }
         if unchanged.is_err() && pass.is_some() {
-            self.tell_what_it_writes(&target.name, outputs.warning);
+            self.tell_what_it_writes(&target.name, outputs.warning.take());
         }
         unchanged?;
         if let Some(path) = self.read_beside(&target.name, &pending.before) {
@@ -602,7 +603,9 @@ impl<'a> Run<'a> {
             let learned = std::mem::take(&mut pending.learned);
             let mut artifacts: Vec<InputStamp> = report.into_iter().collect();
             artifacts.extend(extra_stamps);
-            artifacts.extend(pending.observed);
+            artifacts.extend(std::mem::take(&mut pending.observed));
+            let created = (outputs.created, &after);
+            let reused = self.remember_created((target, &pending), created, (&pass, &artifacts));
             let saved = self.store.remember_verdict(
                 &self.loaded.root,
                 &pending.attempt,
@@ -612,7 +615,9 @@ impl<'a> Run<'a> {
             );
             if saved.is_ok() {
                 self.keep_learned(&target.name, learned, &after);
-                self.tell_what_it_left(&target.name, &outputs.appeared, &outputs.appeared_written);
+                if !reused {
+                    self.tell_what_it_left(&target.name, &outputs);
+                }
                 return Ok(match self.scoped.contains_key(&target.name) {
                     true => "a verified pass of that part alone was stored",
                     false => "a verified pass was stored",
@@ -680,9 +685,11 @@ impl<'a> Run<'a> {
         ));
     }
 
-    /// Says which counted ignored files a run that stored its pass left behind, because the next
-    /// run counts them and starts `target` again.
-    fn tell_what_it_left(&mut self, target: &str, appeared: &FoundFiles, written: &FoundFiles) {
+    /// Says which counted ignored files a run that stored its pass left behind, when its pass does
+    /// not stand under the key of the files as the run left them, because the next run counts
+    /// them and starts `target` again.
+    fn tell_what_it_left(&mut self, target: &str, outputs: &fastgate_cache::declared::Outputs) {
+        let (appeared, written) = (&outputs.appeared, &outputs.appeared_written);
         let Some(text) = left::left_behind(target, appeared, appeared.exclude(), written) else {
             return;
         };
