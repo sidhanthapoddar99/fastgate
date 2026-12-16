@@ -434,7 +434,17 @@ pub(super) fn launch(
     if ctx.run_worker.is_some() {
         return Err(unleased());
     }
-    let (given, unscoped) = (warnings.clone(), queue);
+    let answered = work.look(home, queue);
+    let picked = look::left(work.picked, &answered);
+    if picked.targets.is_empty() {
+        return look::finished(ctx, home, work, &answered, warnings);
+    }
+    // The run asks the queue once, for what its stored passes left.
+    let work = &Work {
+        picked: &picked,
+        answered: Some(&answered),
+        ..*work
+    };
     let graph = graph(work);
     let mut scoped = queue.clone();
     if graph.is_none() {
@@ -465,6 +475,7 @@ pub(super) fn launch(
         }
     }
     let queue = &scoped;
+    let sizing = fastgate_base::trace::span("queue_sizing");
     let mut request = request(queue, work, &mut warnings)?;
     serial_width(work, &mut request.ask);
     if let Some(graph) = &graph {
@@ -472,32 +483,14 @@ pub(super) fn launch(
         let (threads, memory) = queue.stable_capacity(&request)?;
         (request.ask).fund_leaves(graph.nodes().count(), threads, memory);
     }
-    let (history, asked, interrupt, lane, mut lease) = {
-        let sizing = fastgate_base::trace::span("run_setup");
-        let history = forecast::load(queue, work, &mut request)?;
-        warnings.extend(
-            queue
-                .fit_default_memory(&mut request)
-                .map_err(queue_fault)?,
-        );
-        drop(sizing);
-        if work.answered.is_none() {
-            let answered = work.look(home, queue);
-            let picked = &look::left(work.picked, &answered);
-            if picked.targets.is_empty() {
-                return look::finished(ctx, home, work, &answered, given);
-            }
-            if !answered.is_empty() {
-                // The run starts over for what is left, so it asks for that alone.
-                let answered = Some(&answered);
-                let work = &Work {
-                    picked,
-                    answered,
-                    ..*work
-                };
-                return launch(ctx, home, unscoped, given, work);
-            }
-        }
+    let history = forecast::load(queue, work, &mut request)?;
+    warnings.extend(
+        queue
+            .fit_default_memory(&mut request)
+            .map_err(queue_fault)?,
+    );
+    drop(sizing);
+    let (asked, interrupt, lane, mut lease) = {
         let _admit = fastgate_base::trace::span("queue_admission");
         if queue
             .disk_policy(&request.worktree)?
@@ -552,13 +545,7 @@ pub(super) fn launch(
         if let Some(Err(why)) = &lane {
             warnings.extend(builds::not_shared(&work.loaded.config, why));
         }
-        (
-            history,
-            asked,
-            interrupt,
-            lane,
-            admitted.map_err(queue_fault)?,
-        )
+        (asked, interrupt, lane, admitted.map_err(queue_fault)?)
     };
     if let Some(live) = ctx.live {
         live.granted(lease.memory());

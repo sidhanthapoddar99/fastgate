@@ -2,7 +2,7 @@
 //! target worker processes, and stay pinned on a multi-target fixture.
 
 use crate::common::cargo::{generate_lockfile, write_crate};
-use crate::common::{Sample, commit, document};
+use crate::common::{Sample, assert_reused, commit, document, target};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
@@ -154,6 +154,7 @@ fn assert_cold_run(cold: &Value) {
         "cli_parse",
         "config_load",
         "selection",
+        "queue_sizing",
         "queue_admission",
         "coordinator_scope_start",
         "scope_start",
@@ -238,7 +239,12 @@ fn assert_history_names_head(sample: &Sample) {
 fn assert_reused_run(reused: &Value) {
     assert_valid_spans(reused);
     assert!(has_stage(reused, "coordinator_reuse"));
-    for never in ["queue_admission", "coordinator_scope_start", "scope_start"] {
+    for never in [
+        "queue_sizing",
+        "queue_admission",
+        "coordinator_scope_start",
+        "scope_start",
+    ] {
         assert!(!has_stage(reused, never), "{never}: {reused}");
     }
     let counts = reused["counts"].as_object().expect("counts object");
@@ -311,6 +317,23 @@ fn multi_target_run_reports_stages_and_pinned_counts() {
     assert!(has_stage(&changed, "change_detection"));
     assert!(has_stage(&changed, "selection"));
     assert_no_nested_stage(&changed, "selection");
+
+    // A run its stored passes answer in part sizes one queue request, for what they left.
+    fs::write(
+        fixture.sample.dir.path().join("beta/src/lib.rs"),
+        "#[test]\nfn ok_beta() { assert_eq!(2 + 2, 4); }\n// touched\n",
+    )
+    .unwrap();
+    let partly = fixture.run_json(&[], &[]);
+    assert_reused(&partly, &["gamma"]);
+    assert!(target(&partly, "beta")["reused"].is_null(), "{partly}");
+    let stages = partly["stages"].as_array().expect("stages array");
+    let sizing: Vec<&Value> = stages
+        .iter()
+        .filter(|s| s["name"] == "queue_sizing")
+        .collect();
+    assert_eq!(sizing.len(), 1, "{partly}");
+    assert_eq!(sizing[0]["process"], "starter", "{partly}");
 }
 
 #[test]
