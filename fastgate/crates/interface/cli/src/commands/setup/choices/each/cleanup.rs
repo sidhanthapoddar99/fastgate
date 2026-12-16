@@ -82,22 +82,22 @@ pub(in crate::commands::setup) fn old_builds_keep() -> Def {
             .to_owned(),
         shows: "One crate's copies, newest first".to_owned(),
         options: [
-            option(
-                8,
-                "One whole round of build, check and clippy stays, and a little more.",
-            ),
+            option(2, "The least disk. Most switches build again."),
             option(
                 4,
                 "Less disk. Switching between building and checking can build again.",
             ),
-            option(2, "The least disk. Most switches build again."),
+            option(
+                8,
+                "One whole round of build, check and clippy stays, and a little more.",
+            ),
             option(12, "More profiles or features stay; more disk."),
             option(16, "For many profiles or features; the most disk."),
         ]
         .into_iter()
         .chain(manual)
         .collect(),
-        recommended: 0,
+        recommended: 2,
         also: None,
         names: plain,
         own: no_sketch,
