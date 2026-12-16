@@ -151,8 +151,7 @@ pub fn explain(compiled: &Compiled, place: &Place) -> Result<Plan, Vec<Diagnosti
     select(compiled, &changes)
 }
 
-/// One path's fate and readers. Two `owns` rules matching the path is an error, even when an
-/// explicit rule takes it first, because the order between them was never written down.
+/// One path's first explicit rule, all matching boundaries and its declared readers.
 pub fn trace(compiled: &Compiled, path: &str) -> fastgate_diag::Result<PathTrace> {
     let model = compiled.model();
     let readers = compiled

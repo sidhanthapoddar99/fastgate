@@ -154,7 +154,6 @@ Every error code, its exit code and its title:
   FG4002  2  a name refers to no target or group
   FG4003  2  a name is both a target and a group, or is reserved
   FG4004  2  a `covered-by` entry is not a target that can cover this one
-  FG4005  2  two targets' `owns` match one path
   FG4006  2  a `selects` list names a group with work in it
   FG4010  2  a rule matches no tracked file
   FG4011  2  a rule matches tracked files but never wins
