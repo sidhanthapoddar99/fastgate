@@ -1,5 +1,6 @@
 //! A run whose slice met its hard memory cap passes when its target passed, because its own file
-//! cache fills the cap. Its pass is not stored, because a reused pass stands for many later runs.
+//! cache fills the cap and the kernel only reclaims. Its pass is stored, because nothing failed. A
+//! process killed for memory keeps the pass out, because a test can pass beside a killed child.
 
 use super::*;
 
@@ -13,7 +14,7 @@ fi
 "#;
 
 #[test]
-fn a_run_whose_file_cache_filled_its_memory_cap_passes_and_stores_no_pass() {
+fn a_run_whose_file_cache_filled_its_memory_cap_passes_and_stores_its_pass() {
     if crate::common::guard_off() {
         return;
     }
@@ -55,17 +56,14 @@ fn a_run_whose_file_cache_filled_its_memory_cap_passes_and_stores_no_pass() {
     let why = f.invoke(&["why", "t", "--json"], "one");
     let note =
         serde_json::from_slice::<Value>(&why.stdout).unwrap()["explanation"]["cache"].clone();
-
-    let next = f.run("one");
-    assert!(next["targets"][0].get("reused").is_none(), "{next}");
-    assert!(next["targets"][0]["cache"]["origin"].is_null(), "{next}");
-    assert_eq!(f.count(), 2, "{next}");
     assert!(
         note["why"]
             .as_str()
-            .is_some_and(|why| why.contains("the run hit its hard memory cap")),
+            .is_some_and(|why| why.contains("was stored")),
         "{note}"
     );
+
+    f.assert_reused();
 }
 
 /// Once, starts a child in a scope of its own in the run's slice, beside the target's own slice,

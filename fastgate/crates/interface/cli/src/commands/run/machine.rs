@@ -137,8 +137,9 @@ impl Reserved {
     /// process's targets have ended: the slice's own memory events, which its launcher reads at
     /// the run's end, and any process below it killed for memory. A hit the launcher counts later
     /// comes from work still running, not from these targets. `Err` says why no pass may be
-    /// stored: the cap was hit, a process was killed for memory, a count could not be read, or the
-    /// unit's backend counts no hits. A unit with no hard cap is clear.
+    /// stored: the kernel ran out of memory under the cap, a process was killed for memory, a count
+    /// could not be read, or the unit's backend counts no hits. A unit with no hard cap, or one
+    /// whose cap only made the kernel reclaim, is clear.
     pub(super) fn memory_cap_clear(&self) -> Result<(), String> {
         if let Some((slice, _)) = &self.slice {
             return slice_clear(slice);
@@ -225,10 +226,12 @@ fn slice_clear(slice: &Path) -> Result<(), String> {
     let hits = fastgate_exec::isolation::slice_cap_hits(slice).map_err(|why| {
         format!("the run's memory cap counts could not be read ({why}), so its pass is not stored")
     })?;
-    if hits.any() {
+    // Reaching the cap alone (`max`) means the kernel reclaimed memory, such as the run's own file
+    // cache, and nothing failed, so it keeps the pass; the run already warns that it reached it.
+    if hits.failed() {
         return Err(format!(
-            "the run hit its hard memory cap ({} max events, OOM count {}, {} OOM kills), so its pass is not stored",
-            hits.max, hits.oom, hits.kills
+            "the run ran out of memory under its hard memory cap (OOM count {}, {} OOM kills, {} max events), so its pass is not stored",
+            hits.oom, hits.kills, hits.max
         ));
     }
     // A test can pass with a child the kernel or systemd-oomd killed, so a kill anywhere under the

@@ -300,9 +300,10 @@ pub const MEMORY_LIMIT_REACHED: Code = Code {
     title: "the run reached its memory limit",
     explain: "The files a build reads and writes stay in memory until something needs the room, so \
 a large build fills the run's limit, and the kernel makes room by dropping files. That can slow \
-the run down, and the result holds. fastgate does not store such a pass for reuse. In rare cases \
-the kernel refuses a program one large block instead, and only the program sees that error. When a \
-test can skip itself after an error, read the run's log.",
+the run down, and the result holds, so its pass is stored for reuse. A pass is kept out only when \
+the kernel ran out of memory under the limit or killed a process for it. In rare cases the kernel \
+refuses a program one large block instead, and only the program sees that error. When a test can \
+skip itself after an error, read the run's log.",
     next: Some("fastgate queue"),
 };
 

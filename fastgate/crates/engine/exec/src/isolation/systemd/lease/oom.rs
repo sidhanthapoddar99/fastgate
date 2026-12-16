@@ -720,6 +720,28 @@ mod tests {
         assert_eq!(sampled(), None, "the limit changed during the attempt");
     }
 
+    /// At its cap the kernel reclaims, such as file cache, and nothing fails. Only an OOM event or
+    /// a kill keeps a run's pass out, and so does a count that cannot be read.
+    #[test]
+    fn only_an_oom_or_a_kill_under_the_slice_cap_keeps_a_pass_out() {
+        let dir = tempfile::tempdir().expect("fixture cgroup");
+        let write = |counters| {
+            std::fs::write(dir.path().join("memory.events.local"), counters).expect("write")
+        };
+        let failed = || slice_cap_hits(dir.path()).map(|hits| hits.failed());
+        write("max 4700\noom 0\noom_kill 0\n");
+        assert_eq!(failed(), Ok(false), "the kernel reclaimed, nothing failed");
+        write("max 4700\noom 1\noom_kill 0\n");
+        assert_eq!(failed(), Ok(true), "an allocation failed with no kill");
+        write("max 0\noom 0\noom_kill 1\n");
+        assert_eq!(failed(), Ok(true), "a process was killed for memory");
+        write("max 4700\noom_kill 0\n");
+        assert!(
+            failed().is_err(),
+            "a count that cannot be read proves nothing"
+        );
+    }
+
     #[test]
     fn an_oom_kill_without_a_local_cap_hit_counts_only_if_the_victim_is_local() {
         let dir = tempfile::tempdir().expect("fixture cgroup");

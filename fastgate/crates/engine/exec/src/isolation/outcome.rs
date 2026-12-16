@@ -126,10 +126,11 @@ pub struct CapHits {
 }
 
 impl CapHits {
-    /// Whether the cap acted at all: an allocation reached it, or the kernel ran out of memory
-    /// under it.
-    pub fn any(&self) -> bool {
-        self.max > 0 || self.oom > 0 || self.kills > 0
+    /// Whether the cap made something fail: the kernel ran out of memory under it, or killed a
+    /// process for it. Reaching the cap alone (`max`) means the kernel reclaimed memory, such as
+    /// file cache, and nothing failed, so it is information only.
+    pub fn failed(&self) -> bool {
+        self.oom > 0 || self.kills > 0
     }
 }
 
