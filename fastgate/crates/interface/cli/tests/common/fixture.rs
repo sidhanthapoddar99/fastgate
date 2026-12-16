@@ -49,6 +49,47 @@ pub(crate) fn run_json(
     super::document(&run(dir, home, args, env))
 }
 
+/// /proc/self/io can be readable when another process's counters are
+/// private. Hold a child at stdin so its exit cannot explain a missing file.
+pub(crate) fn readable_write_counter(test: &str) -> bool {
+    use std::io::{ErrorKind, Write};
+    let mut child = Command::new("/bin/cat")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .expect("start a write counter probe");
+    let path = format!("/proc/{}/io", child.id());
+    let read = std::fs::read_to_string(&path);
+    // Waiting closes the pipe and lets cat finish.
+    assert!(child.wait().expect("reap the probe").success());
+    let why = match read {
+        Ok(rows) => {
+            let mut counters = rows
+                .lines()
+                .filter_map(|row| row.strip_prefix("write_bytes:"));
+            if let Some(value) = counters.next() {
+                value
+                    .trim()
+                    .parse::<u64>()
+                    .expect("a numeric write counter");
+                assert!(counters.next().is_none(), "duplicate write counter");
+                return true;
+            }
+            "write_bytes is absent".to_owned()
+        }
+        Err(e) if matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::NotFound) => {
+            e.to_string()
+        }
+        Err(e) => panic!("reading {path}: {e}"),
+    };
+    // The test harness normally captures eprintln! on successful tests.
+    writeln!(
+        std::io::stderr(),
+        "skipped {test}: needs a readable write counter ({path}: {why})"
+    )
+    .expect("report a skipped write-cap check");
+    false
+}
+
 pub(crate) fn runtime() -> tempfile::TempDir {
     tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime")
 }

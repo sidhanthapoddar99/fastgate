@@ -250,6 +250,13 @@ fn check_examples(command: &Value, path: &str, help: &jsonschema::Validator) {
         if path == "gate" && !fails && common::guard_off() {
             continue;
         }
+        if !fails
+            && path == "run"
+            && split(&run).1.contains(&"--write-cap")
+            && !common::fixture::readable_write_counter("commands::schemas run --write-cap example")
+        {
+            continue;
+        }
         let exit = promised(&does, fails);
         let write_sample = (path == "init" && !fails).then(init_sample);
         let text_sample = write_sample.as_ref().unwrap_or(&sample);

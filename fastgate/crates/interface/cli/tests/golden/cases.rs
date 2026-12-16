@@ -72,14 +72,27 @@ fn run() {
     r.both(&["run", "missing"], &[]);
     r.both(&["run", "pass"], &[("FASTGATE_GUARD", "bogus")]);
     r.both(
-        &["run", "pass", "--no-cache", "--write-cap", "1073741824"],
-        &[LIGHT_JOBS],
-    );
-    r.both(
         &["run", "pass", "--no-cache"],
         &[LIGHT_JOBS, ("FASTGATE_GUARD", "off")],
     );
     check("run", &r);
+}
+
+#[test]
+fn run_write_cap() {
+    if !crate::common::fixture::readable_write_counter("golden::cases::run_write_cap") {
+        return;
+    }
+    let sample = targets_without_insights();
+    // The recorded command already has a case count and a duration estimate.
+    let warm = sample.run_env(&["run", "pass", "--no-cache"], &[LIGHT_JOBS, super::FIXED]);
+    assert!(warm.status.success(), "{warm:?}");
+    let mut r = Recorder::new(&sample);
+    r.both(
+        &["run", "pass", "--no-cache", "--write-cap", "1073741824"],
+        &[LIGHT_JOBS],
+    );
+    check("run_write_cap", &r);
 }
 
 #[test]
