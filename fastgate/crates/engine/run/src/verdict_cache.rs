@@ -629,13 +629,17 @@ impl<'a> Run<'a> {
     }
 
     /// The `rewrites` line that declares `files`, relative to the checkout's top, with `more`
-    /// past them, for those in the project's folder, where the line's paths begin.
+    /// past them, for those in the project's folder, where the line's paths begin. What Git lists
+    /// in the project is asked only when a folder is to be judged, and from the listing the
+    /// process kept when there is one. A listing that cannot be had folds nothing.
     fn rewrites_line<'f>(
         &self,
         files: impl IntoIterator<Item = &'f Path>,
         more: usize,
     ) -> Option<rewrites::Rewrites> {
-        rewrites::rewrites(Path::new(&self.place.repo.prefix), files, more)
+        let repo = &self.place.repo;
+        let listed = || repo.first_candidates().ok();
+        rewrites::rewrites(Path::new(&repo.prefix), files, more, listed)
     }
 
     /// `why` no pass of `target` is stored, with the `rewrites` line that settles it when the
