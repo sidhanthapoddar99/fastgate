@@ -95,7 +95,8 @@ pub(super) fn gather(place: &Place<'_>, dir: &Path, ids: &[CaseId]) -> Option<Ga
             }
         }
     }
-    index.borrow().keep(dir);
+    // A lost record costs a hash later, never an answer.
+    let _ = index.borrow().keep(dir);
     let folders = gathered.listed.into_inner();
     Some(Gathered {
         found,
