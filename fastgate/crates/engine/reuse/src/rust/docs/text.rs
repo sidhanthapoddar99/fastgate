@@ -1,7 +1,7 @@
 //! Markdown chooses the examples. Rust tokens inside each compiled example
 //! distinguish an actual macro from a comment or a quoted sample program.
 
-use super::{Kind, MACROS, Token, bare, cooked, tokens};
+use super::{Code, Kind, Token, cooked, tokens};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 pub(super) fn unsure(source: &str, all: &[Token]) -> bool {
@@ -135,7 +135,10 @@ fn reads(code: &str) -> bool {
     let Some(tokens) = tokens(&body) else {
         return true;
     };
-    tokens
-        .iter()
-        .any(|t| t.kind == Kind::Ident && MACROS.contains(&bare(t.text(&body))))
+    let code = Code {
+        source: &body,
+        tokens: tokens.into_iter().filter(Token::is_code).collect(),
+    };
+    let named = code.named();
+    named.unsure.is_some() || !named.files.is_empty() || !named.modules.is_empty()
 }

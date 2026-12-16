@@ -204,3 +204,14 @@ fn building_an_include_path_does_not_assemble_the_document_itself() {
         [(Macro::Text, Base::Package, "guide.md".into())]
     );
 }
+
+#[test]
+fn a_rust_identifier_alone_is_not_a_file_macro_call() {
+    for source in [
+        r#"fn print() { write!(f, "\tinclude = "); }"#,
+        "/// ```rust\n/// let include = 1;\n/// ```\nfn f() {}",
+        "///     fn include() {}\n///     include();\nfn f() {}",
+    ] {
+        assert_eq!(read(source).unsure, None, "{source}");
+    }
+}
