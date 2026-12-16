@@ -61,6 +61,43 @@ fn a_build_folder_that_holds_a_tracked_file_keeps_the_pass_too() {
     assert!(!reused(&project, dir), "the tracked file does");
 }
 
+/// A .NET build's folders are outputs only where Git ignores them: a file Git tracks or would add
+/// in a folder so named is an input like any other. The folders lie where a boundary keeps them,
+/// because a boundary leaves out `bin` outside `src` and every `obj` by itself.
+#[test]
+fn a_build_folders_name_takes_out_only_what_git_ignores() {
+    let project = passing();
+    let dir = project.sample.dir.path();
+    project.sample.write("src/bin/run.sh", "one");
+    project.sample.write(
+        ".gitignore",
+        "bin\nobj\n!/src/App/Obj/\n.git-fixture-home/\n/logs/\n",
+    );
+    git(dir, &["add", ".gitignore"]);
+    git(dir, &["add", "-f", "src/bin/run.sh"]);
+    git(
+        dir,
+        &["commit", "-qm", "a tracked tool in a folder named bin"],
+    );
+    assert!(!reused(&project, dir));
+    assert!(reused(&project, dir));
+    project.sample.write("src/App/bin/Debug/x.dll", "built");
+    assert!(
+        reused(&project, dir),
+        "an ignored file in bin counts for nothing"
+    );
+    project.sample.write("src/bin/run.sh", "two");
+    assert!(!reused(&project, dir), "a tracked file in bin is an input");
+    assert!(reused(&project, dir));
+    project
+        .sample
+        .write("src/App/Obj/new.txt", "a file Git would add");
+    assert!(
+        !reused(&project, dir),
+        "an untracked file in Obj that Git does not ignore"
+    );
+}
+
 #[test]
 fn a_change_the_build_could_see_runs_the_tests_again() {
     let project = passing();

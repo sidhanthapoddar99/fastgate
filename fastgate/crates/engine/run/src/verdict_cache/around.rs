@@ -23,9 +23,10 @@ const COMMAND_PROGRAMS: [&str; 34] = [
 /// The programs the Rust runner starts: Cargo, its compiler and the linker.
 const RUST_PROGRAMS: [&str; 3] = ["cargo", "cc", "rustc"];
 
-/// The folders that a .NET build writes in each project, or in one place for all of them. Git names
-/// the ignored files in one of them when it tracks another file there.
-const DOTNET_MADE: [&str; 3] = ["**/[Bb]in", "**/[Oo]bj", "**/artifacts"];
+/// The folders that a .NET build writes in each project, or in one place for all of them, and the
+/// one where `dotnet test` writes its results unless told elsewhere: `TestResults` beside the
+/// project file. Git names the ignored files in one of them when it tracks another file there.
+const DOTNET_MADE: [&str; 4] = ["**/[Bb]in", "**/[Oo]bj", "**/artifacts", "**/TestResults"];
 
 /// The steps a target needs, by name: those of the `parts` target that runs it first, then its
 /// own, each once.

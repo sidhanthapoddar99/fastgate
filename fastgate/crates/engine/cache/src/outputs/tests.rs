@@ -146,3 +146,64 @@ fn a_plain_ignored_folder_is_no_output() {
         assert_eq!(outputs.untracked(&file), None, "{folder}");
     }
 }
+
+/// Each README language's runner and its usual helpers, with the cache folders they write inside a
+/// project, and the proof each gets. A tool's root counts wherever it lies; a name of the shared
+/// list and a .NET build's folders count only where Git ignores them, because each is also a name
+/// a person may give a source folder.
+#[test]
+fn every_runners_cache_folders_are_outputs_by_a_fact_of_their_tool_or_the_list() {
+    let checkout = Checkout::new();
+    let home = tempfile::tempdir().expect("a home");
+    let home = fastgate_base::path::canonical(home.path()).expect("resolved");
+    let top = checkout.top();
+    // Rust's target folder; Go's GOCACHE and GOTMPDIR, CMake's builds and Jest's cache folder,
+    // which fastgate places in its home.
+    let shares = ["go", "go-tmp", "cmake", "jest"].map(|share| home.join(share));
+    let mut roots = vec![top.join("app/target")];
+    roots.extend(shares.iter().cloned());
+    let exclude = BTreeSet::new();
+    let dotnet = ["**/[Bb]in", "**/[Oo]bj", "**/artifacts", "**/TestResults"];
+    let outputs =
+        Outputs::new(&top, at("app"), &roots, &exclude, &globs(&dotnet)).expect("an answer");
+    for share in &shares {
+        assert!(outputs.prune(&share.join("00/file")), "{share:?}");
+    }
+    let table: [(&str, Option<Proof>, Option<Proof>); 22] = [
+        ("target/debug", Some(Proof::Tool), Some(Proof::Tool)),
+        ("node_modules/.cache", Some(Proof::Cache), None),
+        (".vite", Some(Proof::Cache), None),
+        (".turbo", Some(Proof::Cache), None),
+        (".nx", Some(Proof::Cache), None),
+        (".parcel-cache", Some(Proof::Cache), None),
+        (".nyc_output", Some(Proof::Cache), None),
+        ("coverage", Some(Proof::Cache), None),
+        ("test-results", Some(Proof::Cache), None),
+        ("playwright-report", Some(Proof::Cache), None),
+        (".pytest_cache", Some(Proof::Cache), None),
+        ("pkg/__pycache__", Some(Proof::Cache), None),
+        (".mypy_cache", Some(Proof::Cache), None),
+        (".ruff_cache", Some(Proof::Cache), None),
+        (".tox", Some(Proof::Cache), None),
+        (".nox", Some(Proof::Cache), None),
+        (".hypothesis", Some(Proof::Cache), None),
+        ("htmlcov", Some(Proof::Cache), None),
+        ("src/App/bin", Some(Proof::Made), None),
+        ("src/App/obj", Some(Proof::Made), None),
+        ("artifacts", Some(Proof::Made), None),
+        ("tests/App.Tests/TestResults", Some(Proof::Made), None),
+    ];
+    for (folder, ignored, added) in table {
+        let file = format!("app/{folder}/file");
+        assert_eq!(
+            outputs.ignored(at(&file)),
+            ignored,
+            "{folder}, ignored by Git"
+        );
+        assert_eq!(
+            outputs.untracked(at(&file)),
+            added,
+            "{folder}, a file Git would add"
+        );
+    }
+}

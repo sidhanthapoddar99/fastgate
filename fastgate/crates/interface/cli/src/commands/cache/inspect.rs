@@ -81,6 +81,21 @@ fn line(lane: &Info) -> String {
     format!("build lane {lane} — {bytes} bytes, {last}")
 }
 
+/// Prunes the notes of the Cargo build folders that were cleaned or are gone, and names them.
+fn build_notes(home: &Home, project: &ProjectId, apply: bool, text: &mut String) -> Vec<PathBuf> {
+    let share = share(home, project, CacheShare::Builds);
+    let stale = fastgate_lang_rust::builds::notes::prune(&share, apply);
+    let action = if apply { "Removed" } else { "Would remove" };
+    for folder in &stale {
+        let _ = writeln!(
+            text,
+            "  {action} notes of a cleaned build: {}",
+            folder.display()
+        );
+    }
+    stale
+}
+
 /// `CMake build of /home/me/project — 2147483648 bytes, last used 3h ago`.
 fn cmake_line(folder: &folders::Info) -> String {
     let last = last_use(folder.last_used_unix_ms, folder.busy);
@@ -146,12 +161,14 @@ pub(super) fn prune(
         if let Some(shared) = &cmake.shared {
             let _ = writeln!(text, "  {action} {}", shared_line(shared));
         }
+        let notes = home.map(|home| build_notes(home, &project, apply, &mut text));
         let faults = failed.into_iter().chain(cmake.failed).map(io::Error::other);
         stayed.extend(faults.map(|why| fault("prune", why)));
         let mut row = json!(old);
         row["lanes"] = json!(lanes);
         row["cmake_builds"] = json!(cmake.folders);
         row["cmake_shared_compiles"] = json!(cmake.shared);
+        row["build_notes"] = json!(notes.unwrap_or_default());
         let busy = old.busy || busy || cmake.busy;
         row["busy"] = Value::Bool(busy);
         rows.insert(id.clone(), row);

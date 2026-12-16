@@ -38,7 +38,7 @@ pub(super) fn question(ctx: &RunCtx<'_>, argv: &[String], deadline: Instant) -> 
     let process = super::process_variables(ctx, &[]);
     let key = super::key(
         "later runs",
-        cwd,
+        (cwd, std::path::Path::new("")),
         argv,
         &ctx.run.wrap,
         &ctx.run.env,

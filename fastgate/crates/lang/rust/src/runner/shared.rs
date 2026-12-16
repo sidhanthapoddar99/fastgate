@@ -3,15 +3,15 @@
 //! of calling Cargo again, as long as every file the record names is still the file it was.
 //! Anything unsure runs Cargo again.
 //!
-//! Two calls are shared: a group's one test build, whose record sits beside Cargo's own outputs
-//! and names every executable Cargo made, and `cargo metadata`, whose record sits in the run's own
-//! folder and names every manifest Cargo read.
+//! Two calls are shared: a group's one test build, whose record names every executable Cargo made,
+//! and `cargo metadata`, whose record names every manifest Cargo read. Both sit in the run's own
+//! folder, which ends with the run.
 //!
 //! A record is keyed by the run's own ID, which every worker of one run shares and no other run
-//! has, even one started inside the same queue lease, and by the exact command, folder, wrapper,
-//! configured variables and the variables Cargo and rustc read from the process. So a record never
-//! crosses runs or settings: a later run always builds through Cargo, which sees every source
-//! edit. Only a metadata answer reaches later runs, through [`kept`], which proves it anew.
+//! has, even one started inside the same queue lease, and by the exact command, folder, build
+//! folder, wrapper, configured variables and the variables Cargo and rustc read from the process.
+//! So a record never crosses runs or settings: a later run always builds through Cargo, which sees
+//! every source edit. Only a metadata answer reaches later runs, through [`kept`], which proves it anew.
 //!
 //! The run can also fund a target's builds with the threads of the targets that wait for them, as
 //! [`funding`] says.
@@ -36,15 +36,12 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
-/// The folder beside Cargo's outputs that holds the build records.
+/// The folders in the run's own folder that hold the build records and the metadata records. A
+/// target's name never starts with a dot, so neither meets a target's own folder.
 const FOLDER: &str = ".fastgate-build-once";
-/// The folder in the run's own folder that holds the metadata records. A target's name never
-/// starts with a dot, so it never meets a target's own folder.
 const METADATA: &str = ".fastgate-cargo-metadata";
-/// A record older than this belongs to a run that has ended.
-const STALE: Duration = Duration::from_secs(24 * 60 * 60);
 /// How often a target waiting for another target's build looks again.
 const POLL: Duration = Duration::from_millis(50);
 
@@ -86,6 +83,8 @@ pub(super) fn incremental_env_pair(value: Option<&'static str>) -> Vec<(String, 
 /// record is read back, and which results are kept.
 struct Shared<'a> {
     folder: PathBuf,
+    /// The canonical build folder of a build, which two builds of one run never share.
+    build: Option<PathBuf>,
     argv: &'a [String],
     extra_env: &'a [(String, String)],
     /// How the run funds this call's compiler jobs; never part of the record's key.
@@ -117,7 +116,8 @@ pub(super) fn build(
     deadline: Instant,
 ) -> fastgate_diag::Result<Built> {
     let call = Shared {
-        folder: build_dir.join(FOLDER),
+        folder: ctx.invocation_folder.path().join(FOLDER),
+        build: Some(canonical_or_named(build_dir)),
         argv,
         extra_env,
         funding,
@@ -171,6 +171,7 @@ fn this_run(ctx: &RunCtx<'_>, argv: &[String], deadline: Instant) -> fastgate_di
     };
     let call = Shared {
         folder: run.join(METADATA),
+        build: None,
         argv,
         extra_env: &[],
         funding: None,
@@ -229,7 +230,7 @@ fn shared(
     }
     let name = key(
         ctx.invocation,
-        cwd,
+        (cwd, call.build.as_deref().unwrap_or(Path::new(""))),
         argv,
         &ctx.run.wrap,
         &configured,
@@ -289,9 +290,6 @@ fn shared(
         let _record =
             is_build.then(|| fastgate_base::trace::target_span("build_record", ctx.target));
         keep(&path, argv, &made, call.stamps);
-        if is_build {
-            prune(folder);
-        }
     }
     Ok(Built {
         made,
@@ -468,10 +466,10 @@ pub(super) fn wait_for(
 }
 
 /// A record's name: what it belongs to, such as one run, and everything that makes Cargo build
-/// something else.
+/// something else, its folder and build folder among them.
 pub(crate) fn key(
     owner: &str,
-    cwd: &Path,
+    (cwd, build): (&Path, &Path),
     argv: &[String],
     wrap: &[String],
     configured: &BTreeMap<String, String>,
@@ -484,6 +482,7 @@ pub(crate) fn key(
     };
     field(owner.as_bytes());
     field(cwd.as_os_str().as_encoded_bytes());
+    field(build.as_os_str().as_encoded_bytes());
     for words in [argv, wrap] {
         field(&(words.len() as u64).to_le_bytes());
         for word in words {
@@ -672,22 +671,18 @@ fn identity(path: &Path) -> Option<Value> {
     serde_json::to_value(identity).ok()
 }
 
-/// Removes the records and locks of runs that ended long ago.
-fn prune(folder: &Path) {
-    let Ok(entries) = std::fs::read_dir(folder) else {
-        return;
-    };
-    let now = SystemTime::now();
-    for entry in entries.flatten() {
-        let old = entry
-            .metadata()
-            .and_then(|meta| meta.modified())
-            .ok()
-            .and_then(|modified| now.duration_since(modified).ok())
-            .is_some_and(|age| age > STALE);
-        if old {
-            let _ = std::fs::remove_file(entry.path());
-        }
+/// `folder` with its links resolved, or as far as it exists: a build folder may not exist before
+/// its first build, and every worker of a run then names it alike.
+fn canonical_or_named(folder: &Path) -> PathBuf {
+    if let Ok(real) = fastgate_base::path::canonical(folder) {
+        return real;
+    }
+    let parent = folder
+        .parent()
+        .and_then(|parent| fastgate_base::path::canonical(parent).ok());
+    match (parent, folder.file_name()) {
+        (Some(parent), Some(name)) => parent.join(name),
+        _ => folder.to_owned(),
     }
 }
 
@@ -708,7 +703,7 @@ mod tests {
         let argv = vec!["cargo".to_owned(), "test".to_owned()];
         key(
             invocation,
-            Path::new("/work"),
+            (Path::new("/work"), Path::new("/work/target")),
             &argv,
             &[],
             &BTreeMap::new(),
@@ -721,6 +716,18 @@ mod tests {
         let process = variables(&[("FASTGATE_LEASE", "outer")]);
         assert_eq!(named("run-1", &process), named("run-1", &process));
         assert_ne!(named("run-1", &process), named("run-2", &process));
+    }
+
+    #[test]
+    fn two_build_folders_in_one_run_never_share_a_record() {
+        let argv = vec!["cargo".to_owned(), "test".to_owned()];
+        let none = BTreeMap::new();
+        let of = |build: &str| {
+            let at = (Path::new("/work"), Path::new(build));
+            key("run-1", at, &argv, &[], &BTreeMap::new(), &none)
+        };
+        assert_eq!(of("/work/target"), of("/work/target"));
+        assert_ne!(of("/work/target"), of("/ram/work"));
     }
 
     #[test]

@@ -38,15 +38,20 @@ child_tests! {
         assert_eq!(changed.base, git(tmp.path(), &["rev-parse", "main"]));
     }
 
-    fn private_records_do_not_select_work_or_hide_the_projects_settings() {
+    fn a_file_named_like_fastgates_own_is_a_change_like_any_other() {
         let tmp = repo(&["app/main.rs"]);
         let root = tmp.path();
-        for name in ["app/.fastgate-build-once/run.json", "out/.fastgate-held/lock",
-                     "tmp/.fastgate-123/run-1/data/file", ".fastgate-settings/tool"] {
+        let names = [".fastgate-settings/tool", "app/.fastgate-build-once/run.json",
+                     "app/.fastgate-notes.txt", "out/.fastgate-held/lock",
+                     "tmp/.fastgate-123/run-1/data/file"];
+        for name in names {
             write(root, name, "changed");
         }
-        assert_eq!(changed(root).paths, [".fastgate-settings/tool"]);
-        assert_eq!(Repo::open(root).unwrap().files().unwrap(), [".fastgate-settings/tool", "app/main.rs"]);
+        assert_eq!(changed(root).paths, names);
+        let mut files = names.to_vec();
+        files.push("app/main.rs");
+        files.sort_unstable();
+        assert_eq!(Repo::open(root).unwrap().files().unwrap(), files);
     }
 
     fn a_rename_counts_at_both_ends() {

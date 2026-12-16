@@ -37,6 +37,7 @@ pub struct RustRunner<'a> {
     schedule: Schedule<'a>,
     funding: Option<crate::jobs::Funding>,
     databases: Option<&'a dyn Databases>,
+    builds: Option<&'a crate::builds::notes::Builds<'a>>,
 }
 
 impl<'a> RustRunner<'a> {
@@ -46,6 +47,7 @@ impl<'a> RustRunner<'a> {
             schedule: Schedule::Full,
             funding: None,
             databases: None,
+            builds: None,
         }
     }
 
@@ -63,6 +65,12 @@ impl<'a> RustRunner<'a> {
     /// Who serves the target's test database.
     pub fn served(mut self, databases: Option<&'a dyn Databases>) -> Self {
         self.databases = databases;
+        self
+    }
+
+    /// Where the run keeps its notes of the build folders it builds in.
+    pub fn noted(mut self, builds: &'a crate::builds::notes::Builds<'a>) -> Self {
+        self.builds = Some(builds);
         self
     }
 }
@@ -111,6 +119,8 @@ struct Planned<'p> {
     profile_config: Option<&'p str>,
     incremental_env: Option<&'static str>,
     compiler: &'p std::sync::OnceLock<crate::toolchain::CompilerStamp>,
+    /// The run's notes of its build folders, `None` when it keeps none.
+    builds: Option<&'p crate::builds::notes::Builds<'p>>,
     /// What the target's group asked Cargo for, once that build finished.
     asked: std::sync::OnceLock<Asked>,
 }
@@ -208,6 +218,7 @@ impl RustRunner<'_> {
             profile_config: profile_config.config_arg.as_deref(),
             incremental_env: profile_config.incremental_env,
             compiler: &compiler_cell,
+            builds: self.builds,
             asked: std::sync::OnceLock::new(),
         };
         if self.settings.doc_only

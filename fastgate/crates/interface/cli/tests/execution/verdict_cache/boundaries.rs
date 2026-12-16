@@ -147,26 +147,31 @@ fn boundary_veto_sees_unlisted_small_tree_opens_but_ignores_tool_state() {
     }
 }
 
+/// A run leaves no file of fastgate's own in the project, so a file there with a name like one of
+/// fastgate's is a person's own, and an edit to it counts like any other.
 #[test]
-fn private_records_are_neither_inputs_nor_observed_reads() {
-    let sample = project("web/dist/.fastgate-build-once/record");
-    sample.write(".gitignore", "/web/dist/\n");
-    commit(sample.dir.path(), "an ignored output tree");
+fn a_file_named_like_fastgates_own_counts_like_any_other() {
+    let sample = project("web/input");
+    let root = sample.dir.path();
     let files = [
-        "web/dist/.fastgate-build-once/record",
+        "web/.fastgate-notes.txt",
+        "web/src/.fastgate-build-once/record",
         "web/custom/.fastgate-held/lock",
         "web/.fastgate-build-guard/unit",
+        "web/.fastgate-settings/helper",
     ];
     for path in files {
         sample.write(path, "first");
     }
+    let before = crate::common::build_notes::own_names(root, &[]);
     run(&sample, "fresh");
+    run(&sample, "reused");
+    assert_eq!(crate::common::build_notes::own_names(root, &[]), before);
     for path in files {
         sample.write(path, "second");
+        run(&sample, "fresh");
+        run(&sample, "reused");
     }
-    run(&sample, "reused");
-    sample.write("web/.fastgate-settings/helper", "project input");
-    run(&sample, "fresh");
 }
 
 #[test]

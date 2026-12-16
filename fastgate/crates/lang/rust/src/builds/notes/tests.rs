@@ -1,0 +1,133 @@
+use super::*;
+use std::fs;
+
+/// A home share and a build folder that Cargo has built in.
+struct Fixture {
+    home: tempfile::TempDir,
+    checkout: tempfile::TempDir,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let checkout = tempfile::tempdir().expect("a checkout");
+        fs::create_dir_all(checkout.path().join("target/debug")).expect("a build");
+        Self {
+            home: tempfile::tempdir().expect("a home"),
+            checkout,
+        }
+    }
+
+    fn build(&self) -> PathBuf {
+        self.checkout.path().join("target")
+    }
+
+    fn share(&self) -> PathBuf {
+        self.home.path().join("builds")
+    }
+}
+
+/// The home's notes as a new run finds them.
+fn of(share: &(dyn Fn() -> fastgate_diag::Result<PathBuf> + Sync)) -> Builds<'_> {
+    Builds::new(share)
+}
+
+fn given(path: PathBuf) -> impl Fn() -> fastgate_diag::Result<PathBuf> + Sync {
+    move || Ok(path.clone())
+}
+
+#[test]
+fn a_note_is_found_again_by_the_next_run_and_lies_in_the_home_alone() {
+    let fixture = Fixture::new();
+    let share = given(fixture.share());
+    let build = fixture.build();
+    assert!(
+        of(&share).found(&build).is_none(),
+        "no build made a token yet"
+    );
+    of(&share)
+        .made(&build)
+        .expect("notes")
+        .keep("held", "abc", b"/the/checkout");
+    let next = of(&share).found(&build).expect("the token");
+    assert_eq!(
+        next.read("held", "abc").as_deref(),
+        Some(&b"/the/checkout"[..])
+    );
+    assert_eq!(next.read("held", "other"), None);
+    next.forget("held", "abc");
+    assert_eq!(next.read("held", "abc"), None);
+    let in_build: Vec<_> = fs::read_dir(crate::stale_guard::store_dir(&build))
+        .expect("the guard's folder")
+        .map(|entry| entry.expect("an entry").file_name())
+        .collect();
+    assert_eq!(
+        in_build,
+        ["generation"],
+        "only the token is in the build folder"
+    );
+}
+
+#[test]
+fn a_clean_build_folder_or_a_moved_checkout_finds_no_note() {
+    let fixture = Fixture::new();
+    let share = given(fixture.share());
+    let build = fixture.build();
+    of(&share)
+        .made(&build)
+        .expect("notes")
+        .keep("doctests", "all", b"1\n1\nbeside");
+    fs::remove_dir_all(&build).expect("cargo clean");
+    fs::create_dir_all(build.join("debug")).expect("a new build");
+    assert!(of(&share).found(&build).is_none());
+    let made = of(&share).made(&build).expect("a new token");
+    assert_eq!(
+        made.read("doctests", "all"),
+        None,
+        "the old token's note is none"
+    );
+
+    made.keep("doctests", "all", b"2\n2\nbeside");
+    let moved = fixture.checkout.path().with_extension("moved");
+    fs::rename(fixture.checkout.path(), &moved).expect("moved");
+    let found = of(&share)
+        .found(&moved.join("target"))
+        .expect("the token moved");
+    assert_eq!(
+        found.read("doctests", "all"),
+        None,
+        "another path has other notes"
+    );
+    fs::rename(&moved, fixture.checkout.path()).expect("moved back");
+}
+
+#[test]
+fn two_workers_agree_on_one_token() {
+    let fixture = Fixture::new();
+    let share = given(fixture.share());
+    let build = fixture.build();
+    let first = of(&share).made(&build).expect("notes");
+    let second = of(&share).made(&build).expect("notes");
+    assert_eq!(first.token, second.token);
+    first.keep("held", "x", b"one");
+    assert_eq!(second.read("held", "x").as_deref(), Some(&b"one"[..]));
+}
+
+#[test]
+fn the_home_s_pruning_removes_the_notes_of_a_build_that_is_gone() {
+    let fixture = Fixture::new();
+    let share = given(fixture.share());
+    let (kept, gone) = (fixture.build(), fixture.checkout.path().join("other"));
+    fs::create_dir_all(&gone).expect("a second build folder");
+    for build in [&kept, &gone] {
+        let notes = of(&share).made(build).expect("notes");
+        notes.keep("held", "x", b"one");
+    }
+    fs::remove_dir_all(&gone).expect("cargo clean");
+    let stale = prune(&fixture.share(), false);
+    assert_eq!(stale.len(), 1, "{stale:?}");
+    assert!(stale[0].exists(), "a dry run removes nothing");
+    assert_eq!(prune(&fixture.share(), true), stale);
+    assert!(!stale[0].exists());
+    let notes = of(&share).found(&kept).expect("the kept build");
+    assert_eq!(notes.read("held", "x").as_deref(), Some(&b"one"[..]));
+}

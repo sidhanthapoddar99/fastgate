@@ -119,10 +119,13 @@ fn discovers_go_and_selects_an_exact_case_in_one_package() {
     assert!(stdout(&checked).contains(TRIMMED), "{}", stdout(&checked));
     let name = "example.test/fixture TestSame";
     seed::prepare_private(|| initialise_project_cache(&sample));
+    let before = crate::common::build_notes::own_names(dir, &[]);
     let (doc, exit) = run_with_cache(&sample, dir, &["--case", name], &[], None);
     assert_eq!(exit, 0, "{doc}");
     assert_eq!(doc["cases"]["passed"], 1);
     assert!(cache_reason(&doc).contains("shared fastgate home cache"));
+    let own = crate::common::build_notes::own_names(dir, &[]);
+    assert_eq!(own, before, "no file of fastgate's own in the project");
     assert!(project_cache(&sample).join("README").is_file());
     let (times, out) = sample.json(&["times", "go"]);
     assert_eq!(code(&out), 0, "{times}");

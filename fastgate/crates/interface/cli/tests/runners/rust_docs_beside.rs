@@ -2,10 +2,10 @@
 //! as after them, within the target's own threads, and ended with them.
 
 use crate::common::cargo::{generate_lockfile, write_crate};
-use crate::common::{Sample, code, document, fixture, interrupt, write};
+use crate::common::{Sample, build_notes, code, document, fixture, interrupt, write};
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 const BESIDE: &str = "fastgate: the doctests ran beside the cases";
 const AGAIN: &str = "fastgate: the doctests run again after the cases";
@@ -120,26 +120,41 @@ impl Project {
         let text = fs::read_to_string(&record).expect("the record of the doctests' time");
         let lines: Vec<&str> = text.lines().collect();
         let time = |line: &str| line.parse::<u32>().expect("milliseconds");
-        assert!(time(lines[0]) > 0 && time(lines[1]) > 0, "{text}");
-        assert_eq!(lines[2..], ["beside"]);
+        assert!(time(lines[1]) > 0 && time(lines[2]) > 0, "{text}");
+        assert_eq!(lines[3..], ["beside"]);
         project.remember(alone);
         project
     }
 
-    /// Writes the record of doctests that take `alone` milliseconds on one thread.
+    /// Writes the record of doctests that take `alone` milliseconds on one thread, under the token
+    /// of the build folder.
     fn remember(&self, alone: u32) {
-        fs::write(self.record(), format!("{alone}\n1\nbeside")).unwrap();
+        let token = build_notes::token(&self.record());
+        fs::write(self.record(), format!("{token}\n{alone}\n1\nbeside")).unwrap();
     }
 
+    /// The record of the doctests' time, in the notes that fastgate's home keeps of the build
+    /// folder, there or not.
     fn record(&self) -> PathBuf {
-        self.0.dir.path().join("target/.fastgate-doctests/all")
+        let home = self.0.home.path();
+        let folders = build_notes::notes(home, "doctests");
+        let folder = folders
+            .first()
+            .cloned()
+            .unwrap_or_else(|| home.join("no notes"));
+        folder.join("all")
     }
 
     fn run(&self, args: &[&str], env: &[(&str, &str)]) -> (Value, i32, String) {
+        self.run_at(self.0.dir.path(), args, env)
+    }
+
+    /// A run of the project's checkout at `root`.
+    fn run_at(&self, root: &Path, args: &[&str], env: &[(&str, &str)]) -> (Value, i32, String) {
         let _ = fs::remove_dir_all(self.marks());
         let args = [&["run", "--json"], args].concat();
         let home = self.0.home.path().join("fastgate");
-        let out = fixture::run(self.0.dir.path(), &home, &args, env);
+        let out = fixture::run(root, &home, &args, env);
         let (doc, exit) = document(&out);
         let log = doc["targets"][0]["log"].as_str().expect("a log");
         let log = fs::read_to_string(log).expect("the target's log");
@@ -281,4 +296,57 @@ fn a_stop_ends_the_doctests_and_the_cases_beside_them() {
     let out = interrupt::interrupt_when(&mut command, both);
     assert_eq!(code(&out), 130);
     assert!(project.doctest_is_gone());
+}
+
+/// The records of a run are in fastgate's home and the run's own folder: in the project, a run
+/// leaves files of its own only inside Cargo's own folder, beside the builds they guard.
+#[test]
+fn a_run_leaves_no_file_of_fastgates_in_the_project_outside_cargos_folder() {
+    let project = Project::new("");
+    let root = project.0.dir.path();
+    let before = build_notes::own_names(root, &[]);
+    let (doc, exit, _) = project.run(&["--no-fail-fast"], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert_eq!(build_notes::own_names(root, &["target"]), before);
+    let guards = [
+        "target/.fastgate-build-guard",
+        "target/.fastgate-old-builds",
+    ];
+    let after = build_notes::own_names(root, &[]);
+    let new = after.difference(&before);
+    let left: Vec<_> = new
+        .filter(|name| !guards.contains(&name.as_str()))
+        .collect();
+    assert!(left.is_empty(), "records in Cargo's folder: {left:?}");
+    let home = project.0.home.path();
+    assert!(
+        project.record().exists(),
+        "the doctests' time is in the home"
+    );
+    assert!(
+        !build_notes::notes(home, "held").is_empty(),
+        "the held build is in the home"
+    );
+}
+
+/// A build folder that Cargo cleaned, or a checkout that moved, has no record: its next run is
+/// a first run, with the doctests after the cases.
+#[test]
+fn a_clean_build_folder_or_a_moved_checkout_has_no_record_of_the_doctests() {
+    let project = Project::known("", 1);
+    let root = project.0.dir.path();
+    let (doc, exit, log) = project.run(&[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(log.contains(BESIDE), "the record holds: {log}");
+    fs::remove_dir_all(root.join("target")).expect("cargo clean");
+    let (doc, exit, log) = project.run(&[], &[]);
+    assert_eq!(exit, 0, "{doc}");
+    assert!(!log.contains(BESIDE), "after cargo clean: {log}");
+    project.remember(1);
+    let moved = root.with_extension("moved");
+    fs::rename(root, &moved).expect("the checkout moves");
+    let (doc, exit, log) = project.run_at(&moved, &[], &[]);
+    fs::rename(&moved, root).expect("the checkout moves back");
+    assert_eq!(exit, 0, "{doc}");
+    assert!(!log.contains(BESIDE), "after a move: {log}");
 }

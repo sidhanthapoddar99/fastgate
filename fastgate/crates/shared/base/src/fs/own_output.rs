@@ -23,8 +23,9 @@ pub fn files() -> &'static [FileId] {
     FILES.get().map_or(&[], Vec::as_slice)
 }
 
-/// Private state may live under a project's own output or temporary folder.
-/// Do not reserve the whole prefix: .fastgate-settings can hold project inputs.
+/// Whether `name` is one that fastgate gave its own state. Only the build watch of
+/// `fastgate-reuse` still asks: every other reader finds fastgate's state in fastgate's home, in the
+/// run's folder or in a build tool's output folder, which it leaves out by that tool's fact.
 pub fn private_name(name: &str) -> bool {
     let uid = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
     if let Some(suffix) = name.strip_prefix(".fastgate-") {
@@ -46,15 +47,10 @@ pub fn private_name(name: &str) -> bool {
     }
 }
 
-/// A Git-relative path in fastgate's own records, locks or scratch.
-pub fn private_path(path: &str) -> bool {
-    path.contains("fastgate-") && path.split('/').any(private_name)
-}
-
-/// Whether the entry at `path` is one of them. One whose identity cannot be read is not.
+/// Whether the entry at `path`, below `root`, is one of the [`files`]. One whose identity cannot be
+/// read is not.
 pub fn is_at(root: &Path, path: &str) -> bool {
-    private_path(path)
-        || !files().is_empty() && id_at(&root.join(path)).is_ok_and(|id| files().contains(&id))
+    !files().is_empty() && id_at(&root.join(path)).is_ok_and(|id| files().contains(&id))
 }
 
 /// The regular files that this process's own standard output and standard error lead to and that

@@ -115,6 +115,7 @@ fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
         case("later", "skipped", 1),
     );
     project.reports(&[&adds, &skips]);
+    let before = crate::common::build_notes::own_names(project.sample.dir.path(), &[]);
     let (doc, exit) = project.run(&[]);
     assert_eq!(exit, 0, "{doc:#}");
     assert_eq!(
@@ -144,6 +145,8 @@ fn vitest_runs_once_on_the_granted_width_and_leaves_the_checkout_alone() {
             "--config=c.ts"
         ]
     );
+    let own = crate::common::build_notes::own_names(project.sample.dir.path(), &[]);
+    assert_eq!(own, before, "no file of fastgate's own in the project");
     let status = git_command(project.sample.dir.path(), &["status", "--porcelain"]).output();
     assert_eq!(
         String::from_utf8(status.expect("git status").stdout).unwrap(),
