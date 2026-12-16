@@ -256,3 +256,36 @@ fn a_folder_s_files_say_which_came_went_or_changed() {
     assert_eq!(after.changed_from(&before), ["edited", "gone", "new"]);
     assert_ne!(after.digest(), before.digest());
 }
+
+#[test]
+fn what_programs_read_is_worked_out_once_for_each_set_of_entries() {
+    use super::Reads;
+    use std::cell::Cell;
+    let dir = checkout_folder();
+    let root = dir.path();
+    let text = "[cmake]\n\"*\" = [\"data/**\"]\ntest_b = { reads = [\"src/**\"], looks = [\"config.h\"] }\nother = [\"a.txt\"]\n";
+    let table = Table::parse(text, Path::new("/p/.fastgate/reads.toml")).expect("a table");
+    let section = table.section(Language::Cmake).expect("a section");
+    let found = files(root);
+    let calls = Cell::new(0);
+    let counted = |path: &Path| {
+        calls.set(calls.get() + 1);
+        hash(path)
+    };
+    let reads = Reads::new(section, root, (&found, &[]), &counted);
+    for program in ["test_a", "test_b", "test_c", "test_b", "test_a"] {
+        let alone = checkout(section, program, root, (&found, &[]), &hash);
+        assert_eq!(reads.of(program), alone, "{program}");
+        assert!(matches!(alone, Some(Ok(_))), "{program}");
+    }
+    // `test_a` and `test_c` share the one entry `"*"`: one file each for the two sets.
+    assert_eq!(calls.get(), 1 + 2);
+    assert_ne!(reads.of("test_a"), reads.of("test_b"));
+    let none = Table::parse("[cmake]\nother = [\"a.txt\"]\n", Path::new("/p/r.toml"));
+    let none = none.expect("a table");
+    let section = none.section(Language::Cmake).expect("a section");
+    assert_eq!(
+        Reads::new(section, root, (&found, &[]), &hash).of("test_a"),
+        None
+    );
+}

@@ -106,27 +106,30 @@ impl Builder<'_> {
         // Shared compiles are off where `PATH` has a relative entry, so the folder here is moot.
         let cwd = start(self.ctx.run, self.ctx.root);
         let search = |name: &str| found(&[name], cwd, &|var| self.env.get(var).cloned());
+        let programs = record.compilers.iter().map(|it| it.display().to_string());
+        let programs: Vec<String> = programs.collect();
+        // Every compiler's questions, then what each says of its linker, asked side by side.
+        let mut asked: Vec<Vec<String>> = programs
+            .iter()
+            .flat_map(|it| identity_questions(it))
+            .collect();
+        asked.extend(
+            programs
+                .iter()
+                .map(|program| ask_of(program, "-Wl,--version")),
+        );
+        let mut answers = self.ask_each(&asked).into_iter();
+        let mut says: Vec<Vec<Result<String, Stop>>> = Vec::new();
+        for _ in &programs {
+            says.push(answers.by_ref().take(IDENTITY_QUESTIONS).collect());
+        }
         let mut all = Vec::new();
-        for compiler in &record.compilers {
-            let program = compiler.display().to_string();
-            let mut said = vec![self.ask(&[program.clone(), "--version".to_owned()])?];
-            // GCC runs the LTO programs in a link of objects compiled for it, even without `-flto`.
-            let named = [
-                "cc1",
-                "cc1plus",
-                "as",
-                "collect2",
-                "ld",
-                "lto1",
-                "lto-wrapper",
-            ];
-            for name in named.into_iter().chain(["liblto_plugin.so"]) {
-                let asked = [program.clone(), format!("-print-prog-name={name}")];
-                said.push(self.ask(&asked)?);
-            }
+        for ((compiler, program), said) in record.compilers.iter().zip(programs).zip(says) {
+            let said: Vec<String> = said.into_iter().collect::<Result<_, _>>()?;
             let identity = sharing::compiler_identity(store, compiler, &said, &search);
             let identity = identity.map_err(|why| self.fault(why))?;
-            let linker = self.linker(compiler, &identity, store, &search);
+            let linker = answers.next().and_then(Result::ok);
+            let linker = self.linker(compiler, linker, &identity, store, &search);
             all.push(sharing::Compiler {
                 program,
                 identity,
@@ -137,24 +140,26 @@ impl Builder<'_> {
     }
 
     /// What tells the linker that `compiler` runs from every other: the compiler's identity, the
-    /// linker's version and the bytes of the programs of its name. `None` when the driver names
-    /// no linker of a kind fastgate knows, or none of its programs is found, so links run alone.
+    /// linker's version and the bytes of the programs of its name. `said` is what `-Wl,--version`
+    /// printed. `None` when the driver names no linker of a kind fastgate knows, or none of its
+    /// programs is found, so links run alone.
     fn linker(
         &self,
         compiler: &Path,
+        said: Option<String>,
         identity: &str,
         store: &Path,
         search: &dyn Fn(&str) -> Option<std::path::PathBuf>,
     ) -> Option<String> {
         let program = compiler.display().to_string();
-        let said = self
-            .ask(&[program.clone(), "-Wl,--version".to_owned()])
-            .ok()?;
-        let said = sharing::linker_said(&said)?;
+        let said = sharing::linker_said(&said?)?;
         let mut programs: Vec<String> = said.ran.into_iter().collect();
-        for name in said.names {
-            let asked = [program.clone(), format!("-print-prog-name={name}")];
-            programs.push(self.ask(&asked).ok()?.trim().to_owned());
+        let names = said.names.iter();
+        let asked: Vec<Vec<String>> = names
+            .map(|name| ask_of(&program, &format!("-print-prog-name={name}")))
+            .collect();
+        for named in self.ask_each(&asked) {
+            programs.push(named.ok()?.trim().to_owned());
         }
         let found = |name: &String| match Path::new(name).is_absolute() {
             true => Path::new(name).is_file(),
@@ -169,10 +174,35 @@ impl Builder<'_> {
     /// What `argv` printed on stdout, one line each. It must succeed. A question that a plain child
     /// cannot answer is asked under the target's guard, whose error keeps what the program said.
     pub(super) fn ask(&self, argv: &[String]) -> Result<String, Stop> {
-        let launcher = self.ctx.launcher;
-        if let Some(printed) = launcher.ask_plainly(argv, self.ctx.run.timeout) {
-            return Ok(printed.lines().map(|line| format!("{line}\n")).collect());
+        match self.ctx.launcher.ask_plainly(argv, self.ctx.run.timeout) {
+            Some(printed) => Ok(each_line(&printed)),
+            None => self.ask_under_guard(argv),
         }
+    }
+
+    /// What each of `asked` printed, as [`Self::ask`] gives it, in order. The questions rest on
+    /// none of each other's answers, so their plain children run side by side; one that a plain
+    /// child cannot answer is asked under the guard after them.
+    pub(super) fn ask_each(&self, asked: &[Vec<String>]) -> Vec<Result<String, Stop>> {
+        let (launcher, cap) = (self.ctx.launcher, self.ctx.run.timeout);
+        let plain: Vec<Option<String>> = std::thread::scope(|scope| {
+            let asking: Vec<_> = asked
+                .iter()
+                .map(|argv| scope.spawn(move || launcher.ask_plainly(argv, cap)))
+                .collect();
+            let joined = asking.into_iter().map(|it| it.join().ok().flatten());
+            joined.collect()
+        });
+        let answers = asked.iter().zip(plain);
+        answers
+            .map(|(argv, plain)| match plain {
+                Some(printed) => Ok(each_line(&printed)),
+                None => self.ask_under_guard(argv),
+            })
+            .collect()
+    }
+
+    fn ask_under_guard(&self, argv: &[String]) -> Result<String, Stop> {
         let mut said = String::new();
         self.lines(argv, &mut |line| {
             said.push_str(line);
@@ -204,6 +234,36 @@ impl Builder<'_> {
         }
         Err(self.diagnostic(&code::CANNOT_START, why).boxed())
     }
+}
+
+/// How many questions [`identity_questions`] asks of one compiler.
+const IDENTITY_QUESTIONS: usize = 9;
+
+/// What a compiler is asked for its identity: its version and where each program it runs lies.
+/// GCC runs the LTO programs in a link of objects compiled for it, even without `-flto`.
+fn identity_questions(program: &str) -> Vec<Vec<String>> {
+    let named = [
+        "cc1",
+        "cc1plus",
+        "as",
+        "collect2",
+        "ld",
+        "lto1",
+        "lto-wrapper",
+        "liblto_plugin.so",
+    ];
+    let mut asked = vec![ask_of(program, "--version")];
+    asked.extend(named.map(|name| ask_of(program, &format!("-print-prog-name={name}"))));
+    asked
+}
+
+fn ask_of(program: &str, word: &str) -> Vec<String> {
+    vec![program.to_owned(), word.to_owned()]
+}
+
+/// Each line of `printed`, each ending with a newline.
+fn each_line(printed: &str) -> String {
+    printed.lines().map(|line| format!("{line}\n")).collect()
 }
 
 /// The file behind `path`, every link followed, and what tells it from another one at that place.
