@@ -474,9 +474,16 @@ fn only_the_first_fresh_run_with_an_input_warning_reports_it() {
                 target.reused = Some(pass.clone());
             }
         }
-        run.finish(&report, Ok(())).wrong
+        // A host that cannot watch omitted reads says so once per checkout, whatever the inputs
+        // say, so that notice is not this test's subject; its own test pins when it shows.
+        let notice = fastgate_diag::codes::config::NO_RUNTIME_WATCH.id;
+        let wrong = run.finish(&report, Ok(())).wrong.into_iter();
+        wrong
+            .filter(|said| said.code.id != notice)
+            .collect::<Vec<_>>()
     };
-    assert!(invoke("hit", 2).is_empty());
+    let first = invoke("hit", 2);
+    assert!(first.is_empty(), "{first:?}");
     checkout.write("shared.txt", "second");
     let warnings = invoke("fresh", 0);
     assert_eq!(warnings.len(), 1, "{warnings:?}");

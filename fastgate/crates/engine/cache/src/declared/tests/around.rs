@@ -9,7 +9,7 @@ struct Programs(tempfile::TempDir);
 
 impl Programs {
     fn new(files: &[&str]) -> Self {
-        let programs = Self(tempfile::tempdir().unwrap());
+        let programs = Self(crate::test_temp::tempdir());
         for file in files {
             programs.write(file, file);
         }

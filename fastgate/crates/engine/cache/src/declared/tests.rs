@@ -30,7 +30,7 @@ struct Fixture {
 
 impl Fixture {
     fn new(folder: &str, selection: &str, path: Option<&str>) -> Self {
-        Self::in_repo(tempfile::tempdir().unwrap(), folder, selection, path)
+        Self::in_repo(crate::test_temp::tempdir(), folder, selection, path)
     }
 
     fn in_repo(repo: tempfile::TempDir, folder: &str, selection: &str, path: Option<&str>) -> Self {

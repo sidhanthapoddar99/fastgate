@@ -25,12 +25,12 @@ impl Fixture {
     }
 
     fn in_home(prepare: impl FnOnce(&Home)) -> Self {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = crate::test_temp::tempdir();
         let home = Home::fixture(temp.path());
         prepare(&home);
         let project = ProjectId::explicit("ordinary-tests").unwrap();
         Self {
-            root: tempfile::tempdir().unwrap(),
+            root: crate::test_temp::tempdir(),
             _temp: temp,
             store: Results::open_verdict(&home, &project).unwrap(),
             home,
@@ -228,4 +228,18 @@ fn a_pass_a_power_cut_tore_is_no_pass() {
     }
     remember();
     assert!(hit());
+}
+
+/// The notice that a host cannot watch omitted reads shows on a checkout's first run, once for all
+/// its workers and later runs, and again for another checkout.
+#[test]
+fn the_watch_notice_shows_once_per_checkout() {
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    assert!(fixture.store.first_watch_notice(root));
+    assert!(!fixture.store.first_watch_notice(root));
+    let later = Results::open_verdict(&fixture.home, &fixture.project).unwrap();
+    assert!(!later.first_watch_notice(root));
+    let other = crate::test_temp::tempdir();
+    assert!(later.first_watch_notice(other.path()));
 }

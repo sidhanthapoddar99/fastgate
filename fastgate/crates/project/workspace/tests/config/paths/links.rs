@@ -82,3 +82,47 @@ fn an_include_glob_does_not_enter_a_linked_folder_and_says_so() {
     let w: Vec<_> = l.warnings.iter().map(|w| w.code.id).collect();
     assert_eq!(w, ["FG2025"], "{:?}", l.warnings);
 }
+
+/// A project in `real/proj` under a fresh folder, and `link` beside `real` that leads to it. The
+/// project's resolved folder is the last value.
+fn linked_project() -> (tempfile::TempDir, std::path::PathBuf) {
+    let dir = tempfile::tempdir().expect("temp");
+    write(
+        dir.path(),
+        &[
+            ("real/proj/fastgate.toml", TARGET),
+            ("real/proj/sub/.keep", ""),
+        ],
+    );
+    symlink("real", dir.path().join("link")).expect("link");
+    let resolved = std::fs::canonicalize(dir.path().join("real/proj")).expect("resolves");
+    (dir, resolved)
+}
+
+/// The project's root has one spelling whatever path named it, because Git, the store and the
+/// build tools all name the checkout by its resolved folder.
+#[test]
+fn a_project_file_named_through_a_linked_folder_has_its_resolved_root() {
+    let (dir, resolved) = linked_project();
+    let file = dir.path().join("link/proj/fastgate.toml");
+    let loaded = load(&LoadOptions::files_only(Find::File(file))).expect("loads");
+    assert_eq!(loaded.root, resolved);
+}
+
+#[test]
+fn a_walk_up_from_a_folder_reached_through_a_link_has_its_resolved_root() {
+    let (dir, resolved) = linked_project();
+    let start = dir.path().join("link/proj/sub");
+    let loaded = load(&LoadOptions::files_only(Find::Upward(start))).expect("loads");
+    assert_eq!(loaded.root, resolved);
+}
+
+#[test]
+fn a_start_that_cannot_be_resolved_is_an_error_that_names_it() {
+    let dir = tempfile::tempdir().expect("temp");
+    let start = dir.path().join("gone");
+    let err = load(&LoadOptions::files_only(Find::Upward(start.clone())))
+        .expect_err("a folder that is not there has no root");
+    assert_eq!(err[0].code.id, "FG2002", "{err:?}");
+    assert!(err[0].cause.contains("gone"), "{}", err[0].cause);
+}
