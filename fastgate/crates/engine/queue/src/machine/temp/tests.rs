@@ -87,6 +87,47 @@ fn a_sweep_removes_only_claims_whose_tree_is_gone() {
 }
 
 #[test]
+fn two_queues_with_the_same_run_number_keep_apart_folders() {
+    let fixture = fixture();
+    let base = tree::open_dir(fixture.path()).expect("base");
+    let roots: Vec<PathBuf> = ["a-queue", "b-queue"]
+        .iter()
+        .map(|id| {
+            let name = queue_folder(id).expect("name");
+            queue_root(&base, &name).expect("queue root");
+            fixture.path().join(name)
+        })
+        .collect();
+    let runs: Vec<TempRun> = roots
+        .iter()
+        .map(|root| {
+            TempRun::start(
+                root,
+                registration(),
+                Owner::Slice(fixture.path().join("gone")),
+                TempLimits::for_memory(16 * MIB),
+            )
+            .expect("claim")
+        })
+        .collect();
+    let paths: Vec<PathBuf> = runs.iter().map(|r| r.path.clone()).collect();
+    assert_eq!(
+        paths[0].file_name(),
+        paths[1].file_name(),
+        "the same run number"
+    );
+    assert_ne!(paths[0], paths[1]);
+    let mut runs = runs.into_iter();
+    drop(runs.next());
+    let kept = runs.next().expect("second");
+    sweep(&roots[0]).expect("sweep");
+    assert!(!paths[0].exists(), "the first queue's ended run is gone");
+    assert!(paths[1].exists(), "the other queue's run is left alone");
+    drop(kept);
+    assert!(queue_folder("../up").is_err());
+}
+
+#[test]
 fn tmpdir_and_registered_scratch_have_separate_caps() {
     let fixture = fixture();
     let root = fixture.path();

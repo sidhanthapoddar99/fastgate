@@ -42,7 +42,7 @@ pub(crate) enum Owner {
 pub(crate) struct TempRun(Never);
 
 impl TempRun {
-    pub(crate) fn root() -> io::Result<PathBuf> {
+    pub(crate) fn root(_queue: &str) -> io::Result<PathBuf> {
         Err(absent())
     }
 

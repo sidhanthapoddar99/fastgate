@@ -12,6 +12,7 @@ The live view and setup, rebuilt. No config change: a 0.3.0 config loads as it i
 - A setting opens in a large box that scales with the window, and its options, bars and sliders scale with it. `fastgate setup` takes the same roomier pages where the window has room.
 - A Details section shows the selected run, with its time even when it failed. Analytics' tabs are chips, and the machine panel reads fastgate, in use and total.
 - A boundary's settings file (`.fastgate/boundaries/<name>/settings`) is written and read as the project's own.
+- The machine queue lives in `~/.fastgate/queue/`, inside fastgate's default home, not in a separate `~/.fastgate-queue/`. It stays one queue per user whatever home a run uses. A 0.3.0 and a 0.3.1 running at once on one machine do not see each other's runs, so update every checkout's fastgate together; `~/.fastgate-queue/` can be deleted once no 0.3.0 runs.
 
 ## 0.3.0
 

@@ -1,5 +1,5 @@
 //! Whether a home with no `VERSION` is new. A new home is empty, or holds just a regular
-//! `fastgate.toml` and other processes' temporary files; a `VERSION` file another process is publishing
+//! `fastgate.toml`, other processes' temporary files and the machine queue's `queue/` folder; a `VERSION` file another process is publishing
 //! at the same moment is fine too. Anything else is state in an unknown format, which no build may
 //! stamp with its own.
 
@@ -39,7 +39,10 @@ pub fn scan(root: &Path) -> Result<Scan> {
             || name == Area::Tui.name()
             || name == VERSION_FILE
             || name.starts_with(TEMP_PREFIX);
-        if may_hold && kind.is_file() {
+        // The machine queue lives in `queue/` under the default home whatever home a run uses, so
+        // a run with another home may have made it before this home was first used.
+        let queue = name == Area::Queue.name() && kind.is_dir();
+        if (may_hold && kind.is_file()) || queue {
             continue;
         }
         if found.names.len() == SHOWN {
@@ -90,6 +93,16 @@ mod tests {
             scan(root).expect("scan").names,
             [format!("{TEMP_PREFIX}2-y")]
         );
+    }
+
+    #[test]
+    fn a_new_home_may_hold_the_machine_queue_folder() {
+        let dir = tempfile::tempdir().expect("temp");
+        std::fs::create_dir(dir.path().join(Area::Queue.name())).expect("mkdir");
+        assert!(scan(dir.path()).expect("scan").is_clean());
+        std::fs::remove_dir(dir.path().join(Area::Queue.name())).expect("rmdir");
+        std::fs::write(dir.path().join(Area::Queue.name()), "").expect("write");
+        assert_eq!(scan(dir.path()).expect("scan").names, [Area::Queue.name()]);
     }
 
     #[test]

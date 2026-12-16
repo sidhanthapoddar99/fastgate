@@ -31,12 +31,7 @@ pub(super) fn shared_mount() -> &'static Path {
 
 pub(super) fn path(store: &Store) -> PathBuf {
     let uid = rustix::process::geteuid().as_raw();
-    let shared = store
-        .root()
-        .parent()
-        .and_then(Path::file_name)
-        .is_some_and(|name| name == ".fastgate-queue");
-    if shared {
+    if store.is_account_queue() {
         shared_mount().join(format!("fastgate-{NAME}-{uid}"))
     } else {
         store.root().join(NAME)

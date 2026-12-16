@@ -132,7 +132,10 @@ impl Plan {
         keep_cache: bool,
     ) -> fastgate_diag::Result<()> {
         let Some(home) = Home::existing(located)? else {
-            if located.path.symlink_metadata().is_ok() {
+            if holds_only_the_queue(&located.path) {
+                // A run with another home made the machine queue here before this home was used.
+                self.add(Kind::Queue, &located.path);
+            } else if located.path.symlink_metadata().is_ok() {
                 let why = "it holds no VERSION file, so it is not a fastgate home";
                 self.leave(located.path.display().to_string(), why);
             }
@@ -254,4 +257,17 @@ fn list_fault(root: &Path, e: &std::io::Error) -> Box<fastgate_diag::Diagnostic>
         format!("{} could not be listed: {e}", root.display()),
     )
     .boxed()
+}
+
+/// Whether `dir` is a real folder whose one entry is the machine queue's `queue/` folder.
+fn holds_only_the_queue(dir: &Path) -> bool {
+    let real_dir = dir.symlink_metadata().is_ok_and(|m| m.is_dir());
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    let names: Vec<_> = entries
+        .filter_map(Result::ok)
+        .map(|e| (e.file_name(), e.file_type().is_ok_and(|t| t.is_dir())))
+        .collect();
+    real_dir && matches!(names.as_slice(), [(name, true)] if name == Area::Queue.name())
 }

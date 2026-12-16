@@ -99,7 +99,10 @@ impl Area {
             Self::Cache => {
                 "cached result records and logs, one folder per project, one subfolder per owner"
             }
-            Self::Queue => "measured peaks and rolling memory-pressure samples",
+            Self::Queue => {
+                "measured peaks and rolling memory-pressure samples; in the default home, also the \
+                 machine queue every run of this user shares"
+            }
             Self::Runs => "historical run records and logs",
             Self::Logs => "bounded run logs, reports and command captures",
             Self::Tools => "the runners and linters fastgate installs",
