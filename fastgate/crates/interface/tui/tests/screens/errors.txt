@@ -70,7 +70,7 @@
  ╭────────────────────╮  Errors   What fails, how often, and since when?                                                            Last 7 days · all projects
  │ Now           ●3 1 │ ╭ Failing now ───────╮ ╭ New today ──────────────╮ ╭ Failed runs ───────────────╮ ╭ Sometimes fails ───────────╮ ╭ Could not run ─────╮
  │ Runs             2 │ │ ✗ 2 causes         │ │ 3 causes                │ │ 41 of 338, 12%             │ │ 2 tests                    │ │ ! 3 runs           │
- │▌Errors        ✗2 3 │ │ both in harbor     │ │ in harbor and lumen     │ │ a day ▄█▆█▇█▆ was 9% ▲     │ │ came back after a pass     │ │ 1 today            │
+ │▌Errors        ✗2 3 │ │ both in harbor     │ │ in harbor and lumen     │ │ a day ▃▆▅▆▅▆▅ was 9% ▲     │ │ came back after a pass     │ │ 1 today            │
  │                    │ ╰────────────────────╯ ╰─────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────────────╯ ╰────────────────────╯
  │ Speed            4 │ ╭ Causes ────────────────────────────────────────────────────────────────╮ ╭ timed out after 30s waiting for .sidebar ───── met once ─╮
  │ Disk             5 │ │ NOW           SINCE      CAUSE                     PROJECT        LAST │ │ In        tests/sidebar.spec.ts:31:5 · web               │

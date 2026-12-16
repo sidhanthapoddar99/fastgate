@@ -11,7 +11,7 @@
  │ 7     │ │ ✓ on       4 more are on                                         │
  │▌8 !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ?     │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │ ·     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒                         │
+ │ ·     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Config ──────────────────────────────────────────────── 1 of 63 ─╮
  │       │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN       │
@@ -39,7 +39,7 @@
  │▌Setup         !1 8 │ │ ✓ on      How worn the disk is                   │ │               fastgate writes. The     │
  │ Help             ? │ ╰──────────────────────────────────────────────────╯ │               total of each run still  │
  │                    │ ╭ Theme ───────────────────────────────────────────╮ │               works.                   │
- │ Remote CI        · │ │ violet, 1 of 9   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒         │ │ Turn it on    fastgate doctor --fix    │
+ │ Remote CI        · │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆         │ │ Turn it on    fastgate doctor --fix    │
  │ Slop guard       · │ ╰──────────────────────────────────────────────────╯ │               io-accounting            │
  │                    │ ╭ Config ─────────────────────────────── 18 of 63 ─╮ │               c copies it              │
  │                    │ │ SETTING, CHANGED ONES FIRST       VALUE          │ │               It asks before it        │
@@ -80,7 +80,7 @@
  │▌Setup         !1 8 │ │ ✓ on       How worn the disk is                                        │ │ Turn it on    fastgate doctor --fix io-accounting        │
  │ Help             ? │ ╰────────────────────────────────────────────────────────────────────────╯ │               c copies it                                │
  │                    │ ╭ Theme ─────────────────────────────────────────────────────────────────╮ │               It asks before it changes anything, and    │
- │ Remote CI        · │ │ violet, 1 of 9   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒   Enter takes the next one    │ │               works after a restart.                     │
+ │ Remote CI        · │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆   Enter takes the next one    │ │               works after a restart.                     │
  │ Slop guard       · │ ╰────────────────────────────────────────────────────────────────────────╯ │                                                          │
  │                    │ ╭ Config ───────────────────────────────────────────────────── 26 of 63 ─╮ │                                                          │
  │                    │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN             │ │                                                          │
@@ -151,7 +151,7 @@
  │ 7     │ │ ✓ on       4 more are on                                         │
  │▌8 !1  │ ╰──────────────────────────────────────────────────────────────────╯
  │ ?     │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │ ·     │ │▌violet, 1 of 9   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒                         │
+ │ ·     │ │▌violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
  │ ·     │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ Config ──────────────────────────────────────────────── 1 of 63 ─╮
  │       │ │ SETTING, CHANGED ONES FIRST        VALUE            SET IN       │
@@ -177,7 +177,7 @@
  │▌8     │ │ ? unknown  Hold new runs when memory is short                    │
  │ ?     │ ╰──────────────────────────────────────────────────────────────────╯
  │ ·     │ ╭ Theme ───────────────────────────────────────────────────────────╮
- │ ·     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒                         │
+ │ ·     │ │ violet, 1 of 9   ✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆                         │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
  │       │ ╭ The settings could not be read ──────────────────────────────────╮
  │       │ │ ! the store is locked                                            │

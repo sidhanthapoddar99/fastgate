@@ -22,7 +22,7 @@ fn sample(cx: &Cx<'_>) -> Vec<Span<'static>> {
     let signs = [(Role::Ok, "✓ "), (Role::Bad, "✗ "), (Role::Warn, "! ")];
     let mut spans: Vec<Span<'static>> = signs.map(|(role, sign)| t.span(role, sign)).into();
     spans.push(t.span(Role::Accent, "▌ "));
-    let bar = |phase: Phase| Span::styled(phase.glyph().repeat(3), t.phase(phase));
+    let bar = |phase: Phase| Span::styled(t.fill(phase).repeat(3), t.phase(phase));
     spans.extend(Phase::ALL.map(bar));
     spans
 }

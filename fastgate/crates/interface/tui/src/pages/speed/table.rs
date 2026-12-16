@@ -8,7 +8,7 @@ use crate::model::sum::Sum;
 use crate::model::totals::{Range, Split, target_threads};
 use crate::pages::{Column, Section, Size, Sort};
 use crate::say::fitting;
-use crate::theme::Role;
+use crate::theme::{Phase, Role};
 use crate::widgets::{bar, dash, dotted, label, strip};
 use ratatui::text::{Line, Span};
 
@@ -183,7 +183,15 @@ pub(super) fn told_beside(cx: &Cx<'_>, row: &Row, (width, name): (u16, u16)) -> 
             row,
             room.saturating_sub(fmt::cells(LEGEND) as u16).clamp(4, 24),
         );
-        let legend = vec![t.span(Role::Dim, LEGEND)];
+        // Each sign in its part's colour, as the bar beside it draws it.
+        let sign = |phase: Phase| Span::styled(t.fill(phase), t.phase(phase));
+        let legend = vec![
+            Span::raw("  "),
+            sign(Phase::Built),
+            t.span(Role::Dim, " built "),
+            sign(Phase::Tested),
+            t.span(Role::Dim, " tested"),
+        ];
         lines.push(label(
             t,
             "Split",

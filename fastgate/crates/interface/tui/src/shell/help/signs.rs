@@ -44,7 +44,7 @@ pub(super) fn signs(t: &Theme, room: u16) -> Vec<Line<'static>> {
 /// Samples as the pages draw them, each with what it says.
 pub(super) fn bars(t: &Theme, room: u16) -> Vec<Line<'static>> {
     let mut lines = Vec::new();
-    let phases = Phase::ALL.map(|p| Span::styled(p.glyph(), t.phase(p)));
+    let phases = Phase::ALL.map(|p| Span::styled(t.fill(p), t.phase(p)));
     let words = Phase::ALL.map(Phase::words).join(", ");
     let dot = |text: String| vec![t.span(Role::Measure, text)];
     let week = [100, 100, 110, 120, 130].map(Some);

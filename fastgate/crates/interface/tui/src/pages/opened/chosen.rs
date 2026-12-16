@@ -112,7 +112,7 @@ fn shared_wait(cost: &TargetCost) -> Option<u64> {
 fn times(t: &Theme, cost: &TargetCost) -> Vec<Vec<Span<'static>>> {
     let part = |phase: Phase, word: &str, ms: u64| {
         vec![
-            Span::styled(phase.glyph(), t.phase(phase)),
+            Span::styled(t.fill(phase), t.phase(phase)),
             Span::raw(format!(" {word} {}", fmt::took(ms))),
         ]
     };

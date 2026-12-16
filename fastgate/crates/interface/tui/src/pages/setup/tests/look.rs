@@ -45,7 +45,7 @@ fn the_theme_row_shows_a_sample_and_says_when_no_colour_can_show() {
     for width in [80, 120] {
         let shown = stage(story(), "", width, 24).screen(width, 24);
         assert!(
-            line(&shown, "violet, 1 of 9").contains("✓ ✗ ! ▌ ···░░░▓▓▓███▒▒▒"),
+            line(&shown, "violet, 1 of 9").contains("✓ ✗ ! ▌ ▆▆▆▆▆▆▆▆▆▆▆▆▆▆▆"),
             "{shown}"
         );
     }

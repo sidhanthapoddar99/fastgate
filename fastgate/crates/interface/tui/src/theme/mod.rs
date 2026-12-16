@@ -99,6 +99,23 @@ impl Theme {
         self.depth == Depth::Plain
     }
 
+    /// The sign of a bar that lies along a line. With colour it fills the lower three quarters of
+    /// a cell, so bars on lines one under the other stay apart; without colour it is the whole
+    /// cell, as the other fills are.
+    pub(crate) fn bar(&self) -> &'static str {
+        if self.is_plain() { "█" } else { "▆" }
+    }
+
+    /// A part of a run along a line. With colour, the colour tells the parts apart and each is a
+    /// bar; without colour, each part has its own fill.
+    pub(crate) fn fill(&self, phase: Phase) -> &'static str {
+        if self.is_plain() {
+            phase.glyph()
+        } else {
+            self.bar()
+        }
+    }
+
     /// Another scheme on the same terminal.
     pub(crate) fn with(&self, scheme: Scheme) -> Self {
         Self { scheme, ..*self }
