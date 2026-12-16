@@ -6,7 +6,7 @@
 //!   of itself, by the hash of what they were read from.
 //! - `locks/<key>`: held by the one compile of a key that runs on the machine.
 //! - `index`, `index.add`: the hashes of files read before ([`index`]).
-//! - beside the store, `<store>.size`: how many bytes it holds ([`size`]).
+//! - beside the store, `<store>.size`: how many bytes it holds (`fastgate_base::fs::size`).
 //!
 //! An output goes in by a copy-on-write clone where the file system has one, else by a hard link,
 //! and comes out as a copy that is checked against its hash, so a tool that edits an object in
@@ -14,9 +14,8 @@
 
 pub(crate) mod clock;
 pub(crate) mod index;
-pub(crate) mod size;
 
-use fastgate_base::fs::{atomic, flock};
+use fastgate_base::fs::{atomic, flock, size};
 use index::Hash;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
