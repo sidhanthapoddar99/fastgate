@@ -218,7 +218,9 @@ fn assert_cold_counts(counts: &serde_json::Map<String, Value>) {
         Some(list_calls + 3),
         "{counts:?}"
     );
-    assert_eq!(counts["git_processes"].as_u64(), Some(42), "{counts:?}");
+    // Includes the boundary warning inventory, HEAD declaration checks
+    // and ignored directory listings for this multi-worker cold run.
+    assert_eq!(counts["git_processes"].as_u64(), Some(58), "{counts:?}");
     assert!(
         counts["child_processes"].as_u64().unwrap_or(0) >= 10,
         "{counts:?}"
@@ -259,7 +261,7 @@ fn assert_reused_run(reused: &Value) {
         Some(1 + workers),
         "{counts:?}"
     );
-    assert_eq!(counts["git_processes"].as_u64(), Some(12), "{counts:?}");
+    assert_eq!(counts["git_processes"].as_u64(), Some(17), "{counts:?}");
     assert_eq!(counts["list_calls"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(counts["case_temp_dirs"].as_u64(), Some(0), "{counts:?}");
     assert_eq!(
