@@ -36,6 +36,7 @@ impl Source for Story {
 /// Saves nothing to disk. Setup's picks are kept in memory, so the story shows them.
 struct Nothing {
     choices: std::sync::Mutex<Vec<crate::setup::Choice>>,
+    settings: std::sync::Mutex<crate::catalogue::Catalogue>,
 }
 
 impl Actions for Nothing {
@@ -56,20 +57,21 @@ impl Actions for Nothing {
     }
 
     fn settings(&self) -> Result<crate::catalogue::Catalogue, String> {
-        Ok(crate::catalogue::Catalogue::default())
+        Ok(fastgate_base::sync::lock(&self.settings).clone())
     }
 
     fn save_setting(
         &self,
-        _: crate::catalogue::Layer,
-        _: &str,
-        _: crate::catalogue::Change,
+        layer: crate::catalogue::Layer,
+        key: &str,
+        change: crate::catalogue::Change,
     ) -> Result<crate::catalogue::Saved, String> {
-        Err("the story saves nothing yet".to_owned())
+        let mut settings = fastgate_base::sync::lock(&self.settings);
+        super::catalogue::save(&mut settings, layer, key, change)
     }
 
     fn integrations(&self) -> Vec<crate::catalogue::Integration> {
-        Vec::new()
+        super::catalogue::integrations()
     }
 
     fn save_setup(&self, key: &str, picked: usize) -> Result<Vec<String>, String> {
@@ -96,6 +98,7 @@ fn live_story() {
     };
     let actions = Nothing {
         choices: std::sync::Mutex::new(super::choices::all()),
+        settings: std::sync::Mutex::new(super::catalogue::story()),
     };
     crate::run(story, Arc::new(actions), Scheme::Violet, None).expect("the view ran");
 }

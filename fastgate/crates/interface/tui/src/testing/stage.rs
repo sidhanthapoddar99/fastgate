@@ -27,6 +27,8 @@ pub(crate) struct Stage {
     kept: Vec<(u64, PathBuf)>,
     /// Setup's choices as the program would read them, with every pick saved so far.
     setup: Vec<crate::setup::Choice>,
+    /// Every setting as the program would read it, with every change saved so far.
+    pub(crate) settings: crate::catalogue::Catalogue,
 }
 
 impl Stage {
@@ -57,6 +59,7 @@ impl Stage {
             slow: false,
             kept: Vec::new(),
             setup: super::choices::all(),
+            settings: super::catalogue::story(),
         };
         stage.wait(0);
         // The view starts in the menu. Most tests are about a page, so the stage goes into it; a
@@ -153,6 +156,19 @@ impl Stage {
                         key: key.clone(),
                         picked: *picked,
                         saved: Ok(saved),
+                    });
+                }
+                Effect::ReadSettings => {
+                    let read = self.settings.clone();
+                    self.send(Msg::Catalogue(Ok(read)));
+                }
+                Effect::SaveSetting { layer, key, change } => {
+                    let saved =
+                        super::catalogue::save(&mut self.settings, *layer, key, change.clone());
+                    self.send(Msg::SettingSaved {
+                        layer: *layer,
+                        key: key.clone(),
+                        saved,
                     });
                 }
                 Effect::SaveTheme(_) => {
