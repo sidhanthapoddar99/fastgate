@@ -58,6 +58,13 @@
         "pass-env": []
       }
     },
+    "retention": {
+      "$ref": "#/$defs/ProjectRetention",
+      "description": "How much space this project's stored passes may use.",
+      "default": {
+        "max-pass-bytes": 536870912
+      }
+    },
     "log": {
       "$ref": "#/$defs/LogSection",
       "description": "Where each run writes its log, `run.log`, and its report, `report.json`.",
@@ -624,6 +631,20 @@
         }
       ],
       "description": "How inherited environment variables reach tests."
+    },
+    "ProjectRetention": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "max-pass-bytes": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0,
+          "description": "Bytes of stored passes to keep across this project's worktrees at prune time.\nDefaults to the machine setting (512 MiB unless changed). Zero removes every pass.",
+          "default": 536870912
+        }
+      },
+      "description": "The part of the home's retention policy a project may override."
     },
     "LogSection": {
       "type": "object",

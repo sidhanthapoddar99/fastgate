@@ -152,10 +152,16 @@ reports. It does this at most once an hour, unless 16 MiB of logs and
 reports were written since the last time, so the directory stays under
 272 MiB and an old log may stay an hour past its 30 days.
 
-`fastgate cache prune` removes the stored passes and cache history over their byte
-caps, and the build lanes no run holds. It keeps refusal records. A byte cap of zero
-under `[retention]` drops every entry of its kind. A build lane that no run took for
-30 days goes by itself at the end of the next `fastgate run`.
+`fastgate cache prune` previews the stored passes and cache history over their byte
+caps and the build lanes no run holds. Add `--apply` to remove them. It keeps refusal
+records. A build lane that no run took for 30 days goes by itself at the end of the
+next `fastgate run`.
+
+Set `max-pass-bytes` under `[retention]` in the project's `fastgate.toml` to override
+the machine default of 512 MiB per project. A value in `fastgate.local.toml` wins
+over both. The last run across the project's worktrees records the override for
+pruning, even from outside a checkout. Run again after removing an override to
+follow the current machine default. Zero removes all passes at the next applied prune.
 
 On Linux, a run or a gate that built Rust also cleans Cargo's `incremental` folders, at
 most once a day for each build folder: the checkout's own, when it lies in the checkout,

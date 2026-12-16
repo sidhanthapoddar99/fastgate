@@ -417,6 +417,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         let home = Home::open(&fastgate_store::locate()?)?;
         if ctx.run_worker.is_none() {
             let worktree = runview::canonical_worktree(&loaded.root)?;
+            picked
+                .warnings
+                .extend(super::cache::record_limit(&home, &project, loaded));
             runview::started::Started::now("run").keep(&home, &project, &worktree);
         }
         let logs = runview::managed_logs(loaded, &home, log_flag(m))?;

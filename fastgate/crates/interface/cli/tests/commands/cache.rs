@@ -106,6 +106,87 @@ fn cache_prune_defaults_to_preview_and_removes_only_eligible_files() {
 }
 
 #[test]
+fn home_prune_uses_the_last_run_override_and_forgets_it_when_removed() {
+    let f = Fixture::new();
+    f.limits();
+    let ordinary = f.ordinary();
+    let pass = ordinary.join(format!("pass-{}.json", "c".repeat(64)));
+    fs::write(&pass, b"1234567").unwrap();
+    let path = f.sample.dir.path().join("fastgate.toml");
+    let base = fs::read_to_string(&path).unwrap();
+    let run = || {
+        let out = f.sample.run(&["run", "--no-cache"]);
+        assert_eq!(code(&out), 0, "{out:?}");
+    };
+    let preview = || {
+        let out = f
+            .sample
+            .run_in(f.sample.home.path(), &["cache", "prune", "--json"], &[]);
+        assert_eq!(code(&out), 0, "{out:?}");
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        doc["projects"]["retention"]["passes"].as_u64().unwrap()
+    };
+
+    fs::write(&path, format!("{base}\n[retention]\nmax-pass-bytes = 7\n")).unwrap();
+    run();
+    assert_eq!(preview(), 0);
+    f.sample
+        .write("fastgate.local.toml", "[retention]\nmax-pass-bytes = 0\n");
+    run();
+    assert_eq!(preview(), 1);
+    fs::remove_file(f.sample.dir.path().join("fastgate.local.toml")).unwrap();
+    fs::write(&path, base).unwrap();
+    run();
+    assert_eq!(preview(), 1);
+    fs::write(
+        f.home.root().join("fastgate.toml"),
+        "[retention]\nmax-pass-bytes = 7\n",
+    )
+    .unwrap();
+    assert_eq!(preview(), 0);
+    assert!(pass.exists());
+}
+
+#[test]
+fn applying_the_local_limit_only_removes_passes_of_that_project() {
+    let f = Fixture::new();
+    let file = format!("pass-{}.json", "d".repeat(64));
+    let ours = f.ordinary().join(&file);
+    let other = ProjectId::explicit("other").unwrap();
+    let other_dir = f
+        .home
+        .cache_dir(CacheShare::Results, &other)
+        .unwrap()
+        .0
+        .join("ordinary-v2");
+    fs::create_dir_all(&other_dir).unwrap();
+    let theirs = other_dir.join(&file);
+    for path in [&ours, &theirs] {
+        fs::write(path, b"123").unwrap();
+    }
+    f.sample
+        .write("fastgate.local.toml", "[retention]\nmax-pass-bytes = 0\n");
+    let (doc, out) = f.sample.json(&["config", "show"]);
+    assert_eq!(code(&out), 0, "{out:?}");
+    let row = doc["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["key"] == "retention.max-pass-bytes")
+        .unwrap();
+    assert_eq!(row["source"]["file"], "fastgate.local.toml");
+    assert_eq!(row["value"], 0);
+    let out = f.sample.run(&["run", "--no-cache"]);
+    assert_eq!(code(&out), 0, "{out:?}");
+    let out = f
+        .sample
+        .run_in(f.sample.home.path(), &["cache", "prune", "--apply"], &[]);
+    assert_eq!(code(&out), 0, "{out:?}");
+    assert!(!ours.exists());
+    assert!(theirs.exists());
+}
+
+#[test]
 fn a_cmake_build_is_shown_and_goes_with_its_checkout_but_never_under_a_run() {
     let f = Fixture::new();
     let all = f.home.cache_dir(CacheShare::Cmake, &f.project).unwrap().0;

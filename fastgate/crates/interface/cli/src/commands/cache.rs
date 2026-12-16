@@ -94,6 +94,7 @@ fn command() -> Command {
         .subcommand(
             Command::new("prune")
                 .about("Preview or apply cache retention")
+                .after_help("Each project uses the max-pass-bytes override recorded at its last run, or the current machine default. See fastgate help config-files.")
                 .arg(project("Only prune this project"))
                 .arg(
                     Arg::new("apply")
@@ -129,6 +130,21 @@ fn run(_: &Ctx, args: &ArgMatches) -> Result<Outcome, Failure> {
         ),
         _ => unreachable!("known cache subcommand"),
     }
+}
+
+pub(crate) fn record_limit(
+    home: &Home,
+    project: &ProjectId,
+    loaded: &fastgate_workspace::config::Loaded,
+) -> Option<Diagnostic> {
+    fastgate_cache::maintenance::record_pass_limit(home, project, loaded.pass_limit_override())
+        .err()
+        .map(|e| {
+            Diagnostic::warning(
+                &codes::home::HOME_IO,
+                format!("could not save the pass limit for {project}: {e}"),
+            )
+        })
 }
 
 fn policy(global: &fastgate_workspace::config::load::LoadedGlobal) -> Policy {
