@@ -2,14 +2,11 @@
 
 ## 0.3.2
 
+The live view and setup, rebuilt, and fastgate updates itself. 0.3.1 was never released; its changes ship here. No config change: a 0.3.0 config loads as it is.
+
 - `fastgate update` installs the newest release in the place of the installed one, after the same SHA-256 check the installer makes. `--check` only says what there is, and a version, as in `fastgate update 0.3.1`, installs that one, also an older one. A failed update leaves the program as it was. Named limit: on Windows it installs nothing yet; it names the release's page and the file to download there.
 - fastgate looks for a newer release at most once a day, beside a run that a person started on a terminal and in the live view, and says so in one line. Agents, scripts, CI and JSON output never start it or see it. `general.check-updates = false` in the machine's `fastgate.toml` turns it off.
 - The live view has the same under Global, General, Updates: the daily check, a check now, and the update.
-
-## 0.3.1
-
-The live view and setup, rebuilt. No config change: a 0.3.0 config loads as it is.
-
 - The installer shows its download as it goes. Run by a coding agent, it asks nothing and prints what it did.
 - `fastgate setup` is a set of pages with a picture for each choice: the cores tests may use, the memory Rust builds may take against the whole machine, the space for stored passes (which can be turned off), the clean-up of old Rust builds, and the theme. Each page has a row to type your own value. Arrows, WASD, hjkl and the mouse all work, and Back returns to an earlier page. Its last page opens the live view.
 - Old Rust builds are cleaned by two settings: `retention.old-builds-after-days` (0 turns it off, up to 30, default 2) and `retention.old-builds-keep`, the copies of a crate kept (1 to 32, default 8). The old `clean-old-builds = false` still loads as `old-builds-after-days = 0`, with a warning that names the new key.
