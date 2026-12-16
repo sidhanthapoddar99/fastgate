@@ -1,5 +1,7 @@
-//! `--changed` and the ignored files a pass counts. Git never lists an ignored file, so an edit to
-//! one names no path; a target whose pass counts the file is looked up all the same.
+//! `--changed` and the files a pass counts that the rules do not lead to. Git never lists an ignored
+//! file, so an edit to one names no path; and a listed file behind a link, or anywhere in the reach
+//! of a pass that counts all of it, may lie where no rule selects the target. Either way, a target
+//! whose pass counts the file is looked up all the same.
 
 use super::whole::Project;
 use crate::common::{commit, document};
@@ -101,16 +103,101 @@ fn a_lost_record_costs_no_failure() {
 #[test]
 fn a_target_that_names_ignored_files_is_looked_up_on_every_change_set() {
     let project = lane_of(&format!("{LANE}include-ignored = ['data/dist/**']\n"));
+    let (plan, exit) = planned(&project);
+    assert_eq!(exit, 0, "{plan}");
+    assert_eq!(kinds(&plan), ["ignored-declared"], "{plan}");
+}
+
+/// One `plan --changed HEAD`, its document and its exit.
+fn planned(project: &Project) -> (Value, i32) {
     let out = project
         .sample
         .kept_command()
         .args(["plan", "--json", "--changed", "HEAD"])
         .output();
-    let (plan, exit) = document(&out.expect("the binary runs"));
-    assert_eq!(exit, 0, "{plan}");
-    assert_eq!(plan["targets"][0]["name"], "t", "{plan}");
-    assert_eq!(
-        plan["targets"][0]["reasons"][0]["kind"], "ignored-declared",
-        "{plan}"
+    document(&out.expect("the binary runs"))
+}
+
+/// The kinds of the reasons the plan gives to run `t`, none when it does not run it.
+fn kinds(plan: &Value) -> Vec<String> {
+    let targets = plan["targets"].as_array().into_iter().flatten();
+    let t = targets.filter(|target| target["name"] == "t");
+    let reasons = t.flat_map(|target| target["reasons"].as_array().into_iter().flatten());
+    let kinds = reasons.filter_map(|reason| reason["kind"].as_str());
+    kinds.map(str::to_owned).collect()
+}
+
+/// After an edit Git shows, the plan of only what changed gives `t` the reasons `expected`, and a
+/// run of only what changed starts its test once for each.
+#[track_caller]
+fn selects(project: &Project, edit: impl FnOnce(&Project), expected: &[&str]) {
+    edit(project);
+    let (plan, _) = planned(project);
+    assert_eq!(kinds(&plan), expected, "{plan}");
+    let before = project.ran();
+    let (report, exit) = changed(project);
+    let starts = usize::from(!expected.is_empty());
+    assert_eq!(project.ran(), before + starts, "{report}");
+    assert!(starts == 0 || exit == 0, "{report}");
+}
+
+/// Docs no target owns, and a lane whose test reads `lane/docs/guide.md`, which a link Git lists
+/// makes the doc `docs/guide.md` when `linked`.
+fn behind_a_link(linked: bool) -> Project {
+    let project = Project::command(
+        "[boundary.lane]\npaths = ['note', 'lane/**']\n[[rule]]\npaths = ['docs/**']\nignore = true\n\
+         [target.t]\nboundary = 'lane'\nrunner = 'command'\ncommand = ['sh', 'note']\n",
     );
+    project.write("docs/guide.md", "one\n");
+    project.write("lane/own.txt", "one\n");
+    let read = "cat lane/docs/guide.md 2>/dev/null || true\n";
+    project.write("note", &format!("{}{read}", super::whole::NOTE));
+    if linked {
+        std::os::unix::fs::symlink("../docs", project.root().join("lane/docs")).expect("a link");
+    }
+    commit(project.root(), "a doc behind a link");
+    project.fresh_once("the first run");
+    project
+}
+
+#[test]
+fn an_edit_behind_a_link_the_pass_counts_selects_the_target() {
+    let project = behind_a_link(true);
+    let (plan, _) = planned(&project);
+    assert!(kinds(&plan).is_empty(), "nothing changed: {plan}");
+    let edit = |p: &Project| p.write("docs/guide.md", "two\n");
+    selects(&project, edit, &["ignored-linked"]);
+    let gone = |p: &Project| fs::remove_file(p.root().join("docs/guide.md")).expect("removed");
+    selects(&project, gone, &["ignored-linked"]);
+}
+
+#[test]
+fn a_target_with_no_link_and_no_whole_reach_is_not_looked_up() {
+    let project = behind_a_link(false);
+    let edit = |p: &Project| p.write("docs/guide.md", "two\n");
+    selects(&project, edit, &[]);
+}
+
+/// A Rust lane whose doctest reads a file through a renamed file macro, which no scan can name, so
+/// its pass counts every file Git lists in its lane, docs too.
+const WHOLE_REACH: &str = "/// ```\n/// use std::include_str as fixture;\n/// assert_eq!(fixture!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/docs/example.txt\")).trim(), \"ok\");\n/// ```\npub fn shared() {}\n\
+    #[test]\nfn counted() {\n    use std::io::Write;\n    let log = std::fs::OpenOptions::new().create(true).append(true).open(\"GIT/ran\");\n    \
+    log.unwrap().write_all(b\"run\\n\").unwrap();\n}\n";
+
+#[test]
+fn an_edit_in_the_reach_of_a_pass_that_counts_all_of_it_selects_the_target() {
+    let project = Project::rust(
+        "[boundary.lane]\npaths = ['Cargo.toml', 'Cargo.lock', 'src/**', 'docs/**']\n\
+         [[rule]]\npaths = ['**/*.md']\nignore = true\n\
+         [target.t]\nboundary = 'lane'\nrunner = 'rust'\nbudget = '60s'\n",
+    );
+    project.write("src/lib.rs", WHOLE_REACH);
+    project.write("docs/example.txt", "ok\n");
+    project.write("docs/notes.md", "one\n");
+    project.write("away/notes.md", "one\n");
+    commit(project.root(), "a doctest whose file no scan can name");
+    project.fresh_once("the first run");
+    selects(&project, |p| p.write("away/notes.md", "two\n"), &[]);
+    let edit = |p: &Project| p.write("docs/notes.md", "two\n");
+    selects(&project, edit, &["ignored-reach"]);
 }
