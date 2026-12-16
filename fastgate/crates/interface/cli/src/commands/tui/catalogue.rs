@@ -73,6 +73,7 @@ fn catalogue(read: work::Catalogue, offered: &[String]) -> view::Catalogue {
     let shown = |p: &Path| p.display().to_string();
     view::Catalogue {
         root: read.root.as_deref().map(shown),
+        sources: Vec::new(),
         files: read
             .files
             .iter()

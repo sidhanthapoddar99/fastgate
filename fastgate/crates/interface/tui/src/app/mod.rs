@@ -140,6 +140,8 @@ impl App {
             Msg::ThemeSaved(saved) => self.notice = Some(self.saved(saved)),
             Msg::Offered(read) => self.offered_read(read),
             Msg::Catalogue(read) => self.catalogue_read(read),
+            // The file's pop-up takes it; until it is built the text is dropped.
+            Msg::ConfigFile { .. } => {}
             Msg::Integrations(read) => {
                 self.agents = crate::cx::Agents::Read(read);
                 self.need = Need::Document;

@@ -127,6 +127,9 @@ pub struct Catalogue {
     /// Each layer's file, whether or not it exists yet.
     pub files: Vec<(Layer, String)>,
     pub entries: Vec<Entry>,
+    /// The project's other config files: includes, `.fastgate/targets/*.toml`, `.fastgate/skip.toml`,
+    /// boundary settings files, `fastgate.extra.json` and `.fastgate/local/*.toml`.
+    pub sources: Vec<Source>,
     /// Why some layer could not be read; its settings are then missing, never guessed.
     pub problems: Vec<String>,
 }
@@ -172,6 +175,20 @@ pub(crate) fn without_line(file: &str) -> &str {
 pub(crate) fn inside<'a>(root: Option<&str>, file: &'a str) -> Option<&'a str> {
     let rest = file.strip_prefix(root?)?;
     rest.strip_prefix(['/', '\\'])
+}
+
+/// A config file other than a layer's own, which the view lists by its path and opens as text.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Source {
+    /// Absolute.
+    pub file: String,
+    /// What it is, in a few words: `target file`, `boundary settings`, `include`, `skip list`,
+    /// `extra JSON`, `local file`.
+    pub role: String,
+    /// The layer it belongs to: Project for committed files, Local for a person's own.
+    pub layer: Layer,
+    /// The dotted keys it sets, such as `target.web` or `boundary.core.paths`.
+    pub keys: Vec<String>,
 }
 
 /// A value to save, typed by the editor.

@@ -82,6 +82,9 @@ pub trait Actions: Send + Sync + 'static {
         key: &str,
         change: catalogue::Change,
     ) -> Result<catalogue::Saved, String>;
+    /// The text of one of the project's config files, from [`catalogue::Catalogue`]'s `files` or
+    /// `sources`; any other path is refused.
+    fn config_file(&self, path: &str) -> Result<String, String>;
     /// The coding agents fastgate's skill can be added to, and the commands that add it.
     fn integrations(&self) -> Vec<catalogue::Integration>;
     /// Someone asked the program to end from outside.

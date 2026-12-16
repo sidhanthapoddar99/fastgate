@@ -98,6 +98,10 @@ impl fastgate_tui::Actions for Local {
         super::catalogue::save(&located.path, layer, key, change)
     }
 
+    fn config_file(&self, path: &str) -> Result<String, String> {
+        Err(format!("{path} cannot be read here yet"))
+    }
+
     fn integrations(&self) -> Vec<fastgate_tui::catalogue::Integration> {
         let integration = |install: crate::commands::help::nudge::AgentInstall| {
             let mut steps: Vec<(String, String)> = install

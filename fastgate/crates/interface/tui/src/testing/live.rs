@@ -70,6 +70,10 @@ impl Actions for Nothing {
         super::catalogue::save(&mut settings, layer, key, change)
     }
 
+    fn config_file(&self, path: &str) -> Result<String, String> {
+        Err(format!("{path} cannot be read here yet"))
+    }
+
     fn integrations(&self) -> Vec<crate::catalogue::Integration> {
         super::catalogue::integrations()
     }

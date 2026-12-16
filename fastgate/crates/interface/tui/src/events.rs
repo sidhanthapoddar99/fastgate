@@ -51,6 +51,7 @@ enum Work {
     },
     ReadSettings,
     ReadIntegrations,
+    ReadConfigFile(String),
     SaveSetting {
         layer: crate::catalogue::Layer,
         key: String,
@@ -115,6 +116,7 @@ impl Links {
                 drop(self.work.send(Work::SaveSetup { key, picked }));
             }
             Effect::ReadSettings => drop(self.work.send(Work::ReadSettings)),
+            Effect::ReadConfigFile(path) => drop(self.work.send(Work::ReadConfigFile(path))),
             Effect::ReadIntegrations => drop(self.work.send(Work::ReadIntegrations)),
             Effect::SaveSetting { layer, key, change } => {
                 self.saving += 1;

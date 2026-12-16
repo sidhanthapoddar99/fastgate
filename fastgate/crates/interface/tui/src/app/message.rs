@@ -40,6 +40,11 @@ pub(crate) enum Msg {
     Integrations(Vec<crate::catalogue::Integration>),
     /// Every setting, with its value in each layer.
     Catalogue(Result<crate::catalogue::Catalogue, String>),
+    /// The text of one config file.
+    ConfigFile {
+        path: String,
+        read: Result<String, String>,
+    },
     /// One setting was changed in one layer's file.
     SettingSaved {
         layer: crate::catalogue::Layer,
@@ -75,6 +80,8 @@ pub(crate) enum Effect {
     ReadSettings,
     /// The agents fastgate's skill can be added to.
     ReadIntegrations,
+    /// The text of one config file.
+    ReadConfigFile(String),
     /// One setting in one layer's file.
     SaveSetting {
         layer: crate::catalogue::Layer,

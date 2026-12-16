@@ -195,6 +195,7 @@ pub(crate) fn story() -> Catalogue {
         root: Some(ROOT.to_owned()),
         files: Layer::ALL.iter().map(|l| (*l, file(*l))).collect(),
         entries,
+        sources: Vec::new(),
         problems: Vec::new(),
     }
 }

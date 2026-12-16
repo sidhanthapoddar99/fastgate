@@ -228,6 +228,7 @@ pub(crate) trait PageModel {
 pub(crate) struct RowKey(pub(crate) String);
 
 const SETTING: &str = "setting:";
+const FILE: &str = "file:";
 
 impl RowKey {
     /// Speed's rows, which Improve opens.
@@ -244,6 +245,16 @@ impl RowKey {
     /// The setting this row is, when it is one.
     pub(crate) fn as_setting(&self) -> Option<&str> {
         self.0.strip_prefix(SETTING)
+    }
+
+    /// A config file's row, which opens the file's text.
+    pub(crate) fn file(path: &str) -> Self {
+        Self(format!("{FILE}{path}"))
+    }
+
+    /// The config file this row is, when it is one.
+    pub(crate) fn as_file(&self) -> Option<&str> {
+        self.0.strip_prefix(FILE)
     }
 }
 
