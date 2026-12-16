@@ -64,7 +64,7 @@ fastgate queue exec --threads 1-4 --memory 8GiB -- make docs
 
 ## End a run
 
-`fastgate queue cancel <run>` ends a waiting or running run. Cancel only the runs you started, and ask the user before you touch another, because it may be another agent's work.
+`fastgate queue cancel <run>` ends a waiting or running run.
 
 When systemd gives no answer for a run, the run keeps its share until fastgate has proved that nothing started. You need do nothing, because the next waiting run proves it. `fastgate queue` names such a run and the command that settles it now. When that cancel fails with FG8015, try it again later.
 

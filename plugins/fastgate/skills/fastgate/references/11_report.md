@@ -40,7 +40,6 @@ fastgate report send <file> --yes
 
 ## Hard limits
 
-- Pass `--yes` only after the user said yes to this file, because the issue is public and cannot be taken back.
 - Never write a secret, a token, a client's name or a file's contents into `--what`. Describe what happened instead.
 - Never send a report through any other way, such as `gh` called by hand or a pasted API call, because only `send` checks the file first.
 

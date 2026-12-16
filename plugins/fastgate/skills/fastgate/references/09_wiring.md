@@ -40,7 +40,7 @@ step fastgate gate --delta "$base"
 exit "$worst"
 ```
 
-`fastgate run --changed` exits 3 with FG6026 when nothing changed since the base, because a run that checked nothing cannot pass. A gate script that must pass on an unchanged branch runs `fastgate run` with no `--changed` there, which checks every default target.
+A gate script that must pass on an unchanged branch runs `fastgate run` with no `--changed` there, which checks every default target, because `--changed` with nothing changed exits 3 (FG6026).
 
 ## Reading the result in a script
 
@@ -49,6 +49,5 @@ Use the exit code for the verdict. Use `--json` when the script must say more, a
 ## In CI
 
 - A CI container usually has no user systemd manager, so the memory guard cannot start and every run exits 3 with FG6031. Set `FASTGATE_GUARD=off` there; fastgate then runs children with no guard and says so.
-- `FASTGATE_HOME` must be an absolute path when you set it.
 - A fresh CI machine has an empty home, so nothing is reused and every selected target runs.
-- `--headless` prints nothing and leaves the verdict to the exit code; the log is still written.
+- `--headless` keeps the CI log short: the exit code carries the verdict, and fastgate still writes its own log.

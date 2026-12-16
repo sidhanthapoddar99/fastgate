@@ -1,6 +1,7 @@
 //! `fastgate help [<topic>|<command>]`: a concept, one command's full page, or, under `--json`, the
 //! whole catalog generated from the parser.
 
+pub(crate) mod nudge;
 pub(crate) mod topics;
 
 use crate::frame::catalog;
@@ -89,14 +90,25 @@ pub(crate) fn for_path(root: &Command, words: &[String]) -> Result<Outcome, Fail
 pub(crate) fn entry_for(root: &Command, path: &[String]) -> Result<Outcome, Failure> {
     let words: Vec<&str> = path.iter().map(String::as_str).collect();
     let Some(cmd) = tree::find(root, &words).filter(|_| !path.is_empty()) else {
-        return Ok(Outcome::new()
-            .text(root.clone().render_long_help().to_string())
-            .field("catalog", catalog::catalog(root))
-            .next("fastgate help selection"));
+        return Ok(root_entry(root));
     };
     Ok(Outcome::new()
         .text(cmd.clone().render_long_help().to_string())
         .field("entry", catalog::entry(cmd, &path.join(" "))))
+}
+
+/// The whole catalog, and for an agent the skill's nudge as the last line and as `skill_hint`.
+fn root_entry(root: &Command) -> Outcome {
+    let nudge = nudge::for_this_process();
+    let text = nudge::append(root.clone().render_long_help().to_string(), nudge.as_ref());
+    let outcome = Outcome::new()
+        .text(text)
+        .field("catalog", catalog::catalog(root));
+    match nudge {
+        Some(nudge) => outcome.field("skill_hint", nudge),
+        None => outcome,
+    }
+    .next("fastgate help selection")
 }
 
 fn unknown(root: &Command, name: &str) -> Diagnostic {

@@ -10,11 +10,11 @@ These two options work on every command. The result is the one after `cd`: the s
 - `--worktree <name>` takes the worktree that has the branch `<name>` checked out, or whose folder has that name. It looks in this repository, or in the one `--dir` names. A name that fits no worktree (FG3010) or two (FG3009) exits 2 and lists them.
 - A relative path in another option, such as `--config` or `--log`, counts from the new folder, as with `git -C`.
 - Every command fastgate prints, such as `rerun:` and `next:`, carries `--dir` with the full path, so it works from where you stand.
-- `run` and `gate` end their verdict line with the checkout they tested, such as `in slot-3 (my-branch)`. `checkout` in `--json` holds the same, also for `lint` and `typecheck`.
+- The verdict line names the checkout, such as `in slot-3 (my-branch)`. `checkout` in `--json` holds the same, also for `lint` and `typecheck`.
 
 ## Which changes each command sees
 
-The commands do not share one default, so name the change set every time:
+The commands do not share one default:
 
 | Command | With no selection flag | Branch work since `main` |
 |---|---|---|
@@ -38,19 +38,8 @@ Shows the targets a run would check, and why, and runs nothing. Each target has 
 
 ## `fastgate run`
 
-Runs targets and judges each case against its time limit. A case with no result is never a pass.
+Runs targets and judges each case against its time limit. A case with no result is never a pass. `fastgate run core cli` runs the named targets, opt-in ones too. `fastgate run --help` lists the other flags, and `04_reuse.md` says what `--no-cache` turns off.
 
-| To | Use |
-|---|---|
-| run named targets, opt-in ones too | `fastgate run core cli` |
-| run what a change reaches | `--changed main` |
-| run the cases whose name holds a text | `--filter <text>` |
-| run one case by its whole ID | `--case <id>` |
-| run everything, also after a failure | `--no-fail-fast` |
-| run unchanged targets too | `--no-cache` (`04_reuse.md` says what is reused) |
-| see Go's build-cache settings | `--why` |
-
-- A filter that matches nothing exits 2.
 - After a failure fastgate starts no new work, apart from the other cases in the failing case's module.
 - Choose the output with one flag. `--agent` prints a short summary and is the default through a pipe. `--json` prints one document. `--events` streams JSON Lines. `--headless` prints nothing and leaves the verdict to the exit code.
 - Every run writes a log, and `--agent` and `--json` name it. `--log <path>` picks the file, which must lie below `logs/` in fastgate's home.
@@ -93,7 +82,7 @@ Each runs one rung of the gate on its own. Neither edits a file.
 - `fastgate lint [unit]` runs the lint and format units over the changed files. A change to `fastgate.toml` or to a tool's config makes a unit check its whole scope. rustfmt then checks only the files that use the config. Clippy always checks the selected packages in full.
 - `fastgate typecheck [unit]` runs each selected typecheck unit over its whole scope. For Rust this runs Clippy.
 
-Both exit 0 when no change needed a check, so name the change set.
+Both exit 0 when no change needed a check.
 
 ## Reading results afterwards
 

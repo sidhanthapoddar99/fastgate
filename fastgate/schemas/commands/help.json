@@ -346,6 +346,32 @@
         },
         "entry": {
           "$ref": "#/$defs/entry"
+        },
+        "skill_hint": {
+          "type": "object",
+          "description": "Only in the whole catalog, and only when a coding agent started fastgate: whether that agent has the fastgate skill, and the line that ends the root help. unknown means fastgate does not know where the agent keeps skills, or could not read a place it does.",
+          "required": [
+            "agent",
+            "state",
+            "line"
+          ],
+          "properties": {
+            "agent": {
+              "type": "string",
+              "minLength": 1
+            },
+            "state": {
+              "enum": [
+                "installed",
+                "missing",
+                "unknown"
+              ]
+            },
+            "line": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
         }
       },
       "if": {

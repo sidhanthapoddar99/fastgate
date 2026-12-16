@@ -4,7 +4,16 @@ Parse `--json` instead of the text, because the text is for people and may chang
 
 ## Use the result in a script
 
-Branch on the exit code, or on `exit_code` in the document. They are always the same number, and the table in `SKILL.md` § Exit codes says what each means.
+Branch on the exit code, or on `exit_code` in the document. They are always the same number.
+
+| Exit | Meaning |
+|---|---|
+| 0 | everything asked for passed |
+| 1 | a check ran and failed |
+| 2 | bad usage or config: fix the command line or `fastgate.toml` |
+| 3 | a check could not run or could not be judged, so nothing is known about it |
+| 70 | fastgate itself crashed |
+| 130 | the run was interrupted |
 
 - Keep 3 apart from 0 and 1. If you map 3 to 0, you report a pass that nobody proved. If you map it to 1, you send people to fix a test that never ran.
 - Do not branch on `verdict.state`, because it is `could_not_run` for exit 2 and for exit 3.

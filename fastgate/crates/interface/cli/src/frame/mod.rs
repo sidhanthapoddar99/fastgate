@@ -455,16 +455,24 @@ fn parse_error(
             emit::result(true, "help", crate::commands::help::entry_for(root, path))
         }
         ErrorKind::DisplayVersion => emit::version(json),
-        ErrorKind::DisplayHelp => emit::result(
-            false,
-            "",
-            Ok(spec::Outcome::new().text(e.render().to_string())),
-        ),
+        ErrorKind::DisplayHelp => {
+            let text = e.render().to_string();
+            let long = path.is_empty() && text.trim_end().ends_with(tree::AGENT_LINE);
+            let text = if long { with_nudge(text) } else { text };
+            emit::result(false, "", Ok(spec::Outcome::new().text(text)))
+        }
         _ => {
             let d = usage_error::diagnostic(e, path, words);
             emit::result(json, &path.join(" "), Err(Failure::from(d)))
         }
     }
+}
+
+/// The long root help ends with the skill's nudge when an agent asks for it. `-h` stays within one
+/// screen, so it has none.
+fn with_nudge(text: String) -> String {
+    use crate::commands::help::nudge;
+    nudge::append(text, nudge::for_this_process().as_ref())
 }
 
 #[cfg(test)]

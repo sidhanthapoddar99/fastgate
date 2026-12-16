@@ -3,9 +3,14 @@
 use crate::common::terminal::{pair, read_screen};
 use std::process::{Command, Output};
 
+/// Root help looks at the starting agent's skill folders, so it gets a home of its own.
 fn run(arg: &str) -> Output {
+    let home = tempfile::tempdir().expect("a home");
     Command::new(env!("CARGO_BIN_EXE_fastgate"))
         .arg(arg)
+        .env("HOME", home.path())
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
         .output()
         .expect("the fastgate binary runs")
 }

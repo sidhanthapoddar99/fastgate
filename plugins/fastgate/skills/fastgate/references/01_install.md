@@ -1,6 +1,6 @@
 # Install fastgate and pin its version
 
-fastgate is one program, `fastgate`, for Linux, macOS and Windows on x86_64 and arm64. When `fastgate --version` fails, ask the user before you install it, because a program installed for the account is theirs to choose.
+fastgate is one program, `fastgate`, for Linux, macOS and Windows on x86_64 and arm64.
 
 ## Install or update it
 

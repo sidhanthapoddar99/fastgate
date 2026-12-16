@@ -53,9 +53,13 @@ pub(crate) const SPEC: Spec = Spec {
 };
 
 /// How to teach a coding agent fastgate. Setup never edits an agent's own settings.
-const SKILL: &str = "To teach your coding agent fastgate, add the marketplace \
-sidhanthapoddar99/sids-plugin-marketplace and install fastgate from it in Claude Code or Codex, \
-or run `npx skills add sidhanthapoddar99/fastgate --skill fastgate` for Cursor, Gemini CLI and others.";
+fn skill() -> String {
+    use crate::commands::help::nudge::{MARKETPLACE, NPX};
+    format!(
+        "To teach your coding agent fastgate, add the marketplace {MARKETPLACE} and install \
+         fastgate from it in Claude Code or Codex, or run `{NPX}` for Cursor, Gemini CLI and others."
+    )
+}
 
 fn command() -> Command {
     Command::new("setup")
@@ -215,7 +219,7 @@ fn outcome(
                 .map(|f| f.display().to_string())
                 .collect::<Vec<_>>(),
         )
-        .field("skill", SKILL)
+        .field("skill", skill())
 }
 
 fn text(asked: How, shown: &[Shown], written: &[String], files: &[std::path::PathBuf]) -> String {
@@ -244,7 +248,7 @@ fn text(asked: How, shown: &[Shown], written: &[String], files: &[std::path::Pat
             out.push_str(&format!("in {}\n", names.join(" and ")));
         }
     }
-    out.push_str(SKILL);
+    out.push_str(&skill());
     out.push('\n');
     out
 }

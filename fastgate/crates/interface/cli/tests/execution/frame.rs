@@ -1,6 +1,6 @@
 //! The frame as a user meets it: help, typos, errors as text and as JSON, exit codes and panics.
 
-use crate::common::{Sample, code, stderr, stdout};
+use crate::common::{Sample, code, conforms, stderr, stdout, write_script};
 
 #[test]
 fn bare_fastgate_prints_the_short_help_and_exits_2() {
@@ -60,12 +60,83 @@ fn long_help_ends_with_the_agent_line_and_lists_exit_codes() {
     assert!(text.contains("Exit codes:\n  0 "), "{text}");
     assert!(text.contains("  70 "), "{text}");
     assert!(text.contains("Topics (fastgate help <topic>):"), "{text}");
-    let last = text
-        .lines()
-        .rev()
-        .find(|l| !l.is_empty())
-        .unwrap_or_default();
-    assert!(last.starts_with("Agent? Run fastgate --skill"), "{last}");
+    let lines: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+    let agent = lines
+        .iter()
+        .rposition(|l| l.starts_with("Agent? Run fastgate --skill"));
+    // Under a coding agent, the skill's line follows it as the last line.
+    assert!(agent.is_some_and(|at| lines.len() - at <= 2), "{text}");
+}
+
+/// `fastgate <args>` under a program named `agent`, which the kernel names by its file.
+fn under(s: &Sample, agent: &str, args: &[&str]) -> std::process::Output {
+    let program = s.home.path().join(agent);
+    write_script(&program, "#!/bin/sh\n\"$@\"\nexit $?\n");
+    let ours = s.command();
+    let vars = ours
+        .get_envs()
+        .filter_map(|(name, value)| Some((name, value?)));
+    let mut command = std::process::Command::new(program);
+    command
+        .arg(ours.get_program())
+        .args(args)
+        .env_clear()
+        .envs(vars);
+    let command = command.current_dir(s.dir.path());
+    command.output().expect("the agent runs")
+}
+
+/// The last line of the help itself, above the frame's `next:` line.
+fn last_line(out: &std::process::Output) -> String {
+    let text = stdout(out);
+    let mut lines = text.lines().rev().filter(|l| !l.starts_with("next: "));
+    lines.next().unwrap_or_default().to_owned()
+}
+
+#[test]
+fn root_help_tells_an_agent_to_install_the_skill_or_to_load_it() {
+    let s = Sample::new();
+    let out = under(&s, "claude", &["--help"]);
+    assert_eq!(code(&out), 0, "{}", stderr(&out));
+    let line = last_line(&out);
+    assert!(
+        line.starts_with("Claude Code lacks the fastgate skill. "),
+        "{line}"
+    );
+    let line = last_line(&under(&s, "codex", &["help"]));
+    assert!(
+        line.starts_with("Codex lacks the fastgate skill. "),
+        "{line}"
+    );
+    let skill = s.home.path().join(".claude/skills/fastgate");
+    std::fs::create_dir_all(&skill).expect("a skill folder");
+    std::fs::write(skill.join("SKILL.md"), "---\nname: fastgate\n---\n").expect("a skill");
+    for args in [&["--help"][..], &["help"]] {
+        let line = last_line(&under(&s, "claude", args));
+        assert!(
+            line.starts_with("Claude Code has the fastgate skill: "),
+            "{args:?}: {line}"
+        );
+    }
+    // The short help stays within one screen, and a command's own help is about that command.
+    for args in [&["-h"][..], &[], &["run", "--help"]] {
+        let page = stdout(&under(&s, "claude", args));
+        assert!(!page.contains("fastgate skill"), "{args:?}: {page}");
+    }
+}
+
+#[test]
+fn the_catalog_carries_the_line_as_one_field() {
+    let s = Sample::new();
+    for args in [&["help", "--json"][..], &["--help", "--json"]] {
+        let out = under(&s, "codex", args);
+        let doc: serde_json::Value = serde_json::from_slice(&out.stdout).expect("a document");
+        assert_eq!(doc["skill_hint"]["agent"], "Codex", "{doc:#}");
+        assert_eq!(doc["skill_hint"]["state"], "missing", "{doc:#}");
+        conforms(&s, &["help"], &doc);
+    }
+    let (entry, _) = s.json(&["help", "run"]);
+    assert!(entry.get("skill_hint").is_none(), "{entry:#}");
 }
 
 #[test]
@@ -234,6 +305,9 @@ fn a_closed_pipe_is_not_a_crash() {
     let mut child = Command::new(env!("CARGO_BIN_EXE_fastgate"))
         .args(["help", "--json"])
         .current_dir(s.dir.path())
+        .env("HOME", s.home.path())
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
         .env("FASTGATE_HOME", s.home.path())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
