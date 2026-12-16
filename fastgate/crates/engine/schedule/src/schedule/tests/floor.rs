@@ -14,7 +14,7 @@ const POLLY: Pace = Pace {
 const SETTLE_MS: u64 = 5_158;
 
 /// An 8-thread server with no CPU reserve, and `busy` threads of work outside any lease.
-fn server(busy: f64) -> (Machine, Budget) {
+pub(super) fn server(busy: f64) -> (Machine, Budget) {
     let mut m = Machine::fixed(8, 32 * GIB, 30 * GIB);
     m.busy_threads = busy;
     let limits = Limits {
@@ -26,7 +26,7 @@ fn server(busy: f64) -> (Machine, Budget) {
 }
 
 /// A suite of any width from one to eight threads, registered at `at`.
-fn lane(run: &str, at: u64, pace: Option<Pace>) -> Ticket {
+pub(super) fn lane(run: &str, at: u64, pace: Option<Pace>) -> Ticket {
     let mut t = Ticket::fixture(run, 8, 4 * GIB);
     t.ask.threads_min = 1;
     t.who.worktree = PathBuf::from(format!("/w/{run}"));
@@ -36,7 +36,7 @@ fn lane(run: &str, at: u64, pace: Option<Pace>) -> Ticket {
     t
 }
 
-fn plan_at(busy: f64, leases: &[Live], ts: Vec<Ticket>, now: u64) -> Plan {
+pub(super) fn plan_at(busy: f64, leases: &[Live], ts: Vec<Ticket>, now: u64) -> Plan {
     let (m, b) = server(busy);
     plan(&b, &m, leases, &keeping(&b, ts), now)
 }
