@@ -449,14 +449,14 @@ selection = "opt-in"
     }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(test)]
 mod start_time_tests {
     #[test]
     fn a_coordinator_that_cannot_name_itself_says_so_in_the_queues_words() {
         let diagnostic = super::no_start_time(&std::io::Error::other("unreadable"));
         assert_eq!(
             diagnostic.cause,
-            "/proc/self/stat could not be read: no start time"
+            "this process could not be read: unreadable"
         );
         assert_eq!(
             diagnostic.code.id,
