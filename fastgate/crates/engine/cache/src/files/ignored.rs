@@ -318,7 +318,10 @@ impl Where {
     }
 }
 
+/// The last part of `path`, also of one that ends in the slash that keeps an empty folder apart
+/// from a file of the same name.
 fn name(path: &str) -> &str {
+    let path = path.strip_suffix('/').unwrap_or(path);
     path.rsplit_once('/').map_or(path, |(_, name)| name)
 }
 

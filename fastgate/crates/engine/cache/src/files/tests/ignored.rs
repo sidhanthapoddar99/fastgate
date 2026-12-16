@@ -150,6 +150,29 @@ fn a_folder_without_a_file_that_counts_is_there_or_not() {
     assert_eq!(files(&rust), empty, "a folder with only noise is a folder");
 }
 
+/// Such as the `.benchmarks` folder a benchmark plugin leaves: the name to exclude is its own.
+#[test]
+fn an_empty_folder_a_run_made_is_left_out_by_the_name_it_is_told_by() {
+    let mut fixture = ignoring("dist/\n");
+    let files = fixture.look();
+    let was = of(&files, &all()).expect("read");
+    fs::create_dir_all(fixture.root.join("web/.benchmarks")).expect("a folder");
+    let now = of(&files, &all()).expect("read");
+    let moved = was.moved(&now);
+    assert_eq!(moved, names(&["web/.benchmarks/"]));
+    let line = now.line(&moved[0]);
+    assert_eq!(line, ".benchmarks");
+    fixture.exclude = [line].into();
+    let left_out = || ignored(&fixture, &all()).files();
+    let with = left_out();
+    fs::remove_dir(fixture.root.join("web/.benchmarks")).expect("removed");
+    assert_eq!(
+        left_out(),
+        with,
+        "the name it was told leaves the folder out"
+    );
+}
+
 #[test]
 fn an_ignored_credential_file_counts_unopened_until_its_name_is_excluded() {
     let mut fixture = ignoring(".env\n");
