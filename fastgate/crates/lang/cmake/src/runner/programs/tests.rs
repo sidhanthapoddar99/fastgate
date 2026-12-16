@@ -238,3 +238,35 @@ fn a_program_s_loader_is_read_from_its_first_bytes_and_else_from_the_whole_file(
     let gone = interpreter(&dir.path().join("gone")).expect_err("no program");
     assert!(gone.starts_with("its program cannot be read"), "{gone}");
 }
+
+#[test]
+fn the_shell_asks_the_loader_alike_with_and_without_variables() {
+    use super::loader::LIST;
+    let own = std::env::current_exe().expect("this test's program");
+    let loader = super::facts::interpreter(&own)
+        .expect("its headers")
+        .expect("a loader");
+    let own = own.display().to_string();
+    let ask = |words: &[&str]| {
+        let out = std::process::Command::new("/bin/sh")
+            .args(["-c", LIST, "sh", "/", &loader])
+            .args(words)
+            .output()
+            .expect("the shell");
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).expect("text")
+    };
+    let bare = ask(&["0", &own, "/no/such/program"]);
+    let set = ask(&["1", "FG_UNUSED=1", &own, "/no/such/program"]);
+    // The two differ only in the addresses the loader picked.
+    let said = read(&bare);
+    assert_eq!(said, read(&set));
+    assert!(
+        matches!(said.get(&own), Some(Ok(libraries)) if !libraries.is_empty()),
+        "{bare}"
+    );
+    assert!(
+        matches!(said.get("/no/such/program"), Some(Err(_))),
+        "{bare}"
+    );
+}
