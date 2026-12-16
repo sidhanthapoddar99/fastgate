@@ -20,7 +20,7 @@ fn the_checkout_goes_before_the_home_that_holds_it() {
     let (text, done) = redactor().apply(
         "/work/home/ana/code/app/src/lib.rs and /work/home/ana/notes, in /work/home/ana/code/app",
     );
-    assert_eq!(text, "src/lib.rs and ~/notes, in .");
+    assert_eq!(text, "src/lib.rs and ~/<path>, in .");
     assert_eq!(rules(&done), [("checkout", 2), ("home", 1)]);
 }
 
@@ -81,4 +81,51 @@ fn a_one_letter_name_or_root_folder_is_never_a_rule() {
     let (text, done) = r.apply("a b c");
     assert_eq!(text, "a b c");
     assert!(done.is_empty());
+}
+
+#[test]
+fn a_shorter_secret_never_leaves_the_rest_of_a_longer_one() {
+    let r = Redactor {
+        secrets: vec!["prod".into(), "prod_live_sk_9f8e7d6c".into()],
+        ..Redactor::default()
+    };
+    let (text, _) = r.apply("key prod_live_sk_9f8e7d6c and prod");
+    assert_eq!(text, "key [redacted] and [redacted]");
+}
+
+#[test]
+fn a_path_under_the_home_keeps_only_the_home_mark() {
+    let (text, done) = redactor().apply("saw /work/home/ana/clients/acme corp/x.txt, then ~");
+    assert_eq!(text, "saw ~/<path>, then ~");
+    assert_eq!(rules(&done), [("home", 1)]);
+}
+
+#[test]
+fn windows_paths_in_every_spelling_go() {
+    let r = Redactor {
+        checkouts: vec!["C:\\Users\\ana\\app".into()],
+        ..Redactor::default()
+    };
+    let (text, _) =
+        r.apply("C:\\Users\\ana\\app\\src\\a.rs C:/Users/q/f \\\\server\\share\\x \\\\?\\C:\\y");
+    assert_eq!(text, "src\\a.rs <path> <path> <path>");
+    let (json, _) = r.apply("\"C:\\\\Users\\\\ana\\\\app\\\\src\"");
+    assert_eq!(json, "\"src\"");
+}
+
+#[test]
+fn a_path_with_spaces_a_file_url_and_opt_go_whole() {
+    let (text, _) = Redactor::default().apply(
+        "at /var/tmp/Acme Corp/secret.db and more, file:///var/tmp/acme/s and /opt/acme-corp/run",
+    );
+    assert_eq!(text, "at <path> and more, file://<path> and <path>");
+}
+
+#[test]
+fn a_name_goes_inside_a_compound_name_too() {
+    let (text, _) = redactor().apply("app-api, app_core and ana-dev; banana and apple stay");
+    assert_eq!(
+        text,
+        "<project>-api, <project>_core and <user>-dev; banana and apple stay"
+    );
 }

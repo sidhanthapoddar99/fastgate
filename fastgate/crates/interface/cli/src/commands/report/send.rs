@@ -13,9 +13,12 @@ use std::path::{Path, PathBuf};
 /// The most characters GitHub takes in an issue's body.
 const BODY_LIMIT: usize = 65_536;
 
-/// How many encoded bytes of the report's own words a new-issue link carries; browsers and GitHub
-/// cut long links, so the link never holds the whole report.
-const LINK_SUMMARY: usize = 3_000;
+/// How many encoded bytes of the title the new-issue link holds.
+const LINK_TITLE: usize = 256;
+
+/// How many encoded bytes of the report's "What happened" section the link holds. With the title
+/// and the note, the link stays well under the length a browser or GitHub refuses.
+const LINK_SUMMARY: usize = 1_500;
 
 pub(super) const DOC: Doc = Doc {
     path: "report send",
@@ -81,7 +84,7 @@ pub(super) fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
             Ok(Answer::NotAsked) | Err(_) => return Err(not_confirmed()),
         }
     }
-    let url = gh::create(&report.title, &report.path).map_err(|words| {
+    let url = gh::create(&report.title, &report.text).map_err(|words| {
         Diagnostic::error(
             &cli_code::REPORT_NOT_SENT,
             format!("gh could not create the issue: {words}"),
@@ -179,21 +182,25 @@ fn outcome(
 
 /// A new-issue link with the title and the report's first words; the person pastes the rest.
 fn new_issue_link(report: &Report) -> String {
-    let rest = report
-        .text
-        .split_once('\n')
-        .map_or("", |(_, rest)| rest)
-        .trim();
-    let mut body = encode(rest, LINK_SUMMARY);
+    let mut body = encode(what_happened(&report.text), LINK_SUMMARY);
     body.push_str(&encode(
-        "\n\n(Shortened here: paste the full report.)\n",
+        "\n\n(Only the summary is here: paste the full report below it.)\n",
         usize::MAX,
     ));
     format!(
         "https://github.com/{}/issues/new?title={}&body={body}",
         gh::REPO,
-        encode(&report.title, usize::MAX),
+        encode(&report.title, LINK_TITLE),
     )
+}
+
+/// The text of the report's "What happened" section: the person's own words, redacted. The
+/// rest stays out of the link, because a link ends up in browser history and logs.
+fn what_happened(text: &str) -> &str {
+    let Some((_, after)) = text.split_once("\n## What happened\n") else {
+        return "";
+    };
+    after.split("\n## ").next().unwrap_or("").trim()
 }
 
 /// Percent-encodes every byte but the unreserved ones, so the link survives as one word, and

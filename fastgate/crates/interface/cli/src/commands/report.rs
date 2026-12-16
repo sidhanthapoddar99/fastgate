@@ -1,9 +1,11 @@
 //! `fastgate report draft` writes a redacted report about fastgate for the person to read, and
 //! sends nothing; `fastgate report send` sends exactly that file after their yes.
 
+mod config;
 mod draft;
 mod gh;
 mod redact;
+mod run;
 mod send;
 
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
@@ -81,4 +83,11 @@ fn text_arg(name: &'static str, value: &'static str, help: &'static str) -> Arg 
         .value_name(value)
         .required(true)
         .help(help)
+}
+
+/// What `uname <flag>` prints, trimmed, where the program runs; nothing elsewhere.
+fn uname(flag: &str) -> Option<String> {
+    let out = fastgate_base::launch::output(std::process::Command::new("uname").arg(flag)).ok()?;
+    let text = String::from_utf8(out.stdout).ok()?;
+    Some(text.trim().to_owned()).filter(|t| out.status.success() && !t.is_empty())
 }

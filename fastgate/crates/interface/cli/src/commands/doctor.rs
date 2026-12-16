@@ -73,11 +73,20 @@ fn command() -> Command {
         )
 }
 
-/// What doctor prints about the machine without a fix or a RAM proposal: write accounting, the
-/// disks and the isolation backend with what it can enforce.
-pub(crate) fn findings() -> Result<String, Failure> {
-    let disk = disk::Report::observe()?;
-    Ok(io_text(&io_accounting::Report::inspect()) + &disk.text() + &isolation_block().text())
+/// What doctor finds that a public report may carry: only fastgate's own words about write
+/// accounting and the isolation backend. The disk listing stays out, because it names every
+/// checkout on the machine, and so does a fix's preview, which names system files.
+pub(crate) fn findings() -> String {
+    let io = io_accounting::Report::inspect();
+    let mut text = format!("Write accounting: {}\n", io.source);
+    if let Some(reason) = &io.reason {
+        text.push_str(reason);
+        text.push('\n');
+    }
+    if io.proposal.is_some() {
+        text.push_str("A repair is offered: fastgate doctor --fix io-accounting\n");
+    }
+    text + &isolation_block().text()
 }
 
 fn io_text(report: &io_accounting::Report) -> String {

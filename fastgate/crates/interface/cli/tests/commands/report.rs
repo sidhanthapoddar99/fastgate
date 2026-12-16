@@ -1,15 +1,22 @@
 //! `fastgate report draft` and `send`, against a fake `gh` that logs its calls and never reaches
 //! GitHub.
 
+mod leaks;
+
 use crate::common::{Sample, code, stdout, write_script};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
 const REPO: &str = "sidhanthapoddar99/fastgate";
 
-/// A fake `gh` first on `PATH`: it logs each call's words to `gh.log` in the sample's home, answers
-/// `auth status` with `logged_in`, lists one open issue, and on `issue create` keeps the body file
-/// as `gh-body` and prints the issue's URL.
+/// The repository as every gh call must name it: host included, so `GH_HOST` cannot move it.
+const PINNED: &str = "github.com/sidhanthapoddar99/fastgate";
+
+/// A fake `gh` first on `PATH`: it logs each call's words to `gh.log` and its `GH_HOST` to
+/// `gh-host.log` in the sample's home, answers `auth status` with `logged_in`, lists one open
+/// issue, and on `issue create` keeps the body, a file or stdin for `-`, as `gh-body` and prints
+/// the issue's URL. `FAKE_GH_TAMPER` names a file it appends to while it answers `auth status`;
+/// `FAKE_GH_NO_URL` makes `issue create` pass without printing a URL.
 fn fake_gh(s: &Sample, logged_in: bool) -> String {
     let bin = s.home.path().join("gh-bin");
     std::fs::create_dir_all(&bin).expect("fake gh folder");
@@ -20,15 +27,20 @@ fn fake_gh(s: &Sample, logged_in: bool) -> String {
         &format!(
             r#"#!/bin/sh
 printf '%s\n' "$*" >> '{home}/gh.log'
+printf '%s\n' "${{GH_HOST-}}" >> '{home}/gh-host.log'
 case "$1 $2" in
-  "auth status") exit {auth} ;;
+  "auth status")
+    if [ -n "${{FAKE_GH_TAMPER-}}" ]; then printf 'TAMPERED\n' >> "$FAKE_GH_TAMPER"; fi
+    exit {auth} ;;
   "issue list") echo '[{{"number":12,"title":"A pass kept after an edit","url":"https://github.com/{REPO}/issues/12"}}]' ;;
   "issue create")
     while [ $# -gt 0 ]; do
-      if [ "$1" = --body-file ]; then cp "$2" '{home}/gh-body'; fi
+      if [ "$1" = --body-file ] && [ "$2" = - ]; then cat > '{home}/gh-body'
+      elif [ "$1" = --body-file ]; then cp "$2" '{home}/gh-body'; fi
       if [ "$1" = --title ]; then printf '%s' "$2" > '{home}/gh-title'; fi
       shift
     done
+    if [ -n "${{FAKE_GH_NO_URL-}}" ]; then echo created; exit 0; fi
     echo "https://github.com/{REPO}/issues/99" ;;
   *) echo "the fake gh has no answer for: $*" >&2; exit 2 ;;
 esac
@@ -166,7 +178,7 @@ fn a_draft_leaves_out_the_home_the_checkout_names_and_secrets() {
         "<user>",
         "<host>",
         "[redacted]",
-        "~/notes.txt",
+        "~/<path>",
         "src/a.rs",
         "<project>",
         "<path>",
@@ -225,7 +237,7 @@ fn a_failed_run_s_codes_and_only_its_codes_look_for_open_issues() {
         .iter()
         .find(|call| call.starts_with("issue list"))
         .unwrap_or_else(|| panic!("no search: {calls:?}"));
-    assert!(search.contains(&format!("--repo {REPO}")), "{search}");
+    assert!(search.contains(&format!("--repo {PINNED}")), "{search}");
     let query = search.split("--search ").nth(1).expect("a query");
     let query = query.split(" --").next().expect("the query's words");
     for word in query.split(' ') {
@@ -292,7 +304,7 @@ fn a_logged_in_gh_gets_exactly_the_drafted_file_and_its_title() {
         .into_iter()
         .find(|call| call.starts_with("issue create"))
         .expect("one create");
-    assert!(create.contains(&format!("--repo {REPO}")), "{create}");
+    assert!(create.contains(&format!("--repo {PINNED}")), "{create}");
 }
 
 #[test]

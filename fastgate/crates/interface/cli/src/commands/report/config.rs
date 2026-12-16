@@ -1,0 +1,91 @@
+//! The config part of a report: every key that is set, and a value only where it cannot be a
+//! credential. A command line, a path or a variable can hold a token or a client's name, and no
+//! rule finds those reliably, so their values stay out and only their shape is shown.
+
+use crate::frame::spec::Failure;
+use fastgate_workspace::config::Loaded;
+use serde_json::Value;
+use std::fmt::Write;
+
+/// The keys whose plain word values are shown: fastgate's own settings, not the project's text.
+const SHOWN: &[&str] = &[
+    "runner",
+    "tier",
+    "selection",
+    "cache-inputs",
+    "budget",
+    "timeout",
+    "memory",
+    "cpu",
+    "threads",
+    "reserve",
+    "ram-budget",
+];
+
+/// The set values, or the config's errors when it did not load.
+pub(super) fn text(loaded: &Result<Loaded, Failure>) -> String {
+    let loaded = match loaded {
+        Ok(loaded) => loaded,
+        Err(Failure(errors)) => {
+            let mut text = String::from("The config could not be read:\n");
+            for e in errors {
+                let _ = writeln!(text, "{} {}", e.code.id, super::run::first_line(&e.cause));
+            }
+            return text;
+        }
+    };
+    let mut text = String::new();
+    for row in fastgate_workspace::config::show::set_values(loaded) {
+        let _ = writeln!(text, "{} = {}", row.key, shown(&row.key, &row.value));
+    }
+    if text.is_empty() {
+        text.push_str("(nothing set)\n");
+    }
+    text
+}
+
+/// A number or a yes or no as it is; a plain word under one of [`SHOWN`]'s keys as it is; any
+/// other value as its kind only.
+fn shown(key: &str, value: &Value) -> String {
+    let leaf = key.rsplit('.').next().unwrap_or(key);
+    match value {
+        Value::Bool(_) | Value::Number(_) | Value::Null => value.to_string(),
+        Value::String(text) if SHOWN.contains(&leaf) && plain(text) => value.to_string(),
+        Value::String(_) => "(text, left out)".into(),
+        Value::Array(items) => format!("({} values, left out)", items.len()),
+        Value::Object(_) => "(a table, left out)".into(),
+    }
+}
+
+/// A short word of letters, digits and `.%:+-`, as a runner's name or an amount is.
+fn plain(text: &str) -> bool {
+    (1..=32).contains(&text.len())
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".%:+-".contains(c))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shown;
+    use serde_json::json;
+
+    #[test]
+    fn only_plain_settings_show_their_value() {
+        assert_eq!(shown("target.t.runner", &json!("command")), "\"command\"");
+        assert_eq!(shown("target.t.budget", &json!("45s")), "\"45s\"");
+        assert_eq!(shown("target.t.threads", &json!(2)), "2");
+        assert_eq!(
+            shown("target.t.command[0]", &json!("curl")),
+            "(text, left out)"
+        );
+        assert_eq!(
+            shown("target.t.runner", &json!("sh -c x")),
+            "(text, left out)"
+        );
+        assert_eq!(
+            shown("target.t.reads", &json!(["a", "b"])),
+            "(2 values, left out)"
+        );
+    }
+}

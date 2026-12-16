@@ -47,7 +47,8 @@ fn url_userinfo(authority: &str) -> Option<&str> {
     }
 }
 
-/// Masks URL passwords and each occurrence of the nonempty values, ordered longest first.
+/// Masks URL passwords and each occurrence of the nonempty values, in any order: where two
+/// values start at one place, the longest is masked.
 /// Preserves existing markers and covers overlapping secrets in one pass.
 pub fn mask_values(text: &str, values: &[impl AsRef<str>]) -> String {
     let mut passwords = url_password_ranges(text).peekable();
@@ -90,8 +91,10 @@ fn masked_len(tail: &str, values: &[impl AsRef<str>]) -> usize {
     let secret = values
         .iter()
         .map(AsRef::as_ref)
-        .find(|value| tail.starts_with(value))
-        .map_or(0, str::len);
+        .filter(|value| !value.is_empty() && tail.starts_with(value))
+        .map(str::len)
+        .max()
+        .unwrap_or(0);
     let marker = if tail.starts_with(MASK) {
         MASK.len()
     } else {
@@ -103,6 +106,15 @@ fn masked_len(tail: &str, values: &[impl AsRef<str>]) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_in_any_order_mask_the_longest_match() {
+        let values = ["prod", "prod_live_sk_9f8e7d6c"];
+        assert_eq!(
+            mask_values("key prod_live_sk_9f8e7d6c", &values),
+            "key [redacted]"
+        );
+    }
 
     #[test]
     fn url_passwords_mark_secrets() {

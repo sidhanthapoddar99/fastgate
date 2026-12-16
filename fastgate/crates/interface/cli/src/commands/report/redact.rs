@@ -4,7 +4,10 @@
 //! redaction. A name that is also a common word is still replaced, because a confusing word costs
 //! less than a leaked one.
 
+mod paths;
+
 use fastgate_workspace::config::secret;
+use paths::{Inside, folders};
 use serde::Serialize;
 use std::path::Path;
 
@@ -31,11 +34,6 @@ pub(super) struct Redactor {
     pub users: Vec<String>,
 }
 
-/// Absolute paths under these first folders are the system's own and say nothing about a person.
-const SYSTEM: [&str; 12] = [
-    "usr", "bin", "sbin", "lib", "lib32", "lib64", "etc", "proc", "sys", "dev", "opt", "nix",
-];
-
 impl Redactor {
     /// `text` with every rule applied, and the rules that replaced something.
     pub(super) fn apply(&self, text: &str) -> (String, Vec<Redaction>) {
@@ -47,86 +45,32 @@ impl Redactor {
             }
             out
         };
-        text = note("checkout", folders(&text, &self.checkouts, "", "."));
-        text = note("home", folders(&text, &self.homes, "~/", "~"));
-        text = note("path", paths(&text));
+        let home = Inside::Whole("~/<path>");
+        text = note(
+            "checkout",
+            folders(&text, &self.checkouts, Inside::Relative, "."),
+        );
+        text = note("home", folders(&text, &self.homes, home, "~"));
+        text = note("path", paths::paths(&text));
         text = note("project", words(&text, &self.projects, "<project>", false));
         text = note("host", words(&text, &self.hosts, "<host>", true));
         text = note("user", words(&text, &self.users, "<user>", false));
         (text, done)
     }
 
-    /// Secret values and URL passwords masked as the config view masks them.
+    /// Secret values and URL passwords masked as the config view masks them; where two secrets
+    /// start at one place, the longest is masked, so a short one never leaves a long one's rest.
     fn masked(&self, text: &str, done: &mut Vec<Redaction>) -> String {
-        let count = self
-            .secrets
-            .iter()
-            .map(|value| text.matches(value.as_str()).count())
-            .sum::<usize>()
-            + secret::url_passwords(text).count();
+        let out = secret::mask_values(text, &self.secrets);
+        let count = out.matches(secret::MASK).count() - text.matches(secret::MASK).count();
         if count > 0 {
             done.push(Redaction {
                 rule: "secret",
                 count,
             });
         }
-        secret::mask_values(text, &self.secrets)
+        out
     }
-}
-
-/// Each spelling of a folder, longest first: `<folder>/` becomes `inside`, and the folder alone
-/// becomes `itself`.
-fn folders(text: &str, spellings: &[String], inside: &str, itself: &str) -> (String, usize) {
-    let mut sorted: Vec<&String> = spellings.iter().filter(|s| s.len() > 1).collect();
-    sorted.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    let (mut text, mut count) = (text.to_owned(), 0);
-    for folder in sorted {
-        let bare = folder.trim_end_matches('/');
-        let (out, n) = replace_bounded(&text, &format!("{bare}/"), inside, path_edge, |_| true);
-        let (out, m) = replace_bounded(&out, bare, itself, path_edge, path_edge);
-        (text, count) = (out, count + n + m);
-    }
-    (text, count)
-}
-
-/// Every absolute path outside [`SYSTEM`], and every Windows drive path, becomes `<path>`.
-fn paths(text: &str) -> (String, usize) {
-    let (mut out, mut count, mut rest) = (String::with_capacity(text.len()), 0, text);
-    let mut before = None;
-    while let Some(c) = rest.chars().next() {
-        let starts = before.is_none_or(|b: char| b.is_whitespace() || "\"'(=:,[<`".contains(b));
-        let end = rest
-            .find(|c: char| c.is_whitespace() || "\"'),;]>`".contains(c))
-            .unwrap_or(rest.len());
-        let token = &rest[..end];
-        if starts && end > 0 && private_path(token) {
-            out.push_str("<path>");
-            count += 1;
-            before = Some('>');
-            rest = &rest[end..];
-            continue;
-        }
-        out.push(c);
-        before = Some(c);
-        rest = &rest[c.len_utf8()..];
-    }
-    (out, count)
-}
-
-fn private_path(token: &str) -> bool {
-    let drive = token.as_bytes();
-    if drive.len() > 3 && drive[0].is_ascii_alphabetic() && drive[1] == b':' && drive[2] == b'\\' {
-        return true;
-    }
-    let Some(inner) = token.strip_prefix('/') else {
-        return false;
-    };
-    // `//host/…` follows a URL's scheme; a bare `/` is not a path.
-    if inner.is_empty() || inner.starts_with('/') {
-        return false;
-    }
-    let first = inner.split('/').next().unwrap_or_default();
-    !SYSTEM.contains(&first) || inner.starts_with("dev/shm")
 }
 
 /// Each name, longest first, where it stands as a whole word, becomes `with`.
@@ -146,19 +90,16 @@ fn words(text: &str, names: &[String], with: &str, fold: bool) -> (String, usize
     (text, count)
 }
 
-/// A path ends where a character that cannot be part of one stands.
-fn path_edge(c: char) -> bool {
-    !(c.is_alphanumeric() || "-_./~".contains(c))
-}
-
-/// A name ends where a character that cannot be part of one stands.
+/// A name ends at any character but a letter or a digit, so it is found inside a compound name
+/// such as `acme-api` or `acme_core` too; longer names go first, so a name that holds a dash is
+/// still found whole.
 fn boundary(c: char) -> bool {
-    !(c.is_alphanumeric() || c == '_' || c == '-')
+    !c.is_alphanumeric()
 }
 
 /// `from` where the character before it passes `left` and the one after passes `right`, or the
 /// text starts or ends there.
-fn replace_bounded(
+pub(super) fn replace_bounded(
     text: &str,
     from: &str,
     with: &str,
@@ -212,36 +153,7 @@ fn replace_folded(text: &str, from: &str, with: &str) -> (String, usize) {
 
 /// The names and values on this machine that a report must not hold.
 pub(super) fn of_machine(checkout: Option<&Path>, projects: Vec<String>) -> Redactor {
-    let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
-    let mut homes: Vec<String> = ["HOME", "USERPROFILE"]
-        .iter()
-        .filter_map(|n| var(n))
-        .collect();
-    homes.extend(homes.clone().iter().filter_map(|h| canonical(Path::new(h))));
-    let mut users: Vec<String> = ["USER", "LOGNAME", "USERNAME"]
-        .iter()
-        .filter_map(|n| var(n))
-        .collect();
-    users.extend(homes.iter().filter_map(|h| {
-        Path::new(h)
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-    }));
-    let mut hosts: Vec<String> = ["HOSTNAME", "COMPUTERNAME"]
-        .iter()
-        .filter_map(|n| var(n))
-        .collect();
-    for file in ["/proc/sys/kernel/hostname", "/etc/hostname"] {
-        if let Ok(name) = std::fs::read_to_string(file) {
-            hosts.push(name.trim().to_owned());
-        }
-    }
-    let labels: Vec<String> = hosts
-        .iter()
-        .filter_map(|h| h.split('.').next())
-        .map(str::to_owned)
-        .collect();
-    hosts.extend(labels);
+    let homes = homes();
     let mut checkouts = Vec::new();
     if let Some(path) = checkout {
         checkouts.push(path.display().to_string());
@@ -250,11 +162,62 @@ pub(super) fn of_machine(checkout: Option<&Path>, projects: Vec<String>) -> Reda
     Redactor {
         secrets: secret_values(),
         checkouts,
+        users: users(&homes),
         homes,
         projects,
-        hosts: hosts.into_iter().filter(|h| !h.is_empty()).collect(),
-        users,
+        hosts: hosts(),
     }
+}
+
+fn var(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|v| !v.is_empty())
+}
+
+/// The account's home in each spelling: as set, and with links resolved.
+fn homes() -> Vec<String> {
+    let mut homes: Vec<String> = ["HOME", "USERPROFILE"]
+        .into_iter()
+        .filter_map(var)
+        .collect();
+    homes.extend(homes.clone().iter().filter_map(|h| canonical(Path::new(h))));
+    homes
+}
+
+/// The account's names: from the environment and the home folder's own name.
+fn users(homes: &[String]) -> Vec<String> {
+    let mut users: Vec<String> = ["USER", "LOGNAME", "USERNAME"]
+        .into_iter()
+        .filter_map(var)
+        .collect();
+    users.extend(homes.iter().filter_map(|h| {
+        Path::new(h)
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+    }));
+    users
+}
+
+/// The machine's names, each also without its domain: from the environment, the kernel's
+/// files on Linux, and `uname -n`, which macOS and the BSDs answer too.
+fn hosts() -> Vec<String> {
+    let mut hosts: Vec<String> = ["HOSTNAME", "COMPUTERNAME"]
+        .into_iter()
+        .filter_map(var)
+        .collect();
+    for file in ["/proc/sys/kernel/hostname", "/etc/hostname"] {
+        if let Ok(name) = std::fs::read_to_string(file) {
+            hosts.push(name.trim().to_owned());
+        }
+    }
+    hosts.extend(super::uname("-n"));
+    let labels: Vec<String> = hosts
+        .iter()
+        .filter_map(|h| h.split('.').next())
+        .map(str::to_owned)
+        .collect();
+    hosts.extend(labels);
+    hosts.retain(|h| !h.is_empty());
+    hosts
 }
 
 fn canonical(path: &Path) -> Option<String> {

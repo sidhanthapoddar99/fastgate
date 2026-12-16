@@ -7,7 +7,7 @@ use crate::frame::spec::{Doc, Example, Failure, Outcome};
 use crate::runview::retained::{History, Saved};
 use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::{Diagnostic, codes::cli as cli_code};
-use fastgate_store::Area;
+use fastgate_store::{Area, ProjectId};
 use fastgate_workspace::config::Loaded;
 use serde_json::Value;
 use std::fmt::Write;
@@ -77,9 +77,10 @@ pub(super) fn run(m: &ArgMatches) -> Result<Outcome, Failure> {
     let what = m.get_one::<String>("what").map_or("", String::as_str);
     let checkout = Checkout::read(m)?;
     let codes = checkout.saved.as_ref().map(codes_of).unwrap_or_default();
-    let body = document(title, what, &checkout, &codes)?;
-    let (text, redactions) = redact::of_machine(checkout.root(), checkout.projects()).apply(&body);
-    let path = write(&text, title)?;
+    let body = document(title, what, &checkout, &codes);
+    let (text, redactions) =
+        redact::of_machine(checkout.root.as_deref(), checkout.projects.clone()).apply(&body);
+    let path = write(&text)?;
     let reach = gh::reach();
     let similar = match reach {
         gh::Reach::LoggedIn => gh::similar(&codes),
@@ -109,15 +110,19 @@ fn one_line<'a>(m: &'a ArgMatches, name: &str) -> Result<&'a str, Failure> {
     Ok(text)
 }
 
-/// The checkout the report is about: its config and its run, or why its config could not be read.
+/// The checkout the report is about: its config and its run, or why its config could not be
+/// read, and where it is and what it is called, for the redaction.
 struct Checkout {
     loaded: Result<Loaded, Failure>,
     saved: Option<Saved>,
+    root: Option<PathBuf>,
+    projects: Vec<String>,
 }
 
 impl Checkout {
     /// A report about a config that does not load still holds that config's errors; only a
-    /// named run needs the config.
+    /// named run needs the config. Its place and names then come from the working folder's
+    /// repository, so the errors and `--what` still lose them.
     fn read(m: &ArgMatches) -> Result<Self, Failure> {
         let id = m.get_one::<String>("run");
         let loaded = crate::selection::load(m);
@@ -126,31 +131,19 @@ impl Checkout {
             (Err(_), None) => None,
             (Err(_), Some(_)) => return Err(loaded.err().unwrap_or(Failure(Vec::new()))),
         };
-        Ok(Self { loaded, saved })
-    }
-
-    fn root(&self) -> Option<&Path> {
-        self.loaded.as_ref().ok().map(|l| l.root.as_path())
-    }
-
-    /// Every spelling of the project's name: its folder, and its ID with and without the hex
-    /// part fastgate adds.
-    fn projects(&self) -> Vec<String> {
-        let Ok(loaded) = &self.loaded else {
-            return Vec::new();
+        let (root, projects) = match &loaded {
+            Ok(loaded) => (
+                Some(loaded.root.clone()),
+                names(&loaded.root, crate::runview::project_id(loaded).ok()),
+            ),
+            Err(_) => working_folder(),
         };
-        let mut names: Vec<String> = loaded
-            .root
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .into_iter()
-            .collect();
-        if let Ok(id) = crate::runview::project_id(loaded) {
-            let id = id.as_str().to_owned();
-            names.extend(id.rsplit_once('-').map(|(name, _)| name.to_owned()));
-            names.push(id);
-        }
-        names
+        Ok(Self {
+            loaded,
+            saved,
+            root,
+            projects,
+        })
     }
 
     fn warnings(&self) -> Vec<Diagnostic> {
@@ -158,6 +151,43 @@ impl Checkout {
             .as_ref()
             .map(|l| l.warnings.clone())
             .unwrap_or_default()
+    }
+}
+
+/// Every spelling of the project's name: its folder, and its ID with and without the hex part
+/// fastgate adds.
+fn names(root: &Path, id: Option<ProjectId>) -> Vec<String> {
+    let mut names: Vec<String> = root
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .into_iter()
+        .collect();
+    if let Some(id) = id {
+        let id = id.as_str().to_owned();
+        names.extend(id.rsplit_once('-').map(|(name, _)| name.to_owned()));
+        names.push(id);
+    }
+    names
+}
+
+/// The working folder's repository, or the folder itself outside one.
+fn working_folder() -> (Option<PathBuf>, Vec<String>) {
+    let Ok(cwd) = std::env::current_dir() else {
+        return (None, Vec::new());
+    };
+    match fastgate_workspace::git::Repo::open(&cwd) {
+        Ok(repo) => {
+            let id = repo
+                .common_dir()
+                .ok()
+                .map(|dir| ProjectId::from_git_common_dir(&dir));
+            let names = names(&repo.top, id);
+            (Some(repo.top), names)
+        }
+        Err(_) => {
+            let names = names(&cwd, None);
+            (Some(cwd), names)
+        }
     }
 }
 
@@ -200,12 +230,7 @@ fn collect_codes(value: &Value, codes: &mut Vec<String>) {
 }
 
 /// The report before redaction.
-fn document(
-    title: &str,
-    what: &str,
-    checkout: &Checkout,
-    codes: &[String],
-) -> Result<String, Failure> {
+fn document(title: &str, what: &str, checkout: &Checkout, codes: &[String]) -> String {
     let mut text = format!("# {title}\n\n## What happened\n\n{}\n\n", what.trim());
     text.push_str(&facts());
     text.push_str("\n## The run\n\n");
@@ -214,15 +239,15 @@ fn document(
             if !codes.is_empty() {
                 let _ = writeln!(text, "FG codes: {}\n", codes.join(", "));
             }
-            fenced(&mut text, &saved.text());
+            fenced(&mut text, &super::run::text(saved.report()));
         }
         None => text.push_str("No run was kept in this checkout.\n"),
     }
     text.push_str("\n## Doctor\n\n");
-    fenced(&mut text, &crate::commands::doctor::findings()?);
+    fenced(&mut text, &crate::commands::doctor::findings());
     text.push_str("\n## Config\n\n");
-    fenced(&mut text, &config(&checkout.loaded));
-    Ok(text)
+    fenced(&mut text, &super::config::text(&checkout.loaded));
+    text
 }
 
 /// fastgate's version and build, and the system it runs on.
@@ -242,43 +267,11 @@ fn facts() -> String {
 
 /// The kernel's release, where the system says it; a system that does not is left out.
 fn kernel() -> Option<String> {
-    let release = std::fs::read_to_string("/proc/sys/kernel/osrelease")
+    std::fs::read_to_string("/proc/sys/kernel/osrelease")
         .ok()
-        .or_else(|| {
-            let out = fastgate_base::launch::output(std::process::Command::new("uname").arg("-r"));
-            out.ok()
-                .filter(|o| o.status.success())
-                .and_then(|o| String::from_utf8(o.stdout).ok())
-        })?;
-    Some(release.trim().to_owned()).filter(|r| !r.is_empty())
-}
-
-/// The set config values with secrets masked, as `config show` lists them. A value under an
-/// `env` table is left out, because a variable's value may be private even when its name is not.
-fn config(loaded: &Result<Loaded, Failure>) -> String {
-    let loaded = match loaded {
-        Ok(loaded) => loaded,
-        Err(Failure(errors)) => {
-            let mut text = String::from("The config could not be read:\n");
-            for e in errors {
-                let _ = writeln!(text, "{} {}", e.code.id, e.cause);
-            }
-            return text;
-        }
-    };
-    let mut text = String::new();
-    for row in fastgate_workspace::config::show::set_values(loaded) {
-        let value = if row.key.split('.').any(|part| part == "env") {
-            Value::String("(left out)".into())
-        } else {
-            row.value
-        };
-        let _ = writeln!(text, "{} = {value}", row.key);
-    }
-    if text.is_empty() {
-        text.push_str("(nothing set)\n");
-    }
-    text
+        .map(|release| release.trim().to_owned())
+        .filter(|release| !release.is_empty())
+        .or_else(|| super::uname("-r"))
 }
 
 /// `body` inside a fence longer than any run of backticks it holds, so it cannot end the fence.
@@ -288,13 +281,15 @@ fn fenced(text: &mut String, body: &str) {
     let _ = writeln!(text, "{fence}text\n{}\n{fence}", body.trim_end());
 }
 
-/// Writes the report under a new name in the home's `reports/`, never over another.
-fn write(text: &str, title: &str) -> Result<PathBuf, Failure> {
+/// Writes the report under a new name in the home's `reports/`, never over another. The name
+/// comes from the redacted title, because the path is printed.
+fn write(text: &str) -> Result<PathBuf, Failure> {
     let home = fastgate_store::Home::open(&fastgate_store::locate()?)?;
     let folder = home.path(Area::Reports);
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
+    let title = text.lines().next().unwrap_or("").trim_start_matches("# ");
     let slug = slug(title);
     for n in 0.. {
         let suffix = if n == 0 {
