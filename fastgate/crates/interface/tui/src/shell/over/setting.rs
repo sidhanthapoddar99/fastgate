@@ -75,7 +75,19 @@ fn of_choice(t: &Theme, choice: &Choice, room: Room) -> Popup {
         title,
         lines,
         tags,
-        keys: keys(t, &["↑↓ move", "←→ in a row", "Enter choose", "Esc cancel"]),
+        keys: match choice.in_row() {
+            true => keys(
+                t,
+                &[
+                    "↑↓ select",
+                    "←→ change",
+                    "PgUp/PgDn faster",
+                    "Enter save",
+                    "Esc close",
+                ],
+            ),
+            false => keys(t, &["↑↓ select", "Enter save", "Esc close"]),
+        },
     }
 }
 

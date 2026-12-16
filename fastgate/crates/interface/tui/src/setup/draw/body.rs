@@ -29,14 +29,17 @@ pub(super) fn lines(
     scrolled(lines, tags, room)
 }
 
-/// A choice's page alone, as the live view shows it in a box of `width` and `room` rows.
+/// A choice's page without its title, as the live view shows it in a box of `width` and `room`
+/// rows that has the title on its edge.
 pub(crate) fn choice_page(
     choice: &Choice,
     theme: &Theme,
     width: usize,
     room: usize,
 ) -> (Vec<Line<'static>>, Vec<Option<usize>>) {
-    let (lines, tags) = self::choice(choice, theme, width);
+    let (mut lines, mut tags) = self::choice(choice, theme, width);
+    lines.remove(0);
+    tags.remove(0);
     scrolled(lines, tags, room)
 }
 
@@ -157,10 +160,12 @@ fn choice(
     };
     if !drawn.is_empty() {
         out.push(Line::default());
-        out.push(Line::from(vec![
-            Span::raw(MARGIN),
-            Span::styled(choice.shows.clone(), theme.style(Role::Dim)),
-        ]));
+        out.extend(wrap(&choice.shows, text_width).into_iter().map(|part| {
+            Line::from(vec![
+                Span::raw(MARGIN),
+                Span::styled(part, theme.style(Role::Dim)),
+            ])
+        }));
         out.extend(drawn);
     }
     tags.resize(out.len(), None);
@@ -203,6 +208,11 @@ fn options(choice: &Choice, theme: &Theme, width: usize) -> Vec<(Line<'static>, 
             spans.extend(marked(&part, says, theme));
             (Line::from(spans), row.shown)
         }));
+        // The row a person is on shows where its option stands between the first and the last.
+        if row.picked && row.shared {
+            let line = sketch::slider(choice, indent, column, theme);
+            out.extend(line.map(|line| (line, row.shown)));
+        }
     }
     out
 }

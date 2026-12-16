@@ -1,6 +1,6 @@
 //! The small drawings under a choice's options: a meter, sample lines, and the theme's colours.
 
-use super::super::form::{Kind, Lane, Meter, Sketch};
+use super::super::form::{Choice, Kind, Lane, Meter, Sketch};
 use super::{MARGIN, marked};
 use crate::theme::{Role, Theme};
 use ratatui::style::Modifier;
@@ -8,6 +8,8 @@ use ratatui::text::{Line, Span};
 
 /// The most cells a meter has; a whole of more units is scaled to it.
 const CELLS: u64 = 48;
+/// The most cells a slider's track has.
+const TRACK: usize = 32;
 
 pub(super) fn lines(sketch: &Sketch, theme: &Theme, width: usize) -> Vec<Line<'static>> {
     match sketch {
@@ -156,6 +158,31 @@ fn meter(meter: &Meter, theme: &Theme) -> Vec<Line<'static>> {
         ]),
         Line::from(key),
     ]
+}
+
+/// Where the picked option stands in its row: the first option, a knob on a track, the last.
+/// `None` where `room` cells are too few for a track that says something.
+pub(super) fn slider(
+    choice: &Choice,
+    indent: usize,
+    room: usize,
+    theme: &Theme,
+) -> Option<Line<'static>> {
+    let (first, last) = choice.row_of(choice.picked);
+    let (least, most) = (&choice.options[first].label, &choice.options[last].label);
+    let words = least.chars().count() + most.chars().count() + 4;
+    let track = room.checked_sub(words).filter(|n| *n >= 8)?.min(TRACK);
+    let steps = (last - first).max(1);
+    let at = ((choice.picked - first) * (track - 1) + steps / 2) / steps;
+    let dim = theme.style(Role::Dim);
+    Some(Line::from(vec![
+        Span::raw(" ".repeat(indent)),
+        Span::styled(format!("{least}  "), dim),
+        Span::styled("━".repeat(at), theme.style(Role::Accent)),
+        Span::styled("●", theme.style(Role::Accent)),
+        Span::styled("─".repeat(track - 1 - at), theme.rail()),
+        Span::styled(format!("  {most}"), dim),
+    ]))
 }
 
 /// Lines as a terminal would show them, behind a bar on the left.

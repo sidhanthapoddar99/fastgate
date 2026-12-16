@@ -2,6 +2,9 @@
 
 use crate::theme::Scheme;
 
+/// The options a leap passes in a shared row, such as 1 GiB in steps of 128 MiB.
+const LEAP: usize = 8;
+
 /// One option of a choice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Opt {
@@ -166,6 +169,16 @@ impl Choice {
         };
         true
     }
+
+    /// Several options on in the picked one's row, for a long one; `false` when it shares none.
+    pub(crate) fn leap_within(&mut self, right: bool) -> bool {
+        (0..LEAP).fold(false, |_, _| self.step_within(right))
+    }
+
+    /// Whether the picked option shares a row, so the left and right arrows move within it.
+    pub(crate) fn in_row(&self) -> bool {
+        self.options[self.picked].row.is_some()
+    }
 }
 
 /// A titled block of lines on the welcome or the last page. Text in backticks is drawn as a
@@ -222,6 +235,9 @@ pub enum Move {
     Left,
     /// The option to the right in a shared row; elsewhere the next page.
     Right,
+    /// Several options to the left or the right in a shared row; elsewhere nothing.
+    Less,
+    More,
     /// This choice back to its recommended option; on the review page, every choice.
     Recommended,
     /// The option at this index on the open choice's page, as a click picks it; on a shared row,
@@ -281,10 +297,7 @@ impl Form {
     /// Whether the picked option shares a row, so the left and right arrows move within it.
     pub fn in_row(&self) -> bool {
         match self.page {
-            Page::Choice(at) => {
-                let choice = &self.choices[at];
-                choice.options[choice.picked].row.is_some()
-            }
+            Page::Choice(at) => self.choices[at].in_row(),
             _ => false,
         }
     }
@@ -323,6 +336,9 @@ impl Form {
             }
             (Page::Choice(at), Move::Left | Move::Right)
                 if self.choices[at].step_within(asked == Move::Right) => {}
+            (Page::Choice(at), Move::Less | Move::More) => {
+                self.choices[at].leap_within(asked == Move::More);
+            }
             (Page::Choice(at), Move::Recommended) => {
                 let choice = &mut self.choices[at];
                 choice.picked = choice.recommended;

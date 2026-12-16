@@ -26,8 +26,8 @@ pub(in crate::commands::setup) fn passes() -> Def {
         ..offer(
             "off",
             None,
-            "⚠ No stored passes: every run builds and tests again, so fastgate saves no time. \
-             The same as `--no-cache` on every run; a project that sets its own `reuse` keeps it.",
+            "⚠ Every run builds and tests again, as with `--no-cache`, so fastgate saves no \
+             time. A project that sets its own `reuse` keeps it.",
             Some(chart(None)),
         )
     };
@@ -36,30 +36,23 @@ pub(in crate::commands::setup) fn passes() -> Def {
             name: "manual".to_owned(),
             entry: n * STEP == KEEPS_A_WEEK,
         }),
-        ..option(n * STEP, "Set by hand, in steps of 128 MiB.")
+        ..option(n * STEP, "In steps of 128 MiB.")
     });
     Def {
         spot: global("retention", "max-pass-bytes"),
         title: "Stored passes, and their room per project",
         short: "Passes",
-        helps: "When nothing a test reads has changed, fastgate answers with the pass it stored \
-                instead of running the test again, in every worktree. Each project gets this \
-                much disk for them, and `fastgate cache prune --apply` removes the oldest passes \
-                above it. The same room holds for every project on this machine."
+        helps: "When nothing a test reads has changed, fastgate answers with the pass it stored, \
+                in every worktree, instead of running the test again. Each project on this \
+                machine gets this much disk for its passes, and `fastgate cache prune --apply` \
+                removes the oldest ones above it."
             .to_owned(),
-        shows: "How long a run takes, in an example project whose first run takes a minute"
-            .to_owned(),
+        shows: "How long a run takes, in an example project".to_owned(),
         options: [
             off,
-            option(
-                KEEPS_A_DAY,
-                "Keeps yesterday's branches; older ones run again.",
-            ),
+            option(KEEPS_A_DAY, "Keeps yesterday's branches."),
             option(KEEPS_A_WEEK, "Keeps a week of branches and worktrees."),
-            option(
-                KEEPS_A_MONTH,
-                "For a large project or many worktrees: a month of branches stays.",
-            ),
+            option(KEEPS_A_MONTH, "Keeps a month of them; for a large project."),
         ]
         .into_iter()
         .chain(manual)
@@ -106,8 +99,8 @@ fn chart(room: Option<u64>) -> Sketch {
     let full = || vec![part(Kind::Build, 400), part(Kind::Test, 200)];
     let answered = || vec![part(Kind::Test, 3)];
     let back = |label: &str, keeps: u64| match room {
-        Some(mib) if mib >= keeps => lane(label, answered(), "0.3 s: its passes are still stored"),
-        Some(_) => lane(label, full(), "60 s: its passes were removed for room"),
+        Some(mib) if mib >= keeps => lane(label, answered(), "0.3 s: still stored"),
+        Some(_) => lane(label, full(), "60 s: removed for room"),
         None => lane(label, full(), "60 s"),
     };
     let (nothing, edit) = match room {
@@ -116,19 +109,19 @@ fn chart(room: Option<u64>) -> Sketch {
             lane(
                 "Small edit",
                 vec![part(Kind::Build, 40), part(Kind::Test, 10)],
-                "5 s: only what the edit reaches",
+                "5 s: what it reaches",
             ),
         ),
         None => (
             lane(
                 "Nothing changed",
                 vec![part(Kind::Build, 10), part(Kind::Test, 200)],
-                "21 s: every test runs again",
+                "21 s: all tests run",
             ),
             lane(
                 "Small edit",
                 vec![part(Kind::Build, 40), part(Kind::Test, 200)],
-                "24 s: every test runs again",
+                "24 s: all tests run",
             ),
         ),
     };

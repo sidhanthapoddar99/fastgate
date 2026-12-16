@@ -90,6 +90,8 @@ fn mapped(code: KeyCode, modifiers: KeyModifiers) -> Option<Move> {
         KeyCode::Backspace | KeyCode::BackTab | KeyCode::Char('b') => Move::Back,
         KeyCode::Right | KeyCode::Char('l' | 'd') => Move::Right,
         KeyCode::Left | KeyCode::Char('h' | 'a') => Move::Left,
+        KeyCode::PageUp => Move::More,
+        KeyCode::PageDown => Move::Less,
         KeyCode::Char('r') => Move::Recommended,
         KeyCode::Esc | KeyCode::Char('q') => Move::Leave,
         _ => return None,

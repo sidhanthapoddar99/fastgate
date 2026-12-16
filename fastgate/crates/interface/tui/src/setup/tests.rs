@@ -323,3 +323,33 @@ fn a_click_on_a_step_goes_there_and_a_click_on_an_option_picks_it() {
     assert_eq!(at(off, 50), Some(Move::Pick(0)));
     assert_eq!(at(0, 0), None, "the head takes no click");
 }
+
+#[test]
+fn a_shared_row_shows_where_its_option_stands_and_leaps_stop_at_its_ends() {
+    let mut room = choice("room", &["off"], 0, 0);
+    room.options.extend((1..=20).map(|n| Opt {
+        label: format!("{n} GiB"),
+        says: "By hand.".to_owned(),
+        sketch: None,
+        row: Some(Row {
+            name: "manual".to_owned(),
+            entry: n == 1,
+        }),
+        warns: false,
+    }));
+    let mut form = Form::new(vec![room]);
+    form.step(Move::More);
+    assert_eq!(form.choices[0].picked, 0, "no amount to leap in");
+    form.step(Move::Down);
+    let first = format!("1 GiB  ●{}  20 GiB", "─".repeat(31));
+    assert!(shown(&form, 100, 30).contains(&first));
+    form.step(Move::More);
+    assert_eq!(form.choices[0].picked_label(), "9 GiB");
+    for _ in 0..3 {
+        form.step(Move::More);
+    }
+    let last = format!("1 GiB  {}●  20 GiB", "━".repeat(31));
+    assert!(shown(&form, 100, 30).contains(&last));
+    form.step(Move::Less);
+    assert_eq!(form.choices[0].picked_label(), "12 GiB");
+}

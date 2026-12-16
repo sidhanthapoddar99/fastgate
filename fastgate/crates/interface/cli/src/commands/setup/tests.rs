@@ -7,6 +7,8 @@ use fastgate_tui::setup::Move;
 use fastgate_workspace::config::edit::Setting;
 use fastgate_workspace::config::load_global;
 
+mod sample;
+
 const EVERYTHING: Machine = Machine {
     cleans_builds: true,
     ram_gib: Some(4),

@@ -5,7 +5,7 @@
  │ 1 ●3  │
  │ 2     │ ╭ Version ──╮ ╭ Abilities ─────╮ ╭ Settings ───╮ ╭ Machines ───────╮▐
  │ 3 ✗2  │ │ 0.1.230   │ │ 4 of 5 on      │ │ 2 set here  │ │ none            │▐
- │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ of 17       │ │ runs stay here  │▐
+ │ 4     │ │ 1 older   │ │ ! 1 can be on  │ │ of 16       │ │ runs stay here  │▐
  │ 5     │ ╰───────────╯ ╰────────────────╯ ╰─────────────╯ ╰─────────────────╯▐
  │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮▐
  │ 7     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
@@ -30,7 +30,7 @@
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ Version ─────────────╮ ╭ Abilities ──────────────╮ ╭ Settings ─────╮ ╭ Machines ────────────╮▐
  │ Errors        ✗2 3 │ │ 0.1.230              │ │ 4 of 5 on               │ │ 2 set here    │ │ none                 │▐
- │                    │ │ 1 older this week    │ │ ! 1 can be turned on    │ │ of 17         │ │ runs stay here       │▐
+ │                    │ │ 1 older this week    │ │ ! 1 can be turned on    │ │ of 16         │ │ runs stay here       │▐
  │ Speed            4 │ ╰──────────────────────╯ ╰─────────────────────────╯ ╰───────────────╯ ╰──────────────────────╯▐
  │ Disk             5 │ ╭ General ────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Analytics        6 │ │ SETTING                                        HERE            RECOMMENDED    IN FORCE, FR… │▐
@@ -48,7 +48,7 @@
  │ Help             ? │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ Integrations     · │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────╮
  │                    │ │ Cores tests may use                            24 cores (75%)  ✓ recommended  90%  global   │
- │ Machine            │ │ ram.budget                                     ·                              unset         │
+ │ Machine            │ │ Rust builds in memory                          off             ✓ recommended  unset         │
  │ Processor      72% │ ╰─────────────────────────────────────────────────────────────────────────────────────────────╯
  │ ━━━━━━━━━━╸━━╸──── │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────╮
  │ 18.8/23.1/32       │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter w… │
@@ -60,7 +60,7 @@
  │ Writes    212 MB/s │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────╮
  │                    │ │ Stored passes, and their room per project      512 MiB         ✓ recommended  …B  default   │
  │ fastgate slot-3    │ │ Clean old Rust builds: after how many days     2 days          ✓ recommended                │
- │ ○ this project     │ │ Clean old Rust builds: copies of each crate …  4               ✓ recommended                │
+ │ ○ this project     │ │ Clean old Rust builds: copies of each crate …  8 copies        ✓ recommended                │
  ╰────────────────────╯ │ clean-old-builds                               2                              2  global     │
 
  ↑↓ select  Enter change  / find  c copy                                                              ? explain  q quit
@@ -71,7 +71,7 @@
  │ Now           ●3 1 │
  │ Runs             2 │ ╭ Version ──────────────────────────╮ ╭ Abilities ───────────────────╮ ╭ Settings ────────────────╮ ╭ Other machines ─────────────────╮▐
  │ Errors        ✗2 3 │ │ 0.1.230                           │ │ 4 of 5 on                    │ │ 2 set here               │ │ none                            │▐
- │                    │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 17 it can set         │ │ runs stay on this one           │▐
+ │                    │ │ 1 older one ran this week         │ │ ! 1 can be turned on         │ │ of 16 it can set         │ │ runs stay on this one           │▐
  │ Speed            4 │ ╰───────────────────────────────────╯ ╰──────────────────────────────╯ ╰──────────────────────────╯ ╰─────────────────────────────────╯▐
  │ Disk             5 │ ╭ General ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
  │ Analytics        6 │ │ SETTING                                                  HERE            RECOMMENDED    IN FORCE, FROM                              │▐
@@ -89,7 +89,7 @@
  │ Help             ? │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │ Integrations     · │ ╭ Resources ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
  │                    │ │ Cores tests may use                                      24 cores (75%)  ✓ recommended  90%  global                                 │▐
- │                    │ │ ram.budget                                               ·                              unset                                       │▐
+ │                    │ │ Rust builds in memory                                    off             ✓ recommended  unset                                       │▐
  │                    │ ╰─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯▐
  │                    │ ╭ Abilities ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮▐
  │                    │ │ ! off      Bytes a run is writing right now      systemd does not share the disk counter with your user                             │▐
@@ -101,7 +101,7 @@
  │ Processor      72% │ ╭ Storage ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
  │ ━━━━━━━━━━╸━━╸──── │ │ Stored passes, and their room per project                512 MiB         ✓ recommended  512 MiB  default                            │
  │ 18.8/23.1/32       │ │ Clean old Rust builds: after how many days               2 days          ✓ recommended                                              │
- │                    │ │ Clean old Rust builds: copies of each crate always kept  4               ✓ recommended                                              │
+ │                    │ │ Clean old Rust builds: copies of each crate always kept  8 copies        ✓ recommended                                              │
  │ Memory         65% │ │ clean-old-builds                                         2                              2  global                                   │
  │ ━━━━━━━━━━━╸────── │ │ cache.env-mode                                           ·                              strict  default                             │
  │ 18.6/41.3/64.0 GiB │ │ log.keep                                                 100                            100  global                                 │
@@ -161,7 +161,7 @@
  │ 1 ?   │
  │ 2     │ ╭ Version ──╮ ╭ Abilities ──╮ ╭ Settings ───╮ ╭ Machines ──────────╮▐
  │ 3 ?   │ │ 0.1.230   │ │ unknown     │ │ 2 set here  │ │ none               │▐
- │ 4     │ │ unknown   │ │ unknown     │ │ of 17       │ │ runs stay here     │▐
+ │ 4     │ │ unknown   │ │ unknown     │ │ of 16       │ │ runs stay here     │▐
  │ 5     │ ╰───────────╯ ╰─────────────╯ ╰─────────────╯ ╰────────────────────╯▐
  │ 6     │ ╭ General ─────────────────────────────────────────────────────────╮
  │ 7     │ │ SETTING                 HERE            RECOMMENDED    IN FORCE… │
@@ -270,6 +270,47 @@
  ╰───────╯
 
  Esc close                                                       ? help  q quit
+=== The room for passes set by hand, 120 by 40 ===
+  ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
+
+ ╭────────────────────╮  Global   What may fastgate use on this machine?         ~/projects/fastgate/.worktrees/slot-3
+ │ Now           ●3 1 │
+ │ Runs             2 │ ╭ Version ─────────────╮ ╭ Abilities ──────────────╮ ╭ Settings ─────╮ ╭ Machines ────────────╮
+ │ Errors        ✗2 3 │ │ 0.1.230              │ │ 4 of 5 on               │ │ 2 set here    │ │ none                 │
+ │                    │ │ 1 older╭ Setup · Stored passes, and their room per project ───────────────────────╮re       │
+ │ Speed            4 │ ╰────────│   When nothing a test reads has changed, fastgate answers with the       │─────────╯
+ │ Disk             5 │ ╭ Storage│   pass it stored instead of running the test again, in every worktree.   │─────────╮
+ │ Analytics        6 │ │▌Stored │   Each project gets this much disk for them, and fastgate cache prune    │efault   │
+ │ Improve          7 │ ╰────────│   --apply removes the oldest passes above it. The same room holds for    │─────────╯
+ │                    │          │   every project on this machine.                                         │
+ │ Remote CI        · │          │                                                                          │
+ │ Slop guard       · │          │     ○ off                   ⚠ No stored passes: every run builds and     │
+ │                    │          │                             tests again, so fastgate saves no time. The  │
+ │ Settings           │          │                             same as --no-cache on every run; a           │
+ │ In force         8 │          │                             project that sets its own reuse keeps it.    │
+ │▌Global        !1 9 │          │     ○ 256 MiB               Keeps yesterday's branches; older ones run   │
+ │ Project          · │          │                             again.                                       │
+ │ Project local    · │          │     ○ 512 MiB  recommended  Keeps a week of branches and worktrees.      │
+ │                    │          │     ○ 2 GiB                 For a large project or many worktrees: a     │
+ │ Help             ? │          │                             month of branches stays.                     │
+ │ Integrations     · │          │   › ● manual                ‹ 1.5 GiB › Set by hand, in steps of 128     │
+ │                    │          │                             MiB.                                         │
+ │ Machine            │          │                             128 MiB  ━━●───────────────────────  16 GiB  │
+ │ Processor      72% │          │                                                                          │
+ │ ━━━━━━━━━━╸━━╸──── │          │   How long a run takes, in an example project whose first run takes a m… │
+ │ 18.8/23.1/32       │          │     First run            ▆▆▆▆▆▆▆▆▆▆  60 s                                │
+ │                    │          │     Nothing changed      ▆           0.3 s                               │
+ │ Memory         65% │          │     Small edit           ▆▆          5 s: only what the edit reaches     │
+ │ ━━━━━━━━━━━╸────── │          │     Yesterday's branch   ▆           0.3 s: its passes are still stored  │
+ │ 18.6/41.3/64.0 GiB │          │     Last week's branch   ▆           0.3 s: its passes are still stored  │
+ │                    │          │                                                                          │
+ │ Writes    212 MB/s │          │ ↑↓ select   ←→ change   PgUp/PgDn faster   Enter save   Esc close        │
+ │                    │          ╰──────────────────────────────────────────────────────────────────────────╯
+ │ fastgate slot-3    │
+ │ ○ this project     │
+ ╰────────────────────╯
+
+ ↑↓ pick  Enter save  Esc close                                                                          ? help  q quit
 === The project's own, 120 by 40 ===
   ◆ fastgate  0.1.230                                           read just now  ·  dev-desktop     Sat 12 Dec  14:32:07
 

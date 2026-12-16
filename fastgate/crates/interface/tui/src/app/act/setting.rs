@@ -188,9 +188,13 @@ pub(super) fn edit_by(editor: &mut Editor, by: By) {
     }
 }
 
-/// The pick moved as the arrows ask: a row at a time, or to the first or the last option.
+/// The pick moved as the arrows ask: a row at a time, or to the first or the last option. In a
+/// row that options share, a screen up or down is several options more or less.
 pub(super) fn pick_by(choice: &mut Choice, by: By) {
     match by {
+        By::Screens(n) if choice.in_row() => {
+            choice.leap_within(n < 0);
+        }
         By::Rows(n) | By::Screens(n) => {
             for _ in 0..n.unsigned_abs() {
                 choice.step_row(n > 0);

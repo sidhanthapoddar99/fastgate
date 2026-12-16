@@ -146,6 +146,7 @@ fn keys(form: &Form, theme: &Theme) -> Line<'static> {
         Page::Choice(_) if form.in_row() => &[
             ("↑ ↓", "pick"),
             ("← →", "change"),
+            ("PgUp PgDn", "faster"),
             ("Enter", "next"),
             ("Backspace", "back"),
             ("r", "recommended"),

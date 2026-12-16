@@ -11,6 +11,8 @@ use ratatui::crossterm::event::{MouseButton, MouseEventKind};
 const THEME: &str = "choice:theme";
 /// The row of the cores' choice.
 const CORES: &str = "choice:reserve.cpu";
+/// The row of the stored passes' choice.
+const PASSES: &str = "choice:retention.max-pass-bytes";
 
 fn click(stage: &mut Stage, at: (u16, u16)) {
     stage.mouse(MouseEventKind::Down(MouseButton::Left), at);
@@ -53,7 +55,7 @@ fn every_choice_of_setup_is_a_row_with_its_pick_and_the_recommended_one() {
         ("Clean old Rust builds: after how many days", "2 days"),
         (
             "Clean old Rust builds: copies of each crate always kept",
-            "4",
+            "8 copies",
         ),
     ] {
         let row = line(&shown, title);
@@ -111,6 +113,46 @@ fn left_and_right_move_within_a_shared_row() {
     );
     stage.press("right");
     assert_eq!(picked(&mut stage), Some(last));
+}
+
+#[test]
+fn the_room_for_passes_is_set_by_hand_on_a_slider_with_the_chart_under_it() {
+    let size = (160, 60);
+    let mut stage = at_row(story(), PASSES, "enter", size);
+    let open = stage.screen(size.0, size.1);
+    let title = "Stored passes, and their room per project";
+    let box_titles = open
+        .lines()
+        .filter(|l| l.contains(&format!("Setup · {title}")));
+    assert_eq!(box_titles.count(), 1, "{open}");
+    for said in ["○ manual", "First run", "Last month's branch", "Enter save"] {
+        assert!(open.contains(said), "{said}\n{open}");
+    }
+    assert!(
+        !open.contains("←→ change"),
+        "no amount to change yet\n{open}"
+    );
+    // Off the presets onto the manual row, which starts on the recommended room.
+    stage.press("down down");
+    let manual = stage.screen(size.0, size.1);
+    assert!(
+        line(&manual, "● manual").contains("‹ 512 MiB ›"),
+        "{manual}"
+    );
+    let track = line(&manual, "128 MiB  ");
+    assert!(track.contains('●') && track.contains("16 GiB"), "{manual}");
+    assert!(manual.contains("←→ change"), "{manual}");
+    // One step is 128 MiB, and a leap is 1 GiB.
+    stage.press("right");
+    assert!(stage.screen(size.0, size.1).contains("‹ 640 MiB ›"));
+    stage.press("pgup pgup pgdn");
+    assert!(stage.screen(size.0, size.1).contains("‹ 1.625 GiB ›"));
+    stage.press("enter");
+    let shown = stage.screen(size.0, size.1);
+    assert!(
+        shown.contains(&format!("{title}: 1.625 GiB, saved in")),
+        "{shown}"
+    );
 }
 
 #[test]
