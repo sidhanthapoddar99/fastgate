@@ -53,7 +53,7 @@ use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant, SystemTime},
 };
@@ -180,7 +180,6 @@ struct Pending {
     watch: Option<Result<fastgate_reuse::watch::Watch, String>>,
     /// Stable ignored reads checked beside the compiler's own extra inputs.
     observed: Vec<InputStamp>,
-    outputs: boundary::StartingOutputs,
     attempt: Attempt,
     key: VerdictKey,
     /// The key of the same target built with its group, when the build folder decides which of the
@@ -501,7 +500,7 @@ impl<'a> Run<'a> {
     fn publish(
         &mut self,
         target: &TargetReport,
-        mut pending: Pending,
+        pending: Pending,
         after: Snapshot,
     ) -> Result<&'static str, Unkeyable> {
         if proof::built_other_than_keyed(
@@ -515,19 +514,20 @@ impl<'a> Run<'a> {
         // A tool can supply its own verified results alongside fresh ones.
         // A target that omitted work altogether is checked separately below.
         let pass = self.proved_pass(target);
-        let mut outputs = fastgate_cache::declared::Outputs {
-            known: pending
-                .outputs
-                .known
-                .take()
-                .unwrap_or_else(|| self.store.rewrites(&target.name)),
-            ..Default::default()
-        };
+        let mut outputs = fastgate_cache::declared::Outputs::default();
         let unchanged = pending.before.verify_unchanged(&after, Some(&mut outputs));
-        outputs.written.append(&mut pending.outputs.rewritten);
-        if outputs.written != outputs.known {
-            self.store.keep_rewrites(&target.name, &outputs.written);
-        }
+        let unchanged = unchanged.map_err(|why| {
+            let declaration = outputs.put_back.as_deref();
+            let declaration = declaration.and_then(|path| self.rewrites_line(path));
+            match declaration {
+                Some(lines) => Unkeyable(format!(
+                    "{}. If `{}` writes it, commit these lines in its config:\n[target.{}]\n{lines}\n\
+                     Only add this if this target is the only writer of the file during its run",
+                    why.0, target.name, target.name
+                )),
+                None => why,
+            }
+        });
         if target.status == TargetStatus::Passed && target.rested() > 0 {
             return Ok("so no pass of the whole target is stored or checked");
         }
@@ -614,6 +614,17 @@ impl<'a> Run<'a> {
             return Ok("the pass could not be stored");
         }
         Ok("the report did not prove a complete zero-retry pass")
+    }
+
+    /// The `rewrites` line that declares the file at `path`, relative to the checkout's top, when
+    /// it lies in the project's folder, where the line's paths begin.
+    fn rewrites_line(&self, path: &Path) -> Option<String> {
+        let own = path.strip_prefix(&self.place.repo.prefix).ok()?;
+        let own = fastgate_base::path::slashes(own)?;
+        Some(format!(
+            "rewrites = [{}]",
+            serde_json::to_string(&own).ok()?
+        ))
     }
 
     /// Says which ignored file keeps `target` from ever reusing a pass, when the run before wrote

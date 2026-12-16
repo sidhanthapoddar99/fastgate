@@ -94,6 +94,7 @@ impl M {
                 tier: Default::default(),
                 reaches: names(&format!("target.{name}.reaches"), reaches),
                 reads: reads.iter().map(|g| pat(g)).collect(),
+                rewrites: Vec::new(),
                 covered_by: names(&format!("target.{name}.covered-by"), covered_by),
                 follows: Vec::new(),
                 description: None,

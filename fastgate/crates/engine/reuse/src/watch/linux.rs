@@ -65,12 +65,7 @@ impl Watch {
         &self.shallow
     }
 
-    pub fn observe(
-        root: &Path,
-        paths: &[String],
-        ignored: &[PathBuf],
-        before: &mut dyn FnMut(&Path, u64),
-    ) -> Result<Self, String> {
+    pub fn observe(root: &Path, paths: &[String], ignored: &[PathBuf]) -> Result<Self, String> {
         if paths.len() > MAX_PATHS || fastgate_base::forbidden(root) {
             return Err("cannot watch this boundary list".into());
         }
@@ -103,16 +98,11 @@ impl Watch {
                 }
             }
             if path.is_dir() {
-                watch.add_tree(&path, name, before)?;
+                watch.add_tree(&path, name)?;
             } else if ignored
                 .binary_search_by(|p| p.as_path().cmp(Path::new(name)))
                 .is_ok()
             {
-                if let Ok(meta) = path.symlink_metadata()
-                    && meta.is_file()
-                {
-                    before(&path, meta.len());
-                }
                 watch.output(&path, name, false)?;
             } else {
                 watch.add(&path, false, name)?;
@@ -190,11 +180,9 @@ impl Watch {
             .order
             .into_inner()
             .map_err(|_| "could not verify file order")?;
-        let (generated, rewritten) = order.outputs();
         Ok(Reads {
             paths: opened,
-            generated,
-            rewritten,
+            generated: order.generated(),
         })
     }
 

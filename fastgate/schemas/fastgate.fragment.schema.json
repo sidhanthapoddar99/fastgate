@@ -1317,6 +1317,14 @@
           "description": "Globs of paths that select this target whatever their owner, even when a rule ignores them.",
           "default": []
         },
+        "rewrites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Exact project-relative files that the target writes again during its run, from its keyed\ninputs, such as a fixture that a test edits and puts back. Each one is an input, counted by\nits content at the start also where Git ignores it, and an edit to it selects the target.\nA fresh run whose file ends as it started keeps its pass. Only add a file when this target\nis the only writer of the file during its run. Like the boundaries, it must be committed.",
+          "default": []
+        },
         "covered-by": {
           "type": "array",
           "items": {
@@ -1985,6 +1993,14 @@
             "type": "string"
           },
           "description": "Globs of paths that select this target whatever their owner, even when a rule ignores them.",
+          "default": []
+        },
+        "rewrites": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Exact project-relative files that the target writes again during its run, from its keyed\ninputs, such as a fixture that a test edits and puts back. Each one is an input, counted by\nits content at the start also where Git ignores it, and an edit to it selects the target.\nA fresh run whose file ends as it started keeps its pass. Only add a file when this target\nis the only writer of the file during its run. Like the boundaries, it must be committed.",
           "default": []
         },
         "covered-by": {

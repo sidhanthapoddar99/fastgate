@@ -522,7 +522,6 @@ impl<'a> Run<'a> {
             pending: Pending {
                 watch: None,
                 observed: Vec::new(),
-                outputs: Default::default(),
                 attempt,
                 key,
                 grouped,

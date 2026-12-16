@@ -451,6 +451,7 @@ mod tests {
                 glob: "web/**".into(),
                 source: source.clone(),
             }],
+            rewrites: Vec::new(),
             covered_by: Vec::new(),
             follows: Vec::new(),
             description: None,

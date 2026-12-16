@@ -27,6 +27,7 @@ paths = ["apps/packages/agent-protocol/**"]
 
 [boundary.web]
 paths = ["apps/web/**"]
+rewrites = ["apps/web/fixtures/snapshot.json"]
 
 [general]
 min-version = "0.1.0"
@@ -174,6 +175,7 @@ selection = "default"
 tier = "heavy"
 reaches = ["agent-protocol"]
 reads = ["apps/packages/web-shared/api/fixtures/project-events.json"]
+rewrites = ["apps/platform-api/tests/fixtures/state.json"]
 covered-by = []
 description = "the API's integration suite"
 junit = true

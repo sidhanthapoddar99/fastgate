@@ -140,8 +140,8 @@ impl RunInputs {
         self.stamps.dedup();
     }
 
-    /// A hit needs two equal inventories. Publication also records rewrites and
-    /// tolerates newly produced ignored files under the original input key.
+    /// A hit needs two equal inventories. Publication tolerates newly produced ignored files under
+    /// the original input key, and a declared file that the run wrote with what it held.
     pub fn verify_verdict_unchanged(
         &self,
         after: &Self,

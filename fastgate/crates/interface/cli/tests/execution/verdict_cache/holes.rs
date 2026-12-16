@@ -200,38 +200,6 @@ fn a_run_says_which_ignored_file_keeps_it_from_reusing_a_pass() {
     assert_eq!(told(&project.reused("the same build")), None);
 }
 
-/// Such as a test of a file watcher, which edits a fixture and puts it back.
-#[test]
-fn a_suite_that_writes_a_file_again_each_run_keeps_its_pass_from_the_second_on() {
-    let project = Project::command(COMMAND);
-    let same = |project: &Project| {
-        project.write("data/input.txt", "two");
-        project.write("data/input.txt", "one");
-    };
-    project.write("data/input.txt", "one");
-    let report = project.run_held(same);
-    assert!(
-        why(&report).contains("holds what it held before"),
-        "{report}"
-    );
-    let report = project.run_held(same);
-    assert!(why(&report).contains("was stored"), "{report}");
-    let before = project.ran();
-    project.run_in(project.root());
-    assert_eq!(project.ran(), before, "nothing changed");
-
-    // Another content is an edit, and a run that left the file alone starts the count again.
-    project.write("data/more.txt", "one");
-    let report = project.run_held(|project| project.write("data/input.txt", "two"));
-    assert!(
-        why(&report).contains("changed during the command"),
-        "{report}"
-    );
-    project.write("data/input.txt", "one");
-    let report = project.run_held(same);
-    assert!(!why(&report).contains("was stored"), "{report}");
-}
-
 #[test]
 fn a_script_that_picks_its_tests_runs_fresh_and_one_that_asks_git_follows_its_answer() {
     let project = Project::command(&words("'make', 'unit'"));

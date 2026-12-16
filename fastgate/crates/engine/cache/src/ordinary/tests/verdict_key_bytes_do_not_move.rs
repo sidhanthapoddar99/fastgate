@@ -8,10 +8,10 @@ use std::os::unix::fs::PermissionsExt;
 const CASE_KEY: [u8; 32] = *b"fastgate pinned verdict key 0001";
 
 /// The selector of [`pinned_key`] with its settings.
-const SELECTOR: &str = "ee714e67247ed237b1f89d9dde294e38bebb9399fb9c365a9b076ace53756d3a";
+const SELECTOR: &str = "650d2f7aa21131422f030bfd46fa5e08eb67c7dda4401cd21292c7a444d70da6";
 
 /// The selector of [`pinned_key`] with empty settings.
-const PLAIN_SELECTOR: &str = "86c7620deca413cb1974efc8b09359989fd1af7bb3dddf2874086eaa8fd91891";
+const PLAIN_SELECTOR: &str = "f37109eca07b83326e2f23159cc0bb58e8a4c7d9cb9191e498e7671a7f401f80";
 
 /// The parts of [`pinned_key`] with its settings.
 const PARTS: [(&str, &str); 11] = [
@@ -161,4 +161,36 @@ fn after_a_failure() {
     store.remember_failure(&failed, "run-1");
     store.since_failure(&mut key, &failed);
     assert_eq!(key.selector, format!("{SELECTOR} since run-1"));
+}
+
+/// The selector that [`pinned_key`] with its settings had under the last format. Every pass stored
+/// then rests on rules that no longer hold, so it misses once.
+const LAST_FORMAT_SELECTOR: &str =
+    "ee714e67247ed237b1f89d9dde294e38bebb9399fb9c365a9b076ace53756d3a";
+
+#[test]
+fn a_pass_of_the_last_format_is_not_found() {
+    let fixture = Fixture::with_case_key(CASE_KEY);
+    let store = &fixture.store;
+    let root = fixture.root.path();
+    let key = pinned_key(store, b"{\"build\":{}}");
+    let mut last = key.clone();
+    last.selector = LAST_FORMAT_SELECTOR.into();
+    let pass = VerdictPass {
+        origin: "last".into(),
+        counts: counts(),
+        cases: store.verdict_cases(["case"]),
+    };
+    let attempt = attempt(store, root, "unit:core", &last);
+    store
+        .remember_verdict(root, &attempt, &last, pass, Vec::new())
+        .unwrap();
+    let found = |key: &VerdictKey| {
+        let lookup =
+            store.lookup_verdict(root, "unit:core", key, &Stamps::default(), SampleRate(0));
+        let (_, found) = lookup.into_attempt().unwrap();
+        matches!(found, Lookup::Hit(_))
+    };
+    assert!(found(&last), "the pass of the last format is stored");
+    assert!(!found(&key), "and this format does not find it");
 }

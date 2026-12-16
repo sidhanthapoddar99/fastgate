@@ -29,7 +29,7 @@ fastgate can reuse a successful test when the declared inputs, build facts and s
    | FG2048 or a watch could not run | See § What counts as a change. Check the path and the platform before retrying |
    | `x` appeared during the command, or changed during the command | Write `x` to a temporary folder. Or, if no test reads `x`, add it to `.gitignore` and to `[cache] exclude` |
    | the ignored `x` changed during the command | Add the name the message gives to `[cache] exclude`, if no test reads it |
-   | `x` was written during the command and holds what it held before | Run once more. When the next run writes `x` too, its pass is stored |
+   | `x` was written during the command and holds what it held before | If this target alone writes `x` during its run, commit `rewrites = ["x"]` in its table, as the message prints it (§ Files a run writes). Otherwise keep other programs away from `x` while the tests run |
    | the target always runs, because `docker` has a state that no file shows | Name the images in `container-images`, if § Containers allows it |
    | the images in `container-images` are not all known | The message ends with the command that failed. Start Docker, or pull the image. A first run that pulls it stores no pass, the next one does |
    | the target always runs, because `ssh` or `kubectl` has a state that no file shows | Leave it. fastgate cannot see that state, so it runs the target each time |
@@ -73,13 +73,31 @@ Review the paths against the code, test fixtures and build scripts. For reuse, G
 
 On Linux fastgate watches omitted paths while an eligible test runs. If a test reads a stable file ignored by Git or the default filters, fastgate adds the path and content digest to the pass. A later run checks these files before reuse. An edit, deletion or unreadable file forces a fresh run. Observation only adds checks. It never removes a declared input or selects a target for `--changed`.
 
-If a producer finishes writing an ignored file before the first read, the pass checks the final contents. A rewrite after a read must leave exactly the same bytes. On fresh runs only, fastgate takes starting digests of previously rewritten ignored inputs and up to 512 ignored files totaling at most 8 MiB. If it lacks a starting digest for a rewrite, it stores no pass and remembers the path to check next time. A read during a write, a lost watch or an overflow prevents storage. An ordinary file read outside the boundary still prevents storage. FG2048 explains which inputs were added or why the pass was lost. Opens from other processes can count too. During parallel runs each target keeps its own key. A read inside any concurrent lane can come from a sibling worker, so only reads outside the combined lanes veto a pass. Run one target alone to check cross-lane reads. A quiet watch cannot certify a declaration. Metadata checks and attempts to open missing files can go unseen.
+If a producer finishes writing an ignored file before the first read, the pass checks the final contents. A file that is read and then written during the run stores no pass, because the bytes at the end cannot show what the test read in between. Declare such a file in `rewrites` (§ Files a run writes), which makes it part of the key, or leave it out with `[cache] exclude` if no test reads it. A read during a write, a lost watch or an overflow prevents storage. An ordinary file read outside the boundary still prevents storage. FG2048 explains which inputs were added or why the pass was lost. Opens from other processes can count too. During parallel runs each target keeps its own key. A read inside any concurrent lane can come from a sibling worker, so only reads outside the combined lanes veto a pass. Run one target alone to check cross-lane reads. A quiet watch cannot certify a declaration. Metadata checks and attempts to open missing files can go unseen.
 
 Linux watches inside small ignored folders up to 5,000 files and 256 MiB. A larger tree gets a direct-child watch and a warning (FG2051). Fastgate can still reuse a pass there. Include deeper inputs explicitly. Tool caches and editor state are outside this watch. A command that selects tests from a cache, such as `pytest --lf` or `pytest --ff`, cannot provide a reusable pass.
 
 A pass is independent of the machine grant. If a test depends on granted resources, pin them in the project or disable reuse for that target.
 
 On macOS and Windows, fastgate relies on the committed declarations without watching file opens. FG2052 appears on the first reuse per checkout, in `check` and in `why` for a cached target. A missing declaration can cause a stale pass. Set `warnings.runtime-watch = false` to suppress this notice.
+
+### Files a run writes
+
+A file that changes during a run stores no pass, even when it ends with the bytes it started with, because another program can write it and put it back while a test reads it. Repetition proves nothing: that looks the same on every run. When the target itself writes a file again on each run, such as a test of a file watcher that edits a fixture and puts it back, say so in the committed config:
+
+```toml
+[target.watcher]
+boundary = "app"
+runner = "command"
+command = ["sh", "test.sh"]
+rewrites = ["data/input.txt"]
+```
+
+- Each entry is one exact file, relative to the project root: no globs, no absolute path, no `..`. Set on a boundary, it holds for every target of that boundary; a target's own `rewrites` replaces its boundary's.
+- It promises that this target is the only writer of the file during its run, and that it writes the file from its keyed inputs. Only add it then.
+- The file is an input, counted by its content at the start, whether Git tracks it, ignores it, or the default filters skip it. An edit to it selects the target and changes the key.
+- After a fresh run, the file may have been written if its kind, mode and bytes at the end equal those at the start. Other bytes at the end store no pass, and the next run starts from them. A reuse still needs the file unchanged between its two looks.
+- It must be committed, like the boundaries and `reads`, and it is part of the key.
 
 Choose the fix that describes the dependency. A shared fixture belongs in a boundary's `paths`. For a default-ignored input inside those paths, use `include`. For a single consumer, use `reads` even outside the boundary. Disabling `warnings.ignored-read` hides the diagnostic. The same inputs and checks still apply.
 
@@ -344,7 +362,7 @@ A reused pass can be wrong when one of these decides the result. Give such a tar
 |---|---|---|
 | FG6036, exit 3 | a file of a reused target changed while the other targets ran | Run again. The pass is deleted, so the next run starts the target. If each run writes the file and no test reads it, name it in `[cache] exclude` |
 | FG6037, warning | a fresh run gave another result than the stored pass | Trust the fresh result. Fix the flaky test, or find what decides it in § What fastgate does not see |
-| FG6038, warning | an ignored file changed while the target ran, as it did in the run before | Add the name the warning gives to `[cache] exclude`, if no test reads it |
+| FG6038, warning | an ignored file that was there when the target started changed while it ran | Add the name the warning gives to `[cache] exclude`, if no test reads it |
 
 - In about one run in a hundred, fastgate runs one reused target again and compares the two results. On a difference it deletes every stored pass of the target. After a second difference within 30 days, the target reuses nothing for 30 days.
 - A target that fails loses its pass for the same files, also under `--no-cache`, `--filter` or `--case`.

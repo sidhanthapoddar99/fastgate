@@ -388,6 +388,7 @@ fn target_of(
         tier: def.tier.unwrap_or(default_tier),
         reaches: names(&def.reaches, faults),
         reads: patterns(&def.reads, faults),
+        rewrites: patterns(&def.rewrites, faults),
         covered_by: names(&def.covered_by, faults),
         follows: if def.rung != Rung::Test && def.follows.is_empty() {
             names(def.boundary.as_slice(), faults)

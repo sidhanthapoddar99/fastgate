@@ -1,0 +1,178 @@
+//! Files that a run writes again during its run. Equal bytes at the end prove nothing alone,
+//! because another program can change such a file and put it back while a test reads it. Only a
+//! committed `rewrites` line says that the target is the file's one writer.
+
+use super::whole::{COMMAND, NOTE, Project, why};
+use crate::common::{commit, document};
+use serde_json::Value;
+use std::fs;
+
+/// The script of a command that writes `data/input.txt` again with the bytes it holds.
+const REWRITES: &str = "kept=$(cat data/input.txt); printf '%s' \"$kept\" > data/input.txt\n";
+
+/// A run that must start the test, store no pass and say that the file holds what it held.
+#[track_caller]
+fn put_back_unstored(report: &Value) {
+    assert!(
+        why(report).contains("holds what it held before"),
+        "{report}"
+    );
+    assert!(!why(report).contains("was stored"), "{report}");
+    assert!(
+        why(report).contains("[target.t]\nrewrites = [\"data/input.txt\"]"),
+        "{report}"
+    );
+}
+
+/// Such as a test of a file watcher, which edits a fixture and puts it back. Repetition proves
+/// nothing: an outside edit and its undo look the same on each run.
+#[test]
+fn a_suite_that_writes_an_undeclared_file_again_stores_no_pass_on_any_run() {
+    let project = Project::command(COMMAND);
+    let same = |project: &Project| {
+        project.write("data/input.txt", "two");
+        project.write("data/input.txt", "one");
+    };
+    for _ in 0..3 {
+        let before = project.ran();
+        let report = project.run_held(same);
+        assert_eq!(project.ran(), before + 1, "{report}");
+        put_back_unstored(&report);
+    }
+    project.fresh("no run stored a pass");
+
+    let project = Project::command(COMMAND);
+    project.write("note", &format!("{NOTE}{REWRITES}"));
+    commit(project.root(), "a suite that writes its input again");
+    for _ in 0..3 {
+        let report = project.fresh("the suite writes the file on each run");
+        put_back_unstored(&report);
+    }
+}
+
+/// The committed config says that the target writes the file, so the bytes at its end answer for
+/// it, and the bytes at its start stay in the key.
+#[test]
+fn a_suite_that_writes_a_declared_file_again_keeps_its_pass_from_the_first_run() {
+    let declared = [
+        format!("{COMMAND}rewrites = ['data/input.txt']\n"),
+        format!(
+            "[boundary.fixture]\npaths = ['**']\nrewrites = ['data/input.txt']\n{}",
+            COMMAND.replace("[target.t]\n", "[target.t]\nboundary = 'fixture'\n")
+        ),
+    ];
+    for config in declared {
+        let project = Project::command(&config);
+        project.write("note", &format!("{NOTE}{REWRITES}"));
+        commit(project.root(), "a suite that writes its input again");
+        let report = project.fresh_once("the first run");
+        assert!(why(&report).contains("was stored"), "{config}: {report}");
+        project.write("data/input.txt", "two");
+        project.fresh_once("an edit between runs");
+        project.write("data/input.txt", "four");
+        let report = project.run_held(|project| project.write("data/input.txt", "three"));
+        assert!(
+            why(&report).contains("`data/input.txt` changed during the command"),
+            "{report}"
+        );
+        project.fresh_once("the run before ended with other bytes");
+    }
+}
+
+/// Adding the line changes the key, and taking it out again finds the pass of before.
+#[test]
+fn a_rewrites_line_is_part_of_the_key_and_must_be_committed() {
+    let project = Project::command(COMMAND);
+    project.fresh_once("the first run");
+    let declared = format!("{COMMAND}rewrites = ['data/input.txt']\n");
+    project.configure(&declared);
+    project.fresh_once("the declaration");
+    project.configure(COMMAND);
+    project.reused("the config of the first run");
+
+    project.write(
+        "fastgate.local.toml",
+        "[target.t]\nrewrites = ['data/input.txt']\n",
+    );
+    for _ in 0..2 {
+        let report = project.fresh("a declaration that no commit holds");
+        assert!(why(&report).contains("commit"), "{report}");
+    }
+}
+
+/// An outside writer that puts an included ignored file back looks the same on every run.
+#[test]
+fn an_included_ignored_file_put_back_on_each_run_stores_no_pass() {
+    let project = Project::command(&format!("include = ['dist/**']\n{COMMAND}"));
+    project.write(".gitignore", "dist/\n");
+    project.write("dist/app.js", "one");
+    commit(project.root(), "what is ignored");
+    project.fresh_once("the first run");
+    project.write("data/input.txt", "two");
+    for _ in 0..3 {
+        let before = project.ran();
+        let report = project.run_held(|project| {
+            project.write("dist/app.js", "two");
+            project.write("dist/app.js", "one");
+        });
+        assert_eq!(project.ran(), before + 1, "{report}");
+        assert!(why(&report).contains("`dist/app.js`"), "{report}");
+        assert!(!why(&report).contains("was stored"), "{report}");
+    }
+    project.fresh("no run stored a pass");
+}
+
+/// A test that reads an ignored file twice, while another program writes other bytes there
+/// between the reads and puts the first ones back after them. The pass holds only for the other
+/// bytes, which the file no longer holds.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_omitted_ignored_file_changed_and_put_back_between_two_reads_stores_no_pass() {
+    let script = "set -eu\necho run >> 'GIT/ran'\ntest \"$(cat data/notes.md)\" = A\n\
+                  if [ -e 'GIT/hold' ]; then : > 'GIT/ready'\n\
+                  while [ ! -e 'GIT/release' ]; do sleep 0.05; done; fi\n\
+                  seen=$(cat data/notes.md)\n\
+                  if [ -e 'GIT/hold' ]; then : > 'GIT/read'\n\
+                  while [ ! -e 'GIT/restored' ]; do sleep 0.05; done; fi\n\
+                  test \"$seen\" = B\n";
+    let lane = "[boundary.fixture]\npaths = ['note']\n";
+    for boundary in ["", lane] {
+        let config = COMMAND.replace("[target.t]\n", "[target.t]\nboundary = 'fixture'\n");
+        let config = match boundary {
+            "" => COMMAND.to_owned(),
+            lane => format!("{lane}{config}"),
+        };
+        let project = Project::command(&config);
+        project.write(".gitignore", "/target\n/data/notes.md\n");
+        project.write("data/notes.md", "A");
+        project.write("note", script);
+        commit(project.root(), "a test that reads an ignored file twice");
+        let report = project.run_held(|project| {
+            project.write("data/notes.md", "B");
+            project.write(".git/release", "");
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(60);
+            while !project.git.join("read").is_file() {
+                assert!(
+                    std::time::Instant::now() < until,
+                    "the second read never came"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            project.write("data/notes.md", "A");
+            project.write(".git/restored", "");
+        });
+        assert!(!why(&report).contains("was stored"), "{boundary}: {report}");
+        for mark in ["read", "restored"] {
+            fs::remove_file(project.git.join(mark)).expect("removed");
+        }
+        let before = project.ran();
+        let out = project
+            .sample
+            .kept_command()
+            .args(["run", "--json", "t"])
+            .output();
+        let (report, exit) = document(&out.expect("the binary runs"));
+        assert_eq!(project.ran(), before + 1, "{boundary}: {report}");
+        assert_eq!(exit, 1, "{boundary}: {report}");
+    }
+}

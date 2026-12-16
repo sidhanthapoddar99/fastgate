@@ -2,8 +2,6 @@
 //! the declared inputs or change which targets an edit selects.
 
 mod observed;
-mod starting;
-pub(super) use starting::StartingOutputs;
 
 use super::{Pending, Run, snapshot::Snapshot};
 use crate::session::TargetReport;
@@ -59,15 +57,18 @@ impl Contracts {
             let scopes = ["boundary", "include", "ignore"]
                 .iter()
                 .any(|key| layer.tree.at(&[key]).is_some());
-            let assigns = ["boundary", "reads"]
+            let assigns = ["boundary", "reads", "rewrites"]
                 .iter()
                 .any(|key| layer.tree.at(&["target", target, key]).is_some());
             let excludes = layer.tree.at(&["cache", "exclude"]).is_some();
             if !scopes && !assigns && !excludes && layer.file.as_ref() != Some(&loaded.file) {
                 continue;
             }
-            let why =
-                || Unkeyable("boundary paths and reads must be committed in the project".into());
+            let why = || {
+                Unkeyable(
+                    "boundary paths, reads and rewrites must be committed in the project".into(),
+                )
+            };
             let path = layer.file.as_ref().ok_or_else(why)?;
             let own = path.strip_prefix(&loaded.root).map_err(|_| why())?;
             let relative = fastgate_base::path::slashes(own).ok_or_else(why)?;
@@ -172,17 +173,7 @@ impl Run<'_> {
                 .inputs
                 .whole()
                 .map_or(&[][..], |whole| whole.uncovered());
-            if !ignored.is_empty() {
-                pending
-                    .outputs
-                    .prior(root, ignored, self.store.rewrites(target));
-            }
-            pending.watch = Some(fastgate_reuse::watch::Watch::observe(
-                root,
-                &names,
-                ignored,
-                &mut |path, size| pending.outputs.sample(root, path, size),
-            ));
+            pending.watch = Some(fastgate_reuse::watch::Watch::observe(root, &names, ignored));
         }
     }
 
@@ -278,16 +269,7 @@ impl Run<'_> {
             opened.paths.retain(|path| !covered.contains(path));
             self.stamp_observed(target, pending, opened, ended)
         });
-        pending.outputs.files.clear();
         let why = result.err()?;
-        if !pending.outputs.rewritten.is_empty() {
-            let mut hints = pending.outputs.known.take().unwrap_or_default();
-            let previous = hints.len();
-            hints.append(&mut pending.outputs.rewritten);
-            if hints.len() != previous {
-                self.store.keep_rewrites(&target.name, &hints);
-            }
-        }
         let dropped = self.store.forget_verdicts(&target.name);
         let why = match dropped {
             Ok(()) => format!("{why}. No pass kept for `{}`", target.name),

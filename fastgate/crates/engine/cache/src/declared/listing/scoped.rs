@@ -52,7 +52,7 @@ impl<'a> Listing<'a> {
         let units = covered_units(place.compiled, &targets);
         let model = place.compiled.model();
         let reads = units.iter().filter_map(|name| model.targets.get(*name));
-        let reads: Vec<_> = reads.flat_map(|unit| unit.reads.iter().cloned()).collect();
+        let reads: Vec<_> = reads.flat_map(|unit| unit.inputs().cloned()).collect();
         let scopes = Scopes::new(Path::new(&place.repo.prefix), targets, project, &reads)?;
         let files = Files::look_with(
             &place.repo,

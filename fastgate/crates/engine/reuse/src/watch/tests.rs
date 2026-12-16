@@ -278,7 +278,7 @@ fn only_peer_opens_during_a_build_are_exempt() {
 }
 
 #[test]
-fn output_order_survives_a_checkpoint_and_records_a_second_write() {
+fn output_order_survives_a_checkpoint_and_a_write_after_a_read_proves_nothing() {
     let dir = fixture();
     let root = dir.path();
     let path = root.join(GUIDE);
@@ -288,16 +288,29 @@ fn output_order_survives_a_checkpoint_and_records_a_second_write() {
         watch.begin_build();
         fs::read(&path).unwrap();
         if rewrite {
-            fs::write(&path, "again").unwrap();
-            let reads = watch.reads().unwrap();
-            assert!(reads.rewritten.contains(&path));
-            assert!(!reads.generated.contains(&path));
+            fs::write(&path, "generated").unwrap();
+            let why = watch.reads().unwrap_err();
+            assert!(why.contains(GUIDE) && why.contains("after a read"), "{why}");
         } else {
             let reads = watch.reads().unwrap();
             assert!(reads.generated.contains(&path));
             assert!(reads.paths.contains(&path));
         }
     }
+}
+
+/// The same bytes at the end do not show what a test read between its reads.
+#[test]
+fn an_ignored_input_read_then_written_with_its_bytes_is_never_proved() {
+    let dir = fixture();
+    let root = dir.path();
+    let path = root.join(GUIDE);
+    let watch = Watch::start(root, &["docs".into()]).unwrap();
+    fs::read(&path).unwrap();
+    fs::write(&path, "new").unwrap();
+    fs::read(&path).unwrap();
+    fs::write(&path, "old").unwrap();
+    assert!(watch.reads().unwrap_err().contains(GUIDE));
 }
 
 #[test]

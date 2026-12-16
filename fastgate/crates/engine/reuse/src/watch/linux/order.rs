@@ -1,5 +1,6 @@
-//! A completed write before every read can supply the final bytes. A prior
-//! read needs the same starting digest. Keep the order across build checkpoints.
+//! A completed write before every read can supply the final bytes. A write after a read cannot:
+//! equal bytes at the end do not show what was read in between. Keep the order across build
+//! checkpoints.
 
 use rustix::fs::inotify::{ReadFlags, WatchFlags};
 use std::collections::{BTreeMap, BTreeSet};
@@ -14,7 +15,6 @@ enum State {
     Written,
     Input,
     Generated,
-    Rewritten,
 }
 
 pub(super) fn flags() -> WatchFlags {
@@ -35,18 +35,17 @@ impl Order {
         use State::*;
         let before = self.0.get(path).copied();
         let read = matches!(event, ReadFlags::ACCESS | ReadFlags::CLOSE_NOWRITE);
-        let changed = || {
+        let changed = |after: &str| {
             format!(
-                "ignored input `{}` changed during the command",
+                "ignored input `{}` changed during the command{after}",
                 path.display()
             )
         };
         let next = match (before, event) {
             (_, ReadFlags::DELETE_SELF | ReadFlags::MOVE_SELF | ReadFlags::IGNORED) => {
-                return Err(changed());
+                return Err(changed(""));
             }
-            (Some(Rewritten), _) => Rewritten,
-            (Some(Writing), _) if read => return Err(changed()),
+            (Some(Writing), _) if read => return Err(changed("")),
             (Some(Written | Generated), _) if read => Generated,
             (_, _) if read => Input,
             (
@@ -57,7 +56,11 @@ impl Order {
                 | ReadFlags::DELETE
                 | ReadFlags::MOVED_FROM
                 | ReadFlags::MOVED_TO,
-            ) => Rewritten,
+            ) => {
+                return Err(changed(
+                    " after a read, so its bytes at the end cannot show what was read",
+                ));
+            }
             (_, ReadFlags::MODIFY) => Writing,
             (Some(Writing), ReadFlags::CLOSE_WRITE) => Written,
             (_, ReadFlags::CLOSE_WRITE | ReadFlags::ATTRIB) => return Ok(false),
@@ -76,20 +79,10 @@ impl Order {
         Ok(read)
     }
 
-    pub(super) fn outputs(self) -> (BTreeSet<PathBuf>, BTreeSet<PathBuf>) {
-        let mut generated = BTreeSet::new();
-        let mut rewritten = BTreeSet::new();
-        for (path, state) in self.0 {
-            match state {
-                State::Generated => {
-                    generated.insert(path);
-                }
-                State::Rewritten => {
-                    rewritten.insert(path);
-                }
-                State::Input | State::Writing | State::Written => {}
-            }
-        }
-        (generated, rewritten)
+    /// The files written and closed before their first read, without any later writes.
+    pub(super) fn generated(self) -> BTreeSet<PathBuf> {
+        let generated = self.0.into_iter();
+        let generated = generated.filter(|(_, state)| matches!(state, State::Generated));
+        generated.map(|(path, _)| path).collect()
     }
 }

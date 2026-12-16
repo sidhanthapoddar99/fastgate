@@ -22,7 +22,7 @@ use std::{
 
 // Only this protocol uses this format. Changing what a pass proves requires a new format,
 // regardless of the product version on disk.
-const FORMAT: &str = "declared-verdict-v8";
+const FORMAT: &str = "declared-verdict-v9";
 /// Where a system and its package managers keep headers and libraries, under one path for every
 /// checkout of the machine.
 const SYSTEM: [&str; 10] = [

@@ -440,67 +440,94 @@ fn ignored_output_written_before_the_first_read_is_stamped() {
     run(&sample, "reused");
 }
 
-#[test]
-fn ignored_input_rewritten_with_the_same_bytes_keeps_its_observed_stamp() {
-    let sample = project("web/input");
+/// The `front` boundary of [`project`], running `command`, that says it writes `rewrites` again.
+fn rewriting(sample: &Sample, command: &str, rewrites: Option<&str>) {
     let file = sample.dir.path().join("fastgate.toml");
-    let config = std::fs::read_to_string(file).unwrap().replace(
-        r#"["cat", "web/input"]"#,
-        r#"["sh", "-ec", "cat web/types/vendor/header && cat web/input > web/types/vendor/header && cat web/types/vendor/header"]"#,
-    );
+    let mut config = std::fs::read_to_string(file)
+        .unwrap()
+        .replace(r#"["cat", "web/input"]"#, command);
+    if let Some(path) = rewrites {
+        let paths = "paths = [\"web/**\", \"admin/**\", \"overlap/**\"]\n";
+        config = config.replacen(paths, &format!("{paths}rewrites = [\"{path}\"]\n"), 1);
+    }
     sample.write("fastgate.toml", &config);
-    sample.write(".gitignore", "/web/types/\n");
-    sample.write("web/types/vendor/header", "first");
-    commit(
-        sample.dir.path(),
-        "generate identical declarations after checking them",
-    );
-    run(&sample, "fresh");
-    run(&sample, "reused");
-    sample.write("web/types/vendor/header", "other");
-    let changed = run(&sample, "fresh");
-    assert!(
-        changed["targets"][0]["cache"]["why"]
-            .as_str()
-            .unwrap()
-            .contains("changed during"),
-        "{changed}"
-    );
 }
 
+/// A test that reads an ignored file and writes it back the same may have read other bytes in
+/// between, so only a boundary that says its run writes the file keeps the pass.
 #[test]
-fn an_oversized_ignored_rewrite_earns_only_a_path_hint_on_its_first_run() {
-    let sample = project("web/input");
-    let file = sample.dir.path().join("fastgate.toml");
-    let config = std::fs::read_to_string(file).unwrap().replace(
-        r#"["cat", "web/input"]"#,
-        r#"["sh", "-ec", "head -c1 web/dist/data >/dev/null && printf x | dd of=web/dist/data conv=notrunc status=none"]"#,
-    );
-    sample.write("fastgate.toml", &config);
-    sample.write(".gitignore", "/web/dist/\n");
-    sample.write("web/dist/data", "x");
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(sample.dir.path().join("web/dist/data"))
-        .unwrap()
-        .set_len((8 << 20) + 1)
-        .unwrap();
-    commit(sample.dir.path(), "large ignored output");
-    let report = run(&sample, "fresh");
-    assert!(
-        report["targets"][0]["cache"]["why"]
-            .as_str()
+fn ignored_input_rewritten_with_the_same_bytes_keeps_a_pass_only_when_declared() {
+    let command = r#"["sh", "-ec", "cat web/types/vendor/header && cat web/input > web/types/vendor/header && cat web/types/vendor/header"]"#;
+    for declared in [None, Some("web/types/vendor/header")] {
+        let sample = project("web/input");
+        rewriting(&sample, command, declared);
+        sample.write(".gitignore", "/web/types/\n");
+        sample.write("web/types/vendor/header", "first");
+        commit(
+            sample.dir.path(),
+            "generate identical declarations after checking them",
+        );
+        let why = |doc: &Value| {
+            doc["targets"][0]["cache"]["why"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        if declared.is_none() {
+            for _ in 0..3 {
+                let doc = run(&sample, "fresh");
+                assert!(why(&doc).contains("web/types/vendor/header"), "{doc}");
+                assert!(!why(&doc).contains("was stored"), "{doc}");
+            }
+            continue;
+        }
+        let first = run(&sample, "fresh");
+        assert!(why(&first).contains("was stored"), "{first}");
+        run(&sample, "reused");
+        sample.write("web/types/vendor/header", "other");
+        let changed = run(&sample, "fresh");
+        assert!(why(&changed).contains("changed during"), "{changed}");
+        // The run put back the bytes of the first run, whose pass holds for them.
+        run(&sample, "reused");
+    }
+}
+
+/// A file too large for a starting digest proves nothing either, and a declared one counts by its
+/// content, so its hit needs no watch.
+#[test]
+fn an_oversized_ignored_rewrite_keeps_a_pass_only_when_declared() {
+    let command = r#"["sh", "-ec", "head -c1 web/dist/data >/dev/null && printf x | dd of=web/dist/data conv=notrunc status=none"]"#;
+    for declared in [None, Some("web/dist/data")] {
+        let sample = project("web/input");
+        rewriting(&sample, command, declared);
+        sample.write(".gitignore", "/web/dist/\n");
+        sample.write("web/dist/data", "x");
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(sample.dir.path().join("web/dist/data"))
             .unwrap()
-            .contains("no starting digest"),
-        "{report}"
-    );
-    run(&sample, "fresh");
-    let hit = run(&sample, "reused");
-    assert!(
-        !hit["stages"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|s| s["name"] == "cache_input_watch")
-    );
+            .set_len((8 << 20) + 1)
+            .unwrap();
+        commit(sample.dir.path(), "large ignored output");
+        if declared.is_none() {
+            for _ in 0..3 {
+                let doc = run(&sample, "fresh");
+                let why = doc["targets"][0]["cache"]["why"].as_str().unwrap();
+                assert!(
+                    why.contains("web/dist/data") && !why.contains("was stored"),
+                    "{doc}"
+                );
+            }
+            continue;
+        }
+        run(&sample, "fresh");
+        let hit = run(&sample, "reused");
+        assert!(
+            !hit["stages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["name"] == "cache_input_watch")
+        );
+    }
 }

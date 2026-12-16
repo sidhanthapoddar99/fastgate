@@ -12,7 +12,7 @@ use crate::Unkeyable;
 use crate::files::ignored::{Entries, Ignored, Wanted, Where};
 use crate::files::{HEAD_LOG, Kind};
 use fastgate_workspace::select::Pattern;
-use kept::{Kept, kept, reads};
+use kept::{Kept, kept, reads, rewrites};
 use made::Made;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -33,12 +33,15 @@ pub(super) struct Shared {
     ignored: Mutex<Vec<(IgnoredKey, IgnoredCell)>>,
 }
 
-/// One comparison supplies the store decision, rewrite history and warning.
+/// What one comparison after a fresh run says beside its store decision.
 #[derive(Default)]
 pub struct Outputs {
-    pub known: BTreeSet<PathBuf>,
-    pub written: BTreeSet<PathBuf>,
+    /// An ignored entry that was there at the start and changed during the command, with the
+    /// name that `[cache] exclude` takes to leave it out.
     pub warning: Option<(PathBuf, String)>,
+    /// The file, relative to the checkout's top, that was written during the command, holds what
+    /// it held, and that the config does not say the run writes.
+    pub put_back: Option<PathBuf>,
 }
 
 /// The whole checkout as one target's key holds it.
@@ -132,8 +135,9 @@ impl Whole {
                 .is_ok_and(|path| link(path) || self.ignored.answers_for(path))
     }
 
-    /// During publication, a fresh output can appear. Existing inputs remain stable
-    /// except for known rewrites that put the same bytes back.
+    /// `outputs` is there after a fresh run, which may add an ignored output and may have written
+    /// the files its config says it writes again, if they hold what they held. A step's output may
+    /// hold what it held after a hit's two looks too. Every other input stays as it was.
     pub(super) fn verify_unchanged(
         &self,
         after: &Self,
@@ -143,18 +147,17 @@ impl Whole {
         let publishing = outputs.is_some();
         let mut strict = Outputs::default();
         let out = outputs.unwrap_or(&mut strict);
-        if publishing {
-            out.written.clone_from(&again);
-        }
         let ignored = self.compare_ignored(after, out, publishing);
-        let counts = |path: &&PathBuf| {
-            !again.contains(*path) || !self.made.holds(path) && !out.known.contains(*path)
-        };
+        let counts =
+            |path: &&PathBuf| !again.contains(*path) || !self.made.may_write(path, publishing);
         let head = Path::new(HEAD_LOG);
         if let Some(path) = self.moved(after).find(counts) {
             let shown = path.display();
+            let back = again.contains(path);
+            // The refusal names this file, so the fix offered beside it names it too.
+            out.put_back = back.then(|| path.clone());
             return Err(refusal(&match self.kept.files.file(path) {
-                Some(_) if again.contains(path) => put_back(path),
+                Some(_) if back => put_back(path),
                 Some(_) => format!("`{shown}` changed during the command"),
                 None => format!(
                     "`{shown}` appeared during the command. If a run writes it, add it to \
@@ -204,8 +207,8 @@ impl Whole {
         });
     }
 
-    /// One difference supplies the changed path, all rewrites and the first
-    /// recurring change to explain to the user. Only a producer can add outputs.
+    /// One difference supplies the changed path, the first rewrite and the first change of an
+    /// entry that was there at the start, to explain to the user. Only a producer can add outputs.
     fn compare_ignored(
         &self,
         after: &Self,
@@ -216,21 +219,16 @@ impl Whole {
         let mut change = None;
         let mut rewrite = None;
         for path in self.ignored.moved(now) {
-            let place = now.place(&path);
-            let known = out.known.contains(&place);
-            if publishing {
-                out.written.insert(place);
-                if self.ignored.appeared(now, &path) {
-                    continue;
-                }
+            if publishing && self.ignored.appeared(now, &path) {
+                continue;
             }
             if self.ignored.same(now, &path) {
-                if !known {
+                if !self.made.may_write(&path, publishing) {
                     rewrite.get_or_insert(path);
                 }
                 continue;
             }
-            if known && out.warning.is_none() {
+            if publishing && out.warning.is_none() && self.ignored.held(&path) {
                 out.warning = Some((path.clone(), now.line(&path)));
             }
             change.get_or_insert(path);
@@ -243,7 +241,13 @@ impl Whole {
             )));
         }
         if let Some(path) = rewrite {
-            return Err(refusal(&put_back(&path)));
+            let name = now.line(&path);
+            let why = format!(
+                "{}. If no test reads it, add `{name}` to `[cache] exclude`",
+                put_back(&path)
+            );
+            out.put_back = Some(path);
+            return Err(refusal(&why));
         }
         Ok(())
     }
@@ -267,10 +271,11 @@ impl Whole {
     }
 }
 
+/// Equal ends cannot show that no other program changed the file and put it back while a test
+/// read it, and that looks the same on every run.
 fn put_back(path: &Path) -> String {
     format!(
-        "`{}` was written during the command and holds what it held before. If the next run writes \
-         it too, its pass is stored",
+        "`{}` was written during the command and holds what it held before, so no pass is stored",
         path.display()
     )
 }
@@ -292,6 +297,9 @@ fn wanted(
             source: source.ok_or_else(|| refusal("an `include-ignored` value has no place"))?,
         })
     });
+    // A file the run writes again counts by its content at the start, wherever Git or a default
+    // exclusion would leave it out.
+    let also = also.chain(rewrites(request).into_iter().map(Ok));
     // Cargo's programs and vendored packages are nothing that a check tool opens. A target keyed
     // by what it reads sees them as a target keyed by the whole checkout does.
     let tool = request.around.opens;

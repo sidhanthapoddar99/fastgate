@@ -13,6 +13,7 @@ mod moved;
 mod narrowed;
 mod own_output;
 mod reads_table;
+mod rewrites;
 mod rooted;
 mod runners;
 mod rust;
