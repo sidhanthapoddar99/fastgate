@@ -255,6 +255,7 @@ impl Checkout {
 /// `(pkg, call_index)` to test worker panic safety.
 #[derive(Default)]
 struct StubRust {
+    warning: Option<&'static str>,
     asks_a_tool: bool,
     panic_pkg: Option<&'static str>,
     panic_on_call: usize,
@@ -301,6 +302,7 @@ impl Language for StubRust {
             Ok("rustc 1.100.1".into())
         };
         Some(version.map(|version| PassInputs {
+            warning: self.warning.map(str::to_owned),
             folders: vec![root.join(pkg)],
             files: Vec::new(),
             facts: vec![("rustc".into(), version)],
@@ -449,6 +451,42 @@ fn keys_equal_one_verdict_key_per_build() {
 /// `count` target names that start with `prefix`.
 fn names(prefix: &str, count: usize) -> Vec<String> {
     (0..count).map(|i| format!("{prefix}{i}")).collect()
+}
+
+#[test]
+fn only_the_first_fresh_run_with_an_input_warning_reports_it() {
+    let checkout = Checkout::new(names("t", 2), |_| "shared.txt");
+    checkout.prime(&checkout.names);
+    let lang = StubRust {
+        warning: Some("cannot list https://user:private@produced.invalid"),
+        ..StubRust::default()
+    };
+    let languages = Languages::new().with(&lang);
+    let invoke = |name: &str, hits: usize| {
+        let dir = checkout.claim(name);
+        let mut run = checkout.run(&checkout.home, &dir, &languages);
+        let decided = run.decide_all(&checkout.asked(&checkout.names));
+        assert_eq!(decided.reused.len(), hits);
+        let mut report = passing_report(&checkout.names);
+        for target in &mut report.targets {
+            if let Some((pass, _)) = decided.reused.get(&target.name) {
+                target.cases.clear();
+                target.reused = Some(pass.clone());
+            }
+        }
+        run.finish(&report, Ok(())).wrong
+    };
+    assert!(invoke("hit", 2).is_empty());
+    checkout.write("shared.txt", "second");
+    let warnings = invoke("fresh", 0);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0].code.id, "FG4022");
+    assert_eq!(warnings[0].severity, fastgate_diag::Severity::Warning);
+    assert!(warnings[0].cause.contains("[redacted]"));
+    assert!(!warnings[0].cause.contains("private"));
+    assert!(invoke("reused", 2).is_empty());
+    checkout.write("shared.txt", "third");
+    assert!(invoke("fresh-again", 0).is_empty());
 }
 
 #[test]

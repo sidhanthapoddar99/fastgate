@@ -39,7 +39,11 @@ fn package(root: &Path, source: &str) -> Package {
 
 fn reach_of(root: &Path) -> Result<BTreeSet<PathBuf>, String> {
     let package = package(root, "crates/a/src/lib.rs");
-    scan(&[(&package, root.join("crates/a"))])
+    let result = scan(&[(&package, root.join("crates/a"))]);
+    match result.warning {
+        Some(why) => Err(why),
+        None => Ok(result.files),
+    }
 }
 
 /// The scan of `root` is unsure, and says so of `path`.
@@ -148,18 +152,27 @@ fn a_module_or_code_outside_the_sources_makes_it_unsure() {
 }
 
 #[test]
-fn a_file_macro_in_doc_text_makes_it_unsure() {
+fn a_file_macro_in_a_guide_also_counts_its_input() {
     let (_dir, root) =
         checkout("/// ```\n/// include_str!(\"../../../docs/x.txt\");\n/// ```\npub fn f() {}\n");
-    unsure_of(&root, "crates/a/src/lib.rs");
-    // So does one in a text that a library brings in as its docs.
+    assert_eq!(
+        reach_of(&root),
+        Ok(BTreeSet::from([root.join("docs/x.txt")]))
+    );
+    // A library may also bring in the example as Markdown.
     let (_dir, root) = checkout("#![doc = include_str!(\"../../../docs/guide.md\")]\n");
     fs::write(
         root.join("docs/guide.md"),
         "```\ninclude_bytes!(\"x.txt\");\n```\n",
     )
     .expect("guide");
-    unsure_of(&root, "docs/guide.md");
+    assert_eq!(
+        reach_of(&root),
+        Ok(BTreeSet::from([
+            root.join("docs/guide.md"),
+            root.join("docs/x.txt")
+        ]))
+    );
 }
 
 #[test]
@@ -186,11 +199,14 @@ fn every_library_is_read_while_any_runs_doctests() {
     d.manifest_path = root.join("crates/d/Cargo.toml");
     d.targets[0].doctest = false;
     let local = [(&a, root.join("crates/a")), (&d, root.join("crates/d"))];
-    assert_eq!(scan(&local), Ok(BTreeSet::from([root.join("docs/x.txt")])));
+    assert_eq!(
+        scan(&local).files,
+        BTreeSet::from([root.join("docs/x.txt")])
+    );
     let mut a = a;
     a.targets[0].doctest = false;
     let local = [(&a, root.join("crates/a")), (&d, root.join("crates/d"))];
-    assert_eq!(scan(&local), Ok(BTreeSet::new()));
+    assert!(scan(&local).files.is_empty());
 }
 
 #[cfg(unix)]
@@ -222,6 +238,21 @@ fn included_document_distinguishes_wrapped_prose_from_a_split_macro_call() {
         "include\nas read",
     ] {
         fs::write(&path, format!("```rust\n{call}\n```")).unwrap();
-        unsure_of(&root, "docs/x.txt");
+        if call == "include\nas read" {
+            unsure_of(&root, "docs/x.txt");
+        } else {
+            assert!(reach_of(&root).unwrap().contains(&path));
+        }
     }
+}
+
+#[test]
+fn an_example_file_macro_adds_its_input_to_the_verdict() {
+    let (_dir, root) = checkout(
+        "/// ```rust\n/// let s = include_str!(\"../../../docs/x.txt\");\n/// ```\npub fn f() {}",
+    );
+    assert_eq!(
+        reach_of(&root),
+        Ok(BTreeSet::from([root.join("docs/x.txt")]))
+    );
 }

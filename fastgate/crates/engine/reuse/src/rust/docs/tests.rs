@@ -1,4 +1,4 @@
-use super::{Base, MADE, Macro, Named, THROUGH, mentions, named, names_a_file_macro};
+use super::{Base, MADE, Macro, Named, THROUGH, document, mentions, named, names_a_file_macro};
 
 fn read(source: &str) -> Named {
     named(source).expect("lexes")
@@ -87,15 +87,64 @@ fn a_macro_called_through_a_macro_s_argument_makes_the_source_unsure_wherever_it
 }
 
 #[test]
-fn a_file_macro_in_doc_text_or_under_another_name_makes_the_source_unsure() {
+fn rustdoc_literals_and_comments_add_the_files_the_examples_read() {
+    for (source, kind, path) in [
+        (
+            "/// ```\n/// let x = include_str!(\"../x.txt\");\n/// ```\npub fn f() {}",
+            Macro::Text,
+            "../x.txt",
+        ),
+        (
+            "/** ```rust\n * include_bytes!(\"x\")\n * ``` */ pub fn f() {}",
+            Macro::Bytes,
+            "x",
+        ),
+        (
+            "#![doc = \"```\\ninclude!(\\\"x\\\");\\n```\"]",
+            Macro::Code,
+            "x",
+        ),
+        (
+            "#[doc = \"```rust\\n\\x69nclude_str!(\\\"x\\\")\\n```\"] pub fn f() {}",
+            Macro::Text,
+            "x",
+        ),
+        (
+            "/// ```\n/// let v: &str = include\n/// !(\"x\");\n/// ```\npub fn f() {}",
+            Macro::Code,
+            "x",
+        ),
+        (
+            "#[doc = concat!(\"```rust\\ninclude_\", \"bytes!(\\\"x\\\")\\n```\")]",
+            Macro::Bytes,
+            "x",
+        ),
+    ] {
+        let found = read(source);
+        assert_eq!(found.files, [(kind, Base::Source, path.into())], "{source}");
+        assert_eq!(found.unsure, None, "{source}");
+        assert_eq!(found.line, None);
+    }
+}
+
+#[test]
+fn a_doctest_built_from_fragments_is_scanned_once_as_a_complete_document() {
+    let known = r#"#[doc = concat!("```rust\ninclude_str!(", "\"guide\");\n```")]"#;
+    let adjacent = r#"/// ```rust
+#[doc = concat!("include_", "str!(\"guide\");")]
+/// ```"#;
+    for source in [known, adjacent] {
+        let found = read(source);
+        assert_eq!(found.files, [(Macro::Text, Base::Source, "guide".into())]);
+        assert_eq!(found.unsure, None);
+    }
+}
+
+#[test]
+fn file_macro_aliases_still_make_the_source_unsure() {
     for source in [
-        "/// ```\n/// let x = include_str!(\"../x.txt\");\n/// ```\npub fn f() {}",
-        "/** ```rust\n * include_bytes!(\"x\")\n * ``` */ pub fn f() {}",
-        "#![doc = \"```\\ninclude!(\\\"x\\\");\\n```\"]",
         "#[doc = concat!(\"use std::include_str as load;\")] pub fn f() {}",
         "use std::include_str as load;\n#[doc = load!(\"../x.md\")] pub fn f() {}",
-        "#[doc = \"```rust\\n\\x69nclude_str!(\\\"x\\\")\\n```\"] pub fn f() {}",
-        "/// ```\n/// let v: &str = include\n/// !(\"x\");\n/// ```\npub fn f() {}",
     ] {
         assert!(mentions(source), "{source}");
         assert!(read(source).unsure.is_some(), "{source}");
@@ -155,11 +204,22 @@ pub fn demo() {}"###,
 }
 
 #[test]
-fn a_real_include_beside_prose_or_inside_a_hidden_line_still_refuses() {
+fn a_real_include_beside_prose_or_inside_a_hidden_line_names_the_file() {
     for source in [
         "/// ```rust\n/// let data = include\n/// # !(\"data\");\n/// ```\npub fn f() {}",
         "/// ```rust\n/// let s = \"text\"; include!(\"data\");\n/// ```\npub fn f() {}",
         "/// ```rust\n/// let s = r#\"text\"#;\n/// # include_str!(\"data\");\n/// ```",
+    ] {
+        let found = read(source);
+        assert_eq!(found.unsure, None, "{source}");
+        assert_eq!(found.files.len(), 1);
+        assert_eq!(found.files[0].2, "data", "{source}");
+    }
+}
+
+#[test]
+fn an_unknown_file_or_alias_is_unsure_in_doc_text() {
+    for source in [
         "/// ```\n/// # use std::include as name;\n/// name!(\"guide\");\n/// ```",
         "#[doc = concat!(\"include\", \"!(path)\")] fn f() {}",
         "guide!(\"```rust\\ninclude!(path)\\n```\");",
@@ -213,5 +273,41 @@ fn a_rust_identifier_alone_is_not_a_file_macro_call() {
         "///     fn include() {}\n///     include();\nfn f() {}",
     ] {
         assert_eq!(read(source).unsure, None, "{source}");
+    }
+}
+
+#[test]
+fn a_document_keeps_all_known_files_and_the_first_uncertainty_line() {
+    let markdown = "Intro\n\n```rust\n# include_str!(\"guide.txt\");\ninclude!(env!(\"UNKNOWN\"));\n```\n\n\
+                    ~~~no_run\ninclude_bytes!(concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/img\"));\nuse std::include as other;\n~~~";
+    let found = document(markdown);
+    assert_eq!(
+        found.files,
+        [
+            (Macro::Text, Base::Source, "guide.txt".into()),
+            (Macro::Bytes, Base::Package, "img".into()),
+        ]
+    );
+    assert_eq!(found.unsure, Some(MADE));
+    assert_eq!(found.line, Some(5));
+}
+
+#[test]
+fn a_source_maps_the_first_uncertainty_back_to_its_own_line() {
+    let source = "fn first() {}\n\n/// ```rust\n/// include_str!(\"guide\");\n/// include!(env!(\"X\"));\n/// ```\nfn second() {}\ninclude!(path);";
+    let found = read(source);
+    assert_eq!(found.line, Some(5));
+    assert_eq!(found.files, [(Macro::Text, Base::Source, "guide".into())]);
+    assert_eq!(read("\n\ninclude!(path);\ninclude!(other);").line, Some(3));
+}
+
+#[test]
+fn unlexable_rust_examples_mentioning_include_are_unsure_even_without_a_call() {
+    for markdown in [
+        "    # examples include other languages\n    print('unterminated",
+        "    # examples include other languages\n    print(\"unterminated",
+        "    include_str!(\"unterminated",
+    ] {
+        assert!(document(markdown).unsure.is_some(), "{markdown}");
     }
 }

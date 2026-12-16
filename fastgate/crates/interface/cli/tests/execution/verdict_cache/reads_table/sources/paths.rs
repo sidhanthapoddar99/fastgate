@@ -1,13 +1,12 @@
-//! The paths that a doctest target's sources give their file macros. A plain path counts wherever
-//! it leads, inside the package too, and so does one from the package's folder. A fixed file the
-//! build script writes below `OUT_DIR` keeps the pass, and any other path a macro makes, a macro
-//! called through a macro's argument, or a file macro in doc text past a comment, keeps no pass.
+//! Known file paths enter the key. An unresolved macro produces one warning per checkout.
+//! A project can declare an ignored input explicitly even when the scanner cannot name it.
 
 use super::{
-    BROKEN_GUIDE, FALSE, GUIDE, append, doctested, fails_once_changed, keeps_no_pass, kept,
-    package, ran, write,
+    BROKEN_GUIDE, FALSE, GUIDE, append, doctested, fails_once_changed, kept, package, ran, run,
+    write,
 };
-use crate::common::Sample;
+use crate::common::{Sample, assert_reused};
+use serde_json::Value;
 
 #[test]
 fn a_guide_inside_its_package_that_git_ignores_counts_by_content() {
@@ -39,7 +38,7 @@ fn a_guide_named_from_the_package_s_folder_counts_by_content() {
 }
 
 #[test]
-fn a_guide_named_by_a_path_a_macro_makes_otherwise_keeps_no_pass() {
+fn a_computed_guide_path_warns_and_stores_a_pass() {
     let tops = [
         "#![cfg_attr(doctest, doc = include_str!(concat!(\"../../../docs/\", env!(\"CARGO_PKG_NAME\"), \".md\")))]",
         "#[cfg(doctest)]\nmacro_rules! guided { ($name:literal) => {\n    \
@@ -52,12 +51,12 @@ fn a_guide_named_by_a_path_a_macro_makes_otherwise_keeps_no_pass() {
             write(dir, "docs/a.md", GUIDE);
             package(dir, "a", top, "");
         });
-        keeps_no_pass(&sample, ("docs/a.md", BROKEN_GUIDE.1), FALSE);
+        uncertain_guide(&sample, "docs/a.md", true);
     }
 }
 
 #[test]
-fn a_file_macro_called_through_a_macro_s_argument_keeps_no_pass() {
+fn a_file_macro_passed_as_an_argument_warns_and_stores_a_pass() {
     // The call shows the tracked decoy, and rustdoc reads the ignored guide the body names.
     let sample = doctested(|dir| {
         std::fs::remove_file(dir.join(".fastgate/reads.toml")).unwrap();
@@ -69,11 +68,11 @@ fn a_file_macro_called_through_a_macro_s_argument_keeps_no_pass() {
                    #[cfg(doctest)]\nguide!(include_str!(\"../../../docs/decoy.md\"));";
         package(dir, "a", top, "");
     });
-    keeps_no_pass(&sample, ("docs/actual.md", BROKEN_GUIDE.1), FALSE);
+    uncertain_guide(&sample, "docs/actual.md", true);
 }
 
 #[test]
-fn a_file_macro_past_a_comment_in_doc_text_keeps_no_pass() {
+fn a_file_macro_past_a_comment_in_doc_text_keys_an_ignored_file() {
     for call in [
         "include /* source */ !(\"../../../docs/example.rs\");",
         "include // source\n/// !(\"../../../docs/example.rs\");",
@@ -86,7 +85,7 @@ fn a_file_macro_past_a_comment_in_doc_text_keeps_no_pass() {
             );
             package(dir, "a", &block, "");
         });
-        keeps_no_pass(&sample, ("docs/example.rs", "\"bad\"\n"), "left: \"bad\"");
+        fails_once_changed(&sample, ("docs/example.rs", "\"bad\"\n"), "left: \"bad\"");
     }
 }
 
@@ -110,10 +109,91 @@ fn a_file_the_build_script_writes_below_out_dir_keeps_the_pass() {
 }
 
 #[test]
-fn a_file_above_out_dir_keeps_no_pass() {
+fn a_file_above_out_dir_warns_and_stores_a_pass() {
     // This one leads back to the same file, but a path that climbs out of `OUT_DIR` can lead to
     // any file.
     let sample = built("/../out/gen.rs");
-    ran(&sample);
-    ran(&sample);
+    warned(&sample, "crates/a/src/lib.rs");
+}
+
+pub(super) fn scan_warnings(report: &Value) -> Vec<&Value> {
+    report["diagnostics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|item| item["code"] == "FG4022")
+        .collect()
+}
+
+/// The first run warns exactly once. A cache hit in the same checkout warns no more.
+#[track_caller]
+pub(super) fn warned(sample: &Sample, file: &str) -> String {
+    let first = ran(sample);
+    let warnings = scan_warnings(&first);
+    assert_eq!(warnings.len(), 1, "{first}");
+    assert_eq!(warnings[0]["severity"], "warning", "{first}");
+    let cause = warnings[0]["cause"].as_str().expect("warning cause");
+    let located = cause.split('`').skip(1).step_by(2).any(|span| {
+        let Some((path, line)) = span.rsplit_once(':') else {
+            return false;
+        };
+        path.ends_with(file) && line.parse::<usize>().is_ok_and(|n| n > 0)
+    });
+    assert!(located, "{cause}");
+    let (exit, report, counts) = run(sample);
+    assert_eq!((exit, counts), (0, [0, 0]), "{report}");
+    assert_reused(&report, &["rust"]);
+    assert!(scan_warnings(&report).is_empty(), "{report}");
+    cause.to_owned()
+}
+
+/// A computed path can hide a Git-ignored file from the key. The fresh run must expose
+/// the failure. An ordinary edit must also cause a fresh run, even with a reads table.
+#[track_caller]
+pub(super) fn uncertain_guide(sample: &Sample, path: &str, expect_warning: bool) {
+    if expect_warning {
+        warned(sample, "crates/a/src/lib.rs");
+    } else {
+        ran(sample);
+        kept(sample);
+    }
+    sample.write(path, BROKEN_GUIDE.1);
+    let (exit, report) = super::super::run_targets(sample, &["--no-cache"], &["rust"], &[]);
+    assert_eq!(exit, 1, "{report}");
+    assert!(super::super::said(&report).contains(FALSE), "{report}");
+    sample.write("docs/notes.md", "ordinary tracked edit\n");
+    super::fails_with(sample, FALSE);
+}
+
+#[test]
+fn explicitly_including_a_computed_ignored_guide_invalidates_the_saved_pass() {
+    let sample = doctested(|dir| {
+        append(dir, ".gitignore", "/docs/a.md\n");
+        append(dir, "fastgate.toml", "include-ignored = ['docs/a.md']\n");
+        write(dir, "docs/a.md", GUIDE);
+        let top = r#"#![cfg_attr(doctest, doc = include_str!(concat!("../../../docs/", env!("CARGO_PKG_NAME"), ".md")))]"#;
+        package(dir, "a", top, "");
+    });
+    fails_once_changed(&sample, ("docs/a.md", BROKEN_GUIDE.1), FALSE);
+}
+
+#[test]
+fn indented_python_in_included_text_warns_once_and_reuses() {
+    let sample = doctested(|dir| {
+        // The quote is harmless in a Python comment. As indented Markdown it starts
+        // a Rust string with no closing quote in the possible doctest.
+        write(
+            dir,
+            "docs/sample.py",
+            "if True:\n\n    # include a single \" in this comment\n    print(42)\n",
+        );
+        let top = r#"const PYTHON: &str = include_str!("../../../docs/sample.py");"#;
+        package(dir, "a", top, r#"assert!(PYTHON.contains("include"));"#);
+    });
+    let cause = warned(&sample, "docs/sample.py");
+    assert!(cause.contains("docs/sample.py:3`"), "{cause}");
+    sample.write("docs/notes.md", "another tracked edit\n");
+    let next = ran(&sample);
+    assert!(scan_warnings(&next).is_empty(), "{next}");
+    kept(&sample);
 }

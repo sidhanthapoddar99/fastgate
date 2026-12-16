@@ -2,7 +2,7 @@
 //! holds: the folders of the packages it tests and of every local package they depend on, the
 //! workspace's manifest and lockfile, Cargo's configs with the programs they name and the toolchain
 //! files from the target's folder up, and the reports of the compiler and Cargo that build it.
-//! Whatever this cannot place is an error, so the target runs fresh.
+//! Required build facts must be complete. A partial doctest scan adds the known inputs and warns.
 
 pub(crate) mod doctests;
 mod listed;
@@ -82,7 +82,7 @@ pub fn inputs(
     settings(&cwd, env, &mut found)?;
     let table = root.join(fastgate_reuse::table::FILE).is_file();
     let asked = (table, test.runs_doctests());
-    let listed = graphed(ask, (root, &cwd, &manifest), (&metadata, asked), &mut found)?;
+    let listed = graphed(ask, (&cwd, &manifest), (&metadata, asked), &mut found);
     let mut facts = vec![("cargo".to_owned(), cargo?), ("rustc".to_owned(), rustc?)];
     facts.push((
         "build targets".to_owned(),
@@ -94,6 +94,7 @@ pub fn inputs(
         facts.push(("programs".to_owned(), programs.join("\n")));
     }
     Ok(PassInputs {
+        warning: found.warning,
         promised: listed.promised.into_keys().collect(),
         unlisted: listed.unlisted,
         folders: found.folders.into_iter().collect(),
@@ -104,45 +105,45 @@ pub fn inputs(
     })
 }
 
-/// What the reads `table` rests on, when there is one, from Cargo's full graph of the workspace
-/// at `manifest`, asked in `cwd`. When the target `runs_doctests`, with a table or without one,
-/// the files they name join `found`, and an error says why the scan of them cannot be sure. The
-/// scan reads the packages from `metadata`, the answer about the workspace's own packages, and asks
-/// for the full graph only for a package outside the workspace, which only that graph lists. One
-/// outside the checkout `root` is not asked about, because no key holds its folder.
+/// A reads table or a dependency outside the workspace may need the full
+/// dependency graph. Failure still leaves the local packages available.
 fn graphed(
     ask: &Ask<'_>,
-    (root, cwd, manifest): (&Path, &Path, &Path),
+    (cwd, manifest): (&Path, &Path),
     (metadata, (table, runs_doctests)): (&Metadata, (bool, bool)),
     found: &mut Found,
-) -> Result<listed::Listed, String> {
+) -> listed::Listed {
     let listed_here = local_packages(metadata, &found.folders);
     let unlisted = |folder: &&PathBuf| !listed_here.iter().any(|(_, at)| at == *folder);
     let outside: Vec<&PathBuf> = match runs_doctests {
         true => found.folders.iter().filter(unlisted).collect(),
         false => Vec::new(),
     };
-    let root = canonical(root)?;
-    if let Some(folder) = outside.iter().find(|folder| !folder.starts_with(&root)) {
-        return Err(doctests::unsure(
-            folder,
-            "is a package outside the checkout",
-        ));
-    }
     let graph = (table || !outside.is_empty()).then(|| listed::graph(ask, cwd, manifest));
     let listed = match &graph {
         Some(graph) if table => listed::listed(graph, &found.folders, runs_doctests),
         _ => listed::Listed::default(),
     };
     if runs_doctests {
-        let packages = match &graph {
-            Some(graph) if !outside.is_empty() => graph.as_ref().map_err(Clone::clone)?,
-            _ => metadata,
-        };
-        let local = listed::placed(packages, &found.folders)?;
-        found.files.extend(doctests::scan(&local)?);
+        let graph = graph.as_ref().filter(|_| !outside.is_empty());
+        let local = graph
+            .and_then(|g| g.as_ref().ok())
+            .map(|p| local_packages(p, &found.folders))
+            .unwrap_or(listed_here);
+        let scan = doctests::scan(&local);
+        found.files.extend(scan.files);
+        found.warning = scan.warning.or_else(|| {
+            let missing = found
+                .folders
+                .iter()
+                .find(|path| !local.iter().any(|(_, at)| at == *path))?;
+            Some(format!(
+                "Rust doctest package at `{}:1` was not listed. A saved pass may miss an input.",
+                missing.join("Cargo.toml").display()
+            ))
+        });
     }
-    Ok(listed)
+    listed
 }
 
 /// Each package of `metadata` whose folder is in `folders`, with that folder.
@@ -182,6 +183,7 @@ pub(crate) fn promises(local: &[(&Package, PathBuf)]) -> BTreeMap<String, &'stat
 /// worktree, and one that appears is an input from then on.
 #[derive(Default)]
 struct Found {
+    warning: Option<String>,
     folders: BTreeSet<PathBuf>,
     files: BTreeSet<PathBuf>,
     programs: BTreeSet<String>,

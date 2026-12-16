@@ -171,6 +171,16 @@ exception and the rung's follows list.",
     next: Some("fastgate help selection"),
 };
 
+pub const TEST_INPUTS_UNKNOWN: Code = Code {
+    id: "FG4022",
+    exit: ExitClass::CouldNotRun,
+    title: "some test inputs could not be determined",
+    explain: "The language's input scan could not identify every file the tests may read. \
+The warning names the part of the scan to check. It appears once per checkout and does not \
+change the test result or the rules for reusing a pass.",
+    next: None,
+};
+
 pub const ALL: &[&Code] = &[
     &BAD_GLOB,
     &UNKNOWN_NAME,
@@ -187,4 +197,5 @@ pub const ALL: &[&Code] = &[
     &READS_TABLE_BAD,
     &NO_DEFAULT_TARGETS,
     &EXCLUDED_CHECK_TRIGGER,
+    &TEST_INPUTS_UNKNOWN,
 ];

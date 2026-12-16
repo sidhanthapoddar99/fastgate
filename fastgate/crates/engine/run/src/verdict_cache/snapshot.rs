@@ -52,6 +52,7 @@ fn hooks(loaded: &Loaded, run: &fastgate_workspace::config::Run) -> Vec<Vec<Stri
 
 /// The inputs of a target at one moment, and the facts its language named that no file holds.
 pub(super) struct Snapshot {
+    pub(super) warning: Option<String>,
     /// The look at the checkout that the inputs come from.
     pub(super) files: Arc<Files>,
     pub(super) inputs: RunInputs,
@@ -190,6 +191,7 @@ impl Reader<'_> {
             ignored,
             promised,
             unlisted,
+            warning,
         } = match check {
             Some(check) => check.inputs.clone(),
             None => self
@@ -290,6 +292,7 @@ impl Reader<'_> {
         })?);
         let inputs = declared::collect_shared_verdict(&request, &derived, listing, until())?;
         Ok(Snapshot {
+            warning,
             files: Arc::clone(listing.files()),
             inputs,
             facts,

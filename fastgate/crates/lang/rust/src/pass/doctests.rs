@@ -1,16 +1,6 @@
-//! The files a Rust target's doctests may read by a path in their sources, so that one Git ignores
-//! counts too. rustdoc builds the crate and each example as programs of their own and records no
-//! file they read, so a target that runs doctests leaves the reads table nothing to narrow by, and
-//! its key counts every tracked file by content. Git-ignored files count only in the packages and
-//! where fastgate is told, and not even there when fastgate takes them for logs, so the files below
-//! join the key as they are: each path that `include!`, `include_str!` or `include_bytes!` names in
-//! a local library's sources, as `#[doc = include_str!("../README.md")]` does. The scan reads every
-//! Rust source in the folder of each library's root. Where it cannot be sure that it saw every such
-//! path, it says why, and the target keeps no pass: a folder or a link there it does not read, a
-//! module or an `include!` file outside what it reads, a path that a macro makes, a macro called
-//! through a macro's argument, which can be a file macro, and a file macro in doc text, which is
-//! the code of the doctests. A fixed file below `OUT_DIR` counts as the build script that writes it
-//! says. A source with a credential's name is an error before anything reads it.
+//! Rustdoc does not supply a dependency file for examples. Collect every
+//! input the source or its Markdown examples can name. An unreadable block
+//! warns the checkout while the remaining inputs still protect the pass.
 
 use crate::metadata::graph::Package;
 use fastgate_reuse::rust::docs::{self, Base, Macro};
@@ -23,37 +13,68 @@ pub(crate) const UNLISTED: &str = "rustdoc records no file that a doctest reads"
 /// The kinds of target that can export macros to another package's doctests.
 const LIBRARIES: [&str; 4] = ["lib", "rlib", "dylib", "proc-macro"];
 
-/// The files that the libraries of `local`, each package with its folder, name for rustdoc, when
-/// any of them runs doctests. Every library among them is read, because
-/// a macro one exports can bring a file into another's docs. An error says why the scan cannot be
-/// sure that it found every one.
-pub(crate) fn scan(local: &[(&Package, PathBuf)]) -> Result<BTreeSet<PathBuf>, String> {
-    let mut files = BTreeSet::new();
-    let targets = || {
-        local.iter().flat_map(|(package, folder)| {
-            package
-                .targets
-                .iter()
-                .map(move |target| (*package, folder, target))
-        })
-    };
-    if !targets().any(|(_, _, target)| target.doctest) {
-        return Ok(files);
+#[derive(Default)]
+pub(super) struct Scan {
+    pub(super) files: BTreeSet<PathBuf>,
+    pub(super) warning: Option<String>,
+}
+
+impl Scan {
+    fn warn(&mut self, path: &Path, line: usize, why: &str) {
+        self.warning.get_or_insert_with(|| format!(
+            "Rust doctest input at `{}:{line}` {why}. A saved pass may miss changes to other files it reads. Declare those inputs or use `--no-cache`.",
+            path.display()
+        ));
     }
-    let library = |kind: &String| LIBRARIES.contains(&kind.as_str());
-    for (package, folder, target) in targets().filter(|(_, _, it)| it.kind.iter().any(library)) {
-        let root = source(package, folder, &target.src_path);
-        let top = root
-            .parent()
-            .ok_or_else(|| unsure(&root, "has no folder"))?;
-        let mut sources = BTreeSet::new();
-        walk(top, &mut sources)?;
-        for source in &sources {
-            let text = read(source)?;
-            named((folder, top), (source, &text), &mut files)?;
+}
+
+/// All local libraries can export macros to examples of the tested packages.
+pub(super) fn scan(local: &[(&Package, PathBuf)]) -> Scan {
+    let mut result = Scan::default();
+    if !local
+        .iter()
+        .any(|(package, _)| package.targets.iter().any(|t| t.doctest))
+    {
+        return result;
+    }
+    for (package, folder) in local {
+        for target in &package.targets {
+            if !target
+                .kind
+                .iter()
+                .any(|kind| LIBRARIES.contains(&kind.as_str()))
+            {
+                continue;
+            }
+            let root = source(package, folder, &target.src_path);
+            if let Some(top) = root.parent() {
+                result.library(folder, top);
+            } else {
+                result.warn(&root, 1, "has no source folder");
+            }
         }
     }
-    Ok(files)
+    result
+}
+
+impl Scan {
+    fn library(&mut self, folder: &Path, top: &Path) {
+        let mut sources = BTreeSet::new();
+        self.walk(top, &mut sources);
+        for file in sources {
+            match read(&file) {
+                Err(why) => self.warn(&file, 1, why),
+                Ok(text) if docs::mentions(&text) => {
+                    if let Some(named) = docs::named(&text) {
+                        self.named(folder, top, &file, named);
+                    } else {
+                        self.warn(&file, line_of(&text, "include"), "could not be lexed");
+                    }
+                }
+                Ok(_) => {}
+            }
+        }
+    }
 }
 
 /// The library's source at `source`, placed in the package's folder `folder`, which is resolved,
@@ -66,117 +87,124 @@ fn source(package: &Package, folder: &Path, source: &Path) -> PathBuf {
     inside.map_or(source.clone(), |inside| folder.join(inside))
 }
 
-/// Every Rust source below `at`. A Git folder, a build folder, which Cargo marks with
-/// `CACHEDIR.TAG`, the folder of another package, a link and a folder that cannot be read are
-/// errors, because a module there would go unread.
-fn walk(at: &Path, sources: &mut BTreeSet<PathBuf>) -> Result<(), String> {
-    let entries = std::fs::read_dir(at).map_err(|_| unsure(at, "cannot be read"))?;
-    for entry in entries {
-        let entry = entry.map_err(|_| unsure(at, "cannot be read"))?;
-        let path = entry.path();
-        let kind = entry
-            .file_type()
-            .map_err(|_| unsure(&path, "cannot be read"))?;
-        if kind.is_symlink() {
-            return Err(unsure(&path, "is a link"));
-        }
-        if kind.is_dir() {
-            let skipped = entry.file_name() == ".git"
-                || path.join("CACHEDIR.TAG").exists()
-                || path.join("Cargo.toml").exists();
-            if skipped {
-                return Err(unsure(&path, "is a Git, build or package folder"));
+impl Scan {
+    fn walk(&mut self, at: &Path, sources: &mut BTreeSet<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(at) else {
+            return self.warn(at, 1, "cannot be read");
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                self.warn(at, 1, "contains an unreadable entry");
+                continue;
+            };
+            let path = entry.path();
+            let Ok(kind) = entry.file_type() else {
+                self.warn(&path, 1, "cannot be inspected");
+                continue;
+            };
+            if kind.is_symlink() {
+                self.warn(&path, 1, "is a link");
+            } else if kind.is_dir() {
+                if entry.file_name() == ".git"
+                    || path.join("CACHEDIR.TAG").exists()
+                    || path.join("Cargo.toml").exists()
+                {
+                    self.warn(&path, 1, "is a Git, build or package folder");
+                } else {
+                    self.walk(&path, sources);
+                }
+            } else if kind.is_file() && path.extension().is_some_and(|it| it == "rs") {
+                sources.insert(path);
             }
-            walk(&path, sources)?;
-        } else if kind.is_file() && path.extension().is_some_and(|it| it == "rs") {
-            sources.insert(path);
         }
     }
-    Ok(())
+
+    fn named(&mut self, folder: &Path, top: &Path, source: &Path, named: docs::Named) {
+        let base = source.parent().unwrap_or(top);
+        let line = named.line.unwrap_or(1);
+        if let Some(why) = named.unsure {
+            self.warn(source, line, why);
+        }
+        for module in named.modules {
+            let path = lexical(&base.join(module));
+            self.code(top, source, &path, line);
+        }
+        for (kind, from, path) in named.files {
+            let start = match from {
+                Base::Source => base,
+                Base::Package => folder,
+            };
+            let path = lexical(&start.join(path));
+            if kind == Macro::Code {
+                self.code(top, source, &path, line);
+            }
+            if let Some(file) = self.add(&path)
+                && kind == Macro::Text
+            {
+                self.markdown(folder, base, &file);
+            }
+        }
+    }
+
+    fn code(&mut self, top: &Path, source: &Path, path: &Path, line: usize) {
+        if !path.starts_with(top) || !path.extension().is_some_and(|it| it == "rs") {
+            self.add(path);
+            self.warn(source, line, "names code outside the scanned sources");
+        }
+    }
+
+    fn add(&mut self, path: &Path) -> Option<PathBuf> {
+        let real = fastgate_base::path::canonical(path).ok()?;
+        if fastgate_base::forbidden(path) || fastgate_base::forbidden(&real) || !real.is_file() {
+            self.warn(path, 1, "cannot be inspected as a regular input");
+            return None;
+        }
+        self.files.insert(real.clone());
+        Some(real)
+    }
+
+    fn markdown(&mut self, folder: &Path, base: &Path, file: &Path) {
+        let text = match read(file) {
+            Ok(text) => text,
+            Err(why) => return self.warn(file, 1, why),
+        };
+        let named = docs::document(&text);
+        if let Some(why) = named.unsure {
+            self.warn(file, named.line.unwrap_or(1), why);
+        }
+        for (_, from, path) in named.files {
+            match from {
+                Base::Package => {
+                    self.add(&lexical(&folder.join(path)));
+                }
+                Base::Source => {
+                    // A doctest can be placed at the including source or the
+                    // document. Count either existing spelling.
+                    self.add(&lexical(&base.join(&path)));
+                    if let Some(dir) = file.parent() {
+                        self.add(&lexical(&dir.join(path)));
+                    }
+                }
+            }
+        }
+    }
 }
 
-/// Adds each file that `source` names to `files`, where it really lies, also in the package's
-/// `folder`, where Git may ignore it. A file that is not there adds nothing, because the build
-/// fails without it. A module or an `include!` file that the walk of `top` did not read, a path
-/// the scan cannot work out, and a file macro in doc text, are errors.
-fn named(
-    (folder, top): (&Path, &Path),
-    (source, text): (&Path, &str),
-    files: &mut BTreeSet<PathBuf>,
-) -> Result<(), String> {
-    if !docs::mentions(text) {
-        return Ok(());
-    }
-    let named = docs::named(text).ok_or_else(|| unsure(source, "is not Rust that lexes"))?;
-    if let Some(why) = named.unsure {
-        return Err(unsure(source, why));
-    }
-    let base = source.parent().unwrap_or(top);
-    let read = |path: &Path| path.starts_with(top) && path.extension().is_some_and(|it| it == "rs");
-    for module in &named.modules {
-        if !read(&lexical(&base.join(module))) {
-            return Err(unsure(
-                source,
-                "places a module outside the sources the scan reads",
-            ));
-        }
-    }
-    for (kind, from, path) in &named.files {
-        let begins = match from {
-            Base::Source => base,
-            Base::Package => folder,
-        };
-        let at = lexical(&begins.join(path));
-        if *kind == Macro::Code && !read(&at) {
-            return Err(unsure(
-                source,
-                "includes code outside the sources the scan reads",
-            ));
-        }
-        let Ok(real) = fastgate_base::path::canonical(&at) else {
-            continue;
-        };
-        if *kind == Macro::Text && real.is_file() && !plain(&real) {
-            return Err(unsure(
-                &real,
-                "is text with a file macro, which can be doc text",
-            ));
-        }
-        if real.is_file() && !fastgate_base::forbidden(&real) {
-            files.insert(real);
-        }
-    }
-    Ok(())
+fn line_of(text: &str, word: &str) -> usize {
+    text.lines()
+        .position(|s| s.contains(word))
+        .map_or(1, |i| i + 1)
 }
 
-/// The text of the source at `source`. A credential file, by the name it is spelled with or the
-/// one it resolves to, is an error before anything reads it.
-fn read(source: &Path) -> Result<String, String> {
-    let credential = || unsure(source, "is a credential file, which fastgate never opens");
+fn read(source: &Path) -> Result<String, &'static str> {
     if fastgate_base::forbidden(source) {
-        return Err(credential());
+        return Err("is a credential file, which fastgate never opens");
     }
-    let real = fastgate_base::path::canonical(source);
-    let real = real.map_err(|_| unsure(source, "cannot be read"))?;
+    let real = fastgate_base::path::canonical(source).map_err(|_| "cannot be resolved")?;
     if fastgate_base::forbidden(&real) {
-        return Err(credential());
+        return Err("is a credential file, which fastgate never opens");
     }
-    std::fs::read_to_string(&real).map_err(|_| unsure(source, "cannot be read"))
-}
-
-/// Whether the text at `path` names no file macro, which a doctest in it could run.
-fn plain(path: &Path) -> bool {
-    let text = (!fastgate_base::forbidden(path)).then(|| std::fs::read_to_string(path).ok());
-    text.flatten()
-        .is_some_and(|text| !docs::document_names_a_file_macro(&text))
-}
-
-/// Why the scan cannot be sure, of `path`.
-pub(crate) fn unsure(path: &Path, why: &str) -> String {
-    format!(
-        "the doctests may read a file that no scan names: `{}` {why}",
-        path.display()
-    )
+    std::fs::read_to_string(real).map_err(|_| "cannot be read")
 }
 
 /// `path` with each `.` dropped and each `..` taking off the name before it, without asking the

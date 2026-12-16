@@ -46,6 +46,17 @@ fn counts() -> PassCounts {
     }
 }
 
+#[test]
+fn input_warning_is_claimed_once_per_physical_checkout() {
+    let fixture = Fixture::new();
+    let root = fixture.root.path();
+    let other = tempfile::tempdir().unwrap();
+    assert!(fixture.store.claim_input_warning(root));
+    assert!(!fixture.store.claim_input_warning(&root.join(".")));
+    assert!(fixture.store.claim_input_warning(other.path()));
+    assert!(!fixture.store.claim_input_warning(other.path()));
+}
+
 /// The attempt a lookup binds, whatever it decided.
 fn attempt(store: &Results, root: &Path, target: &str, key: &VerdictKey) -> Attempt {
     let (attempt, _) = store

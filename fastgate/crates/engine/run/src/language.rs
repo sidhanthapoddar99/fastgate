@@ -72,6 +72,8 @@ pub struct PassInputs {
     /// Why the target may read files that neither these inputs nor a reads table can list, so a
     /// table narrows nothing for it.
     pub unlisted: Option<String>,
+    /// Advisory for the first fresh invocation in a checkout. It never enters the pass key.
+    pub warning: Option<String>,
 }
 
 /// Which Git-ignored files a key has to watch, such as an installed dependency or a built folder.

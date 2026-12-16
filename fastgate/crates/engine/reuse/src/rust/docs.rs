@@ -1,22 +1,22 @@
 //! The files that a Rust source names in `include!`, `include_str!` or `include_bytes!`, anywhere
 //! in its code, as `#[doc = include_str!("../README.md")]` does, and the modules it places with
 //! `#[path]`. Only rustdoc expands such a call under `#[cfg(doctest)]` or `#[cfg_attr(doc, ..)]`,
-//! and it records no file that it reads. Doc text is the code of the doctests, and the scan cannot
-//! follow a file macro there, nor one under another name, nor a path that a macro makes, nor a
-//! macro called through a macro's argument, `$read!`, which can be a file macro, so each makes the
-//! source unsure. Two made paths are known: one below the package's folder, which names
-//! its file, and a fixed one below `OUT_DIR`, which the build script writes.
+//! and it records no file that it reads. Collect known paths in both source and compiled Markdown
+//! examples. Report uncertainty separately so another unresolved read cannot hide those paths.
+//! Paths relative to the manifest name a file. A fixed path below `OUT_DIR` belongs to its build
+//! script.
 
 mod text;
 
 use super::lexer::{Kind, Token, tokens};
+use std::collections::BTreeMap;
 use std::ops::Range;
 
 /// The macros that bring in a file by its path.
 const MACROS: [&str; 3] = ["include", "include_str", "include_bytes"];
 
-/// Why a source that names a file macro in doc text or a string is unsure.
-const IN_TEXT: &str = "names a file macro in doc text or a string, where a doctest can run it";
+/// An expression in a doc attribute can assemble an arbitrary file macro.
+const IN_TEXT: &str = "builds doc text the scan cannot work out";
 
 /// Why a source that gives a file macro another name is unsure.
 const RENAMED: &str = "gives a file macro another name";
@@ -58,6 +58,32 @@ pub struct Named {
     pub modules: Vec<String>,
     /// Why the source may bring in a file that no path above names.
     pub unsure: Option<&'static str>,
+    /// First uncertain line in the source or Markdown document, counting from one.
+    pub line: Option<usize>,
+}
+
+impl Named {
+    fn uncertain(&mut self, why: &'static str, line: Option<usize>) {
+        if self.unsure.is_none() || line.is_some_and(|n| self.line.is_none_or(|old| n < old)) {
+            self.unsure = Some(why);
+            self.line = line;
+        }
+    }
+
+    fn extend(&mut self, other: Self) {
+        self.files.extend(other.files);
+        self.modules.extend(other.modules);
+        if let Some(why) = other.unsure {
+            self.uncertain(why, other.line);
+        }
+    }
+}
+
+fn line_at(text: &str, offset: usize) -> usize {
+    1 + text.as_bytes()[..offset]
+        .iter()
+        .filter(|&&b| b == b'\n')
+        .count()
 }
 
 /// Whether `source` could name a file at all: the cheap test before the lexer runs. An escape in
@@ -76,10 +102,14 @@ pub fn names_a_file_macro(text: &str) -> bool {
     names(text)
 }
 
-/// In a complete document we can inspect the next line, unlike a single
-/// comment token or one string in an attribute assembled from fragments.
+/// Files that rustdoc examples in a complete Markdown document can read.
+pub fn document(markdown: &str) -> Named {
+    text::document(markdown)
+}
+
+/// Whether a document contains file reads or an example the scan cannot resolve.
 pub fn document_names_a_file_macro(text: &str) -> bool {
-    text::document(text)
+    document(text) != Named::default()
 }
 
 fn names(text: &str) -> bool {
@@ -113,16 +143,18 @@ fn names(text: &str) -> bool {
 
 /// What `source` names, `None` when the text does not lex.
 pub fn named(source: &str) -> Option<Named> {
-    let tokens = tokens(source)?;
-    let unsure = text::unsure(source, &tokens);
+    let all = tokens(source)?;
     // A plain comment between the parts of a call changes nothing it reads.
-    let tokens = tokens.into_iter().filter(Token::is_code).collect();
-    let mut named = Code { source, tokens }.named();
-    if unsure {
-        named.unsure = Some(IN_TEXT);
-    }
+    let tokens = all.iter().copied().filter(Token::is_code).collect();
+    let mut docs = Assembled::new();
+    let mut named = Code { source, tokens }.named(Some(&mut docs));
+    named.extend(text::in_source(source, &all, docs));
     Some(named)
 }
+
+/// Byte start of a doc concat! mapped to its end and its assembled text. Only the
+/// complete string can be parsed as Markdown alongside the other doc comments.
+type Assembled = BTreeMap<usize, (usize, String)>;
 
 /// The code of a source, without its comments.
 struct Code<'s> {
@@ -131,16 +163,17 @@ struct Code<'s> {
 }
 
 impl Code<'_> {
-    fn named(&self) -> Named {
+    fn named(&self, mut docs: Option<&mut Assembled>) -> Named {
         let attributes = self.attributes();
         let mut named = Named::default();
         for at in 0..self.tokens.len() {
+            let line = || Some(line_at(self.source, self.tokens[at].start));
             if self.punct(at, '$') && self.called(at + 1) {
-                named.unsure = Some(THROUGH);
+                named.uncertain(THROUGH, line());
             }
             match self.ident(at) {
                 Some(name) if MACROS.contains(&name) && self.ident(at + 1) == Some("as") => {
-                    named.unsure = Some(RENAMED);
+                    named.uncertain(RENAMED, line());
                 }
                 Some(name) if MACROS.contains(&name) && self.called(at) => {
                     match self.place(at + 3) {
@@ -148,23 +181,17 @@ impl Code<'_> {
                             named.files.push((kind(name), base, path))
                         }
                         Some(Place::Built) => {}
-                        None => named.unsure = Some(MADE),
+                        None => named.uncertain(MADE, line()),
                     }
                 }
                 Some("concat")
-                    if self.called(at)
-                        && !self.file_argument(at)
-                        && attributes.iter().any(|range| {
-                            range.contains(&at)
-                                && (range.start..at)
-                                    .any(|i| self.ident(i) == Some("doc") && self.punct(i + 1, '='))
-                        }) =>
+                    if let Some(docs) = docs.as_deref_mut()
+                        && self.in_doc(at, &attributes) =>
                 {
-                    if self
-                        .doc_concat(at + 3)
-                        .is_none_or(|text| names_a_file_macro(&text))
-                    {
-                        named.unsure = Some(IN_TEXT);
+                    if let Some(text) = self.doc_concat(at + 3) {
+                        docs.insert(self.tokens[at].start, text);
+                    } else {
+                        named.uncertain(IN_TEXT, line());
                     }
                 }
                 Some("path") if attributes.iter().any(|range| range.contains(&at)) => {
@@ -177,6 +204,16 @@ impl Code<'_> {
         named
     }
 
+    fn in_doc(&self, at: usize, attributes: &[Range<usize>]) -> bool {
+        self.called(at)
+            && !self.file_argument(at)
+            && attributes.iter().any(|range| {
+                range.contains(&at)
+                    && (range.start..at)
+                        .any(|i| self.ident(i) == Some("doc") && self.punct(i + 1, '='))
+            })
+    }
+
     // A file macro already checks its own argument in place(). That
     // argument builds a path, not the document returned by the macro.
     fn file_argument(&self, at: usize) -> bool {
@@ -187,7 +224,7 @@ impl Code<'_> {
 
     /// Adjacent pieces of a doc string can spell a macro name together.
     /// A nested expression may supply any name, so only accept plain strings.
-    fn doc_concat(&self, mut at: usize) -> Option<String> {
+    fn doc_concat(&self, mut at: usize) -> Option<(usize, String)> {
         let mut text = String::new();
         while !self.closes(at) {
             text.push_str(&self.path(at)?);
@@ -198,7 +235,7 @@ impl Code<'_> {
                 return None;
             }
         }
-        Some(text)
+        Some((self.tokens[at].end, text))
     }
 
     /// The places of each attribute's brackets, `#[..]` or `#![..]`.

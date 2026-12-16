@@ -186,6 +186,21 @@ impl Results {
             .is_some_and(|(made, root)| made == checkout_id(&root))
     }
 
+    /// Only the first writer for this physical checkout reports the advisory.
+    /// The empty marker holds no input text and never participates in a pass.
+    pub fn claim_input_warning(&self, root: &Path) -> bool {
+        let Ok(root) = fastgate_base::path::canonical(root) else {
+            return false;
+        };
+        let marker = self
+            .folder
+            .join(format!("input-warning-{}", checkout_id(&root)));
+        with_ordinary(&marker, LockMode::TryShared, |path| {
+            fs::File::create_new(path).is_ok()
+        })
+        .unwrap_or(false)
+    }
+
     /// Whether a run stored the pass that `key` finds at or after the time `when`.
     pub fn stored_since(&self, key: &VerdictKey, when: SystemTime) -> bool {
         let pass = self.receipt(&key.selector);

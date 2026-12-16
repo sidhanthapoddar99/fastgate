@@ -356,6 +356,16 @@ impl<'a> Run<'a> {
             let Some(pending) = self.pending.remove(&target.name) else {
                 continue;
             };
+            if target.reused.is_none()
+                && target.status != TargetStatus::NotRun
+                && let Some(cause) = pending.before.warning.as_deref()
+                && self.store.claim_input_warning(&self.place.repo.top)
+            {
+                self.wrong.push(Diagnostic::warning(
+                    &fastgate_diag::codes::select::TEST_INPUTS_UNKNOWN,
+                    run_redactor(&self.loaded.config, None).apply(cause),
+                ));
+            }
             if target.ran_red() && self.can_have_a_pass(&target.name, &pending) {
                 self.store.remember_failure(&pending.failed, self.run_id);
             }

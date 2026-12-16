@@ -7,6 +7,7 @@ use std::fs;
 use std::path::Path;
 
 mod paths;
+use paths::{scan_warnings, uncertain_guide, warned};
 
 fn write(dir: &Path, path: &str, text: &str) {
     let path = dir.join(path);
@@ -90,7 +91,7 @@ fn docs_named_past_a_comment_in_their_attribute_count_by_content() {
 
 #[cfg(unix)]
 #[test]
-fn a_library_reached_through_a_link_keeps_no_pass() {
+fn a_library_reached_through_a_link_reuses_until_the_input_changes() {
     // rustc places `mod extra;` beside the link, where the link's target shows no source.
     let sample = doctested(|dir| {
         package(dir, "a", "pub mod extra;", "");
@@ -107,7 +108,7 @@ fn a_library_reached_through_a_link_keeps_no_pass() {
             &doctest("../../../docs/example.txt"),
         );
     });
-    keeps_no_pass(&sample, EXAMPLE, "left: \"bad\"");
+    fails_once_changed(&sample, EXAMPLE, "left: \"bad\"");
 }
 
 #[test]
@@ -137,17 +138,16 @@ fn a_doc_macro_from_a_library_whose_own_doctests_do_not_run_narrows_nothing() {
     narrows_nothing(&sample);
 }
 
-/// The doctests read `docs/example.txt` in a way the scan cannot follow, so they keep no pass, and
-/// fail once the example changes.
+/// A tracked file stays covered even if the scanner cannot resolve its use.
 fn fails_once_the_example_breaks(sample: &Sample) {
-    keeps_no_pass(sample, EXAMPLE, "left: \"bad\"");
+    fails_once_changed(sample, EXAMPLE, "left: \"bad\"");
 }
 
 /// The example that `doctest` reads after an edit that breaks it.
 const EXAMPLE: (&str, &str) = ("docs/example.txt", "bad\n");
 
 #[test]
-fn a_file_macro_past_a_comment_in_a_doc_block_keeps_no_pass() {
+fn a_file_macro_past_a_comment_in_a_doc_block_reuses_until_the_input_changes() {
     for block in [
         "/// ```\n/// assert_eq!(include_str! /* source */ (\"../../../docs/example.txt\").trim(), \"ok\");\n/// ```\npub fn shared() {}",
         "/// ```\n/// assert_eq!(include_str /* source */ !(\"../../../docs/example.txt\").trim(), \"ok\");\n/// ```\npub fn shared() {}",
@@ -158,7 +158,7 @@ fn a_file_macro_past_a_comment_in_a_doc_block_keeps_no_pass() {
 }
 
 #[test]
-fn a_file_macro_past_a_comment_in_an_included_guide_keeps_no_pass() {
+fn a_file_macro_past_a_comment_in_an_included_guide_reuses_until_the_input_changes() {
     let sample = doctested(|dir| {
         let read = "concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/example.txt\")";
         let guide =
@@ -170,36 +170,40 @@ fn a_file_macro_past_a_comment_in_an_included_guide_keeps_no_pass() {
     fails_once_the_example_breaks(&sample);
 }
 
-/// The doctest of `block` passes and keeps no pass, and fails once the examples change.
+/// The doctest passes, reuses that pass, then fails after an ordinary edit.
 fn a_doctest_reads_the_examples(block: &str) {
     let sample = doctested(|dir| {
         write(dir, "docs/example.rs", "\"ok\"\n");
         package(dir, "a", block, "");
     });
     ran(&sample);
-    ran(&sample);
+    kept(&sample);
     sample.write("docs/example.txt", "bad\n");
     sample.write("docs/example.rs", "\"bad\"\n");
     fails_with(&sample, "left: \"bad\"");
 }
 
 #[test]
-fn a_file_macro_a_doc_block_renames_keeps_no_pass() {
+fn a_renamed_file_macro_in_a_doctest_warns_and_still_counts_tracked_edits() {
     let read = "concat!(env!(\"CARGO_MANIFEST_DIR\"), \"/../../docs/example.txt\")";
-    a_doctest_reads_the_examples(&format!(
+    let block = format!(
         "/// ```\n/// use std::include_str as fixture;\n/// assert_eq!(fixture!({read}).trim(), \"ok\");\n/// ```\npub fn shared() {{}}"
-    ));
+    );
+    let sample = doctested(|dir| package(dir, "a", &block, ""));
+    warned(&sample, "crates/a/src/lib.rs");
+    sample.write(EXAMPLE.0, EXAMPLE.1);
+    fails_with(&sample, "left: \"bad\"");
 }
 
 #[test]
-fn a_file_macro_split_over_two_lines_of_a_doc_comment_keeps_no_pass() {
+fn a_file_macro_split_over_two_lines_of_a_doc_comment_reuses_until_the_input_changes() {
     a_doctest_reads_the_examples(
         "/// ```\n/// let v: &str = include\n/// !(\"../../../docs/example.rs\");\n/// assert_eq!(v.trim(), \"ok\");\n/// ```\npub fn shared() {}",
     );
 }
 
 #[test]
-fn a_file_macro_a_doc_string_spells_with_an_escape_keeps_no_pass() {
+fn an_escaped_file_macro_in_a_doc_string_still_counts_tracked_edits() {
     a_doctest_reads_the_examples(
         "#[doc = \"```\\nassert_eq!(\\x69nclude_str!(\\\"../../../docs/example.txt\\\").trim(), \\\"ok\\\");\\n```\"]\npub fn shared() {}",
     );
@@ -219,22 +223,13 @@ fn fails_once_changed(sample: &Sample, (path, text): (&str, &str), because: &str
     fails_with(sample, because);
 }
 
-/// After the doctests passed, a run keeps no pass, and once `path` changes to `text` it fails for
-/// `because`.
-fn keeps_no_pass(sample: &Sample, (path, text): (&str, &str), because: &str) {
-    ran(sample);
-    ran(sample);
-    sample.write(path, text);
-    fails_with(sample, because);
-}
-
 /// The guide's example before and after the edit that breaks it, and what the failure says.
 const GUIDE: &str = "```\nassert!(true);\n```\n";
 const BROKEN_GUIDE: (&str, &str) = ("docs/guide.md", "```\nassert!(false);\n```\n");
 const FALSE: &str = "assertion failed: false";
 
 #[test]
-fn a_source_included_under_another_name_keeps_no_pass() {
+fn a_source_included_under_another_name_reuses_until_the_input_changes() {
     // Only rustdoc builds the crate with `doctest` set, and it records no file it reads.
     let sample = doctested(|dir| {
         write(dir, "docs/items.rs", "pub fn from_docs() {}\n");
@@ -243,7 +238,9 @@ fn a_source_included_under_another_name_keeps_no_pass() {
         package(dir, "a", top, "");
     });
     let broken = ("docs/items.rs", "compile_error!(\"changed\");\n");
-    keeps_no_pass(&sample, broken, "error: changed");
+    warned(&sample, "crates/a/src/lib.rs");
+    sample.write(broken.0, broken.1);
+    fails_with(&sample, "error: changed");
 }
 
 #[test]
@@ -259,13 +256,13 @@ fn a_doc_attribute_whose_name_a_macro_gives_counts_by_content() {
 }
 
 #[test]
-fn an_example_after_an_html_comment_keeps_no_pass() {
+fn an_example_after_an_html_comment_reuses_until_the_input_changes() {
     // The marker belongs to the comment, so the indented line is a code block.
     let block = "/// <!--\n/// - note -->\n///\n///     \
                  assert_eq!(include_str!(\"../../../docs/example.txt\").trim(), \"ok\");\n\
                  pub fn shared() {}";
     let sample = doctested(|dir| package(dir, "a", block, ""));
-    keeps_no_pass(&sample, EXAMPLE, "left: \"bad\"");
+    fails_once_changed(&sample, EXAMPLE, "left: \"bad\"");
 }
 
 #[test]
@@ -280,8 +277,8 @@ fn a_guide_that_git_ignores_counts_by_content_where_the_table_narrows_nothing() 
 }
 
 #[test]
-fn a_doctested_module_in_a_folder_marked_as_a_build_keeps_no_pass() {
-    // The module's docs name an ignored guide outside the packages, where no key looks.
+fn a_doctested_module_in_a_folder_marked_as_a_build_can_reuse_its_pass() {
+    // The module names an ignored guide from a folder Cargo marks as a build.
     let sample = doctested(|dir| {
         append(dir, ".gitignore", "/docs/guide.md\n");
         write(dir, "docs/guide.md", GUIDE);
@@ -291,11 +288,11 @@ fn a_doctested_module_in_a_folder_marked_as_a_build_keeps_no_pass() {
         let tag = "Signature: 8a477f597d28d172789f06886806bc55\n";
         write(dir, "crates/a/src/extra/CACHEDIR.TAG", tag);
     });
-    keeps_no_pass(&sample, BROKEN_GUIDE, FALSE);
+    uncertain_guide(&sample, BROKEN_GUIDE.0, false);
 }
 
 #[test]
-fn a_doctested_module_outside_the_source_folder_keeps_no_pass() {
+fn a_doctested_module_outside_the_source_folder_can_reuse_its_pass() {
     let sample = doctested(|dir| {
         append(dir, ".gitignore", "/docs/guide.md\n");
         write(dir, "docs/guide.md", GUIDE);
@@ -304,16 +301,21 @@ fn a_doctested_module_outside_the_source_folder_keeps_no_pass() {
         let guided = "#[doc = include_str!(\"../docs/guide.md\")]\npub fn guided() {}\n";
         write(dir, "shared/extra.rs", guided);
     });
-    keeps_no_pass(&sample, BROKEN_GUIDE, FALSE);
+    uncertain_guide(&sample, BROKEN_GUIDE.0, false);
 }
 
 #[test]
-fn a_file_macro_in_a_doc_example_keeps_no_pass() {
+fn an_ignored_file_in_a_rust_fence_is_keyed_by_content() {
     let sample = doctested(|dir| {
         append(dir, ".gitignore", "/docs/example.txt\n");
-        package(dir, "a", &doctest("../../../docs/example.txt"), "");
+        let block = doctest("../../../docs/example.txt").replacen("```", "```rust", 1);
+        package(dir, "a", &block, "");
     });
-    keeps_no_pass(&sample, ("docs/example.txt", "bad\n"), "left: \"bad\"");
+    let first = ran(&sample);
+    assert!(scan_warnings(&first).is_empty(), "{first}");
+    kept(&sample);
+    sample.write(EXAMPLE.0, EXAMPLE.1);
+    fails_with(&sample, "left: \"bad\"");
 }
 
 #[test]
@@ -387,7 +389,7 @@ fn a_path_package_outside_the_workspace_with_a_build_script_needs_its_promise() 
 }
 
 #[test]
-fn a_library_outside_its_package_whose_docs_run_a_file_macro_keeps_no_pass() {
+fn a_doctest_outside_its_package_reuses_until_the_input_changes() {
     let sample = doctested(|dir| {
         package(dir, "a", &doctest("../docs/example.txt"), "");
         let source = fs::read_to_string(dir.join("crates/a/src/lib.rs")).unwrap();
@@ -399,12 +401,12 @@ fn a_library_outside_its_package_whose_docs_run_a_file_macro_keeps_no_pass() {
             "\n[lib]\npath = '../../shared/lib.rs'\n",
         );
     });
-    keeps_no_pass(&sample, EXAMPLE, "left: \"bad\"");
+    fails_once_changed(&sample, EXAMPLE, "left: \"bad\"");
 }
 
 #[cfg(unix)]
 #[test]
-fn a_linked_source_file_keeps_no_pass() {
+fn a_linked_source_file_reuses_until_the_input_changes() {
     let sample = doctested(|dir| {
         package(dir, "a", "pub mod extra;", "");
         // rustdoc names the file by the link, so the path climbs from the link's folder.
@@ -415,11 +417,11 @@ fn a_linked_source_file_keeps_no_pass() {
         );
         link(dir, "crates/a/src/extra.rs", "../../../shared/extra.rs");
     });
-    keeps_no_pass(&sample, EXAMPLE, "left: \"bad\"");
+    fails_once_changed(&sample, EXAMPLE, "left: \"bad\"");
 }
 
 #[test]
-fn a_module_whose_path_is_not_a_rust_file_keeps_no_pass() {
+fn a_module_whose_path_is_not_a_rust_file_reuses_until_the_input_changes() {
     let sample = doctested(|dir| {
         package(dir, "a", "#[path = \"extra.inc\"]\npub mod extra;", "");
         write(
@@ -428,16 +430,16 @@ fn a_module_whose_path_is_not_a_rust_file_keeps_no_pass() {
             &doctest("../../../docs/example.txt"),
         );
     });
-    keeps_no_pass(&sample, EXAMPLE, "left: \"bad\"");
+    fails_once_changed(&sample, EXAMPLE, "left: \"bad\"");
 }
 
 #[test]
-fn an_included_source_outside_the_sources_keeps_no_pass() {
+fn an_included_source_outside_the_sources_reuses_until_the_input_changes() {
     let sample = doctested(|dir| {
         package(dir, "a", "include!(\"../../../shared/generated.rs\");", "");
         write(dir, "shared/generated.rs", &doctest("../docs/example.txt"));
     });
-    keeps_no_pass(&sample, EXAMPLE, "left: \"bad\"");
+    fails_once_changed(&sample, EXAMPLE, "left: \"bad\"");
 }
 
 #[test]
