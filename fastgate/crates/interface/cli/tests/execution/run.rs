@@ -771,7 +771,7 @@ command = ["sh", "-c", 'dd if=/dev/zero of="$FASTGATE_JUNIT" bs=1M count=8 statu
             > doc["tmpfs"]["scratch_limit_bytes"].as_u64().expect("cap"),
         "{doc}"
     );
-    let root = common::scratch_runtime(s.home.path()).join("fastgate/scratch");
+    let root = s.scratch();
     assert!(
         std::fs::read_dir(root)
             .expect("scratch root")

@@ -200,7 +200,8 @@ fn queue() {
 
 #[test]
 fn machine_status() {
-    let sample = targets();
+    // The recorded status describes a checkout on tmpfs, with no disk to list.
+    let sample = with_targets(Sample::in_target_folder(std::path::Path::new("/dev/shm")));
     let mut r = Recorder::new(&sample);
     sample.run_env(&["run", "pass"], &[LIGHT_JOBS, super::FIXED]);
     r.host();

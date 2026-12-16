@@ -68,6 +68,7 @@ pub(crate) struct Sample {
     pub dir: tempfile::TempDir,
     pub home: tempfile::TempDir,
     pub views: tempfile::TempDir,
+    runtime: tempfile::TempDir,
 }
 
 impl Drop for Sample {
@@ -165,14 +166,23 @@ impl Sample {
         home: tempfile::TempDir,
         views: tempfile::TempDir,
     ) -> Self {
-        let sample = Self { dir, home, views };
-        std::fs::create_dir(sample.runtime()).expect("a runtime folder");
-        sample
+        // The checkout and cache home may need a real disk. The private
+        // queue and its scratch must stay on tmpfs across all invocations.
+        Self {
+            dir,
+            home,
+            views,
+            runtime: fixture::runtime(),
+        }
     }
 
     /// The sample's own `XDG_RUNTIME_DIR`, where its machine queue lives.
     pub(crate) fn runtime(&self) -> std::path::PathBuf {
-        self.home.path().join("run")
+        self.runtime.path().to_owned()
+    }
+
+    pub(crate) fn scratch(&self) -> PathBuf {
+        scratch_runtime(self.runtime.path()).join("fastgate/scratch")
     }
 
     pub(crate) fn run(&self, args: &[&str]) -> Output {
@@ -184,7 +194,7 @@ impl Sample {
     }
 
     pub(crate) fn command(&self) -> Command {
-        let mut cmd = command(self.home.path());
+        let mut cmd = command(self.home.path(), self.runtime.path());
         cmd.current_dir(self.dir.path())
             .env("FASTGATE_HOME", self.home.path().join("fastgate"))
             .env("FG_TEST_VIEW_RUNTIME", self.views.path());
@@ -246,14 +256,12 @@ impl Sample {
 
     /// Runs in `dir`, which may be a folder below the project, with this sample's homes.
     pub(crate) fn run_in(&self, dir: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-        let settings_home = self.home.path().join("fastgate");
-        let mut all = vec![(
-            "FASTGATE_HOME",
-            settings_home.to_str().expect("a UTF-8 temp path"),
-        )];
-        all.push(("FG_TEST_VIEW_RUNTIME", self.views.path().to_str().unwrap()));
-        all.extend(env.iter().copied());
-        fastgate(dir, self.home.path(), args, &all)
+        self.command()
+            .current_dir(dir)
+            .args(args)
+            .envs(env.iter().copied())
+            .output()
+            .expect("the binary runs")
     }
 
     /// Runs with `--json` added and parses stdout as one document.
@@ -321,7 +329,8 @@ impl Sample {
 
 /// The built binary in `dir` with the fixture home and runtime, and the supplied variables.
 pub(crate) fn fastgate(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &str)]) -> Output {
-    command(home)
+    let runtime = fixture::runtime();
+    command(home, runtime.path())
         .args(args)
         .current_dir(dir)
         .envs(env.iter().copied())
@@ -329,15 +338,13 @@ pub(crate) fn fastgate(dir: &Path, home: &Path, args: &[&str], env: &[(&str, &st
         .expect("the binary runs")
 }
 
-fn command(home: &Path) -> Command {
+fn command(home: &Path, runtime: &Path) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_fastgate"));
-    let runtime = home.join("run");
-    std::fs::create_dir_all(&runtime).expect("fixture queue runtime");
     cmd.env_clear()
         .env("FASTGATE_PRIVATE_QUEUE", runtime)
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", home)
-        .env("FG_TEST_RUNTIME", scratch_runtime(home))
+        .env("FG_TEST_RUNTIME", scratch_runtime(runtime))
         .envs(guard_env())
         .envs(NO_NETWORK);
     fixture_admission(&mut cmd);
@@ -353,8 +360,8 @@ fn fixture_admission(command: &mut Command) {
 }
 
 /// Scratch survives a change of login within one fixture and is private to that fixture.
-pub(crate) fn scratch_runtime(home: &Path) -> PathBuf {
-    let runtime = home.join("runtime");
+pub(crate) fn scratch_runtime(base: &Path) -> PathBuf {
+    let runtime = base.join("runtime");
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

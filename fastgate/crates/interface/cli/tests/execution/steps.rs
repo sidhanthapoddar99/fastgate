@@ -246,7 +246,7 @@ fn hold_shared_lock(s: &Sample) -> fastgate_base::fs::flock::FileLock {
     use std::fs::OpenOptions;
     use std::os::unix::fs::OpenOptionsExt;
 
-    let scratch = common::scratch_runtime(s.home.path()).join("fastgate/scratch");
+    let scratch = s.scratch();
     for dir in [scratch.parent().unwrap(), &scratch] {
         use std::os::unix::fs::DirBuilderExt;
         std::fs::DirBuilder::new()

@@ -1085,7 +1085,13 @@ fn an_unreadable_tmpdir_subtree_preserves_the_command_verdict() {
     let path = std::fs::read_to_string(s.dir.path().join("temp-location")).expect("directory used");
     let root = path.trim();
     assert!(result["exec"].get("tmpfs").is_none(), "{result}");
-    assert!(root.starts_with("/tmp/"), "{root}");
+    // The default root is the first RAM-backed choice on this machine.
+    let base = if rustix::fs::statfs("/tmp").is_ok_and(|fs| fs.f_type == 0x0102_1994) {
+        "/tmp"
+    } else {
+        "/dev/shm"
+    };
+    assert!(std::path::Path::new(root).starts_with(base), "{root}");
     // Another run may take the folder's name at once, so only this run's own folder tells.
     assert!(
         !std::path::Path::new(root).join("private").exists(),

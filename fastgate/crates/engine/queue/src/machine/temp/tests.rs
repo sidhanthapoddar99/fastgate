@@ -12,7 +12,7 @@ fn private_dir(path: &Path) -> io::Result<()> {
 fn fixture() -> tempfile::TempDir {
     tempfile::Builder::new()
         .permissions(std::fs::Permissions::from_mode(0o700))
-        .tempdir_in("/tmp")
+        .tempdir_in("/dev/shm")
         .expect("test root")
 }
 

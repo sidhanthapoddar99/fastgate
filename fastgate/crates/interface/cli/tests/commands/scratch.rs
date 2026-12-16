@@ -83,7 +83,7 @@ fn recover(guard: &str) {
     let pid = pid.parse().expect("producer pid");
     let raw = Path::new(path);
     let run = raw.ancestors().nth(3).expect("scratch run");
-    let stable = common::scratch_runtime(s.home.path()).join("fastgate/scratch");
+    let stable = s.scratch();
     let active = raw.exists() && run.parent() == Some(stable.as_path());
     let lease = run
         .file_name()
@@ -224,7 +224,7 @@ fn a_previous_boot_record_cannot_signal_an_identical_live_process_identity() {
 }
 
 fn scratch_root(sample: &Sample) -> PathBuf {
-    let root = common::scratch_runtime(sample.home.path()).join("fastgate/scratch");
+    let root = sample.scratch();
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

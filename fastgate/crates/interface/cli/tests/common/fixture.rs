@@ -49,8 +49,12 @@ pub(crate) fn run_json(
     super::document(&run(dir, home, args, env))
 }
 
+pub(crate) fn runtime() -> tempfile::TempDir {
+    tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime")
+}
+
 pub(crate) fn command(dir: &Path, home: &Path) -> (Command, tempfile::TempDir) {
-    let runtime = tempfile::tempdir_in("/dev/shm").expect("tmpfs fixture runtime");
+    let runtime = runtime();
     (command_in(dir, home, runtime.path()), runtime)
 }
 

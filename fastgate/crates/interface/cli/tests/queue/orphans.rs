@@ -62,8 +62,8 @@ fn scratch_payload() {
         "the owner must exit after starting its producer"
     );
 
-    let run = crate::common::scratch_runtime(home.parent().expect("fixture home"))
-        .join("fastgate/scratch/orphan-producer");
+    let runtime = std::env::var_os("FG_TEST_RUNTIME").expect("the payload's private scratch");
+    let run = Path::new(&runtime).join("fastgate/scratch/orphan-producer");
     assert!(run.is_dir(), "the dead owner left its scratch to recover");
     let mut warnings = Vec::new();
     Scratch::sweep_only(&mut warnings);
