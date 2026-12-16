@@ -1,0 +1,124 @@
+//! The mouse: a click on a menu entry opens its page, a click on a row goes into the page and
+//! selects it, a click on the selected row opens it as Enter does, and the wheel scrolls what is
+//! under it. Each place comes from the same layout the screen is drawn from.
+
+use super::{Act, By};
+use crate::app::keys::Where;
+use crate::app::mode::{Mode, Step};
+use crate::app::trail::Choice;
+use crate::app::{App, Effect};
+use crate::shell::layout::{Body, Frame, Piece};
+use crate::shell::menu::{self, Entry};
+use crate::widgets::panel;
+use ratatui::crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
+use ratatui::layout::{Position, Rect};
+
+/// What the mouse asks for, once its place on the screen is known.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Asks {
+    Entry(Entry),
+    /// A place among the listed rows.
+    Row(usize),
+    Wheel {
+        menu: bool,
+        by: i8,
+    },
+}
+
+impl App {
+    pub(crate) fn mouse(&mut self, event: MouseEvent) -> Vec<Effect> {
+        // A field that takes text keeps the keys until Enter or Esc, and a small window shows
+        // nothing to click.
+        if matches!(self.place(), Where::Typing | Where::Small) {
+            return Vec::new();
+        }
+        match self.asks(event) {
+            Some(Asks::Entry(Entry::Page(page))) => self.click_page(page),
+            Some(Asks::Entry(Entry::Help)) if !matches!(self.mode, Mode::Explaining { .. }) => {
+                self.act(Act::Explain)
+            }
+            Some(Asks::Row(row)) => self.click_row(row),
+            Some(Asks::Wheel { menu: true, by }) if matches!(self.mode, Mode::Menu) => {
+                self.act(Act::Turn(by))
+            }
+            Some(Asks::Wheel { by, .. }) => self.wheel(by),
+            _ => Vec::new(),
+        }
+    }
+
+    fn asks(&self, event: MouseEvent) -> Option<Asks> {
+        let at = Position::new(event.column, event.row);
+        let frame = Frame::of(self.size);
+        let on_menu = frame.menu.contains(at);
+        match event.kind {
+            MouseEventKind::ScrollDown => Some(Asks::Wheel {
+                menu: on_menu,
+                by: 1,
+            }),
+            MouseEventKind::ScrollUp => Some(Asks::Wheel {
+                menu: on_menu,
+                by: -1,
+            }),
+            MouseEventKind::Down(MouseButton::Left) if on_menu => {
+                menu::entry_at(frame.menu, at.y).map(Asks::Entry)
+            }
+            MouseEventKind::Down(MouseButton::Left) => self.row_at(at).map(Asks::Row),
+            _ => None,
+        }
+    }
+
+    /// The listed row drawn at `at`, on a page that shows its rows.
+    fn row_at(&self, at: Position) -> Option<usize> {
+        if !matches!(self.mode, Mode::Menu | Mode::Page) {
+            return None;
+        }
+        let body = Body::of(self)?;
+        let boxed = body.boxes.iter().find(|b| b.area.contains(at))?;
+        let inner = panel::inner(boxed.area);
+        let line = Rect {
+            x: boxed.area.x,
+            width: boxed.area.width,
+            ..inner
+        };
+        if !line.contains(at) {
+            return None;
+        }
+        match boxed.lines.get(usize::from(at.y - inner.y))? {
+            Piece::Row(row) => Some(*row),
+            Piece::Head => None,
+        }
+    }
+
+    /// The page opens with the menu holding the keys, as the arrows in the menu leave it.
+    fn click_page(&mut self, page: crate::pages::Page) -> Vec<Effect> {
+        self.go(page);
+        self.step(Step::Out);
+        Vec::new()
+    }
+
+    fn click_row(&mut self, row: usize) -> Vec<Effect> {
+        if matches!(self.mode, Mode::Page) && self.position() == Some(row) {
+            return self.act(Act::Enter);
+        }
+        self.step(Step::Into);
+        let key = self
+            .shown
+            .as_ref()
+            .and_then(|s| s.keys().get(row).map(|k| (*k).clone()));
+        if let Some(key) = key {
+            self.state_mut().choice = Choice::Row { key, at: row };
+        }
+        Vec::new()
+    }
+
+    /// Rows move one at a time; a log or the help moves three lines, as a wheel does elsewhere.
+    fn wheel(&mut self, by: i8) -> Vec<Effect> {
+        let lines = if matches!(self.mode, Mode::Opened(_) | Mode::Explaining { .. }) {
+            3 * by
+        } else {
+            self.step(Step::Into);
+            by
+        };
+        self.act(Act::Move(By::Rows(lines)))
+    }
+}

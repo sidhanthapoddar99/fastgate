@@ -87,7 +87,7 @@ pub fn run(
     scheme: Scheme,
     note: Option<String>,
 ) -> std::io::Result<()> {
-    let mut screen = screen::Owned::enter()?;
+    let mut screen = screen::Owned::enter_with_mouse()?;
     let mut app = app::App::new(app::Start {
         theme: Theme::detect(scheme),
         takes: copy::Takes::detect(),

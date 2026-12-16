@@ -65,25 +65,45 @@ fn open(app: &App) -> Entry {
     }
 }
 
-pub(super) fn draw(app: &App, buf: &mut Buffer, area: Rect, named: bool) {
-    let t = &app.theme;
-    let inner = panel::draw(t, buf, area, &Head::default());
-    let cx = app.cx();
+/// Each entry with the line it stands on, those that fit inside the menu's edges.
+fn places(inner: Rect) -> Vec<(Entry, u16)> {
     let entries: usize = GROUPS.iter().map(|g| g.len()).sum();
     let gaps = u16::from(inner.height >= entries as u16 + 2 + machine::TALL);
     let mut y = inner.y;
+    let mut places = Vec::new();
     for (n, group) in GROUPS.iter().enumerate() {
         if n > 0 {
             y += gaps;
         }
         for entry in *group {
             if y >= inner.bottom() {
-                return;
+                return places;
             }
-            let row = Rect::new(inner.x - 1, y, inner.width + 1, 1);
-            line(app, cx.as_ref(), *entry, buf, row, named);
+            places.push((*entry, y));
             y += 1;
         }
+    }
+    places
+}
+
+/// The entry on line `y` of the menu in `area`, as drawn.
+pub(crate) fn entry_at(area: Rect, y: u16) -> Option<Entry> {
+    let places = places(panel::inner(area));
+    places.into_iter().find(|(_, at)| *at == y).map(|(e, _)| e)
+}
+
+pub(super) fn draw(app: &App, buf: &mut Buffer, area: Rect, named: bool) {
+    let t = &app.theme;
+    let inner = panel::draw(t, buf, area, &Head::default());
+    let cx = app.cx();
+    let places = places(inner);
+    let y = places.last().map_or(inner.y, |(_, y)| y + 1);
+    for (entry, at) in places {
+        let row = Rect::new(inner.x - 1, at, inner.width + 1, 1);
+        line(app, cx.as_ref(), entry, buf, row, named);
+    }
+    if y >= inner.bottom() {
+        return;
     }
     let (Some(cx), true) = (cx, named) else {
         return;

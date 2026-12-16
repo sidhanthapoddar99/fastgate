@@ -187,7 +187,7 @@ fn act(
     let mail = first.into_iter().chain(inbox.try_iter());
     // A person pressed the key while the old numbers were on the screen, so it acts on them.
     let (keys, rest): (Vec<Mail>, Vec<Mail>) =
-        mail.partition(|m| matches!(m, Mail::Said(Msg::Key(_))));
+        mail.partition(|m| matches!(m, Mail::Said(Msg::Key(_) | Msg::Mouse(_))));
     for mail in keys.into_iter().chain(rest) {
         let Some(msg) = links.message(mail)? else {
             continue;

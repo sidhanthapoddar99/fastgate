@@ -263,9 +263,10 @@ fn said(app: &App, notice: &Notice, width: u16) -> Vec<Line<'static>> {
         }
         Notice::Sent { text, note } => (text, note),
     };
+    // The view takes the mouse, so a plain drag selects nothing; most terminals select with Shift.
     let head = match app.takes {
-        Takes::Never => "This terminal cannot take a copy. Select it here:",
-        _ => "Sent to the clipboard. If paste gives nothing, select it here:",
+        Takes::Never => "This terminal cannot take a copy. Hold Shift to select it here:",
+        _ => "Sent to the clipboard. If paste gives nothing, hold Shift to select it here:",
     };
     let mut lines = vec![Line::from(t.span(Role::Accent, head))];
     let mut notes: Vec<String> = note.iter().cloned().collect();

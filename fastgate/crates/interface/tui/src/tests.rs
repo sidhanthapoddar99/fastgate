@@ -9,6 +9,7 @@ mod frame;
 mod late;
 mod logs;
 mod menu;
+mod mouse;
 mod selection;
 
 use crate::app::{App, Notice};

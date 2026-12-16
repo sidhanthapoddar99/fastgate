@@ -4,7 +4,7 @@ use super::{Ask, Links, Mail, Msg, Slot, Work, to_second};
 use crate::{Actions, Source};
 use fastgate_base::sync::lock;
 use fastgate_status::Status;
-use ratatui::crossterm::event::{Event, KeyEventKind, read};
+use ratatui::crossterm::event::{Event, KeyEventKind, MouseButton, MouseEventKind, read};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::time::Duration;
 
@@ -22,6 +22,9 @@ pub(crate) fn read_keys(links: &Links) -> std::io::Result<()> {
                 Ok(Event::Key(key)) if key.kind != KeyEventKind::Release => {
                     mail.send(Mail::Said(Msg::Key(key)))
                 }
+                Ok(Event::Mouse(event)) if wanted(event.kind) => {
+                    mail.send(Mail::Said(Msg::Mouse(event)))
+                }
                 Ok(Event::Resize(width, height)) => {
                     mail.send(Mail::Said(Msg::Resized(width, height)))
                 }
@@ -37,6 +40,16 @@ pub(crate) fn read_keys(links: &Links) -> std::io::Result<()> {
             }
         }
     })
+}
+
+/// A click or the wheel. The mouse's every move comes too, and none of them asks for anything.
+fn wanted(kind: MouseEventKind) -> bool {
+    matches!(
+        kind,
+        MouseEventKind::Down(MouseButton::Left)
+            | MouseEventKind::ScrollDown
+            | MouseEventKind::ScrollUp
+    )
 }
 
 /// Where the reader leaves documents. However the reader ends, a panic included, the screen

@@ -136,7 +136,7 @@
  │       │ │ Time         no usual time yet                                   │
  │       │ │ Result       ✓ passed                                            │
  │       │ │ Time went    ····░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████▒ │
- Sent to the clipboard. If paste gives nothing, select it here:
+ Sent to the clipboard. If paste gives nothing, hold Shift to select it here:
  cd /home/dev/projects/harbor/.worktrees/slot-2 && fastgate gate --all
  ↑↓ select  Enter open  / find  c copy  p project  t range    ? explain  q quit
 === a late document, 80 by 24 ===

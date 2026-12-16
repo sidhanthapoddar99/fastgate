@@ -2,6 +2,7 @@
 //! it, such as reading a log, goes back as an effect.
 
 mod deeper;
+mod mouse;
 mod moves;
 
 use super::mode::{Mode, Step};

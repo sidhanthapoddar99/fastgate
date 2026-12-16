@@ -63,6 +63,14 @@ pub(crate) fn draw(t: &Theme, buf: &mut Buffer, area: Rect, head: &Head) -> Rect
         buf[(x, y)].set_symbol(corner).set_style(edge);
     }
     titles(t, buf, area, head);
+    inner(area)
+}
+
+/// Where a box's lines go inside its edges.
+pub(crate) fn inner(area: Rect) -> Rect {
+    if area.width < SIDES || area.height < EDGES {
+        return Rect::default();
+    }
     Rect::new(
         area.x + 2,
         area.y + 1,

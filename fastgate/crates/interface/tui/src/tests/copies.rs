@@ -23,7 +23,11 @@ fn a_command_for_another_worktree_goes_there_first() {
     let text = "cd /home/dev/projects/harbor/.worktrees/slot-3 && fastgate run web";
     assert_eq!(sent(&s), [text]);
     let screen = s.screen(120, 40);
-    assert!(screen.contains("Sent to the clipboard. If paste gives nothing, select it here:"));
+    assert!(
+        screen.contains(
+            "Sent to the clipboard. If paste gives nothing, hold Shift to select it here:"
+        )
+    );
     assert!(screen.contains(text), "{screen}");
     assert!(!screen.contains("copied"), "the terminal never answers");
     s.press("down");
@@ -41,7 +45,7 @@ fn a_terminal_without_a_clipboard_gets_the_text_to_select() {
     assert!(sent(&s).is_empty());
     assert!(
         s.screen(80, 24)
-            .contains("This terminal cannot take a copy. Select it here:")
+            .contains("This terminal cannot take a copy. Hold Shift to select it here:")
     );
     let mut s = Stage::reading().takes(Takes::Tmux);
     s.document(story());

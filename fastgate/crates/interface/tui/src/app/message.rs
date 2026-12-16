@@ -3,7 +3,7 @@
 use super::log::Log;
 use crate::theme::Scheme;
 use fastgate_status::Status;
-use ratatui::crossterm::event::KeyEvent;
+use ratatui::crossterm::event::{KeyEvent, MouseEvent};
 use std::path::PathBuf;
 
 /// The wall clock, and one that only goes on.
@@ -15,6 +15,8 @@ pub(crate) struct Clock {
 
 pub(crate) enum Msg {
     Key(KeyEvent),
+    /// A click or a turn of the wheel; the reader passes on no other.
+    Mouse(MouseEvent),
     Resized(u16, u16),
     Tick(Clock),
     /// `first`: the one of a start that still waits for the machine and the queue.

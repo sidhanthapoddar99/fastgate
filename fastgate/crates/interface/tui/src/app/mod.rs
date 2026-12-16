@@ -115,6 +115,10 @@ impl App {
         let mut effects = Vec::new();
         match msg {
             Msg::Key(key) => effects = self.key(key),
+            Msg::Mouse(event) => {
+                self.notice = None;
+                effects = self.mouse(event);
+            }
             Msg::Resized(width, height) => self.resize((width, height)),
             Msg::Tick(clock) => {
                 // The clock on the screen shows seconds.

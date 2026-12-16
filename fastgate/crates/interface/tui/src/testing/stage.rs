@@ -9,7 +9,7 @@ use crate::shell;
 use crate::theme::{Scheme, Theme};
 use fastgate_status::Status;
 use ratatui::buffer::Buffer;
-use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseEvent, MouseEventKind};
 use ratatui::layout::Rect;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -157,6 +157,17 @@ impl Stage {
 
     pub(crate) fn key(&mut self, code: KeyCode, modifiers: KeyModifiers) {
         self.send(Msg::Key(KeyEvent::new(code, modifiers)));
+    }
+
+    /// A click, or a turn of the wheel, at a cell of the screen.
+    pub(crate) fn mouse(&mut self, kind: MouseEventKind, (column, row): (u16, u16)) {
+        let modifiers = KeyModifiers::NONE;
+        self.send(Msg::Mouse(MouseEvent {
+            kind,
+            column,
+            row,
+            modifiers,
+        }));
     }
 
     /// The screen as text, without the spaces at the end of each line.
