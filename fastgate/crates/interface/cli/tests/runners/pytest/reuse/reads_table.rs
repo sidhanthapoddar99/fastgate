@@ -3,13 +3,14 @@ use super::*;
 /// A reads table adds inputs to a target's boundary and no longer narrows the pass inside it:
 /// every file the boundary's paths hold counts, whether a test imports it or not. So an edit to
 /// `unused.py`, which no test imports, runs the target again (before boundaries the table kept the
-/// pass here); an edit to a file outside the boundary's paths, or to a tracked doc no line names,
-/// keeps it. A project that wants such an edit to keep its pass splits the boundary.
+/// pass here), and so does a new untracked file the paths hold; an edit to a file outside the
+/// boundary's paths, or to a tracked doc no line names, keeps it. A project that wants such an
+/// edit to keep its pass splits the boundary.
 #[test]
 #[ignore = "requires FG_PYTEST_PYTHON, a Python with pytest and pytest-xdist"]
 fn a_reads_table_adds_to_its_boundary_and_never_narrows_it() {
     let suite = plain(
-        "[boundary.fixture]\npaths = ['app/**', 'test_a.py', 'unused.py', 'notes.md']",
+        "[boundary.fixture]\npaths = ['app/**', 'test_*.py', 'unused.py', 'notes.md']",
         &[
             (".fastgate/reads.toml", "[python]\npy = []\n"),
             (
@@ -36,6 +37,8 @@ fn a_reads_table_adds_to_its_boundary_and_never_narrows_it() {
     );
     suite.write("app/__init__.py", "flag = True\n");
     reruns_for_files(&suite.run(&[]), "an initializer");
+    suite.write("test_new.py", "def test_new(): pass\n");
+    reruns_for_files(&suite.run(&[]), "a new untracked file of the boundary");
     suite.write("app/value.py", "value = 100\n");
     assert_eq!(suite.run(&[]).exit, 1);
 }
@@ -121,7 +124,8 @@ fn reruns_for_files(ran: &Ran, what: &str) {
 }
 
 /// After a pass: an edit to `probe`, a tracked file of the boundary that no test imports, runs
-/// the target again; an edit to `notes.md`, a tracked doc no line names, keeps the pass; and once
+/// the target again, and so does a new untracked file of the boundary; an edit to `notes.md`, a
+/// tracked doc no line names, keeps the pass; and once
 /// a committed `include` names the doc, an edit to it runs the target again.
 #[track_caller]
 fn the_boundary_counts(suite: &Suite, probe: &str) {
@@ -130,6 +134,8 @@ fn the_boundary_counts(suite: &Suite, probe: &str) {
         &suite.run(&[]),
         "a file of the boundary that no test imports",
     );
+    suite.write("test_new.py", "def test_new(): pass\n");
+    reruns_for_files(&suite.run(&[]), "a new untracked file of the boundary");
     suite.write("notes.md", "edited");
     suite.run(&[]).reused(true, "a tracked doc no line names");
     let dir = suite.0.dir.path();
