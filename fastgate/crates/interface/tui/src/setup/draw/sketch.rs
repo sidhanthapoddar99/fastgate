@@ -117,33 +117,37 @@ fn meter(meter: &Meter, theme: &Theme) -> Vec<Line<'static>> {
     if meter.whole == 0 {
         return Vec::new();
     }
-    let cells = meter.whole.min(CELLS);
-    let cell = |n: u64| (n.min(meter.whole) * cells).div_ceil(meter.whole);
-    let filled = cell(meter.filled);
-    let taken = cell(meter.filled + meter.taken).max(filled) - filled;
+    // Every meter is as wide as every other; a part that is there gets a cell.
+    let cells = CELLS;
+    let cell = |n: u64| (n.min(meter.whole) * cells + meter.whole / 2) / meter.whole;
+    let filled = cell(meter.filled).max(u64::from(meter.filled > 0));
+    let taken = cell(meter.filled + meter.taken)
+        .max(filled + u64::from(meter.taken > 0))
+        .min(cells)
+        - filled;
     let full = theme.style(Role::Measure);
     let busy = theme.style(Role::Dim);
     let rest = theme.rail();
     let to = |n: u64| usize::try_from(n).unwrap_or(0);
     let mut key = vec![
         Span::raw(MARGIN.repeat(2)),
-        Span::styled("■ ", full),
+        Span::styled("█ ", full),
         Span::styled(meter.filled_is.clone(), theme.style(Role::Text)),
     ];
     if meter.taken > 0 {
         key.push(Span::raw("    "));
-        key.push(Span::styled("▒ ", busy));
+        key.push(Span::styled("▓ ", busy));
         key.push(Span::styled(meter.taken_is.clone(), theme.style(Role::Dim)));
     }
     key.push(Span::raw("    "));
-    key.push(Span::styled("□ ", rest));
+    key.push(Span::styled("░ ", rest));
     key.push(Span::styled(meter.rest_is.clone(), theme.style(Role::Dim)));
     vec![
         Line::from(vec![
             Span::raw(MARGIN.repeat(2)),
-            Span::styled("■".repeat(to(filled)), full),
-            Span::styled("▒".repeat(to(taken)), busy),
-            Span::styled("□".repeat(to(cells.saturating_sub(filled + taken))), rest),
+            Span::styled("█".repeat(to(filled)), full),
+            Span::styled("▓".repeat(to(taken)), busy),
+            Span::styled("░".repeat(to(cells.saturating_sub(filled + taken))), rest),
         ]),
         Line::from(key),
     ]

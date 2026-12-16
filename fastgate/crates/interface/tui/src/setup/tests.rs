@@ -183,7 +183,7 @@ fn a_choice_page_shows_one_row_for_each_option_with_its_meaning_and_the_sketch()
     );
     assert!(
         shown.contains(
-            "  On this machine\n    ■■■■■■■■■■■■□□□□\n    ■ 12 cores for tests    □ 4 kept free"
+            "  On this machine\n    ████████████████████████████████████░░░░░░░░░░░░\n    █ 12 cores for tests    ░ 4 kept free"
         ),
         "{shown}"
     );
