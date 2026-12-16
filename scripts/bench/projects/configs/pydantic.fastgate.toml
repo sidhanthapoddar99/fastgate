@@ -2,10 +2,6 @@
 # suite of its own, which that command does not run.
 # tests/test_docs.py runs the examples under docs/.
 
-# pytest-benchmark makes its empty storage folder on every run.
-[cache]
-exclude = [".benchmarks"]
-
 [boundary.suite]
 paths = ["**"]
 include = ["docs/**", "tests/**/*.md", "pydantic-core/README.md"]

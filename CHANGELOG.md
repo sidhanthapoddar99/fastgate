@@ -23,6 +23,9 @@ How a pass is checked:
 - A tracked doc that a test reads and that no config line names is not counted. `fastgate check --reads <target>` runs the target once under a watch of the whole checkout, stores nothing, and prints every file the tests opened that the pass does not count, with the `include` or `reads` line that counts it and the file that line belongs in.
 - A pass remembers the ignored files it counts, so `fastgate run --changed <ref>` runs a target after an edit to one of them, although Git shows no such edit.
 - A file a test writes again with the same bytes keeps its pass once the target's `rewrites` names it, by its path or by a glob. One message names every such file and prints the line to commit.
+- A file that a run creates and that the target's `rewrites` names stands as the run left it, so the next run reuses the pass. It stays counted by its content: an edit to it runs the tests again.
+- When a fresh run leaves behind other ignored files or empty folders that its pass counts, FG6042 names them: the pass holds the files as they were before the run, so the next run counts them and runs once more. `[cache] exclude` settles it where no test reads them, and `rewrites` where the target writes them.
+- An empty folder under a tool's cache name, such as the `.benchmarks` that pytest-benchmark makes, counts for nothing.
 - `fastgate explain <code>` ends with the page of the fastgate skill that walks through the fix.
 - On Windows, a checkout that turns line endings into CRLF reuses passes as an LF checkout does.
 
@@ -32,7 +35,7 @@ Known limits of 0.3.0:
 - A test's programs are not compared before and after the tests. Another build that makes a test's program again in a shared build folder while the tests run is not noticed. The same holds in 0.2.
 - A new ignored file that matches a `reads` or `include` glob is seen by a full run and by the target's next lookup, not by `--changed`.
 - An ignored file that no config names, edited with its size and write time kept, can still be answered by Go's own saved results. The same holds in 0.2.
-- A target whose first run in a fresh checkout makes files that its `rewrites` names runs once more before it reuses, because that first pass was keyed without them. Where no test reads what those files held before the run, `[cache] exclude` reuses from the second run.
+- The run after one that left counted ignored files behind says `changed: ["ignored files"]` and names no file. FG6042 on the run before names them.
 - Two builds of the same version share their stored passes. A binary built or patched locally can so answer from a pass that another build of that version stored. Give such a build its own `FASTGATE_HOME`.
 - The four tests that run the real .NET SDK have not run: they need packages from NuGet, and the test harness gives a test no network. The .NET runner is tested against a stand-in for `dotnet` only.
 - On macOS and Windows nothing watches the files a test opens, so the committed config stands alone there. FG2052 says so once per project.
