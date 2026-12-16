@@ -15,6 +15,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 |---|---|---|---|
 | FG2043 | 2 | no project file | Use `--dir` to start in the right project or run `fastgate init` at its root. Machine commands work outside a project |
 | FG2047 | 2 | invalid boundaries | Check each target’s `boundary`, the boundary names and `uses` links. See `02_config.md` § Boundaries, filters and warnings |
+| FG2055 | 3 | `fastgate check --reads` watched nothing | Only Linux can watch file opens. On Linux, the cause says why: the watch could not start, the target did not start, or its pass key could not be made, such as an uncommitted config |
 | FG4015 | 2 | a `data-readers` entry names a file, a package or a test that is not there | The files or the test moved, or were removed. Correct the entry: `02_config.md` § Which packages a changed data file runs |
 | FG4016 | 2 | the reads table `.fastgate/reads.toml` does not fit the project | A glob matches no file, or an entry names a package or a program that is not there. Correct the entry, or remove it: `04_reuse.md` § The reads table. As a warning: a package with a build script or a proc macro, or a Go package with cgo, SWIG or assembly, needs an entry of its own, even an empty one, before the table narrows a target that builds it; doctests whose reads fastgate cannot list keep the table from narrowing a target that runs them, and a target whose doctests may read a file its scan cannot find keeps no pass |
 | FG6020 | 3 | the cause quotes Cargo: `cannot create the lock file … because --locked was passed` | `Cargo.lock` is missing. Run `cargo generate-lockfile`, then `git add Cargo.lock` |
@@ -49,6 +50,7 @@ A code that is not here has its whole fix in `fastgate explain`.
 | FG2049, FG2050 | tracked files match default ignores or an include restores one | Verify generated files and real inputs under `02_config.md` § Warning switches |
 | FG2051 | some ignored files could not be watched while the test ran | Name the files tests read in `include`. The pass is still stored |
 | FG2052 | open observation is unavailable on this platform | Check the committed paths, includes and reads. See `04_reuse.md` § What counts as a change |
+| FG2056 | `fastgate check --reads` could not watch every folder | The list may miss files read there. The cause names the first folder or the bound it hit |
 | FG4010, FG4011, FG4013 to FG4015 | a rule or a glob does not fit the files | `02_config.md` § `fastgate check` |
 | FG6016 | on a `pytest` or `cmake` target, a test passed only alone or in the project's order. On any other target this is an error, exit 1 | `07_flaky-and-slow.md` |
 | FG6035 | `share-builds = true`, but the run built in its own folder | Nothing. The result is right |

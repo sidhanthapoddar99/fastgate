@@ -277,6 +277,8 @@ pub const ALL: &[&Code] = &[
     &FORCE_INCLUDE,
     &UNWATCHED_FOLDER,
     &NO_RUNTIME_WATCH,
+    &READS_UNWATCHED,
+    &READS_PARTIAL,
 ];
 
 pub const IGNORED_CACHE_EXCLUDES: Code = Code {
@@ -437,4 +439,20 @@ pub const NO_RUNTIME_WATCH: Code = Code {
     title: "this platform cannot watch reads outside a boundary",
     explain: "Only Linux watches omitted files. A pass on this platform relies on the committed boundaries and reads. Set warnings.runtime-watch to false to hide this warning.",
     next: Some("fastgate config show"),
+};
+
+pub const READS_UNWATCHED: Code = Code {
+    id: "FG2055",
+    exit: ExitClass::CouldNotRun,
+    title: "the files a target reads could not be watched",
+    explain: "`fastgate check --reads` runs one target once under a watch of the whole checkout and lists the files it opened that its pass does not count. Here nothing was watched: only Linux can watch file opens, the watch could not start, the target did not start, or its pass key could not be made. An empty list would read as a target that reads nothing, so none is given.",
+    next: None,
+};
+
+pub const READS_PARTIAL: Code = Code {
+    id: "FG2056",
+    exit: ExitClass::CouldNotRun,
+    title: "the read audit did not watch every folder",
+    explain: "`fastgate check --reads` could not watch some folders of the checkout: more folders than one watch takes, a folder it could not read, or events the kernel lost. The list it printed may miss files read there.",
+    next: None,
 };

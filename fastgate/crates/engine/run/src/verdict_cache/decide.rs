@@ -542,6 +542,11 @@ impl<'a> Run<'a> {
     /// or outside shadow mode a match drawn for a sample. Shadow mode checks a match as a hit
     /// would, then runs fresh to compare.
     fn sort(&mut self, looked: Looked, decision: Lookup<VerdictPass>) -> Option<Matched> {
+        // A read audit runs every target fresh, whatever the store holds.
+        if self.audit {
+            self.wait(looked, None);
+            return None;
+        }
         match decision {
             Lookup::Hit(pass) => Some(Matched { looked, pass }),
             Lookup::Sample(pass) if self.shadow.is_some() => Some(Matched { looked, pass }),

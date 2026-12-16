@@ -255,6 +255,13 @@ impl Files {
         })
     }
 
+    /// Whether Git lists `path`, relative to the checkout's top: tracked, or a file it would add.
+    /// It holds also for a file whose content this look did not read.
+    pub fn lists(&self, path: &Path) -> bool {
+        let path = fastgate_base::path::slashes(path);
+        path.is_some_and(|path| self.table.position(&path).is_some())
+    }
+
     /// What stands for the content of the file at `path` as an input of the given `kind`, or `None`
     /// when Git lists no file there.
     pub(crate) fn stamp(

@@ -20,6 +20,7 @@ use fastgate_exec::process::guard::Guard;
 use fastgate_run::contract::Filter;
 use fastgate_store::{Area, Home, ProjectId};
 use fastgate_workspace::config::Loaded;
+pub(super) mod audit;
 mod disks;
 mod gate;
 mod machine;
@@ -486,6 +487,7 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
         write_cap,
         checkout: opened,
         reuse: reused,
+        audit: false,
     };
     let machine = if nothing.is_none() {
         let (mut queue, warnings, lease) = {
@@ -636,7 +638,9 @@ fn execute(ctx: &Ctx, m: &ArgMatches, (guard, loaded): &Prepared) -> Result<Outc
                 selection: &selection,
                 drawn: answered.is_some(),
                 answered: answered.unwrap_or_default(),
-                fresh: crate::selection::reuses_nothing(m, &loaded.config),
+                // A read audit has every tool run its tests, so none answers from its own cache.
+                fresh: crate::selection::reuses_nothing(m, &loaded.config)
+                    || reuse::audit(m).is_some(),
             };
             let mut progress = Progress::new(ctx, &run_id, &rerun);
             targets(
@@ -1044,6 +1048,10 @@ fn targets(
         )
     };
     let mut verdicts = decisions(run.verdicts.is_some());
+    let audit = reuse::audit(run.args);
+    if let Some(verdicts) = verdicts.as_mut().filter(|_| audit.is_some()) {
+        verdicts.audit_reads();
+    }
     if let Some(verdicts) = verdicts.as_mut().filter(|_| run.drawn) {
         verdicts.sample(&run.answered.sampled);
     }
@@ -1080,6 +1088,9 @@ fn targets(
         verdicts.finish(&report, clear)
     });
     diags.append(&mut finished.wrong);
+    if let Some(folder) = audit {
+        audit::leave(folder, &finished.audits)?;
+    }
     let in_ram = |target: &session::TargetReport| target.build_placement.name() == "ram";
     if let Some(cache) = run.machine.claimed_builds()
         && report.targets.iter().any(in_ram)

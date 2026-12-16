@@ -2,12 +2,13 @@
 //! exit 0. Configuration errors exit 2. A check that could not run exits 3.
 
 mod declared;
+mod reads;
 mod unnamed;
 
 use super::load_args::{CONFIG_VARS, load_args, load_options};
 use crate::frame::spec::{Ctx, Doc, Example, Failure, Group, Outcome, Spec};
 use crate::selection;
-use clap::{ArgMatches, Command};
+use clap::{Arg, ArgMatches, Command};
 use fastgate_diag::Diagnostic;
 use serde::Serialize;
 use std::path::Path;
@@ -29,16 +30,35 @@ pub(crate) const SPEC: Spec = Spec {
                 run: "fastgate check --config fastgate.toml --tier heavy --budget 1m",
                 does: "Check one named project file, with options set over it",
             },
+            Example {
+                run: "fastgate check --reads t",
+                does: "Run `t` once and name each file it opened that its pass does not count, with the line to add",
+            },
         ],
-        failing: &[Example {
-            run: "fastgate check --config missing.toml",
-            does: "Exit 2: the named project file does not exist",
-        }],
+        failing: &[
+            Example {
+                run: "fastgate check --config missing.toml",
+                does: "Exit 2: the named project file does not exist",
+            },
+            Example {
+                run: "fastgate check --reads no-such-target",
+                does: "Exit 2: no target has that name",
+            },
+        ],
         related: &["config show", "config schema"],
         exit_codes: &[
-            (0, "no errors; warnings are allowed"),
-            (2, "a config error, or a project outside a git work tree"),
-            (3, "a check could not run, such as git failing"),
+            (
+                0,
+                "no errors; warnings are allowed. With --reads, the target ran under the watch, whatever it found",
+            ),
+            (
+                2,
+                "a config error, a project outside a git work tree, or an unknown --reads target",
+            ),
+            (
+                3,
+                "a check could not run, such as git failing, or --reads could not watch the target",
+            ),
         ],
         schema: Some(include_str!("../../../../../schemas/commands/check.json")),
         env: None,
@@ -53,12 +73,26 @@ fn command() -> Command {
         .long_about(
             "Check the config: every key, type, value, name and glob, and the rules against the \
              tracked files. Name each project with tests that no target covers, and suggest a \
-             single integration harness for Rust crates with multiple tracked test binaries.",
+             single integration harness for Rust crates with multiple tracked test binaries. \
+             With --reads TARGET, run that target once, fresh, under a watch of the whole \
+             checkout instead, and list each file it opened that its pass does not count, with \
+             the line to add: a file in the target's boundary or one it uses goes in that \
+             boundary's `include`, any other file in the target's `reads`. It stores no pass. \
+             Only Linux can watch, and a file another program reads meanwhile shows up too.",
         )
         .args(load_args())
+        .arg(
+            Arg::new("reads")
+                .long("reads")
+                .value_name("TARGET")
+                .help("Run TARGET once and list the files it opened that its pass does not count [default: no run]"),
+        )
 }
 
-fn run(_ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+fn run(ctx: &Ctx, m: &ArgMatches) -> Result<Outcome, Failure> {
+    if let Some(target) = m.get_one::<String>("reads") {
+        return reads::run(ctx, m, target);
+    }
     let (options, mut diagnostics) = load_options(m)?;
     let loaded = match fastgate_workspace::config::load(&options) {
         Ok(l) => l,
@@ -92,14 +126,18 @@ fn check_loaded(
     let uncovered = fastgate_workspace::init::uncovered(&found, loaded);
     let (diagnostics, mut hints) = findings(loaded, diagnostics, tree, tracked);
     hints.extend(uncovered);
+    report(&summary(loaded), diagnostics, &hints)
+}
+
+/// What the config holds.
+fn summary(loaded: &fastgate_workspace::config::Loaded) -> Summary<'_> {
     let model = &loaded.config.model;
-    let summary = Summary {
+    Summary {
         file: &loaded.file,
         targets: model.targets.len(),
         groups: model.groups.len(),
         rules: model.rules.len(),
-    };
-    report(&summary, diagnostics, &hints)
+    }
 }
 
 /// Every diagnostic and every hint about a loaded config and the files of its project.

@@ -361,10 +361,40 @@ fn a_listed_file_under_an_ignored_folder_name_in_the_lane_is_stamped() {
     stamps_and_detects_restored_times("web/vendor/a.js");
 }
 
-/// A listed doc in the lane: the key leaves it out, so its read must add its content.
+/// A tracked doc a test reads and the config does not name is not counted: an edit to it reuses
+/// the pass. `fastgate check --reads` prints the `include` line for it, and once that line is
+/// committed an edit to the doc starts the target again.
 #[test]
-fn a_listed_doc_in_the_lane_is_stamped() {
-    stamps_and_detects_restored_times("web/README.md");
+fn a_tracked_doc_a_test_reads_counts_only_once_its_printed_include_is_committed() {
+    let path = "web/README.md";
+    let sample = project(path);
+    run(&sample, "fresh");
+    sample.write(path, "edited");
+    run(&sample, "reused");
+    let out = sample
+        .kept_command()
+        .args(["check", "--json", "--reads", "ui"])
+        .output()
+        .unwrap();
+    let (doc, exit) = document(&out);
+    assert_eq!(exit, 0, "{doc}");
+    let lines = doc["reads"]["lines"].as_array().unwrap();
+    let [line] = lines.as_slice() else {
+        panic!("one line: {doc}");
+    };
+    assert_eq!(line["table"], "boundary.front", "{doc}");
+    assert_eq!(line["line"], r#"include = ["web/README.md"]"#, "{doc}");
+    let file = sample.dir.path().join("fastgate.toml");
+    let config = std::fs::read_to_string(file).unwrap().replace(
+        "[boundary.front]",
+        &format!("[boundary.front]\n{}", line["line"].as_str().unwrap()),
+    );
+    sample.write("fastgate.toml", &config);
+    commit(sample.dir.path(), "the printed include");
+    run(&sample, "fresh");
+    run(&sample, "reused");
+    sample.write(path, "edited again");
+    run(&sample, "fresh");
 }
 
 #[test]

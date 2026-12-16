@@ -42,12 +42,12 @@ impl Driver<'_, '_> {
         if self.interrupt.requested() {
             return Ok(());
         }
-        let (home, shadow) = (self.home, crate::commands::run::reuse::shadow(args));
+        let (home, looks_only) = (self.home, crate::commands::run::reuse::looks_only(args));
         type Verdicts<'a> = verdict_cache::Run<'a>;
         let decide =
             |verdicts: Option<Verdicts<'_>>, planned: &_, languages: &Languages<'_>| match verdicts
             {
-                Some(mut verdicts) if shadow => {
+                Some(mut verdicts) if looks_only => {
                     let asked = self.asked(batch, planned, languages, &verdicts);
                     if !asked.is_empty() {
                         batch.snapshots = verdicts.snapshots(&asked);

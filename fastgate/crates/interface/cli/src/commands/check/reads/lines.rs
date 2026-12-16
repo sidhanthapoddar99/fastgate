@@ -1,0 +1,107 @@
+//! Which config line makes a target's pass count a file it read. The rule is the one a person
+//! is given: a file in the target's own boundary or one it uses goes in that boundary's
+//! `include`, which wins over every filter there and counts a file Git ignores too; any other file
+//! goes in the target's `reads`, which counts it for that one target wherever it lies.
+
+use fastgate_run::verdict_cache::Unclaimed;
+use fastgate_workspace::boundary::{Owners, lanes};
+use fastgate_workspace::config::project::ProjectFile;
+use serde::Serialize;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// A key in one table of the project's config.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+pub(super) struct Place {
+    /// The table's name as its header writes it, such as `boundary.front`.
+    pub(super) table: String,
+    pub(super) key: &'static str,
+}
+
+/// One file the audit found, and the place of the line that counts it, `None` for a file outside
+/// the project's folder, which no line can name.
+#[derive(Debug, Serialize)]
+pub(super) struct Found {
+    /// Relative to the checkout's top.
+    pub(super) path: String,
+    /// Relative to the project's folder, where the config's paths begin.
+    pub(super) own: Option<String>,
+    pub(super) git: &'static str,
+    /// Whether an ordinary run on Linux counts the file once a test opens it.
+    pub(super) counted_on_linux: bool,
+    pub(super) place: Option<Place>,
+}
+
+/// The line for one place, and the files it counts, sorted.
+#[derive(Debug, Serialize)]
+pub(super) struct Line {
+    #[serde(flatten)]
+    pub(super) place: Place,
+    pub(super) paths: Vec<String>,
+    pub(super) line: String,
+}
+
+/// Where the line that counts each of `files`, which `target` opened, goes.
+pub(super) fn found(project: &ProjectFile, target: &str, files: &[Unclaimed]) -> Vec<Found> {
+    let lanes = lanes(project, target);
+    let owners = Owners::new(project).ok();
+    let place = |own: &str| {
+        let owned = owners
+            .as_ref()
+            .map(|owners| owners.owners(own))
+            .unwrap_or_default();
+        match lanes.iter().find(|lane| owned.contains(*lane)) {
+            Some(lane) => Place {
+                table: format!("boundary.{}", key(lane)),
+                key: "include",
+            },
+            None => Place {
+                table: format!("target.{}", key(target)),
+                key: "reads",
+            },
+        }
+    };
+    let found = files.iter().map(|file| Found {
+        path: file.path.clone(),
+        own: file.own.clone(),
+        git: if file.listed { "listed" } else { "ignored" },
+        counted_on_linux: file.watched,
+        place: file.own.as_deref().map(place),
+    });
+    found.collect()
+}
+
+/// One line per place, each with every path that goes there, in a fixed order.
+pub(super) fn lines(found: &[Found]) -> Vec<Line> {
+    let mut grouped: BTreeMap<&Place, BTreeSet<String>> = BTreeMap::new();
+    for file in found {
+        if let (Some(place), Some(own)) = (&file.place, &file.own) {
+            grouped.entry(place).or_default().insert(own.clone());
+        }
+    }
+    let line = |(place, paths): (&Place, BTreeSet<String>)| {
+        let quoted: Vec<String> = paths.iter().map(|path| quote(path)).collect();
+        Line {
+            line: format!("{} = [{}]", place.key, quoted.join(", ")),
+            place: place.clone(),
+            paths: paths.into_iter().collect(),
+        }
+    };
+    grouped.into_iter().map(line).collect()
+}
+
+/// `name` as a part of a table header: bare when TOML allows it, quoted otherwise.
+fn key(name: &str) -> String {
+    let bare = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    match !name.is_empty() && name.chars().all(bare) {
+        true => name.to_owned(),
+        false => quote(name),
+    }
+}
+
+/// A TOML basic string, which JSON's string form always is.
+fn quote(text: &str) -> String {
+    serde_json::Value::from(text).to_string()
+}
+
+#[cfg(test)]
+mod tests;

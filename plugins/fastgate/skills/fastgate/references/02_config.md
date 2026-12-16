@@ -166,7 +166,7 @@ The boundary's `paths` determine ownership. Its `test-paths` supplies the target
 ### What counts inside a boundary
 
 - By default fastgate skips dependency folders such as `node_modules`, `vendor`, `.venv` and `Pods`, build outputs such as `target`, `build`, `dist`, `.next`, `cmake-build-*` and .NET `bin` and `obj`, and tool caches, reports, logs and editor files. Rust's `src/bin` stays in scope. Installed dependencies and built programs can still count through package records and build inputs.
-- Markdown, `docs/`, README, LICENSE and CHANGELOG are also skipped. If a test reads one, name it in `include` or the target's `reads` so an edit can select that test.
+- Markdown, `docs/`, README, LICENSE and CHANGELOG are also skipped. If a test reads one, name it in `include` or the target's `reads` so an edit can select that test. `fastgate check --reads <target>` lists the ones it reads (§ `fastgate check`).
 - A boundary adds its filters to the root `ignore` and `include`. An include from either level wins over all ignores for paths the boundary covers. It does not extend ownership. To count another folder, add it to `paths` or use a dependency. Use `reads` for a single target's extra input.
 - Check overlapping boundaries independently. A file ignored by one can still count for the other. Keep include globs narrow so fastgate can skip the rest of an ignored tree.
 - `[general] include` loads other configuration files. It has no effect on input filtering. Review and commit the project declarations before expecting reuse (`04_reuse.md` § What counts as a change).
@@ -460,6 +460,32 @@ Review boundary warnings under § Warning switches. These additional warnings he
 | FG4016 | Cargo could not list the packages, so the Rust programs that the reads table names went unchecked, or a package whose build can read files that no tool names, such as a Rust build script or Go's cgo, has no entry of its own, so the table narrows no target that builds it, or doctests read files fastgate cannot list, so the table narrows no target that runs them. An entry that names something that is not there, a glob that matches no file, or a table that cannot be read is an error, exit 2 | `04_reuse.md` § The reads table |
 
 Its hints are advice and no fault, such as a project with tests that no target covers.
+
+### Find the files a test reads: `fastgate check --reads <target>`
+
+A file a test reads that no boundary path, `include` or `reads` names is not counted, so an edit to it reuses the pass. A tracked doc a test reads is the common case, because docs are skipped by default. `fastgate check --reads <target>` finds such files. It runs the target once, fresh, under a watch of the whole checkout, and lists each file the target opened that its pass does not count, with the line that counts it:
+
+- a file in the target's boundary, or in one it uses, that the filters leave out, such as a doc: `include` on that boundary;
+- a file outside those boundaries: `reads` on the target;
+- a file Git ignores: the same lines. A run on Linux already counts one in the target's reach once a test opens it, and the line counts it on every system.
+
+```text
+`ui` opened 2 file(s) that its pass does not count, so an edit to them reuses the pass:
+  api/input  listed by Git, outside the target's boundaries
+  web/README.md  listed by Git, in a boundary whose filters leave it out
+
+[boundary.front]
+include = ["web/README.md"]
+
+[target.ui]
+reads = ["api/input"]
+```
+
+- Commit the lines you agree with. Only a committed line counts.
+- It answers from no pass, stores none and keeps nothing a later run reads. A failing target still gives its list.
+- The kernel does not say which program opened a file, so a file another program read meanwhile, such as an agent's search, shows up too. Check each one before you add it.
+- Only Linux can watch: elsewhere it exits 3 with FG2055, as it does when the watch could not start. When some folders could not be watched, FG2056 says so, and the list may miss files there. `reads` in `--json` holds the files, the lines and `complete`.
+- Exit 0 once the target ran under the watch, whatever it found; exit 2 for an unknown target.
 
 ## `fastgate init`
 

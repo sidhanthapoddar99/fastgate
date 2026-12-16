@@ -38,6 +38,7 @@ A run that ends before any test starts leaves out fields such as `failures` and 
 | `run` | `verdict`, `next_action`, `failures`, `targets`, `log` |
 | `gate` | `rungs`, each with `name`, `status`, `exit_code`, `elapsed_ms` and `details`; `rungs_without_unit`; `lease` |
 | `lint`, `typecheck` | `units`, each with `name`, `tool`, `status`, `version` and `findings` |
+| `check --reads` | `reads`, with `files` (each with `path`, `git`, `counted_on_linux` and `place`), `lines`, `complete` and `run` |
 | `plan` | `run_exit`: 3 when nothing changed, 0 when paths changed but none selects a test, null when targets would run |
 | `why` | `explanation.selection`, and `explanation.cache` with `state` and `why` |
 | `--version` | `program` and `version` |
