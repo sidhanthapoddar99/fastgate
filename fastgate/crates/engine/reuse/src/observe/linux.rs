@@ -7,7 +7,6 @@ use rustix::{
     fd::OwnedFd,
     fs::inotify::{self, CreateFlags},
     io::write,
-    time::{ClockId, clock_gettime},
 };
 
 use super::{Gap, Observed, Watched, drain::drain, table::Table, walk};
@@ -57,13 +56,11 @@ impl Armed {
     }
 }
 
-/// The armed moment on the coarse clock. The kernel stamps a change with that clock, so a file
-/// changed at or after arming never shows a time before this one, however far the coarse clock
-/// lags the precise one on a loaded machine. A file changed in the same tick just before arming
-/// shows this very time, which is not before it, so it counts as changed.
+/// The armed moment on the clock a change time is told by, so a file changed at or after arming
+/// never shows a time before this one. A file changed in the same tick just before arming shows
+/// this very time, which is not before it, so it counts as changed.
 pub(super) fn before_now() -> (i64, i64) {
-    let now = clock_gettime(ClockId::RealtimeCoarse);
-    (now.tv_sec, now.tv_nsec)
+    fastgate_base::fs::file::stamped_now()
 }
 
 /// Lists and watches the folders, then starts the reader. Nothing to watch opens no inotify

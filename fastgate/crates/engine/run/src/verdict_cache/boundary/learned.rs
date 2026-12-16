@@ -11,7 +11,6 @@ use fastgate_base::fs::inspect::Identity;
 use fastgate_cache::ordinary::learned::{Learned, revision};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 /// What one fresh run of a target knows of the files its passes learned.
 #[derive(Default)]
@@ -54,7 +53,8 @@ impl Run<'_> {
         let Some(record) = records.get(target).cloned() else {
             return;
         };
-        let looked = now();
+        // The clock a change time is told by, so a later change never shows a time before the look.
+        let looked = fastgate_base::fs::file::stamped_now();
         let top = &self.place.repo.top;
         let before = record
             .opened
@@ -159,15 +159,4 @@ impl Run<'_> {
             reach: false,
         }
     }
-}
-
-/// The time now, as a file's change time is told.
-fn now() -> (i64, i64) {
-    let since = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
-    (
-        i64::try_from(since.as_secs()).unwrap_or(i64::MAX),
-        i64::from(since.subsec_nanos()),
-    )
 }

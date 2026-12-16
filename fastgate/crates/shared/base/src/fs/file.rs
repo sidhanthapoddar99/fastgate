@@ -199,6 +199,26 @@ pub fn changed(meta: &Metadata) -> Option<(i64, i64)> {
     }
 }
 
+/// The time now on the clock a change time is told by. Linux stamps a change with its coarse
+/// clock, which on a loaded machine lags the precise one by more than a tick, so a moment taken
+/// from the precise clock can lie after the stamp of a change that came later. A file changed at
+/// or after this moment never shows a change time before it. Other systems offer the one clock.
+pub fn stamped_now() -> (i64, i64) {
+    #[cfg(target_os = "linux")]
+    {
+        let now = rustix::time::clock_gettime(rustix::time::ClockId::RealtimeCoarse);
+        (now.tv_sec, now.tv_nsec)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let since = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        let seconds = i64::try_from(since.as_secs()).unwrap_or(i64::MAX);
+        (seconds, i64::from(since.subsec_nanos()))
+    }
+}
+
 /// Unix permissions and type, or Windows file attributes.
 pub fn attributes(meta: &Metadata) -> u32 {
     #[cfg(unix)]
@@ -246,6 +266,19 @@ pub fn is_writable(path: &Path, meta: &Metadata) -> bool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_changed_after_a_reading_of_the_stamp_clock_never_shows_an_earlier_time() {
+        let dir = tempfile::tempdir().expect("temp");
+        for round in 0..50 {
+            let before = stamped_now();
+            let path = dir.path().join(format!("f{round}"));
+            std::fs::write(&path, "x").expect("file");
+            let meta = std::fs::metadata(&path).expect("meta");
+            assert!(changed(&meta).expect("change time") >= before);
+        }
+    }
 
     #[test]
     fn a_link_has_its_own_identity_and_following_it_reaches_the_target() {
