@@ -34,6 +34,7 @@ Known limits of 0.3.0:
 
 Also:
 
+- `--config` or `FASTGATE_CONFIG` through a linked folder works for Rust targets. Before, every such run stopped with "could not verify Rust config". The project root is now the resolved folder, whatever path named the config.
 - A test that runs out of memory no longer takes fastgate's cleanup with it: the kernel now picks the test's processes before fastgate's own launcher.
 
 ## 0.2.1
