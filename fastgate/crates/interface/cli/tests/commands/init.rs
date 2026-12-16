@@ -220,6 +220,26 @@ fn two_init_invocations_allow_exactly_one_writer() {
     assert_eq!(config(&sample).as_deref(), Some(WRITTEN));
 }
 
+/// The project's own folder, there before init, empty or with a file Git tracks, is fastgate's
+/// config and no project folder, so no lane names it.
+#[test]
+fn init_gives_the_project_folder_no_lane_whatever_it_holds() {
+    for tracked in [false, true] {
+        let sample = shop();
+        fs::create_dir_all(sample.dir.path().join(".fastgate/targets")).unwrap();
+        if tracked {
+            sample.write(
+                ".fastgate/boundaries/scope-go/settings",
+                "# Notes on the Go lane.\n",
+            );
+            git(sample.dir.path(), &["add", "-A"]);
+        }
+        let out = sample.run(&["init"]);
+        assert_eq!(code(&out), 0, "{tracked}: {}", stderr(&out));
+        assert_eq!(config(&sample).as_deref(), Some(WRITTEN), "{tracked}");
+    }
+}
+
 #[test]
 fn nothing_certain_writes_nothing_and_lists_why() {
     let sample = fresh();
