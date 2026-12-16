@@ -73,6 +73,9 @@ fn settle_shared(all: &Path, apply: bool) -> Result<bool, String> {
     let old = used.is_ok_and(|at| at.elapsed().is_ok_and(|age| age > KEPT));
     if old && apply {
         super::remove(&dir, |path| fs::remove_dir_all(path))?;
+        // The count beside the store goes with it. Only Unix keeps a store.
+        #[cfg(unix)]
+        crate::sharing::store::size::forget(&dir);
     }
     Ok(old)
 }

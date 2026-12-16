@@ -116,7 +116,7 @@ pub(crate) fn run(at: &At<'_>, tool: &OsStr, job: &dyn Job) -> Result<Ended, Str
     let parts = job.key(at, &mut index, now)?;
     let key = key(at, job, &parts);
     if let Some(ended) = hit(at, job, &key, &mut index, now) {
-        index.keep(at.store.dir());
+        at.store.keep_index(&index);
         return Ok(ended);
     }
     // One call of a key at a time, so the second takes the first one's output.
@@ -128,7 +128,7 @@ pub(crate) fn run(at: &At<'_>, tool: &OsStr, job: &dyn Job) -> Result<Ended, Str
         Some(ended) => ended,
         None => fresh(at, tool, job, &key, &mut index)?,
     };
-    index.keep(at.store.dir());
+    at.store.keep_index(&index);
     Ok(ended)
 }
 
