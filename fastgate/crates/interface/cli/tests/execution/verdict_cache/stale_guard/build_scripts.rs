@@ -65,18 +65,25 @@ fn deleted_and_added_build_script_input_under_rerun_dir_is_caught() {
         .unwrap()
         .modified()
         .unwrap();
-    // Restore folder mtime on both staging copies so rsync -a restores the older dir mtime too.
-    for dst in [&less, &more] {
+    // rsync -a compares whole seconds by default. If it changes the directory
+    // in the same second it may leave a newer subsecond mtime, and Cargo then
+    // reruns the script without the guard. Restore the exact time after copying.
+    let sync_cases = |source: &std::path::Path| {
+        let cases = root.join("mathlib/cases");
         assert!(
-            Command::new("touch")
-                .args(["-r"])
-                .arg(root.join("mathlib/cases"))
-                .arg(dst)
+            Command::new("rsync")
+                .args(["-a", "--delete"])
+                .arg(format!("{}/", source.display()))
+                .arg(format!("{}/", cases.display()))
                 .status()
                 .unwrap()
                 .success()
         );
-    }
+        File::open(cases)
+            .unwrap()
+            .set_modified(old_dir_mtime)
+            .unwrap();
+    };
     File::options()
         .write(true)
         .open(more.join("d.txt"))
@@ -89,15 +96,7 @@ fn deleted_and_added_build_script_input_under_rerun_dir_is_caught() {
     assert_eq!(rc1, 0, "{r1}");
 
     // 1. Deleted file via rsync -a --delete (leaves cases/ mtime older than the build).
-    assert!(
-        Command::new("rsync")
-            .args(["-a", "--delete"])
-            .arg(format!("{}/", less.display()))
-            .arg(format!("{}/", root.join("mathlib/cases").display()))
-            .status()
-            .unwrap()
-            .success()
-    );
+    sync_cases(&less);
     let (rc2, r2) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc2, 1, "deleted build-script input must fail: {r2}");
     assert_eq!(
@@ -111,15 +110,7 @@ fn deleted_and_added_build_script_input_under_rerun_dir_is_caught() {
     let (rc3, r3) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc3, 0, "{r3}");
 
-    assert!(
-        Command::new("rsync")
-            .args(["-a", "--delete"])
-            .arg(format!("{}/", more.display()))
-            .arg(format!("{}/", root.join("mathlib/cases").display()))
-            .status()
-            .unwrap()
-            .success()
-    );
+    sync_cases(&more);
     let (rc4, r4) = run_targets(&project, &[], &["leaf"], &[]);
     assert_eq!(rc4, 1, "added build-script input must fail: {r4}");
     assert_eq!(
