@@ -76,6 +76,28 @@ fn read_pressure(notes: &mut Vec<String>) -> Pressure {
     Pressure::default()
 }
 
+/// The operating system by its own name where it says one, then the processor kind:
+/// `Ubuntu 24.04.1 LTS · x86_64`, or `macos · aarch64`.
+pub(crate) fn system() -> Option<String> {
+    let arch = std::env::consts::ARCH;
+    let name = release_name().unwrap_or_else(|| std::env::consts::OS.to_owned());
+    Some(format!("{name} · {arch}"))
+}
+
+/// `PRETTY_NAME` of `/etc/os-release`, the name the distribution gives itself.
+#[cfg(target_os = "linux")]
+fn release_name() -> Option<String> {
+    let text = std::fs::read_to_string("/etc/os-release").ok()?;
+    let line = text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME="))?;
+    let name = line.trim().trim_matches('"').trim();
+    (!name.is_empty()).then(|| name.to_owned())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn release_name() -> Option<String> {
+    None
+}
+
 #[cfg(not(target_os = "linux"))]
 pub(crate) fn host() -> Option<String> {
     machine::host()

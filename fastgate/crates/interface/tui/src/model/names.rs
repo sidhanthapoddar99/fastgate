@@ -79,6 +79,11 @@ impl Names {
             .unwrap_or_else(|| split_id(id).0.to_owned())
     }
 
+    /// The project's whole name, without its ID, however long.
+    pub(crate) fn full(&self, id: &str) -> String {
+        split_id(id).0.to_owned()
+    }
+
     /// `slot-3`, or `main` for the project's main checkout. Any other folder keeps its own name.
     pub(crate) fn worktree(&self, path: &str) -> String {
         if let Some((_, slot)) = split_slot(path) {

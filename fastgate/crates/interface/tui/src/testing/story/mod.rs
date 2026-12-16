@@ -90,6 +90,7 @@ pub(super) fn status() -> Status {
         at_ms: NOW as u64,
         fastgate: "0.1.230".into(),
         host: Some("dev-desktop".into()),
+        system: Some("Ubuntu 24.04.1 LTS · x86_64".into()),
         local: Some(Part::Read(LocalTime {
             offsets: vec![UtcOffset {
                 from_ms: at(92, "00:00"),

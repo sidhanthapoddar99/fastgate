@@ -32,9 +32,14 @@ fn the_mark_of_a_row_and_the_words_under_it_agree() {
             run.whole_ms = usual;
         }
         commands(&mut doc).runs[0].whole_ms = now;
+        // The detail says how long it took first, after the mark.
+        let words = match words.strip_prefix("▲ ") {
+            Some(rest) => format!("▲ {}, {rest}", crate::fmt::took(now)),
+            None => format!("{}, {words}", crate::fmt::took(now)),
+        };
         for size in [FULL, WIDE] {
             let list = screen(doc.clone(), size, "");
-            says(&list, &[words]);
+            says(&list, &[words.as_str()]);
             assert_eq!(selected(&list).contains('▲'), marked, "{now}\n{list}");
             let opened = screen(doc.clone(), size, "enter");
             let value = opened.lines().find(|l| l.contains(" passed  "));

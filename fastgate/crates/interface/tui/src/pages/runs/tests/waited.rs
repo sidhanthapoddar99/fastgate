@@ -26,7 +26,7 @@ fn work_that_took_longer_is_marked_and_the_words_name_the_wait() {
     for size in SIZES {
         let screen = screen(after_25s_each(25_000, 50_000), size, "");
         assert!(newest(&screen).contains('▲'), "{screen}");
-        says(&screen, &["▲ 25s more than the usual 25s + 25s wait"]);
+        says(&screen, &["25s more than the usual 25s + 25s wait"]);
     }
 }
 

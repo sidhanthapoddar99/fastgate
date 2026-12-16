@@ -434,7 +434,7 @@ pub(crate) fn down(area: Rect, rows: u16) -> Rect {
 pub(crate) fn detail_rows(page: Page, height: u16) -> u16 {
     let (small, large) = match page {
         Page::Now => (3, 6),
-        Page::Runs => (3, 10),
+        Page::Runs => (3, 16),
         Page::Errors => (4, 13),
         Page::Speed => (3, 13),
         Page::Disk => (4, 16),

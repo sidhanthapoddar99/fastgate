@@ -107,8 +107,8 @@
  │       │ │ Fri 15:21  ✗   ● fastgate  lint                             21s  │
  │       │ │                                                                  │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ harbor web in slot-3, 14:24, by Antigravity ─────────────────────╮
- │       │ │ ✗ 1 of 183 tests failed                                          │
+ │       │ ╭ Details ─────────────────────────────── ✗ 1 of 183 tests failed ─╮
+ │       │ │ Time         58s, no usual time yet                              │
  │       │ │ Why          timed out after 30s waiting for .sidebar            │
  │       │ │              tests/sidebar.spec.ts:31                            │
  ╰───────╯ ╰──────────────────────────────────────────────────────────────────╯
@@ -132,10 +132,10 @@
  │       │ │ 14:02      ✗   ● harbor    api                           2m 20s  │
  │       │ │ 13:55      ✓   ● notebook  gate                             24s  │
  │       │ ╰──────────────────────────────────────────────────────────────────╯
- │       │ ╭ harbor gate in slot-2, 14:27, by Claude Code ────────────────────╮
- │       │ │ Time         no usual time yet                                   │
- │       │ │ Result       ✓ passed                                            │
- │       │ │ Time went    ····░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓███████████████▒ │
+ │       │ ╭ Details ─────────────────────────────────────────────────────────╮
+ │       │ │ Time         2m 41s, no usual time yet                           │
+ │       │ │ Project      harbor                                              │
+ │       │ │ Folder       ~/projects/harbor/.worktrees/slot-2                 │
  Sent to the clipboard. If paste gives nothing, hold Shift to select it here:
  cd /home/dev/projects/harbor/.worktrees/slot-2 && fastgate gate --all
  ↑↓ select  Enter open  / find  c copy  p project  t range    ? explain  q quit

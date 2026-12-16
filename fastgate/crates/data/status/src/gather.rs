@@ -109,6 +109,8 @@ pub struct Gatherer {
     walking: Arc<AtomicBool>,
     /// Read once, and again after a refresh.
     capabilities: Option<Vec<Capability>>,
+    /// The operating system, which does not change while fastgate runs.
+    system: Option<String>,
     recent: VecDeque<Point>,
 }
 
@@ -162,6 +164,7 @@ impl Gatherer {
             builds_started: None,
             walking: Arc::new(AtomicBool::new(false)),
             capabilities: None,
+            system: read::machine::system(),
             recent: VecDeque::new(),
         }
     }
@@ -238,6 +241,7 @@ impl Gatherer {
             at_ms,
             fastgate: self.setup.version.clone(),
             host: read::machine::host(),
+            system: self.system.clone(),
             local: Some(self.local.get(oldest_ms, now, at_ms)),
             folder: self.setup.folder.clone(),
             analytics: match parts.projects {

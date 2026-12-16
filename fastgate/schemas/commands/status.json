@@ -620,6 +620,10 @@
             }
           ]
         },
+        "system": {
+          "description": "The machine's operating system and processor kind.",
+          "type": "string"
+        },
         "folder": {
           "type": "string"
         },

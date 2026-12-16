@@ -11,6 +11,7 @@ exit: Some(0)
     "at_ms": <live>,
     "fast_gate": "<version>",
     "host": <live>,
+    "system": <live>,
     "local": {
       "state": "read",
       "offsets": <live>

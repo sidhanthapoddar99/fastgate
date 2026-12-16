@@ -67,6 +67,7 @@ const LIVE_KEYS: &[&str] = &[
 /// the fixed fixture machine pins its threads, memory, reserve and floor.
 pub(super) const HOST_KEYS: &[&str] = &[
     "host",
+    "system",
     // The local clock's offsets from UTC.
     "offsets",
     "threads",

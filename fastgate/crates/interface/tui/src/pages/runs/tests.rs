@@ -235,3 +235,30 @@ fn a_run_is_found_by_the_target_that_broke_in_it() {
     says(&found, &["Fri 18:20"]);
     assert!(!found.contains("13:48"), "{found}");
 }
+
+#[test]
+fn the_details_name_the_run_where_it_ran_and_how_long_a_failure_took() {
+    let doc = only(
+        |r| r.command == "gate",
+        |r| {
+            r.project = "harbor-web-and-api-server-0123456789ab".into();
+            r.result = "failed".into();
+        },
+    );
+    let screen = screen(doc, FULL, "");
+    says(
+        &screen,
+        &[
+            "Details",
+            "harbor-web-and-api-server",
+            "~/projects/harbor/",
+            "by Claude Code",
+            "this machine, dev-desktop",
+            "Ubuntu 24.04.1 LTS",
+        ],
+    );
+    // A failed run still says how long it took, before it is held against the usual time.
+    let time = screen.lines().find(|l| l.contains("│ Time    "));
+    let time = time.unwrap_or_else(|| panic!("no time\n{screen}"));
+    assert!(time.contains("2m 41s,"), "{time}");
+}

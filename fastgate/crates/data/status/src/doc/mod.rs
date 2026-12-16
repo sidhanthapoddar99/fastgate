@@ -45,6 +45,10 @@ pub struct Status {
     pub fastgate: String,
     /// The machine's host name, or `None` when it cannot be read.
     pub host: Option<String>,
+    /// The machine's operating system and processor kind, `Ubuntu 24.04 · x86_64`. Older status
+    /// documents do not have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub system: Option<String>,
     /// The machine's local time. Older status documents do not have it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local: Option<Part<LocalTime>>,
